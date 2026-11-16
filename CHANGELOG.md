@@ -55,7 +55,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [1.0.0] - 2026-10-27
 
-First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMAScript®, whose product is its error reports. It is not affiliated with or endorsed by Ecma International.
+First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMAScript®. It is not affiliated with or endorsed by Ecma International.
 
 ### Added
 
