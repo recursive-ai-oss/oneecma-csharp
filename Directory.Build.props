@@ -32,6 +32,11 @@
     <Version>1.1.2</Version>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+
+    <!-- Every pack compares the public API with the last published version, so a breaking change cannot ship by accident.
+         Move the baseline to the new version when a release is published. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.1.2</PackageValidationBaselineVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- The host-binding generator names its JsExports class in the project root namespace. -->
