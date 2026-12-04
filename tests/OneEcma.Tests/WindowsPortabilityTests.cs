@@ -18,7 +18,7 @@ public class WindowsPortabilityTests
         ["W. Europe Standard Time"] = "Europe/Berlin",
         ["Eastern Standard Time"] = "America/New_York",
         ["Central Standard Time"] = "America/Chicago",
-        ["India Standard Time"] = "Asia/Calcutta",
+        ["India Standard Time"] = "Asia/Kolkata",
     };
 
     private static TimeZoneInfo ReferenceZone(string iana)
@@ -60,8 +60,8 @@ public class WindowsPortabilityTests
     [InlineData("Europe/Berlin", "Europe/Berlin")]
     [InlineData("America/New_York", "America/New_York")]
     [InlineData("America/Chicago", "America/Chicago")]
-    [InlineData("Asia/Calcutta", "Asia/Calcutta")]
-    [InlineData("Asia/Kolkata", "Asia/Calcutta")]
+    [InlineData("Asia/Calcutta", "Asia/Kolkata")]
+    [InlineData("Asia/Kolkata", "Asia/Kolkata")]
     public void AnIanaIdResolvesThroughTheWindowsMapping(string id, string native)
     {
         var asked = new List<string>();

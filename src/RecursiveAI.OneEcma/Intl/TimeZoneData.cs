@@ -29,6 +29,7 @@ internal static class TimeZoneData
     private static readonly object Gate = new();
     private static Dictionary<string, string>? s_canonical;   // lower-case id -> canonical id
     private static Dictionary<string, string>? s_identifiers; // lower-case id -> id as spelled in the time zone database
+    private static Dictionary<string, string[]>? s_aliases;   // lower-case id -> every id of its CLDR entry, in CLDR order
 
     /// <summary>
     /// Validates and canonicalizes a <c>timeZone</c> option (ECMA-402 11.1.2 steps for timeZone):
@@ -70,6 +71,16 @@ internal static class TimeZoneData
     /// <summary>The offset in milliseconds of a canonical offset identifier (<c>+05:30</c>).</summary>
     internal static int OffsetOf(string offsetId) => ParseOffset(offsetId) ?? 0;
 
+    /// <summary>
+    /// Every identifier of the CLDR time zone entry that <paramref name="id"/> belongs to (the canonical id first, then its links, in
+    /// CLDR order), spelled as in the time zone database; empty when the id is unknown.
+    /// </summary>
+    internal static IReadOnlyList<string> AliasesOf(string id)
+    {
+        Map();
+        return s_aliases!.TryGetValue(id.ToLowerInvariantAscii(), out string[]? list) ? list : [];
+    }
+
     private static Dictionary<string, string> Map()
     {
         lock (Gate)
@@ -81,6 +92,7 @@ internal static class TimeZoneData
 
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
             var identifiers = new Dictionary<string, string>(StringComparer.Ordinal);
+            var aliasSets = new Dictionary<string, string[]>(StringComparer.Ordinal);
             DataTree sup = CldrData.Supplemental;
             foreach (string key in sup.GetKeys("bcp47", "timezone", "tz"))
             {
@@ -96,11 +108,13 @@ internal static class TimeZoneData
                 {
                     // The four legacy US rule zones stay zones of their own in ICU-based engines, though tzdata now links them.
                     identifiers[alias.ToLowerInvariantAscii()] = alias;
+                    aliasSets[alias.ToLowerInvariantAscii()] = aliases;
                     map[alias.ToLowerInvariantAscii()] = alias is "EST5EDT" or "CST6CDT" or "MST7MDT" or "PST8PDT" ? alias : canonical;
                 }
             }
 
             s_identifiers = identifiers;
+            s_aliases = aliasSets;
             return s_canonical = map;
         }
     }
@@ -203,13 +217,41 @@ internal sealed class BclTimeZoneSource : ITimeZoneSource
             return TimeZoneInfo.Utc;
         }
 
+        // Fixed order, so the same host always backs a zone with the same system id: the id as given, then the other ids of its CLDR
+        // entry in CLDR order, then the Windows id. Current tzdata keeps many names (Asia/Calcutta, Europe/Kiev, America/Buenos_Aires,
+        // Asia/Saigon) only in its "backward" links, which stock Linux images ship in a separate package, so the CLDR canonical id
+        // can be missing from a host that knows the same zone under its modern name (Asia/Kolkata, Europe/Kyiv, ...). The script
+        // still sees the identifier it asked for; only the system id that supplies the offsets differs.
         TimeZoneInfo? tz = Find(zoneId);
-        if (tz is null && WindowsIdOf(zoneId) is { } windows)
+        if (tz is not null)
         {
-            tz = Find(windows);
+            return tz;
         }
 
-        return tz;
+        IReadOnlyList<string> aliases = TimeZoneData.AliasesOf(zoneId);
+        foreach (string alias in aliases)
+        {
+            if (!string.Equals(alias, zoneId, StringComparison.Ordinal) && (tz = Find(alias)) is not null)
+            {
+                return tz;
+            }
+        }
+
+        string? own = WindowsIdOf(zoneId);
+        if (own is not null && (tz = Find(own)) is not null)
+        {
+            return tz;
+        }
+
+        foreach (string alias in aliases)
+        {
+            if (WindowsIdOf(alias) is { } other && other != own && (tz = Find(other)) is not null)
+            {
+                return tz;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc/>
