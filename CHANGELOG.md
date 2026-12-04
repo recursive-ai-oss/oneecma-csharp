@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-04
+
 ### Fixed
 
 - **Time zones resolve on hosts without the legacy tz link names.** On a machine whose tz database lacks the "backward" links (stock Ubuntu 24.04 and later and the GitHub Actions `ubuntu-latest` image, without `tzdata-legacy`), `new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata' })` and Date local time in such a zone threw `RangeError`, because the system was asked only for CLDR's canonical id (`Asia/Calcutta`). The time zone source now tries a fixed order: the id as given, the other ids of the same CLDR entry in CLDR order (`Asia/Kolkata`, `Europe/Kyiv`, `America/Argentina/Buenos_Aires`, `Asia/Ho_Chi_Minh`, ...), then the Windows id. The identifier a script sees does not change; only the system id that supplies the offsets.
@@ -72,7 +74,8 @@ First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMASc
 - **Command line:** `oneecma run`, `check` (every syntax and early error, optional `--repair`) and `repl`, with `--format json`, `--compact` and `--locals`.
 - **Packages:** `RecursiveAI.OneEcma` (the engine, Intl included, no dependencies beyond the .NET base class library), `RecursiveAI.OneEcma.Generators` (analyzer-only) and `RecursiveAI.OneEcma.Cli` (the `oneecma` dotnet tool). NativeAOT binaries of `oneecma` for win-x64, linux-x64, linux-arm64 and osx-arm64 are attached to the GitHub release.
 
-[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.0.0...v1.0.1
