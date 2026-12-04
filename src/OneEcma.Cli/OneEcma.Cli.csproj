@@ -12,6 +12,12 @@
     <PublishAot>true</PublishAot>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <StripSymbols>true</StripSymbols>
+    <!-- The dotnet tool package runs on the installed shared runtime. PublishAot makes the SDK record its own
+         latest runtime patch (for example 10.0.15) as the minimum, and roll-forward never goes to a lower patch,
+         so the framework-dependent build asks for 10.0.0 and rolls forward to any newer runtime, .NET 11 included.
+         The NativeAOT binaries (built with a runtime identifier) keep the latest runtime patch. -->
+    <RollForward>Major</RollForward>
+    <TargetLatestRuntimePatch Condition="'$(RuntimeIdentifier)' == ''">false</TargetLatestRuntimePatch>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OneEcma.Tests" />
