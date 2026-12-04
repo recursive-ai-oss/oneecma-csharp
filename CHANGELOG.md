@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-04
+
+### Fixed
+
+- **The `oneecma` dotnet tool starts on any installed .NET 10 or later runtime.** The 1.1.2 tool package recorded the build machine's runtime patch (10.0.15) as its minimum, so `dotnet tool install -g RecursiveAI.OneEcma.Cli` succeeded on a machine with an earlier 10.0 runtime but `oneecma` then refused to start. The tool now asks for .NET 10.0.0 and rolls forward to the newest installed runtime, including later major versions. The libraries and the NativeAOT binaries attached to the release are unchanged.
+
 ## [1.1.2] - 2026-12-04
 
 ### Fixed
