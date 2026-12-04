@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **Time zones resolve on hosts without the legacy tz link names.** On a machine whose tz database lacks the "backward" links (stock Ubuntu 24.04 and later and the GitHub Actions `ubuntu-latest` image, without `tzdata-legacy`), `new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata' })` and Date local time in such a zone threw `RangeError`, because the system was asked only for CLDR's canonical id (`Asia/Calcutta`). The time zone source now tries a fixed order: the id as given, the other ids of the same CLDR entry in CLDR order (`Asia/Kolkata`, `Europe/Kyiv`, `America/Argentina/Buenos_Aires`, `Asia/Ho_Chi_Minh`, ...), then the Windows id. The identifier a script sees does not change; only the system id that supplies the offsets.
 - **A real out-of-memory failure no longer reports the allocation limit.** When .NET could not allocate (an `OutOfMemoryException` from a host function, task or an uncharged engine allocation), the report said "Execution exceeded the allocation limit of N bytes" even far below that limit. It now reads "Execution ran out of memory: the process could not allocate more"; the kind is still `LimitKind.Memory`, script still cannot catch it, and the budget message appears only when `MaxAllocatedBytes` actually trips.
 
 ## [1.1.1] - 2026-11-05
