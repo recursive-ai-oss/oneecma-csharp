@@ -7,7 +7,8 @@ public delegate JsObject JsGlobalFactory(JsRealm realm);
 
 public sealed partial class JsRealm
 {
-    private readonly Dictionary<JsBrand, JsInterface> _interfaces = [];
+    private Dictionary<JsBrand, JsInterface>? _interfacesTable;
+    private Dictionary<JsBrand, JsInterface> _interfaces => _interfacesTable ??= [];
     private List<Action>? _pending;
 
     /// <summary>Runs <paramref name="action"/> now, or once the realm's built-ins and global object exist (while a <see cref="JsGlobalFactory"/> is still running).</summary>

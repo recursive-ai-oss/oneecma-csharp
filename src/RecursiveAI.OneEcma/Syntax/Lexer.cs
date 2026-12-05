@@ -744,6 +744,23 @@ internal sealed class Lexer
         }
 
         _ = isInteger;
+        if (isInteger && (f & TokenFlags.HasSeparator) == 0 && _pos - start <= 15)
+        {
+            // Up to 15 digits are exact in a double, so the text needs no parser (and no substring).
+            double whole = 0;
+            int i = start;
+            while (i < _pos && _s[i] is >= '0' and <= '9')
+            {
+                whole = (whole * 10) + (_s[i] - '0');
+                i++;
+            }
+
+            if (i == _pos)
+            {
+                return FinishNumeric(TokenType.Number, start, f, null, whole);
+            }
+        }
+
         string text = _s.Substring(start, _pos - start);
         if ((f & TokenFlags.HasSeparator) != 0)
         {
