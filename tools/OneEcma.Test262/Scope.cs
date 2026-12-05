@@ -76,6 +76,12 @@ public sealed class Scope
 
     private bool IsSupported(string tag)
     {
+        // "locale *" says every locale CLDR ships data for is supported; the engine itself decides what it can serve.
+        if (Locales.Contains("*"))
+        {
+            return true;
+        }
+
         // Unicode extension keywords (-u-...) do not change which base locale is needed.
         int ext = tag.IndexOf("-u-", StringComparison.OrdinalIgnoreCase);
         string baseTag = ext < 0 ? tag : tag[..ext];

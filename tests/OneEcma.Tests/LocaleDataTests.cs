@@ -245,9 +245,10 @@ public class LocaleDataTests
     {
         // new Intl.Collator('es').compare('ñ','nz') => 1 whereas 'und' gives -1: the difference is this rule.
         // CLDR writes the rule in decomposed form: "&N<n+U+0303<<<N+U+0303".
-        Assert.Equal("&N<n\u0303<<<N\u0303", CldrData.Supplemental.GetString("collationTailoring", "es", "standard"));
-        Assert.NotNull(CldrData.Supplemental.GetString("collationTailoring", "es", "traditional"));
-        Assert.NotNull(CldrData.Supplemental.GetString("collationTailoring", "de", "phonebook"));
+        Assert.Equal("&N<n\u0303<<<N\u0303", CldrData.CollationRuleText.GetString("es", "standard"));
+        Assert.NotNull(CldrData.CollationRuleText.GetString("es", "traditional"));
+        Assert.NotNull(CldrData.CollationRuleText.GetString("de", "phonebook"));
+        Assert.NotNull(CldrData.CollationRuleText.GetString("zh", "pinyin"));
     }
 
     [Fact]

@@ -121,53 +121,114 @@ internal sealed class TextCollator
     {
         ArgumentNullException.ThrowIfNull(locale);
         options ??= new CollatorOptions();
-        string language = LanguageOf(locale);
-        string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation);
-        return new TextCollator(TableFor(language, type), options);
+        string[] ids = CandidateIds(locale);
+        string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation) ?? DefaultType(ids);
+        return new TextCollator(TableFor(ids, type), options);
     }
 
-    private static string LanguageOf(string locale)
+    /// <summary>
+    /// The locale ids whose collation data can serve a tag, most specific first and ending with the root: the tag and its likely-subtags
+    /// stored locale each cut back one subtag at a time (zh-TW gives zh-Hant, zh-Hant-TW, zh), as UTS #35 collation inheritance walks.
+    /// </summary>
+    private static string[] CandidateIds(string locale)
     {
-        if (!CldrData.TryResolveLocale(locale, out string id))
+        var ids = new List<string>();
+        void AddChain(string start)
         {
-            return "root";
+            for (string c = start; c.Length > 0;)
+            {
+                if (!ids.Contains(c))
+                {
+                    ids.Add(c);
+                }
+
+                int dash = c.LastIndexOf('-');
+                c = dash < 0 ? "" : c[..dash];
+            }
         }
 
-        int dash = id.IndexOf('-', StringComparison.Ordinal);
-        return dash < 0 ? id : id[..dash];
+        if (CldrData.TryResolveLocale(locale, out string stored))
+        {
+            AddChain(stored);
+        }
+
+        AddChain(locale);
+        ids.Add("root");
+        return [.. ids];
+    }
+
+    /// <summary>The collation types (CLDR names, standard and search excluded) a locale has tailorings for, its own and its parents', plus the root's.</summary>
+    internal static IEnumerable<string> TypesFor(string locale)
+    {
+        DataTree sup = CldrData.Supplemental;
+        var types = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string id in CandidateIds(locale))
+        {
+            foreach (string t in sup.GetKeys("collationTailoring", id))
+            {
+                if (t is not ("standard" or "search"))
+                {
+                    types.Add(t);
+                }
+            }
+        }
+
+        return types;
+    }
+
+    // The locale's default collation (CLDR defaultCollation): zh sorts by pinyin, zh-Hant by stroke, the rest by standard.
+    private static string DefaultType(string[] ids)
+    {
+        DataTree sup = CldrData.Supplemental;
+        foreach (string id in ids)
+        {
+            if (sup.GetString("collationDefault", id) is { } def)
+            {
+                return def;
+            }
+        }
+
+        return "standard";
     }
 
     // BCP 47 collation types to the names CLDR uses in its collation files.
-    private static string MapType(string? bcp47) => bcp47 switch
+    private static string? MapType(string? bcp47) => bcp47 switch
     {
-        null or "" or "standard" => "standard",
+        null or "" => null,
         "phonebk" => "phonebook",
         "trad" => "traditional",
         _ => bcp47,
     };
 
-    private static string? RulesFor(string language, string type)
+    private static (string Id, string Rules)? RulesFor(string[] ids, string type)
     {
-        DataTree sup = CldrData.Supplemental;
-        return sup.GetString("collationTailoring", language, type);
-    }
-
-    private static CollationTable TableFor(string language, string type)
-    {
-        string? rules = RulesFor(language, type);
-        if (rules is null && type == "search")
+        DataTree text = CldrData.CollationRuleText;
+        foreach (string id in ids)
         {
-            rules = RulesFor("root", "search");
-            language = "root";
+            if (text.GetString(id, type) is { } rules)
+            {
+                return (id, rules);
+            }
         }
 
-        string key = rules is null ? "root|standard" : language + "|" + type;
+        return null;
+    }
+
+    private static CollationTable TableFor(string[] ids, string type)
+    {
+        (string Id, string Rules)? found = RulesFor(ids, type);
+        if (found is null && type == "search")
+        {
+            found = RulesFor(["root"], "search");
+        }
+
+        string key = found is null ? "root|standard" : found.Value.Id + "|" + type;
         return Tables.GetOrAdd(key, _ =>
         {
             var table = new CollationTable(CldrData.Collation);
-            if (rules is not null)
+            if (found is not null)
             {
-                CollationRules.Apply(rules, table, ResolveImport);
+                CollationRules.Apply(found.Value.Rules, table, ResolveImport);
             }
 
             return table;
@@ -184,7 +245,8 @@ internal sealed class TextCollator
         }
 
         string lang = target[..marker];
-        return RulesFor(lang == "und" ? "root" : lang, MapType(target[(marker + 6)..]));
+        string[] ids = CandidateIds(lang == "und" ? "root" : lang);
+        return RulesFor(ids, MapType(target[(marker + 6)..]) ?? "standard")?.Rules;
     }
 
     /// <summary>The settings this collator was created with.</summary>

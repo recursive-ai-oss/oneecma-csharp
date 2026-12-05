@@ -115,35 +115,20 @@ internal static partial class IntlJs
     /// <summary>The collation types a locale's language has usable tailorings for, as BCP 47 type names (standard and search excluded).</summary>
     private static SortedSet<string> CollationTypes(string locale)
     {
-        string lang = locale.Split('-')[0];
         lock (CollationCache)
         {
-            if (CollationCache.TryGetValue(lang, out SortedSet<string>? cached))
+            if (CollationCache.TryGetValue(locale, out SortedSet<string>? cached))
             {
                 return cached;
             }
 
             var list = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (string type in CldrData.Supplemental.GetKeys("collationTailoring", lang))
+            foreach (string type in TextCollator.TypesFor(locale))
             {
-                if (type is "standard" or "search")
-                {
-                    continue;
-                }
-
-                string bcp = type switch { "phonebook" => "phonebk", "traditional" => "trad", _ => type };
-                try
-                {
-                    _ = TextCollator.Create(lang, new CollatorOptions { Collation = bcp });
-                    list.Add(bcp);
-                }
-                catch (FormatException)
-                {
-                    // A tailoring whose rules import data the engine does not carry is not offered.
-                }
+                list.Add(type switch { "phonebook" => "phonebk", "traditional" => "trad", _ => type });
             }
 
-            CollationCache[lang] = list;
+            CollationCache[locale] = list;
             return list;
         }
     }

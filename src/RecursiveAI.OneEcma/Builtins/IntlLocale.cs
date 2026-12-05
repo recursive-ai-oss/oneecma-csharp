@@ -234,7 +234,7 @@ internal static partial class IntlJs
             return new SortedSet<string>(StringComparer.Ordinal) { "emoji", "eor" };
         }
 
-        return CollationTypes(id.Language);
+        return CollationTypes(id.ToString());
     }
 
     private static JsValue Derived(Realm r, JsIntl source, bool maximize)

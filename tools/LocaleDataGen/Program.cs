@@ -79,8 +79,8 @@ internal sealed class Generator(string json, string common, string ucd, string t
         return dash < 0 ? "und" : loc[..dash];
     }
 
-    // Collation tailoring languages (CLDR common/collation/<lang>.xml).
-    private static readonly string[] CollationLanguages = ["root", "en", "es", "fr", "de", "pt"];
+    private Obj? _collationRules;
+    private Obj _collationDefaults = new();
 
     // (package, file, path inside main.<locale>, destination key)
     private static readonly (string Pkg, string File, string[] Path, string Dest)[] LocaleSources =
@@ -157,6 +157,7 @@ internal sealed class Generator(string json, string common, string ucd, string t
         }
 
         string core = Path.Combine(json, "cldr-core", "supplemental");
+        Emit("collation-rules.bin", TreeWriter.Write(_collationRules!));
         Emit("plurals.bin", Plurals.Write(Path.Combine(core, "plurals.json"), Path.Combine(core, "ordinals.json")));
         Emit("collation.bin", Collation.Write(Path.Combine(common, "uca", "allkeys_CLDR.txt"), ucd));
         Emit("breaks.bin", Breaks.Write(ucd));
@@ -436,7 +437,10 @@ internal sealed class Generator(string json, string common, string ucd, string t
         sup.Members["bcp47"] = bcp;
         sup.Members["zoneRegions"] = ZoneRegions(bcp);
         sup.Members["windowsZones"] = WindowsZones(json);
-        sup.Members["collationTailoring"] = Tailorings();
+        (Obj index, Obj rules) = Tailorings();
+        sup.Members["collationTailoring"] = index;
+        sup.Members["collationDefault"] = _collationDefaults;
+        _collationRules = rules;
         return sup;
     }
 
@@ -518,20 +522,25 @@ internal sealed class Generator(string json, string common, string ucd, string t
         return o;
     }
 
-    // Rule text of each non-draft, non-alternate <collation> of the six locales' languages, comments removed.
-    private Obj Tailorings()
+    // Rule text of every <collation> of every CLDR collation file (common/collation/*.xml), keyed by locale id ("zh-Hant", root as "root")
+    // and type ("standard", "phonebook", "pinyin", ...). Alternates (alt="short", "proposed") are left out. The text is stored in its own
+    // blob, loaded when a collator needs a tailoring; the supplemental data only lists which types each locale has.
+    private (Obj Index, Obj Rules) Tailorings()
     {
-        var result = new Obj();
-        foreach (string lang in CollationLanguages)
+        _collationDefaults = new Obj();
+        var index = new Obj();
+        var rules = new Obj();
+        foreach (string path in Directory.GetFiles(Path.Combine(common, "collation"), "*.xml").Order(StringComparer.Ordinal))
         {
-            string path = Path.Combine(common, "collation", lang + ".xml");
-            if (!File.Exists(path))
+            string id = Path.GetFileNameWithoutExtension(path).Replace('_', '-');
+            var perType = new Obj();
+            var perTypeIndex = new Obj();
+            var doc = XDocument.Load(path, LoadOptions.None);
+            if (doc.Descendants("defaultCollation").FirstOrDefault()?.Value is { Length: > 0 } def)
             {
-                continue;
+                _collationDefaults.Members[id] = new Str(def);
             }
 
-            var perType = new Obj();
-            var doc = XDocument.Load(path, LoadOptions.None);
             foreach (XElement c in doc.Descendants("collation"))
             {
                 if (c.Attribute("alt") is not null)
@@ -540,29 +549,31 @@ internal sealed class Generator(string json, string common, string ucd, string t
                 }
 
                 string type = (string?)c.Attribute("type") ?? "standard";
-
-                // Of the root file only the search rules are kept; eor, emoji and the Han tailorings are not supported collations.
-                if (lang == "root" && type != "search")
+                string? text = c.Element("cr")?.Value;
+                if (text is null)
                 {
                     continue;
                 }
 
-                string? rules = c.Element("cr")?.Value;
-                if (rules is null)
-                {
-                    continue;
-                }
-
-                var lines = rules.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#');
+                var lines = text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#');
                 perType.Members[type] = new Str(string.Join('\n', lines));
+                if (!type.StartsWith("private-", StringComparison.Ordinal))
+                {
+                    perTypeIndex.Members[type] = new Str("");
+                }
             }
 
             if (perType.Members.Count > 0)
             {
-                result.Members[lang] = perType;
+                rules.Members[id] = perType;
+            }
+
+            if (perTypeIndex.Members.Count > 0)
+            {
+                index.Members[id] = perTypeIndex;
             }
         }
 
-        return result;
+        return (index, rules);
     }
 }

@@ -102,7 +102,7 @@ internal sealed partial class DateTimeFormatService
         string hcDefault = HourCycleOfPattern(svc._data.GetString("gregorian", "timeFormats", "short") ?? "HH:mm");
         string? hc = options.Hour12 switch
         {
-            true => hcKey is "h11" or "h12" ? hcKey : "h12",
+            true => hcKey is "h11" or "h12" ? hcKey : TwelveHourCycle(svc._data),
             false => hcKey is "h23" or "h24" ? hcKey : "h23",
             null => hcKey ?? hcDefault,
         };
@@ -225,6 +225,13 @@ internal sealed partial class DateTimeFormatService
         }
 
         return true;
+    }
+
+    // The 12-hour cycle of a locale (ECMA-402 [[hourCycle12]]): the hour letter of its "hm" format, so Japanese counts 0 to 11 (h11).
+    private static string TwelveHourCycle(DataTree data)
+    {
+        string cycle = HourCycleOfPattern(data.GetString("gregorian", "dateTimeFormats", "availableFormats", "hm") ?? "h:mm a");
+        return cycle is "h11" or "h12" ? cycle : "h12";
     }
 
     private static string HourCycleOfPattern(string pattern)

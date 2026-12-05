@@ -27,6 +27,9 @@ internal static class CldrData
     /// <summary>Supplemental data: likely subtags, aliases, parent locales, currency, week and time data, and more.</summary>
     internal static DataTree Supplemental => GetTree("supplemental", "supplemental.bin", null);
 
+    /// <summary>The collation tailoring rule text of every locale: locale id, then collation type, then the UTS #35 rules.</summary>
+    internal static DataTree CollationRuleText => GetTree("collation-rules", "collation-rules.bin", null);
+
     /// <summary>Cardinal and ordinal plural rules for every language CLDR has rules for.</summary>
     internal static PluralData Plurals
     {

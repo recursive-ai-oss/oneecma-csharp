@@ -123,6 +123,21 @@ internal sealed class CollationTable
 
     internal CollationTable(CollationData root) => _root = root;
 
+    /// <summary>Rules of the tailoring that use constructs the engine does not implement and were skipped.</summary>
+    internal int SkippedRules { get; set; }
+
+    /// <summary><c>[alternate shifted]</c>: the locale ignores spaces and punctuation unless the caller asks otherwise (Thai).</summary>
+    internal bool AlternateShifted { get; set; }
+
+    /// <summary><c>[backwards 2]</c>: secondary differences are compared from the end of the string (Canadian French).</summary>
+    internal bool BackwardsSecondary { get; set; }
+
+    /// <summary><c>[caseFirst upper|lower]</c> default of the tailoring, or null.</summary>
+    internal string? CaseFirst { get; set; }
+
+    /// <summary><c>[reorder ...]</c>: script and symbol group codes in the order they sort first.</summary>
+    internal List<string> Reorder { get; } = [];
+
     /// <summary>The root table underneath the tailorings.</summary>
     internal CollationData Root => _root;
 

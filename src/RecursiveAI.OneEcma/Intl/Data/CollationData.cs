@@ -126,6 +126,56 @@ internal sealed class CollationData
         }
     }
 
+    private int _maxExplicitPrimary = -1;
+    private int _maxVariablePrimary = -1;
+
+    /// <summary>The largest primary weight of an element with its own table entry (below the implicit weights): UTS #35 <c>[last regular]</c>.</summary>
+    internal int LastRegularPrimary
+    {
+        get
+        {
+            if (_maxExplicitPrimary < 0)
+            {
+                Scan();
+            }
+
+            return _maxExplicitPrimary;
+        }
+    }
+
+    /// <summary>The largest primary weight of a variable element (spaces, punctuation, symbols): UTS #35 <c>[last variable]</c>.</summary>
+    internal int LastVariablePrimary
+    {
+        get
+        {
+            if (_maxVariablePrimary < 0)
+            {
+                Scan();
+            }
+
+            return _maxVariablePrimary;
+        }
+    }
+
+    private void Scan()
+    {
+        int max = 0, maxVar = 0;
+        foreach (CollationElement[] ces in _singles.Values.Concat(_contractions.Values))
+        {
+            foreach (CollationElement e in ces)
+            {
+                max = Math.Max(max, e.Primary);
+                if (e.Variable)
+                {
+                    maxVar = Math.Max(maxVar, e.Primary);
+                }
+            }
+        }
+
+        _maxVariablePrimary = maxVar;
+        _maxExplicitPrimary = max;
+    }
+
     /// <summary>The decimal value (0-9) of a code point with general category Nd, or -1.</summary>
     internal int DecimalDigitValue(int cp)
     {
