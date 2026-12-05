@@ -98,12 +98,8 @@ internal sealed partial class DateTimeFormatService
             }
 
             // AdjustDateTimeStyleFormat: keep the style's format when it only uses fields this type has, else the closest format that does.
-            DateTimeFormatOptions have = new()
-            {
-                Weekday = Weekday, Era = Era, Year = Year, Month = Month, Day = Day, DayPeriod = DayPeriod, Hour = Hour, Minute = Minute, Second = Second,
-                FractionalSecondDigits = FractionalSecondDigits,
-            };
-            bool conflict = TimeZoneName is not null || AllFields.Any(f => Has(have, f) && Array.IndexOf(allowed, f) < 0);
+            DateTimeFormatOptions have = FieldsOfPattern();
+            bool conflict = have.TimeZoneName is not null || AllFields.Any(f => Has(have, f) && Array.IndexOf(allowed, f) < 0);
             if (!conflict)
             {
                 return Make(src, "any", "date", false);

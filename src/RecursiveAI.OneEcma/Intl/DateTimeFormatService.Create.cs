@@ -127,7 +127,6 @@ internal sealed partial class DateTimeFormatService
             svc.DateStyle = options.DateStyle;
             svc.TimeStyle = options.TimeStyle;
             svc.BuildStyled(options.DateStyle, options.TimeStyle, hc, hcRequested);
-            svc.ResolveFromPattern();
             return svc;
         }
 
@@ -351,6 +350,26 @@ internal sealed partial class DateTimeFormatService
         }
 
         return null;
+    }
+
+    /// <summary>The component fields a pattern shows, for deciding how a style's format applies to a Temporal type; unlike the resolved options, a styled format has them.</summary>
+    private DateTimeFormatOptions FieldsOfPattern()
+    {
+        int fraction = 0;
+        foreach (PatternToken t in _tokens)
+        {
+            if (t.Letter == 'S')
+            {
+                fraction = t.Count;
+            }
+        }
+
+        return new DateTimeFormatOptions
+        {
+            Weekday = Scan(Pattern, WeekdayItems), Era = Scan(Pattern, EraItems), Year = Scan(Pattern, YearItems), Month = Scan(Pattern, MonthItems),
+            Day = Scan(Pattern, DayItems), DayPeriod = Scan(Pattern, DayPeriodItems), Hour = Scan(Pattern, HourItems), Minute = Scan(Pattern, MinuteItems),
+            Second = Scan(Pattern, SecondItems), TimeZoneName = Scan(Pattern, ZoneItems), FractionalSecondDigits = fraction > 0 ? fraction : null,
+        };
     }
 
     /// <summary>Reads the resolved component options back from the chosen pattern (ECMA-402 11.1.2: the pattern, not the request, decides).</summary>
