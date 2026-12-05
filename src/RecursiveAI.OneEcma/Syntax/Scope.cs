@@ -185,6 +185,9 @@ public sealed class Scope
     /// <summary>For Catch scopes: true when the parameter is a plain identifier (B.3.4 allows <c>var</c> with the same name).</summary>
     internal bool SimpleCatchParameter;
 
+    /// <summary>True for an arrow function's scope: it has no arguments object, so B.3.2.1 may hoist a block function named arguments.</summary>
+    internal bool IsArrowFunction;
+
     /// <summary>For function scopes: names of parameters, for the B.3.2 exclusion.</summary>
     internal bool HasParameterExpressions;
 

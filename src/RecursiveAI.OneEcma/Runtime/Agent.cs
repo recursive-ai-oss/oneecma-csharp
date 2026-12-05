@@ -162,6 +162,9 @@ internal sealed class Agent
 
     internal Realm Realm = null!;
 
+    /// <summary>The next ticket of [[AsyncEvaluationOrder]] (16.2.1.5.3): modules waiting on top-level await run their dependents in ticket order.</summary>
+    internal long ModuleAsyncCounter;
+
     /// <summary>The root of shapes for objects with a null prototype; per agent so engines on different threads share no mutable shape state.</summary>
     internal Shape NullProtoRoot => _nullProtoRoot ??= new(null, default, 0, null, false);
 
@@ -199,6 +202,9 @@ internal sealed class Agent
     internal long Fuel;
 
     internal readonly Queue<Action> Jobs = new();
+
+    /// <summary>Set when the host owns the job queue (<see cref="IJsJobQueueHost"/>): jobs go to it instead of <see cref="Jobs"/>.</summary>
+    internal LoggedJobs? JobHost;
 
     /// <summary>Called when the job queue is empty; returns true if it made progress (queued jobs or settled promises), so the loop runs again. Atomics.waitAsync uses it to expire timeouts on virtual time.</summary>
     internal Func<bool>? IdleHook;
@@ -515,7 +521,7 @@ internal sealed class Agent
     // V8 leaves these constructors out of the trace of the error they raise or create.
     private static readonly HashSet<string> HiddenConstructors =
     [
-        "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "Array", "Proxy",
+        "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "SuppressedError", "Array", "Proxy",
     ];
 
     private static StackFrameInfo? NativeInfo(NativeFunction fn, JsValue thisValue, bool isNew)
@@ -540,10 +546,17 @@ internal sealed class Agent
         _allocated = Math.Max(0, _allocated - bytes);
     }
 
-    internal void EnqueueJob(Action job)
+    internal void EnqueueJob(Action job, bool cleanup = false)
     {
         // 9.5 HostEnqueuePromiseJob: a queued job is retained until it runs, so a loop that queues without yielding grows without bound.
         Alloc(JobBytes);
+        if (JobHost is { } owner)
+        {
+            // 9.5, 9.13: the host owns the queue and decides when the job runs.
+            owner.Enqueue(Realm, cleanup ? HostJobKind.FinalizationCleanup : HostJobKind.Promise, job);
+            return;
+        }
+
         Jobs.Enqueue(job);
         Host.JobEnqueued();
     }
@@ -551,8 +564,13 @@ internal sealed class Agent
     /// <summary>Runs queued jobs until the queue is empty (HostEnqueuePromiseJob consumer).</summary>
     internal void RunJobs()
     {
-        // ClearKeptObjects (9.10.3): the synchronous run that led here has ended, and so has each job below.
-        _weak?.ClearKept();
+        // ClearKeptObjects (9.10.3): the synchronous run that led here has ended, and so has each job below. A host that owns the job
+        // queue calls it itself, at the end of its microtask checkpoint.
+        if (JobHost is null)
+        {
+            _weak?.ClearKept();
+        }
+
         while (true)
         {
             while (Jobs.Count > 0)

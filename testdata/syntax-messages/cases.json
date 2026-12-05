@@ -865,5 +865,493 @@
   "src": "async function f(){ function g(){ await 1 } }",
   "message": "await is only valid in async functions and the top level bodies of modules",
   "line": 1
+ },
+ {
+  "src": "using x = null;",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "{ using x = null; }",
+  "ok": true
+ },
+ {
+  "src": "{ using x; }",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "{ using x = 1, y; }",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "{ using [a] = null; }",
+  "ok": true
+ },
+ {
+  "src": "{ using {a} = null; }",
+  "message": "Unexpected token '{'",
+  "line": 1
+ },
+ {
+  "src": "{ using x = null, [a] = null; }",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "{ using x = null, {a} = null; }",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "if (1) using x = null;",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "while (0) using x = null;",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "label: using x = null;",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "switch (1) { case 1: using x = null; }",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "switch (1) { default: using x = null; }",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "switch (1) { case 1: { using x = null; } }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = null; using x = null; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "{ let x; using x = null; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "{ using x = null; var x; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "{ using let = null; }",
+  "message": "let is disallowed as a lexically bound name",
+  "line": 1
+ },
+ {
+  "src": "{ using\nx = null; }",
+  "ok": true
+ },
+ {
+  "src": "{ using in x }",
+  "ok": true
+ },
+ {
+  "src": "{ using instanceof x }",
+  "ok": true
+ },
+ {
+  "src": "{ using of = null }",
+  "ok": true
+ },
+ {
+  "src": "{ using await = null }",
+  "ok": true
+ },
+ {
+  "src": "function f() { using await = null }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { using await = null }",
+  "message": "Unexpected reserved word",
+  "line": 1
+ },
+ {
+  "src": "function* g() { using yield = null }",
+  "message": "Unexpected identifier 'yield'",
+  "line": 1
+ },
+ {
+  "src": "'use strict'; { using yield = null }",
+  "message": "Unexpected strict mode reserved word",
+  "line": 1
+ },
+ {
+  "src": "for (using x of []) ;",
+  "ok": true
+ },
+ {
+  "src": "for (using x in []) ;",
+  "message": "Invalid 'using' in for-in loop",
+  "line": 1
+ },
+ {
+  "src": "for (using x = null;;) break;",
+  "ok": true
+ },
+ {
+  "src": "for (using x = null of []) ;",
+  "message": "for-of loop variable declaration may not have an initializer.",
+  "line": 1
+ },
+ {
+  "src": "for (using x;;) break;",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "for (using of of []) ;",
+  "message": "Unexpected token ']'",
+  "line": 1
+ },
+ {
+  "src": "for (using of = null;;) break;",
+  "ok": true
+ },
+ {
+  "src": "for (using of []) ;",
+  "ok": true
+ },
+ {
+  "src": "for (using in {}) ;",
+  "ok": true
+ },
+ {
+  "src": "for (using x of [], []) ;",
+  "message": "Unexpected token ','",
+  "line": 1
+ },
+ {
+  "src": "for (using [a] of []) ;",
+  "ok": true
+ },
+ {
+  "src": "for (using x, y of []) ;",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "for (using of in {}) ;",
+  "message": "Unexpected token 'in'",
+  "line": 1
+ },
+ {
+  "src": "for (using\nx of []) ;",
+  "message": "Unexpected identifier 'x'",
+  "line": 2
+ },
+ {
+  "src": "async function f() { for await (using x of []) ; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { for await (await using x of []) ; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { for (await using x of []) ; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { for (await using x of y, z) ; }",
+  "message": "Unexpected token ','",
+  "line": 1
+ },
+ {
+  "src": "async function f() { for (await using x in {}) ; }",
+  "message": "Invalid 'using' in for-in loop",
+  "line": 1
+ },
+ {
+  "src": "async function f() { for (await using of of []) ; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { for (await using x = null;;) break; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { { await using x = null; } }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { { await using x; } }",
+  "message": "Missing initializer in await using declaration",
+  "line": 1
+ },
+ {
+  "src": "async function f() { { await using [x] = null; } }",
+  "message": "Invalid left-hand side in assignment",
+  "line": 1
+ },
+ {
+  "src": "async function f() { { await using\nx = null; } }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { { await\nusing x = null; } }",
+  "message": "Unexpected identifier 'x'",
+  "line": 2
+ },
+ {
+  "src": "async function f() { await using x = null; }",
+  "ok": true
+ },
+ {
+  "src": "function f() { { await using x = null; } }",
+  "message": "await is only valid in async functions and the top level bodies of modules",
+  "line": 1
+ },
+ {
+  "src": "function f() { using x = null; }",
+  "ok": true
+ },
+ {
+  "src": "class C { static { using x = null; } }",
+  "ok": true
+ },
+ {
+  "src": "class C { static { await using x = null; } }",
+  "message": "Unexpected reserved word",
+  "line": 1
+ },
+ {
+  "src": "async function f() { if (1) await using x = null; }",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "async function f() { label: await using x = null; }",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "async function f() { switch (1) { case 1: await using x = null; } }",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "async function f() { await using using = null }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { { using await = null } }",
+  "message": "Unexpected reserved word",
+  "line": 1
+ },
+ {
+  "src": "async function f() { { await using await = null } }",
+  "message": "Unexpected reserved word",
+  "line": 1
+ },
+ {
+  "src": "() => { using x = null; }",
+  "ok": true
+ },
+ {
+  "src": "async () => { await using x = null; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { await using(x); }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { await using; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { await using + 1; }",
+  "ok": true
+ },
+ {
+  "src": "var using; { using = 1; }",
+  "ok": true
+ },
+ {
+  "src": "var using; { using\nx }",
+  "ok": true
+ },
+ {
+  "src": "var using, x; { using\n[x] = [1] }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = null; } using x = null;",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "using\nusing x = null",
+  "message": "Unexpected identifier 'x'",
+  "line": 2
+ },
+ {
+  "src": "{ using x = null\nusing y = null }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = null using y = null }",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "{ using x = function(){} }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = null, y = null, z = null; }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = null, x = null; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "function f(x) { using x = null; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "function f() { using x = null; var x; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "function f() { var x; using x = null; }",
+  "message": "Identifier 'x' has already been declared",
+  "line": 1
+ },
+ {
+  "src": "{ using x = 1; { using x = 2; } }",
+  "ok": true
+ },
+ {
+  "src": "{ async function using() {} using x = 1 }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = await y }",
+  "message": "await is only valid in async functions and the top level bodies of modules",
+  "line": 1
+ },
+ {
+  "src": "async function f() { using x = await y }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { await using x = await y }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = yield }",
+  "ok": true
+ },
+ {
+  "src": "function* g() { using x = yield 1; }",
+  "ok": true
+ },
+ {
+  "src": "{ using usingx = 1 }",
+  "ok": true
+ },
+ {
+  "src": "{ using x = null /* c */ ; }",
+  "ok": true
+ },
+ {
+  "src": "{ using /* \n */ x = null; }",
+  "ok": true
+ },
+ {
+  "src": "async function f() { { await /* \n */ using x = null; } }",
+  "message": "Unexpected identifier 'x'",
+  "line": 2
+ },
+ {
+  "src": "async function f() { { await using /* \n */ x = null; } }",
+  "ok": true
+ },
+ {
+  "src": "1 using",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "a using",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "x = using using",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "[using using]",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "({ using x })",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "{ using using }",
+  "message": "Missing initializer in using declaration",
+  "line": 1
+ },
+ {
+  "src": "using using",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "using x y",
+  "message": "Unexpected identifier 'x'",
+  "line": 1
+ },
+ {
+  "src": "var using; using y",
+  "message": "Unexpected identifier 'y'",
+  "line": 1
+ },
+ {
+  "src": "function using(){} using y",
+  "message": "Unexpected identifier 'y'",
+  "line": 1
+ },
+ {
+  "src": "{ using x = 1 using }",
+  "message": "Unexpected token 'using'",
+  "line": 1
+ },
+ {
+  "src": "f(using using)",
+  "message": "missing ) after argument list",
+  "line": 1
+ },
+ {
+  "src": "a = using b",
+  "message": "Unexpected identifier 'b'",
+  "line": 1
  }
 ]

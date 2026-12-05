@@ -51,7 +51,7 @@ n('ArrayPattern', 'Node', 'An array destructuring pattern.', ('IReadOnlyList<Nod
 n('ObjectPattern', 'Node', 'An object destructuring pattern.', ('IReadOnlyList<Node>','Properties','<see cref="Property"/> nodes and a final <see cref="RestElement"/>.'))
 n('AssignmentPattern', 'Node', 'A pattern with a default value.', ('Node','Left','The pattern.'), ('Expression','Right','The default.'))
 n('RestElement', 'Node', 'A rest parameter or rest element.', ('Node','Argument','The pattern collecting the rest.'))
-n('VariableDeclaration', S, 'A <c>var</c>, <c>let</c> or <c>const</c> declaration.', ('VarKind','DeclarationKind','The keyword.'), ('IReadOnlyList<VariableDeclarator>','Declarations','The declarators.'))
+n('VariableDeclaration', S, 'A <c>var</c>, <c>let</c>, <c>const</c>, <c>using</c> or <c>await using</c> declaration.', ('VarKind','DeclarationKind','The keyword.'), ('IReadOnlyList<VariableDeclarator>','Declarations','The declarators.'))
 n('VariableDeclarator', 'Node', 'One binding of a declaration.', ('Node','Id','The binding pattern.'), ('Expression?','Init','The initializer.'))
 n('ExpressionStatement', S, 'An expression used as a statement.', ('Expression','Expression','The expression.'), ('string?','Directive','For a directive prologue entry, its raw text between the quotes; otherwise <see langword="null"/>.'))
 n('BlockStatement', S, 'A <c>{ }</c> block or function body.', ('IReadOnlyList<Node>','Body','The statements.'), ('Scope?','Scope','The block scope; null for a function body (the function scope holds its declarations).'))

@@ -343,6 +343,9 @@ public class RealmAreaTests
     [InlineData("Object.freeze(Object.prototype); Object.isFrozen(Object.prototype) && Object.isFrozen(Function.prototype) === false")]
     [InlineData("Object.setPrototypeOf(Function.prototype, { extra: 1 }); (function () {}).extra + ',' + Object.getOwnPropertyNames(Function.prototype)")]
     [InlineData("for (var k in globalThis) {} ; var seen = []; for (var k in globalThis) seen.push(k); seen.join()")]
+    [InlineData("const s = new DisposableStack(); let n = 0; s.defer(() => n++); s.dispose(); new SuppressedError(1, 2, 'm').suppressed + ',' + n + ',' + typeof Symbol.dispose + ',' + typeof Iterator.prototype[Symbol.dispose] + ',' + typeof Atomics.pause")]
+    [InlineData("Reflect.ownKeys(Iterator.prototype).map(String).join() + Reflect.ownKeys(Object.getPrototypeOf(Object.getPrototypeOf(async function* () {}.prototype))).map(String).join()")]
+    [InlineData("Object.getOwnPropertyNames(globalThis).filter(n => /Dispos|Suppress/.test(n)).join() + Object.getPrototypeOf(SuppressedError) .name")]
     public void LazyAndEagerRealmsBehaveTheSame(string script)
     {
         (string lazy, string eager) = Both(script);

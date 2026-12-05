@@ -149,6 +149,16 @@ internal static class Generators
         JsValue received = st[sp - 1];
         ResumeMode mode = f.Mode;
         JsValue inner;
+        bool unwrapped = false;
+        if (f.AwaitedInStar && f.StarUnwrap)
+        {
+            // 27.6.3.7: the awaited return value comes back as a return completion, a rejection as a throw completion.
+            f.AwaitedInStar = false;
+            f.StarUnwrap = false;
+            mode = f.Mode == ResumeMode.Throw ? ResumeMode.Throw : ResumeMode.Return;
+            unwrapped = true;
+        }
+
         if (f.AwaitedInStar)
         {
             f.AwaitedInStar = false;
@@ -164,6 +174,13 @@ internal static class Generators
         }
         else
         {
+            if (isAsync && mode == ResumeMode.Return && !unwrapped)
+            {
+                // 27.6.3.7 step 2: AsyncGeneratorYield awaits a return resumption before yield* sees it.
+                f.StarUnwrap = true;
+                return new YieldStarResult(YieldStarKind.Await, received);
+            }
+
             f.Mode = ResumeMode.Next;
             switch (mode)
             {

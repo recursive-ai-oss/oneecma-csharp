@@ -1,0 +1,8 @@
+error[TypeError]: An object is expected with `using` declarations
+ --> case.js:2:16
+  |
+2 |   using conn = 42;
+  |                ^^ `conn` is number 42, but `using` needs an object
+  |
+  = help: use an object with a `[Symbol.dispose]()` method, or null or undefined to skip the resource
+  = stack: f (case.js:2) ← <top-level> (case.js:4)

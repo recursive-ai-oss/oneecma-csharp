@@ -57,6 +57,33 @@ JsValue max = realm.Call(realm.Get(math, "max"), JsValue.Undefined, JsValue.From
 `engine.CreateRealm()` returns a second realm with its own `Object`, `Array`, … and global. `realm.Evaluate(source, name)` runs a script
 in it. Values move between realms freely; each function runs in the realm it was created in. Limits and the job queue are the engine's.
 
+Realms are numbered in creation order (the engine's first realm is 0), and everything the host does through a `JsRealm` (`Get`, `Set`,
+`Call`, `Construct`, `Evaluate`, …) names its realm in the record log, so a page with iframes records and replays with any number of
+realms, including a host calling a function of one realm with a function of another. Create the realms a page starts with in
+`ScriptEngineOptions.Configure`; a realm created while script runs (an iframe element) is recorded as a call and replays.
+
+## Objects that cross, and replay
+
+Every object or function that reaches .NET (a host function's receiver and arguments, the result of `Get`, `Call`, `Construct`, `Evaluate`
+and `Await`, a settled value, the promise a rejection tracker names) gets a number the first time it does, and so does what a host
+function hands back to script. A host that keeps such an object can use it later from anywhere on the engine's thread: `Call`, `Construct`,
+`Get`, `Set`, `Has`, `Delete`, `DefineData`, `DefineAccessor`, `OwnKeys`, `GetPrototypeOf`, `JsPromise.Resolve`/`Reject`/`Result`/`OnSettled`
+are all recorded, and a replay repeats them. Arguments may be data, objects that have a number, or plain objects the host just made that hold
+either (an event `{ type, target: wrapper }`).
+
+```csharp
+JsValue onclick = realm.Get(el.Wrapper, "onclick");              // event handler stored by script, read later
+JsObject ev = realm.NewObject();                                  // private to the host until it crosses
+realm.DefineData(ev, "type", JsValue.FromString("click"));
+realm.DefineData(ev, "target", JsValue.FromObject(el.Wrapper));   // a wrapper script already received
+realm.Call(onclick, JsValue.FromObject(el.Wrapper), JsValue.FromObject(ev));
+```
+
+A function or wrapper the host made itself (`NewFunction`, `NewHostObject`) cannot be called, or passed to a call, from outside a host
+function until it has crossed (a host function returned it to script, or script handed it back to a host function). Inside a host
+function it is allowed, and makes that function run again in a replay (`docs/record-log.md`). The record log lists what is left.
+
+
 ## Promises, jobs, tasks
 
 ```csharp
@@ -77,7 +104,10 @@ JsValue w = await engine.EvaluateAsync("(async () => 1 + 1)()");  // also waits 
 - A task returned by a host function becomes a promise (`JsMarshal.FromTask`). While the host method runs, a synchronization context
   routes its `await` continuations back to the engine's thread, so the callbacks it makes into script are safe; they run when the
   engine is pumped. The host that calls `Evaluate` (not `EvaluateAsync`) must pump with `RunUntilIdle`/`Await`.
-- Unhandled rejections end a run with the rejection's `JsException` unless `ScriptEngineOptions.ThrowOnUnhandledRejection` is false.
+- Unhandled rejections end a run with the rejection's `JsException` unless `ScriptEngineOptions.ThrowOnUnhandledRejection` is false, or the host
+  owns the job queue and says it tracks rejections (below).
+- A task may settle with something that is not data (a wrapper object, a function, another promise). The record log then makes the host
+  function that started it run again in a replay, so keep such host functions deterministic and defined in `Configure`.
 - A host task may be complete when it reaches the engine (`Task.FromResult`, a cached task, an `async` method with a synchronous fast path), faulted
   or cancelled, or throw before it returns a task. All of them become a promise that is settled (fulfilled or rejected with the .NET exception as
   a script `Error`) before the call returns, and all of them record and replay exactly like a task that finishes later.
@@ -85,6 +115,42 @@ JsValue w = await engine.EvaluateAsync("(async () => 1 + 1)()");  // also waits 
   `= note: explanation unavailable: <reason>`: the run cannot be replayed (with the reason from `RecordLog.NotReplayableReason`), the replay
   diverged from the recorded run (with what differed), the replay did not fail the same way, or the rejected promise was not the result
   of an entry call. The error and its headline are never replaced.
+
+## Host-owned job queue
+
+By default the engine drains its own job queue at the end of every entry call. A host with an event loop (a web runtime) owns the queue
+instead: it implements `IJsJobQueueHost` on the object it passes as `ScriptEngineOptions.Host`, and promise jobs, `queueMicrotask`
+callbacks and its own microtasks share one FIFO (HTML "perform a microtask checkpoint").
+
+```csharp
+sealed class Loop : DefaultHost, IJsJobQueueHost
+{
+    public Queue<Action> Microtasks = new();
+    public void EnqueuePromiseJob(HostJob job) => Microtasks.Enqueue(() => job.Run());            // HostEnqueuePromiseJob
+    public void EnqueueFinalizationRegistryCleanupJob(HostJob job) => Tasks.Enqueue(() => job.Run());
+    public bool TracksRejections => true;                       // the host decides what an unhandled rejection means
+    public override void PromiseRejectionTracker(JsObject p, bool handled) { /* unhandledrejection / rejectionhandled */ }
+}
+// after a script: while (loop.Microtasks.TryDequeue(out var m)) m();  engine.ClearKeptObjects();
+```
+
+- `HostJob.Run()` (or `ScriptEngine.RunJob(job)`) runs one job as an entry call: limits apply, a throwing job is a `JsException` with its report,
+  and the weak-collection point after it works as after any entry call. The jobs are numbered in the order the engine queued them.
+- `MakeJobCallback(callback, realm)` and `CallJobCallback(callback, this, args)` are HostMakeJobCallback and HostCallJobCallback (ECMA-262 9.5): the
+  engine calls the first when a promise reaction (or a thenable resolution) captures a function, and the second to run it inside the job. Keep
+  the incumbent realm in the object `MakeJobCallback` returns (`HostJobCallback.HostDefined`); an override of `CallJobCallback` calls
+  `callback.Invoke(thisValue, args)` once. The defaults keep nothing and call the function.
+- `PromiseRejectionTracker(promise, handled)` is HostPromiseRejectionTracker: `false` for "reject" (no handler yet), `true` for "handle" (a handler was
+  added later). With `TracksRejections` the engine never throws an unhandled rejection at the end of an entry call; without it (and for hosts that
+  do not implement the interface) `ThrowOnUnhandledRejection` works as before.
+- A module load the host finishes later (or from another thread) is handed over on the engine's thread when the host pumps (`RunHostCompletions`) as a `HostJob` of kind `ModuleLoad`, through `EnqueueModuleLoadJob` (default: the promise-job FIFO); `HostJob.Run()` delivers the module, which is then parsed, linked and evaluated as an entry call. Its `Id` is the load request's number.
+- `engine.ClearKeptObjects()` is ClearKeptObjects (9.10.3): call it when the checkpoint ends, so a `WeakRef`'s target can be collected. An engine
+  that runs its own queue calls it after every job. The cleanup of a `FinalizationRegistry` is the host's to schedule
+  (`EnqueueFinalizationRegistryCleanupJob`), a macrotask rather than a microtask if it likes. Which targets died is still named at a collection
+  point (`WantsWeakCollection`), never by garbage-collector timing.
+- Record and replay: the log starts with a marker that the host owns the queue; each job the host runs is an entry (`HostJob`, then its number), so a
+  replay, which has no host, runs the same jobs in the host's order. A host's own microtasks are recorded as the calls they make into the engine.
+  The host methods above are not run in a replay; they must not call into the engine except through `HostJobCallback.Invoke`.
 
 ## Running code as an async function body
 
@@ -162,7 +228,7 @@ public override void HostLoadImportedModule(ModuleLoadRequest request)
 
 ### Import attributes
 
-The attributes of `import x from "m" with { type: "json" }`, `export … from … with {…}` and `import("m", { with: {…} })` reach the host in `request.Attributes`; two requests for one specifier with different attributes are different module requests with different records (ECMA-262 16.2.1.3). `IJsHost.SupportedImportAttributes` is HostGetSupportedImportAttributes: a web host returns `["type"]`. A request that uses another key is not given to the host; the import fails with a `TypeError` `Import attribute "k" with value "v" is not supported in '<specifier>'` (Node's wording) and a report that points at the import. The default (null) accepts every key and passes it through. What a value means is the host's: `type: "json"` is answered with `CompleteJson` and a module of another type with `Fail` (Node says `Module "x" is not of type "json"`; a browser throws a `TypeError` too). The engine does not check that a source text module was not asked for as JSON.
+The attributes of `import x from "m" with { type: "json" }`, `export … from … with {…}` and `import("m", { with: {…} })` reach the host in `request.Attributes`; two requests for one specifier with different attributes are different module requests with different records (ECMA-262 16.2.1.3). `IJsHost.SupportedImportAttributes` is HostGetSupportedImportAttributes: a web host returns `["type"]`. A request that uses another key is not given to the host; the import fails (a `SyntaxError` for a static import, ECMA-262 16.2.1.5.1.1; a `TypeError` for `import()`) with `Import attribute "k" with value "v" is not supported in '<specifier>'` (Node's wording) and a report that points at the import. The default (null) accepts every key and passes it through. What a value means is the host's: `type: "json"` is answered with `CompleteJson` and a module of another type with `Fail` (Node says `Module "x" is not of type "json"`; a browser throws a `TypeError` too). The engine does not check that a source text module was not asked for as JSON.
 
 ### Synthetic modules
 

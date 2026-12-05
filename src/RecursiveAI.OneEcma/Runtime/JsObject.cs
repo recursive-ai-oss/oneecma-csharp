@@ -526,6 +526,13 @@ public class JsObject
         }
 
         JsObject? getter = ((AccessorPair)Slots[slot].Ref!).Getter;
+        if (getter is NativeFunction { IsThrowTypeError: true } && key.String == "caller" && receiver.Ref is ScriptFunction legacy && legacy.HasLegacyCaller)
+        {
+            // Legacy Function caller extension (the "caller" feature): a sloppy function reports who is calling it.
+            value = legacy.LegacyCaller();
+            return true;
+        }
+
         value = getter is null ? default : getter.Call(receiver, default);
         return true;
     }

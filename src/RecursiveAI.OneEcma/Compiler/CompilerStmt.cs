@@ -15,11 +15,30 @@ internal sealed partial class Compiler
 {
     // ---- statements ---------------------------------------------------------------------------
 
-    private void Statements(IEnumerable<Node> list)
+    private void Statements(IEnumerable<Node> list, (int Start, int End)? closer = null)
     {
-        foreach (Node s in list)
+        List<Node> items = list as List<Node> ?? [.. list];
+        bool any = false;
+        bool async = false;
+        foreach (Node s in items)
+        {
+            if (s is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } vd)
+            {
+                any = true;
+                async |= vd.DeclarationKind == VarKind.AwaitUsing;
+            }
+        }
+
+        // 14.2.2 Block, 15.2.4 function bodies: the resources the list's using declarations collect are disposed when it ends.
+        DisposeRegion? region = any ? BeginDispose(async) : null;
+        foreach (Node s in items)
         {
             Stmt(s);
+        }
+
+        if (region is not null)
+        {
+            EndDispose(region, closer);
         }
     }
 
@@ -247,7 +266,7 @@ internal sealed partial class Compiler
         }
 
         HoistFunctions(b.Body);
-        Statements(b.Body);
+        Statements(b.Body, (b.End - 1, b.End));
         if (c is not null)
         {
             PopControl(c);
@@ -337,14 +356,29 @@ internal sealed partial class Compiler
     {
         foreach (VariableDeclarator d in vd.Declarations)
         {
-            if (vd.DeclarationKind == VarKind.Var)
+            if (vd.DeclarationKind is VarKind.Using or VarKind.AwaitUsing)
+            {
+                UsingBinding(vd, d);
+            }
+            else if (vd.DeclarationKind == VarKind.Var)
             {
                 if (d.Init is null)
                 {
                     continue;
                 }
 
-                if (d.Id is Identifier id)
+                if (d.Id is Identifier dynId && Resolve(dynId.Name).Kind == RefKind.Dynamic)
+                {
+                    // 14.3.2.1 step 2: the binding is resolved before the initializer runs (it may delete a with-object property).
+                    int nm = NameConst(dynId.Name);
+                    Emit(Op.ResolveDynRef, nm);
+                    ExprNamed(d.Init, dynId.Name);
+                    _f.ValS = d.Init.Start;
+                    _f.ValE = d.Init.End;
+                    Emit(Op.PutDynRef, nm, _f.Strict ? 1 : 0);
+                    _f.ValS = -1;
+                }
+                else if (d.Id is Identifier id)
                 {
                     ExprNamed(d.Init, id.Name);
                     _f.ValS = d.Init.Start;
@@ -465,7 +499,10 @@ internal sealed partial class Compiler
             _f.Controls.Add(scopeCtl);
         }
 
-        bool perIteration = cs is not null && fs.Init is VariableDeclaration { DeclarationKind: not VarKind.Var } && ScopeHasClosures(fs.Scope);
+        bool perIteration = cs is not null && fs.Init is VariableDeclaration { DeclarationKind: VarKind.Let or VarKind.Const } && ScopeHasClosures(fs.Scope);
+
+        // 14.7.4.2: the resources of a using declaration in the head are disposed after the loop ends, or when the head itself throws.
+        DisposeRegion? region = fs.Init is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } ud ? BeginDispose(ud.DeclarationKind == VarKind.AwaitUsing) : null;
         if (fs.Init is VariableDeclaration vd)
         {
             VarDecl(vd);
@@ -504,6 +541,11 @@ internal sealed partial class Compiler
         Jump(Op.JmpBack, top);
         PopControl(c);
         Mark(c.Break!);
+        if (region is not null)
+        {
+            EndDispose(region, null);
+        }
+
         if (scopeCtl is not null)
         {
             PopControl(scopeCtl);
@@ -677,8 +719,17 @@ internal sealed partial class Compiler
 
         var tryCtl = new Control { Kind = Control.K.Try };
         _f.Controls.Add(tryCtl);
+
+        // 14.7.5.7 ForIn/OfBodyEvaluation: each iteration's using binding is disposed at the end of that iteration.
+        DisposeRegion? region = fo.Left is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } ud ? BeginDispose(ud.DeclarationKind == VarKind.AwaitUsing) : null;
         if (fo.Left is VariableDeclaration vd)
         {
+            if (region is not null)
+            {
+                SetSpan(vd);
+                Emit(Op.DisposeAdd, region.Temp, (AddTable(new UsingSite(((Identifier)vd.Declarations[0].Id).Name, vd.Start, vd.Declarations[0].End)) << 1) | (region.Async ? 1 : 0));
+            }
+
             BindTarget(vd.Declarations[0].Id, lexical ? BindMode.Init : BindMode.Assign);
         }
         else
@@ -687,6 +738,11 @@ internal sealed partial class Compiler
         }
 
         Stmt(fo.Body);
+        if (region is not null)
+        {
+            EndDispose(region, (fo.Body.End - 1, fo.Body.End));
+        }
+
         PopControl(tryCtl);
         if (sc is not null)
         {
@@ -835,6 +891,11 @@ internal sealed partial class Compiler
                 break;
             case Control.K.Try:
                 Emit(Op.TryLeave);
+                if (c.Dispose is not null)
+                {
+                    EmitDisposeRun(c.Dispose, null);
+                }
+
                 if (c.DoneTemp >= 0)
                 {
                     // Iterator of an array destructuring: its record sits StackItems deep; operands above it are still live.
@@ -881,7 +942,7 @@ internal sealed partial class Compiler
         bool needsCleanup = false;
         foreach (Control c in _f.Controls)
         {
-            if (c.Kind == Control.K.Try && (c.Finalizer is not null || c.DoneTemp >= 0) || c.Kind == Control.K.IterLoop)
+            if (c.Kind == Control.K.Try && (c.Finalizer is not null || c.DoneTemp >= 0 || c.Dispose is not null) || c.Kind == Control.K.IterLoop)
             {
                 needsCleanup = true;
             }
@@ -965,7 +1026,10 @@ internal sealed partial class Compiler
             Mark(catchL);
             ResetCompletion(); // 14.15.3 step: the catch block's value replaces the try block's (UpdateEmpty(C, undefined))
             CatchClause h = ts.Handler!;
-            CScope? cs = EnterScope(h.Scope);
+            // 14.15.2 CatchClauseEvaluation: a destructuring parameter gets an environment of its own, and the block's
+            // declarations live in a second one, so parameter initializers cannot see them.
+            bool splitCatch = h.Param is not null and not Identifier && h.Scope is not null;
+            CScope? cs = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind == BindingKind.CatchParameter) : EnterScope(h.Scope);
             Control? sc = null;
             if (cs is not null)
             {
@@ -982,7 +1046,21 @@ internal sealed partial class Compiler
                 BindTarget(h.Param, BindMode.Init);
             }
 
+            CScope? cs2 = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind != BindingKind.CatchParameter) : null;
+            Control? sc2 = null;
+            if (cs2 is not null)
+            {
+                sc2 = new Control { Kind = Control.K.Scope };
+                _f.Controls.Add(sc2);
+            }
+
             Stmt(h.Body);
+            if (sc2 is not null)
+            {
+                PopControl(sc2);
+            }
+
+            LeaveScope(cs2);
             if (sc is not null)
             {
                 PopControl(sc);

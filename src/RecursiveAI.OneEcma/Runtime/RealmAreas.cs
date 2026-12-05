@@ -24,6 +24,7 @@ internal enum Area : byte
     MathJson,
     Collections,
     Weak,
+    Disposal,
     Reflect,
     Date,
     Proxy,
@@ -271,11 +272,13 @@ internal sealed class ErrorPrototypeTable
         _realm = realm;
     }
 
+    private static Area AreaOf(string name) => name == "SuppressedError" ? Area.Disposal : Area.Errors;
+
     internal JsObject this[string name]
     {
         get
         {
-            _realm.EnsureArea(Area.Errors);
+            _realm.EnsureArea(AreaOf(name));
             return _map[name];
         }
         set => _map[name] = value;
@@ -283,7 +286,7 @@ internal sealed class ErrorPrototypeTable
 
     internal bool TryGetValue(string name, [NotNullWhen(true)] out JsObject? value)
     {
-        _realm.EnsureArea(Area.Errors);
+        _realm.EnsureArea(AreaOf(name));
         return _map.TryGetValue(name, out value);
     }
 }
