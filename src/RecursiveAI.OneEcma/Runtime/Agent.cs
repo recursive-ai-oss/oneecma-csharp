@@ -512,7 +512,7 @@ internal sealed class Agent
     // V8 leaves these constructors out of the trace of the error they raise or create.
     private static readonly HashSet<string> HiddenConstructors =
     [
-        "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "Array", "Proxy",
+        "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "SuppressedError", "Array", "Proxy",
     ];
 
     private static StackFrameInfo? NativeInfo(NativeFunction fn, JsValue thisValue, bool isNew)

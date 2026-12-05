@@ -28,6 +28,7 @@ These files describe behaviour the specifications leave open, the formats the en
 - [builtins-string-number-json.md](builtins-string-number-json.md): `String`, `Number`, `Math`, `JSON`, `BigInt` and the URI functions.
 - [collections-proxy.md](collections-proxy.md): `Map`, `Set`, weak references, `Reflect` and `Proxy`.
 - [date.md](date.md): `Date` parsing, formatting and time zones.
+- [resource-management.md](resource-management.md): `using`, `DisposableStack`, `SuppressedError`, iterator chunks, windows, includes, join, zip and `Atomics.pause`.
 - [regexp.md](regexp.md): the RegExp engine, its limits and Unicode data.
 
 ## Intl and Unicode

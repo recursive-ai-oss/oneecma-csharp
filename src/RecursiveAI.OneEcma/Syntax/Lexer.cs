@@ -16,7 +16,7 @@ internal sealed class Lexer
 {
     private readonly string _s;
     private readonly bool _module;
-    private readonly LexErrorHandler _error;
+    private LexErrorHandler _error;
     private int _pos;
     private bool _lineStart = true;
 
@@ -34,6 +34,27 @@ internal sealed class Lexer
     }
 
     internal int Position => _pos;
+
+    /// <summary>Scans the token that starts at or after <paramref name="position"/> without moving the lexer or reporting its errors.</summary>
+    internal Token ScanAhead(int position)
+    {
+        int pos = _pos;
+        bool lineStart = _lineStart;
+        LexErrorHandler error = _error;
+        _error = static (_, _, _, _) => { };
+        _pos = position;
+        _lineStart = false;
+        try
+        {
+            return Next();
+        }
+        finally
+        {
+            _pos = pos;
+            _lineStart = lineStart;
+            _error = error;
+        }
+    }
 
     /// <summary>Scans the next token in the InputElementDiv goal.</summary>
     internal Token Next()

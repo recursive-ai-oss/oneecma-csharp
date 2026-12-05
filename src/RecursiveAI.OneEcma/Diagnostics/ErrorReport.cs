@@ -36,6 +36,7 @@ internal static class ErrorReport
         }
 
         HostErrors.Decorate(d, v);
+        DisposalReport.Apply(d, v);
         return d;
     }
 

@@ -304,6 +304,9 @@ internal sealed class JsError : JsObject
 {
     internal List<StackFrameInfo>? Frames;
 
+    /// <summary>The resource whose disposal threw this error, when it was thrown while a scope's resources were being disposed.</summary>
+    internal DisposalOrigin? Disposal;
+
     /// <summary>A report the engine built for this error where it was raised (a module that cannot be found, an import that names a missing export); used instead of one rebuilt from the frames.</summary>
     internal Diagnostics.Diagnostic? Preset;
 

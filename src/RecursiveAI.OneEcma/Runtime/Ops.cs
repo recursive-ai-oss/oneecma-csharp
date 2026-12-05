@@ -1516,7 +1516,9 @@ internal sealed class IteratorRecord
 /// <summary>The well-known symbols (6.1.5.1), shared by all realms.</summary>
 internal static class WellKnown
 {
+    internal static readonly JsSymbol AsyncDispose = new("Symbol.asyncDispose");
     internal static readonly JsSymbol AsyncIterator = new("Symbol.asyncIterator");
+    internal static readonly JsSymbol Dispose = new("Symbol.dispose");
     internal static readonly JsSymbol HasInstance = new("Symbol.hasInstance");
     internal static readonly JsSymbol IsConcatSpreadable = new("Symbol.isConcatSpreadable");
     internal static readonly JsSymbol Iterator = new("Symbol.iterator");

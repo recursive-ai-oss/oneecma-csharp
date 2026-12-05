@@ -1033,7 +1033,7 @@ public sealed class RestElement : Node
     public Node Argument { get; }
 }
 
-/// <summary>A <c>var</c>, <c>let</c> or <c>const</c> declaration.</summary>
+/// <summary>A <c>var</c>, <c>let</c>, <c>const</c>, <c>using</c> or <c>await using</c> declaration.</summary>
 public sealed class VariableDeclaration : Statement
 {
     internal VariableDeclaration(int start, int end, VarKind @declarationKind, IReadOnlyList<VariableDeclarator> @declarations)
