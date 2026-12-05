@@ -58,12 +58,18 @@ internal sealed partial class Realm
         Realm saved = Agent.Realm;
         Agent.Realm = this;
         _fillDepth++;
+        Area outerArea = _fillArea;
+        int outerTables = _fillTables;
+        _fillArea = area;
+        _fillTables = 0;
         try
         {
             Builtins.FillArea(this, area);
         }
         finally
         {
+            _fillArea = outerArea;
+            _fillTables = outerTables;
             Agent.Realm = saved;
             Agent.Leave(old);
             if (--_fillDepth == 0 && _filled is not null)
@@ -80,6 +86,14 @@ internal sealed partial class Realm
     }
 
     private int _fillDepth;
+    private Area _fillArea;
+    private int _fillTables;
+
+    /// <summary>
+    /// The number of the next object an area gives deferred methods to, among the objects of the area being built: the same in every engine,
+    /// so it names the object's <see cref="SharedLayout"/>. Negative when the area has made more objects than layouts are kept for.
+    /// </summary>
+    internal int NextTableId() => _fillTables < SharedLayout.TablesPerArea ? ((int)_fillArea * SharedLayout.TablesPerArea) + _fillTables++ : -1;
     private List<MethodTable>? _filled;
 
     /// <summary>True while an area is being built, which is when built-in methods are recorded instead of created.</summary>
@@ -208,6 +222,8 @@ internal sealed class GlobalContents : PendingContents
     }
 
     internal override void Complete() => _realm.EnsureAllAreas();
+
+    internal override bool Building => _realm.Filling;
 
     /// <summary>
     /// Makes a host-defined global object create the built-ins by area like the default one: its shape goes to dictionary mode with this

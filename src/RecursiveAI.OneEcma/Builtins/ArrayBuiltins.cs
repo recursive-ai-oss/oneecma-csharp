@@ -71,7 +71,7 @@ internal static partial class Builtins
         var unscopables = new JsObject((JsObject?)null);
         foreach (string name in new[] { "at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values" })
         {
-            unscopables.CreateDataProperty(name, JsValue.True);
+            unscopables.DefineDirect(name, JsValue.True, PropFlags.Default);
         }
 
         proto.DefineDirect(new PropertyKey(WellKnown.Unscopables), JsValue.FromObject(unscopables), PropFlags.Configurable);
