@@ -9,9 +9,32 @@ namespace RecursiveAI.OneEcma;
 /// <returns>The call result; <see cref="JsValue.Undefined"/> for none.</returns>
 public delegate JsValue HostFunction(JsValue thisValue, ReadOnlySpan<JsValue> args);
 
+/// <summary>How the engine runs script: the same language, limits and reports either way.</summary>
+public enum ExecutionMode
+{
+    /// <summary>
+    /// The run keeps no bookkeeping for reports: bindings that nothing can capture live in the frame and the dispatch loop does no tracing.
+    /// An uncaught error is explained afterwards by replaying the recorded run in <see cref="Friendly"/> mode, so its report is the one
+    /// <see cref="Friendly"/> mode gives. Faster; the default.
+    /// </summary>
+    Fast,
+
+    /// <summary>
+    /// Every binding lives in an environment record and the run is built to be inspected. Slower than <see cref="Fast"/>; the replay that
+    /// explains an error always runs this way.
+    /// </summary>
+    Friendly,
+}
+
 /// <summary>Settings for a <see cref="ScriptEngine"/>.</summary>
 public sealed class ScriptEngineOptions
 {
+    /// <summary>
+    /// How the engine runs script (see <see cref="ExecutionMode"/>). Values, exceptions, limits, <c>err.message</c>, <c>err.stack</c>, the record
+    /// log and the reports are the same in both modes; only speed differs. Default <see cref="ExecutionMode.Fast"/>.
+    /// </summary>
+    public ExecutionMode Mode { get; set; } = ExecutionMode.Fast;
+
     /// <summary>The host the engine reaches the outside world through. Default: <see cref="DefaultHost"/> (system clock, no modules).</summary>
     public IJsHost? Host { get; set; }
 
@@ -96,6 +119,10 @@ public sealed partial class ScriptEngine
         if (options?.TraceReplay == true)
         {
             _agent.Trace = new TraceState(options.TraceWorkBudget);
+        }
+        else
+        {
+            _agent.FastMode = (options?.Mode ?? ExecutionMode.Fast) == ExecutionMode.Fast;
         }
 
         _throwOnUnhandled = options?.ThrowOnUnhandledRejection ?? true;

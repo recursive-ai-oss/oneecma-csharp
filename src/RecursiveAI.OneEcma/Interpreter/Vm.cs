@@ -204,6 +204,17 @@ internal static partial class Vm
 
     private static JsException TypeErr(string m) => Errors.Type(m);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ref JsValue SlotRef(Env e, int hops, int slot)
+    {
+        for (; hops > 0; hops--)
+        {
+            e = e.Parent!;
+        }
+
+        return ref e.Slots[slot];
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static JsValue Run<TTrace>(Agent ag, Frame entry)
         where TTrace : struct, ITracer
@@ -307,13 +318,7 @@ internal static partial class Vm
                     {
                         // A marked sequence over a number binding runs in one step; anything else falls through to the first
                         // instruction's own case and the rest run one by one. A traced run never takes this path.
-                        Env fe = f.Env!;
-                        for (int h = ins.A; h > 0; h--)
-                        {
-                            fe = fe.Parent!;
-                        }
-
-                        ref JsValue fv = ref fe.Slots[ins.B];
+                        ref JsValue fv = ref (ins.Op == Op.LoadLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
                         if (fv.IsNumber)
                         {
                             switch (ins.Fused)
@@ -413,6 +418,43 @@ internal static partial class Vm
                             break;
                         case Op.SetLocal:
                             st[ins.A] = st[sp - 1];
+                            break;
+                        case Op.LoadLocalChecked:
+                            {
+                                JsValue v = st[ins.A];
+                                if (v.IsTdz)
+                                {
+                                    throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
+                                }
+
+                                st[sp++] = v;
+                                break;
+                            }
+
+                        case Op.StoreLocalChecked:
+                            if (st[ins.A].IsTdz)
+                            {
+                                throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
+                            }
+
+                            st[ins.A] = st[--sp];
+                            break;
+                        case Op.ThrowConstAssignLocal:
+                            if (st[ins.A].IsTdz)
+                            {
+                                throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
+                            }
+
+                            throw Errors.Type("Assignment to constant variable.");
+                        case Op.InitLocalTdz:
+                            for (int i = 0; i < ins.B; i++)
+                            {
+                                st[ins.A + i] = JsValue.Tdz;
+                            }
+
+                            break;
+                        case Op.ChargeEnv:
+                            ag.Alloc(ins.A);
                             break;
 
                         // ---- bindings ----

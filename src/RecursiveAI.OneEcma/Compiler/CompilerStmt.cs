@@ -238,11 +238,11 @@ internal sealed partial class Compiler
 
     private void Block(BlockStatement b, List<string>? labels)
     {
-        CScope? cs = EnterScope(b.Scope);
+        CScope? cs = EnterScope(b.Scope, canElide: true);
         Control? c = null;
         if (cs is not null)
         {
-            c = new Control { Kind = Control.K.Scope };
+            c = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
             _f.Controls.Add(c);
         }
 
@@ -298,7 +298,7 @@ internal sealed partial class Compiler
         switch (r.Kind)
         {
             case RefKind.Local:
-                Emit(Op.StoreSlot, r.Hops, r.Slot);
+                Emit(r.Var is not null ? Op.StoreLocal : Op.StoreSlot, r.Var is not null ? r.Slot : r.Hops, r.Var is not null ? 0 : r.Slot);
                 break;
             case RefKind.Global:
                 Emit(Op.StoreGlobal, NameConst(name), 0);
@@ -316,6 +316,11 @@ internal sealed partial class Compiler
         {
             if (ReferenceEquals(cs, varScope))
             {
+                if (cs.Elided && cs.Locals!.TryGetValue(name, out FrameVar? fv))
+                {
+                    return new Ref { Kind = RefKind.Local, Slot = fv.Index, BindingKind = fv.Kind, Name = name, Var = fv };
+                }
+
                 if (cs.Info is not null && cs.Slots!.TryGetValue(name, out int slot))
                 {
                     return new Ref { Kind = RefKind.Local, Hops = hops, Slot = slot, BindingKind = cs.Info.Kinds[slot], Name = name };
@@ -457,11 +462,11 @@ internal sealed partial class Compiler
     private void ForLoop(ForStatement fs, List<string>? labels)
     {
         ResetCompletion();
-        CScope? cs = EnterScope(fs.Scope);
+        CScope? cs = EnterScope(fs.Scope, canElide: true);
         Control? scopeCtl = null;
         if (cs is not null)
         {
-            scopeCtl = new Control { Kind = Control.K.Scope };
+            scopeCtl = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
             _f.Controls.Add(scopeCtl);
         }
 
@@ -531,7 +536,7 @@ internal sealed partial class Compiler
 
         if (lexical && fi.Scope is not null)
         {
-            CScope? tdz = EnterScope(fi.Scope);
+            CScope? tdz = EnterScope(fi.Scope, canElide: true);
             Expr(fi.Right);
             LeaveScope(tdz);
         }
@@ -563,10 +568,10 @@ internal sealed partial class Compiler
         Control? sc = null;
         if (lexical)
         {
-            cs = EnterScope(scope);
+            cs = EnterScope(scope, canElide: true);
             if (cs is not null)
             {
-                sc = new Control { Kind = Control.K.Scope };
+                sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
                 _f.Controls.Add(sc);
             }
         }
@@ -596,7 +601,7 @@ internal sealed partial class Compiler
         bool lexical = LoopHeadIsLexical(fo.Left, out _);
         if (lexical && fo.Scope is not null)
         {
-            CScope? tdz = EnterScope(fo.Scope);
+            CScope? tdz = EnterScope(fo.Scope, canElide: true);
             Expr(fo.Right);
             LeaveScope(tdz);
         }
@@ -667,10 +672,10 @@ internal sealed partial class Compiler
         Control? sc = null;
         if (lexical)
         {
-            cs = EnterScope(fo.Scope);
+            cs = EnterScope(fo.Scope, canElide: true);
             if (cs is not null)
             {
-                sc = new Control { Kind = Control.K.Scope };
+                sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
                 _f.Controls.Add(sc);
             }
         }
@@ -828,7 +833,11 @@ internal sealed partial class Compiler
                 {
                     // A finally block compiled inline after this point runs outside the popped scope, so name
                     // resolution must not count it (a hop too many reads a missing environment).
-                    Emit(Op.PopScope);
+                    if (!c.NoEnv)
+                    {
+                        Emit(Op.PopScope);
+                    }
+
                     _scope = _scope?.Parent;
                 }
 
@@ -965,11 +974,11 @@ internal sealed partial class Compiler
             Mark(catchL);
             ResetCompletion(); // 14.15.3 step: the catch block's value replaces the try block's (UpdateEmpty(C, undefined))
             CatchClause h = ts.Handler!;
-            CScope? cs = EnterScope(h.Scope);
+            CScope? cs = EnterScope(h.Scope, canElide: true);
             Control? sc = null;
             if (cs is not null)
             {
-                sc = new Control { Kind = Control.K.Scope };
+                sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
                 _f.Controls.Add(sc);
             }
 
@@ -1024,11 +1033,11 @@ internal sealed partial class Compiler
         int t = NewTemp();
         Expr(sw.Discriminant);
         Emit(Op.StoreLocal, t);
-        CScope? cs = EnterScope(sw.Scope);
+        CScope? cs = EnterScope(sw.Scope, canElide: true);
         Control? sc = null;
         if (cs is not null)
         {
-            sc = new Control { Kind = Control.K.Scope };
+            sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
             _f.Controls.Add(sc);
         }
 

@@ -17,6 +17,37 @@ internal sealed class CScope
     internal bool IsFunctionTop;
     internal bool IsStrict;
     internal ScopeKind Kind;
+
+    /// <summary>
+    /// True for a scope whose bindings live in the frame (fast mode): nothing can capture them, so there is no environment to push or pop.
+    /// </summary>
+    internal bool Elided;
+
+    internal Dictionary<string, FrameVar>? Locals;
+
+    /// <summary>Where the Nop that becomes <see cref="Op.InitLocalTdz"/> sits, when some binding is read or written before its initialization.</summary>
+    internal int TdzPc = -1;
+    internal int TdzFirst;
+    internal int TdzCount;
+    internal object? Fn;
+}
+
+/// <summary>A named binding kept in a frame slot.</summary>
+internal sealed class FrameVar
+{
+    internal int Index;
+    internal byte Kind;
+    internal CScope Owner = null!;
+
+    /// <summary>
+    /// Set once code that initializes the binding has been compiled. Straight-line compile order is execution order inside one entry of
+    /// the scope, so a later reference cannot see the binding uninitialized and needs no check (ECMA-262 9.1.1.1.1 GetBindingValue).
+    /// </summary>
+    internal bool Initialized;
+
+    /// <summary>A switch's case clauses can be entered past a declaration, so every access stays checked.</summary>
+    internal bool AlwaysChecked;
+    internal bool HasTdz;
 }
 
 internal enum RefKind
@@ -33,6 +64,9 @@ internal struct Ref
     internal int Slot;
     internal byte BindingKind;
     internal string Name;
+
+    /// <summary>For a local binding kept in the frame: the variable (<see cref="Slot"/> is its frame index and <see cref="Hops"/> is unused).</summary>
+    internal FrameVar? Var;
 }
 
 internal sealed class JumpLabel
@@ -69,6 +103,9 @@ internal sealed class Control
     /// <summary>Compile-time stack depth right after the iterator record of a for-of loop was pushed.</summary>
     internal int RecordDepth;
     internal int DoneTemp = -1;
+
+    /// <summary>For a scope entry whose bindings live in the frame: there is no environment to pop.</summary>
+    internal bool NoEnv;
 }
 
 /// <summary>Compiles the syntax tree to bytecode (ECMA-262 semantics are cited where the code encodes a rule that is not obvious).</summary>
@@ -79,10 +116,14 @@ internal sealed partial class Compiler
     private CScope? _scope;
     private readonly bool _evalUnit;
 
+    /// <summary>Fast mode: bindings nothing can capture live in the frame instead of an environment (docs/executor.md, "Two tiers").</summary>
+    private readonly bool _fast;
+
     private Compiler(SourceText source, bool evalUnit)
     {
         _source = source;
         _evalUnit = evalUnit;
+        _fast = Agent.CurrentOrNull is { FastMode: true };
     }
 
     /// <summary>Per-function emission state.</summary>
@@ -106,6 +147,7 @@ internal sealed partial class Compiler
         internal List<object> Tables = [];
         internal int CacheCount;
         internal int NumLocals;
+        internal int BindingLocals;
         internal Stack<int> FreeTemps = new();
         internal int Depth;
         internal int MaxDepth;
@@ -196,7 +238,7 @@ internal sealed partial class Compiler
         switch (op)
         {
             case Op.PushUndef: case Op.PushNull: case Op.PushTrue: case Op.PushFalse: case Op.PushInt: case Op.PushConst:
-            case Op.Dup: case Op.DupUnder: case Op.LoadLocal: case Op.LoadSlot: case Op.LoadSlotChecked: case Op.LoadImport:
+            case Op.Dup: case Op.DupUnder: case Op.LoadLocal: case Op.LoadLocalChecked: case Op.LoadSlot: case Op.LoadSlotChecked: case Op.LoadImport:
             case Op.LoadGlobal: case Op.TypeofGlobal: case Op.LoadDyn: case Op.TypeofDyn: case Op.DeleteDyn:
             case Op.LoadThis: case Op.LoadThisChecked: case Op.LoadNewTarget: case Op.LoadFunction: case Op.LoadArg:
             case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
@@ -206,7 +248,7 @@ internal sealed partial class Compiler
                 return 1;
             case Op.Dup2: case Op.LoadDynCall:
                 return 2;
-            case Op.Pop: case Op.StoreLocal: case Op.StoreSlot: case Op.StoreSlotChecked: case Op.InitSlot: case Op.StoreGlobal:
+            case Op.Pop: case Op.StoreLocal: case Op.StoreLocalChecked: case Op.StoreSlot: case Op.StoreSlotChecked: case Op.InitSlot: case Op.StoreGlobal:
             case Op.InitGlobalLexical: case Op.DefineGlobalFunction: case Op.StoreDyn: case Op.StoreVarDyn: case Op.InitDyn: case Op.PushWith:
             case Op.JmpIfFalse: case Op.JmpIfTrue: case Op.Throw: case Op.Return: case Op.ThrowIfNotObject:
             case Op.ArrayPush: case Op.ArraySpread: case Op.SetProtoLiteral: case Op.CopyDataProps: case Op.DefineField:
@@ -389,7 +431,7 @@ internal sealed partial class Compiler
     };
 
     /// <summary>Builds the runtime layout for an AST scope; returns null when the scope needs no environment.</summary>
-    private CScope? EnterScope(Scope? ast, bool functionTop = false, IEnumerable<string>? extraNames = null, bool forceMaterialize = false, bool paramsTdz = false, Predicate<Binding>? filter = null)
+    private CScope? EnterScope(Scope? ast, bool functionTop = false, IEnumerable<string>? extraNames = null, bool forceMaterialize = false, bool paramsTdz = false, Predicate<Binding>? filter = null, bool canElide = false)
     {
         if (ast is null && extraNames is null && !forceMaterialize)
         {
@@ -448,12 +490,18 @@ internal sealed partial class Compiler
             return null;
         }
 
+        if (_fast && canElide && ast is not null && filter is null && !forceMaterialize && !_evalUnit && !dynamic && CanKeepInFrame(ast, extraNames))
+        {
+            return EnterElidedScope(ast, names, kinds, tdz, functionTop);
+        }
+
         var info = new ScopeInfo
         {
             Names = [.. names],
             Kinds = [.. kinds],
             IsFunctionVarScope = ast is not null && ast.IsVarScope,
             IsStrict = ast?.IsStrict ?? false,
+            ChargeAtCreate = ChargeScopesAtCreate,
         };
         info.Template = new JsValue[names.Count];
         for (int i = 0; i < names.Count; i++)
@@ -480,6 +528,98 @@ internal sealed partial class Compiler
         return cs;
     }
 
+    /// <summary>
+    /// True when the environments of the function being compiled are billed as they are made (see <see cref="ScopeInfo.ChargeAtCreate"/>).
+    /// </summary>
+    private bool ChargeScopesAtCreate => _f.IsAsync || _f.IsGenerator || _f.Kind == FunctionKind.Module;
+
+    /// <summary>
+    /// Whether the bindings of <paramref name="ast"/> can live in the frame: no closure, class or direct eval inside can reach them, no
+    /// <c>with</c> statement makes names dynamic, and nothing keeps the scope's environment (a mapped arguments object would).
+    /// </summary>
+    private static bool CanKeepInFrame(Scope ast, IEnumerable<string>? extraNames)
+    {
+        if (ast.Kind is ScopeKind.Class or ScopeKind.Global or ScopeKind.Module or ScopeKind.Eval || ast.ContainsWith || ScopeHasClosures(ast))
+        {
+            return false;
+        }
+
+        if (extraNames is not null)
+        {
+            foreach (string n in extraNames)
+            {
+                if (n != "arguments")
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// A scope whose bindings are frame slots. Nothing can hold such a scope's environment, so an environment would be recycled at once and
+    /// cost nothing; only a scope billed when it is made (generators and async functions) leaves a trace, which <see cref="Op.ChargeEnv"/> keeps.
+    /// </summary>
+    private CScope EnterElidedScope(Scope ast, List<string> names, List<byte> kinds, List<bool> tdz, bool functionTop)
+    {
+        var cs = new CScope
+        {
+            Parent = _scope, Ast = ast, Elided = true, Fn = _f, IsFunctionTop = functionTop, IsStrict = ast.IsStrict, Kind = ast.Kind,
+            Locals = new Dictionary<string, FrameVar>(names.Count, StringComparer.Ordinal),
+        };
+        int tdzCount = 0;
+        foreach (bool t in tdz)
+        {
+            if (t)
+            {
+                tdzCount++;
+            }
+        }
+
+        // The bindings that start in their temporal dead zone are contiguous, so one instruction resets them all.
+        cs.TdzFirst = _f.NumLocals;
+        cs.TdzCount = tdzCount;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < names.Count; i++)
+            {
+                if (tdz[i] == (pass == 0))
+                {
+                    cs.Locals[names[i]] = new FrameVar { Index = _f.NumLocals++, Kind = kinds[i], Owner = cs, HasTdz = tdz[i], AlwaysChecked = ast.Kind == ScopeKind.Switch };
+                    _f.BindingLocals++;
+                }
+            }
+        }
+
+        _scope = cs;
+        if (ChargeScopesAtCreate)
+        {
+            Emit(Op.ChargeEnv, EnvBill(names.Count));
+        }
+
+        if (tdzCount > 0)
+        {
+            // Becomes InitLocalTdz when some access can run before the declaration; stays a Nop otherwise.
+            cs.TdzPc = Emit(Op.Nop);
+        }
+
+        return cs;
+    }
+
+    private static int EnvBill(int slots) => Env.EnvBytes + (16 * slots);
+
+    /// <summary>Notes that the binding may be read or written before it is initialized, so the scope entry must set its dead-zone marker.</summary>
+    private void NeedTdz(FrameVar v)
+    {
+        CScope cs = v.Owner;
+        if (cs.TdzPc >= 0 && _f.Ops[cs.TdzPc].Op == Op.Nop)
+        {
+            _f.Ops[cs.TdzPc] = new Instr { Op = Op.InitLocalTdz, A = cs.TdzFirst, B = cs.TdzCount };
+        }
+    }
+
     private void LeaveScope(CScope? cs)
     {
         if (cs is null)
@@ -488,7 +628,10 @@ internal sealed partial class Compiler
         }
 
         _scope = cs.Parent;
-        Emit(Op.PopScope);
+        if (!cs.Elided)
+        {
+            Emit(Op.PopScope);
+        }
     }
 
     private Ref Resolve(string name, CScope? start = null, CScope? skipUntil = null)
@@ -511,6 +654,22 @@ internal sealed partial class Compiler
                 }
 
                 hops++;
+                continue;
+            }
+
+            if (cs.Elided)
+            {
+                if (!skipping && cs.Locals!.TryGetValue(name, out FrameVar? fv))
+                {
+                    // A scope is only kept in the frame when no inner function exists, so no function boundary lies between here and it.
+                    if (!ReferenceEquals(cs.Fn, _f) || crossedDynamic)
+                    {
+                        throw new InvalidOperationException("a frame binding was reached from another function");
+                    }
+
+                    return new Ref { Kind = RefKind.Local, Slot = fv.Index, BindingKind = fv.Kind, Name = name, Var = fv };
+                }
+
                 continue;
             }
 
@@ -554,7 +713,7 @@ internal sealed partial class Compiler
     {
         for (int i = 0; i + 3 < ops.Length; i++)
         {
-            if (ops[i].Op != Op.LoadSlot)
+            if (ops[i].Op is not (Op.LoadSlot or Op.LoadLocal))
             {
                 continue;
             }
@@ -567,11 +726,11 @@ internal sealed partial class Compiler
             {
                 ops[i].Fused = Fusion.CompareSlotInt;
             }
-            else if (b.Op == Op.ToNumeric && c.Op == Op.Inc && d.Op == Op.StoreSlot && d.A == a.A && d.B == a.B)
+            else if (b.Op == Op.ToNumeric && c.Op == Op.Inc && SameStore(a, d))
             {
                 ops[i].Fused = Fusion.IncrementSlot;
             }
-            else if (b.Op == Op.PushInt && c.Op == Op.Add && d.Op == Op.StoreSlot && d.A == a.A && d.B == a.B)
+            else if (b.Op == Op.PushInt && c.Op == Op.Add && SameStore(a, d))
             {
                 ops[i].Fused = Fusion.AddIntToSlot;
             }
@@ -579,6 +738,10 @@ internal sealed partial class Compiler
 
         return ops;
     }
+
+    private static bool SameStore(Instr load, Instr store) => load.Op == Op.LoadSlot
+        ? store.Op == Op.StoreSlot && store.A == load.A && store.B == load.B
+        : store.Op == Op.StoreLocal && store.A == load.A;
 
     private FunctionCode Finish(FnState f, string name, int length, int srcStart, int srcEnd)
     {
@@ -602,6 +765,7 @@ internal sealed partial class Compiler
             IsGenerator = f.IsGenerator,
             Kind = f.Kind,
             NumLocals = f.NumLocals,
+            BindingLocals = f.BindingLocals,
             StackSize = f.MaxDepth + 8,
             Source = _source,
             SrcStart = srcStart,

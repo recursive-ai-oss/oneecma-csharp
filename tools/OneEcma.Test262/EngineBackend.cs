@@ -7,7 +7,7 @@ namespace RecursiveAI.OneEcma.Test262;
 /// Runs tests through the library's public entry points. Until the engine can run scripts with
 /// host functions, anything it cannot do is reported as not implemented rather than failed.
 /// </summary>
-public sealed class EngineBackend : ITestBackend
+public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITestBackend
 {
     public string Name => "engine";
 
@@ -22,10 +22,10 @@ public sealed class EngineBackend : ITestBackend
         ArgumentNullException.ThrowIfNull(test);
         if (test.ParseOnly)
         {
-            return Task.Run(() => Run(test, timeout, cancellationToken), cancellationToken);
+            return Task.Run(() => Run(test, timeout, mode, cancellationToken), cancellationToken);
         }
 
-        return RunOnWatchedThread(test, timeout, cancellationToken);
+        return RunOnWatchedThread(test, timeout, mode, cancellationToken);
     }
 
     /// <summary>Number of runs abandoned because they ignored the wall-clock limit (a native loop that never charges fuel).</summary>
@@ -39,14 +39,14 @@ public sealed class EngineBackend : ITestBackend
     /// limit plus a grace period and reports a timeout. The abandoned thread is a background thread and dies with the process.
     /// Any exception that escapes the engine becomes a failed result instead of ending the run.
     /// </summary>
-    private static Task<BackendResult> RunOnWatchedThread(PreparedTest test, TimeSpan timeout, CancellationToken cancellationToken)
+    private static Task<BackendResult> RunOnWatchedThread(PreparedTest test, TimeSpan timeout, ExecutionMode mode, CancellationToken cancellationToken)
     {
         var tcs = new TaskCompletionSource<BackendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try
             {
-                tcs.TrySetResult(Run(test, timeout, cancellationToken));
+                tcs.TrySetResult(Run(test, timeout, mode, cancellationToken));
             }
             catch (Exception e)
             {
@@ -73,7 +73,7 @@ public sealed class EngineBackend : ITestBackend
         return new BackendResult(true, "runtime", "Limit", "native code ignored the wall-clock limit") with { TimedOut = true };
     }
 
-    private static BackendResult Run(PreparedTest test, TimeSpan timeout, CancellationToken cancellationToken)
+    private static BackendResult Run(PreparedTest test, TimeSpan timeout, ExecutionMode mode, CancellationToken cancellationToken)
     {
         if (test.ParseOnly)
         {
@@ -90,7 +90,7 @@ public sealed class EngineBackend : ITestBackend
 
         var host = new TestHost(test);
         var limits = new EngineLimits { WallClockMs = timeout.TotalMilliseconds, MaxAllocatedBytes = 768L << 20, Fuel = 20_000_000_000L };
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false });
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false, Mode = mode });
         string phase = "runtime";
         try
         {

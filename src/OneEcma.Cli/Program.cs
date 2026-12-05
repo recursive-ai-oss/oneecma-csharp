@@ -9,9 +9,10 @@ namespace RecursiveAI.OneEcma.Cli;
 internal static class Program
 {
     private const string UsageText =
-        "usage: oneecma run [--module] [--locals] [--compact] <file>\n" +
+        "usage: oneecma run [--module] [--locals] [--compact] [--mode fast|friendly] <file>\n" +
         "       oneecma check [--module] [--compact] [--format text|json] [--source-map <map>] [--repair [--out <path>]] <file>\n" +
-        "       oneecma repl      (multi-line input, top-level await, .exit)\n";
+        "       oneecma repl [--mode fast|friendly]     (multi-line input, top-level await, .exit)\n" +
+        "--mode picks how script runs (default fast); reports are the same in both. check only parses, so it accepts and ignores it.\n";
 
     private static int Check(ScriptEngine engine, string[] args)
     {
@@ -257,6 +258,26 @@ internal static class Program
         return new Repl(engine, Console.In, Console.Out, Console.Error, ansi, terminal).Run();
     }
 
+    /// <summary>Removes <c>--mode fast|friendly</c> from the arguments wherever it stands; false when its value is missing or unknown.</summary>
+    private static bool TakeMode(ref string[] args, out ExecutionMode mode)
+    {
+        mode = ExecutionMode.Fast;
+        int at = Array.IndexOf(args, "--mode");
+        if (at < 0)
+        {
+            return true;
+        }
+
+        if (at + 1 >= args.Length || args[at + 1] is not ("fast" or "friendly"))
+        {
+            return false;
+        }
+
+        mode = args[at + 1] == "fast" ? ExecutionMode.Fast : ExecutionMode.Friendly;
+        args = [.. args.Take(at), .. args.Skip(at + 2)];
+        return true;
+    }
+
     private static int Usage()
     {
         Console.Error.Write(UsageText);
@@ -280,7 +301,12 @@ internal static class Program
             return 0;
         }
 
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = new FileHost() });
+        if (!TakeMode(ref args, out ExecutionMode mode))
+        {
+            return Usage();
+        }
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = new FileHost(), Mode = mode });
         try
         {
             switch (args[0])

@@ -13,6 +13,9 @@ internal enum Op : byte
     // temporaries kept in the frame below the operand stack
     LoadLocal, StoreLocal, SetLocal,
 
+    // named bindings kept in the frame (fast mode): checked forms for a binding that may still be uninitialized
+    LoadLocalChecked, StoreLocalChecked, ThrowConstAssignLocal, InitLocalTdz, ChargeEnv,
+
     // bindings
     LoadSlot, LoadSlotChecked, StoreSlot, StoreSlotChecked, InitSlot, ThrowConstAssign, LoadImport,
     LoadGlobal, StoreGlobal, TypeofGlobal, DeclareGlobals, InitGlobalLexical, DefineGlobalFunction,
@@ -104,11 +107,13 @@ internal sealed class ScopeInfo
     internal int FreeCount;
 
     /// <summary>
-    /// Environments a traced replay would have pooled had it pooled: the replay keeps every frame for its locals, so it cannot reuse
-    /// them, but it must charge the allocation budget exactly as the recorded run did, which paid only for environments the pool
-    /// could not supply.
+    /// True when each environment of this scope is billed as it is made: the code that owns it runs in frames that are never recycled
+    /// (generators, async functions, scripts, eval code, modules), so none of its environments is ever reused. Every other scope's
+    /// environments are billed when something first holds on to them (<see cref="Env.MarkCaptured"/>), because one that nothing holds is
+    /// recycled and costs no new memory. Billing by that rule, not by what a pool happened to hold, keeps the charge the same whether
+    /// or not the run keeps unreferenced scopes in environments at all.
     /// </summary>
-    internal int VirtualFree;
+    internal bool ChargeAtCreate;
 
     internal const byte KVar = 0;
     internal const byte KLet = 1;
@@ -154,11 +159,19 @@ internal sealed class Env
     /// </summary>
     internal bool Captured;
 
+    /// <summary>True once this environment has been billed (see <see cref="ScopeInfo.ChargeAtCreate"/>).</summary>
+    internal bool Charged;
+
     internal void MarkCaptured()
     {
         for (Env? e = this; e is not null && !e.Captured; e = e.Parent)
         {
             e.Captured = true;
+            if (!e.Charged && e.Info is { } info)
+            {
+                e.Charged = true;
+                Agent.CurrentOrNull?.Alloc(EnvBytes + (16L * info.Template.Length));
+            }
         }
     }
 
@@ -173,27 +186,7 @@ internal sealed class Env
             return e;
         }
 
-        if (info.VirtualFree > 0)
-        {
-            info.VirtualFree--;
-            return new Env(parent, info, charge: false);
-        }
-
-        return new Env(parent, info, charge: true);
-    }
-
-    /// <summary>What <see cref="Release"/> would have pooled, counted without pooling (traced replay; see <see cref="ScopeInfo.VirtualFree"/>).</summary>
-    internal static void NoteReleased(Env? e)
-    {
-        while (e is not null && !e.Captured && e.Info is { } info)
-        {
-            if (info.FreeCount + info.VirtualFree < ScopeInfo.MaxFree)
-            {
-                info.VirtualFree++;
-            }
-
-            e = e.Parent;
-        }
+        return new Env(parent, info, charge: info.ChargeAtCreate);
     }
 
     /// <summary>Puts the environments a finished call created, innermost first, on their scopes' free lists, stopping at the first one a closure holds.</summary>
@@ -220,9 +213,10 @@ internal sealed class Env
 
     internal Env(Env? parent, ScopeInfo info, bool charge = true)
     {
-        // 9.1.1.1 / 9.1.1.3: a fresh declarative or function environment is billed; one taken from the free list is not (it is not new memory).
+        // 9.1.1.1 / 9.1.1.3: see ScopeInfo.ChargeAtCreate for when a fresh environment is billed.
         if (charge)
         {
+            Charged = true;
             Agent.CurrentOrNull?.Alloc(EnvBytes + (16L * info.Template.Length));
         }
 
@@ -241,7 +235,12 @@ internal sealed class Env
 
     private Env(Env parent, ScopeInfo info, JsValue[] slots)
     {
-        Agent.CurrentOrNull?.Alloc(EnvBytes + (16L * slots.Length));
+        Charged = info.ChargeAtCreate;
+        if (Charged)
+        {
+            Agent.CurrentOrNull?.Alloc(EnvBytes + (16L * slots.Length));
+        }
+
         Parent = parent.Parent;
         Info = info;
         Slots = slots;
@@ -315,6 +314,9 @@ internal sealed class FunctionCode
     internal FunctionKind Kind;
     internal int NumLocals;
 
+    /// <summary>How many of <see cref="NumLocals"/> hold named bindings kept in the frame (fast mode); they are not part of a frame's bill.</summary>
+    internal int BindingLocals;
+
     /// <summary>True for the function made from an async function body evaluated by the host: it is the top level of the code, so a report shows it as <c>&lt;top-level&gt;</c>.</summary>
     internal bool IsBody;
     internal int StackSize;
@@ -336,7 +338,7 @@ internal sealed class FunctionCode
     internal Frame[]? FreeFrames;
     internal int FreeCount;
 
-    /// <summary>Frames a traced replay would have recycled, counted without keeping them; see <see cref="ScopeInfo.VirtualFree"/>.</summary>
+    /// <summary>Frames a traced replay would have recycled, counted without keeping them (a traced replay does not pool frames but bills as the recorded run did).</summary>
     internal int VirtualFree;
 
     internal string SourceText => Source.Text.Substring(SrcStart, SrcEnd - SrcStart);
@@ -408,10 +410,11 @@ internal sealed class Frame
     {
         // An activation record is billed when it is created; frames reused from a code's free list are not new memory. Generator and
         // async frames are never reused, so each suspended one is billed here.
+        // The bill is the same however the compiler lays out locals: it counts the temporaries and the operand stack only.
         int slots = code.NumLocals + code.StackSize + 2;
         if (charge)
         {
-            Agent.CurrentOrNull?.Alloc(FrameBytes + (16L * slots));
+            Agent.CurrentOrNull?.Alloc(FrameBytes + (16L * (slots - code.BindingLocals)));
         }
 
         Code = code;
@@ -458,7 +461,7 @@ internal sealed class Frame
         c.FreeFrames[c.FreeCount++] = f;
     }
 
-    /// <summary>What <see cref="Recycle"/> would have kept, counted without keeping the frame (traced replay; see <see cref="ScopeInfo.VirtualFree"/>).</summary>
+    /// <summary>What <see cref="Recycle"/> would have kept, counted without keeping the frame.</summary>
     internal static void NoteRecycled(Frame f)
     {
         FunctionCode c = f.Code;
@@ -467,7 +470,6 @@ internal sealed class Frame
             return;
         }
 
-        Env.NoteReleased(f.Env);
         c.VirtualFree++;
     }
 
