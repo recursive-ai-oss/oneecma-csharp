@@ -102,6 +102,13 @@ internal sealed class CollationRules
                 return;
             }
 
+            if (setting.StartsWith("[last tertiary ignorable", StringComparison.Ordinal))
+            {
+                // The last tertiary ignorable is a completely ignorable element: characters equated to it are skipped at every level.
+                _reference = [new Ce(0, 0, 0, 0, 0)];
+                return;
+            }
+
             throw new NotSupportedException($"Collation rules: reset position {setting} is not supported.");
         }
 
@@ -134,6 +141,9 @@ internal sealed class CollationRules
                 break;
             case "suppressContractions":
                 SuppressContractions(body[(space + 1)..]);
+                break;
+            case "reorder" when body[(space + 1)..].Trim() == "others digit":
+                _table.ReorderDigitsLast();
                 break;
             case "normalization" or "suppress" or "optimize" or "strength" or "backwards" or "alternate"
                 or "caseFirst" or "caseLevel" or "numeric" or "hiraganaQ" or "maxVariable":

@@ -132,7 +132,7 @@ built-ins/DataView/prototype/byteOffset/resizable-array-buffer-auto.js | test-bu
 built-ins/DataView/prototype/byteOffset/resizable-array-buffer-fixed.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
 
 # intl
-# Intl (ECMA-402) failures that follow from the data the engine carries: Gregorian calendar, Latin digits, six locales, no European Ordering Rules collation.
+# Intl (ECMA-402) failures that follow from the data the engine carries: Gregorian calendar and six locales.
 intl402/DateTimeFormat/canonicalize-calendar.js | needs the islamic-civil calendar (Gregorian only)
 intl402/DateTimeFormat/prototype/formatToParts/chinese-calendar-dates.js | needs the chinese calendar and relatedYear (Gregorian only)
 intl402/DateTimeFormat/prototype/formatToParts/related-year.js | needs the chinese calendar and relatedYear (Gregorian only)
@@ -141,12 +141,4 @@ intl402/DateTimeFormat/prototype/formatRangeToParts/chinese-calendar-dates.js | 
 intl402/DateTimeFormat/prototype/formatRangeToParts/dangi-calendar-dates.js | needs the dangi calendar and relatedYear (Gregorian only)
 intl402/DateTimeFormat/prototype/formatRangeToParts/pattern-on-calendar.js | needs non-Gregorian calendars
 intl402/DateTimeFormat/prototype/resolvedOptions/resolved-calendar-unicode-extensions-and-options.js | needs the iso8601 calendar (Gregorian only)
-intl402/DateTimeFormat/prototype/format/numbering-system.js | needs Arabic-Indic and other non-Latin digits (Latin only)
-intl402/DateTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/DurationFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/NumberFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/RelativeTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/NumberFormat/prototype/format/numbering-systems.js | needs non-Latin digits (Latin only)
-intl402/Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings.js | needs non-Latin digits (Latin only)
-intl402/Collator/prototype/resolvedOptions/resolved-collation-unicode-extensions-and-options.js | needs the eor (European Ordering Rules) root collation, which the carried collation data lacks
 intl402/Segmenter/constructor/constructor/locales-valid.js | asks for the sr locale, which is outside the six supported locales
