@@ -6,6 +6,9 @@ internal sealed class JsDataView : JsObject
     internal JsArrayBuffer Buffer = null!;
     internal int ByteOffset;
 
+    /// <summary>True for a view made by host code, which script has not seen until the host hands it over.</summary>
+    internal bool HostMade;
+
     /// <summary>[[ByteLength]], or -1 for "auto".</summary>
     internal int FixedLength;
 

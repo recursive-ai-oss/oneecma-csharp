@@ -200,6 +200,9 @@ internal sealed class JsTypedArray : JsObject
 {
     internal JsArrayBuffer Buffer = null!;
     internal ElementKind Kind;
+
+    /// <summary>True for a view made by host code, which script has not seen until the host hands it over.</summary>
+    internal bool HostMade;
     internal int ByteOffset;
 
     /// <summary>[[ArrayLength]], or -1 for "auto" (a length-tracking view of a resizable buffer).</summary>

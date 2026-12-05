@@ -11,9 +11,15 @@ public sealed partial class JsRealm
     private Dictionary<JsBrand, JsInterface> _interfaces => _interfacesTable ??= [];
     private List<Action>? _pending;
 
-    /// <summary>Runs <paramref name="action"/> now, or once the realm's built-ins and global object exist (while a <see cref="JsGlobalFactory"/> is still running).</summary>
-    internal void WhenReady(Action action)
+    /// <summary>
+    /// Runs <paramref name="action"/> now, or, while a <see cref="JsGlobalFactory"/> is still running, once the realm is complete: the global object is set
+    /// and the built-ins can be reached. Use it from a factory for whatever needs <see cref="Global"/> or a built-in such as <c>Map</c>. Actions run in the order
+    /// they were added; an action added by an action runs immediately.
+    /// </summary>
+    /// <param name="action">The work to do.</param>
+    public void WhenReady(Action action)
     {
+        ArgumentNullException.ThrowIfNull(action);
         if (_pending is null)
         {
             action();

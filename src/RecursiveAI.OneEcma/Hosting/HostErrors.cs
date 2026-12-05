@@ -228,6 +228,8 @@ internal static class HostCalls
         bool previousDirect = rec.InHostFn;
         bool previousOpaque = rec.ForceOpaque;
         JsException? previousError = rec.LastCallbackError;
+        List<JsObject>? previousDirty = rec.Dirty;
+        rec.Dirty = null;
         rec.RegisterKnown(t, a);
         rec.InHostFn = true;
         rec.ForceOpaque = false;
@@ -235,6 +237,7 @@ internal static class HostCalls
         try
         {
             JsValue result = fn(t, a);
+            rec.FlushDirty();
             rec.WriteHostCallValue(site, result);
             if (!rec.TaskStarted)
             {
@@ -249,11 +252,13 @@ internal static class HostCalls
         }
         catch (JsException je)
         {
+            rec.FlushDirty();
             rec.WriteHostThrow(member, je);
             throw;
         }
         catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
         {
+            rec.FlushDirty();
             if (rec.ForceOpaque)
             {
                 rec.WriteOpaqueCall(member);
@@ -275,6 +280,7 @@ internal static class HostCalls
             rec.InHostFn = previousDirect;
             rec.ForceOpaque = previousOpaque;
             rec.LastCallbackError = previousError;
+            rec.Dirty = previousDirty;
             if (deferred is not null)
             {
                 foreach (Action write in deferred)
@@ -312,7 +318,7 @@ internal static class HostCalls
             throw new ReplayDivergedException(rec.Divergence);
         }
 
-        JsValue v = Recorder.ReadOutcome(r, member, Agent.Current.Realm, out bool opaque, out long taskId, null, lastThrown);
+        JsValue v = Recorder.ReadOutcome(r, member, Agent.Current.Realm, out bool opaque, out long taskId, null, lastThrown, rec);
         if (opaque)
         {
             throw rec.Diverged("a host result the log carries", LogTag.HostCall);
@@ -344,6 +350,8 @@ internal static class HostCalls
         rec.CurrentCall = callId;
         rec.TaskStarted = false;
         rec.LiveDepth++;
+        List<JsObject>? previousDirty = rec.Dirty;
+        rec.Dirty = null;
         JsValue v = default;
         Exception? failure = null;
         bool started;
@@ -367,6 +375,10 @@ internal static class HostCalls
             rec.TaskStarted = previousTask;
         }
 
+        // The writes the function made through spans were logged before its entry; match them.
+        rec.FlushDirty();
+        rec.Dirty = previousDirty;
+
         LogReader r = rec.Expect(LogTag.HostCall);
         string recorded = r.Str();
         if (recorded != member)
@@ -380,7 +392,7 @@ internal static class HostCalls
         {
             r.Varint();
         }
-        else if (live && outcome is 0 or 1 or 2 or 5 or 7)
+        else if (live && outcome is 0 or 1 or 2 or 5 or 7 or 8)
         {
             // The recorded answer is not used: the run just made is the answer. Skip its bytes.
             r.SeekTo(r.Pos - 1);

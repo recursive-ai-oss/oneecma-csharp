@@ -19,6 +19,12 @@ internal sealed class JsArrayBuffer : JsObject
 
     internal bool Detached;
 
+    /// <summary>[[ArrayBufferDetachKey]] (25.1.3.5): detaching needs the same key; undefined unless the host that made the buffer set one.</summary>
+    internal JsValue DetachKey;
+
+    /// <summary>True for a buffer made by host code (<see cref="JsRealm.NewArrayBuffer(int, int?)"/>), which script has not seen until the host hands it over.</summary>
+    internal bool HostMade;
+
     private JsArrayBuffer(JsObject proto, byte[] data)
         : base(proto)
     {
@@ -97,6 +103,18 @@ internal sealed class JsArrayBuffer : JsObject
     /// <summary>A SharedArrayBuffer of this realm over memory another engine (or an earlier clone) already owns.</summary>
     internal static JsArrayBuffer OverBlock(JsObject proto, SharedBlock block, long maxByteLength) =>
         new(proto, block.Bytes) { MaxByteLength = maxByteLength, Shared = true, Block = block };
+
+    /// <summary>A fixed-length %ArrayBuffer% over bytes the host already holds; the block is charged but not copied.</summary>
+    internal static JsArrayBuffer Adopt(JsObject proto, byte[] bytes)
+    {
+        if (bytes.Length > MaxBlockBytes)
+        {
+            throw Errors.Range("Array buffer allocation failed");
+        }
+
+        Agent.Current.Alloc(bytes.Length);
+        return new JsArrayBuffer(proto, bytes) { HostMade = true };
+    }
 
     /// <summary>A fresh fixed-length %ArrayBuffer% of the given size (used by typed array allocation and cloning).</summary>
     internal static JsArrayBuffer NewDefault(long byteLength) =>

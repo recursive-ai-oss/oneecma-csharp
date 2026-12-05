@@ -39,7 +39,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Config` (29) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
 | `AwaitEnd` (30) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
 
-Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only).
+Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
 
 ### Objects that cross are numbered
 
@@ -75,10 +75,18 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | PromiseResult (14) | `JsPromise.Result` of a settled promise whose result is an object | promise |
 | PromiseOnSettled (15) | `JsPromise.OnSettled` | promise |
 | ToStr (16), ToNum (17) | `ToDisplayString`, `ToNumber` of an object | value |
+| WriteBytes (19) | `JsRealm.WriteBytes`; a host function's writable span, logged when the function ends (below) | object, offset, bytes |
+| Detach (20) | `JsRealm.Detach` | buffer, detach key |
 
 Keys are strings. A target must be an object with a number; a plain object the host made and never handed over is private (above) and its operations are not events. `ToStr` and `ToNum` of an object the log cannot name are left out the same way.
 
 An operation made while no script is running (an event handler the host fires, the continuation of an async host method after an `await`) is an entry call of its own: `Callback`, the events of its run, and `EntryEnd`; it counts in the entry numbering used by `Await` and `StopAfterEntry`. An operation made while a host function runs and no operation is running is nested: `Callback`, the events of its run, `CallbackEnd`, all before the `HostCall` of that host function.
+
+### Buffer writes
+
+A host function that fills a script's buffer (`crypto.getRandomValues`) writes through a span the engine cannot watch. `JsRealm.GetWritableBytes` and `GetWritableMemory` therefore note the object, and when the host function ends (returned or threw) the engine writes one nested `WriteBytes` operation per noted object, with the bytes the object covers at that moment, before the function's `HostCall` event. A replay performs them in order, like any nested operation, and does not run the function. A noted object that is detached or out of bounds then, or that is a buffer the host made and script never saw (it has no number), writes nothing. A noted object that script owns but the log cannot name (a `buffer` reached through a view) is written with an unnameable operand (callback value kind 2), so its host function runs again in the replay and the fill is done for real. A span taken outside a host function marks the log not replayable.
+
+A host function whose result is a buffer, typed array or DataView that already has a number returns outcome 8 (the object's number), so the function that filled and returned its argument is not run again.
 
 ### Host functions that run again
 
@@ -109,7 +117,7 @@ A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `
 
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30, outcomes 5 to 7 and operation kind 18 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 

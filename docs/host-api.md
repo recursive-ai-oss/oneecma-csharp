@@ -84,6 +84,37 @@ function until it has crossed (a host function returned it to script, or script 
 function it is allowed, and makes that function run again in a replay (`docs/record-log.md`). The record log lists what is left.
 
 
+## Buffers
+
+A host that implements Web IDL bindings meets buffer source types (3.2.25): `ArrayBuffer`, `SharedArrayBuffer` (`[AllowShared]`), typed arrays and `DataView`. `JsRealm` has the pieces to take them in, fill them, return them and make new ones without copying through strings.
+
+```csharp
+// crypto.getRandomValues(view): fill the caller's view in place and return the same object.
+realm.DefineData(crypto, "getRandomValues", JsValue.FromObject(realm.NewFunction("getRandomValues", 1, (_, args) =>
+{
+    JsObject view = args[0].AsObject ?? throw realm.NewException("TypeError", "argument 1 is not a buffer view");
+    if (!JsRealm.IsTypedArray(view)) throw realm.NewException("TypeMismatchError", "not an integer array");
+    host.FillRandom(realm.GetWritableBytes(view));     // exactly the view's bytes, no copy
+    return args[0];                                    // the same object
+})), JsAttributes.Method);
+```
+
+| Need | API |
+|---|---|
+| What is it | `JsRealm.IsArrayBuffer`, `IsSharedArrayBuffer`, `IsTypedArray`, `IsDataView`, `IsBufferSource` (static) |
+| Buffer state | `IsDetached`, `IsShared`, `IsResizable`, `GetBufferByteLength`, `GetMaxByteLength` (static; a view answers for its buffer) |
+| View state | `JsRealm.GetViewInfo(view)` -> `JsViewInfo`: `Buffer`, `ByteOffset`, `ByteLength`, `Length`, `ElementSize`, `Kind` (`JsTypedArrayKind?`, null for a DataView), `IsDataView`, `IsOutOfBounds`, `IsLengthTracking` |
+| Bytes | `GetBytes(obj)` (`ReadOnlySpan<byte>`), `GetWritableBytes(obj)` (`Span<byte>`), `GetWritableMemory(obj)` (`Memory<byte>`), `WriteBytes(obj, source, offset)` |
+| Make | `NewArrayBuffer(length, maxByteLength?)`, `NewArrayBuffer(byte[])` (adopts the array, no copy), `NewArrayBuffer(ReadOnlySpan<byte>, maxByteLength?)` (copies), `NewSharedArrayBuffer(length, maxByteLength?)`, `NewTypedArray(kind, buffer, byteOffset, length?)`, `NewTypedArray(kind, length)`, `NewDataView(buffer, byteOffset, byteLength?)` |
+| Detach | `Detach(buffer, detachKey)`, `SetDetachKey(buffer, key)` |
+
+- **The bytes of an object.** For a buffer they are the whole block; for a typed array or DataView exactly the bytes the view covers (`[[ByteOffset]]` for `ByteLength` bytes), also for a length-tracking view over a resizable buffer. A detached buffer, and a view that is out of bounds (IsTypedArrayOutOfBounds 10.4.5.14, IsViewOutOfBounds 25.3.1.3: detached, or the resizable buffer shrank below the view's end), have no bytes: `GetBytes`, `GetWritableBytes`, `WriteBytes` throw a `JsException` (`TypeError`, which script can catch) that says which, and `GetViewInfo` reports length 0 and `IsOutOfBounds`. A value that is not a buffer source is an `ArgumentException`.
+- **No copy, short lifetime.** The span is the engine's block. A `resize`, `transfer`, `Detach` or `grow` replaces or drops it, so do not keep a span or `Memory` across anything that can run script. A SharedArrayBuffer's bytes may be written by another agent while the host reads them; nothing orders those accesses, as for any shared memory, and the engine does not log or replay what other agents write.
+- **Charging.** Every buffer made through these methods is charged to `MaxAllocatedBytes` before it is allocated, as `new ArrayBuffer(n)` is (a growable SharedArrayBuffer is charged at its maximum, a resizable ArrayBuffer at its current length and again on each resize); `NewArrayBuffer(byte[])` charges the array's length. Over the limit throws `JsLimitException`.
+- **Detaching** is DetachArrayBuffer (25.1.3.5): `byteLength` reads 0, `detached` is true, views report length 0 and methods that need their bytes throw `TypeError`. Detaching a detached buffer does nothing; detaching a SharedArrayBuffer is an `ArgumentException`. A buffer made with a detach key (`SetDetachKey`) only detaches for `Detach(buffer, sameKey)` (SameValue); otherwise a `TypeError`. A transfer for HTML's structured clone is `Detach` after the bytes have been taken.
+- **Replay.** A replay does not run host functions, so what a host function wrote into a script's buffer has to be in the log (see `record-log.md`, "Buffer writes"). `GetWritableBytes` / `GetWritableMemory` inside a host function are logged when the function ends, as the bytes the view covers then; `WriteBytes` and `Detach` are operations and are logged wherever they are made. A host function that returns the buffer or view it was given returns that object by number in the replay. Rules for the host: take the span of the object script gave the function (not of its `.buffer`, which has no number); finish writing before the function returns (a write after that, or from a task's continuation, is not seen: use `WriteBytes`); a span taken outside any host function makes the log not replayable. A buffer the host made itself and script has not seen is private: writes to it are not logged, and a host function that returns it runs again in a replay, which rebuilds it.
+- **`[JsExport]`.** Exported members take and return `JsObject` (passed through) for buffer sources; the bytes are reached through `JsRealm` as above. The generator has no `byte[]`/`Memory<byte>` parameter type on purpose: a copy would give up the in-place semantics that make the replay rule above work, and an exported method has no realm to take a span from.
+
 ## Promises, jobs, tasks
 
 ```csharp
@@ -497,6 +528,13 @@ recorded operation: made inside a host function, the replay runs that function a
 replay calls `ReplayOptions.CreateGlobal`. Constructors, `[LegacyFactoryFunction]` functions, operations, attributes and the questions the engine asks a
 legacy handler are recorded host calls that a replay runs again (see `record-log.md`, "Platform members"), so a run over a page's DOM replays with the
 same values and the same report.
+
+### Unforgeable members
+
+`[LegacyUnforgeable]` members (`JsExtendedAttributes.Unforgeable`) are own, non-configurable properties of each instance, and the instance of a derived
+interface gets those of every inherited interface too (Web IDL 3.7.3, 3.8), base interface first, then its own: for `Event` with an unforgeable
+`isTrusted` and a derived `MouseEvent`, `Object.getOwnPropertyNames(new MouseEvent('x'))` is `["isTrusted"]`. A derived interface that defines the same name replaces
+the inherited one. Each interface shares one function object per realm among its instances.
 
 ### Several realms
 
