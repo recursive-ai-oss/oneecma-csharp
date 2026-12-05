@@ -60,3 +60,15 @@ One run on the current engine. Load average 4.1 before, 3.4 after, 3.2-3.5 durin
 - Fresh-engine-per-iteration means the first execution of every piece of code is measured, including JIT effects in the host; steady-state throughput of a long-lived engine is better than these rows suggest for both engines.
 - The preact row uses a serializer of ours rather than a DOM renderer; the React row uses the legacy synchronous renderer, not the streaming one.
 - Eight iterations and two warm-ups can give wide errors on GC-heavy rows.
+
+## Platform objects against Jint's CLR interop (indicative)
+
+`PlatformBenchmarks` runs DOM-like host calls in a long-lived engine, 100,000 each: an accessor read, a method call and an indexed read of a list (the mini DOM's branded interface, prototype accessors and a legacy platform object, against Jint reading the same C# objects through its CLR interop). Machine: Ryzen 9 7950X3D, 32 logical cores, a shared Linux node at load 15-31 with its jobs at the lowest CPU priority, .NET 10.0.15, BenchmarkDotNet 0.15.8, Jint 4.17.0, 10 iterations after 2 warm-ups. This is not a quiet-machine run: compare the ratios, not the milliseconds.
+
+| Row | Jint | OneEcma | Ratio | Jint alloc | OneEcma alloc |
+|---|---|---|---|---|---|
+| accessor read | 10.6 ms | 37.9 ms | 3.6 | 2.75 MB | 31.3 MB |
+| method call | 14.0 ms | 46.5 ms | 3.3 | 2.75 MB | 40.5 MB |
+| indexed read | 31.8 ms | 80.2 ms | 2.5 | 35.6 MB | 65.7 MB |
+
+The engine is slower here than on the kernels above. Every platform call is a recorded host call (it is logged and its arguments are numbered so that a failed run can be replayed), which costs roughly 300 bytes and 250 ns per call; Jint's interop does no recording. Reducing that per-call cost, or skipping the log for calls that cannot affect a replay, is the next step for this row.

@@ -33,6 +33,18 @@ internal sealed partial class Realm
     internal JsObject PromisePrototype = null!;
     internal JsObject PromiseConstructor = null!;
     internal JsObject Global = null!;
+
+    /// <summary>The host-side view of this realm (created on first use for realms made by script).</summary>
+    internal JsRealm? HostRealm;
+
+    private JsObject? _globalThis;
+
+    /// <summary>The realm's [[GlobalThisValue]] (9.3): the global object unless the host installed a WindowProxy-like stand-in.</summary>
+    internal JsObject GlobalThis
+    {
+        get => _globalThis ?? Global;
+        set => _globalThis = value;
+    }
     internal JsObject ThrowTypeError = null!;
     internal JsObject EvalFunction = null!;
     internal JsValue ArrayProtoValues;
@@ -199,14 +211,14 @@ internal sealed partial class Realm
     internal JsObject NewObject() => new(ObjectPrototype);
 
     /// <summary>CreateRealm (9.3.1) followed by SetDefaultGlobalBindings.</summary>
-    internal static Realm Create(Agent agent)
+    internal static Realm Create(Agent agent, Func<Realm, JsObject>? globalFactory = null)
     {
         var r = new Realm(agent);
         Realm saved = agent.Realm;
         agent.Realm = r;
         try
         {
-            r.Initialize();
+            r.Initialize(globalFactory);
         }
         finally
         {
@@ -219,13 +231,16 @@ internal sealed partial class Realm
         return r;
     }
 
-    private void Initialize()
+    private void Initialize(Func<Realm, JsObject>? globalFactory)
     {
         ObjectPrototype = new ObjectPrototypeObject();
         FunctionPrototype = new FunctionPrototypeObject(this, ObjectPrototype);
-        Global = new JsObject(ObjectPrototype);
         IterResultShape = Shape.RootFor(ObjectPrototype).Add("value", PropFlags.Default).Add("done", PropFlags.Default);
         ArrayPrototype = new JsArray(ObjectPrototype);
+
+        // InitializeHostDefinedRealm (9.6): the host makes the global object once the object, function and array prototypes exist
+        // and before the other built-ins are installed on it.
+        Global = globalFactory is null ? new JsObject(ObjectPrototype) : globalFactory(this);
         Builtins.Setup(this);
     }
 }

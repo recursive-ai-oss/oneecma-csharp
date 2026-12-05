@@ -9,6 +9,10 @@
     <EmbeddedResource Include="../inputs/react-ssr-app.js" LogicalName="react-ssr-app.js" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The mini DOM the platform-object tests use, built only on the public host API. -->
+    <Compile Include="../../tests/OneEcma.Tests/MiniDom/MiniDom.cs" Link="MiniDom/MiniDom.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
     <!-- Jint is a black-box comparison target. It must not appear in any project that ships. -->
     <PackageReference Include="Jint" />

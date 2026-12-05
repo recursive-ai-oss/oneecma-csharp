@@ -1,0 +1,180 @@
+namespace RecursiveAI.OneEcma;
+
+/// <summary>Creates the global object of a host-defined realm (ECMA-262 9.6 InitializeHostDefinedRealm); see <see cref="ScriptEngineOptions.CreateGlobal"/>.</summary>
+/// <param name="realm">The realm being created. Its object, function and array prototypes exist; the other built-ins and the global object do not yet.</param>
+/// <returns>The global object, usually made with <see cref="JsInterface.NewObject"/> of a [Global] interface.</returns>
+public delegate JsObject JsGlobalFactory(JsRealm realm);
+
+public sealed partial class JsRealm
+{
+    private readonly Dictionary<JsBrand, JsInterface> _interfaces = [];
+    private List<Action>? _pending;
+
+    /// <summary>Runs <paramref name="action"/> now, or once the realm's built-ins and global object exist (while a <see cref="JsGlobalFactory"/> is still running).</summary>
+    internal void WhenReady(Action action)
+    {
+        if (_pending is null)
+        {
+            action();
+        }
+        else
+        {
+            _pending.Add(action);
+        }
+    }
+
+    internal void BeginHostDefined() => _pending = [];
+
+    internal void MarkReady()
+    {
+        List<Action>? p = _pending;
+        _pending = null;
+        if (p is not null)
+        {
+            foreach (Action a in p)
+            {
+                a();
+            }
+        }
+    }
+
+    internal void Remember(object target, JsHostObject wrapper) => _wrappers.AddOrUpdate(target, wrapper);
+
+    // ---- interfaces ----------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Creates an interface object and interface prototype object (Web IDL 3.7.1 and 3.7.3) and, unless
+    /// <see cref="JsInterfaceDefinition.ExposeOnGlobal"/> is false, a property of the global object for it. Add members to the result, then create instances.
+    /// May be called inside a <see cref="JsGlobalFactory"/>: the global property is then defined when the realm is complete.
+    /// </summary>
+    /// <param name="definition">The interface.</param>
+    /// <returns>The interface in this realm.</returns>
+    /// <exception cref="InvalidOperationException">The brand is already defined in this realm.</exception>
+    public JsInterface DefineInterface(JsInterfaceDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (_interfaces.ContainsKey(definition.Brand))
+        {
+            throw new InvalidOperationException("The interface '" + definition.Name + "' is already defined in this realm.");
+        }
+
+        JsInterface iface = Run(() => new JsInterface(this, definition));
+        _interfaces[definition.Brand] = iface;
+        return iface;
+    }
+
+    /// <summary>The interface with this brand in this realm, or <see langword="null"/>.</summary>
+    /// <param name="brand">The brand.</param>
+    public JsInterface? GetInterface(JsBrand brand)
+    {
+        ArgumentNullException.ThrowIfNull(brand);
+        return _interfaces.TryGetValue(brand, out JsInterface? i) ? i : null;
+    }
+
+    // ---- wrappers (one C# object, one script object per realm) ---------------------------------------------------
+
+    /// <summary>The platform object that stands for <paramref name="target"/> in this realm, if one was created (<see cref="JsInterface.NewObject"/> and <see cref="NewHostObject"/> both remember it).</summary>
+    /// <param name="target">The .NET object.</param>
+    /// <param name="wrapper">The wrapper.</param>
+    public bool TryGetWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return _wrappers.TryGetValue(target, out wrapper);
+    }
+
+    /// <summary>
+    /// The wrapper of <paramref name="target"/> in this realm, created with <paramref name="create"/> the first time. Each realm keeps its own wrapper,
+    /// so one .NET object seen from two realms (same-origin frames) has two script objects with the right prototypes; keep the .NET object's
+    /// per-realm creation in the host, here.
+    /// </summary>
+    /// <param name="target">The .NET object.</param>
+    /// <param name="create">Makes the wrapper (call <see cref="JsInterface.NewObject"/> of the most derived interface).</param>
+    public JsHostObject GetWrapper(object target, Func<JsHostObject> create)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(create);
+        return _wrappers.TryGetValue(target, out JsHostObject? w) ? w : create();
+    }
+
+    /// <summary>Whether the value is a constructor (has [[Construct]]), as <c>customElements.define</c> and similar checks need.</summary>
+    /// <param name="value">Any script value.</param>
+    public static bool IsConstructor(JsValue value) => value.Ref is JsObject { IsConstructor: true };
+
+    /// <summary>The realm a function was created in (ECMA-262 7.3.24 GetFunctionRealm: bound functions and proxies are followed).</summary>
+    /// <param name="function">A function or a constructor, such as a <c>new.target</c>.</param>
+    public JsRealm RealmOf(JsObject function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        return Run(() => Engine.HostRealmFor(Ops.GetFunctionRealm(function)));
+    }
+
+    /// <summary>Sets the prototype of <paramref name="target"/> (the [[SetPrototypeOf]] internal method); returns false when the object refuses. HTML 3.2.3 uses it to upgrade an element to its custom element class.</summary>
+    /// <param name="target">The object.</param>
+    /// <param name="prototype">The new prototype, or <see langword="null"/>.</param>
+    public bool SetPrototypeOf(JsObject target, JsObject? prototype)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Run(() => target.SetPrototypeOf(prototype));
+    }
+
+    // ---- the global object and WindowProxy -----------------------------------------------------------------------
+
+    /// <summary>
+    /// The realm's [[GlobalThisValue]] (ECMA-262 9.3): the value of <c>globalThis</c>, of the top-level <c>this</c> and of <c>this</c> in a sloppy function called
+    /// without a receiver. It is <see cref="Global"/> unless <see cref="SetGlobalThisValue"/> installed a window proxy.
+    /// </summary>
+    public JsObject GlobalThisValue => _realm.GlobalThis;
+
+    /// <summary>
+    /// Makes <paramref name="value"/> the realm's [[GlobalThisValue]] and the value of the <c>globalThis</c> property (if that still holds the old value).
+    /// Name resolution still finds bindings on <see cref="Global"/>; only what script can observe as "the global" changes.
+    /// </summary>
+    /// <param name="value">A window proxy from <see cref="NewWindowProxy"/>, or any object.</param>
+    public void SetGlobalThisValue(JsObject value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        JsObject old = _realm.GlobalThis;
+        _realm.GlobalThis = value;
+        if (_realm.Global.GetOwnProperty("globalThis", out PropertyDescriptor d) && !d.IsAccessor && d.Value.Ref == old)
+        {
+            _realm.Global.DefineDirect("globalThis", JsValue.FromObject(value), PropFlags.Hidden);
+        }
+    }
+
+    /// <summary>
+    /// Creates a WindowProxy (HTML 7.2.2): an exotic object that forwards all its internal methods to <paramref name="window"/> (same-origin behavior),
+    /// and whose target can be swapped with <see cref="SetWindowProxyTarget"/> so a navigation keeps the proxy's identity. Brand checks of
+    /// operations see through it, so <c>window.alert()</c> and <c>alert.call(window)</c> work on the proxy. Not charged beyond a small fixed size.
+    /// </summary>
+    /// <param name="window">The Window (a platform object of a [Global] interface) the proxy stands for.</param>
+    public JsObject NewWindowProxy(JsObject window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        Engine.ChargeAllocation(96);
+        return new JsWindowProxy(window);
+    }
+
+    /// <summary>Points a window proxy at another Window: the proxy keeps its identity, its properties become the new Window's (HTML 7.2.2.1 "set the window of a WindowProxy").</summary>
+    /// <param name="proxy">An object made by <see cref="NewWindowProxy"/>.</param>
+    /// <param name="window">The new Window, usually the global object of a realm created for the navigation.</param>
+    /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy.</exception>
+    public static void SetWindowProxyTarget(JsObject proxy, JsObject window)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        ArgumentNullException.ThrowIfNull(window);
+        if (proxy is not JsWindowProxy wp)
+        {
+            throw new ArgumentException("The object is not a window proxy.", nameof(proxy));
+        }
+
+        wp.Window = window;
+    }
+
+    /// <summary>The Window a window proxy currently stands for, or <see langword="null"/> when <paramref name="proxy"/> is not a window proxy.</summary>
+    /// <param name="proxy">Any object.</param>
+    public static JsObject? GetWindowProxyTarget(JsObject proxy)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        return (proxy as JsWindowProxy)?.Window;
+    }
+}

@@ -45,19 +45,6 @@ public enum JsPromiseState
 /// <returns>The new object.</returns>
 public delegate JsValue HostConstructor(ReadOnlySpan<JsValue> args, JsObject newTarget);
 
-/// <summary>An object that stands for a .NET object in script. Script reads and writes reach the target only through the members its prototype exposes.</summary>
-public sealed class JsHostObject : JsObject
-{
-    internal JsHostObject(JsObject? proto, object target)
-        : base(proto)
-    {
-        Target = target;
-    }
-
-    /// <summary>The .NET object this script object stands for.</summary>
-    public object Target { get; }
-}
-
 /// <summary>A promise created from C#. Resolve or reject it once; script sees an ordinary <c>Promise</c> in <see cref="Value"/>.</summary>
 public sealed class JsPromise
 {
@@ -127,6 +114,7 @@ public sealed partial class JsRealm
     {
         Engine = engine;
         _realm = realm;
+        realm.HostRealm ??= this;
         Index = index;
     }
 

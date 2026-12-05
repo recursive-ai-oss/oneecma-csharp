@@ -50,6 +50,19 @@ public sealed class ScriptEngineOptions
     /// </summary>
     public Action<ScriptEngine>? Configure { get; set; }
 
+    /// <summary>
+    /// Makes the global object of the engine's main realm (ECMA-262 9.6 InitializeHostDefinedRealm), for a host whose global is a platform object
+    /// such as a Window. Default null: an ordinary object. Like <see cref="Configure"/> it runs again for a replay, so it belongs in the world the host rebuilds.
+    /// </summary>
+    public JsGlobalFactory? CreateGlobal { get; set; }
+
+    /// <summary>
+    /// Makes the <c>err.message</c> of a platform object's wrong-receiver error say which member was called on what, as in
+    /// <c>Illegal invocation: Node.prototype.appendChild called on an object that is not a Node</c>. Default false: the message is exactly
+    /// <c>Illegal invocation</c>, as in Chrome, and only the report names the interface and member. A replay needs the same setting.
+    /// </summary>
+    public bool DetailedIllegalInvocation { get; set; }
+
     internal Recorder? ReplayRecorder { get; set; }
 
     internal bool TraceReplay { get; set; }
@@ -75,6 +88,8 @@ public sealed partial class ScriptEngine
     private readonly bool _throwOnUnhandled;
     private readonly Realm _realm;
     private readonly ScriptEngineOptions? _options;
+
+    internal bool DetailedIllegalInvocation => _options?.DetailedIllegalInvocation ?? false;
     private readonly Recorder _recorder;
 
     /// <summary>The record of this engine's run so far (see <see cref="ScriptEngineOptions.Log"/>).</summary>
@@ -119,16 +134,22 @@ public sealed partial class ScriptEngine
         Agent? old = Agent.Enter(_agent);
         try
         {
-            _realm = Realm.Create(_agent);
+            JsGlobalFactory? createGlobal = options?.CreateGlobal;
+            _realm = Realm.Create(_agent, createGlobal is null ? null : rr =>
+            {
+                JsRealm host = HostRealmFor(rr);
+                host.BeginHostDefined();
+                return createGlobal(host);
+            });
             _agent.Realm = _realm;
+            _realm.HostRealm?.MarkReady();
         }
         finally
         {
             Agent.Leave(old);
         }
 
-        _mainRealm = new JsRealm(this, _realm, 0);
-        _realms.Add(_mainRealm);
+        _mainRealm = HostRealmFor(_realm);
 
         // The global object is reachable from .NET without any call, so it has the first number.
         _recorder.Number(_realm.Global);
@@ -181,7 +202,7 @@ public sealed partial class ScriptEngine
 
             _agent.Sources[fileName] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.Global) };
+            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
             JsValue v = Vm.RunEntry(_agent, frame);
             DrainJobs();
             return v;
@@ -223,14 +244,14 @@ public sealed partial class ScriptEngine
 
             _agent.Sources[fileName] = pr.Source;
             FunctionCode code = Compiler.CompileAsyncBody(pr);
-            var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.Global) };
+            var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.GlobalThis) };
             JsValue fn = Vm.RunEntry(_agent, frame);
             if (fn.Ref is ScriptFunction sf)
             {
                 sf.Code.IsBody = true;
             }
 
-            JsValue promise = Ops.Call(fn, JsValue.FromObject(_realm.Global), []);
+            JsValue promise = Ops.Call(fn, JsValue.FromObject(_realm.GlobalThis), []);
             DrainJobs();
             return promise;
         }, cancellationToken));
