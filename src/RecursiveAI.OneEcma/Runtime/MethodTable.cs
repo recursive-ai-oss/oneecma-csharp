@@ -20,6 +20,8 @@ internal sealed class MethodTable : PendingContents
     private readonly Realm _realm;
     private readonly JsObject _owner;
     private int _outstanding;
+    private int _id = -1;
+    private bool _recording;
     private int _hits;
 
     private MethodTable(Realm realm, JsObject owner)
@@ -52,11 +54,7 @@ internal sealed class MethodTable : PendingContents
         }
         else if (shape.Pending is null && !target.Lazy)
         {
-            table = new MethodTable(realm, target);
-            Shape dictionary = shape.IsDictionary ? shape : shape.ToDictionary(lazyIndex: true);
-            dictionary.Pending = table;
-            target.Shape = dictionary;
-            realm.NoteFilled(table);
+            table = Begin(realm, target, allowPrivate: true)!;
         }
         else
         {
@@ -77,21 +75,68 @@ internal sealed class MethodTable : PendingContents
         return true;
     }
 
-    /// <summary>The area that was building the object is done: from now on changes to the object finish it first.</summary>
-    internal void Seal()
+    /// <summary>
+    /// Called before a property is defined directly on an object that has an ordinary shape. While an area is being built, the object starts
+    /// following (or recording) a <see cref="SharedLayout"/> now, so its constants and links cost no shape each.
+    /// </summary>
+    internal static void TryBegin(JsObject target)
     {
-        if (_outstanding > 0 && ReferenceEquals(_owner.Shape.Pending, this))
+        Agent? agent = Agent.CurrentOrNull;
+        if (agent is null || agent.Realm is not { Filling: true } realm || target.Lazy || target.Shape.Pending is not null)
         {
-            _owner.Lazy = true;
+            return;
+        }
+
+        Begin(realm, target, allowPrivate: false);
+    }
+
+    private static MethodTable? Begin(Realm realm, JsObject target, bool allowPrivate)
+    {
+        Shape shape = target.Shape;
+        int id = realm.NextTableId();
+        if (id < 0 && !allowPrivate)
+        {
+            return null;
+        }
+
+        var table = new MethodTable(realm, target);
+        SharedLayout? layout = id >= 0 && !shape.IsDictionary ? SharedLayout.Get(id) : null;
+        Shape dictionary;
+        if (layout is not null && shape.IsPrefixOf(layout))
+        {
+            // Every engine builds this object the same way, so follow the keys the first one recorded instead of storing them again.
+            dictionary = shape.ToSharedDictionary(layout);
+            if (target.Slots.Length < layout.Keys.Length)
+            {
+                Array.Resize(ref target.Slots, layout.Keys.Length);
+            }
         }
         else
         {
-            Finish();
+            dictionary = shape.IsDictionary ? shape : shape.ToDictionary(lazyIndex: true);
+            table._recording = id >= 0 && layout is null && !shape.IsDictionary;
+        }
+
+        table._id = id;
+        dictionary.Pending = table;
+        target.Shape = dictionary;
+        realm.NoteFilled(table);
+        return table;
+    }
+
+    /// <summary>The area that was building the object is done: from now on changes to the object finish it first.</summary>
+    internal void Seal()
+    {
+        PublishLayout();
+        if (ReferenceEquals(_owner.Shape.Pending, this))
+        {
+            // The object stays a dictionary until lookups make it worth an ordinary shape, whether or not methods are outstanding: building
+            // a shape per key is what following a shared layout avoids.
+            _owner.Lazy = true;
         }
     }
 
-    /// <summary>True while the area that defines the object is still adding to it; lookups then scan, since the area defines keys far more often than anything looks them up.</summary>
-    internal bool Open => _realm.Filling;
+    internal override bool Building => _realm.Filling;
 
     internal override Shape? Resolve(Shape shape, PropertyKey key) => null;
 
@@ -105,7 +150,7 @@ internal sealed class MethodTable : PendingContents
             return;
         }
 
-        if (shape.IsDeferred(slot))
+        if (_owner.Slots[slot].Ref is NativeFn)
         {
             Create(shape, slot);
         }
@@ -116,11 +161,24 @@ internal sealed class MethodTable : PendingContents
         }
     }
 
+    /// <summary>The first engine to finish an object records its keys for the engines that come after it.</summary>
+    private void PublishLayout()
+    {
+        if (_recording)
+        {
+            _recording = false;
+            Shape shape = _owner.Shape;
+            if (ReferenceEquals(shape.Pending, this))
+            {
+                shape.PublishLayout(_id);
+            }
+        }
+    }
+
     private void Create(Shape shape, int slot)
     {
         JsValue spec = _owner.Slots[slot];
         _outstanding--;
-        shape.ClearDeferred(slot);
         string name = shape.KeyAt(slot).Ref is string s ? s : "[" + ((JsSymbol)shape.KeyAt(slot).Ref!).Description + "]";
         _owner.Slots[slot] = JsValue.FromObject(new NativeFunction(_realm, name, (int)spec.Num, (NativeFn)spec.Ref!));
     }
@@ -134,9 +192,10 @@ internal sealed class MethodTable : PendingContents
             return;
         }
 
+        PublishLayout();
         for (int i = 0; _outstanding > 0 && i < shape.Count; i++)
         {
-            if (shape.IsDeferred(i))
+            if (_owner.Slots[i].Ref is NativeFn)
             {
                 Create(shape, i);
             }

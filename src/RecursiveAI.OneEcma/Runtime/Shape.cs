@@ -42,6 +42,9 @@ internal abstract class PendingContents
 
     /// <summary>Creates every deferred property (before the object's keys are listed or its shape is changed).</summary>
     internal abstract void Complete();
+
+    /// <summary>True while the object is still being built, when lookups mostly precede an add and say nothing about how the object will be used.</summary>
+    internal virtual bool Building => false;
 }
 
 /// <summary>
@@ -62,6 +65,9 @@ internal sealed class Shape
     /// <summary>Set on a dictionary shape whose contents are still being deferred (see <see cref="PendingContents"/>).</summary>
     internal PendingContents? Pending;
     private List<DictEntry>? _entries;
+
+    /// <summary>While set, the keys of this dictionary shape are the first <see cref="Count"/> keys of this process-wide layout and <c>_entries</c> is null.</summary>
+    private SharedLayout? _shared;
     private Dictionary<PropertyKey, int>? _dictIndex;
     private int _live;
     private byte _lookups;
@@ -91,8 +97,6 @@ internal sealed class Shape
         internal PropFlags Flags;
         internal bool Deleted;
 
-        /// <summary>The slot still holds nothing: its value is created from the object's <see cref="MethodTable"/> the first time the key is found.</summary>
-        internal bool Deferred;
     }
 
     /// <summary>
@@ -131,7 +135,7 @@ internal sealed class Shape
         {
             if (TryFindEntry(key, out int i))
             {
-                flags = _entries![i].Flags;
+                flags = FlagsOf(i);
                 if (Pending is MethodTable methods)
                 {
                     methods.Found(this, i);
@@ -192,12 +196,81 @@ internal sealed class Shape
         return -1;
     }
 
+    private PropertyKey KeyOf(int i) => _shared is not null ? _shared.Keys[i] : _entries![i].Key;
+
+    private PropFlags FlagsOf(int i) => _shared is not null ? _shared.Flags[i] : _entries![i].Flags;
+
+    /// <summary>Copies the keys this shape has added so far out of the shared layout, before anything that changes them.</summary>
+    private void Unshare()
+    {
+        SharedLayout? s = _shared;
+        if (s is null)
+        {
+            return;
+        }
+
+        Version++;
+        _shared = null;
+        var list = new List<DictEntry>(Math.Max(16, s.Keys.Length));
+        for (int i = 0; i < Count; i++)
+        {
+            list.Add(new DictEntry { Key = s.Keys[i], Flags = s.Flags[i] });
+        }
+
+        _entries = list;
+        _dictIndex = null;
+    }
+
+    /// <summary>
+    /// Adds <paramref name="key"/> to a shape that follows a shared layout when it is the key the layout has next; otherwise stops following it.
+    /// </summary>
+    private bool TryFollow(PropertyKey key, PropFlags flags)
+    {
+        SharedLayout? s = _shared;
+        if (s is null)
+        {
+            return false;
+        }
+
+        int i = Count;
+        if (i < s.Keys.Length && s.Flags[i] == flags && s.Keys[i].Equals(key))
+        {
+            Version++;
+            Count++;
+            _live++;
+            if (StartsWithDigit(key))
+            {
+                DigitKeys++;
+            }
+
+            return true;
+        }
+
+        Unshare();
+        return false;
+    }
+
     /// <summary>Finds a key of a dictionary shape. Until the key index exists the first few lookups scan the entries.</summary>
     private bool TryFindEntry(PropertyKey key, out int slot)
     {
-        if (_dictIndex is null && _entries is { Count: > 0 } entries && (_lookups < 8 || Pending is MethodTable { Open: true }))
+        if (_shared is not null)
         {
-            if (_lookups < 8)
+            // Slots at or past Count are keys the layout has and this object has not added yet.
+            if (_shared.TryGet(key, out slot) && slot < Count)
+            {
+                return true;
+            }
+
+            slot = -1;
+            return false;
+        }
+
+        // A small dictionary is scanned until it has been looked up many times: a built-in object is created, looked up a few times and
+        // dropped, and a key index (a hash table of its own) costs more than the scans it saves. While the area that owns the object is
+        // still adding to it, lookups do not count.
+        if (_dictIndex is null && _entries is { Count: > 0 and <= 48 } entries && (_lookups < 64 || Pending is { Building: true }))
+        {
+            if (_lookups < 64 && Pending is not { Building: true })
             {
                 _lookups++;
             }
@@ -249,7 +322,7 @@ internal sealed class Shape
     {
         if (TryFindEntry(key, out int i))
         {
-            flags = _entries![i].Flags;
+            flags = FlagsOf(i);
             if (Pending is MethodTable methods)
             {
                 methods.Found(this, i);
@@ -278,10 +351,19 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
+            if (_shared is not null && TryFollow(key, flags))
+            {
+                return this;
+            }
+
             // A shape that starts out empty and pending allocates its table when the first property arrives.
             _entries ??= [];
             Version++;
-            EnsureIndex()[key] = _entries.Count;
+            if (_dictIndex is not null)
+            {
+                _dictIndex[key] = _entries.Count;
+            }
+
             _entries.Add(new DictEntry { Key = key, Flags = flags });
             Count++;
             _live++;
@@ -326,7 +408,17 @@ internal sealed class Shape
     /// <summary>Adds a key to a dictionary shape whose value is created later (see <see cref="MethodTable"/>); returns its slot.</summary>
     internal int AddDeferred(PropertyKey key, PropFlags flags)
     {
+        if (_shared is not null)
+        {
+            int next = Count;
+            if (TryFollow(key, flags))
+            {
+                return next;
+            }
+        }
+
         // The key index is built when a lookup needs it: an object that is only ever asked for one method never pays for a hash table.
+        Version++;
         _entries ??= new List<DictEntry>(16);
         int slot = _entries.Count;
         if (_dictIndex is not null)
@@ -334,19 +426,63 @@ internal sealed class Shape
             _dictIndex[key] = slot;
         }
 
-        _entries.Add(new DictEntry { Key = key, Flags = flags, Deferred = true });
+        _entries.Add(new DictEntry { Key = key, Flags = flags });
         Count++;
         _live++;
         return slot;
     }
 
-    internal bool IsDeferred(int slot) => _entries![slot].Deferred;
-
-    internal void ClearDeferred(int slot)
+    /// <summary>True when this ordinary shape has exactly the first keys of <paramref name="layout"/>, with the same attributes.</summary>
+    internal bool IsPrefixOf(SharedLayout layout)
     {
-        DictEntry e = _entries![slot];
-        e.Deferred = false;
-        _entries[slot] = e;
+        if (IsDictionary || Count > layout.Keys.Length)
+        {
+            return false;
+        }
+
+        int i = Count;
+        for (Shape? s = this; s is not null && s.Parent is not null; s = s.Parent)
+        {
+            i--;
+            if (s.Flags != layout.Flags[i] || !s.Key.Equals(layout.Keys[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>A dictionary-mode shape with this shape's keys that goes on following <paramref name="layout"/> (see <see cref="IsPrefixOf"/>).</summary>
+    internal Shape ToSharedDictionary(SharedLayout layout)
+    {
+        var d = new Shape(null, default, 0, Proto, true)
+        {
+            _shared = layout,
+            Count = Count,
+            DigitKeys = DigitKeys,
+        };
+        d._live = Count;
+        return d;
+    }
+
+    /// <summary>Publishes the keys of this dictionary shape as the layout for <paramref name="id"/>, when nothing was removed from it.</summary>
+    internal void PublishLayout(int id)
+    {
+        if (_shared is not null || _entries is null || _live != Count || Count == 0)
+        {
+            return;
+        }
+
+        var keys = new PropertyKey[Count];
+        var flags = new PropFlags[Count];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            keys[i] = _entries[i].Key;
+            flags[i] = _entries[i].Flags;
+        }
+
+        SharedLayout.Publish(id, new SharedLayout(keys, flags));
     }
 
     /// <summary>
@@ -361,9 +497,9 @@ internal sealed class Shape
         }
 
         Shape r = RootFor(Proto);
-        foreach (DictEntry e in _entries ?? [])
+        for (int i = 0; i < Count; i++)
         {
-            r = r.Add(e.Key, e.Flags);
+            r = r.Add(KeyOf(i), FlagsOf(i));
         }
 
         return r;
@@ -374,6 +510,16 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
+            if (_shared is not null)
+            {
+                for (int i = 0; i < Count; i++)
+                {
+                    into.Add(_shared.Keys[i]);
+                }
+
+                return;
+            }
+
             foreach (DictEntry e in _entries ?? [])
             {
                 if (!e.Deleted)
@@ -398,7 +544,7 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
-            return _entries![slot].Key;
+            return KeyOf(slot);
         }
 
         Shape s = this;
@@ -410,9 +556,9 @@ internal sealed class Shape
         return s.Key;
     }
 
-    internal PropFlags FlagsOfSlot(int slot) => IsDictionary ? _entries![slot].Flags : FlagsAt(slot);
+    internal PropFlags FlagsOfSlot(int slot) => IsDictionary ? FlagsOf(slot) : FlagsAt(slot);
 
-    internal bool IsDeleted(int slot) => IsDictionary && _entries![slot].Deleted;
+    internal bool IsDeleted(int slot) => IsDictionary && _shared is null && _entries![slot].Deleted;
 
     /// <summary>A private dictionary-mode copy with the same keys, attributes and prototype.</summary>
     internal Shape ToDictionary(bool lazyIndex = false)
@@ -448,6 +594,7 @@ internal sealed class Shape
 
     internal void SetFlags(int slot, PropFlags flags)
     {
+        Unshare();
         Version++;
         DictEntry e = _entries![slot];
         e.Flags = flags;
@@ -456,6 +603,7 @@ internal sealed class Shape
 
     internal void Remove(int slot)
     {
+        Unshare();
         Version++;
         DictEntry e = _entries![slot];
         e.Deleted = true;
@@ -473,6 +621,7 @@ internal sealed class Shape
     /// <summary>Drops tombstones; returns the old slot index for each new slot.</summary>
     internal int[] Compact()
     {
+        Unshare();
         Version++;
         var map = new List<int>(_live);
         var ne = new List<DictEntry>(_live);

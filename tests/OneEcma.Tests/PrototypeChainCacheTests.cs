@@ -39,6 +39,14 @@ public class PrototypeChainCacheTests
     public void ChangesAlongTheChainAreSeen(string body, string expected) => Assert.Equal(expected, Eval(Prelude + body));
 
     [Theory]
+    // Built-in prototypes follow a shared key layout until something changes them; a cached hit through one must see the change.
+    [InlineData("var out = []; function read(a) { return a.length + ':' + a.map.name + ':' + a.zz; } var a = [1]; for (var i = 0; i < 5; i++) read(a); out.push(read(a)); Array.prototype.zz = 'new'; out.push(read(a)); delete Array.prototype.zz; out.push(read(a)); out.join()", "1:map:undefined,1:map:new,1:map:undefined")]
+    [InlineData("var out = []; function read(a) { return a.map(x => x)[0] + ':' + a.at(0); } var a = [7]; for (var i = 0; i < 5; i++) read(a); out.push(read(a)); Array.prototype.at = function () { return 'patched'; }; out.push(read(a)); out.join()", "7:7,7:patched")]
+    [InlineData("var out = []; function read(o) { return o.toString() === '[object Object]' ? 'orig' : 'changed'; } var o = {}; for (var i = 0; i < 5; i++) read(o); out.push(read(o)); Object.prototype.toString = function () { return 'x'; }; out.push(read(o)); out.join()", "orig,changed")]
+    [InlineData("var out = []; function read(a) { return a.q; } var a = [1]; for (var i = 0; i < 5; i++) read(a); out.push(String(read(a))); Object.defineProperty(Array.prototype, 'q', { get() { return 'getter'; }, configurable: true }); out.push(String(read(a))); Object.defineProperty(Array.prototype, 'q', { value: 'val', configurable: true }); out.push(String(read(a))); out.join()", "undefined,getter,val")]
+    public void BuiltInPrototypesThatFollowALayoutAreTracked(string body, string expected) => Assert.Equal(expected, Eval(body));
+
+    [Theory]
     // Prototypes in dictionary mode: many keys, a deletion, or a defineProperty that changes attributes.
     [InlineData("for (var i = 0; i < 200; i++) A['p' + i] = i; warm(o); A.k = 'big'; warm(o); delete A.p3; warm(o); delete A.k; warm(o); out.join()", "A,big,big,undefined")]
     [InlineData("for (var i = 0; i < 200; i++) B['p' + i] = i; warm(o); B.k = 'B'; warm(o); delete B.k; warm(o); out.join()", "A,B,A")]
