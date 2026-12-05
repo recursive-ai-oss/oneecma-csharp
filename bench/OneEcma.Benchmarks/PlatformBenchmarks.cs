@@ -41,7 +41,33 @@ public class PlatformBenchmarks : IDisposable
     }
 
     [GlobalSetup]
-    public void Setup() => Build();
+    public void Setup()
+    {
+        Build();
+        WarmUp();
+    }
+
+    /// <summary>
+    /// Runs every row on both engines for a couple of seconds before BenchmarkDotNet starts measuring. One invocation of these rows takes
+    /// 7 to 30 ms, so a warm-up of 15 iterations is a quarter of a second, and the runtime's tiered compiler needs about that long just to
+    /// start promoting the host-call path (it waits for 100 ms without new methods being compiled, counts 30 calls, then compiles in the
+    /// background). Measured without this, the first dozen or two iterations ran 2 to 3 times slower than the rest, which showed up as a
+    /// bimodal mean and a large standard deviation. The same warm-up serves both engines.
+    /// </summary>
+    private void WarmUp()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < 2.5)
+        {
+            Rebuild();
+            _ = OneEcmaAccessorRead();
+            _ = OneEcmaMethodCall();
+            _ = OneEcmaIndexedRead();
+            _ = JintAccessorRead();
+            _ = JintMethodCall();
+            _ = JintIndexedRead();
+        }
+    }
 
     private void Build()
     {
@@ -85,7 +111,7 @@ public class PlatformBenchmarks : IDisposable
         foreach (bool fresh in new[] { false, true })
         {
             var b = new PlatformBenchmarks { Fresh = fresh };
-            b.Setup();
+            b.Build();
             (string Name, Func<string> One, Func<string> Jint)[] rows =
             [
                 ("accessor", b.OneEcmaAccessorRead, b.JintAccessorRead),
@@ -130,13 +156,31 @@ public class PlatformBenchmarks : IDisposable
         }
     }
 
+    /// <summary>Each run of one row on one long-lived engine, in order, so a change of speed over time (log filling and closing, tiering) shows.</summary>
+    internal static void RunSeq(string row, int runs, bool fresh)
+    {
+        var b = new PlatformBenchmarks { Fresh = fresh };
+        b.Build();
+        Func<string> run = row switch { "accessor" => b.OneEcmaAccessorRead, "method" => b.OneEcmaMethodCall, _ => b.OneEcmaIndexedRead };
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < runs; i++)
+        {
+            b.Rebuild();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _ = run();
+            sb.Append(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)).Append(' ');
+        }
+
+        Console.WriteLine($"{row} fresh={fresh}: {sb}");
+    }
+
     internal static void RunLoop(string row, int seconds)
     {
         // A row name ending in "-fresh" rebuilds the engine before every run, so each run records into an empty log.
         bool fresh = row.EndsWith("-fresh", StringComparison.Ordinal);
         row = row.Replace("-fresh", string.Empty, StringComparison.Ordinal);
         var b = new PlatformBenchmarks { Fresh = fresh };
-        b.Setup();
+        b.Build();
         Func<string> run = row switch
         {
             "accessor" => b.OneEcmaAccessorRead,

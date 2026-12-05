@@ -181,6 +181,47 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 4 && args[0] == "phases")
+        {
+            ParseCompileBenchmarks.PrintPhases(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture), int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+
+        if (args.Length == 3 && args[0] == "fresh-loop")
+        {
+            // Fresh-engine evaluations of one row for N seconds, a steady workload for an external sampling profiler.
+            (_, string loopSource, _) = BenchWorkloads.All().First(x => x.Name == args[1]);
+            var loopClock = System.Diagnostics.Stopwatch.StartNew();
+            while (loopClock.Elapsed.TotalSeconds < int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture))
+            {
+                var e = new ScriptEngine();
+                _ = e.ToDisplayString(e.Evaluate(loopSource));
+            }
+
+            return;
+        }
+
+        if (args.Length == 4 && args[0] == "phase-loop")
+        {
+            // One phase (parse, compile) of one row for N seconds, a steady workload for an external sampling profiler.
+            var pc = new ParseCompileBenchmarks { Script = args[2] };
+            pc.Setup();
+            Func<int> phase = args[1] == "parse" ? pc.Parse : pc.ParseAndCompile;
+            var phaseClock = System.Diagnostics.Stopwatch.StartNew();
+            while (phaseClock.Elapsed.TotalSeconds < int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture))
+            {
+                _ = phase();
+            }
+
+            return;
+        }
+
+        if (args.Length == 4 && args[0] == "platform-seq")
+        {
+            PlatformBenchmarks.RunSeq(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture), args[3] == "fresh");
+            return;
+        }
+
         if (args.Length == 3 && args[0] == "platform-loop")
         {
             // One platform row on this engine for N seconds, a steady workload for an external sampling profiler.

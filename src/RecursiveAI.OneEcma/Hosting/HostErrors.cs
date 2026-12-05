@@ -246,15 +246,20 @@ internal static class HostCalls
         }
 
         rec.CurrentCall = rec.NextCallId++;
-        rec.TaskStarted = false;
-        rec.Deferred = null;
+        if (!top)
+        {
+            // A call made straight from script found these at their resting values already (that is what `top` tested).
+            rec.TaskStarted = false;
+            rec.Deferred = null;
+            rec.Dirty = null;
+            rec.ForceOpaque = false;
+            rec.LastCallbackError = null;
+        }
+
         rec.Deferring = true;
-        rec.Dirty = null;
         rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
         rec.HostFnNotRerun = !site.Live;
-        rec.ForceOpaque = false;
-        rec.LastCallbackError = null;
         try
         {
             JsValue result = fn(t, a);

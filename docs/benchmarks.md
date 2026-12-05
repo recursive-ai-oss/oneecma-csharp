@@ -96,3 +96,22 @@ The realm creates built-ins by area when a script reaches them, and a method's f
 | creation | 1.50 us | 0.41 us | 0.28 | 7.73 KB | 2.20 KB |
 
 `realistic` went from 97 KB to 71 KB per run (about 26 KB came out of built-in setup), level with Jint on allocation and within noise of it on time.
+
+### Why the platform rows need a long warm-up
+
+A platform row runs once per BenchmarkDotNet iteration (`InvocationCount=1`), and one run takes 6 to 30 ms. The .NET tiered compiler starts promoting methods only after 100 ms without a new method being compiled, then counts 30 calls and recompiles in the background, so the host-call path stays in unoptimized code for roughly the first 250 ms. With `--warmupCount 15` that is the whole warm-up: the first dozen or two iterations of an accessor read took 17 ms and the rest 6.4 ms, which showed up as a bimodal mean and a standard deviation of 3 to 11 ms (the runs after that were steady, with the record log already closed or small). Jint's interop does not show it as much because its hot methods are small and get promoted earlier in the same window.
+
+`PlatformBenchmarks.Setup` therefore runs every row on both engines for 2.5 seconds before measuring (rebuilding both engines each round when `Fresh` is true), so the measured iterations are steady state for both. `AggressiveOptimization` on the host-call path was tried and rejected: it removes the warm-up slope but also removes profile-guided recompilation, and the steady rows got 10 to 25% slower.
+
+Indicative, `class: heavy` lease (8 cores) on the 7950X3D node, load 7 to 13 from other jobs, .NET 10.0.403, BenchmarkDotNet 0.15.8, Jint 4.17.0, `-f '*PlatformBenchmarks*' --warmupCount 15 --iterationCount 30`, mean (StdDev) in ms; two runs of the same tree:
+
+| Row | Fresh | Jint | OneEcma | Ratio |
+|---|---|---|---|---|
+| accessor | False | 8.17 (0.18) / 8.80 (0.48) | 5.88 (0.25) / 5.77 (0.09) | 0.72 / 0.66 |
+| method | False | 13.40 (0.48) / 13.35 (0.59) | 9.14 (0.23) / 9.28 (0.24) | 0.68 / 0.70 |
+| indexed | False | 31.7 (0.5) / 35.2 (3.1) | 12.4 (0.3) / 13.0 (0.6) | 0.39 / 0.37 |
+| accessor | True | 8.55 (0.36) / 8.82 (0.64) | 6.93 (0.30) / 6.62 (0.23) | 0.81 / 0.75 |
+| method | True | 14.7 (1.8) / 13.4 (1.4) | 10.9 (0.40) / 10.9 (0.33) | 0.74 / 0.81 |
+| indexed | True | 39.7 (5.1) / 39.6 (4.4) | 21.6 (4.0) / 19.2 (1.4) | 0.54 / 0.48 |
+
+The `platform-seq <row> <runs> keep|fresh` command prints each run of one row in order, which is how the slope was found.
