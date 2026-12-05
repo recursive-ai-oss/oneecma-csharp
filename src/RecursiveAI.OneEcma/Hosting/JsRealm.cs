@@ -77,19 +77,26 @@ public sealed class JsPromise
     public JsPromiseState State => _promise.State switch { 1 => JsPromiseState.Fulfilled, 2 => JsPromiseState.Rejected, _ => JsPromiseState.Pending };
 
     /// <summary>The fulfilment value or rejection reason; undefined while pending.</summary>
-    public JsValue Result => _promise.State == 0 ? default : _promise.Result;
+    public JsValue Result => _promise.State == 0 ? default : _promise.Result.IsObject ? _realm.Engine.HostOp(OpKind.PromiseResult, new OpArgs { Realm = _realm.Index, A = Value }) : _promise.Result;
+
+    internal JsValue ResultRaw => _promise.State == 0 ? default : _promise.Result;
 
     /// <summary>Resolves the promise; a thenable is followed. Ignored when already settled.</summary>
     /// <param name="value">The value.</param>
-    public void Resolve(JsValue value) => _realm.Run(() =>
+    public void Resolve(JsValue value) => _realm.Engine.HostOp(OpKind.PromiseResolve, new OpArgs { Realm = _realm.Index, A = Value, B = value });
+
+    /// <summary>Rejects the promise. Ignored when already settled.</summary>
+    /// <param name="reason">The reason, usually an error from <see cref="JsRealm.NewError"/>.</param>
+    public void Reject(JsValue reason) => _realm.Engine.HostOp(OpKind.PromiseReject, new OpArgs { Realm = _realm.Index, A = Value, B = reason });
+
+    // The engine settles the promises it bridges for host tasks in its own code, which the log records as settlements, not as calls.
+    internal void ResolveRaw(JsValue value) => _realm.Run(() =>
     {
         Promises.ResolveWith(_promise, value);
         return default(JsValue);
     });
 
-    /// <summary>Rejects the promise. Ignored when already settled.</summary>
-    /// <param name="reason">The reason, usually an error from <see cref="JsRealm.NewError"/>.</param>
-    public void Reject(JsValue reason) => _realm.Run(() =>
+    internal void RejectRaw(JsValue reason) => _realm.Run(() =>
     {
         Promises.Reject(_promise, reason);
         return default(JsValue);
@@ -100,11 +107,7 @@ public sealed class JsPromise
     public void OnSettled(Action<JsPromiseState, JsValue> onSettled)
     {
         ArgumentNullException.ThrowIfNull(onSettled);
-        _realm.Run(() =>
-        {
-            Promises.ThenNative(_promise, v => onSettled(JsPromiseState.Fulfilled, v), r => onSettled(JsPromiseState.Rejected, r));
-            return default(JsValue);
-        });
+        _realm.Engine.HostOp(OpKind.PromiseOnSettled, new OpArgs { Realm = _realm.Index, A = Value, OnSettled = onSettled });
     }
 }
 
@@ -120,11 +123,15 @@ public sealed partial class JsRealm
     private readonly Dictionary<Type, JsHostTypeState> _hostTypes = [];
     private readonly ConditionalWeakTable<object, JsHostObject> _wrappers = new();
 
-    internal JsRealm(ScriptEngine engine, Realm realm)
+    internal JsRealm(ScriptEngine engine, Realm realm, int index)
     {
         Engine = engine;
         _realm = realm;
+        Index = index;
     }
+
+    /// <summary>The realm's number: 0 for the engine's main realm, then in creation order. The record log names realms by it.</summary>
+    internal int Index { get; }
 
     internal Realm Inner => _realm;
 
@@ -144,7 +151,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">The script has a syntax error or threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
-        => Engine.EvaluateFrom(_realm, source, fileName, cancellationToken);
+        => Engine.EvaluateFrom(this, source, fileName, cancellationToken);
 
     // ---- creating values ------------------------------------------------------------------------
 
@@ -342,7 +349,8 @@ public sealed partial class JsRealm
 
     /// <summary>Converts a value to a number the way <c>Number(value)</c> does.</summary>
     /// <exception cref="JsException">A <c>valueOf</c> threw, or the value is a symbol or BigInt.</exception>
-    public double ToNumber(JsValue value) => Run(() => Ops.ToNumber(value));
+    public double ToNumber(JsValue value)
+        => value.IsObject ? Engine.HostOp(OpKind.ToNum, new OpArgs { Realm = Index, A = value }).AsNumber : Run(() => Ops.ToNumber(value));
 
     /// <summary>Converts a value to a boolean (JavaScript truthiness).</summary>
     public static bool ToBoolean(JsValue value) => Ops.ToBoolean(value);
@@ -359,13 +367,19 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(name);
-        return Run(() => target.Get(name));
+        return Engine.HostOp(OpKind.Get, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = name });
     }
 
     /// <summary>Reads a property by key (a string or symbol value).</summary>
     public JsValue Get(JsObject target, JsValue key)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (key.IsString)
+        {
+            return Get(target, key.AsString);
+        }
+
+        Engine.NoteNotReplayable("a property was read by a key that is not a string");
         return Run(() => target.Get(Ops.ToPropertyKey(key)));
     }
 
@@ -374,7 +388,7 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(name);
-        return Run(() => target.Set(name, value, JsValue.FromObject(target)));
+        return Engine.HostOp(OpKind.Set, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = name, B = value }).IsTrue;
     }
 
     /// <summary>Whether the object or its prototype chain has the property.</summary>
@@ -382,7 +396,7 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(name);
-        return Run(() => target.HasProperty(name));
+        return Engine.HostOp(OpKind.Has, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = name }).IsTrue;
     }
 
     /// <summary>Deletes an own property; returns false if it is not configurable.</summary>
@@ -390,7 +404,7 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(name);
-        return Run(() => target.Delete(name));
+        return Engine.HostOp(OpKind.Delete, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = name }).IsTrue;
     }
 
     /// <summary>Defines (or redefines) an own data property.</summary>
@@ -410,6 +424,13 @@ public sealed partial class JsRealm
     public void DefineData(JsObject target, JsValue key, JsValue value, JsAttributes attributes = JsAttributes.All)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (key.IsString)
+        {
+            Engine.HostOp(OpKind.DefineData, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = key.AsString, B = value, Flag = (int)attributes });
+            return;
+        }
+
+        Engine.NoteNotReplayable("a property was defined by a key that is not a string");
         Run(() =>
         {
             target.DefinePropertyOrThrow(Ops.ToPropertyKey(key), PropertyDescriptor.Data(value, ToFlags(attributes)));
@@ -426,6 +447,13 @@ public sealed partial class JsRealm
     public void DefineAccessor(JsObject target, JsValue key, JsObject? getter, JsObject? setter, JsAttributes attributes = JsAttributes.Configurable)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (key.IsString)
+        {
+            Engine.HostOp(OpKind.DefineAccessor, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = key.AsString, B = getter is null ? default : JsValue.FromObject(getter), C = setter is null ? default : JsValue.FromObject(setter), Flag = (int)attributes });
+            return;
+        }
+
+        Engine.NoteNotReplayable("an accessor was defined by a key that is not a string");
         Run(() =>
         {
             PropFlags f = ToFlags(attributes) & ~PropFlags.Writable;
@@ -446,24 +474,15 @@ public sealed partial class JsRealm
     public IReadOnlyList<JsValue> OwnKeys(JsObject target, bool onlyEnumerable = true, bool includeSymbols = false)
     {
         ArgumentNullException.ThrowIfNull(target);
+        JsValue arr = Engine.HostOp(OpKind.OwnKeys, new OpArgs { Realm = Index, A = JsValue.FromObject(target), Flag = (onlyEnumerable ? 1 : 0) | (includeSymbols ? 2 : 0) });
         return Run(() =>
         {
-            var keys = new List<PropertyKey>();
-            target.OwnKeys(keys);
-            var result = new List<JsValue>(keys.Count);
-            foreach (PropertyKey k in keys)
+            var o = (JsObject)arr.Ref!;
+            int n = (int)Ops.LengthOfArrayLike(o);
+            var result = new List<JsValue>(n);
+            for (int i = 0; i < n; i++)
             {
-                if (k.IsSymbol && !includeSymbols)
-                {
-                    continue;
-                }
-
-                if (onlyEnumerable && (!target.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable))
-                {
-                    continue;
-                }
-
-                result.Add(k.ToValue());
+                result.Add(o.Get(i.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)));
             }
 
             return (IReadOnlyList<JsValue>)result;
@@ -474,7 +493,8 @@ public sealed partial class JsRealm
     public JsObject? GetPrototypeOf(JsObject target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return Run(() => target.GetPrototypeOf());
+        JsValue p = Engine.HostOp(OpKind.GetPrototypeOf, new OpArgs { Realm = Index, A = JsValue.FromObject(target) });
+        return p.Ref as JsObject;
     }
 
     // ---- calling ----------------------------------------------------------------------------------------
@@ -498,10 +518,7 @@ public sealed partial class JsRealm
     public JsValue Construct(JsValue constructor, params ReadOnlySpan<JsValue> args)
     {
         JsValue[] copy = args.ToArray();
-        Engine.NoteNotReplayable("JsRealm.Construct was used, and its constructor argument is not part of the log");
-        return Run(() => constructor.Ref is JsObject c && c.IsConstructor
-            ? JsValue.FromObject(Ops.Construct(c, copy))
-            : throw Errors.Type(Ops.DisplayValue(constructor) + " is not a constructor"));
+        return Engine.HostOp(OpKind.Construct, new OpArgs { Realm = Index, A = constructor, List = copy });
     }
 
     // ---- .NET objects in script ---------------------------------------------------------------------
@@ -575,7 +592,7 @@ public sealed partial class JsRealm
         return _hostTypes.ContainsKey(type.ClrType);
     }
 
-    private static PropFlags ToFlags(JsAttributes a)
+    internal static PropFlags ToFlags(JsAttributes a)
     {
         PropFlags f = PropFlags.None;
         if ((a & JsAttributes.Writable) != 0)

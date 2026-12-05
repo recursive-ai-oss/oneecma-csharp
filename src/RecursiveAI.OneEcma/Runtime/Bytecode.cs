@@ -54,6 +54,9 @@ internal enum Op : byte
 
     // misc
     Debugger, ThrowIfNotObject, CheckObjectCoercibleDestructure, GetAsyncIterator,
+
+    // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
+    DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
 }
 
 internal struct Instr

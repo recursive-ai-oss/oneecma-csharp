@@ -71,6 +71,8 @@ internal static class Messages
     internal const string GeneratorPosition = "Generators can only be declared at the top level or inside a block.";
     internal const string AsyncFunctionPosition = "Async functions can only be declared at the top level or inside a block.";
     internal const string MissingCatchOrFinally = "Missing catch or finally after try";
+    internal const string UsingInForIn = "Invalid 'using' in for-in loop";
+    internal const string MissingUsingInit = "Missing initializer in {0} declaration";
     internal const string MissingConstInit = "Missing initializer in const declaration";
     internal const string MissingDestructuringInit = "Missing initializer in destructuring declaration";
     internal const string ForInOfInit = "{0} loop variable declaration may not have an initializer.";

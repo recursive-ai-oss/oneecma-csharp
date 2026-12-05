@@ -7,10 +7,17 @@ namespace RecursiveAI.OneEcma;
 /// <summary>The state of recording or replaying one run: the log, the reader when replaying, and the host calls and tasks in flight.</summary>
 internal sealed class Recorder
 {
+    /// <summary>The promise the latest <c>Await</c> event named, so the event that ends the wait can number its result.</summary>
+    internal PromiseObject? PendingAwait;
+
     internal Recorder(RecordLog log, LogReader? reader)
     {
         Log = log;
         Reader = reader;
+        if (reader is not null)
+        {
+            Prescan();
+        }
     }
 
     internal RecordLog Log { get; }
@@ -116,36 +123,128 @@ internal sealed class Recorder
 
     internal string? Divergence;
 
-    // ---- callbacks into script -------------------------------------------------------------------------
+    // ---- numbering of objects that cross the boundary -----------------------------------------------------
 
-    private const int MaxKnown = 1024;
     private const int MaxChildren = 64;
 
+    private readonly ConditionalWeakTable<JsObject, StrongBox<int>> _ids = new();
+    private int _nextId;
+
     /// <summary>
-    /// Objects (functions included) that script handed to a host function, numbered in the order they were first seen. A callback
-    /// event names its function and any object argument by this number; a recording and its replay number them identically because
-    /// both register at the entry of every host function.
+    /// Objects (functions included) that crossed between script and .NET, in the order they first did. An event of the log names
+    /// them by this number. A recording and its replay cross at the same points (host function entries and results, results of
+    /// operations .NET performed, settlements, reactions), so both number the same objects the same way. Only a replay holds them
+    /// strongly: a recording numbers through a weak table so that numbering never keeps an object alive.
     /// </summary>
     internal readonly List<JsObject> Known = [];
 
-    private readonly Dictionary<JsObject, int> _knownIds = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Host call whose nested operations used an operand the log cannot name: its replay runs the host function again.</summary>
+    internal bool ForceOpaque;
 
-    /// <summary>True while a host function body runs and no callback is running: the only place a nested callback event can be written.</summary>
+    /// <summary>Depth of host functions that run again in a replay; while above zero the host's calls into the engine are matched with the log.</summary>
+    internal int LiveDepth;
+
+    /// <summary>Above zero while the engine converts a finished task's result into script values: what the host's converter does to the engine there belongs to the settlement, not to the log's operations.</summary>
+    internal int Suspended;
+
+    /// <summary>True while the continuation of a task that runs again in a replay is being pumped; the engine calls it makes are already log entries.</summary>
+    internal bool Detached;
+
+    /// <summary>True while a host function body runs and no callback is running: the only place a nested operation event can be written.</summary>
     internal bool InHostFn;
 
-    /// <summary>The error the latest callback of the current host call threw (a recording), so a host call that ends by rethrowing it can say so.</summary>
+    /// <summary>The error the latest operation of the current host call threw (a recording), so a host call that ends by rethrowing it can say so.</summary>
     internal JsException? LastCallbackError;
 
-    /// <summary>Results of the callbacks a replayed host call already ran, handed to the live host function when its result had to be recomputed.</summary>
-    internal Queue<(JsValue Value, JsException? Thrown)>? Queued;
+    /// <summary>The log started with the marker of a host that owns the job queue (see <see cref="IJsJobQueueHost"/>).</summary>
+    internal bool OwnsJobs;
+
+    /// <summary>The host also tracks promise rejections itself.</summary>
+    internal bool TracksRejections;
+
+    /// <summary>Jobs the replay's engine handed to its (absent) host, by number, waiting for the log to run them.</summary>
+    internal readonly Dictionary<int, HostJob> PendingJobs = [];
+
+    /// <summary>Tasks whose settlement the log records as not data: the host function that started them runs again in a replay.</summary>
+    internal readonly HashSet<long> LiveSettles = [];
+
+    /// <summary>Tasks of host functions that run again in a replay, by call id: what to do when the log settles them.</summary>
+    internal readonly Dictionary<long, Action> LiveTasks = [];
+
+    /// <summary>Reads the whole log once for what a replay must know before it reaches it.</summary>
+    private void Prescan()
+    {
+        var r = new LogReader(Log);
+        while (r.HasMore)
+        {
+            if (r.Peek == LogTag.Settle)
+            {
+                int save = r.Pos;
+                r.Tag();
+                long id = (long)r.Varint();
+                if (r.Next() == 3)
+                {
+                    LiveSettles.Add(id);
+                }
+
+                r.SeekTo(save);
+            }
+            else if (r.Peek == LogTag.Config)
+            {
+                int save = r.Pos;
+                r.Tag();
+                byte flags = r.Next();
+                OwnsJobs = (flags & 1) != 0;
+                TracksRejections = (flags & 2) != 0;
+                r.SeekTo(save);
+            }
+
+            r.SkipEvent();
+        }
+    }
+
+    internal bool TryGetId(JsObject o, out int id)
+    {
+        if (_ids.TryGetValue(o, out StrongBox<int>? box))
+        {
+            id = box.Value;
+            return true;
+        }
+
+        id = -1;
+        return false;
+    }
 
     internal bool TryGetKnown(JsValue v, out int id)
     {
         id = -1;
-        return v.IsObject && _knownIds.TryGetValue((JsObject)v.Ref!, out id);
+        return v.IsObject && TryGetId((JsObject)v.Ref!, out id);
     }
 
-    /// <summary>Numbers the objects a host function receives: its arguments and, one level down, the members of plain objects and arrays.</summary>
+    /// <summary>Gives the object its number if it has none yet.</summary>
+    internal int Number(JsObject o)
+    {
+        if (TryGetId(o, out int id))
+        {
+            return id;
+        }
+
+        id = _nextId++;
+        _ids.Add(o, new StrongBox<int>(id));
+        if (Replaying)
+        {
+            Known.Add(o);
+        }
+
+        return id;
+    }
+
+    internal JsObject ById(int id) => id >= 0 && id < Known.Count ? Known[id] : throw Diverged("an object the script or the host passed across", LogTag.Callback);
+
+    /// <summary>Numbers what crosses to .NET with one value: the object itself and, one level down, the members of plain objects and arrays.</summary>
+    internal void Register(JsValue v) => Register(v, 0);
+
+    /// <summary>Numbers the objects a host function receives: its arguments and receiver.</summary>
     internal void RegisterKnown(JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
         Register(thisValue, 0);
@@ -157,18 +256,18 @@ internal sealed class Recorder
 
     private void Register(JsValue v, int depth)
     {
-        if (!v.IsObject || Known.Count >= MaxKnown)
+        if (!v.IsObject)
         {
             return;
         }
 
         var o = (JsObject)v.Ref!;
-        if (!_knownIds.TryAdd(o, Known.Count))
+        if (TryGetId(o, out _))
         {
             return;
         }
 
-        Known.Add(o);
+        Number(o);
         if (depth > 0 || !(o.GetType() == typeof(JsObject) || o.GetType() == typeof(JsArray)))
         {
             return;
@@ -183,43 +282,20 @@ internal sealed class Recorder
 
         foreach (PropertyKey k in keys)
         {
-            if (!k.IsSymbol && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor)
+            if (!k.IsSymbol && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor && d.Enumerable)
             {
                 Register(d.Value, 1);
             }
         }
     }
 
-    /// <summary>Whether a callback with this function, receiver and arguments can be written to the log; says why not otherwise.</summary>
-    internal bool CanDescribeCallback(JsValue function, JsValue thisValue, ReadOnlySpan<JsValue> args, out string reason)
-    {
-        reason = string.Empty;
-        if (!TryGetKnown(function, out _))
-        {
-            reason = "a function was called from .NET that script never passed to a host function, so the log cannot name it";
-            return false;
-        }
+    // ---- callback values ------------------------------------------------------------------------------
 
-        if (!Describable(thisValue))
-        {
-            reason = "a callback was called with a receiver that is not data";
-            return false;
-        }
-
-        foreach (JsValue a in args)
-        {
-            if (!Describable(a))
-            {
-                reason = "a callback was called with an argument that is neither data nor an object script passed to a host function";
-                return false;
-            }
-        }
-
-        return true;
-    }
+    /// <summary>Whether a value can be written as a callback value: data, or an object that has a number.</summary>
+    internal bool Describable(JsValue v) => TryGetKnown(v, out _) || (v.Ref is JsObject o && _messages.TryGetValue(o, out _)) || ValueCodec.CanEncode(v, this);
 
     // Values built by structured deserialization (a message delivered to this engine), with the bytes they came from. A callback that
-    // receives one logs those bytes, so a replay rebuilds the same value without the engine that sent it.
+    // receives one logs those bytes (kind 3), so a replay rebuilds the same value without the engine that sent it.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, SerializedValue> _messages = new();
 
     internal void NoteMessage(JsValue value, SerializedValue data)
@@ -230,26 +306,12 @@ internal sealed class Recorder
         }
     }
 
-    private bool Describable(JsValue v) => TryGetKnown(v, out _) || (v.Ref is JsObject o && _messages.TryGetValue(o, out _)) || ValueCodec.CanEncode(v);
-
-    internal void WriteCallback(JsValue function, JsValue thisValue, ReadOnlySpan<JsValue> args)
-    {
-        TryGetKnown(function, out int id);
-        Log.Tag(LogTag.Callback);
-        Log.Varint((ulong)id);
-        WriteCallbackValue(thisValue);
-        Log.Varint((ulong)args.Length);
-        foreach (JsValue a in args)
-        {
-            WriteCallbackValue(a);
-        }
-    }
-
-    private void WriteCallbackValue(JsValue v)
+    /// <summary>Writes a value as a flag byte then data (0), an object number (1), or nothing for a value the log cannot carry (2), which makes the host call run again in a replay.</summary>
+    internal void WriteCv(JsValue v)
     {
         if (v.Ref is JsObject mo && _messages.TryGetValue(mo, out SerializedValue? message))
         {
-            Log.Byte(2);
+            Log.Byte(3);
             Log.Blob(message.Bytes.Span);
         }
         else if (TryGetKnown(v, out int id))
@@ -257,10 +319,31 @@ internal sealed class Recorder
             Log.Byte(1);
             Log.Varint((ulong)id);
         }
-        else
+        else if (ValueCodec.CanEncode(v, this))
         {
             Log.Byte(0);
-            ValueCodec.Encode(Log, v);
+            ValueCodec.Encode(Log, v, this);
+        }
+        else
+        {
+            Log.Byte(2);
+            ForceOpaque = true;
+        }
+    }
+
+    internal JsValue ReadCv(LogReader r, Realm realm)
+    {
+        switch (r.Next())
+        {
+            case 0:
+                return ValueCodec.Decode(r, realm, this);
+            case 1:
+                return JsValue.FromObject(ById(checked((int)r.Varint())));
+            case 3:
+                return StructuredDeserializer.Run(realm.Agent, realm, SerializedValue.FromBytes(r.Blob()), new StructuredCloneOptions(), false, null, out _);
+            default:
+                // The recorded run held a value the log cannot carry; only the host function that made it can, and it runs again.
+                return default;
         }
     }
 
@@ -270,66 +353,82 @@ internal sealed class Recorder
         Log.Byte((byte)(threw ? 1 : 0));
     }
 
-    /// <summary>Reads a Callback event (the tag already consumed) and runs it in the replay; returns its result or the error it threw.</summary>
-    internal (JsValue Value, JsException? Thrown) RunRecordedCallback(Realm realm, bool nested = true)
+    /// <summary>Reads the end of an operation and checks it ended the way the recorded one did.</summary>
+    internal void CheckEnd(bool threw)
     {
-        LogReader r = Reader!;
-        int id = checked((int)r.Varint());
-        if (id >= Known.Count)
+        LogReader end = Expect(LogTag.CallbackEnd);
+        if ((end.Next() == 1) != threw)
         {
-            throw Diverged("a function the script passed to a host function", LogTag.Callback);
+            Divergence ??= "an operation " + (threw ? "threw where the recorded run returned" : "returned where the recorded run threw");
+            throw new ReplayDivergedException(Divergence);
         }
+    }
 
-        JsValue thisValue = ReadCallbackValue(r, realm);
-        int n = checked((int)r.Varint());
-        var args = new JsValue[n];
-        for (int i = 0; i < n; i++)
-        {
-            args[i] = ReadCallbackValue(r, realm);
-        }
-
-        JsValue value = default;
+    /// <summary>Runs a nested operation event (its tag already read) in the replay and returns the error it threw, if any.</summary>
+    internal JsException? RunNestedOp()
+    {
+        OpKind kind = OpCodec.Read(this, Reader!, Agent.Current.Realm, out OpArgs a);
         JsException? thrown = null;
+        JsValue v = default;
         try
         {
-            value = Ops.Call(JsValue.FromObject(Known[id]), thisValue, args);
+            v = Engine!.Perform(kind, a, default);
         }
         catch (JsException je)
         {
             thrown = je;
         }
 
-        if (!nested)
+        CheckEnd(thrown is not null);
+        if (thrown is null && kind != OpKind.OwnKeys)
         {
-            // An entry call of its own: its outcome is the EntryEnd event, which the caller checks.
-            return (value, thrown);
+            Register(v);
         }
 
-        LogReader end = Expect(LogTag.CallbackEnd);
-        if ((end.Next() == 1) != (thrown is not null))
-        {
-            Divergence ??= "a callback " + (thrown is null ? "returned where the recorded run threw" : "threw where the recorded run returned");
-            throw new ReplayDivergedException(Divergence);
-        }
-
-        return (value, thrown);
+        return thrown;
     }
 
-    private JsValue ReadCallbackValue(LogReader r, Realm realm)
+    /// <summary>
+    /// Looks ahead from the first event of a host function's call for the host call event that ends it (events between belong to
+    /// operations it made) and says whether the function runs again in the replay: its result was not data, or it started a task
+    /// that settles with something that is not data.
+    /// </summary>
+    internal bool HostCallRunsAgain()
     {
-        byte kind = r.Next();
-        if (kind == 0)
+        LogReader r = Reader!;
+        int save = r.Pos;
+        try
         {
-            return ValueCodec.Decode(r, realm);
-        }
+            int depth = 0;
+            while (r.HasMore)
+            {
+                LogTag t = r.Tag();
+                switch (t)
+                {
+                    case LogTag.Callback:
+                        OpCodec.SkipPayload(r);
+                        depth++;
+                        break;
+                    case LogTag.CallbackEnd:
+                        r.Next();
+                        depth--;
+                        break;
+                    case LogTag.HostCall when depth == 0:
+                        r.Str();
+                        byte outcome = r.Next();
+                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint()));
+                    default:
+                        r.SkipBody(t);
+                        break;
+                }
+            }
 
-        if (kind == 2)
+            return false;
+        }
+        finally
         {
-            return StructuredDeserializer.Run(realm.Agent, realm, SerializedValue.FromBytes(r.Blob()), new StructuredCloneOptions(), false, null, out _);
+            r.SeekTo(save);
         }
-
-        int id = checked((int)r.Varint());
-        return id < Known.Count ? JsValue.FromObject(Known[id]) : throw Diverged("an object the script passed to a host function", LogTag.Callback);
     }
 
     internal Exception Diverged(string expected, LogTag actual)
@@ -364,10 +463,10 @@ internal sealed class Recorder
         Log.Str(member);
         if (TaskStarted)
         {
-            Log.Byte(4);
+            Log.Byte((byte)(ForceOpaque ? 6 : 4));
             Log.Varint((ulong)CurrentCall);
         }
-        else if (ValueCodec.CanEncode(result))
+        else if (!ForceOpaque && ValueCodec.CanEncode(result))
         {
             Log.Byte(0);
             ValueCodec.Encode(Log, result);
@@ -383,7 +482,11 @@ internal sealed class Recorder
     {
         Log.Tag(LogTag.HostCall);
         Log.Str(member);
-        if (ReferenceEquals(thrown, LastCallbackError))
+        if (ForceOpaque)
+        {
+            Log.Byte(3);
+        }
+        else if (ReferenceEquals(thrown, LastCallbackError))
         {
             // The host let the error of one of its callbacks escape: replay throws the error the callback threw, not a copy of it.
             Log.Byte(5);
@@ -435,16 +538,30 @@ internal sealed class Recorder
         Log.Tag(LogTag.Settle);
         Log.Varint((ulong)callId);
         JsPromiseState state = promise.State;
-        if (state != JsPromiseState.Pending && ValueCodec.CanEncode(promise.Result))
+        if (state != JsPromiseState.Pending && ValueCodec.CanEncode(promise.ResultRaw))
         {
             Log.Byte((byte)(state == JsPromiseState.Fulfilled ? 0 : 2));
-            ValueCodec.Encode(Log, promise.Result);
+            ValueCodec.Encode(Log, promise.ResultRaw);
         }
         else
         {
-            Log.MarkNotReplayable("a host task settled with a value that is not data, or with another promise");
+            // A function, a host object, a promise or an error object the host made: the host function that started the task runs
+            // again in the replay, and the log only says when its task settles.
             Log.Byte(3);
         }
+
+        if (state == JsPromiseState.Fulfilled)
+        {
+            Register(promise.ResultRaw);
+        }
+    }
+
+    /// <summary>Writes a host call whose nested operations used something the log cannot name: the replay runs the host function again.</summary>
+    internal void WriteOpaqueCall(string member)
+    {
+        Log.Tag(LogTag.HostCall);
+        Log.Str(member);
+        Log.Byte(3);
     }
 
     // ---- reading ---------------------------------------------------------------------------------------
@@ -453,10 +570,19 @@ internal sealed class Recorder
     internal void SettleReady()
     {
         LogReader r = Reader!;
-        while (r.Peek == LogTag.Settle && PendingTasks.TryGetValue(r.PeekVarintAfterTag(), out PromiseObject? p))
+        while (r.Peek == LogTag.Settle && (PendingTasks.ContainsKey(r.PeekVarintAfterTag()) || LiveTasks.ContainsKey(r.PeekVarintAfterTag())))
         {
             r.Tag();
             long id = (long)r.Varint();
+            if (LiveTasks.Remove(id, out Action? settleLive))
+            {
+                // The host function that started this task ran again: wait for its task and settle as the recording did.
+                r.SkipOutcomeBytes();
+                settleLive();
+                continue;
+            }
+
+            PromiseObject p = PendingTasks[id];
             PendingTasks.Remove(id);
             PendingSites.Remove(id, out (string Member, List<StackFrameInfo> Frames) site);
             try
@@ -468,6 +594,7 @@ internal sealed class Recorder
                 }
 
                 ValueCodec.Charge(Agent.Current, v);
+                Register(v);
                 Promises.ResolveWith(p, v);
             }
             catch (JsException je)
@@ -521,6 +648,7 @@ internal sealed class Recorder
                 opaque = true;
                 return default;
             case 4:
+            case 6:
                 taskId = (long)r.Varint();
                 return default;
             case 5:
@@ -821,6 +949,8 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
 
     public void PromiseRejectionTracker(JsObject promise, bool handled)
     {
+        // The promise reaches the host here (it may fire unhandledrejection with it later), so it is numbered, with or without a host.
+        rec.Register(JsValue.FromObject(promise));
         if (!rec.Replaying)
         {
             inner.PromiseRejectionTracker(promise, handled);

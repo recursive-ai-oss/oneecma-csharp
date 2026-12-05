@@ -351,6 +351,15 @@ internal sealed partial class Parser
                     return junk;
                 }
             }
+            else if (IsUsingDeclarationStart(allowOf: true, out bool awaitUsing))
+            {
+                if (ctx != StmtCtx.List || _scope.Kind is ScopeKind.Global or ScopeKind.Eval or ScopeKind.Switch)
+                {
+                    ReportUsingPosition(ctx, awaitUsing);
+                }
+
+                return ParseUsingDeclaration(awaitUsing, noIn: false, forHead: false);
+            }
             else if (t.Text == "async")
             {
                 Token next = PeekToken();
@@ -369,6 +378,100 @@ internal sealed partial class Parser
         }
 
         return ParseExpressionStatement();
+    }
+
+    /// <summary>
+    /// True at the start of <c>using x</c> or <c>await using x</c> (ECMA-262 14.3.1: <c>using</c> [no LineTerminator here] BindingIdentifier).
+    /// <c>using[x]</c>, <c>using in y</c> and <c>using</c> at the end of a line stay expressions. In a for head, <c>using of</c> is never a
+    /// declaration (14.7.5: [lookahead != using of]), so <c>for (using of of xs)</c> iterates with a variable named <c>using</c>.
+    /// </summary>
+    private bool IsUsingDeclarationStart(bool allowOf, out bool awaitUsing)
+    {
+        awaitUsing = false;
+        if (_tok.Type != TokenType.Identifier || _tok.Escaped)
+        {
+            return false;
+        }
+
+        if (_tok.Text == "using")
+        {
+            Token next = PeekToken();
+            if (next.Type != TokenType.Identifier || next.NewlineBefore)
+            {
+                return false;
+            }
+
+            // `for (using of = null;;)` declares `of`; any other `using of` in a for head is a for-of over a variable named `using`.
+            return allowOf || next.Escaped || next.Text != "of" || _lex.ScanAhead(next.End).Type == TokenType.Assign;
+        }
+
+        if (_tok.Text == "await" && AwaitIsKeyword())
+        {
+            Token next = PeekToken();
+            if (next.Type != TokenType.Identifier || next.Escaped || next.Text != "using" || next.NewlineBefore)
+            {
+                return false;
+            }
+
+            Token after = _lex.ScanAhead(next.End);
+            awaitUsing = after.Type == TokenType.Identifier && !after.NewlineBefore;
+            return awaitUsing;
+        }
+
+        return false;
+    }
+
+    private VariableDeclaration ParseUsingDeclaration(bool awaitUsing, bool noIn, bool forHead)
+    {
+        int start = _tok.Start;
+        if (awaitUsing)
+        {
+            if (_fn.AwaitPos < 0)
+            {
+                _fn.AwaitPos = start;
+            }
+
+            Advance();
+        }
+
+        Advance(); // `using`
+        VariableDeclaration d = ParseVariableDeclarations(awaitUsing ? VarKind.AwaitUsing : VarKind.Using, start, noIn, forHead);
+        if (!forHead)
+        {
+            ConsumeSemicolon();
+        }
+
+        return d;
+    }
+
+    /// <summary>
+    /// A using declaration may not sit directly in a script, eval code, a switch case or a single-statement body (ECMA-262 14.2, 14.3.1, 16.1.1).
+    /// V8 reads <c>using</c> as an identifier there, so the headline blames the name that follows it; the report explains the real rule.
+    /// </summary>
+    private void ReportUsingPosition(StmtCtx ctx, bool awaitUsing)
+    {
+        Token next = PeekToken();
+        Token culprit = awaitUsing ? _lex.ScanAhead(next.End) : next;
+        Diagnostic? d = Report("using-position", UnexpectedMessage(culprit), culprit.Start, culprit.End, syntactic: true);
+        if (d is null)
+        {
+            return;
+        }
+
+        string kw = awaitUsing ? "await using" : "using";
+        d.PrimaryLabel = "`" + kw + "` declarations are not allowed here";
+        if (ctx != StmtCtx.List)
+        {
+            d.Help.Add("a `" + kw + "` declaration needs a block: write `{ " + kw + " " + culprit.Text + " = ...; ... }`");
+        }
+        else if (_scope.Kind == ScopeKind.Switch)
+        {
+            d.Help.Add("put the case body in a block: `case 1: { " + kw + " " + culprit.Text + " = ...; }`");
+        }
+        else
+        {
+            d.Help.Add("`" + kw + "` declarations belong in a block, a function body or a module; wrap the code in `{ ... }` or an `async function`");
+        }
     }
 
     private ExpressionStatement ParseExpressionStatement()
@@ -436,6 +539,14 @@ internal sealed partial class Parser
         {
             int dstart = _tok.Start;
             Node id = ParseBindingTarget(kind == VarKind.Var ? BindingKind.Var : kind == VarKind.Let ? BindingKind.Let : BindingKind.Const, out _);
+            bool disposing = kind is VarKind.Using or VarKind.AwaitUsing;
+
+            if (kind is VarKind.Using or VarKind.AwaitUsing && id is not Identifier)
+            {
+                // V8 parses the pattern and blames the missing initializer a using binding would need.
+                Report("missing-initializer", Messages.Format(Messages.MissingUsingInit, kind == VarKind.Using ? "using" : "await using"), id.Start, id.End);
+            }
+
             Expression? init = null;
             if (Eat(TokenType.Assign))
             {
@@ -448,7 +559,11 @@ internal sealed partial class Parser
             }
             else if (!forHead || !(Is(TokenType.In) || IsContextual("of")))
             {
-                if (kind == VarKind.Const)
+                if (disposing)
+                {
+                    Report("missing-initializer", Messages.Format(Messages.MissingUsingInit, kind == VarKind.Using ? "using" : "await using"), id.Start, id.End);
+                }
+                else if (kind == VarKind.Const)
                 {
                     Report("missing-initializer", Messages.MissingConstInit, id.Start, id.End);
                 }
@@ -632,6 +747,11 @@ internal sealed partial class Parser
                 init = ParseVariableDeclarations(VarKind.Const, initStart, noIn: true, forHead: true);
                 lexicalHead = true;
             }
+            else if (IsUsingDeclarationStart(allowOf: false, out bool forAwaitUsing))
+            {
+                init = ParseUsingDeclaration(forAwaitUsing, noIn: true, forHead: true);
+                lexicalHead = true;
+            }
             else if (IsContextual("let") && IsLetDeclarationStartInFor())
             {
                 Advance();
@@ -687,6 +807,11 @@ internal sealed partial class Parser
             if (init is VariableDeclaration vd && (Is(TokenType.In) || IsContextual("of")))
             {
                 bool isOf = !Is(TokenType.In);
+                if (!isOf && vd.DeclarationKind is VarKind.Using or VarKind.AwaitUsing)
+                {
+                    Report("using-in-for-in", Messages.UsingInForIn, vd.Start, vd.Declarations[0].Id.End);
+                }
+
                 if (vd.Declarations.Count != 1)
                 {
                     Report("for-in-of-bindings", Messages.InvalidLhsInFor, vd.Start, vd.End);

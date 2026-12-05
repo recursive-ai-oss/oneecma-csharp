@@ -1,6 +1,8 @@
-# Record log (format version 1)
+# Record log (format version 2)
 
 A record log holds everything a run took from outside the engine, in order, so the run can be replayed in a fresh engine and give the same values, exceptions and report bytes. Recording is on by default (`ScriptEngine.RecordLog`, or pass your own through `ScriptEngineOptions.Log`); it costs a few appends per host interaction and nothing per instruction.
+
+Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cross between script and .NET are numbered by the engine, not only the functions a host function received, and every call .NET makes into the engine is an event.
 
 ## What is recorded
 
@@ -29,30 +31,78 @@ A record log holds everything a run took from outside the engine, in order, so t
 | `DefineFn` (15) | `DefineGlobalFunction` | name, length |
 | `AsyncBody` (16) | `ScriptEngine.EvaluateAsyncBody` (outermost call) | source, file name |
 | `Await` (17) | `ScriptEngine.Await(Async)` on the promise an earlier entry call returned | index of that entry call (the first is 0) |
-| `Callback` (18) | .NET code calls a script function (`JsRealm.Call`, `ScriptEngine.Call`, the callbacks of `[JsExport]` methods) | function number, receiver, argument count, arguments (see below) |
-| `CallbackEnd` (19) | the callback written as `Callback` inside a host function returned or threw | byte: 0 returned, 1 threw |
+| `Callback` (18) | .NET code asks the engine to do something that can run script: an *operation* (below) | kind byte, realm number, operands |
+| `CallbackEnd` (19) | the operation written as `Callback` inside a host function returned or threw | byte: 0 returned, 1 threw |
+| `HostJob` (27) | the host that owns the job queue ran a job (`HostJob.Run`, `ScriptEngine.RunJob`) | job number |
+| `ClearKept` (28) | `ScriptEngine.ClearKeptObjects` | none |
+| `Config` (29) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
+| `AwaitEnd` (30) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
 
-Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 opaque (the result is not data: a function, a host object), 4 task started (call id; `HostCall` only), 5 the error thrown by a callback of this call escaped the host function unchanged (no payload; `HostCall` only).
+Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only).
 
-### Callbacks into script
+### Objects that cross are numbered
 
-Objects and functions that script hands to a host function are numbered in the order they are first seen: at the entry of every host function the engine numbers its receiver and arguments, and one level below, the members of plain objects and arrays (at most 1024 objects, at most 64 members looked at per object). A recording and its replay number them the same way, so a callback names its function by that number. The receiver and each argument of a callback are written as a kind byte, then either 0 and the value as data (as for host results), or 1 and an object number, so a callback that changes an object script passed in changes that same object in the replay.
+An object or function that crosses between script and .NET gets a number, from 0, the first time it does. Both a recording and its replay cross at the same points, so both number the same objects the same way, and an event names an object by its number. Objects cross at:
 
-A callback made while a host function runs is written as `Callback`, whatever happens inside the callback, and `CallbackEnd`, before the `HostCall` event of the host function. Replay does not run the host function: it reads the `Callback` events that come first, runs each one, and then reads the host call's outcome. If the outcome was opaque the host function runs live and is handed the results of those callbacks instead of calling script again. A callback made when no script is running (an event handler fired by the host, the continuation of an async host method after an `await`) is an entry call of its own: `Callback`, the events of its run, and `EntryEnd`; it counts in the entry numbering used by `Await` and `StopAfterEntry`.
+- the creation of the engine (the global object of the first realm is 0) and of each realm (`CreateRealm`: its global object);
+- the entry of a host function: its receiver and arguments, and one level below, the enumerable data members of plain objects and arrays (at most 64 per object);
+- the result of a host function (same rule), and the promise it returns for a task;
+- the result of every operation .NET performs (`Get`, `Call`, `Construct`, `Evaluate` and the rest below), of every entry call (`Evaluate`, `EvaluateAsyncBody`, `EvaluateModule`'s namespace) and of a wait (`Await`, through `AwaitEnd`);
+- the value a host task settled with, when it fulfilled;
+- the promise given to `IJsHost.PromiseRejectionTracker`, the function captured by `HostMakeJobCallback`, and the value a host reaction registered with `JsPromise.OnSettled` receives.
 
-Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive) and plain objects (key and value pairs in property order). An object met twice is written once and referred to by its creation index, so cycles and sharing survive. Anything else makes the result opaque; replay then calls the live host function, which must be defined (in `ScriptEngineOptions.Configure`).
+A recording numbers through a weak table, so numbering never keeps an object alive. A replay holds them strongly.
 
-## Encoding
+An object the host made (`NewObject`, `NewArray`, `NewHostObject`, `NewFunction`) is private to the host until it crosses. What the host does to a plain one before that (`DefineData` on a fresh event object) is not an event: when it crosses into script, as an argument of an operation, it is written as a snapshot of its data. A snapshot may hold numbered objects (`{ type: 'click', target: <wrapper> }`), which are written by number.
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. A reader refuses another version, unknown tags (tags 16 to 26 and outcome 5 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+### Operations
 
-## Replay
+Every call .NET makes that can run script is a `Callback` event: kind byte, realm number (0 is the first realm, then in creation order), then the operands of the kind. An operand is a *callback value*: a flag byte, then 0 and data, 1 and an object number, 2 for a value the log cannot carry, or 3 and a length-prefixed byte string for a delivered message (see Messages).
 
-`ScriptEngine.Replay(log, options)` builds a fresh engine whose host answers from the log and never touches the real host, then performs the recorded entry calls in order. Host functions are not executed: their recorded results are returned, so side effects of the .NET code do not happen again. The replay checks every event it reads against what the script asked for and stops with `ReplayResult.Divergence` when they differ; it also compares the outcome of each entry call with the recorded one.
+| Kind | Made by | Operands |
+|---|---|---|
+| Call (0) | `ScriptEngine.Call`, `JsRealm.Call`, the callbacks of `[JsExport]` methods | function, receiver, arguments |
+| Construct (1) | `JsRealm.Construct` | constructor, arguments |
+| Get (2), Has (4), Delete (5) | `GetProperty`, `JsRealm.Get`, `Has`, `Delete` | object, key |
+| Set (3) | `SetProperty`, `JsRealm.Set` | object, key, value |
+| DefineData (6), DefineAccessor (7) | `JsRealm.DefineData`, `DefineAccessor` | object, key, value or getter and setter, attributes |
+| OwnKeys (8), GetPrototypeOf (9) | `JsRealm.OwnKeys`, `GetPrototypeOf` | object, flags |
+| Eval (10) | `JsRealm.Evaluate` in a later realm; `ScriptEngine.Evaluate` from a host function | source, file name |
+| CreateRealm (11) | `ScriptEngine.CreateRealm` | none |
+| PromiseResolve (12), PromiseReject (13) | `JsPromise.Resolve`, `Reject` | promise, value |
+| PromiseResult (14) | `JsPromise.Result` of a settled promise whose result is an object | promise |
+| PromiseOnSettled (15) | `JsPromise.OnSettled` | promise |
+| ToStr (16), ToNum (17) | `ToDisplayString`, `ToNumber` of an object | value |
+
+Keys are strings. A target must be an object with a number; a plain object the host made and never handed over is private (above) and its operations are not events. `ToStr` and `ToNum` of an object the log cannot name are left out the same way.
+
+An operation made while no script is running (an event handler the host fires, the continuation of an async host method after an `await`) is an entry call of its own: `Callback`, the events of its run, and `EntryEnd`; it counts in the entry numbering used by `Await` and `StopAfterEntry`. An operation made while a host function runs and no operation is running is nested: `Callback`, the events of its run, `CallbackEnd`, all before the `HostCall` of that host function.
+
+### Host functions that run again
+
+Replay does not run host functions: it returns their recorded results, so their side effects do not happen again. Two things make the exception. A result that is not data (a function, a host object, a promise it made) cannot be copied, and an operand of a nested operation the log cannot carry (a function or wrapper the function made itself) cannot be rebuilt. For both, the replay runs the host function again, from the live host's code in `ScriptEngineOptions.Configure` (outcome 3, or 6 for a task). While it runs, each call it makes into the engine is matched with the next event of the log, performed for real with the host's own arguments, and its end checked; so a host function that builds a wrapper, installs it in a new realm and calls a callback with it replays in step. A host function that runs again must make the same calls in the same order as in the recording.
+
+### Tasks
 
 A task started by a host function (`JsMarshal.FromTask`) becomes a pending promise in the replay; its `Settle` event, found between entry calls, settles it, so continuations run at the recorded place in the job order. The `Settle` event always follows the `HostCall` event that started the task, also when the task was already complete (a completed, faulted or cancelled task, or one that throws before it returns) and settled inside the call.
 
-`Await` marks the awaited promise as handled in the replay, as the wait did in the recording, so the job queue treats a rejection the same way in both. A rejection the host sees through `Await`/`AwaitAsync` is explained from a replay of the whole log; when the promise was not returned by an entry call, the report says so. Timers are host-side: a host that fires timers by evaluating a script (`engine.Evaluate("fire()")`) replays exactly, because each firing is an entry call.
+A task that settles with something that is not data (a wrapper, a function, another promise, an error object the host made) is written as `Settle` outcome 3. Its host function then runs again in the replay, starts its task for real, and the replay waits for it at the recorded settlement and settles the promise the way the recording did (running the task's own continuations on the engine's thread). Calls the host's continuation makes into the engine while it is waited for are not made again: the log has them as entry calls.
+
+### Jobs
+
+A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `HostJob`; the engine numbers them in the order it queues them. Running one is an entry call: `HostJob`, the job number, the events of its run, `EntryEnd`. A replay's engine has no host: it keeps each job it queues and runs the one the log names, so the host's own order (its FIFO of promise jobs and microtasks) is the log's order. The first event of such a log is `Config`. A module load the host finished later is handed to the host as a job of kind `ModuleLoad` (`IJsJobQueueHost.EnqueueModuleLoadJob`) when the host pumps; running it is the `LoadDone` entry of the log, not a `HostJob` event, so a web host's loop drives loads like any other task. `ClearKeptObjects` is an entry call as well. The weak-collection point after each job is the usual `Weak` event.
+
+## Encoding
+
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30 and outcomes 5 and 6 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+
+## Replay
+
+`ScriptEngine.Replay(log, options)` builds a fresh engine whose host answers from the log and never touches the real host, then performs the recorded entry calls in order. Host functions are not executed (except as above): their recorded results are returned. The replay checks every event it reads against what the script asked for and stops with `ReplayResult.Divergence` when they differ; it also compares the outcome of each entry call with the recorded one.
+
+`Await` marks the awaited promise as handled in the replay, as the wait did in the recording, so the job queue treats a rejection the same way in both. A rejection the host sees through `Await`/`AwaitAsync` is explained from a replay of the whole log; when the promise was not returned by an entry call, the report says so. Timers are host-side: a host that fires timers by calling the engine (`engine.Evaluate("fire()")`, or `Call` on the timer's function) replays exactly, because each firing is an entry call.
+
+What `ScriptEngineOptions.Configure` does runs again in a replay and is not logged: build the world a script uses there (globals, host objects, realms the page starts with, `[JsExport]` installs).
 
 ## The explanation budget
 
@@ -60,12 +110,20 @@ The traced replay that explains an uncaught error (and `Replay` with `Trace` on)
 
 ## Messages
 
-A value that a host builds in a worker with `ScriptEngine.Deserialize` and passes to a script callback is written into the `Callback` event as the bytes of its serialized form: the callback value kind byte is `2`, followed by a length-prefixed byte string (the persisted encoding of [structured-clone.md](structured-clone.md)). Kinds 0 (data) and 1 (an object script passed to a host function) are unchanged. A replay deserializes the bytes in its own realm, so the worker replays without the engine that sent the message. A message that carries shared memory or live host objects is not persistable and makes the log not replayable instead.
+A value that a host builds in a worker with `ScriptEngine.Deserialize` and passes to a script callback is written into the `Callback` event as the bytes of its serialized form: the callback value kind byte is `3`, followed by a length-prefixed byte string (the persisted encoding of [structured-clone.md](structured-clone.md)). Kinds 0 (data), 1 (an object script passed to a host function) and 2 (not carried) are as above. A replay deserializes the bytes in its own realm, so the worker replays without the engine that sent the message. A message that carries shared memory or live host objects is not persistable and makes the log not replayable instead.
 
 ## Not replayable
 
-The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason`) when the run called a script function from .NET that script never passed to a host function (it has no number), or with a receiver or argument that is neither data nor such an object, or from a place where no replay could re-enter (script code that is not a host function, for example a validating wrapper made by the JSON-Schema helper), or used `JsRealm.Construct`, `SetProperty`, a second realm, a host task that settled with a non-data value or another promise, or sent or received a `SharedArrayBuffer` (memory another live agent writes: reason `it shares a SharedArrayBuffer with another agent, whose writes the log does not contain`), or when the log outgrew `MaxBytes` (default 8 MiB). A host that builds objects the script uses (data, `[JsExport]` installs) must do it in `Configure` so a replay rebuilds the same world.
+The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason`) only when:
+
+- an operation made outside any host function names an object the host made itself that script never received and that is not plain data (a `NewHostObject` wrapper or `NewFunction` function it calls or passes), because the replay has no such object. Made inside a host function, the same operation makes that function run again instead;
+- the host calls into the engine from code the engine ran outside a host function: a job callback hook, a promise reaction registered with `JsPromise.OnSettled`, the `unhandledrejection` hook. The call is not made again by a replay, which has no host code to run there;
+- a property key is a symbol (operations take string keys);
+- the host waits (`Await`) for a promise no entry call returned and gets an object, which cannot be numbered at a replayable point;
+- a host function made a nested `EvaluateAsyncBody`, `EvaluateModule`, `RunJobs` or `Await` (these are entry calls only);
+- the run sent or received a `SharedArrayBuffer` (memory another engine can change, which no log holds);
+- the log outgrew `MaxBytes` (default 8 MiB), or the process ran out of memory.
 
 ## Size
 
-A run with no host interaction logs its script source plus about 20 bytes. `Date.now()` in a loop costs 2 to 3 bytes a reading, `Math.random()` 9 bytes, a host call 3 to 12 bytes plus its data.
+A run with no host interaction logs its script source plus about 20 bytes. `Date.now()` in a loop costs 2 to 3 bytes a reading, `Math.random()` 9 bytes, a host call 3 to 12 bytes plus its data, an operation 6 to 12 bytes plus its data.
