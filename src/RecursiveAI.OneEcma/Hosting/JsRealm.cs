@@ -354,7 +354,10 @@ public sealed partial class JsRealm
 
     /// <summary>Converts a value to a number the way <c>Number(value)</c> does.</summary>
     /// <exception cref="JsException">A <c>valueOf</c> threw, or the value is a symbol or BigInt.</exception>
-    public double ToNumber(JsValue value)
+    public double ToNumber(JsValue value) => value.IsNumber ? value.AsNumber : ToNumberSlow(value);
+
+    // Apart from the caller so that the closure the guarded path needs is not allocated for a number.
+    private double ToNumberSlow(JsValue value)
         => value.IsObject ? Engine.HostOp(OpKind.ToNum, new OpArgs { Realm = Index, A = value }).AsNumber : Run(() => Ops.ToNumber(value));
 
     /// <summary>Converts a value to a boolean (JavaScript truthiness).</summary>

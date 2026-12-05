@@ -38,7 +38,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Config` (29) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
 | `AwaitEnd` (30) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
 
-Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only).
+Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only).
 
 ### Objects that cross are numbered
 
@@ -68,7 +68,8 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | DefineData (6), DefineAccessor (7) | `JsRealm.DefineData`, `DefineAccessor` | object, key, value or getter and setter, attributes |
 | OwnKeys (8), GetPrototypeOf (9) | `JsRealm.OwnKeys`, `GetPrototypeOf` | object, flags |
 | Eval (10) | `JsRealm.Evaluate` in a later realm; `ScriptEngine.Evaluate` from a host function | source, file name |
-| CreateRealm (11) | `ScriptEngine.CreateRealm` | none |
+| CreateRealm (11) | `ScriptEngine.CreateRealm()` | none |
+| CreateHostRealm (18) | `ScriptEngine.CreateRealm(JsGlobalFactory)` | none (the factory is host code and is never in the log) |
 | PromiseResolve (12), PromiseReject (13) | `JsPromise.Resolve`, `Reject` | promise, value |
 | PromiseResult (14) | `JsPromise.Result` of a settled promise whose result is an object | promise |
 | PromiseOnSettled (15) | `JsPromise.OnSettled` | promise |
@@ -82,6 +83,19 @@ An operation made while no script is running (an event handler the host fires, t
 
 Replay does not run host functions: it returns their recorded results, so their side effects do not happen again. Two things make the exception. A result that is not data (a function, a host object, a promise it made) cannot be copied, and an operand of a nested operation the log cannot carry (a function or wrapper the function made itself) cannot be rebuilt. For both, the replay runs the host function again, from the live host's code in `ScriptEngineOptions.Configure` (outcome 3, or 6 for a task). While it runs, each call it makes into the engine is matched with the next event of the log, performed for real with the host's own arguments, and its end checked; so a host function that builds a wrapper, installs it in a new realm and calls a callback with it replays in step. A host function that runs again must make the same calls in the same order as in the recording.
 
+### Platform members
+
+The members of platform objects are recorded like host functions, and a replay runs them again instead of using the recorded answer, because what they read lives in the host (the DOM a script has been changing), which a replay rebuilds only by running the same members in the same order:
+
+- operations, attributes (getters and setters), static members and namespace members defined with `JsInterface` and `JsNamespace`;
+- interface constructors (`JsInterfaceDefinition.Constructor`, including `[HTMLConstructor]`-style ones that read `new.target`) and `[LegacyFactoryFunction]` functions; the host call is named `<Interface> constructor` and its receiver is `new.target`;
+- every question the engine asks a `JsLegacyPlatformHandler`: `<Interface> indexed property check`, `... indexed property getter`, `... indexed property setter`, `... supported property indices`, `... named property check`, `... named property getter`, `... named property setter`, `... named property deleter`, `... supported property names`. A getter that finds nothing is outcome 7. The lists are arrays of numbers or strings;
+- a function made with `JsRealm.NewFunction(name, length, function, runAgainInReplay: true)`, for host state kept by an ordinary function (a registry the script fills in).
+
+The recorded outcome of a member that runs again is skipped, not compared: the host must be deterministic given its arguments, the engine and the recorded host interfaces (clock, randomness, tasks). A member that starts a task keeps the task rules above (the replay does not start the task again). What the replay tracer and the explainer read from host objects is neither recorded nor read from the log, so an explanation never asks the host a question the recording did not.
+
+`CreateRealm(JsGlobalFactory)` is an operation (kind 18). Made inside a host function it forces that function to run again, and the replay calls the factory the host passes then; made by the host between entry calls, the replay uses `ReplayOptions.CreateGlobal` as the factory (the one factory the recorded run used for its realms). What the factory does to the engine is not logged.
+
 ### Tasks
 
 A task started by a host function (`JsMarshal.FromTask`) becomes a pending promise in the replay; its `Settle` event, found between entry calls, settles it, so continuations run at the recorded place in the job order. The `Settle` event always follows the `HostCall` event that started the task, also when the task was already complete (a completed, faulted or cancelled task, or one that throws before it returns) and settled inside the call.
@@ -94,7 +108,7 @@ A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `
 
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30 and outcomes 5 and 6 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30, outcomes 5 to 7 and operation kind 18 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 
@@ -119,6 +133,7 @@ The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason
 - an operation made outside any host function names an object the host made itself that script never received and that is not plain data (a `NewHostObject` wrapper or `NewFunction` function it calls or passes), because the replay has no such object. Made inside a host function, the same operation makes that function run again instead;
 - the host calls into the engine from code the engine ran outside a host function: a job callback hook, a promise reaction registered with `JsPromise.OnSettled`, the `unhandledrejection` hook. The call is not made again by a replay, which has no host code to run there;
 - a property key is a symbol (operations take string keys);
+- `CreateRealm(JsGlobalFactory)` is called between entry calls and the replay has no `ReplayOptions.CreateGlobal` (the replay stops with a divergence naming it);
 - the host waits (`Await`) for a promise no entry call returned and gets an object, which cannot be numbered at a replayable point;
 - a host function made a nested `EvaluateAsyncBody`, `EvaluateModule`, `RunJobs` or `Await` (these are entry calls only);
 - the run sent or received a `SharedArrayBuffer` (memory another engine can change, which no log holds);

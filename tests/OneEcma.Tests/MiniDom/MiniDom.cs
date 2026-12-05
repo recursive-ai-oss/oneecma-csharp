@@ -212,7 +212,10 @@ public sealed class MiniDomRuntime
 
     // ---- wrappers ---------------------------------------------------------------------------------------------
 
-    public JsHostObject Wrap(DomNode node) => Realm.GetWrapper(node, () => node switch
+    public JsHostObject Wrap(DomNode node) => Realm.TryGetWrapper(node, out JsHostObject? known) ? known : WrapNew(node);
+
+    // Apart from Wrap so that the closure is allocated only when a wrapper is made, not on every lookup.
+    private JsHostObject WrapNew(DomNode node) => Realm.GetWrapper(node, () => node switch
     {
         DomDivElement => HtmlDivElement.NewObject(node),
         DomHtmlElement => HtmlElement.NewObject(node),

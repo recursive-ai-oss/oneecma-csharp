@@ -37,5 +37,5 @@ next.SetGlobalThisValue(proxy);                                                 
 - **The initial `about:blank` Window** is reused for the first navigation when same-origin: create the proxy over the old Window, then swap only when the
   new Window is created, as HTML 7.4.2.2 "initialise the Document object" says.
 
-The record log marks any run that creates a second realm as not replayable, so a page runtime that navigates gets plain reports, not explained ones,
-until realm creation is logged.
+A realm made with a global factory is part of the record log (`CreateRealm(JsGlobalFactory)`: see `record-log.md`), so a page runtime that navigates
+still gets explained reports.
