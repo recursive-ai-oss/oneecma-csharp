@@ -106,7 +106,7 @@ public sealed class JsInterfaceDefinition
 /// <see cref="JsRealm.DefineInterface"/>, add members, then create instances with <see cref="NewObject"/>. Members may be added until the
 /// first instance is created; unforgeable members are installed on instances when they are created.
 /// </summary>
-public sealed class JsInterface
+public sealed partial class JsInterface
 {
     private readonly JsInterfaceDefinition _def;
     private readonly List<InstanceMember> _instanceMembers = [];

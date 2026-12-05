@@ -23,11 +23,16 @@ public static class Brands
     public static readonly JsBrand Headers = new("Headers");
     public static readonly JsBrand AttributeMap = new("AttributeMap");
     public static readonly JsBrand TokenSet = new("TokenSet");
+    public static readonly JsBrand Stream = new("ReadableStream");
+    public static readonly JsBrand PairStream = new("PairStream");
 }
 
 public class DomEventTarget
 {
-    internal readonly List<(string Type, JsValue Callback)> Listeners = [];
+    internal readonly List<(string Type, JsCallback Callback)> Listeners = [];
+
+    /// <summary>The EventHandler IDL attribute value (onclick): a nullable callback function with [LegacyTreatNonObjectAsNull].</summary>
+    internal JsCallback? OnClick;
 }
 
 public class DomNode : DomEventTarget
@@ -121,6 +126,13 @@ public sealed class DomWindow : DomEventTarget
     public List<string> Log { get; } = [];
 }
 
+public sealed class DomChunkSource(IReadOnlyList<JsValue> chunks)
+{
+    public IReadOnlyList<JsValue> Chunks { get; } = chunks;
+
+    public int Cancelled { get; set; }
+}
+
 public sealed class DomHeaders
 {
     public List<(string Name, string Value)> Pairs { get; } = [];
@@ -153,6 +165,9 @@ public sealed class MiniDomRuntime
 
     public JsHostObject WindowObject { get; private set; } = null!;
 
+    /// <summary>The messages of exceptions thrown by event listeners, which the platform reports and goes on.</summary>
+    public List<string> Reported { get; } = [];
+
     public JsInterface EventTarget { get; private set; } = null!;
 
     public JsInterface Node { get; private set; } = null!;
@@ -176,6 +191,10 @@ public sealed class MiniDomRuntime
     public JsInterface AttributeMap { get; private set; } = null!;
 
     public JsInterface TokenSet { get; private set; } = null!;
+
+    public JsInterface Stream { get; private set; } = null!;
+
+    public JsInterface PairStream { get; private set; } = null!;
 
     public JsInterface WindowInterface { get; private set; } = null!;
 
@@ -216,29 +235,55 @@ public sealed class MiniDomRuntime
         {
             Constructor = (_, nt) => JsValue.FromObject(EventTarget.NewObject(new DomEventTarget(), nt)),
         });
+        const string AddSignature = "addEventListener(DOMString type, EventListener? callback)";
         EventTarget.Operation("addEventListener", 2, (self, a) =>
         {
             if (a.Length < 2)
             {
-                throw JsPlatform.ArgumentsRequired("EventTarget.addEventListener", "addEventListener(DOMString type, EventListener callback)", 2, a.Length);
+                throw JsPlatform.ArgumentsRequired("EventTarget.addEventListener", AddSignature, 2, a.Length);
             }
 
-            ((DomEventTarget)self.Target).Listeners.Add((Str(a[0]), a[1]));
+            // EventListener is a callback interface: a function, or an object whose handleEvent is read when the event fires.
+            JsCallback? cb = JsCallbacks.ToInterface(r, a[1], "handleEvent", "EventTarget.addEventListener", AddSignature, "callback", JsCallbackConversion.Nullable);
+            if (cb is not null)
+            {
+                ((DomEventTarget)self.Target).Listeners.Add((Str(a[0]), cb));
+            }
+
+            return default;
+        });
+        EventTarget.Operation("removeEventListener", 2, (self, a) =>
+        {
+            JsCallback? cb = JsCallbacks.ToInterface(r, A(a, 1), "handleEvent", "EventTarget.removeEventListener", "removeEventListener(DOMString type, EventListener? callback)", "callback", JsCallbackConversion.Nullable);
+            string removeType = Str(A(a, 0));
+            ((DomEventTarget)self.Target).Listeners.RemoveAll(l => l.Type == removeType && l.Callback.IsSameCallback(cb));
             return default;
         });
         EventTarget.Operation("dispatchEvent", 1, (self, a) =>
         {
             string type = Str(A(a, 0));
-            foreach ((string t, JsValue cb) in ((DomEventTarget)self.Target).Listeners.ToArray())
+            var target = (DomEventTarget)self.Target;
+            foreach ((string t, JsCallback cb) in target.Listeners.ToArray())
             {
                 if (t == type)
                 {
-                    r.Call(cb, JsValue.FromObject(self), A(a, 0));
+                    // DOM 2.10 "inner invoke": an exception is reported and the next listener still runs.
+                    if (!cb.TryInvoke(JsValue.FromObject(self), [A(a, 0)], out _, out JsException? error))
+                    {
+                        Reported.Add(error!.Message);
+                    }
                 }
+            }
+
+            if (type == "click" && target.OnClick is { } h && !h.TryInvoke(JsValue.FromObject(self), [A(a, 0)], out _, out JsException? e2))
+            {
+                Reported.Add(e2!.Message);
             }
 
             return JsValue.True;
         });
+        EventTarget.Attribute("onclick", self => ((DomEventTarget)self.Target).OnClick is { } h ? h.Value : JsValue.Null, (self, v) =>
+            ((DomEventTarget)self.Target).OnClick = JsCallbacks.ToFunction(r, v, "EventTarget.onclick", "onclick: EventHandler", "value", JsCallbackConversion.TreatNonObjectAsNull));
 
         Node = r.DefineInterface(new JsInterfaceDefinition("Node", Brands.Node) { Parent = EventTarget });
         foreach ((string n, int v) in new[] { ("ELEMENT_NODE", 1), ("TEXT_NODE", 3), ("DOCUMENT_NODE", 9) })
@@ -353,6 +398,23 @@ public sealed class MiniDomRuntime
             string tag = Str(A(a, 0)).ToUpperInvariant();
             return JsValue.FromObject(HtmlCollectionFor(((DomDocument)self.Target).Descendants().Where(e => e.NodeName == tag).ToList()));
         });
+        r.DefineCallbackInterface("NodeFilter", [new("FILTER_ACCEPT", JsValue.FromNumber(1)), new("FILTER_REJECT", JsValue.FromNumber(2)), new("FILTER_SKIP", JsValue.FromNumber(3))]);
+        Document.Operation("filterElements", 1, (self, a) =>
+        {
+            JsCallback filter = JsCallbacks.ToInterface(r, A(a, 0), "acceptNode", "Document.filterElements", "filterElements(NodeFilter filter)", "filter")!;
+            var kept = new List<JsValue>();
+            foreach (DomElement e in ((DomDocument)self.Target).Descendants().ToList())
+            {
+                // The filter's exceptions propagate (DOM 6.1 "filter": an abrupt completion is rethrown).
+                JsValue verdict = filter.Invoke(default, [JsValue.FromObject(Wrap(e))]);
+                if (r.ToNumber(verdict) == 1)
+                {
+                    kept.Add(JsValue.FromString(e.NodeName));
+                }
+            }
+
+            return JsValue.FromObject(r.NewArray(kept));
+        });
         Document.Attribute("body", self => JsValue.FromObject(Wrap(((DomDocument)self.Target).Body)));
 
         NodeList = r.DefineInterface(new JsInterfaceDefinition("NodeList", Brands.NodeList) { LegacyHandler = new NodeListHandler(this) });
@@ -410,6 +472,76 @@ public sealed class MiniDomRuntime
         TokenSet = r.DefineInterface(new JsInterfaceDefinition("TokenSet", Brands.TokenSet));
         TokenSet.Setlike(self => (JsObject)self.Target);
 
+        JsNamespace console = r.DefineNamespace("console");
+        console.Operation("log", 0, (_, a) =>
+        {
+            Window.Log.Add("console: " + string.Join(" ", a.ToArray().Select(Str)));
+            return default;
+        });
+        console.Attribute("level", (_, _) => JsValue.FromString("info"));
+        console.Constant("VERBOSE", JsValue.FromNumber(4));
+        JsNamespace css = r.DefineNamespace("CSS");
+        css.Operation("supports", 2, (_, a) => a.Length < 2 ? throw JsPlatform.ArgumentsRequired("CSS.supports", "supports(CSSOMString property, CSSOMString value)", 2, a.Length) : JsValue.FromBoolean(Str(a[0]) == "display"));
+
+        // [LegacyFactoryFunction=Image(optional unsigned long width)] on HTMLElement-like img elements: new Image(w).
+        HtmlElement.LegacyFactoryFunction("Image", 0, (a, nt) =>
+        {
+            var img = new DomHtmlElement("img") { OwnerDocument = Window.Document };
+            if (a.Length > 0)
+            {
+                img.Attributes["width"] = Str(a[0]);
+            }
+
+            return JsValue.FromObject(HtmlElement.NewObject(img, nt));
+        });
+
+        // async iterable<any>(optional options) and async iterable<unsigned long, any>: the Streams shape.
+        Stream = r.DefineInterface(new JsInterfaceDefinition("ReadableStream", Brands.Stream)
+        {
+            Constructor = (a, nt) =>
+            {
+                var chunks = new List<JsValue>();
+                if (A(a, 0).Ref is JsObject arr)
+                {
+                    int n = (int)r.ToNumber(r.Get(arr, "length"));
+                    for (int i = 0; i < n; i++)
+                    {
+                        chunks.Add(r.Get(arr, JsValue.FromString(i.ToString(CultureInfo.InvariantCulture))));
+                    }
+                }
+
+                return JsValue.FromObject(Stream.NewObject(new DomChunkSource(chunks), nt));
+            },
+        });
+        Stream.AsyncIterable(new JsAsyncIterableDefinition(StreamNext)
+        {
+            Initialize = (self, a) =>
+            {
+                if (a.Length > 0 && !a[0].IsNullish && a[0].Ref is not JsObject)
+                {
+                    throw JsPlatform.ArgumentType(r, "ReadableStream.values", "values(optional ReadableStreamIteratorOptions options)", "options", "an object", a[0]);
+                }
+
+                return new StreamCursor { PreventCancel = a.Length > 0 && a[0].Ref is JsObject o && JsRealm.ToBoolean(r.Get(o, "preventCancel")) };
+            },
+            Return = (self, state, _) =>
+            {
+                if (!((StreamCursor)state!).PreventCancel)
+                {
+                    ((DomChunkSource)self.Target).Cancelled++;
+                }
+
+                return Task.Delay(1);
+            },
+            Length = 0,
+        });
+        Stream.Attribute("cancelCount", self => JsValue.FromNumber(((DomChunkSource)self.Target).Cancelled));
+        PairStream = r.DefineInterface(new JsInterfaceDefinition("PairStream", Brands.PairStream)
+        {
+            Constructor = (a, nt) => JsValue.FromObject(PairStream.NewObject(new DomChunkSource([JsValue.FromString("a"), JsValue.FromString("b")]), nt)),
+        });
+        PairStream.AsyncIterable(new JsAsyncIterableDefinition(PairNext) { IsPair = true, Initialize = (_, _) => new StreamCursor() });
+
         // The Window: a [Global] interface, so its members are own properties of the global object; named properties come from a
         // named properties object between Window.prototype and EventTarget.prototype.
         WindowInterface = r.DefineInterface(new JsInterfaceDefinition("Window", Brands.Window)
@@ -428,6 +560,34 @@ public sealed class MiniDomRuntime
             return default;
         });
         WindowObject = WindowInterface.NewObject(Window);
+    }
+
+    private sealed class StreamCursor
+    {
+        internal int Index;
+        internal bool PreventCancel;
+    }
+
+    private static async Task<JsAsyncItem> StreamNext(JsHostObject self, object? state)
+    {
+        var s = (DomChunkSource)self.Target;
+        var c = (StreamCursor)state!;
+        await Task.Delay(1).ConfigureAwait(false);
+        if (c.Index >= s.Chunks.Count)
+        {
+            return JsAsyncItem.End;
+        }
+
+        JsValue chunk = s.Chunks[c.Index++];
+        return chunk.IsString && chunk.AsString == "FAIL" ? throw new InvalidOperationException("chunk failed") : JsAsyncItem.Of(chunk);
+    }
+
+    private static async Task<JsAsyncItem> PairNext(JsHostObject self, object? state)
+    {
+        var s = (DomChunkSource)self.Target;
+        var c = (StreamCursor)state!;
+        await Task.Yield();
+        return c.Index >= s.Chunks.Count ? JsAsyncItem.End : JsAsyncItem.Of(JsValue.FromNumber(c.Index), s.Chunks[c.Index++]);
     }
 
     private JsObject? _customElements;

@@ -105,6 +105,27 @@ public static class JsPlatform
         return conv.ToException();
     }
 
+    /// <summary>The error for invoking a callback interface value whose operation is missing or not callable (Web IDL 3.12, "call a user object's operation").</summary>
+    /// <param name="member">The member the callback was passed to, such as <c>EventTarget.addEventListener</c>.</param>
+    /// <param name="argumentPath">The argument it was passed as, such as <c>listener</c>.</param>
+    /// <param name="operation">The operation looked up, such as <c>handleEvent</c>.</param>
+    /// <param name="found">What the lookup returned.</param>
+    /// <returns>The exception to throw.</returns>
+    public static JsException CallbackNotCallable(string member, string argumentPath, string operation, JsValue found)
+    {
+        ArgumentNullException.ThrowIfNull(member);
+        ArgumentNullException.ThrowIfNull(argumentPath);
+        ArgumentNullException.ThrowIfNull(operation);
+        string path = argumentPath.Length == 0 ? "callback" : argumentPath;
+        JsException ex = Errors.Make("TypeError", path + "." + operation + " is not a function");
+        var info = new HostErrorInfo { PrimaryLabel = "`" + path + "." + operation + "` is " + JsMarshal.Describe(found) + ", it must be a function" };
+        info.Help.Add("give the object a method named `" + operation + "`, or pass a function instead of an object");
+        info.Notes.Add("the object was passed to " + member + "; its `" + operation + "` is read each time the platform calls it");
+        info.HostFrames.Add(new StackFrameInfo(member, new SourceText(string.Empty, member), new Span(0, 0)) { IsHost = true });
+        HostErrors.Attach((JsObject)ex.Value.Ref!, info);
+        return ex;
+    }
+
     /// <summary>The error for a required argument or dictionary member that is absent: <c>Member: argument 'path' is missing; expected &lt;expected&gt;</c>.</summary>
     /// <param name="realm">The realm the call runs in.</param>
     /// <param name="member">The member.</param>

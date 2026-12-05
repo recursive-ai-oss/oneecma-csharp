@@ -331,6 +331,52 @@ wrapper. `super()` in the script subclass then receives that object, runs the cl
   changes to `Map.prototype` do not reach it, and `forEach` passes the platform object, not the backing store. Declare your own `add`/`set` with
   `Operation` afterwards to replace the default (3.7.11.9, 3.7.12.8).
 
+### Async iterables (Web IDL 3.7.10)
+
+`iface.AsyncIterable(new JsAsyncIterableDefinition(next) { Initialize, Return, IsPair, Length })` defines `values` and `@@asyncIterator`
+(`async iterable<V>`), or `keys`, `values`, `entries` with `@@asyncIterator` = `entries` (`async iterable<K, V>`, `IsPair`). There is no `forEach`.
+
+- `Initialize(self, args)` is the initialization steps: it gets the call's arguments (`values(optional options)`), converts them, may throw a TypeError
+  (which makes `values()` throw), and returns the iterator's state object.
+- `next(self, state)` returns a `Task<JsAsyncItem>`: `JsAsyncItem.Of(value)`, `Of(key, value)` or `End`. A faulted task or a thrown `JsException`
+  rejects the promise of `next()` and finishes the iterator (a .NET exception arrives as an `Error` naming the .NET type).
+- `Return(self, state, reason)` is the asynchronous iterator return steps. It runs once, on `return()` of an unfinished iterator; `return(x)` then
+  fulfils with `{ value: x, done: true }`.
+- The iterator prototype is `%X AsyncIterator%` (tag `X AsyncIterator`, inheriting `%AsyncIteratorPrototype%`) with `next` and `return`. Calls on one
+  iterator wait for the call before (the spec's ongoing promise), so `Promise.all([it.next(), it.next()])` yields items in order. A receiver that is not the
+  iterator gives a rejected promise, not a throw.
+- The steps run through `JsMarshal.FromTask`: each call is a recorded host call, so replay and the report's .NET frames work as for any async host method.
+  The host's task continues on the engine's thread.
+
+### Callback interfaces and callback functions (3.2.18, 3.2.19, 3.12)
+
+`JsCallbacks.ToFunction(realm, value, member, signature, argumentPath, conversion)` and `JsCallbacks.ToInterface(realm, value, operation, member, signature, argumentPath, conversion)`
+convert an argument and return a `JsCallback` (or `null`). `JsCallbackConversion.Nullable` lets `null`/`undefined` through; `TreatNonObjectAsNull` is
+[LegacyTreatNonObjectAsNull] (any non-callable value gives `null`, as for `onclick = 5`). A value that does not convert throws a TypeError whose report names the
+member, the argument path and what was passed (`pass a function, or an object such as { handleEvent(...) { ... } }`).
+
+- `callback.Invoke(thisArg, args)` is "invoke a callback function" / "call a user object's operation" with rethrow behavior: a callable value is called with
+  `thisArg`; an object has its operation read at *call* time (so a method added after registration works), is the receiver, and a missing or non-callable
+  operation is a TypeError `callback.handleEvent is not a function` with a report naming the member it was passed to.
+- `callback.TryInvoke(thisArg, args, out result, out error)` is the "report" behavior (DOM's inner invoke): a script exception comes back in `error` for
+  the host to report and go on. Limits and cancellation still escape.
+- `callback.IsSameCallback(other)` compares the script objects (`removeEventListener`). Calls are made with `JsRealm.Call`, so they are recorded.
+- `realm.DefineCallbackInterface(name, constants)` defines the interface object of a callback interface with constants (`NodeFilter`): a function with `length` 0, the
+  constants, no `prototype`; calling it throws `Illegal constructor`, `new` says `NodeFilter is not a constructor`.
+
+### Namespaces (3.13)
+
+`realm.DefineNamespace(name)` makes a plain object with `[[Prototype]]` `Object.prototype` and `@@toStringTag` = the name `{ configurable }`, defined on the global
+(`{ writable, configurable }`). Members, from `JsNamespace`: `Operation` (`{ writable, enumerable, configurable }`, no receiver check, so `const { log } = console`
+works), `Attribute` (read-only accessor, `get name`) and `Constant`. Partial namespaces add members later; `realm.GetNamespace(name)` finds one. Calls are recorded
+as `Name.member`.
+
+### Legacy factory functions (3.8)
+
+`iface.LegacyFactoryFunction(name, length, construct)` defines `new Image()`-style functions: `prototype` is the interface prototype object (non-writable,
+non-enumerable, non-configurable), the global property is `{ writable, configurable }`, calling without `new` throws `Class constructor Image cannot be invoked without 'new'`,
+and `construct(args, newTarget)` uses `iface.NewObject(target, newTarget)` so a script subclass works. As with interface constructors, the steps are not recorded.
+
 ### Legacy platform objects
 
 An interface with indexed or named properties passes a `JsLegacyPlatformHandler` as `LegacyHandler`; its instances are `JsLegacyHostObject`s,
@@ -388,6 +434,7 @@ behavior, the security check of 3.7.6/3.7.7, frames as indexed properties), is i
 
 `JsHostObject` is no longer sealed and has `Brand` and `Interface`. `JsRealm` gained `DefineInterface`, `GetInterface`, `GetWrapper`, `TryGetWrapper`,
 `RealmOf`, `SetPrototypeOf`, `IsConstructor`, `GlobalThisValue`, `SetGlobalThisValue`, `NewWindowProxy`, `SetWindowProxyTarget` and `GetWindowProxyTarget`;
+`DefineNamespace`, `GetNamespace` and `DefineCallbackInterface`; `JsInterface` gained `LegacyFactoryFunction` and `AsyncIterable`;
 `ScriptEngine` gained `CreateRealm(JsGlobalFactory)`; `ScriptEngineOptions` and `ReplayOptions` gained `CreateGlobal`.
 
 ## Limits
