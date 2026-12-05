@@ -22,6 +22,7 @@ Why a minified-bundle row on preact: jQuery needs a DOM to load, and preact is o
 ## Method
 
 - BenchmarkDotNet 0.15.8, `[SimpleJob(warmupCount: 2, iterationCount: 8)]`, `[MemoryDiagnoser]`, Release build, default launch (one process per row and engine).
+- Run BenchmarkDotNet with the working directory set to `bench/OneEcma.Benchmarks`: it looks for the project file in the current directory when it builds each row's child process. Point `ONEECMA_ARTIFACTS` outside the checkout.
 - Jint 4.17.0 is the baseline (`Ratio` = this engine's mean ÷ Jint's mean). Jint is referenced only by the benchmark project.
 - Peak resident memory: one fresh-engine run of the row per process under `/usr/bin/time -v` (`OneEcma.Benchmarks once <engine> <row>`).
 - Inputs are fetched by `tools/bench-inputs/fetch.sh` at pinned versions with their SHA-256 and never committed. `tools/bench-inputs/run-suite.sh` runs the whole suite and the memory pass and samples the load average and the busiest processes every 20 s into a log.

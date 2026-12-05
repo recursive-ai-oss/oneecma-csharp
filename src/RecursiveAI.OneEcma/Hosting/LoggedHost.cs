@@ -274,6 +274,43 @@ internal sealed class Recorder
         }
     }
 
+    /// <summary>
+    /// <see cref="RegisterKnown"/> for the common case: when no object among the receiver and arguments still needs a number, nothing is
+    /// done and no further call is made.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void RegisterKnownQuick(JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
+        // Scalars are screened out with checks against sealed types first: the test for "is an object" is a call, and most receivers repeat.
+        bool needed = false;
+        object? receiver = thisValue.Ref;
+        if (!ReferenceEquals(receiver, _numberedReceiver) && receiver is not (null or Tag or string) && receiver is JsObject ro)
+        {
+            if (ro.RecordId == 0)
+            {
+                needed = true;
+            }
+            else
+            {
+                _numberedReceiver = receiver;
+            }
+        }
+
+        for (int i = 0; i < args.Length && !needed; i++)
+        {
+            object? r = args[i].Ref;
+            needed = r is not (null or Tag or string) && r is JsObject { RecordId: 0 };
+        }
+
+        if (needed)
+        {
+            RegisterKnown(thisValue, args);
+        }
+    }
+
+    // The last receiver found to have a number already; objects keep their number, so it is not looked at again.
+    private object? _numberedReceiver;
+
     private void Register(JsValue v, int depth)
     {
         if (!v.IsObject)
@@ -477,7 +514,7 @@ internal sealed class Recorder
                         depth--;
                         break;
                     case LogTag.HostCall when depth == 0:
-                        r.Str();
+                        r.Member();
                         byte outcome = r.Next();
                         return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint())) || (live && outcome is 0 or 1 or 2 or 5 or 7 or 8);
                     default:
@@ -522,8 +559,13 @@ internal sealed class Recorder
 
     internal void WriteHostCallValue(HostCalls.Site site, JsValue result)
     {
+        if (!TaskStarted && !ForceOpaque && result.Ref is null or Tag or string && !result.IsHole && Log.TryHostScalar(site, result))
+        {
+            return;
+        }
+
         Log.Tag(LogTag.HostCall);
-        Log.Raw(site.Encoded);
+        Log.Member(site);
         if (result.IsHole)
         {
             // A platform object's property handler found nothing (the value, not an error); outcome 7 carries no data.
@@ -556,7 +598,7 @@ internal sealed class Recorder
     internal void WriteHostThrow(string member, JsException thrown)
     {
         Log.Tag(LogTag.HostCall);
-        Log.Str(member);
+        Log.Member(member);
         if (ForceOpaque)
         {
             Log.Byte(3);
@@ -586,7 +628,7 @@ internal sealed class Recorder
         }
         else
         {
-            Log.Str(member);
+            Log.Member(member);
         }
 
         Log.Byte(1);
@@ -635,7 +677,7 @@ internal sealed class Recorder
     internal void WriteOpaqueCall(string member)
     {
         Log.Tag(LogTag.HostCall);
-        Log.Str(member);
+        Log.Member(member);
         Log.Byte(3);
     }
 

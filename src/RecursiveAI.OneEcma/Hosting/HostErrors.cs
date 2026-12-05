@@ -184,6 +184,10 @@ internal static class HostCalls
 
         /// <summary>A replay runs the member again (see <see cref="Wrap"/>).</summary>
         internal bool Live { get; init; }
+
+        /// <summary>The record log that last wrote this member's name and the number it gave it there (see <see cref="RecordLog.Member(Site)"/>).</summary>
+        internal RecordLog? LogOwner;
+        internal int LogId;
         private byte[]? _encoded;
 
         internal byte[] Encoded => _encoded ??= RecordLog.EncodeStr(Member);
@@ -217,39 +221,65 @@ internal static class HostCalls
     private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
         string member = site.Member;
+        // A call made straight from script (the usual one) finds every piece of call state at its resting value, so it sets them and puts the
+        // resting values back without keeping copies; a call made while another host call is running saves and restores them.
+        bool top = !rec.InHostFn && !rec.TaskStarted && rec.Deferred is null && !rec.Deferring && rec.Dirty is null && !rec.ForceOpaque && !rec.HostFnNotRerun && rec.LastCallbackError is null;
         long previous = rec.CurrentCall;
-        bool previousTask = rec.TaskStarted;
-        List<Action>? previousDeferred = rec.Deferred;
-        bool previousDeferring = rec.Deferring;
+        bool previousTask = false;
+        List<Action>? previousDeferred = null;
+        bool previousDeferring = false;
+        bool previousDirect = false;
+        bool previousOpaque = false;
+        JsException? previousError = null;
+        List<JsObject>? previousDirty = null;
+        bool previousNotRerun = false;
+        if (!top)
+        {
+            previousTask = rec.TaskStarted;
+            previousDeferred = rec.Deferred;
+            previousDeferring = rec.Deferring;
+            previousDirect = rec.InHostFn;
+            previousOpaque = rec.ForceOpaque;
+            previousError = rec.LastCallbackError;
+            previousDirty = rec.Dirty;
+            previousNotRerun = rec.HostFnNotRerun;
+        }
+
         rec.CurrentCall = rec.NextCallId++;
         rec.TaskStarted = false;
         rec.Deferred = null;
         rec.Deferring = true;
-        bool previousDirect = rec.InHostFn;
-        bool previousOpaque = rec.ForceOpaque;
-        JsException? previousError = rec.LastCallbackError;
-        List<JsObject>? previousDirty = rec.Dirty;
         rec.Dirty = null;
-        rec.RegisterKnown(t, a);
+        rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
-        bool previousNotRerun = rec.HostFnNotRerun;
         rec.HostFnNotRerun = !site.Live;
         rec.ForceOpaque = false;
         rec.LastCallbackError = null;
         try
         {
             JsValue result = fn(t, a);
-            rec.FlushDirty();
+            if (rec.Dirty is not null)
+            {
+                rec.FlushDirty();
+            }
+
             rec.WriteHostCallValue(site, result);
             if (!rec.TaskStarted)
             {
                 // The host's answer has entered the engine and the log holds a copy (the log is size-capped): both count. The entry is
                 // written first so that a replay, which reads the entry and then charges, stops at the same call.
-                ValueCodec.Charge(ag, result);
+                if (result.Ref is not (null or Tag))
+                {
+                    ValueCodec.Charge(ag, result);
+                }
             }
 
             // What the host hands back to script is something it may hand to a callback later: it gets a number now.
-            rec.Register(result);
+            if (result.Ref is not (null or Tag or string))
+            {
+                rec.Register(result);
+            }
+
             return result;
         }
         catch (JsException je)
@@ -275,15 +305,30 @@ internal static class HostCalls
         finally
         {
             rec.CurrentCall = previous;
-            rec.TaskStarted = previousTask;
             List<Action>? deferred = rec.Deferred;
-            rec.Deferred = previousDeferred;
-            rec.Deferring = previousDeferring;
-            rec.InHostFn = previousDirect;
-            rec.HostFnNotRerun = previousNotRerun;
-            rec.ForceOpaque = previousOpaque;
-            rec.LastCallbackError = previousError;
-            rec.Dirty = previousDirty;
+            if (top)
+            {
+                rec.TaskStarted = false;
+                rec.Deferred = null;
+                rec.Deferring = false;
+                rec.InHostFn = false;
+                rec.HostFnNotRerun = false;
+                rec.ForceOpaque = false;
+                rec.LastCallbackError = null;
+                rec.Dirty = null;
+            }
+            else
+            {
+                rec.TaskStarted = previousTask;
+                rec.Deferred = previousDeferred;
+                rec.Deferring = previousDeferring;
+                rec.InHostFn = previousDirect;
+                rec.HostFnNotRerun = previousNotRerun;
+                rec.ForceOpaque = previousOpaque;
+                rec.LastCallbackError = previousError;
+                rec.Dirty = previousDirty;
+            }
+
             if (deferred is not null)
             {
                 foreach (Action write in deferred)
@@ -314,7 +359,7 @@ internal static class HostCalls
         }
 
         LogReader r = rec.Expect(LogTag.HostCall);
-        string recorded = r.Str();
+        string recorded = r.Member();
         if (recorded != member)
         {
             rec.Divergence ??= "the script called host function '" + member + "' where the recorded run called '" + recorded + "'";
@@ -387,7 +432,7 @@ internal static class HostCalls
         rec.Dirty = previousDirty;
 
         LogReader r = rec.Expect(LogTag.HostCall);
-        string recorded = r.Str();
+        string recorded = r.Member();
         if (recorded != member)
         {
             rec.Divergence ??= "the script called host function '" + member + "' where the recorded run called '" + recorded + "'";

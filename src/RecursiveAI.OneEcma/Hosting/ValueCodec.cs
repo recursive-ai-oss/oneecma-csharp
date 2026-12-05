@@ -18,6 +18,9 @@ internal static class ValueCodec
 
         /// <summary>An object a host function or a callback already named by number (see <see cref="Recorder"/>); only written when a recorder is given.</summary>
         Handle,
+
+        /// <summary>A number that is a whole 32-bit integer (and not negative zero), as a zigzag varint: counts, lengths and codes take one or two bytes.</summary>
+        Int,
     }
 
     /// <summary>
@@ -199,8 +202,18 @@ internal static class ValueCodec
         }
         else if (v.IsNumber)
         {
-            log.Byte((byte)VT.Number);
-            log.Double(v.AsNumber);
+            double d = v.AsNumber;
+            int whole = (int)d;
+            if (whole == d && (whole != 0 || !double.IsNegative(d)))
+            {
+                log.Byte((byte)VT.Int);
+                log.Zigzag(whole);
+            }
+            else
+            {
+                log.Byte((byte)VT.Number);
+                log.Double(d);
+            }
         }
         else if (v.IsString)
         {
@@ -292,6 +305,7 @@ internal static class ValueCodec
             case VT.False: return JsValue.False;
             case VT.True: return JsValue.True;
             case VT.Number: return JsValue.FromNumber(r.Double());
+            case VT.Int: return JsValue.FromNumber(r.Zigzag());
             case VT.String: return JsValue.FromString(r.Str());
             case VT.BigInt: return JsValue.FromBigInt(System.Numerics.BigInteger.Parse(r.Str(), System.Globalization.NumberFormatInfo.InvariantInfo));
             case VT.Ref: return JsValue.FromObject(made[checked((int)r.Varint())]);
@@ -340,6 +354,7 @@ internal static class ValueCodec
         switch ((VT)r.Next())
         {
             case VT.Number: r.Double(); break;
+            case VT.Int: r.Zigzag(); break;
             case VT.String: case VT.BigInt: r.Str(); break;
             case VT.Ref: case VT.Handle: r.Varint(); break;
             case VT.Array:
