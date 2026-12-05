@@ -592,7 +592,7 @@ internal static partial class TypedArrays
         JsValue arrValues = r.ArrayPrototype.Get("values");
         JsValue arrKeys = r.ArrayPrototype.Get("keys");
         JsValue arrEntries = r.ArrayPrototype.Get("entries");
-        NativeFunction values = r.Method(proto, "values", 0, (t, a, nt) =>
+        NativeFunction values = r.MethodNow(proto, "values", 0, (t, a, nt) =>
         {
             Validate(t, "values");
             return Ops.Call(arrValues, t);

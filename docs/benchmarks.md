@@ -8,7 +8,8 @@ Every row evaluates one plain script on a **fresh engine** per iteration, on thi
 
 | Row | Script |
 |---|---|
-| `startup` | `1 + 1`: the cost of creating an engine |
+| `startup` | `1 + 1` on a fresh engine: engine creation, parse, compile, run and `ToString` of the result, so it is the cost of the first and smallest use of an engine, not of creation alone. Creation alone is its own benchmark class, `EngineCreationBenchmarks` (`new ScriptEngine()` and `new Jint.Engine()`, nothing else) |
+| `realistic` | a few lines of the kind a tool script is made of: build records, `map`/`filter`/`reduce`, a template string, `toFixed`, `JSON.stringify`/`parse`, `Math.max` with a spread. It reaches the Array, Iterator, Number, Math and JSON built-ins once each, so it shows what an engine costs to set up for real use, as opposed to the empty script of `startup` and the long loops of the kernels |
 | `fib25`, `loops`, `props`, `closures`, `strings`, `vectors`, `calc`, `qsort`, `throws` | small kernels (`BenchScripts.cs`) |
 | `lodash` | lodash 4.18.1 (`lodash.js`, unminified) loaded, then a utility workload: `groupBy`/`mapValues`/`orderBy`, `uniq`/`flatMap`, `chunk`, `camelCase`/`kebabCase`/`startCase`, `cloneDeep`, `merge`, `isEqual`, `template` (compiled with the `Function` constructor) over 1000 records; the result is the JSON of everything computed |
 | `preact` | preact 11.0.2 `dist/preact.mjs` (the minified bundle; its trailing `export{…}` list becomes an object so a plain script can run it). The workload builds a 300-row table with `h`, a class component and function components, `cloneElement` and `toChildArray`, and serializes it to HTML with a small serializer of ours. preact has no string renderer in the core package and its DOM renderer needs a `document`, so the real library is exercised without one |
@@ -50,7 +51,7 @@ One run on the current engine. Load average 4.1 before, 3.4 after, 3.2-3.5 durin
 
 **Reading it:**
 - Every row except `startup` is inside the 2x floor; the slowest is `closures` at 1.40x, and all three bundle rows are 0.62-1.08x.
-- `startup` is engine creation: about 98 us and 272 KB per realm against about 1.6 us for Jint, whose built-ins are created lazily. It matters only to hosts that create many short-lived engines, and it is reported as it is.
+- `startup` (as measured at that time, before built-ins became lazy) was engine creation: about 98 us and 272 KB per realm against about 1.6 us for Jint, whose built-ins are created lazily. The section at the end has the numbers with lazy built-ins.
 - Peak resident memory is within 4-20 MB of Jint on the bundles.
 - History: an earlier run on the engine before frame reuse, lazy function prototypes and ropes had `closures` at 2.2x, `strings` at 2.05x, react-ssr at 1.1-1.4x and `startup` at 132x.
 
@@ -72,3 +73,15 @@ One run on the current engine. Load average 4.1 before, 3.4 after, 3.2-3.5 durin
 | indexed read | 31.8 ms | 80.2 ms | 2.5 | 35.6 MB | 65.7 MB |
 
 The engine is slower here than on the kernels above. Every platform call is a recorded host call (it is logged and its arguments are numbered so that a failed run can be replayed), which costs roughly 300 bytes and 250 ns per call; Jint's interop does no recording. Reducing that per-call cost, or skipping the log for calls that cannot affect a replay, is the next step for this row.
+
+## Lazy built-ins: startup and realistic (indicative, one quiet node)
+
+The realm creates built-ins by area when a script reaches them, and a method's function object when its key is first found (see `runtime.md`). Before and after on the same machine in the same session (Ryzen 9 7950X3D, load 1.5-4 before and after, .NET 10 runtime, BenchmarkDotNet 0.15.8 `[SimpleJob]`, Jint 4.17.0), a bench-class lease, so nothing else ran:
+
+| Row | Jint | before | after | after / Jint | Jint alloc | before alloc | after alloc |
+|---|---|---|---|---|---|---|---|
+| `startup` | 1.57 us | 98.0 us | 2.45 us | 1.56 | 9.66 KB | 272 KB | 6.98 KB |
+| `realistic` | 29.3 us | 133.7 us | 38.0 us | 1.30 | 71.2 KB | 340.9 KB | 119.2 KB |
+| engine creation | 0.86 us | (not run) | 1.36 us | 1.58 | 7.73 KB | 273 KB | 3.13 KB |
+
+`startup` allocates 28% less than Jint and `realistic` 67% more. Where `realistic` still spends: about 69 KB per run goes to parsing, compiling and running the four lines themselves (parse alone is 17 KB), which is Jint's whole budget, and about 50 KB to the built-ins the script reaches. The other rows are unchanged within run-to-run noise against the same tree without this change (`fib25` 0.73, `props` 0.83, `qsort` 0.66, `calc` 0.72, `closures` 0.99, `loops` 0.91, `vectors` 0.66, `lodash` 0.64, `preact` 1.06, `react-ssr` 0.76, `throws` 0.29, `strings` 1.30 against Jint).

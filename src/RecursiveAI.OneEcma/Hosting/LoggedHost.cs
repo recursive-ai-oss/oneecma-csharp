@@ -116,10 +116,14 @@ internal sealed class Recorder
     }
 
     /// <summary>Promises of replayed host tasks that have not settled, by call id.</summary>
-    internal readonly Dictionary<long, PromiseObject> PendingTasks = [];
+    internal Dictionary<long, PromiseObject> PendingTasks => _pendingTasks ??= [];
+
+    private Dictionary<long, PromiseObject>? _pendingTasks;
 
     /// <summary>The host member and the script frames at the call of each pending replayed task, so a failure of the task is reported at the call, as in the recording.</summary>
-    internal readonly Dictionary<long, (string Member, List<StackFrameInfo> Frames)> PendingSites = [];
+    internal Dictionary<long, (string Member, List<StackFrameInfo> Frames)> PendingSites => _pendingSites ??= [];
+
+    private Dictionary<long, (string Member, List<StackFrameInfo> Frames)>? _pendingSites;
 
     internal string? Divergence;
 
@@ -127,7 +131,9 @@ internal sealed class Recorder
 
     private const int MaxChildren = 64;
 
-    private readonly ConditionalWeakTable<JsObject, StrongBox<int>> _ids = new();
+    private ConditionalWeakTable<JsObject, StrongBox<int>>? _idTable;
+
+    private ConditionalWeakTable<JsObject, StrongBox<int>> _ids => _idTable ??= new();
     private int _nextId;
 
     /// <summary>
@@ -136,7 +142,9 @@ internal sealed class Recorder
     /// operations .NET performed, settlements, reactions), so both number the same objects the same way. Only a replay holds them
     /// strongly: a recording numbers through a weak table so that numbering never keeps an object alive.
     /// </summary>
-    internal readonly List<JsObject> Known = [];
+    internal List<JsObject> Known => _known ??= [];
+
+    private List<JsObject>? _known;
 
     /// <summary>Host call whose nested operations used an operand the log cannot name: its replay runs the host function again.</summary>
     internal bool ForceOpaque;
@@ -292,11 +300,13 @@ internal sealed class Recorder
     // ---- callback values ------------------------------------------------------------------------------
 
     /// <summary>Whether a value can be written as a callback value: data, or an object that has a number.</summary>
-    internal bool Describable(JsValue v) => TryGetKnown(v, out _) || (v.Ref is JsObject o && _messages.TryGetValue(o, out _)) || ValueCodec.CanEncode(v, this);
+    internal bool Describable(JsValue v) => TryGetKnown(v, out _) || (v.Ref is JsObject o && _messageTable is not null && _messageTable.TryGetValue(o, out _)) || ValueCodec.CanEncode(v, this);
 
     // Values built by structured deserialization (a message delivered to this engine), with the bytes they came from. A callback that
     // receives one logs those bytes (kind 3), so a replay rebuilds the same value without the engine that sent it.
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, SerializedValue> _messages = new();
+    private System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, SerializedValue>? _messageTable;
+
+    private System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, SerializedValue> _messages => _messageTable ??= new();
 
     internal void NoteMessage(JsValue value, SerializedValue data)
     {
@@ -309,7 +319,7 @@ internal sealed class Recorder
     /// <summary>Writes a value as a flag byte then data (0), an object number (1), or nothing for a value the log cannot carry (2), which makes the host call run again in a replay.</summary>
     internal void WriteCv(JsValue v)
     {
-        if (v.Ref is JsObject mo && _messages.TryGetValue(mo, out SerializedValue? message))
+        if (v.Ref is JsObject mo && _messageTable is not null && _messageTable.TryGetValue(mo, out SerializedValue? message))
         {
             Log.Byte(3);
             Log.Blob(message.Bytes.Span);

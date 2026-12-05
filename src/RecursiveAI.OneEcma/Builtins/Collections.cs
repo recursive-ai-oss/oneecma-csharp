@@ -433,7 +433,7 @@ internal static partial class Builtins
             return value;
         });
 
-        NativeFunction entries = r.Method(proto, "entries", 0, (t, a, nt) =>
+        NativeFunction entries = r.MethodNow(proto, "entries", 0, (t, a, nt) =>
             JsValue.FromObject(new CollectionIterator(IterProto(r, false), ThisMap(t, "Map.prototype.entries").Table, 2, false)));
         r.Method(proto, "keys", 0, (t, a, nt) =>
             JsValue.FromObject(new CollectionIterator(IterProto(r, false), ThisMap(t, "Map.prototype.keys").Table, 0, false)));
@@ -594,7 +594,7 @@ internal static partial class Builtins
         });
         r.Method(proto, "entries", 0, (t, a, nt) =>
             JsValue.FromObject(new CollectionIterator(IterProto(r, true), ThisSet(t, "Set.prototype.entries").Table, 2, true)));
-        NativeFunction values = r.Method(proto, "values", 0, (t, a, nt) =>
+        NativeFunction values = r.MethodNow(proto, "values", 0, (t, a, nt) =>
             JsValue.FromObject(new CollectionIterator(IterProto(r, true), ThisSet(t, "Set.prototype.values").Table, 1, true)));
         proto.DefineDirect("keys", JsValue.FromObject(values), PropFlags.Hidden);
         proto.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(values), PropFlags.Hidden);

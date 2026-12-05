@@ -36,7 +36,11 @@ internal static partial class Builtins
         SetupSuppressedError(r);
         SetupDisposableStack(r, async: false);
         SetupDisposableStack(r, async: true);
+    }
 
+    /// <summary>The disposal methods on the iterator prototypes. They belong to the iterator area, so a script that looks them up finds them.</summary>
+    private static void SetupIteratorDisposal(Realm r)
+    {
         // 27.1.3.3.17 Iterator.prototype[%Symbol.dispose%]
         r.Method(r.IteratorPrototype, WellKnown.Dispose, "[Symbol.dispose]", 0, (t, a, nt) =>
         {
@@ -172,7 +176,7 @@ internal static partial class Builtins
         if (async)
         {
             // 27.4.3.4: an async method, so a bad receiver rejects instead of throwing.
-            disposeFn = r.Method(proto, "disposeAsync", 0, (t, a, nt) =>
+            disposeFn = r.MethodNow(proto, "disposeAsync", 0, (t, a, nt) =>
             {
                 PromiseObject p = Promises.NewPromise(r);
                 try
@@ -202,7 +206,7 @@ internal static partial class Builtins
         }
         else
         {
-            disposeFn = r.Method(proto, "dispose", 0, (t, a, nt) =>
+            disposeFn = r.MethodNow(proto, "dispose", 0, (t, a, nt) =>
             {
                 DisposableStackObject s = This(t, "dispose");
                 if (s.Disposed)

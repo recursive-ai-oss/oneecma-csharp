@@ -404,7 +404,7 @@ internal sealed partial class Parser
 
         if (right is LogicalExpression { IsParenthesized: false } r && (op == LogicalOp.Coalesce) != (r.Operator == LogicalOp.Coalesce))
         {
-            int pos = _logicalOperatorStart is not null && _logicalOperatorStart.TryGetValue(r, out int opStart) ? opStart : right.Start;
+            int pos = _logicalOperatorStart is null ? right.Start : _logicalOperatorStart.GetValueOrDefault(r, right.Start);
             string text = r.Operator switch { LogicalOp.Or => "||", LogicalOp.And => "&&", _ => "??" };
             Report("logical-mixing", "Unexpected token '" + text + "'", pos, pos + 2);
         }

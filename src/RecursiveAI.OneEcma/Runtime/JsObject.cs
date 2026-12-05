@@ -75,10 +75,18 @@ public class JsObject
     /// <summary>True while an own property is still deferred (see <see cref="ScriptFunction"/>). Anything that changes or lists own properties calls <see cref="Realize"/> first.</summary>
     internal bool Lazy;
 
-    /// <summary>Creates the deferred own properties, so the object is an ordinary one again.</summary>
-    internal virtual void Realize()
+    /// <summary>The number of own properties of an ordinary object, counting any that are still to be created on demand.</summary>
+    internal int OwnPropertyCount
     {
+        get
+        {
+            Shape.Pending?.Complete();
+            return Shape.LiveCount;
+        }
     }
+
+    /// <summary>Creates the deferred own properties, so the object is an ordinary one again.</summary>
+    internal virtual void Realize() => Shape.Pending?.Complete();
 
     /// <summary>Set by exotic subclasses that override <see cref="Get(PropertyKey, JsValue)"/> (Proxy, module namespaces, typed arrays).</summary>
     internal bool OverridesGet;
@@ -676,6 +684,7 @@ public class JsObject
     /// <summary>OrdinaryOwnPropertyKeys (10.1.11.1): integer indices ascending, then strings, then symbols, each in creation order.</summary>
     internal virtual void OwnKeys(List<PropertyKey> keys)
     {
+        Shape.Pending?.Complete();
         var all = new List<PropertyKey>(Shape.LiveCount);
         Shape.CollectKeys(all);
         AppendOrdered(all, keys);

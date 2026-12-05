@@ -51,7 +51,11 @@ internal static partial class Temporal
         SetupPlainMonthDay(r, ns);
         SetupZonedDateTime(r, ns);
         SetupNow(r, ns);
-        // Date.prototype.toTemporalInstant (the proposal's section on Date).
+    }
+
+    /// <summary>Date.prototype.toTemporalInstant (the proposal's section on Date). It belongs to the Date area, which owns the prototype.</summary>
+    internal static void SetupDateExtras(Realm r)
+    {
         r.Method(r.Intrinsics["%Date.prototype%"], "toTemporalInstant", 0, (t, a, nt) =>
         {
             JsDate d = t.Ref as JsDate ?? throw Errors.Type($"Method Date.prototype.toTemporalInstant called on incompatible receiver {Show(t)}");

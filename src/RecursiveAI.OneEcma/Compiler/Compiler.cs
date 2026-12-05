@@ -128,13 +128,10 @@ internal sealed partial class Compiler
                 Spans = new(64);
                 ValSpans = [];
                 Consts = [];
-                ConstIndex = new();
                 Names = [];
-                NameIndex = new(StringComparer.Ordinal);
                 Funcs = [];
                 Scopes = [];
                 Tables = [];
-                FreeTemps = new();
                 Controls = [];
                 Disposes = [];
             }
@@ -144,7 +141,7 @@ internal sealed partial class Compiler
         internal void Recycle(Stack<FnState> pool)
         {
             // Buffers that grew for a huge function, or a deep nesting, are dropped rather than kept for the life of the thread.
-            if (pool.Count >= 8 || Ops.Capacity > 1 << 13 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex.Count > 1 << 11)
+            if (pool.Count >= 8 || Ops.Capacity > 1 << 13 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex?.Count > 1 << 11)
             {
                 return;
             }
@@ -153,13 +150,13 @@ internal sealed partial class Compiler
             Spans.Clear();
             ValSpans.Clear();
             Consts.Clear();
-            ConstIndex.Clear();
+            ConstIndex?.Clear();
             Names.Clear();
-            NameIndex.Clear();
+            NameIndex?.Clear();
             Funcs.Clear();
             Scopes.Clear();
             Tables.Clear();
-            FreeTemps.Clear();
+            FreeTemps?.Clear();
             Controls.Clear();
             Disposes.Clear();
             // This state is finished; only its containers are read again, by the constructor of the next one.
@@ -176,15 +173,15 @@ internal sealed partial class Compiler
         internal List<ValueSpan> ValSpans;
         internal int StmtStart = -1;
         internal List<JsValue> Consts;
-        internal Dictionary<object, int> ConstIndex;
+        internal Dictionary<object, int>? ConstIndex;
         internal List<string> Names;
-        internal Dictionary<string, int> NameIndex;
+        internal Dictionary<string, int>? NameIndex;
         internal List<FunctionCode> Funcs;
         internal List<ScopeInfo> Scopes;
         internal List<object> Tables;
         internal int CacheCount;
         internal int NumLocals;
-        internal Stack<int> FreeTemps;
+        internal Stack<int>? FreeTemps;
         internal int Depth;
         internal int MaxDepth;
         internal List<Control> Controls;
@@ -364,26 +361,26 @@ internal sealed partial class Compiler
             key = "negzero";
         }
 
-        if (_f.ConstIndex.TryGetValue(key, out int idx))
+        if (_f.ConstIndex is not null && _f.ConstIndex.TryGetValue(key, out int idx))
         {
             return idx;
         }
 
         _f.Consts.Add(v);
         idx = _f.Consts.Count - 1;
-        _f.ConstIndex[key] = idx;
+        (_f.ConstIndex ??= new())[key] = idx;
         return idx;
     }
 
     private int NameConst(string name)
     {
-        if (_f.NameIndex.TryGetValue(name, out int i))
+        if (_f.NameIndex is not null && _f.NameIndex.TryGetValue(name, out int i))
         {
             return i;
         }
 
         _f.Names.Add(name);
-        _f.NameIndex[name] = _f.Names.Count - 1;
+        (_f.NameIndex ??= new(StringComparer.Ordinal))[name] = _f.Names.Count - 1;
         return _f.Names.Count - 1;
     }
 
@@ -397,15 +394,15 @@ internal sealed partial class Compiler
 
     private int NewTemp()
     {
-        if (_f.FreeTemps.Count > 0)
+        if (_f.FreeTemps is { Count: > 0 })
         {
-            return _f.FreeTemps.Pop();
+            return _f.FreeTemps!.Pop();
         }
 
         return _f.NumLocals++;
     }
 
-    private void FreeTemp(int t) => _f.FreeTemps.Push(t);
+    private void FreeTemp(int t) => (_f.FreeTemps ??= new()).Push(t);
 
     private void SetSpan(Node n)
     {
