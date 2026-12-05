@@ -1182,7 +1182,23 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num + b.Num) : Ops.Add(a, b);
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(a.Num + b.Num);
+                                }
+                                else if (a.IsString && b.IsString)
+                                {
+                                    st[sp - 1] = Ops.Concat(ag, a, b);
+                                }
+                                else if (a.IsString && b.IsNumber)
+                                {
+                                    st[sp - 1] = Ops.Concat(ag, a, JsValue.FromString(Ops.NumberToStr(b.Num)));
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Add(a, b);
+                                }
+
                                 break;
                             }
 
@@ -1612,7 +1628,9 @@ internal static partial class Vm
                                         ag.Tick();
                                     }
 
-                                    JsValue r = fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+                                    JsValue r = fo is NativeFunction nfn
+                                        ? nfn.Call(ag, st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc))
+                                        : fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
                                     sp = bs;
                                     st[sp++] = r;
                                     break;

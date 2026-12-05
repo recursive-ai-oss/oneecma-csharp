@@ -591,7 +591,10 @@ internal static class Ops
 
     // ---- operators ---------------------------------------------------------------------------
 
-    internal static JsValue Concat(JsValue a, JsValue b)
+    internal static JsValue Concat(JsValue a, JsValue b) => Concat(Agent.Current, a, b);
+
+    /// <summary>Concatenation for callers that already hold the agent (the interpreter loop), which saves a thread-static read per string add.</summary>
+    internal static JsValue Concat(Agent ag, JsValue a, JsValue b)
     {
         int la = a.Ref is string sa ? sa.Length : ((Rope)a.Ref!).Length;
         int lb = b.Ref is string sb ? sb.Length : ((Rope)b.Ref!).Length;
@@ -606,7 +609,6 @@ internal static class Ops
         }
 
         long total = (long)la + lb;
-        Agent ag = Agent.Current;
         if (total > ag.Limits.MaxStringLength)
         {
             throw Errors.Range("Invalid string length");

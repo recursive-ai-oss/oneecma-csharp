@@ -46,9 +46,11 @@ internal sealed class NativeFunction : JsFunction
 
     internal override bool IsConstructor => _ctor;
 
-    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
+    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args) => Call(Agent.Current, thisValue, args);
+
+    /// <summary>Call for a caller that already holds the current agent (the interpreter loop), saving a thread-static read per native call.</summary>
+    internal JsValue Call(Agent a, JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
-        Agent a = Agent.Current;
         NativeFunction? prev = a.CurrentNative;
         JsValue prevThis = a.CurrentNativeThis;
         bool prevNew = a.CurrentNativeNew;
