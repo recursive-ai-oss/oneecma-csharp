@@ -20,8 +20,15 @@ public class EngineBenchmarks
     /// <summary>The rows that run on this engine; the others are reported as skipped with the reason.</summary>
     public static IEnumerable<string> Workloads()
     {
+        // ONEECMA_BENCH_ROWS=startup,realistic limits the run to those rows.
+        string[]? only = Environment.GetEnvironmentVariable("ONEECMA_BENCH_ROWS")?.Split(',');
         foreach ((string name, string source, object expected) in BenchWorkloads.All())
         {
+            if (only is not null && !only.Contains(name))
+            {
+                continue;
+            }
+
             string? why = BenchWorkloads.WhyOneEcmaCannotRun(source, expected);
             if (why is null)
             {

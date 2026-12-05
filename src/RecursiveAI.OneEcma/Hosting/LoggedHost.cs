@@ -94,7 +94,8 @@ internal sealed class Recorder
     }
 
     /// <summary>Module load requests of a replay that the log says finish later, by number.</summary>
-    internal readonly Dictionary<long, ModuleLoadRequest> PendingLoads = [];
+    private Dictionary<long, ModuleLoadRequest>? _PendingLoadsTable;
+    internal Dictionary<long, ModuleLoadRequest> PendingLoads => _PendingLoadsTable ??= [];
 
     /// <summary>
     /// Log writes that belong after the entry of the host call being recorded (the settlement of a task that was already complete);
@@ -171,13 +172,16 @@ internal sealed class Recorder
     internal bool TracksRejections;
 
     /// <summary>Jobs the replay's engine handed to its (absent) host, by number, waiting for the log to run them.</summary>
-    internal readonly Dictionary<int, HostJob> PendingJobs = [];
+    private Dictionary<int, HostJob>? _PendingJobsTable;
+    internal Dictionary<int, HostJob> PendingJobs => _PendingJobsTable ??= [];
 
     /// <summary>Tasks whose settlement the log records as not data: the host function that started them runs again in a replay.</summary>
-    internal readonly HashSet<long> LiveSettles = [];
+    private HashSet<long>? _LiveSettlesTable;
+    internal HashSet<long> LiveSettles => _LiveSettlesTable ??= [];
 
     /// <summary>Tasks of host functions that run again in a replay, by call id: what to do when the log settles them.</summary>
-    internal readonly Dictionary<long, Action> LiveTasks = [];
+    private Dictionary<long, Action>? _LiveTasksTable;
+    internal Dictionary<long, Action> LiveTasks => _LiveTasksTable ??= [];
 
     /// <summary>Reads the whole log once for what a replay must know before it reaches it.</summary>
     private void Prescan()

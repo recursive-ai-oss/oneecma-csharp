@@ -66,7 +66,8 @@ public sealed class JsNamespace
 
 public sealed partial class JsRealm
 {
-    private readonly Dictionary<string, JsNamespace> _namespaces = [];
+    private Dictionary<string, JsNamespace>? _namespacesTable;
+    private Dictionary<string, JsNamespace> _namespaces => _namespacesTable ??= [];
 
     /// <summary>
     /// Creates a namespace object (Web IDL 3.13) and, unless <paramref name="exposeOnGlobal"/> is false, defines it as a property of the global object

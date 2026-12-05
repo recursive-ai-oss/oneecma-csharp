@@ -356,6 +356,33 @@ before this change behaved the same way when run in these forms, and so did the 
 later kernels being slower in one process was a measurement artefact. The record log is bounded (8 MiB), and a reused
 engine's log grew by 3 to 26 KB per kernel run with no change in time.
 
+## Parse and compile allocation
+
+A small script spends more memory getting ready to run than running, so the front end keeps its working storage small and reused.
+
+- **Compile containers are reused.** The per-function emission state (instruction list, span records, constants, names, nested
+  function and scope lists, control stack) is recycled through a small per-thread pool when a function finishes: a script of
+  many functions allocates containers for its deepest nesting once, and the next compile on the thread starts with them. Buffers
+  that grew large (over 8,192 instructions, 2,048 constants or names) or a pool deeper than 8 are dropped. Compiling never runs
+  script, so one pool per thread is safe. The three per-instruction span arrays of a finished function are still exact-size.
+- **Value spans** (where a stored value was written, for provenance) are a sorted array searched by instruction index, not a
+  dictionary.
+- **Parser tables are made on first use** (error positions, trailing-comma spreads, logical operator positions, export names,
+  labels); a script without errors makes none of them. The records the cover grammar needs per assignment expression come from a
+  free list.
+- **The lexer shares names and avoids substrings.** Reserved words are looked up on the source slice and use the table's own
+  string; other names go through a direct-mapped cache keyed by the slice, so a name repeated in a script is one string; a
+  template part with no escape or carriage return is one substring for both cooked and raw text; a decimal integer of up to 15
+  digits is computed without parsing text.
+- **Compiler loops over AST lists use a struct enumerator** instead of the boxed interface enumerator.
+- Per-engine fixed cost: the engine makes no dictionary, set or weak table until a feature that needs one is used (platform
+  interfaces, host types, replay bookkeeping, stack-map cache).
+
+The `ParseCompileBenchmarks` rows and `OneEcma.Benchmarks alloc` report bytes for parse and for parse plus compile per source
+row. Measured with the same script before and after (warm process, bytes per call): the 402-character mixed script went from
+17,240 to 14,648 for parse and from 56,864 to 30,136 for parse plus compile; the 14 KB minified bundle from 1,525,744 to 904,464
+bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
+
 ## Open points for the engine core
 
 - Native-to-script re-entry (`Array.prototype.sort` calling a script comparator, `Proxy` traps, getters) re-enters `Run`

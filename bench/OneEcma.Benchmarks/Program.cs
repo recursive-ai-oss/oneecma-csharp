@@ -40,6 +40,40 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 1 && args[0] == "alloc")
+        {
+            // Bytes allocated by parse, parse + compile and a whole fresh-engine evaluation, per row, after a warm-up.
+            ParseCompileBenchmarks.PrintAllocations();
+            return;
+        }
+
+        if (args.Length == 4 && args[0] == "allocprof")
+        {
+            // Sampled allocation events by type: allocprof <row> parse|compile <rounds>.
+            ParseCompileBenchmarks.ProfileAllocations(args[1], args[2], int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+
+        if (args.Length == 1 && args[0] == "retain")
+        {
+            // Memory still live after many engines were created and dropped: a growing number means something outlives its engine.
+            for (int round = 0; round < 3; round++)
+            {
+                long before = GC.GetTotalMemory(true);
+                int g0 = GC.CollectionCount(0);
+                int g1 = GC.CollectionCount(1);
+                int g2 = GC.CollectionCount(2);
+                for (int i = 0; i < 20000; i++)
+                {
+                    _ = new ScriptEngine();
+                }
+
+                Console.WriteLine($"collections gen0 {GC.CollectionCount(0) - g0} gen1 {GC.CollectionCount(1) - g1} gen2 {GC.CollectionCount(2) - g2}; live after {GC.GetTotalMemory(true) - before} B");
+            }
+
+            return;
+        }
+
         if (args.Length == 1 && args[0] == "logsize")
         {
             // Size of the record log of each row: what recording keeps for a run that finishes.

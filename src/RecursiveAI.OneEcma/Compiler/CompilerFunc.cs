@@ -40,7 +40,7 @@ internal sealed partial class Compiler
     private static int ExpectedArgs(IReadOnlyList<Node> ps)
     {
         int n = 0;
-        foreach (Node p in ps)
+        foreach (Node p in ps.Iter())
         {
             if (p is AssignmentPattern or RestElement)
             {
@@ -57,7 +57,7 @@ internal sealed partial class Compiler
     {
         FnState outerF = _f;
         CScope? outerScope = _scope;
-        var f = new FnState
+        var f = new FnState(_fnPool)
         {
             Outer = outerF,
             Strict = fn.IsStrict,
@@ -154,7 +154,7 @@ internal sealed partial class Compiler
             if (splitBody)
             {
                 CScope? bodyTop = EnterScope(fn.Scope, true, null, fn.HasDirectEval, false, static b => b.Kind != BindingKind.Parameter || b.AlsoVar);
-                foreach (Binding b in fn.Scope.Bindings)
+                foreach (Binding b in fn.Scope.Bindings.Iter())
                 {
                     // A var that shares a parameter's name starts with the parameter's value.
                     if ((b.Kind == BindingKind.Parameter && b.AlsoVar) || (needsArguments && b.Name == "arguments" && b.Kind != BindingKind.Parameter))
@@ -228,7 +228,7 @@ internal sealed partial class Compiler
         }
 
         MethodDefinition? ctorDef = null;
-        foreach (Node m in cn.Members)
+        foreach (Node m in cn.Members.Iter())
         {
             if (m is MethodDefinition md && md.MemberKind == ClassMemberKind.Constructor)
             {
@@ -261,7 +261,7 @@ internal sealed partial class Compiler
         Emit(Op.StoreLocal, tCtor);
 
         var staticTasks = new List<(bool IsBlock, int KeyTemp, int InitTemp, int Flags)>();
-        foreach (Node m in cn.Members)
+        foreach (Node m in cn.Members.Iter())
         {
             switch (m)
             {
@@ -398,7 +398,7 @@ internal sealed partial class Compiler
     private FunctionCode SyntheticConstructor(string name, bool derived, ClassNode cn)
     {
         FnState outerF = _f;
-        var f = new FnState { Outer = outerF, Strict = true, Kind = derived ? FunctionKind.DerivedConstructor : FunctionKind.ClassConstructor };
+        var f = new FnState(_fnPool) { Outer = outerF, Strict = true, Kind = derived ? FunctionKind.DerivedConstructor : FunctionKind.ClassConstructor };
         _f = f;
         SetSpan(cn.Start, cn.End);
         if (derived)
@@ -417,7 +417,7 @@ internal sealed partial class Compiler
     {
         FnState outerF = _f;
         CScope? outerScope = _scope;
-        var f = new FnState { Outer = outerF, Strict = true, Kind = FunctionKind.FieldInit, InClassFieldInit = true };
+        var f = new FnState(_fnPool) { Outer = outerF, Strict = true, Kind = FunctionKind.FieldInit, InClassFieldInit = true };
         _f = f;
         SetSpan(pd.Value!);
         CScope? cs = EnterScope(pd.Scope, true, null, pd.Scope?.ContainsDirectEval ?? false);
@@ -442,7 +442,7 @@ internal sealed partial class Compiler
     {
         FnState outerF = _f;
         CScope? outerScope = _scope;
-        var f = new FnState { Outer = outerF, Strict = true, Kind = FunctionKind.StaticBlock };
+        var f = new FnState(_fnPool) { Outer = outerF, Strict = true, Kind = FunctionKind.StaticBlock };
         _f = f;
         SetSpan(sb);
         EnterScope(sb.Scope, true, null, sb.Scope.ContainsDirectEval);
@@ -461,7 +461,7 @@ internal sealed partial class Compiler
     private static GlobalDeclsView CollectDecls(Scope scope)
     {
         var d = new GlobalDeclsView();
-        foreach (Binding b in scope.Bindings)
+        foreach (Binding b in scope.Bindings.Iter())
         {
             switch (b.Kind)
             {
@@ -506,7 +506,7 @@ internal sealed partial class Compiler
 
     private FunctionCode RunScript(Syntax.Program program)
     {
-        var f = new FnState { Strict = program.IsStrict, Kind = FunctionKind.Script, CompletionTemp = 0, NumLocals = 1 };
+        var f = new FnState(_fnPool) { Strict = program.IsStrict, Kind = FunctionKind.Script, CompletionTemp = 0, NumLocals = 1 };
         _f = f;
         _scope = null;
         SetSpan(program.Start, Math.Max(program.Start, Math.Min(program.End, program.Start)));
@@ -529,7 +529,7 @@ internal sealed partial class Compiler
 
     private FunctionCode RunEval(Syntax.Program program, bool direct)
     {
-        var f = new FnState { Strict = program.IsStrict, Kind = FunctionKind.Eval, CompletionTemp = 0, NumLocals = 1 };
+        var f = new FnState(_fnPool) { Strict = program.IsStrict, Kind = FunctionKind.Eval, CompletionTemp = 0, NumLocals = 1 };
         _f = f;
         _scope = null;
         _unknownParent = true;
@@ -575,7 +575,7 @@ internal sealed partial class Compiler
     {
         var names = new List<string>();
         var kinds = new List<byte>();
-        foreach (Binding b in scope.Bindings)
+        foreach (Binding b in scope.Bindings.Iter())
         {
             if (b.Kind is BindingKind.Let or BindingKind.Const or BindingKind.Class)
             {
@@ -609,12 +609,12 @@ internal sealed partial class Compiler
 
     private FunctionCode RunModule(Syntax.Program program, string moduleId)
     {
-        var f = new FnState { Strict = true, Kind = FunctionKind.Module };
+        var f = new FnState(_fnPool) { Strict = true, Kind = FunctionKind.Module };
         _f = f;
         _scope = null;
         SetSpan(program.Start, program.Start);
         var extra = new List<string>();
-        foreach (Node st in program.Body)
+        foreach (Node st in program.Body.Iter())
         {
             if (st is ExportDefaultDeclaration)
             {
@@ -628,7 +628,7 @@ internal sealed partial class Compiler
         Emit(Op.GenStart);
         bool usingAsync = false;
         bool anyUsing = false;
-        foreach (Node st in program.Body)
+        foreach (Node st in program.Body.Iter())
         {
             if (st is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } ud)
             {
@@ -639,7 +639,7 @@ internal sealed partial class Compiler
 
         // 16.2.1.5.3.4: the resources of the module's using declarations are disposed when its body ends.
         DisposeRegion? region = anyUsing ? BeginDispose(usingAsync) : null;
-        foreach (Node st in program.Body)
+        foreach (Node st in program.Body.Iter())
         {
             ModuleItem(st);
         }

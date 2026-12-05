@@ -540,9 +540,10 @@ internal sealed class Agent
     /// <summary>Texts of the scripts and modules run so far by name, so a replay can rebuild the frames of an async context it reads from the log.</summary>
     internal readonly Dictionary<string, SourceText> Sources = new(StringComparer.Ordinal);
 
-    private readonly Dictionary<string, SourceMaps.SourceMap?> _stackMapCache = new(StringComparer.Ordinal);
+    private Dictionary<string, SourceMaps.SourceMap?>? _stackMapCacheTable;
+    private Dictionary<string, SourceMaps.SourceMap?> _stackMapCache => _stackMapCacheTable ??= new(StringComparer.Ordinal);
 
-    internal void ClearStackMapCache() => _stackMapCache.Clear();
+    internal void ClearStackMapCache() => _stackMapCacheTable?.Clear();
 
     /// <summary>Adds the original position (ECMA-426 12.1) to every script frame whose source has a map with a mapping there.</summary>
     private void ApplySourceMaps(List<StackFrameInfo> list)

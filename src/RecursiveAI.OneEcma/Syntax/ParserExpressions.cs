@@ -16,6 +16,32 @@ internal sealed partial class Parser
         internal int ShorthandAssign = -1;
         internal int ShorthandAssignEnd = -1;
         internal int DoubleProto = -1;
+        internal CoverErrors? NextFree;
+    }
+
+    // Every assignment expression needs a fresh record; returning them to a free list keeps a long script from allocating one per expression.
+    private CoverErrors? _freeCover;
+
+    private CoverErrors RentCover()
+    {
+        CoverErrors? c = _freeCover;
+        if (c is null)
+        {
+            return new CoverErrors();
+        }
+
+        _freeCover = c.NextFree;
+        c.NextFree = null;
+        c.ShorthandAssign = -1;
+        c.ShorthandAssignEnd = -1;
+        c.DoubleProto = -1;
+        return c;
+    }
+
+    private void ReturnCover(CoverErrors c)
+    {
+        c.NextFree = _freeCover;
+        _freeCover = c;
     }
 
     // Array and object literals whose last element was `...x,` — an error only if reinterpreted as a pattern.
@@ -90,6 +116,7 @@ internal sealed partial class Parser
         Enter();
         bool savedNoIn = _assignmentNoIn;
         _assignmentNoIn = noIn;
+        CoverErrors? ownCover = null;
         try
         {
             if (IsContextual("yield") && _fn.IsGenerator)
@@ -99,7 +126,7 @@ internal sealed partial class Parser
 
             int start = _tok.Start;
             bool own = cover is null;
-            CoverErrors ce = cover ?? new CoverErrors();
+            CoverErrors ce = cover ?? (ownCover = RentCover());
             int oldShorthand = ce.ShorthandAssign;
             int oldShorthandEnd = ce.ShorthandAssignEnd;
             int oldProto = ce.DoubleProto;
@@ -160,6 +187,11 @@ internal sealed partial class Parser
         }
         finally
         {
+            if (ownCover is not null)
+            {
+                ReturnCover(ownCover);
+            }
+
             _assignmentNoIn = savedNoIn;
             Leave();
         }

@@ -143,29 +143,90 @@ internal sealed partial class Compiler
     /// <summary>Per-function emission state.</summary>
     private sealed class FnState
     {
-        internal List<Instr> Ops = new(16);
-        internal List<int> SpanS = new(16);
-        internal List<int> SpanE = new(16);
-        internal List<int> PosL = new(16);
+        internal FnState(Stack<FnState> pool)
+        {
+            // Nested functions are compiled while the outer one is still open, so a small stack of finished states is reused:
+            // the containers are allocated for the deepest nesting once, and the next compile on the thread starts with them.
+            if (pool.TryPop(out FnState? spare))
+            {
+                Ops = spare.Ops;
+                Spans = spare.Spans;
+                ValSpans = spare.ValSpans;
+                Consts = spare.Consts;
+                ConstIndex = spare.ConstIndex;
+                Names = spare.Names;
+                NameIndex = spare.NameIndex;
+                Funcs = spare.Funcs;
+                Scopes = spare.Scopes;
+                Tables = spare.Tables;
+                FreeTemps = spare.FreeTemps;
+                Controls = spare.Controls;
+                Disposes = spare.Disposes;
+            }
+            else
+            {
+                Ops = new(64);
+                Spans = new(64);
+                ValSpans = [];
+                Consts = [];
+                Names = [];
+                Funcs = [];
+                Scopes = [];
+                Tables = [];
+                Controls = [];
+                Disposes = [];
+            }
+        }
+
+        /// <summary>Empties the containers so the state can be handed to the next function; nothing here is referenced by the finished code.</summary>
+        internal void Recycle(Stack<FnState> pool)
+        {
+            // Buffers that grew for a huge function, or a deep nesting, are dropped rather than kept for the life of the thread.
+            if (pool.Count >= 8 || Ops.Capacity > 1 << 13 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex?.Count > 1 << 11)
+            {
+                return;
+            }
+
+            Ops.Clear();
+            Spans.Clear();
+            ValSpans.Clear();
+            Consts.Clear();
+            ConstIndex?.Clear();
+            Names.Clear();
+            NameIndex?.Clear();
+            Funcs.Clear();
+            Scopes.Clear();
+            Tables.Clear();
+            FreeTemps?.Clear();
+            Controls.Clear();
+            Disposes.Clear();
+            // This state is finished; only its containers are read again, by the constructor of the next one.
+            pool.Push(this);
+        }
+
+        internal List<Instr> Ops;
+
+        /// <summary>Source span and report position of each instruction, in step with <see cref="Ops"/>.</summary>
+        internal List<SpanRec> Spans;
         internal int CurP = -1;
         internal int ValS = -1;
         internal int ValE;
-        internal Dictionary<int, (int, int)>? ValSpans;
+        internal List<ValueSpan> ValSpans;
         internal int StmtStart = -1;
-        internal List<JsValue> Consts = [];
+        internal List<JsValue> Consts;
         internal Dictionary<object, int>? ConstIndex;
-        internal List<string> Names = [];
+        internal List<string> Names;
         internal Dictionary<string, int>? NameIndex;
-        internal List<FunctionCode> Funcs = [];
-        internal List<ScopeInfo> Scopes = [];
-        internal List<object> Tables = [];
+        internal List<FunctionCode> Funcs;
+        internal List<ScopeInfo> Scopes;
+        internal List<object> Tables;
         internal int CacheCount;
         internal int NumLocals;
         internal int BindingLocals;
         internal Stack<int>? FreeTemps;
         internal int Depth;
         internal int MaxDepth;
-        internal List<Control> Controls = [];
+        internal List<Control> Controls;
         internal FunctionKind Kind;
         internal bool Strict;
         internal bool IsAsync;
@@ -179,8 +240,21 @@ internal sealed partial class Compiler
         internal bool InClassFieldInit;
 
         /// <summary>The innermost scope with <c>using</c> declarations being compiled.</summary>
-        internal List<DisposeRegion> Disposes = [];
+        internal List<DisposeRegion> Disposes;
     }
+
+    private readonly struct SpanRec(int start, int end, int pos)
+    {
+        internal readonly int Start = start;
+        internal readonly int End = end;
+        internal readonly int Pos = pos;
+    }
+
+    // Compiling never runs script, so one pool per thread is shared by every compile on it.
+    [ThreadStatic]
+    private static Stack<FnState>? s_fnPool;
+
+    private readonly Stack<FnState> _fnPool = s_fnPool ??= new();
 
     // ---- entry points ------------------------------------------------------------------------
 
@@ -223,13 +297,11 @@ internal sealed partial class Compiler
     {
         FnState f = _f;
         f.Ops.Add(new Instr { Op = op, A = a, B = b });
-        f.SpanS.Add(f.CurS);
-        f.SpanE.Add(f.CurE);
-        f.PosL.Add(f.CurP >= 0 ? f.CurP : f.CurS);
+        f.Spans.Add(new SpanRec(f.CurS, f.CurE, f.CurP >= 0 ? f.CurP : f.CurS));
         if (f.ValS >= 0 && op is Op.InitSlot or Op.StoreSlot or Op.StoreSlotChecked or Op.InitGlobalLexical or Op.StoreGlobal or Op.DefineField or Op.SetProp or Op.SetElem)
         {
             // Where the stored value was written, so a traced replay can say where a binding or property got its value.
-            (f.ValSpans ??= new())[f.Ops.Count - 1] = (f.ValS, f.ValE);
+            f.ValSpans.Add(new ValueSpan(f.Ops.Count - 1, f.ValS, f.ValE));
         }
         AdjustDepth(op, a, b);
         return f.Ops.Count - 1;
@@ -462,7 +534,7 @@ internal sealed partial class Compiler
         var tdz = new List<bool>();
         if (ast is not null)
         {
-            foreach (Binding b in ast.Bindings)
+            foreach (Binding b in ast.Bindings.Iter())
             {
                 if (filter is not null && !filter(b))
                 {
@@ -790,13 +862,25 @@ internal sealed partial class Compiler
 
     private FunctionCode Finish(FnState f, string name, int length, int srcStart, int srcEnd)
     {
+        int n = f.Spans.Count;
+        int[] starts = new int[n];
+        int[] ends = new int[n];
+        int[] poses = new int[n];
+        for (int i = 0; i < n; i++)
+        {
+            SpanRec r = f.Spans[i];
+            starts[i] = r.Start;
+            ends[i] = r.End;
+            poses[i] = r.Pos;
+        }
+
         var code = new FunctionCode
         {
             Ops = _fast ? Fuse([.. f.Ops], f.Names) : [.. f.Ops],
-            SpanStart = [.. f.SpanS],
-            SpanEnd = [.. f.SpanE],
-            Pos = [.. f.PosL],
-            ValueSpans = f.ValSpans,
+            SpanStart = starts,
+            SpanEnd = ends,
+            Pos = poses,
+            ValueSpans = f.ValSpans.Count == 0 ? null : f.ValSpans.ToArray(),
             Consts = [.. f.Consts],
             Names = [.. f.Names],
             Functions = [.. f.Funcs],
@@ -821,6 +905,7 @@ internal sealed partial class Compiler
             code.Caches[i] = new PropCache();
         }
 
+        f.Recycle(_fnPool);
         return code;
     }
 }
