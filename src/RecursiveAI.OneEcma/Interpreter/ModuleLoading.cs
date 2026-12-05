@@ -1,0 +1,384 @@
+using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Syntax;
+using RecursiveAI.OneEcma.Text;
+
+namespace RecursiveAI.OneEcma;
+
+/// <summary>Who asked for a module, for the host and for reports.</summary>
+internal readonly record struct ReferrerInfo(ModuleReferrerKind Kind, string? Id, string Name, SourceText? Source, Span CallSpan);
+
+/// <summary>GraphLoadingState (16.2.1.5.1): the progress of loading every module a root needs.</summary>
+internal sealed class LoadState
+{
+    internal bool IsLoading = true;
+    internal int Pending = 1;
+    internal readonly HashSet<ModuleRecord> Visited = new(ReferenceEqualityComparer.Instance);
+    internal readonly Queue<Action> Work = new();
+    internal bool Running;
+    internal Action OnLoaded = null!;
+    internal Action<JsValue> OnFailed = null!;
+}
+
+/// <summary>Asynchronous module loading: HostLoadImportedModule, FinishLoadingImportedModule and LoadRequestedModules (16.2.1.5.1, 16.2.1.10).</summary>
+internal static partial class ModuleLoader
+{
+    // ---- one request ----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Asks the host for one module and calls <paramref name="done"/> with the module record, or with null and the error value. It
+    /// may call back before returning (a host that answers at once) or later, on the engine's thread. Requests a module made earlier
+    /// are answered from the module's own table, and two requests for one import share one question to the host.
+    /// </summary>
+    internal static void RequestModule(Realm realm, ModuleRecord? referrer, ReferrerInfo info, ModuleRequest rq, bool dynamic, Action<ModuleRecord?, JsValue> done)
+    {
+        string key = RequestKey(rq.Specifier, rq.Attributes);
+        Action<ModuleRecord?, JsValue> finish = done;
+        if (referrer is not null)
+        {
+            if (referrer.Requested.TryGetValue(key, out ModuleRecord? known))
+            {
+                done(known, default);
+                return;
+            }
+
+            referrer.Inflight ??= new Dictionary<string, List<Action<ModuleRecord?, JsValue>>>(StringComparer.Ordinal);
+            if (referrer.Inflight.TryGetValue(key, out List<Action<ModuleRecord?, JsValue>>? waiters))
+            {
+                waiters.Add(done);
+                return;
+            }
+
+            var mine = new List<Action<ModuleRecord?, JsValue>> { done };
+            referrer.Inflight[key] = mine;
+            finish = (m, err) =>
+            {
+                referrer.Inflight.Remove(key);
+                if (m is not null)
+                {
+                    referrer.Requested[key] = m;
+                }
+
+                foreach (Action<ModuleRecord?, JsValue> w in mine.ToArray())
+                {
+                    w(m, err);
+                }
+            };
+        }
+
+        Agent ag = realm.Agent;
+        IReadOnlyList<string>? supported = ag.Host.SupportedImportAttributes;
+        if (supported is not null)
+        {
+            foreach (KeyValuePair<string, string> a in rq.Attributes.OrderBy(static a => a.Key, StringComparer.Ordinal))
+            {
+                if (!supported.Contains(a.Key))
+                {
+                    finish(null, FailValue("TypeError", "Import attribute \"" + a.Key + "\" with value \"" + a.Value + "\" is not supported in '" + rq.Specifier + "'", info, dynamic ? info.CallSpan : rq.Span, "this host supports the import attributes: " + (supported.Count == 0 ? "none" : string.Join(", ", supported))));
+                    return;
+                }
+            }
+        }
+
+        var request = new ModuleLoadRequest(realm, rq.Specifier, rq.Attributes, info.Kind, info.Id, info.Name, dynamic ? info.CallSpan : rq.Span, dynamic, ag.Recorder);
+        request.OnOutcome = outcome =>
+        {
+            ModuleRecord? rec = null;
+            JsValue err = default;
+            try
+            {
+                rec = Materialize(realm, outcome, info, rq, dynamic);
+            }
+            catch (JsException e)
+            {
+                err = e.Value;
+            }
+
+            finish(rec, err);
+        };
+        ag.Host.HostLoadImportedModule(request);
+    }
+
+    private static JsValue FailValue(string kind, string message, ReferrerInfo info, Span span, string? note = null)
+    {
+        JsException e = Errors.Make(kind, message);
+        if (info.Source is { } src)
+        {
+            var d = new Diagnostic(kind, "link", message, src, span);
+            if (note is not null)
+            {
+                d.Notes.Add(note);
+            }
+
+            ((JsError)e.Value.Ref!).Preset = d;
+        }
+
+        return e.Value;
+    }
+
+    // ---- turning an outcome into a module record ---------------------------------------------------------
+
+    private static ModuleRecord Materialize(Realm realm, LoadOutcome o, ReferrerInfo info, ModuleRequest rq, bool dynamic)
+    {
+        Span at = dynamic ? info.CallSpan : rq.Span;
+        switch (o.Kind)
+        {
+            case LoadKind.NotFound:
+                throw NotFound(realm, info, rq, at);
+            case LoadKind.Fail:
+                if (o.Cause is not null)
+                {
+                    throw HostErrors.FromException(o.Cause, "HostLoadImportedModule");
+                }
+
+                throw Errors.Make(o.ErrorKind, o.Text);
+            case LoadKind.FailValue:
+                throw new JsException(o.Values[0]);
+            case LoadKind.Source:
+                if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? existing))
+                {
+                    return existing;
+                }
+
+                return ParseSource(realm, o.Id, o.Text, info);
+            case LoadKind.Json:
+                if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? known))
+                {
+                    return known;
+                }
+
+                realm.Agent.Alloc((4L * o.Text.Length) + 64);
+                JsValue json = new JsonParser(o.Text, false).Parse(out _);
+                return MakeSynthetic(realm, o.Id, ["default"], [json]);
+            case LoadKind.Exports:
+                if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? made))
+                {
+                    return made;
+                }
+
+                realm.Agent.Alloc(64L + (32L * o.Names.Length));
+                return MakeSynthetic(realm, o.Id, o.Names, o.Values);
+            default:
+                throw Errors.Make("Error", "The recorded module load cannot be replayed");
+        }
+    }
+
+    private static JsException NotFound(Realm realm, ReferrerInfo info, ModuleRequest rq, Span at)
+    {
+        string message = "Cannot find module '" + rq.Specifier + "'" + (info.Kind == ModuleReferrerKind.Module ? " imported from " + info.Name : string.Empty);
+        JsException e = Errors.Make("Error", message);
+        if (info.Source is { } src)
+        {
+            var d = new Diagnostic("Error", "link", message, src, at) { PrimaryLabel = "the host found no module `" + rq.Specifier + "`" };
+            d.Notes.Add((info.Kind == ModuleReferrerKind.Module ? "imported by module " : "requested by script ") + info.Name);
+            string last = LastSegment(rq.Specifier);
+            var ids = new List<string>();
+            foreach (string id in realm.Modules.Keys)
+            {
+                if (LastSegment(id) is { Length: > 0 } seg && !ids.Contains(seg))
+                {
+                    ids.Add(seg);
+                }
+            }
+
+            if (JsMarshal.Nearest(last, ids) is { } near)
+            {
+                foreach (string id in realm.Modules.Keys)
+                {
+                    if (LastSegment(id) == near)
+                    {
+                        d.Help.Add("did you mean `" + id + "`? (a module with a similar name is loaded)");
+                        break;
+                    }
+                }
+            }
+
+            ((JsError)e.Value.Ref!).Preset = d;
+        }
+
+        return e;
+    }
+
+    private static string LastSegment(string path)
+    {
+        int slash = path.LastIndexOf('/');
+        return slash >= 0 ? path[(slash + 1)..] : path;
+    }
+
+    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info)
+    {
+        ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id });
+        if (pr.HasErrors)
+        {
+            Diagnostic first = pr.Diagnostics[0];
+            JsException pe = Errors.Syntax(first.Headline);
+            if (info.Id is not null || info.Kind == ModuleReferrerKind.Script)
+            {
+                first.Notes.Add((info.Kind == ModuleReferrerKind.Module ? "imported by module " : "requested by script ") + info.Name);
+            }
+
+            ((JsError)pe.Value.Ref!).Preset = first;
+            throw pe;
+        }
+
+        var m = new ModuleRecord { Id = id, Realm = realm, Source = pr.Source };
+        m.Code = Compiler.CompileModule(pr.Program, pr.Source, id);
+        Collect(m, pr.Program);
+        realm.Modules[id] = m;
+        return m;
+    }
+
+    /// <summary>CreateDefaultExportSyntheticModule and its general form (27.2? 16.2.1.8): a module whose exports are fixed values and that needs no evaluation.</summary>
+    private static ModuleRecord MakeSynthetic(Realm realm, string id, string[] names, JsValue[] values)
+    {
+        // A name exported twice keeps its last value.
+        var order = new List<string>();
+        var latest = new Dictionary<string, JsValue>(StringComparer.Ordinal);
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (!latest.ContainsKey(names[i]))
+            {
+                order.Add(names[i]);
+            }
+
+            latest[names[i]] = values[i];
+        }
+
+        string[] slotNames = [.. order];
+        var scope = new ScopeInfo { Names = slotNames, Kinds = new byte[slotNames.Length], Template = new JsValue[slotNames.Length] };
+        for (int i = 0; i < slotNames.Length; i++)
+        {
+            scope.Template[i] = latest[slotNames[i]];
+        }
+
+        var env = new Env(null, scope, charge: false) { Captured = true };
+        var m = new ModuleRecord { Id = id, Realm = realm, IsSynthetic = true, SyntheticNames = slotNames, Env = env, Instantiated = true, Status = ModuleStatus.Evaluated };
+        foreach (string n in slotNames)
+        {
+            m.LocalExports[n] = n;
+        }
+
+        realm.Modules[id] = m;
+        return m;
+    }
+
+    // ---- the graph --------------------------------------------------------------------------------------
+
+    /// <summary>LoadRequestedModules (16.2.1.5.1): loads every module <paramref name="root"/> needs, then calls <paramref name="onLoaded"/>, or <paramref name="onFailed"/> with the first error.</summary>
+    internal static void LoadGraph(ModuleRecord root, Action onLoaded, Action<JsValue> onFailed)
+    {
+        var st = new LoadState { OnLoaded = onLoaded, OnFailed = onFailed };
+        Enqueue(st, () => Inner(st, root));
+    }
+
+    // The work runs from a queue so that a graph that is a long chain of modules, each answered at once, does not recurse as deep as the chain.
+    private static void Enqueue(LoadState st, Action work)
+    {
+        st.Work.Enqueue(work);
+        if (st.Running)
+        {
+            return;
+        }
+
+        st.Running = true;
+        try
+        {
+            while (st.Work.TryDequeue(out Action? next))
+            {
+                next();
+            }
+        }
+        finally
+        {
+            st.Running = false;
+        }
+    }
+
+    /// <summary>InnerModuleLoading (16.2.1.5.1.1).</summary>
+    private static void Inner(LoadState st, ModuleRecord m)
+    {
+        if (!st.IsLoading)
+        {
+            return;
+        }
+
+        if (!m.IsSynthetic && st.Visited.Add(m))
+        {
+            foreach (string key in m.RequestOrder.ToArray())
+            {
+                st.Pending++;
+                if (m.Requested.TryGetValue(key, out ModuleRecord? loaded))
+                {
+                    Enqueue(st, () => Inner(st, loaded));
+                    continue;
+                }
+
+                ModuleRequest rq = m.Requests[key];
+                string name = m.Id;
+                var info = new ReferrerInfo(ModuleReferrerKind.Module, m.Id, name, m.Source, rq.Span);
+                string requestKey = key;
+                RequestModule(m.Realm, m, info, rq, false, (dep, err) => Enqueue(st, () => Continue(st, m, requestKey, dep, err)));
+            }
+        }
+
+        Finished(st);
+    }
+
+    /// <summary>ContinueModuleLoading (16.2.1.5.1.2).</summary>
+    private static void Continue(LoadState st, ModuleRecord referrer, string key, ModuleRecord? dep, JsValue err)
+    {
+        if (dep is null)
+        {
+            if (st.IsLoading)
+            {
+                st.IsLoading = false;
+                st.OnFailed(err);
+            }
+
+            return;
+        }
+
+        referrer.Requested[key] = dep;
+        if (st.IsLoading)
+        {
+            Inner(st, dep);
+        }
+    }
+
+    private static void Finished(LoadState st)
+    {
+        if (--st.Pending == 0 && st.IsLoading)
+        {
+            st.IsLoading = false;
+            st.OnLoaded();
+        }
+    }
+
+    // ---- import() and host imports ------------------------------------------------------------------------
+
+    /// <summary>Loads, links and evaluates the module <paramref name="rq"/> names and settles <paramref name="promise"/> with its namespace (EvaluateImportCall, 13.3.10.1; ContinueDynamicImport, 13.3.10.1.1).</summary>
+    internal static void StartImport(Realm realm, ModuleRecord? referrer, ReferrerInfo info, ModuleRequest rq, PromiseObject promise)
+    {
+        RequestModule(realm, referrer, info, rq, true, (m, err) =>
+        {
+            if (m is null)
+            {
+                Promises.Reject(promise, err);
+                return;
+            }
+
+            LoadGraph(m, () =>
+            {
+                try
+                {
+                    Link(m);
+                    PromiseObject ev = Evaluate(m);
+                    Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), e => Promises.Reject(promise, e));
+                }
+                catch (JsException e)
+                {
+                    Promises.Reject(promise, e.Value);
+                }
+            }, e => Promises.Reject(promise, e));
+        });
+    }
+}

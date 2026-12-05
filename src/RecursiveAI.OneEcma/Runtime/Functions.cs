@@ -284,6 +284,12 @@ internal sealed class JsError : JsObject
 {
     internal List<StackFrameInfo>? Frames;
 
+    /// <summary>A report the engine built for this error where it was raised (a module that cannot be found, an import that names a missing export); used instead of one rebuilt from the frames.</summary>
+    internal Diagnostics.Diagnostic? Preset;
+
+    /// <summary>.NET frames of the exception this error stands for, shown before the script frames in <c>stack</c>.</summary>
+    internal List<StackFrameInfo>? LeadingHostFrames;
+
     /// <summary>True until <c>stack</c> is first read: V8 formats the header ("Name: message") then, so a name or message set after construction shows.</summary>
     internal bool StackPending;
 

@@ -194,6 +194,23 @@ public sealed partial class ScriptEngine
                         break;
                     }
 
+                case LogTag.Import:
+                    {
+                        r.Tag();
+                        string spec = r.Str();
+                        Finish(rec, result, () => ImportModule(spec, token), options);
+                        break;
+                    }
+
+                case LogTag.LoadDone:
+                    {
+                        r.Tag();
+                        long loadId = (long)r.Varint();
+                        LoadOutcome outcome = LoadOutcome.Read(r, _realm);
+                        Finish(rec, result, () => ReplayLoadDone(rec, loadId, outcome, token), options);
+                        break;
+                    }
+
                 case LogTag.Jobs:
                     r.Tag();
                     Finish(rec, result, () =>

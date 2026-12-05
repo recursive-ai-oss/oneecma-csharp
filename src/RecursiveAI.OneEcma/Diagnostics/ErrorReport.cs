@@ -22,7 +22,7 @@ internal static class ErrorReport
             headline = "Uncaught " + Describe(v);
         }
 
-        Diagnostic d = Build(kind, code, headline, frames);
+        Diagnostic d = v.Ref is JsError { Preset: { } preset } ? WithStack(preset, frames) : Build(kind, code, headline, frames);
         if (Agent.CurrentOrNull?.Trace is { } trace && v.Ref is JsError)
         {
             try
@@ -36,6 +36,21 @@ internal static class ErrorReport
         }
 
         HostErrors.Decorate(d, v);
+        return d;
+    }
+
+    private static Diagnostic WithStack(Diagnostic d, IReadOnlyList<StackFrameInfo> frames)
+    {
+        var script = new List<StackFrameInfo>(frames.Count);
+        foreach (StackFrameInfo f in frames)
+        {
+            if (!f.IsNative)
+            {
+                script.Add(f);
+            }
+        }
+
+        d.Stack = script;
         return d;
     }
 
