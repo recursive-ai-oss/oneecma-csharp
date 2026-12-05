@@ -103,6 +103,7 @@ public sealed partial class ScriptEngine
         NoteAwaited(p);
         p.IsHandled = true;
         await PumpAsync(() => p.State != 0, cancellationToken).ConfigureAwait(false);
+        AdoptThread();
         return Settled(p);
     }
 
@@ -120,6 +121,7 @@ public sealed partial class ScriptEngine
         }
 
         await RunUntilIdleAsync(cancellationToken).ConfigureAwait(false);
+        AdoptThread();
         return v;
     }
 
@@ -155,6 +157,16 @@ public sealed partial class ScriptEngine
 
     private bool PumpStep(Func<bool>? done, CancellationToken token, out bool finished)
     {
+        if (_agent.AtomicsState is not null)
+        {
+            // Atomics.waitAsync waiters on memory shared with other engines time out on the host clock, here, on the engine's thread.
+            Guard(() =>
+            {
+                AtomicsBuiltin.ExpireDue(_agent);
+                return 0;
+            }, token);
+        }
+
         while (_inbox.TryDequeue(out Action? a))
         {
             // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
@@ -194,15 +206,32 @@ public sealed partial class ScriptEngine
 
     private void WaitForPost(CancellationToken token)
     {
+        int ms = 50;
+        if (_agent.AtomicsState is not null)
+        {
+            double next = AtomicsBuiltin.NextDeadline(_agent);
+            if (next < ms)
+            {
+                ms = Math.Max(1, (int)Math.Ceiling(next));
+            }
+        }
+
         lock (_gate)
         {
             if (_inbox.IsEmpty)
             {
-                Monitor.Wait(_gate, 50);
+                Monitor.Wait(_gate, ms);
             }
         }
 
         token.ThrowIfCancellationRequested();
+
+        // A host that waits for host work still honours termination, the wall clock and cancellation.
+        Guard(() =>
+        {
+            _agent.CheckInterrupts();
+            return 0;
+        }, token);
     }
 
     private Task WaitForPostAsync(CancellationToken token)
@@ -218,7 +247,23 @@ public sealed partial class ScriptEngine
             tcs = _waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
+        if (_agent.AtomicsState is not null && AtomicsBuiltin.NextDeadline(_agent) is var next && !double.IsPositiveInfinity(next))
+        {
+            return WaitOrTimeout(tcs.Task, Math.Max(1, next), token);
+        }
+
         return tcs.Task.WaitAsync(token);
+    }
+
+    private static async Task WaitOrTimeout(Task task, double ms, CancellationToken token)
+    {
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromMilliseconds(ms), token).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
     }
 
     private async Task PumpAsync(Func<bool>? done, CancellationToken token)
@@ -226,6 +271,7 @@ public sealed partial class ScriptEngine
         while (!PumpStep(done, token, out _))
         {
             await WaitForPostAsync(token).ConfigureAwait(false);
+            AdoptThread();
         }
     }
 

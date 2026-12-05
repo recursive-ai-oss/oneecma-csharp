@@ -45,6 +45,12 @@ public sealed class JsException : Exception
                 name = p.Slots[ns].AsString;
             }
 
+            // An own name (DataCloneError, or one a host set) wins over the prototype's.
+            if (e.Shape.Lookup("name", out PropFlags nf) is int own and >= 0 && (nf & PropFlags.Accessor) == 0 && e.Slots[own].IsString)
+            {
+                name = e.Slots[own].AsString;
+            }
+
             return msg.Length == 0 ? name : name + ": " + msg;
         }
 

@@ -256,6 +256,7 @@ public sealed partial class ScriptEngine
     /// <summary>Runs an entry call: logs it when it is the outermost call of a recording engine, and explains an uncaught error by replay.</summary>
     private T Entry<T>(LogTag tag, string? a, string? b, Func<T> body)
     {
+        CheckThread();
         if (_active > 0)
         {
             return body();

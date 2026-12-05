@@ -4,14 +4,17 @@ using System.Runtime.CompilerServices;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
-/// The Atomics namespace (ECMA-262 25.4). The engine is a single agent, so every operation is trivially atomic. A
-/// <c>wait</c> that the host allows to block can only time out (no other agent can notify it), and <c>waitAsync</c>
-/// waiters run on virtual time: when the job queue drains, the waiter with the earliest deadline times out, in order,
-/// so a run stays deterministic and never sleeps.
+/// The Atomics namespace (ECMA-262 25.4). Operations on a SharedArrayBuffer take the block's monitor, so they are atomic across engines
+/// running on different threads (29 Memory Model: every Atomics access is sequentially consistent here). A block that never left its
+/// engine keeps single-agent behaviour: a <c>wait</c> that the host allows to block can only time out, and <c>waitAsync</c> waiters run
+/// on virtual time (when the job queue drains the waiter with the earliest deadline times out), so a run stays deterministic and never
+/// sleeps. Once a block has been shared with another engine, waits use real time: <c>wait</c> blocks the thread (when
+/// <see cref="IJsHost.CanBlock"/> allows), <c>notify</c> wakes waiters of every engine, and a <c>waitAsync</c> promise settles through
+/// the owning engine's event loop.
 /// </summary>
 internal static class AtomicsBuiltin
 {
-    private sealed class Waiter
+    internal sealed class Waiter
     {
         internal JsArrayBuffer Buffer = null!;
         internal int ByteIndex;
@@ -20,14 +23,21 @@ internal static class AtomicsBuiltin
         internal long Seq;
     }
 
-    private sealed class WaitState
+    /// <summary>Per-engine wait state: virtual-time waiters (single-agent blocks) and the real waitAsync waiters this engine owns.</summary>
+    internal sealed class WaitState
     {
         internal readonly List<Waiter> Waiters = [];
         internal double VirtualNow;
         internal long NextSeq;
+
+        /// <summary>Real-time async waiters of this engine, touched under <see cref="Lock"/> (Dispose may run on another thread).</summary>
+        internal readonly List<SharedWaiter> Shared = [];
+        internal readonly object Lock = new();
+        internal SharedWaiter? Blocked;
+        internal bool Dead;
     }
 
-    private static readonly ConditionalWeakTable<Agent, WaitState> States = new();
+    private static WaitState StateOf(Agent a) => a.AtomicsState ??= new WaitState();
 
     private static JsValue A(ReadOnlySpan<JsValue> a, int i) => i < a.Length ? a[i] : default;
 
@@ -107,6 +117,21 @@ internal static class AtomicsBuiltin
         return ElementIo.Read(ta.Kind, tmp, true);
     }
 
+    /// <summary>Runs a read-modify-write of one element; on a shared block it holds the block's monitor, so it is atomic across engines.</summary>
+    private static T Atomically<T>(JsTypedArray ta, Func<T> body)
+    {
+        SharedBlock? block = ta.Buffer.Block;
+        if (block is null)
+        {
+            return body();
+        }
+
+        lock (block.Gate)
+        {
+            return body();
+        }
+    }
+
     private static void SetupOp(Realm r, JsObject atomics, string name, Func<ElementKind, JsValue, JsValue, JsValue> combine)
     {
         r.Method(atomics, name, 3, (t, a, nt) =>
@@ -115,9 +140,13 @@ internal static class AtomicsBuiltin
             int idx = AccessIndex(ta, A(a, 1));
             JsValue v = Operand(ta, A(a, 2));
             Revalidate(ta, idx);
-            JsValue old = ta.GetElement(idx);
-            ta.SetElementRaw(idx, combine(ta.Kind, old, Wrapped(ta, v)));
-            return old;
+            JsValue w = Wrapped(ta, v);
+            return Atomically(ta, () =>
+            {
+                JsValue old = ta.GetElement(idx);
+                ta.SetElementRaw(idx, combine(ta.Kind, old, w));
+                return old;
+            });
         });
     }
 
@@ -170,15 +199,19 @@ internal static class AtomicsBuiltin
             JsValue expected = Operand(ta, A(a, 2));
             JsValue replacement = Operand(ta, A(a, 3));
             Revalidate(ta, idx);
-            JsValue old = ta.GetElement(idx);
-
-            // Compare as raw element bytes: the expected value wraps to the element type first.
-            if (Ops.SameValue(old, Wrapped(ta, expected)))
+            JsValue wrappedExpected = Wrapped(ta, expected);
+            return Atomically(ta, () =>
             {
-                ta.SetElementRaw(idx, replacement);
-            }
+                JsValue old = ta.GetElement(idx);
 
-            return old;
+                // Compare as raw element bytes: the expected value wraps to the element type first.
+                if (Ops.SameValue(old, wrappedExpected))
+                {
+                    ta.SetElementRaw(idx, replacement);
+                }
+
+                return old;
+            });
         });
 
         // 25.4.9 Atomics.load ( typedArray, index )
@@ -187,7 +220,7 @@ internal static class AtomicsBuiltin
             JsTypedArray ta = ValidateInteger(A(a, 0), false);
             int idx = AccessIndex(ta, A(a, 1));
             Revalidate(ta, idx);
-            return ta.GetElement(idx);
+            return Atomically(ta, () => ta.GetElement(idx));
         });
 
         // 25.4.11 Atomics.store ( typedArray, index, value )
@@ -197,7 +230,11 @@ internal static class AtomicsBuiltin
             int idx = AccessIndex(ta, A(a, 1));
             JsValue v = Operand(ta, A(a, 2));
             Revalidate(ta, idx);
-            ta.SetElementRaw(idx, v);
+            Atomically(ta, () =>
+            {
+                ta.SetElementRaw(idx, v);
+                return 0;
+            });
             return v;
         });
 
@@ -229,12 +266,12 @@ internal static class AtomicsBuiltin
             }
 
             int byteIndex = ta.ByteOffset + (idx * ta.ElementSize);
-            WaitState st = States.GetOrCreateValue(r.Agent);
+            WaitState st = StateOf(r.Agent);
             int n = 0;
             for (int i = 0; i < st.Waiters.Count && n < c;)
             {
                 Waiter w = st.Waiters[i];
-                if (ReferenceEquals(w.Buffer, buffer) && w.ByteIndex == byteIndex)
+                if (ReferenceEquals(w.Buffer.Block, buffer.Block) && w.ByteIndex == byteIndex)
                 {
                     st.Waiters.RemoveAt(i);
                     n++;
@@ -247,7 +284,7 @@ internal static class AtomicsBuiltin
                 }
             }
 
-            return Num(n);
+            return Num(n + NotifyShared(r.Agent, buffer.Block!, byteIndex, c - n));
         });
     }
 
@@ -272,6 +309,13 @@ internal static class AtomicsBuiltin
             throw Errors.Type("Atomics.wait cannot be called in this context");
         }
 
+        SharedBlock block = buffer.Block!;
+        int byteIndex = ta.ByteOffset + (idx * ta.ElementSize);
+        if (block.Multi)
+        {
+            return DoWaitShared(r, isAsync, ta, idx, byteIndex, v, timeout);
+        }
+
         JsValue current = ta.GetElement(idx);
         long w = ta.Kind == ElementKind.BigInt64 ? unchecked((long)ElementIo.ToUInt64((BigInteger)current.Ref!)) : (int)current.Num;
         if (v != w)
@@ -292,22 +336,268 @@ internal static class AtomicsBuiltin
             }
 
             // No other agent exists to notify, so the wait runs out its timeout; virtual time passes at once.
-            States.GetOrCreateValue(r.Agent).VirtualNow += timeout;
+            StateOf(r.Agent).VirtualNow += timeout;
             return Ops.Str("timed-out");
         }
 
-        WaitState st = States.GetOrCreateValue(r.Agent);
+        WaitState st = StateOf(r.Agent);
         PromiseObject promise = Promises.NewPromise(r);
         st.Waiters.Add(new Waiter
         {
             Buffer = buffer,
-            ByteIndex = ta.ByteOffset + (idx * ta.ElementSize),
+            ByteIndex = byteIndex,
             Promise = promise,
             Deadline = st.VirtualNow + timeout,
             Seq = st.NextSeq++,
         });
         r.Agent.IdleHook = () => ExpireOne(r.Agent);
         return Result(r, true, JsValue.FromObject(promise));
+    }
+
+    private static long ElementBits(JsTypedArray ta, int idx)
+    {
+        JsValue current = ta.GetElement(idx);
+        return ta.Kind == ElementKind.BigInt64 ? unchecked((long)ElementIo.ToUInt64((BigInteger)current.Ref!)) : (int)current.Num;
+    }
+
+    /// <summary>Hands a block to another engine: waits on it use real time from now on, and this engine's run can no longer be replayed alone.</summary>
+    internal static void ShareBlock(Agent agent, SharedBlock block)
+    {
+        block.MarkMulti();
+        agent.Recorder?.Log.MarkNotReplayable("it shares a SharedArrayBuffer with another agent, whose writes the log does not contain");
+    }
+
+    /// <summary>DoWait on a block shared with other engines (25.4.3.14 steps 17-34, with real time and the WaiterList of 29.8).</summary>
+    private static JsValue DoWaitShared(Realm r, bool isAsync, JsTypedArray ta, int idx, int byteIndex, long expected, double timeout)
+    {
+        Agent agent = r.Agent;
+        SharedBlock block = ta.Buffer.Block!;
+        WaitState st = StateOf(agent);
+        PromiseObject? promise = isAsync ? Promises.NewPromise(r) : null;
+        SharedWaiter waiter;
+        lock (block.Gate)
+        {
+            if (ElementBits(ta, idx) != expected)
+            {
+                return isAsync ? Result(r, false, Ops.Str("not-equal")) : Ops.Str("not-equal");
+            }
+
+            if (isAsync && timeout == 0)
+            {
+                return Result(r, false, Ops.Str("timed-out"));
+            }
+
+            double deadline = double.IsPositiveInfinity(timeout) ? double.PositiveInfinity : agent.PollClock() + timeout;
+            waiter = new SharedWaiter(block, byteIndex, agent, promise, deadline);
+            block.Waiters.Add(waiter);
+        }
+
+        if (isAsync)
+        {
+            lock (st.Lock)
+            {
+                st.Shared.Add(waiter);
+            }
+
+            // The waiter keeps the engine's event loop alive until it settles (a notify from another engine, or the deadline).
+            agent.Engine.BeginHostOperation();
+            return Result(r, true, JsValue.FromObject(promise!));
+        }
+
+        st.Blocked = waiter;
+        try
+        {
+            lock (block.Gate)
+            {
+                while (!waiter.Notified)
+                {
+                    // Termination, cancellation and the wall clock end a blocked wait like any other run.
+                    agent.CheckInterrupts();
+                    double left = waiter.Deadline - agent.PollClock();
+                    if (left <= 0)
+                    {
+                        break;
+                    }
+
+                    Monitor.Wait(block.Gate, (int)Math.Min(left, 25));
+                }
+
+                if (waiter.Notified)
+                {
+                    return Ops.Str("ok");
+                }
+
+                block.Waiters.Remove(waiter);
+                return Ops.Str("timed-out");
+            }
+        }
+        finally
+        {
+            st.Blocked = null;
+            lock (block.Gate)
+            {
+                block.Waiters.Remove(waiter);
+            }
+        }
+    }
+
+    /// <summary>Atomics.notify on a shared block (25.4.15 step 12 onward): wakes up to <paramref name="count"/> waiters of the location in the order they began waiting.</summary>
+    private static int NotifyShared(Agent self, SharedBlock block, int byteIndex, double count)
+    {
+        if (!block.Multi || count <= 0)
+        {
+            return 0;
+        }
+
+        int n = 0;
+        lock (block.Gate)
+        {
+            for (int i = 0; i < block.Waiters.Count && n < count;)
+            {
+                SharedWaiter w = block.Waiters[i];
+                if (w.ByteIndex != byteIndex)
+                {
+                    i++;
+                    continue;
+                }
+
+                block.Waiters.RemoveAt(i);
+                w.Notified = true;
+                n++;
+                if (w.Promise is { } p)
+                {
+                    Settle(self, w, p, "ok");
+                }
+            }
+
+            if (n > 0)
+            {
+                Monitor.PulseAll(block.Gate);
+            }
+        }
+
+        return n;
+    }
+
+    /// <summary>Resolves a waitAsync promise on its owner's thread: a job when the owner is the notifying engine, an event of its loop otherwise.</summary>
+    private static void Settle(Agent notifier, SharedWaiter w, PromiseObject promise, string outcome)
+    {
+        void Run()
+        {
+            WaitState st = StateOf(w.Agent);
+            lock (st.Lock)
+            {
+                st.Shared.Remove(w);
+            }
+
+            w.Agent.Engine.EndHostOperation();
+            Promises.Fulfill(promise, Ops.Str(outcome));
+        }
+
+        if (ReferenceEquals(notifier, w.Agent))
+        {
+            notifier.EnqueueJob(Run);
+        }
+        else
+        {
+            w.Agent.Engine.Post(Run);
+        }
+    }
+
+    /// <summary>Called by the engine's event loop: settles the real waitAsync waiters whose deadline has passed.</summary>
+    internal static void ExpireDue(Agent agent)
+    {
+        WaitState? st = agent.AtomicsState;
+        if (st is null || st.Shared.Count == 0)
+        {
+            return;
+        }
+
+        double now = agent.PollClock();
+        SharedWaiter[] snapshot;
+        lock (st.Lock)
+        {
+            snapshot = st.Shared.ToArray();
+        }
+
+        foreach (SharedWaiter w in snapshot)
+        {
+            if (w.Deadline > now)
+            {
+                continue;
+            }
+
+            bool timedOut;
+            lock (w.Block.Gate)
+            {
+                timedOut = w.Block.Waiters.Remove(w);
+            }
+
+            if (timedOut)
+            {
+                Settle(agent, w, w.Promise!, "timed-out");
+            }
+        }
+    }
+
+    /// <summary>Milliseconds until the next real waitAsync deadline of the engine, or infinity.</summary>
+    internal static double NextDeadline(Agent agent)
+    {
+        WaitState? st = agent.AtomicsState;
+        if (st is null || st.Shared.Count == 0)
+        {
+            return double.PositiveInfinity;
+        }
+
+        double next = double.PositiveInfinity;
+        lock (st.Lock)
+        {
+            foreach (SharedWaiter w in st.Shared)
+            {
+                next = Math.Min(next, w.Deadline);
+            }
+        }
+
+        return next - agent.PollClock();
+    }
+
+    /// <summary>Wakes the engine's blocked <c>Atomics.wait</c>, if any, so it can see a termination request.</summary>
+    internal static void WakeAgent(Agent agent)
+    {
+        SharedWaiter? w = agent.AtomicsState?.Blocked;
+        if (w is not null)
+        {
+            lock (w.Block.Gate)
+            {
+                Monitor.PulseAll(w.Block.Gate);
+            }
+        }
+    }
+
+    /// <summary>Removes a disposed engine's waiters from every wait list, so a later notify does not count them.</summary>
+    internal static void Leave(Agent agent)
+    {
+        WaitState? st = agent.AtomicsState;
+        if (st is null)
+        {
+            return;
+        }
+
+        SharedWaiter[] snapshot;
+        lock (st.Lock)
+        {
+            snapshot = st.Shared.ToArray();
+            st.Shared.Clear();
+            st.Dead = true;
+        }
+
+        foreach (SharedWaiter w in snapshot)
+        {
+            lock (w.Block.Gate)
+            {
+                w.Block.Waiters.Remove(w);
+            }
+        }
     }
 
     private static JsValue Result(Realm r, bool isAsync, JsValue value)
@@ -321,7 +611,7 @@ internal static class AtomicsBuiltin
     /// <summary>Idle hook: times out the finite-deadline waiter that is due first; waiters with no timeout stay pending.</summary>
     private static bool ExpireOne(Agent agent)
     {
-        WaitState st = States.GetOrCreateValue(agent);
+        WaitState st = StateOf(agent);
         Waiter? next = null;
         foreach (Waiter w in st.Waiters)
         {

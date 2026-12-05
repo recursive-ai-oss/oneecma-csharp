@@ -20,6 +20,9 @@ public enum LimitKind
 
     /// <summary>Native code re-entered the interpreter too deeply (comparators, getters, proxy traps).</summary>
     NativeDepth,
+
+    /// <summary>The host ended the run from another thread with <see cref="ScriptEngine.Terminate"/> or <see cref="ScriptEngine.Interrupt"/>.</summary>
+    Terminated,
 }
 
 /// <summary>Resource limits for one engine. Hitting fuel, memory, wall clock, cancellation or native depth ends the run and cannot be caught by script.</summary>
@@ -135,6 +138,10 @@ internal sealed class Agent
     private long _allocated;
     private CancellationToken _cancel;
 
+    // Written by any thread (ScriptEngine.Terminate/Interrupt), read by the engine's thread at every fuel refill. 0 none, 1 interrupt
+    // (consumed when it ends a run), 2 terminate (permanent).
+    private int _stopRequest;
+
     internal Agent(IJsHost host, EngineLimits limits)
     {
         Host = host;
@@ -163,6 +170,12 @@ internal sealed class Agent
     internal readonly Shape NullProtoRoot = new(null, default, 0, null, false);
 
     internal Frame? Frame;
+
+    /// <summary>The engine this agent belongs to (set once, right after construction); shared-memory waiters use it to post to the engine's thread.</summary>
+    internal ScriptEngine Engine = null!;
+
+    /// <summary>Atomics wait bookkeeping of this engine; created on first use.</summary>
+    internal AtomicsBuiltin.WaitState? AtomicsState;
 
     /// <summary>Records (or replays) everything the run takes from the host; null only inside a replay-free internal engine.</summary>
     internal Recorder? Recorder;
@@ -225,6 +238,42 @@ internal sealed class Agent
 
     internal void SetCancellation(CancellationToken t) => _cancel = t;
 
+    /// <summary>Asks the running script to stop at its next fuel check; callable from any thread.</summary>
+    internal void RequestStop(bool permanent)
+    {
+        if (permanent)
+        {
+            Volatile.Write(ref _stopRequest, 2);
+        }
+        else
+        {
+            Interlocked.CompareExchange(ref _stopRequest, 1, 0);
+        }
+
+        AtomicsBuiltin.WakeAgent(this);
+    }
+
+    internal bool IsTerminated => Volatile.Read(ref _stopRequest) == 2;
+
+    internal bool StopRequested => Volatile.Read(ref _stopRequest) != 0;
+
+    /// <summary>Throws the termination limit when a stop was requested; an interrupt is consumed by the throw.</summary>
+    internal void CheckStop()
+    {
+        int s = Volatile.Read(ref _stopRequest);
+        if (s == 0)
+        {
+            return;
+        }
+
+        if (s == 1)
+        {
+            Interlocked.CompareExchange(ref _stopRequest, 0, 1);
+        }
+
+        throw Limit(LimitKind.Terminated, s == 2 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+    }
+
     /// <summary>Spends one unit; at the end of a chunk polls the clock and cancellation.</summary>
     internal void Tick()
     {
@@ -267,6 +316,7 @@ internal sealed class Agent
             return;
         }
 
+        CheckStop();
         if (_cancel.IsCancellationRequested)
         {
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
@@ -317,6 +367,7 @@ internal sealed class Agent
     {
         // Give back what the finished chunk did not use (negative overshoot is consumed).
         _fuelTotal += Fuel < 0 ? Fuel : 0;
+        CheckStop();
         if (_cancel.IsCancellationRequested)
         {
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
