@@ -670,11 +670,89 @@ internal static partial class Vm
 
     // ---- property access slow paths --------------------------------------------------------------------
 
+    /// <summary>
+    /// Walks the prototypes of <paramref name="obj"/> (which has no own <paramref name="key"/>) once, and when the property is found on an
+    /// ordinary, settled object, remembers the walk in the site's cache. Returns null when the read has to take the general path: an
+    /// exotic or deferred object on the way, a miss, or a site that keeps seeing new shapes.
+    /// </summary>
+    private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c)
+    {
+        // A site that misses, or keeps meeting new shapes, pays for the walk only a few times before it settles on the general path.
+        if (c.ChainFills >= 8 || (name.Length > 0 && name[0] is >= '0' and <= '9'))
+        {
+            return null;
+        }
+
+        c.ChainFills++;
+
+        List<JsObject>? seen = null;
+        for (JsObject? p = obj.Shape.Proto; p is not null; p = p.Shape.Proto)
+        {
+            if (p.OverridesGet || p.Lazy || !(p.IsPlainStorage || (p is JsArray && name != "length")))
+            {
+                return null;
+            }
+
+            seen ??= new List<JsObject>(4);
+            seen.Add(p);
+            int slot = p.Shape.Lookup(key, out PropFlags fl);
+            if (slot < 0)
+            {
+                if (seen.Count >= 8)
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            bool accessor = (fl & PropFlags.Accessor) != 0;
+            if (accessor && name == "caller")
+            {
+                // The legacy Function caller extension answers for the receiver, so the read is not a plain getter call.
+                return null;
+            }
+
+            var hit = new ChainHit
+            {
+                Receiver = obj.Shape,
+                Objects = [.. seen],
+                Shapes = new Shape[seen.Count],
+                Versions = new int[seen.Count],
+                Holder = p,
+                Slot = slot,
+                IsAccessor = accessor,
+            };
+            for (int i = 0; i < seen.Count; i++)
+            {
+                hit.Shapes[i] = seen[i].Shape;
+                hit.Versions[i] = seen[i].Shape.Version;
+            }
+
+            c.Chain = hit;
+            return hit;
+        }
+
+        return null;
+    }
+
     private static JsValue GetPropSlow(JsObject obj, JsValue receiver, string name, PropCache c)
     {
         var key = new PropertyKey(name);
         if (!obj.OverridesGet)
         {
+            if (c.Chain is { } hit && ReferenceEquals(obj.Shape, hit.Receiver) && hit.Valid())
+            {
+                JsValue v = hit.Holder.Slots[hit.Slot];
+                if (!hit.IsAccessor)
+                {
+                    return v;
+                }
+
+                JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+                return getter is null ? default : getter.Call(receiver, default);
+            }
+
             int slot = obj.Shape.Lookup(key, out PropFlags fl);
             if (slot >= 0)
             {
@@ -686,17 +764,24 @@ internal static partial class Vm
                     return obj.Slots[slot];
                 }
             }
-            else if (obj.Shape.Proto is { } p && !p.OverridesGet && !obj.Shape.IsDictionary && (obj.IsPlainStorage || (obj is JsArray && name != "length")) && !p.Shape.IsDictionary)
+            else if (obj.Shape.Proto is { } p && !p.OverridesGet && !obj.Shape.IsDictionary && (obj.IsPlainStorage || (obj is JsArray && name != "length")) && !p.Shape.IsDictionary && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
             {
-                int ps = p.Shape.Lookup(key, out PropFlags pf);
-                if (ps >= 0 && (pf & PropFlags.Accessor) == 0)
+                c.Shape = obj.Shape;
+                c.Holder = p;
+                c.HolderShape = p.Shape;
+                c.Slot = ps;
+                return p.Slots[ps];
+            }
+            else if (!obj.Shape.IsDictionary && (obj.IsPlainStorage || (obj is JsArray && name != "length")) && TryCacheChainHit(obj, key, name, c) is { } hit2)
+            {
+                JsValue v = hit2.Holder.Slots[hit2.Slot];
+                if (!hit2.IsAccessor)
                 {
-                    c.Shape = obj.Shape;
-                    c.Holder = p;
-                    c.HolderShape = p.Shape;
-                    c.Slot = ps;
-                    return p.Slots[ps];
+                    return v;
                 }
+
+                JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+                return getter is null ? default : getter.Call(receiver, default);
             }
         }
 

@@ -439,6 +439,11 @@ public class JsObject
             Realize();
         }
 
+        if (!Shape.IsDictionary)
+        {
+            MethodTable.TryBegin(this);
+        }
+
         int slot = Shape.Lookup(key, out PropFlags old);
         if (slot < 0)
         {

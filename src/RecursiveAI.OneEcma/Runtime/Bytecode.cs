@@ -378,6 +378,46 @@ internal sealed class PropCache
     internal Shape? HolderShape;
     internal JsObject? Holder;
     internal Cell? Cell;
+
+    /// <summary>A hit on a prototype more than one step away, or an accessor on any prototype (see <see cref="ChainHit"/>).</summary>
+    internal ChainHit? Chain;
+
+    /// <summary>How often a prototype walk was tried for <see cref="Chain"/>; a site that misses or keeps seeing new shapes stops trying.</summary>
+    internal int ChainFills;
+}
+
+/// <summary>
+/// A cached property read that was found on a prototype: the receiver's shape, the prototypes between it and the holder with the shape
+/// (and, for a dictionary-mode shape, the version) each had, and where the property is. It is valid exactly while all of those are
+/// unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is added, removed or
+/// reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean the lookup would
+/// walk the same objects and find the same slot. The slot itself is read again on every hit, so a changed value or getter is seen.
+/// </summary>
+internal sealed class ChainHit
+{
+    internal Shape Receiver = null!;
+    internal JsObject[] Objects = [];
+    internal Shape[] Shapes = [];
+    internal int[] Versions = [];
+    internal JsObject Holder = null!;
+    internal int Slot;
+    internal bool IsAccessor;
+
+    /// <summary>Whether the prototypes still have the shapes they had when the hit was recorded (the receiver's shape is compared by the caller).</summary>
+    internal bool Valid()
+    {
+        JsObject[] objects = Objects;
+        for (int i = 0; i < objects.Length; i++)
+        {
+            Shape s = objects[i].Shape;
+            if (!ReferenceEquals(s, Shapes[i]) || s.Version != Versions[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 internal enum ResumeMode : byte

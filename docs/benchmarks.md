@@ -85,3 +85,13 @@ The realm creates built-ins by area when a script reaches them, and a method's f
 | engine creation | 0.86 us | (not run) | 1.36 us | 1.58 | 7.73 KB | 273 KB | 3.13 KB |
 
 `startup` allocates 28% less than Jint and `realistic` 67% more. Where `realistic` still spends: about 69 KB per run goes to parsing, compiling and running the four lines themselves (parse alone is 17 KB), which is Jint's whole budget, and about 50 KB to the built-ins the script reaches. The other rows are unchanged within run-to-run noise against the same tree without this change (`fib25` 0.73, `props` 0.83, `qsort` 0.66, `calc` 0.72, `closures` 0.99, `loops` 0.91, `vectors` 0.66, `lodash` 0.64, `preact` 1.06, `react-ssr` 0.76, `throws` 0.29, `strings` 1.30 against Jint).
+
+### Shared layouts (indicative; shared node under load 27-44, so compare the ratios)
+
+| Row | Jint | OneEcma | Ratio | Jint alloc | OneEcma alloc |
+|---|---|---|---|---|---|
+| `realistic` | 31.0 us | 32.7 us | 1.06 | 71.2 KB | 70.8 KB |
+| `startup` | 2.00 us | 1.59 us | 0.79 | 9.66 KB | 5.05 KB |
+| creation | 1.50 us | 0.41 us | 0.28 | 7.73 KB | 2.20 KB |
+
+`realistic` went from 97 KB to 71 KB per run (about 26 KB came out of built-in setup), level with Jint on allocation and within noise of it on time.
