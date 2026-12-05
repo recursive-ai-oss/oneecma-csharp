@@ -16,8 +16,14 @@ public sealed class RecordLog
 
     private static readonly byte[] Magic = "OERL"u8.ToArray();
 
-    private byte[] _buf = new byte[64];
-    private int _len;
+    // The log grows in chunks (the first small, later ones up to 64 KiB) so that recording never reallocates and copies a large array;
+    // the chunks are joined into one array only when the log is read back.
+    private const int MaxChunk = 1 << 16;
+    private byte[] _buf = new byte[256];
+    private int _pos;
+    private List<(byte[] Data, int Used)>? _done;
+    private int _doneLen;
+    private int _len => _doneLen + _pos;
 
     // Set once the log outgrew its limit: nothing more is written, so a long run that can no longer be replayed stops paying for its log.
     private bool _closed;
@@ -51,7 +57,17 @@ public sealed class RecordLog
         var result = new byte[Magic.Length + 1 + _len];
         Magic.CopyTo(result, 0);
         result[Magic.Length] = FormatVersion;
-        Array.Copy(_buf, 0, result, Magic.Length + 1, _len);
+        int at = Magic.Length + 1;
+        if (_done is not null)
+        {
+            foreach ((byte[] data, int used) in _done)
+            {
+                Array.Copy(data, 0, result, at, used);
+                at += used;
+            }
+        }
+
+        Array.Copy(_buf, 0, result, at, _pos);
         return result;
     }
 
@@ -74,7 +90,7 @@ public sealed class RecordLog
         var log = new RecordLog(int.MaxValue);
         ReadOnlySpan<byte> body = bytes[(Magic.Length + 1)..];
         log._buf = body.ToArray();
-        log._len = body.Length;
+        log._pos = body.Length;
         var r = new LogReader(log);
         while (r.HasMore)
         {
@@ -85,7 +101,40 @@ public sealed class RecordLog
         return log;
     }
 
-    internal byte[] Buffer => _buf;
+    internal byte[] Buffer
+    {
+        get
+        {
+            if (_done is { Count: > 0 })
+            {
+                var all = new byte[_len];
+                int at = 0;
+                foreach ((byte[] data, int used) in _done)
+                {
+                    Array.Copy(data, 0, all, at, used);
+                    at += used;
+                }
+
+                Array.Copy(_buf, 0, all, at, _pos);
+                _done.Clear();
+                _doneLen = 0;
+                _buf = all;
+                _pos = all.Length;
+            }
+
+            return _buf;
+        }
+    }
+
+    /// <summary>Makes room for <paramref name="n"/> more bytes in the current chunk, starting a new chunk when it is full.</summary>
+    private void Grow(int n)
+    {
+        (_done ??= []).Add((_buf, _pos));
+        _doneLen += _pos;
+        int size = Math.Min(MaxChunk, _buf.Length * 4);
+        _buf = new byte[Math.Max(size, n)];
+        _pos = 0;
+    }
 
     // ---- writing ---------------------------------------------------------------------------------------
 
@@ -118,12 +167,12 @@ public sealed class RecordLog
             return;
         }
 
-        if (_len == _buf.Length)
+        if (_pos == _buf.Length)
         {
-            Array.Resize(ref _buf, _buf.Length * 2);
+            Grow(1);
         }
 
-        _buf[_len++] = b;
+        _buf[_pos++] = b;
     }
 
     /// <summary>A length-prefixed run of bytes (a structured-clone message delivered to script).</summary>
@@ -160,13 +209,13 @@ public sealed class RecordLog
             return;
         }
 
-        while (_len + bytes.Length > _buf.Length)
+        if (_pos + bytes.Length > _buf.Length)
         {
-            Array.Resize(ref _buf, _buf.Length * 2);
+            Grow(bytes.Length);
         }
 
-        bytes.CopyTo(_buf, _len);
-        _len += bytes.Length;
+        bytes.CopyTo(_buf, _pos);
+        _pos += bytes.Length;
     }
 
     /// <summary>The encoding <see cref="Str"/> writes for a string, for <see cref="Raw"/>.</summary>
@@ -188,6 +237,177 @@ public sealed class RecordLog
         return all;
     }
 
+    private Dictionary<string, int>? _memberIds;
+    private int _nextMemberId;
+
+    /// <summary>
+    /// Writes the name of a host member. The first use in this log writes <c>0, id, name</c>; every later use writes <c>id + 1</c>, one byte
+    /// for the first 127 members. The reader rebuilds the table as it reads, so a definition read twice (a scan that seeks back) is harmless.
+    /// </summary>
+    internal void Member(string name)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _memberIds ??= new Dictionary<string, int>(StringComparer.Ordinal);
+        if (_memberIds.TryGetValue(name, out int known))
+        {
+            Varint((ulong)known + 1);
+            return;
+        }
+
+        int id = _nextMemberId++;
+        _memberIds[name] = id;
+        Byte(0);
+        Varint((ulong)id);
+        Str(name);
+    }
+
+    /// <summary>The same as <see cref="Member(string)"/> for a wrapped host function, which remembers its id for this log and keeps its name encoded.</summary>
+    internal void Member(HostCalls.Site site)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(site.LogOwner, this))
+        {
+            Varint((ulong)site.LogId + 1);
+            return;
+        }
+
+        _memberIds ??= new Dictionary<string, int>(StringComparer.Ordinal);
+        if (!_memberIds.TryGetValue(site.Member, out int id))
+        {
+            id = _nextMemberId++;
+            _memberIds[site.Member] = id;
+            Byte(0);
+            Varint((ulong)id);
+            Raw(site.Encoded);
+        }
+        else
+        {
+            Varint((ulong)id + 1);
+        }
+
+        site.LogOwner = this;
+        site.LogId = id;
+    }
+
+    /// <summary>
+    /// Writes a whole host-call entry for a scalar answer in one step: the tag, the member's number, outcome 0 and the value (kind byte 0 to 5
+    /// as in the value encoding: undefined, null, false, true, number, short plain-ASCII string). Returns false, writing nothing, when the
+    /// entry needs the general path: the member has no number in this log yet, or the value is not one of those.
+    /// </summary>
+    internal bool TryHostScalar(HostCalls.Site site, JsValue v)
+    {
+        if (_closed)
+        {
+            return true;
+        }
+
+        if (!ReferenceEquals(site.LogOwner, this) || site.LogId >= 127)
+        {
+            return false;
+        }
+
+        object? r = v.Ref;
+        int kind;
+        string? str = null;
+        int whole = 0;
+        if (ReferenceEquals(r, JsValue.NumberTag))
+        {
+            double d = v.Num;
+            whole = (int)d;
+            kind = whole == d && (whole != 0 || !double.IsNegative(d)) ? 11 : 4;
+        }
+        else if (r is null)
+        {
+            kind = 0;
+        }
+        else if (ReferenceEquals(r, JsValue.NullTag))
+        {
+            kind = 1;
+        }
+        else if (ReferenceEquals(r, JsValue.FalseTag))
+        {
+            kind = 2;
+        }
+        else if (ReferenceEquals(r, JsValue.TrueTag))
+        {
+            kind = 3;
+        }
+        else if (r is string s && s.Length < 64)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] >= 0x80)
+                {
+                    return false;
+                }
+            }
+
+            kind = 5;
+            str = s;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (_len > MaxBytes)
+        {
+            MarkNotReplayable("the log grew past its limit of " + MaxBytes + " bytes");
+            _closed = true;
+            return true;
+        }
+
+        int need = 5 + (str is null ? 8 : 1 + str.Length) + 2;
+        if (_pos + need > _buf.Length)
+        {
+            Grow(need);
+        }
+
+        EventCount++;
+        byte[] b = _buf;
+        int p = _pos;
+        b[p++] = (byte)LogTag.HostCall;
+        b[p++] = (byte)(site.LogId + 1);
+        b[p++] = 0;
+        b[p++] = (byte)kind;
+        if (str is not null)
+        {
+            b[p++] = (byte)(str.Length << 1);
+            for (int i = 0; i < str.Length; i++)
+            {
+                b[p++] = (byte)str[i];
+            }
+        }
+        else if (kind == 4)
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(b.AsSpan(p), BitConverter.DoubleToInt64Bits(v.Num));
+            p += 8;
+        }
+        else if (kind == 11)
+        {
+            // Zigzag varint of a 32-bit integer: at most five bytes.
+            ulong z = (ulong)(uint)((whole << 1) ^ (whole >> 31));
+            while (z >= 0x80)
+            {
+                b[p++] = (byte)(z | 0x80);
+                z >>= 7;
+            }
+
+            b[p++] = (byte)z;
+        }
+
+        _pos = p;
+        return true;
+    }
+
     internal void Zigzag(long v) => Varint((ulong)((v << 1) ^ (v >> 63)));
 
     internal void Double(double d)
@@ -197,13 +417,13 @@ public sealed class RecordLog
             return;
         }
 
-        while (_len + 8 > _buf.Length)
+        if (_pos + 8 > _buf.Length)
         {
-            Array.Resize(ref _buf, _buf.Length * 2);
+            Grow(8);
         }
 
-        BinaryPrimitives.WriteInt64LittleEndian(_buf.AsSpan(_len), BitConverter.DoubleToInt64Bits(d));
-        _len += 8;
+        BinaryPrimitives.WriteInt64LittleEndian(_buf.AsSpan(_pos), BitConverter.DoubleToInt64Bits(d));
+        _pos += 8;
     }
 
     internal void Str(string s)
@@ -213,31 +433,62 @@ public sealed class RecordLog
             return;
         }
 
+        if (s.Length <= 64)
+        {
+            // Short plain-ASCII strings (names, tags, small answers) are copied directly.
+            bool ascii = true;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] >= 0x80)
+                {
+                    ascii = false;
+                    break;
+                }
+            }
+
+            if (ascii)
+            {
+                Varint((ulong)s.Length << 1);
+                if (_pos + s.Length > _buf.Length)
+                {
+                    Grow(s.Length);
+                }
+
+                for (int i = 0; i < s.Length; i++)
+                {
+                    _buf[_pos + i] = (byte)s[i];
+                }
+
+                _pos += s.Length;
+                return;
+            }
+        }
+
         // A JavaScript string may hold lone surrogates, which UTF-8 cannot carry: those strings are written as WTF-8
         // (each lone surrogate as its own three bytes) and flagged in the low bit of the length.
         if (!Wtf8.IsWellFormed(s))
         {
             byte[] w = Wtf8.Encode(s);
             Varint(((ulong)w.Length << 1) | 1);
-            while (_len + w.Length > _buf.Length)
+            if (_pos + w.Length > _buf.Length)
             {
-                Array.Resize(ref _buf, _buf.Length * 2);
+                Grow(w.Length);
             }
 
-            w.CopyTo(_buf, _len);
-            _len += w.Length;
+            w.CopyTo(_buf, _pos);
+            _pos += w.Length;
             return;
         }
 
         int n = Encoding.UTF8.GetByteCount(s);
         Varint((ulong)n << 1);
-        while (_len + n > _buf.Length)
+        if (_pos + n > _buf.Length)
         {
-            Array.Resize(ref _buf, _buf.Length * 2);
+            Grow(n);
         }
 
-        Encoding.UTF8.GetBytes(s, 0, s.Length, _buf, _len);
-        _len += n;
+        Encoding.UTF8.GetBytes(s, 0, s.Length, _buf, _pos);
+        _pos += n;
     }
 }
 
@@ -398,6 +649,30 @@ internal sealed class LogReader
         return d;
     }
 
+    private List<string?>? _members;
+
+    /// <summary>Reads a host member name written by <see cref="RecordLog.Member(string)"/>.</summary>
+    internal string Member()
+    {
+        ulong v = Varint();
+        _members ??= [];
+        if (v == 0)
+        {
+            int id = checked((int)Varint());
+            string name = Str();
+            while (_members.Count <= id)
+            {
+                _members.Add(null);
+            }
+
+            _members[id] = name;
+            return name;
+        }
+
+        int index = checked((int)(v - 1));
+        return index < _members.Count && _members[index] is { } known ? known : throw new FormatException("The record log names a host member it never defined.");
+    }
+
     internal string Str()
     {
         ulong head = Varint();
@@ -483,7 +758,7 @@ internal sealed class LogReader
                 }
 
                 break;
-            case LogTag.HostCall: Str(); SkipOutcome(); break;
+            case LogTag.HostCall: Member(); SkipOutcome(); break;
             case LogTag.Settle: Varint(); SkipOutcome(); break;
             case LogTag.Weak:
                 for (ulong n = Varint(); n > 0; n--)

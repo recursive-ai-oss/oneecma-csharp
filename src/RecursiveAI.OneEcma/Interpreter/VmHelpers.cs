@@ -752,7 +752,7 @@ internal static partial class Vm
         return null;
     }
 
-    private static JsValue GetPropSlow(JsObject obj, JsValue receiver, string name, PropCache c)
+    private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
         var key = new PropertyKey(name);
         if (!obj.OverridesGet)
@@ -766,6 +766,12 @@ internal static partial class Vm
                 }
 
                 JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+                if (getter is NativeFunction native)
+                {
+                    // Built-in and host getters skip the virtual call and the second thread-static read of the general path.
+                    return native.Call(ag, receiver, default);
+                }
+
                 return getter is null ? default : getter.Call(receiver, default);
             }
 

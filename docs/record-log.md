@@ -25,7 +25,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Csp` (23) | `EnsureCanCompileStrings` refused | byte 0 and the policy text, or byte 1 and the thrown value; an allowance writes nothing |
 | `Import` (24) | `ScriptEngine.ImportModule` (an entry call) | the specifier |
 | `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name, span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
-| `HostCall` (11) | a host function returned or threw | member name, outcome |
+| `HostCall` (11) | a host function returned or threw | member name (see Member names), outcome |
 | `Settle` (12) | a host task settled | call id, outcome |
 | `Weak` (13) | a weak-reference collection point | count, ids |
 | `EntryEnd` (14) | an entry call ended | 0, or 1 and the headline of the error |
@@ -40,6 +40,14 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `AwaitEnd` (30) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
 
 Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
+
+### Member names
+
+The member name of a `HostCall` is written once per log and then by number. The first use of a member in a log is the varint 0, the member's number (from 0, in order of first use) and the name as a string; every later use is the member's number plus one as a varint, which is one byte for the first 127 members. A reader builds the table as it reads. A definition read a second time (a scan that looks ahead and seeks back) sets the same entry again, so reading is idempotent; a reference to a number never defined is a `FormatException`. A log that is cut off before a member's first use is not readable from the middle: replay and skipping always read from the start.
+
+### Writing
+
+The log is written in chunks (256 bytes, growing fourfold to 64 KiB) that are joined into one array when the log is read or serialized, so recording never copies what it has already written. A host call whose answer is undefined, null, a boolean, a number or a short plain-ASCII string is written in one step once its member has a number.
 
 ### Objects that cross are numbered
 
@@ -121,7 +129,7 @@ When `Interrupt()` or `Terminate()` ends a run, the recording writes a `Stop` ev
 
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian (a number that is a whole 32-bit integer and not negative zero is written as value kind 11, `Int`, and a zigzag varint instead, so counts and codes take one or two bytes), strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 

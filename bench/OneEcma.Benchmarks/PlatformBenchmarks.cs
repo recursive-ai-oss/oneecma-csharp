@@ -124,6 +124,7 @@ public class PlatformBenchmarks : IDisposable
                 oneMs.Sort();
                 jintMs.Sort();
                 string F(double v) => v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                if (Environment.GetEnvironmentVariable("OE_ALL") is not null) { Console.WriteLine("   ours: " + string.Join(" ", oneMs.Select(v => v.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)))); }
                 Console.WriteLine($"fresh={fresh,-5} {name,-9} onecma min {F(oneMs[0]),7} med {F(oneMs[runs / 2]),7} ms {oneBytes / 1024,7} KB | jint min {F(jintMs[0]),7} med {F(jintMs[runs / 2]),7} ms {jintBytes / 1024,7} KB | ratio min {F(oneMs[0] / jintMs[0])} med {F(oneMs[runs / 2] / jintMs[runs / 2])}");
             }
         }

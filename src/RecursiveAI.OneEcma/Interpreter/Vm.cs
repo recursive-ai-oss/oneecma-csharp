@@ -715,7 +715,7 @@ internal static partial class Vm
                                         }
                                     }
 
-                                    st[sp - 1] = GetPropSlow(obj, o, fc.Names[ins.A], c);
+                                    st[sp - 1] = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
@@ -742,7 +742,7 @@ internal static partial class Vm
                                     }
                                     else
                                     {
-                                        fnv = GetPropSlow(obj, o, fc.Names[ins.A], c);
+                                        fnv = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
                                     }
                                 }
                                 else if (o.Ref is string or Rope)
