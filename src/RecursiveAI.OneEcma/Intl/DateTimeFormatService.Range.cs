@@ -283,7 +283,7 @@ internal sealed partial class DateTimeFormatService
                 {
                     if (tok.Literal.Length > 0)
                     {
-                        result.Add(new DateTimePart("literal", tok.Literal, src));
+                        result.Add(new DateTimePart("literal", LiteralText(tok.Literal), src));
                     }
 
                     continue;

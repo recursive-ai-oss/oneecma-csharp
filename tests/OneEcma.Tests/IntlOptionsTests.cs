@@ -38,8 +38,9 @@ public class IntlOptionsTests
         var options = new NumberFormatOptions { NumberingSystem = value };
         if (ok)
         {
-            // Well formed but unsupported systems fall back to Latin digits.
-            Assert.Equal("latn", NumberFormatService.Create(["en"], options, "en-US").NumberingSystem);
+            // Well formed values name a supported system, or fall back to the locale's default one.
+            string expected = value == "arab" ? "arab" : "latn";
+            Assert.Equal(expected, NumberFormatService.Create(["en"], options, "en-US").NumberingSystem);
         }
         else
         {

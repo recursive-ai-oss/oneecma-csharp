@@ -128,6 +128,13 @@ internal sealed class RelativeTimeFormatService
         pattern ??= "{0}";
         var parts = new List<RelativeTimePart>();
         int at = pattern.IndexOf("{0}", StringComparison.Ordinal);
+        if (at < 0)
+        {
+            // A plural category whose pattern has no placeholder (Arabic and Hebrew "one" and "two": "in one day") names the amount in words.
+            parts.Add(new RelativeTimePart("literal", pattern, null));
+            return parts;
+        }
+
         if (at > 0)
         {
             parts.Add(new RelativeTimePart("literal", pattern[..at], null));

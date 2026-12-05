@@ -177,16 +177,11 @@ internal sealed partial class DateTimeFormatService
         {
             if (!tok.IsField)
             {
-                parts.Add(new DateTimePart("literal", tok.Literal, source));
+                parts.Add(new DateTimePart("literal", LiteralText(tok.Literal), source));
                 continue;
             }
 
             (string type, string value) = Field(tok, f);
-            if (NumberingSystem != "latn" && IsNumericField(tok, type))
-            {
-                value = NumberingSystems.Map(value, NumberingSystem);
-            }
-
             if (value.Length > 0)
             {
                 parts.Add(new DateTimePart(type, value, source));
@@ -199,7 +194,7 @@ internal sealed partial class DateTimeFormatService
     // Fields written as digits: the names of months and weekdays are words and keep their text.
     private static bool IsNumericField(PatternToken tok, string type) => type switch
     {
-        "year" or "day" or "hour" or "minute" or "second" or "fractionalSecond" => true,
+        "year" or "day" or "hour" or "minute" or "second" or "fractionalSecond" or "timeZoneName" => true,
         "month" or "weekday" => tok.Count <= 2,
         _ => false,
     };
@@ -210,7 +205,32 @@ internal sealed partial class DateTimeFormatService
         return s.Length >= width ? s : new string('0', width - s.Length) + s;
     }
 
+    // The text of one field with the digits of the numbering system.
     private (string Type, string Value) Field(PatternToken tok, LocalFields f)
+    {
+        (string type, string value) = RawField(tok, f);
+        if (NumberingSystem != "latn" && IsNumericField(tok, type))
+        {
+            value = NumberingSystems.Map(value, NumberingSystem);
+        }
+
+        return (type, value);
+    }
+
+    // Literal pattern text: the placeholder the pattern generator leaves for the decimal separator becomes the numbering system's.
+    internal string LiteralText(string literal)
+    {
+        if (literal.IndexOf(DateTimePatternGenerator.DecimalPlaceholder) < 0)
+        {
+            return literal;
+        }
+
+        string sym = NumberingSystems.DataSuffix(_data, "symbols", NumberingSystem);
+        string dec = _data.GetString("numbers", "symbols" + sym, "decimal") ?? ".";
+        return literal.Replace(DateTimePatternGenerator.DecimalPlaceholder.ToString(), dec, StringComparison.Ordinal);
+    }
+
+    private (string Type, string Value) RawField(PatternToken tok, LocalFields f)
     {
         int n = tok.Count;
         DateNames names = DateNames.For(_dataLocale, _data);

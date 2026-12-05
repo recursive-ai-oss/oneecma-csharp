@@ -69,6 +69,18 @@ internal sealed class DateNames
             _periods[w] = map;
         }
 
+        // A locale that has wide AM/PM names of its own but no abbreviated ones would show the root's "AM"/"PM" through inheritance;
+        // the reference formatter shows its wide names instead (ko: "오전"/"오후"), so an abbreviated name equal to the root's is replaced.
+        DataTree rootData = CldrData.GetLocale("und");
+        foreach (string key in new[] { "am", "pm" })
+        {
+            if (d.Id != "und" && _periods[0].TryGetValue(key, out string? abbr) && abbr == rootData.GetString("gregorian", "dayPeriods", "format", Widths[0], key)
+                && _periods[1].TryGetValue(key, out string? wide))
+            {
+                _periods[0][key] = wide;
+            }
+        }
+
         // Flexible day period rules: by language, e.g. "en" or "es" (the regional data locale falls back to its language).
         DataTree sup = CldrData.Supplemental;
         string lang = d.Id.Split('-')[0];

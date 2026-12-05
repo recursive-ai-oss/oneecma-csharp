@@ -321,7 +321,9 @@ internal sealed class DateTimePatternGenerator
     private readonly string[] _appendItems = new string[DateSkeleton.FieldCount];
     private readonly string[] _dateTimeGlue = new string[4];   // full, long, medium, short
     private readonly string[] _rangeGlue = new string[4];      // the same without the "at" wording, used between a date and a time interval
-    private readonly string _decimal;
+    /// <summary>Stands for the decimal separator in a generated pattern; the formatter writes the symbol of its numbering system.</summary>
+    internal const char DecimalPlaceholder = '\uE000';
+
     private readonly string[] _fieldNames = new string[DateSkeleton.FieldCount];
 
     private DateTimePatternGenerator(DataTree data)
@@ -405,7 +407,6 @@ internal sealed class DateTimePatternGenerator
             _fieldNames[i] = (FieldKeys[i] is { } key ? data.GetString("dateFields", key, "displayName") : null) ?? "F" + (i).ToString(NumberFormatInfo.InvariantInfo);
         }
 
-        _decimal = data.GetString("numbers", "symbols-numberSystem-latn", "decimal") ?? ".";
     }
 
     private static char FirstChar(DateSkeleton s)
@@ -576,7 +577,7 @@ internal sealed class DateTimePatternGenerator
     /// A field keeps the width the CLDR pattern chose when the candidate's own skeleton already had the requested width, or
     /// when exactly one of the two is numeric; the hour field takes the requested width.
     /// </summary>
-    private string Adjust(string pattern, DateSkeleton request, DateSkeleton specified, bool fixFraction)
+    private static string Adjust(string pattern, DateSkeleton request, DateSkeleton specified, bool fixFraction)
     {
         var sb = new StringBuilder();
         foreach (PatternToken t in PatternToken.Parse(pattern))
@@ -599,7 +600,7 @@ internal sealed class DateTimePatternGenerator
             if (fixFraction && f == DateSkeleton.Second)
             {
                 sb.Append(t.Letter, t.Count);
-                PatternToken.AppendLiteral(sb, _decimal);
+                PatternToken.AppendLiteral(sb, DecimalPlaceholder.ToString());
                 sb.Append(request.Chars[DateSkeleton.Fraction], request.Lengths[DateSkeleton.Fraction]);
                 continue;
             }
