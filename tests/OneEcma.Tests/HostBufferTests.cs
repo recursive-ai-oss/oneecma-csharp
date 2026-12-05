@@ -50,6 +50,16 @@ public sealed class HostBufferTests
         Assert.Equal("1,2,0,0,1,2,0,0", v.AsString);
     }
 
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void FillAndDetachBehaveTheSameInBothModes(ExecutionMode mode)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode, Configure = e => DefineFill(e, 3) });
+        string v = Show(engine, engine.Evaluate("const b = new ArrayBuffer(4); const u = new Uint8Array(b); fill(u); const s = Array.from(u).join(); b.transfer(); s + '|' + u.length + '|' + b.detached", "t.js", Ct));
+        Assert.Equal("3,4,5,6|0|true", v);
+    }
+
     [Fact]
     public void ARecordedFillReplaysWithoutRunningTheHostFunction()
     {
