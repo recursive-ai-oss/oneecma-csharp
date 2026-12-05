@@ -41,6 +41,9 @@ internal sealed class NativeFunction : JsFunction
         Slots[1] = JsValue.FromString(name);
     }
 
+    /// <summary>True for %ThrowTypeError% (10.2.4), the accessor behind the restricted <c>caller</c> and <c>arguments</c> properties.</summary>
+    internal bool IsThrowTypeError;
+
     internal override bool IsConstructor => _ctor;
 
     internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
@@ -123,6 +126,23 @@ internal sealed class ScriptFunction : JsFunction
 
     /// <summary>Estimated bytes of the <c>prototype</c> object made when it is first needed (10.2.5 MakeConstructor).</summary>
     internal const int PrototypeObjectBytes = 160;
+
+    /// <summary>True for a sloppy function declared or expressed with <c>function</c> (not an arrow, method, class, generator or async function), the kind that may report its caller.</summary>
+    internal bool HasLegacyCaller => !Code.Strict && Code.Kind == FunctionKind.Normal && !Code.IsAsync && !Code.IsGenerator && !IsClassConstructor;
+
+    /// <summary>The function that is calling this one right now, or null when it is not running, was called from non-function code, or the caller is strict.</summary>
+    internal JsValue LegacyCaller()
+    {
+        for (Frame? fr = Agent.Current.Frame; fr is not null; fr = fr.Caller)
+        {
+            if (ReferenceEquals(fr.Func, this))
+            {
+                return fr.Caller?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
+            }
+        }
+
+        return JsValue.Null;
+    }
 
     internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false, bool lazyPrototype = false)
         : base(realm.FunctionShape(proto, withPrototype ? (lazyPrototype ? 3 : readOnlyPrototype ? 2 : 1) : 0), realm)
@@ -284,6 +304,15 @@ internal sealed class JsError : JsObject
 {
     internal List<StackFrameInfo>? Frames;
 
+    /// <summary>A report the engine built for this error where it was raised (a module that cannot be found, an import that names a missing export); used instead of one rebuilt from the frames.</summary>
+    internal Diagnostics.Diagnostic? Preset;
+
+    /// <summary>.NET frames of the exception this error stands for, shown before the script frames in <c>stack</c>.</summary>
+    internal List<StackFrameInfo>? LeadingHostFrames;
+
+    /// <summary>The name a platform error (a <c>DOMException</c>) reports under when its <c>name</c> is an accessor the report cannot read without running script.</summary>
+    internal string? KindName;
+
     /// <summary>True until <c>stack</c> is first read: V8 formats the header ("Name: message") then, so a name or message set after construction shows.</summary>
     internal bool StackPending;
 
@@ -295,13 +324,27 @@ internal sealed class JsError : JsObject
 
     private static bool IsStack(PropertyKey key) => key.String == "stack";
 
+    /// <summary>The frames <c>stack</c> lists: the .NET frames of the exception this error stands for, then the script frames.</summary>
+    internal IReadOnlyList<StackFrameInfo> AllFrames()
+    {
+        if (LeadingHostFrames is not { Count: > 0 } lead || Frames is null)
+        {
+            return Frames ?? [];
+        }
+
+        var all = new List<StackFrameInfo>(lead.Count + Frames.Count);
+        all.AddRange(lead);
+        all.AddRange(Frames);
+        return all;
+    }
+
     private void FormatStackNow()
     {
         StackPending = false;
         int s = Shape.Lookup("stack", out PropFlags f);
         if (s >= 0 && (f & PropFlags.Accessor) == 0 && Frames is not null)
         {
-            Slots[s] = JsValue.FromString(Errors.FormatStack(Errors.Header(this), Frames));
+            Slots[s] = JsValue.FromString(Errors.FormatStack(Errors.Header(this), AllFrames()));
         }
     }
 

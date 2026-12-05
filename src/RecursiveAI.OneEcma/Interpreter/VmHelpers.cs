@@ -311,7 +311,7 @@ internal static partial class Vm
         return default;
     }
 
-    private static JsValue LoadDynamic(Frame f, string name, out JsValue thisV, bool forCall) => LoadFromDyn(ResolveDynamic(f, name), name, out thisV, forCall);
+    private static JsValue LoadDynamic(Frame f, string name, out JsValue thisV, bool forCall) => LoadFromDyn(ResolveDynamic(f, name), name, out thisV, forCall, f.Code.Strict);
 
     /// <summary>The reference of a by-name lookup, resolved once so that a later read or write uses the same binding (ECMA-262 6.2.5 Reference Record).</summary>
     private sealed class DynRefBox
@@ -319,7 +319,7 @@ internal static partial class Vm
         internal DynRef R;
     }
 
-    private static JsValue LoadFromDyn(DynRef d, string name, out JsValue thisV, bool forCall)
+    private static JsValue LoadFromDyn(DynRef d, string name, out JsValue thisV, bool forCall, bool strict = false)
     {
         thisV = default;
         switch (d.Kind)
@@ -345,7 +345,8 @@ internal static partial class Vm
 
                     if (!d.Obj!.HasProperty(key))
                     {
-                        return default; // 9.1.1.2.6: the binding vanished during the lookup (sloppy mode)
+                        // 9.1.1.2.6 GetBindingValue step 3: the binding vanished during the lookup (an @@unscopables getter deleted it).
+                        return strict ? throw Errors.Reference(name + " is not defined") : default;
                     }
 
                     return d.Obj.Get(key);
@@ -490,7 +491,7 @@ internal static partial class Vm
     }
 
     /// <summary>EvalDeclarationInstantiation (19.2.1.3) for sloppy direct and indirect eval.</summary>
-    private static void DeclareEvalVars(Frame f, GlobalDeclsView d)
+    private static void DeclareEvalVars(Frame f, GlobalDeclsView d, bool ownLexicalEnv)
     {
         var names = d.Vars.Concat(d.Functions).Concat(d.AnnexB).ToList();
         Env? varEnv = null;
@@ -515,7 +516,7 @@ internal static partial class Vm
             foreach (string n in names)
             {
                 int i = e.Info.IndexOf(n);
-                if (i >= 0 && e.Info.Kinds[i] is ScopeInfo.KLet or ScopeInfo.KConst && !(f.Env == e))
+                if (i >= 0 && e.Info.Kinds[i] is ScopeInfo.KLet or ScopeInfo.KConst && !(ownLexicalEnv && f.Env == e))
                 {
                     throw Errors.Syntax("Identifier '" + n + "' has already been declared");
                 }
@@ -573,6 +574,25 @@ internal static partial class Vm
                 else if (!r.Global.IsExtensibleOp())
                 {
                     throw Errors.Type("Cannot define global function '" + n + "'");
+                }
+            }
+
+            // 19.2.1.3 step 10 / 9.1.1.4.15 CanDeclareGlobalVar: a var that is not also a function needs an own property or an extensible global.
+            foreach (string n in d.Vars)
+            {
+                if (!d.Functions.Contains(n) && !r.Global.HasOwnProperty(n) && !r.Global.IsExtensibleOp())
+                {
+                    throw Errors.Type("Cannot define global variable '" + n + "'");
+                }
+            }
+
+            // 9.1.1.4.18 CreateGlobalFunctionBinding step 5: a missing or configurable property is replaced by a writable,
+            // enumerable data property; eval makes it configurable too (D is true).
+            foreach (string n in d.Functions)
+            {
+                if (!r.Global.GetOwnProperty(n, out PropertyDescriptor existing) || existing.Configurable)
+                {
+                    r.Global.DefinePropertyOrThrow(n, PropertyDescriptor.Data(default, PropFlags.Default));
                 }
             }
 
@@ -830,7 +850,8 @@ internal static partial class Vm
                     return;
                 }
 
-                if (i == (uint)arr.Count && i == arr.Length && arr.Extensible && arr.LengthWritable)
+                // 10.1.9.2 OrdinarySetWithOwnDescriptor: a new element still consults the prototype chain for a setter or a read-only key.
+                if (i == (uint)arr.Count && i == arr.Length && arr.Extensible && arr.LengthWritable && ArrayAlgo.ChainIndexFree(arr))
                 {
                     arr.Push(v);
                     return;
@@ -880,6 +901,52 @@ internal static partial class Vm
 
         JsObject home = tf.Func?.HomeObject ?? throw Errors.Syntax("'super' keyword unexpected here");
         return home.GetPrototypeOf();
+    }
+
+    /// <summary>The reference made by <c>super[expr]</c> (13.3.7.3 MakeSuperPropertyReference): the base is fixed when the reference is made, the key is converted once, on first use.</summary>
+    private sealed class SuperRefBox
+    {
+        internal JsObject? Base;
+        internal JsValue Key;
+        internal bool KeyConverted;
+
+        internal PropertyKey ResolveKey()
+        {
+            if (!KeyConverted)
+            {
+                PropertyKey k = Ops.ToPropertyKey(Key);
+                Key = k.ToValue();
+                KeyConverted = true;
+                return k;
+            }
+
+            return Ops.ToPropertyKey(Key);
+        }
+    }
+
+    private static JsValue SuperGetRef(SuperRefBox r, Frame f)
+    {
+        PropertyKey key = r.ResolveKey();
+        if (r.Base is null)
+        {
+            throw Errors.Type("Cannot read properties of null (reading '" + Ops.KeyText(key) + "')");
+        }
+
+        return r.Base.Get(key, f.ThisFrame.This);
+    }
+
+    private static void SuperSetRef(SuperRefBox r, Frame f, JsValue v, bool strict)
+    {
+        PropertyKey key = r.ResolveKey();
+        if (r.Base is null)
+        {
+            throw Errors.Type("Cannot set properties of null (setting '" + Ops.KeyText(key) + "')");
+        }
+
+        if (!r.Base.Set(key, v, f.ThisFrame.This) && strict)
+        {
+            throw Errors.Type(Ops.SetFailureMessage(r.Base, key));
+        }
     }
 
     private static JsValue SuperGet(Frame f, PropertyKey key)
@@ -1162,14 +1229,16 @@ internal static partial class Vm
 
         if (f.Func!.IsDerived)
         {
+            // 10.2.2 [[Construct]] steps 9-13: the callee context has been removed by now, so these errors belong to the caller's realm.
+            Realm callerRealm = f.Caller?.Realm ?? Agent.Current.Realm;
             if (!rv.IsUndefined)
             {
-                throw Errors.Type("Derived constructors may only return object or undefined");
+                throw Errors.In(callerRealm, "TypeError", "Derived constructors may only return object or undefined");
             }
 
             if (f.This.IsTdz)
             {
-                throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+                throw Errors.In(callerRealm, "ReferenceError", "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
             }
         }
 
@@ -1266,6 +1335,7 @@ internal static partial class Vm
 
     private static Frame PrepareDirectEval(Agent ag, Frame f, string src, int flags)
     {
+        Builtins.EnsureCanCompile(f.Realm, CompileStringsKind.DirectEval, [], src, src, [JsValue.FromString(src)]);
         var names = new List<string>();
         for (Env? e = f.Env; e is not null; e = e.Parent)
         {

@@ -185,7 +185,7 @@ internal sealed partial class DateTimeFormatService
         svc.SetPattern(ReplaceHourLetter(pattern, hourLetter, hour is not null));
         svc._skeleton = sk.ToString();
         svc._hourLetter = hourLetter;
-        svc.ResolveFromPattern();
+        svc.ResolveFromPattern(options.Era is not null);
 
         // A range whose dates differ in a field the format does not show gets that field added (year, then month).
         svc._widen = (addYear, addMonth, addDay) => Create(locales, options with
@@ -365,10 +365,11 @@ internal sealed partial class DateTimeFormatService
     }
 
     /// <summary>Reads the resolved component options back from the chosen pattern (ECMA-402 11.1.2: the pattern, not the request, decides).</summary>
-    private void ResolveFromPattern()
+    private void ResolveFromPattern(bool eraRequested)
     {
         Weekday = Scan(Pattern, WeekdayItems);
-        Era = Scan(Pattern, EraItems);
+        // A pattern that carries an era on its own (a calendar whose date patterns write one) does not make era a resolved option.
+        Era = eraRequested ? Scan(Pattern, EraItems) : null;
         Year = Scan(Pattern, YearItems);
         Month = Scan(Pattern, MonthItems);
         Day = Scan(Pattern, DayItems);

@@ -226,6 +226,9 @@ internal sealed class CollationRules
             case "last primary ignorable":
                 // Level-1 ignorables sort after one another by secondary weight; a new element goes past the last.
                 return [new Ce(0, (uint)root.LastPrimaryIgnorableSecondary << Ce.WeightScale, Ce.CommonTertiary, Ce.CommonTertiary, 0)];
+            case "last tertiary ignorable":
+                // A completely ignorable element: characters equated to it are skipped at every level.
+                return [new Ce(0, 0, 0, 0, 0)];
             case "first primary ignorable":
                 return [new Ce(0, 1u << Ce.WeightScale, Ce.CommonTertiary, Ce.CommonTertiary, 0)];
             case "last regular":

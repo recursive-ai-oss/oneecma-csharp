@@ -111,7 +111,8 @@ internal static partial class Vm
         FunctionCode code = fn.Code;
         if (newTarget is null && fn.IsClassConstructor)
         {
-            throw Errors.Type("Class constructor " + code.Name + " cannot be invoked without 'new'");
+            // 10.2.1 [[Call]] step 2.b: the TypeError is created in the callee's realm.
+            throw Errors.In(fn.Realm, "TypeError", "Class constructor " + code.Name + " cannot be invoked without 'new'");
         }
 
         var f = Frame.Obtain(code, fn.Realm);
@@ -521,6 +522,9 @@ internal static partial class Vm
                         case Op.StoreGlobal:
                             StoreGlobal(f, fc.Names[ins.A], st[--sp], ins.B != 0);
                             break;
+                        case Op.GlobalUnbound:
+                            st[sp++] = JsValue.FromBoolean(!f.Realm.GlobalLexicals.ContainsKey(fc.Names[ins.A]) && !f.Realm.Global.HasProperty(new PropertyKey(fc.Names[ins.A])));
+                            break;
                         case Op.TypeofGlobal:
                             st[sp++] = JsValue.FromString(TypeofGlobal(f, fc.Names[ins.A]));
                             break;
@@ -551,7 +555,7 @@ internal static partial class Vm
                             st[sp++] = new JsValue(new DynRefBox { R = ResolveDynamic(f, fc.Names[ins.A]) }, 0);
                             break;
                         case Op.GetDynRef:
-                            st[sp - 1] = LoadFromDyn(((DynRefBox)st[sp - 1].Ref!).R, fc.Names[ins.A], out _, false);
+                            st[sp - 1] = LoadFromDyn(((DynRefBox)st[sp - 1].Ref!).R, fc.Names[ins.A], out _, false, fc.Strict);
                             break;
                         case Op.PutDynRef:
                             {
@@ -580,7 +584,7 @@ internal static partial class Vm
                             st[sp++] = JsValue.FromBoolean(DeleteDynamic(f, fc.Names[ins.A]));
                             break;
                         case Op.DeclareEvalVar:
-                            DeclareEvalVars(f, (GlobalDeclsView)fc.Tables[ins.A]);
+                            DeclareEvalVars(f, (GlobalDeclsView)fc.Tables[ins.A], ins.B == 1);
                             break;
                         case Op.PushScope:
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
@@ -772,8 +776,11 @@ internal static partial class Vm
                         case Op.GetSuper:
                             st[sp++] = SuperGet(f, new PropertyKey(fc.Names[ins.A]));
                             break;
+                        case Op.SuperRefElem:
+                            st[sp - 1] = new JsValue(new SuperRefBox { Base = SuperBase(f, out _), Key = st[sp - 1] }, 0);
+                            break;
                         case Op.GetSuperElem:
-                            st[sp - 1] = SuperGet(f, Ops.ToPropertyKey(st[sp - 1]));
+                            st[sp - 1] = SuperGetRef((SuperRefBox)st[sp - 1].Ref!, f);
                             break;
                         case Op.SetSuper:
                             SuperSet(f, new PropertyKey(fc.Names[ins.A]), st[sp - 1], fc.Strict);
@@ -781,7 +788,7 @@ internal static partial class Vm
                         case Op.SetSuperElem:
                             {
                                 JsValue v = st[--sp];
-                                SuperSet(f, Ops.ToPropertyKey(st[sp - 1]), v, fc.Strict);
+                                SuperSetRef((SuperRefBox)st[sp - 1].Ref!, f, v, fc.Strict);
                                 st[sp - 1] = v;
                                 break;
                             }

@@ -600,6 +600,7 @@ internal static partial class Builtins
         });
         r.Method(proto, WellKnown.HasInstance, "[Symbol.hasInstance]", 1, (t, a, nt) => Ops.Bool(Ops.OrdinaryHasInstance(t, A(a, 0))), PropFlags.None);
         r.ThrowTypeError = new NativeFunction(r, string.Empty, 0, (t, a, nt) => throw Errors.Type("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
+        ((NativeFunction)r.ThrowTypeError).IsThrowTypeError = true;
         r.ThrowTypeError.DefineDirect("length", JsValue.FromNumber(0), PropFlags.None);
         r.ThrowTypeError.DefineDirect("name", Ops.Str(string.Empty), PropFlags.None);
         r.ThrowTypeError.PreventExtensions();
@@ -612,6 +613,7 @@ internal static partial class Builtins
     internal static JsValue DynamicFunction(Realm r, ReadOnlySpan<JsValue> a, JsObject? newTarget, string kind)
     {
         var ps = new StringBuilder();
+        var parameterStrings = new List<string>();
         for (int i = 0; i < a.Length - 1; i++)
         {
             if (i > 0)
@@ -619,12 +621,16 @@ internal static partial class Builtins
                 ps.Append(',');
             }
 
-            ps.Append(Ops.ToStr(a[i]));
+            string one = Ops.ToStr(a[i]);
+            parameterStrings.Add(one);
+            ps.Append(one);
         }
 
         string body = a.Length > 0 ? Ops.ToStr(a[^1]) : string.Empty;
         string prefix = kind switch { "generator" => "function*", "async" => "async function", "asyncGenerator" => "async function*", _ => "function" };
         string src = prefix + " anonymous(" + ps + "\n) {\n" + body + "\n}";
+        // 20.2.1.1.1 step: HostEnsureCanCompileStrings, after the arguments became strings and before anything is parsed.
+        EnsureCanCompile(r, kind switch { "generator" => CompileStringsKind.GeneratorFunction, "async" => CompileStringsKind.AsyncFunction, "asyncGenerator" => CompileStringsKind.AsyncGeneratorFunction, _ => CompileStringsKind.Function }, parameterStrings, body, src, a.ToArray());
         // The parameters and the body must each be valid on their own (no "}) , (function(){" tricks).
         string check1 = "(" + prefix + " (" + ps + "\n) {\n})";
         string check2 = "(" + prefix + " () {\n" + body + "\n})";
