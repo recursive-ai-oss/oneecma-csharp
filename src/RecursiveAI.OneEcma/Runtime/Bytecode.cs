@@ -64,6 +64,9 @@ internal enum Op : byte
     FCmpLocalInt, FCmpSlotInt, FIncLocal, FIncSlot, FAddIntLocal, FAddIntSlot, FLtJf, FLeJf, FGtJf, FGeJf, FStrictEqJf, FStrictNeJf,
     // Fast mode: GetProp of "length", answered without a cache for strings and arrays and otherwise done as GetProp.
     FGetLength,
+    // Fast mode: a statement-level assignment in code that tracks a completion value (Dup, StoreLocal a, StoreLocal c) in one step, and
+    // the same for a local that gets an integer added (LoadLocal a, PushInt k, Add, Dup, StoreLocal a, StoreLocal c).
+    FStore2, FAddIntLocalC,
 
     // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
     DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,

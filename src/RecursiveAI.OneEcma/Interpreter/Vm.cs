@@ -411,6 +411,30 @@ internal static partial class Vm
                                 goto case Op.LoadSlot;
                             }
 
+                        case Op.FStore2:
+                            {
+                                JsValue sv = st[--sp];
+                                st[ins.A] = sv;
+                                st[ins.B] = sv;
+                                pc += 2;
+                                break;
+                            }
+
+                        case Op.FAddIntLocalC:
+                            {
+                                ref JsValue fv = ref st[ins.A];
+                                if (fv.IsNumber)
+                                {
+                                    JsValue nv = JsValue.FromNumber(fv.Num + code[pc].A);
+                                    fv = nv;
+                                    st[ins.B] = nv;
+                                    pc += 5;
+                                    break;
+                                }
+
+                                goto case Op.LoadLocal;
+                            }
+
                         case Op.FIncLocal:
                         case Op.FIncSlot:
                             {

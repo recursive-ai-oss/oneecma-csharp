@@ -829,6 +829,24 @@ internal sealed partial class Compiler
                 }
             }
 
+            if (ops[i].Op == Op.Dup && i + 2 < ops.Length && ops[i + 1].Op == Op.StoreLocal && ops[i + 2].Op == Op.StoreLocal)
+            {
+                // Completion tracking: the value is stored to the variable and to the completion slot.
+                int target = ops[i + 1].A;
+                ops[i].A = target;
+                ops[i].B = ops[i + 2].A;
+                ops[i].Op = Op.FStore2;
+                continue;
+            }
+
+            if (ops[i].Op == Op.LoadLocal && i + 5 < ops.Length && ops[i + 1].Op == Op.PushInt && ops[i + 2].Op == Op.Add
+                && ops[i + 3].Op == Op.Dup && ops[i + 4].Op == Op.StoreLocal && ops[i + 4].A == ops[i].A && ops[i + 5].Op == Op.StoreLocal)
+            {
+                ops[i].B = ops[i + 5].A;
+                ops[i].Op = Op.FAddIntLocalC;
+                continue;
+            }
+
             if (i + 3 >= ops.Length || ops[i].Op is not (Op.LoadSlot or Op.LoadLocal))
             {
                 continue;
