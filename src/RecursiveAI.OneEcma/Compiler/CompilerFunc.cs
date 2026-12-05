@@ -544,7 +544,8 @@ internal sealed partial class Compiler
         {
             // Sloppy eval: var and function declarations go to the caller's variable environment (19.2.1.3 EvalDeclarationInstantiation).
             cs = EnterEvalLexicalScope(program.Scope);
-            Emit(Op.DeclareEvalVar, AddTable(d));
+            // B = 1 when the eval code has a lexical environment of its own, which the var/let conflict walk must skip.
+            Emit(Op.DeclareEvalVar, AddTable(d), cs is null ? 0 : 1);
         }
 
         foreach (FunctionDeclaration fd in TopLevelFunctions(program.Body))

@@ -2,85 +2,17 @@
 # Directory prefixes end in '/', '*' is a glob.
 
 # Language and core built-ins
-annexB/language/expressions/assignmenttargettype/callexpression-as-for-in-lhs.js | core: Annex B call expression as for-in/of target must throw ReferenceError at runtime after evaluating the call
-annexB/language/expressions/assignmenttargettype/callexpression-as-for-of-lhs.js | core: Annex B call expression as for-in/of target must throw ReferenceError at runtime after evaluating the call
-annexB/language/function-code/block-decl-func-skip-arguments.js | core: Annex B.3.2.1 block function named arguments is not hoisted over the arguments object
-language/eval-code/direct/var-env-lower-lex-non-strict.js | core: Annex B.3.4 var/catch-parameter conflict check for eval inside a catch block
-language/statements/for-in/head-lhs-let.js | core: `for (let in obj)` and `for ([let][1] in obj)` assign through a member expression named let
-language/statements/variable/binding-resolution.js | core: `var x = init` inside `with` resolves the binding before evaluating the initializer (14.3.2.1)
-language/statements/try/scope-catch-block-lex-open.js | core: a destructuring catch parameter and the catch block share one scope (14.15.2 needs two)
-built-ins/Function/internals/Call/class-ctor-realm.js | core: cross-realm errors: the TypeError/ReferenceError thrown by [[Call]]/[[Construct]] must come from the callee realm (10.2.1, 10.2.2)
-built-ins/Function/internals/Construct/derived-return-val-realm.js | core: cross-realm errors: the TypeError/ReferenceError thrown by [[Call]]/[[Construct]] must come from the callee realm (10.2.1, 10.2.2)
-built-ins/Function/internals/Construct/derived-this-uninitialized-realm.js | core: cross-realm errors: the TypeError/ReferenceError thrown by [[Call]]/[[Construct]] must come from the callee realm (10.2.1, 10.2.2)
-language/expressions/delete/super-property-uninitialized-this.js | core: delete super[expr] must read the this binding first
-language/eval-code/direct/non-definable-global-var.js | core: global var and function declarations by eval do not follow CanDeclareGlobalVar/CreateGlobalFunctionBinding (19.2.1.3 steps 9-12)
-language/eval-code/direct/var-env-func-init-global-update-configurable.js | core: global var and function declarations by eval do not follow CanDeclareGlobalVar/CreateGlobalFunctionBinding (19.2.1.3 steps 9-12)
-language/eval-code/indirect/non-definable-global-var.js | core: global var and function declarations by eval do not follow CanDeclareGlobalVar/CreateGlobalFunctionBinding (19.2.1.3 steps 9-12)
-language/eval-code/indirect/var-env-func-init-global-update-configurable.js | core: global var and function declarations by eval do not follow CanDeclareGlobalVar/CreateGlobalFunctionBinding (19.2.1.3 steps 9-12)
-language/arguments-object/10.6-13-a-2.js | core: mapped arguments object exotic [[DefineOwnProperty]]/[[Delete]] with non-configurable mapped indices (10.4.4.2, 10.4.4.5); caller/callee accessors on strict functions
-language/arguments-object/10.6-13-a-3.js | core: mapped arguments object exotic [[DefineOwnProperty]]/[[Delete]] with non-configurable mapped indices (10.4.4.2, 10.4.4.5); caller/callee accessors on strict functions
-language/import/import-attributes/json-extensibility-array.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-extensibility-object.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-idempotency.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-value-array.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-value-boolean.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-value-null.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-value-number.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-value-object.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-value-string.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/import/import-attributes/json-via-namespace.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/module-code/import-attributes/allow-nlt-before-with.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/module-code/top-level-await/async-module-does-not-block-sibling-modules.js | core: module evaluation is sequential (no async-module graph ordering) and JSON modules are not supported
-language/identifier-resolution/assign-to-global-undefined.js | core: strict assignment to the non-writable global `undefined` through a property assignment target must throw
-language/expressions/super/prop-expr-getsuperbase-before-topropertykey-getvalue.js | core: super[key] must capture the super base before ToPropertyKey (13.3.7.1 steps 2-7); the VM converts the key first
-language/expressions/super/prop-expr-getsuperbase-before-topropertykey-putvalue-compound-assign.js | core: super[key] must capture the super base before ToPropertyKey (13.3.7.1 steps 2-7); the VM converts the key first
-language/expressions/super/prop-expr-getsuperbase-before-topropertykey-putvalue-increment.js | core: super[key] must capture the super base before ToPropertyKey (13.3.7.1 steps 2-7); the VM converts the key first
-language/expressions/super/prop-expr-getsuperbase-before-topropertykey-putvalue.js | core: super[key] must capture the super base before ToPropertyKey (13.3.7.1 steps 2-7); the VM converts the key first
-built-ins/Promise/try/avoids-wrap-for-subclass.js | core: test expects Promise.try to return the callback result unwrapped; ES2026 text (27.2.4.8) wraps it in a new promise; kept as the spec says
-built-ins/Promise/try/avoids-wrap.js | core: test expects Promise.try to return the callback result unwrapped; ES2026 text (27.2.4.8) wraps it in a new promise; kept as the spec says
-built-ins/Function/15.3.5.4_2-12gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-14gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-75gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-76gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-77gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-78gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-79gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-80gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-81gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-82gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-83gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-84gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-85gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-86gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-87gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-88gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-89gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-90gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-91gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-92gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-built-ins/Function/15.3.5.4_2-93gs.js | core: the legacy `caller` extension on sloppy functions is not implemented (feature caller)
-language/statements/with/get-mutable-binding-binding-deleted-in-get-unscopables-strict-mode.js | core: with-environment GetBindingValue strict-mode ReferenceError after @@unscopables deletes the binding (9.1.1.2.6)
-language/statements/async-generator/yield-star-return-then-getter-ticks.js | core: yield* return(): tick order of the awaited result differs from the spec (27.6.3.8)
 
 # Language and core built-ins (continued)
-language/expressions/dynamic-import/import-attributes/2nd-param-with-enumeration-enumerable.js | core: dynamic import does not read the import attributes object through its enumerable own properties (13.3.10.1)
 
-built-ins/Function/prototype/toString/built-in-function-object.js | core: legacy RegExp accessor names such as `$&` are not valid NativeFunction syntax in Function.prototype.toString
-built-ins/Function/prototype/toString/line-terminator-normalisation-CR.js | runner: the harness include nativeFunctionMatcher.js is not loaded for this test
 
 # array-iterators
 
 # binary-data
 # ArrayBuffer, SharedArrayBuffer, TypedArrays, Uint8Array base64/hex, DataView and Atomics. Every entry is a test that needs something outside this area or a host feature the engine does not have; none is a binary-data defect.
-built-ins/DataView/prototype/byteLength/detached-buffer.js | the pinned test262 follows a change after the 17th edition (an out-of-bounds view reports 0); ECMA-262 17th edition and Node throw TypeError
-built-ins/DataView/prototype/byteLength/resizable-array-buffer-auto.js | the pinned test262 follows a change after the 17th edition (an out-of-bounds view reports 0); ECMA-262 17th edition and Node throw TypeError
-built-ins/DataView/prototype/byteLength/resizable-array-buffer-fixed.js | the pinned test262 follows a change after the 17th edition (an out-of-bounds view reports 0); ECMA-262 17th edition and Node throw TypeError
-built-ins/DataView/prototype/byteOffset/detached-buffer.js | the pinned test262 follows a change after the 17th edition (an out-of-bounds view reports 0); ECMA-262 17th edition and Node throw TypeError
-built-ins/DataView/prototype/byteOffset/resizable-array-buffer-auto.js | the pinned test262 follows a change after the 17th edition (an out-of-bounds view reports 0); ECMA-262 17th edition and Node throw TypeError
-built-ins/DataView/prototype/byteOffset/resizable-array-buffer-fixed.js | the pinned test262 follows a change after the 17th edition (an out-of-bounds view reports 0); ECMA-262 17th edition and Node throw TypeError
 
 # intl
-# Intl (ECMA-402) failures that follow from the data the engine carries: Gregorian calendar, Latin digits, six locales, no European Ordering Rules collation.
+# Intl (ECMA-402) failures that follow from the data the engine carries: Gregorian calendar and six locales.
 intl402/DateTimeFormat/canonicalize-calendar.js | needs the islamic-civil calendar (Gregorian only)
 intl402/DateTimeFormat/prototype/formatToParts/chinese-calendar-dates.js | needs the chinese calendar and relatedYear (Gregorian only)
 intl402/DateTimeFormat/prototype/formatToParts/related-year.js | needs the chinese calendar and relatedYear (Gregorian only)
@@ -89,12 +21,4 @@ intl402/DateTimeFormat/prototype/formatRangeToParts/chinese-calendar-dates.js | 
 intl402/DateTimeFormat/prototype/formatRangeToParts/dangi-calendar-dates.js | needs the dangi calendar and relatedYear (Gregorian only)
 intl402/DateTimeFormat/prototype/formatRangeToParts/pattern-on-calendar.js | needs non-Gregorian calendars
 intl402/DateTimeFormat/prototype/resolvedOptions/resolved-calendar-unicode-extensions-and-options.js | needs the iso8601 calendar (Gregorian only)
-intl402/DateTimeFormat/prototype/format/numbering-system.js | needs Arabic-Indic and other non-Latin digits (Latin only)
-intl402/DateTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/DurationFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/NumberFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/RelativeTimeFormat/prototype/resolvedOptions/resolved-numbering-system-unicode-extensions-and-options.js | needs the arab numbering system (Latin only)
-intl402/NumberFormat/prototype/format/numbering-systems.js | needs non-Latin digits (Latin only)
-intl402/Intl/supportedValuesOf/numberingSystems-with-simple-digit-mappings.js | needs non-Latin digits (Latin only)
-intl402/Collator/prototype/resolvedOptions/resolved-collation-unicode-extensions-and-options.js | needs the eor (European Ordering Rules) root collation, which the carried collation data lacks
 intl402/Segmenter/constructor/constructor/locales-valid.js | asks for the sr locale, which is outside the six supported locales

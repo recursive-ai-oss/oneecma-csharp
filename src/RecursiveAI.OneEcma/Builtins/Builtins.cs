@@ -600,6 +600,7 @@ internal static partial class Builtins
         });
         r.Method(proto, WellKnown.HasInstance, "[Symbol.hasInstance]", 1, (t, a, nt) => Ops.Bool(Ops.OrdinaryHasInstance(t, A(a, 0))), PropFlags.None);
         r.ThrowTypeError = new NativeFunction(r, string.Empty, 0, (t, a, nt) => throw Errors.Type("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
+        ((NativeFunction)r.ThrowTypeError).IsThrowTypeError = true;
         r.ThrowTypeError.DefineDirect("length", JsValue.FromNumber(0), PropFlags.None);
         r.ThrowTypeError.DefineDirect("name", Ops.Str(string.Empty), PropFlags.None);
         r.ThrowTypeError.PreventExtensions();

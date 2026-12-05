@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using RecursiveAI.OneEcma.Unicode;
 
 namespace RecursiveAI.OneEcma;
 
@@ -964,7 +965,43 @@ internal static class Ops
         }
 
         string name = f is NativeFunction nf ? nf.InitialName : f.GetOwnProperty("name", out PropertyDescriptor d) && d.Value.IsString ? d.Value.AsString : string.Empty;
-        return "function " + name + "() { [native code] }";
+        return "function " + NativeFunctionName(name) + "() { [native code] }";
+    }
+
+    /// <summary>
+    /// Makes a built-in's name fit the NativeFunction grammar (20.2.3.5): an optional <c>get</c>/<c>set</c>, then a PropertyName.
+    /// A name that is not an IdentifierName (the legacy RegExp accessor <c>$&amp;</c>) is written as a computed property name holding a string literal, which PropertyName allows.
+    /// </summary>
+    private static string NativeFunctionName(string name)
+    {
+        string prefix = string.Empty;
+        string rest = name;
+        if (name.StartsWith("get ", StringComparison.Ordinal) || name.StartsWith("set ", StringComparison.Ordinal))
+        {
+            prefix = name[..4];
+            rest = name[4..];
+        }
+
+        if (rest.Length == 0 || (rest[0] == '[' && rest[^1] == ']'))
+        {
+            return name;
+        }
+
+        bool valid = true;
+        bool first = true;
+        for (int i = 0; i < rest.Length && valid; i++)
+        {
+            int cp = char.ConvertToUtf32(rest, i);
+            if (cp > 0xFFFF)
+            {
+                i++;
+            }
+
+            valid = first ? CharClass.IsIdStart(cp) || cp is '$' or '_' : CharClass.IsIdContinue(cp) || cp is '$' or '_' or 0x200C or 0x200D;
+            first = false;
+        }
+
+        return valid ? name : prefix + "[\"" + rest.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"]";
     }
 
     /// <summary>The name of the constructor function an object reaches through "constructor", read without running script; empty when there is none.</summary>

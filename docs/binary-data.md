@@ -34,7 +34,7 @@ Normative notes for the binary-data built-ins (ECMA-262 17th edition, clauses 23
 
 ## Deviations and choices
 
-- `DataView.prototype.byteLength`/`byteOffset` on a detached or out-of-bounds view throw `TypeError`, as the 17th edition and Node do. The pinned test262 has tests written for a later text that returns 0; they are listed as documented failures.
+- `DataView.prototype.byteLength`/`byteOffset` on a detached or out-of-bounds view return `+0` (ECMA-262 25.3.4.2 and 25.3.4.3, step 5, current draft). Node throws `TypeError` there; this is a deviation from Node that follows the specification.
 - `Object.freeze`, `Object.preventExtensions` and `Reflect.preventExtensions` fail for views that can change size (length-tracking, or over a resizable `ArrayBuffer`), as 10.4.5.1 requires.
 - `%TypedArray%.prototype.toLocaleString` passes its first two arguments on to each element's `toLocaleString`, as ECMA-402 specifies.
 - Messages for `fromBase64`, `fromHex`, `setFromBase64` and `setFromHex` are the engine's own (Node 24 does not ship these methods): `SyntaxError` with "The input is not valid base64", "The base64 input ends with an incomplete chunk", "The base64 input has non-zero padding bits", "The hex input has an odd length" or "The hex input contains a character that is not a hexadecimal digit".

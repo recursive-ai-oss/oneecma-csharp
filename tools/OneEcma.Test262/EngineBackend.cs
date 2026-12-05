@@ -172,6 +172,31 @@ public sealed class EngineBackend : ITestBackend
             }
         }
 
+        public override IReadOnlyList<string>? SupportedImportAttributes => ["type"];
+
+        public override void HostLoadImportedModule(ModuleLoadRequest request)
+        {
+            string baseDir = Path.GetDirectoryName(request.ReferrerId ?? test.FullPath)!;
+            string full = Path.GetFullPath(Path.IsPathRooted(request.Specifier) ? request.Specifier : Path.Combine(baseDir, request.Specifier));
+            request.Attributes.TryGetValue("type", out string? type);
+            if (!File.Exists(full))
+            {
+                request.NotFound();
+            }
+            else if (type == "json")
+            {
+                request.CompleteJson(full, File.ReadAllText(full));
+            }
+            else if (type is not null)
+            {
+                request.Fail("SyntaxError", "Unsupported import attribute type");
+            }
+            else
+            {
+                request.Complete(new HostModule(full, File.ReadAllText(full)));
+            }
+        }
+
         public override HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes)
         {
             string baseDir = Path.GetDirectoryName(referrerId ?? test.FullPath)!;
