@@ -27,9 +27,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- The function constructors check that the assembled source is exactly one function whose parameters and body end where the given texts end.
 - A logical assignment statement on a plain binding no longer leaves the stack unbalanced.
 - Host results and settled host tasks are charged against the allocation limit once, in recording and replay alike.
+
+## [1.1.4] - 2026-12-05
+
+### Fixed
+
+- **The `Function` constructor checks that its body text is one function body.** The parameter text and the body text are each required to parse on their own (ECMA-262 20.2.1.1.1, CreateDynamicFunction), but body text that closed the function early, such as `new Function('a', '}); f(); (function(){')`, was accepted, and its trailing statements ran when the constructor was called. Such text now throws `SyntaxError` and runs nothing. The same applies to the generator, async and async generator function constructors. Upgrade if you build functions from text you do not fully control.
 
 ## [1.1.3] - 2026-12-04
 
