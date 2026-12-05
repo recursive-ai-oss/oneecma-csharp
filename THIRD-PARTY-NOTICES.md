@@ -115,7 +115,7 @@ Unless specified below, all files in the tz code and data (including
 this LICENSE file) are in the public domain.
 ```
 
-Time zone rules (offsets) are not embedded; at run time the host supplies them (by default through the operating system's time zone data), with one exception: `src/RecursiveAI.OneEcma/Intl/SubMinuteOffsets.Data.cs` lists the periods of zones whose offset has seconds (local mean time before standardization, such as `+00:53:28`), which operating system data rounds to whole minutes. `tools/tzdata-subminute/gen.py` wrote it from the tzdata 2025b source files; the tz database is in the public domain (see above).
+The zone rules themselves are embedded: `src/RecursiveAI.OneEcma/Intl/Data/Generated/tzdb.bin` holds the transitions and the final POSIX rule of every zone and link of tzdata 2025b (https://data.iana.org/time-zones/releases/tzdata2025b.tar.gz, sha256 11810413345fc7805017e27ea9fa4885fd74cd61b2911711ad038f5d28d71474), compiled by `tools/tzdata-embed/gen.py` with the `zic` compiler. The tz database is in the public domain (see above). `src/RecursiveAI.OneEcma/Intl/SubMinuteOffsets.Data.cs` (periods whose offset has seconds, used when a host chooses the operating system's rules) was written from the same release by `tools/tzdata-subminute/gen.py`.
 
 ## Recorded reference output (testdata/)
 

@@ -27,9 +27,9 @@ public interface IJsHost
     string TimeZoneId { get; }
 
     /// <summary>
-    /// The offset of a time zone at one instant, for local time in <c>Date</c> and for Intl. The default reads the machine's
-    /// time zone rules through the BCL; a host overrides it to supply its own rules (a recorded table, a tzdata reader) so a run
-    /// does not depend on the machine.
+    /// The offset of a time zone at one instant, for local time in <c>Date</c> and for Intl. The default reads the IANA time zone
+    /// database embedded in the engine (tzdata 2025b), so the answer is the same on every machine; a host overrides it to supply its
+    /// own rules (the operating system's, a newer release, a recorded table).
     /// </summary>
     /// <param name="zoneId">An IANA zone id such as <c>America/Chicago</c> (normally <see cref="TimeZoneId"/>).</param>
     /// <param name="epochMs">The instant, in milliseconds since the Unix epoch.</param>
@@ -38,7 +38,7 @@ public interface IJsHost
     /// <returns>False when the zone is unknown. Local-time operations of <c>Date</c> then throw a <c>RangeError</c> naming the zone, rather than reading it as UTC.</returns>
     bool TryGetTimeZoneOffset(string zoneId, double epochMs, out int offsetMs, out bool isDaylight)
     {
-        bool known = RecursiveAI.OneEcma.Intl.BclTimeZoneSource.Shared.TryGetOffset(zoneId, epochMs, out RecursiveAI.OneEcma.Intl.TimeZoneOffset o);
+        bool known = RecursiveAI.OneEcma.Intl.TzdbSource.Shared.TryGetOffset(zoneId, epochMs, out RecursiveAI.OneEcma.Intl.TimeZoneOffset o);
         offsetMs = o.OffsetMs;
         isDaylight = o.IsDaylight;
         return known;
