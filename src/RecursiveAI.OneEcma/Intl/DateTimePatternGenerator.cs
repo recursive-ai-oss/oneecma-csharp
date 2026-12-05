@@ -326,7 +326,7 @@ internal sealed class DateTimePatternGenerator
 
     private readonly string[] _fieldNames = new string[DateSkeleton.FieldCount];
 
-    private DateTimePatternGenerator(DataTree data)
+    private DateTimePatternGenerator(DataTree data, CalendarData cal)
     {
         var byKey = new Dictionary<string, int>(StringComparer.Ordinal);
         void Add(string skeletonText, string pattern, bool overwrite)
@@ -358,14 +358,14 @@ internal sealed class DateTimePatternGenerator
         {
             foreach (string kind in new[] { "dateFormats", "timeFormats" })
             {
-                if (data.GetString("gregorian", kind, style) is { } p)
+                if (cal.GetString(kind, style) is { } p)
                 {
                     Add(DateSkeleton.FromTokens(PatternToken.Parse(p)).Key(), p, false);
                 }
             }
         }
 
-        foreach (string key in data.GetKeys("gregorian", "dateTimeFormats", "availableFormats"))
+        foreach (string key in cal.GetOwnKeys("dateTimeFormats", "availableFormats"))
         {
             // "-alt-*" variants are alternative spellings and "-count-*" entries belong to week-based patterns, none of which an option set asks for.
             if (key.Contains("-alt-", StringComparison.Ordinal) || key.Contains("-count-", StringComparison.Ordinal))
@@ -373,7 +373,7 @@ internal sealed class DateTimePatternGenerator
                 continue;
             }
 
-            if (data.GetString("gregorian", "dateTimeFormats", "availableFormats", key) is { } p)
+            if (cal.GetString("dateTimeFormats", "availableFormats", key) is { } p)
             {
                 Add(key, p, true);
             }
@@ -391,15 +391,15 @@ internal sealed class DateTimePatternGenerator
         for (int i = 0; i < 4; i++)
         {
             // The "at time" patterns join a date and a time into one phrase ("July 4, 2024 at 3:00 PM").
-            _dateTimeGlue[i] = data.GetString("gregorian", "dateTimeFormats-atTime", "standard", styles[i]) ?? data.GetString("gregorian", "dateTimeFormats", styles[i]) ?? "{1} {0}";
-            _rangeGlue[i] = data.GetString("gregorian", "dateTimeFormats", styles[i]) ?? "{1} {0}";
+            _dateTimeGlue[i] = cal.GetString("dateTimeFormats-atTime", "standard", styles[i]) ?? cal.GetString("dateTimeFormats", styles[i]) ?? "{1} {0}";
+            _rangeGlue[i] = cal.GetString("dateTimeFormats", styles[i]) ?? "{1} {0}";
         }
 
         // Fields CLDR has no append pattern for (day period, fractional seconds, ...) use the root pattern.
         string?[] names = ["Era", "Year", "Quarter", "Month", "Week", null, "Day-Of-Week", null, null, "Day", null, "Hour", "Minute", "Second", null, "Timezone"];
         for (int i = 0; i < _appendItems.Length; i++)
         {
-            _appendItems[i] = (names[i] is { } n ? data.GetString("gregorian", "dateTimeFormats", "appendItems", n) : null) ?? "{0} ├{2}: {1}┤";
+            _appendItems[i] = (names[i] is { } n ? cal.GetString("dateTimeFormats", "appendItems", n) : null) ?? "{0} ├{2}: {1}┤";
         }
 
         for (int i = 0; i < _fieldNames.Length; i++)
@@ -422,8 +422,13 @@ internal sealed class DateTimePatternGenerator
         return '\0';
     }
 
-    internal static DateTimePatternGenerator For(string dataLocale) =>
-        Cache.GetOrAdd(dataLocale, static l => new DateTimePatternGenerator(CldrData.GetLocale(l)));
+    internal static DateTimePatternGenerator For(string dataLocale, string calendarId = "gregory") =>
+        Cache.GetOrAdd(dataLocale + "|" + calendarId, static key =>
+        {
+            int bar = key.IndexOf('|', StringComparison.Ordinal);
+            DataTree data = CldrData.GetLocale(key[..bar]);
+            return new DateTimePatternGenerator(data, CalendarData.For(data, key[(bar + 1)..]));
+        });
 
     /// <summary>
     /// The best pattern for a skeleton (for example <c>yMMMdhm</c>). Hour widths follow the request.

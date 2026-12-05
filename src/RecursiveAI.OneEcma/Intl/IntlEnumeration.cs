@@ -16,7 +16,7 @@ internal static class IntlEnumeration
         switch (key)
         {
             case "calendar":
-                return ["gregory"];
+                return [.. Calendars.CalendarSystem.Ids];
             case "numberingSystem":
                 return NumberingSystems.Supported;
             case "unit":

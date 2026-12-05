@@ -257,6 +257,12 @@ internal sealed class Generator(string json, string common, string ucd, string t
             result.Members[dest] = sub;
         }
 
+        Calendars.Add(json, loc, result);
+        if (loc == "und" && Calendars.Iso8601(common) is { } iso)
+        {
+            result.Members["cal-iso8601"] = iso;
+        }
+
         return result;
     }
 
