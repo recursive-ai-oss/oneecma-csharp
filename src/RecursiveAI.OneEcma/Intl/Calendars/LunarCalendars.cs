@@ -101,6 +101,7 @@ internal sealed class HebrewCalendar : CalendarSystem
 
     internal override bool IsLeapYear(int year) => Floor.Mod(7L * year + 1, 19) < 7;
     internal override int MonthsInYear(int year) => IsLeapYear(year) ? 13 : 12;
+    internal override int? FixedMonthsPerYear => null;
 
     // Days from the epoch to the molad-based new year (ignoring the postponement of Rosh Hashanah's weekday rules
     // other than the "lo ADU" and molad zaken adjustments handled here).

@@ -187,6 +187,7 @@ internal enum LogTag : byte
     Await = 17,
     Callback = 18,
     CallbackEnd = 19,
+    ZoneTransition = 20,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -314,6 +315,7 @@ internal sealed class LogReader
             case LogTag.Random: Double(); break;
             case LogTag.ZoneId: case LogTag.Locale: Str(); break;
             case LogTag.ZoneOffset: Zigzag(); Next(); break;
+            case LogTag.ZoneTransition: if ((Next() & 2) != 0) { Double(); } break;
             case LogTag.Resolve:
                 if (Next() == 1)
                 {

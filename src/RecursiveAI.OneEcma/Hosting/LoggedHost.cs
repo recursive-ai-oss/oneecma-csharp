@@ -536,6 +536,28 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         return known;
     }
 
+    public bool TryGetTimeZoneTransition(string zoneId, double epochMs, bool forward, out double transitionMs)
+    {
+        if (rec.Replaying)
+        {
+            LogReader r = rec.Expect(LogTag.ZoneTransition);
+            byte flags = r.Next();
+            transitionMs = (flags & 2) != 0 ? r.Double() : double.NaN;
+            return (flags & 1) != 0;
+        }
+
+        bool known = inner.TryGetTimeZoneTransition(zoneId, epochMs, forward, out transitionMs);
+        bool has = !double.IsNaN(transitionMs);
+        rec.Log.Tag(LogTag.ZoneTransition);
+        rec.Log.Byte((byte)((known ? 1 : 0) | (has ? 2 : 0)));
+        if (has)
+        {
+            rec.Log.Double(transitionMs);
+        }
+
+        return known;
+    }
+
     public HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes)
     {
         if (rec.Replaying)

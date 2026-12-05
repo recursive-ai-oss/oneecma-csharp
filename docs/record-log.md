@@ -13,6 +13,7 @@ A record log holds everything a run took from outside the engine, in order, so t
 | `Mono` (5) | `IJsHost.MonotonicMs` read by script (`performance.now`) | double. Limit polling is not recorded: how often it runs depends on fuel, not on the script. |
 | `Random` (6) | `IJsHost.NextRandom` | double |
 | `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale` | string |
+| `ZoneTransition` (20) | `TryGetTimeZoneTransition` | flags byte (1 known, 2 has a transition), then the transition instant as a double when flagged |
 | `ZoneOffset` (9) | `TryGetTimeZoneOffset` | zigzag varint offset in ms, flags byte (1 known, 2 daylight) |
 | `Resolve` (10) | `ResolveModule` | byte 0 none, or 1 then module id and source |
 | `HostCall` (11) | a host function returned or threw | member name, outcome |

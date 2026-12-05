@@ -46,6 +46,9 @@ internal abstract class CalendarSystem
     /// <summary>The first epoch day of an arithmetic year.</summary>
     internal abstract long YearStart(int year);
 
+    /// <summary>The number of months in every year, or null when it varies (leap months).</summary>
+    internal virtual int? FixedMonthsPerYear => 12;
+
     /// <summary>The number of months in an arithmetic year.</summary>
     internal abstract int MonthsInYear(int year);
 
@@ -156,6 +159,13 @@ internal abstract class CalendarSystem
     {
         ry = year; rm = 0; rd = 0;
         long steps = 0;
+        if (FixedMonthsPerYear is int fixedMonths && month is < 4_000_000_000_000L and > -4_000_000_000_000L)
+        {
+            long total = Floor.Div(month - 1, fixedMonths);
+            if (year + total is > 1_000_000_000L or < -1_000_000_000L) return false;
+            ry = (int)(year + total);
+            month = Floor.Mod(month - 1, fixedMonths) + 1;
+        }
         int monthsInYear = MonthsInYear(ry);
         while (month <= 0)
         {
