@@ -31,6 +31,7 @@ internal static partial class Builtins
         SetupDisposal(r);
         SetupReflect(r);
         SetupDate(r);
+        Temporal.Setup(r);
         SetupProxy(r);
         BinaryData.Setup(r);
         SetupHost(r);

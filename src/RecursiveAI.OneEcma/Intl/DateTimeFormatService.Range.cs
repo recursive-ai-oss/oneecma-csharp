@@ -8,7 +8,7 @@ internal sealed partial class DateTimeFormatService
 {
     /// <summary>Formats a range of two instants (ECMA-402 11.5.8 FormatDateTimeRange).</summary>
     /// <exception cref="IntlException">A value is not a valid time value (RangeError).</exception>
-    internal string FormatRange(double start, double end) => Join(FormatRangeToParts(start, end));
+    internal string FormatRange(double start, double end, bool clip = true) => Join(FormatRangeToParts(start, end, clip));
 
     /// <summary>
     /// Formats a range as typed parts, each tagged <c>startRange</c>, <c>endRange</c> or <c>shared</c> (ECMA-402 11.5.10
@@ -17,9 +17,9 @@ internal sealed partial class DateTimeFormatService
     /// pattern (UTS #35, Date Interval Formats).
     /// </summary>
     /// <exception cref="IntlException">A value is not a valid time value (RangeError).</exception>
-    internal List<DateTimePart> FormatRangeToParts(double start, double end)
+    internal List<DateTimePart> FormatRangeToParts(double start, double end, bool clip = true)
     {
-        double a = CheckTime(start), b = CheckTime(end);
+        double a = clip ? CheckTime(start) : Math.Floor(start) + 0.0, b = clip ? CheckTime(end) : Math.Floor(end) + 0.0;
         LocalFields fa = Fields(a), fb = Fields(b);
         bool is12 = HourCycle is "h11" or "h12";
 
@@ -49,7 +49,7 @@ internal sealed partial class DateTimeFormatService
             bool addYear = rank == 1 && !hasYear && (hasDay || addDay);
             if (addYear || addMonth || addDay)
             {
-                return _widen(addYear, addMonth, addDay).FormatRangeToParts(start, end);
+                return _widen(addYear, addMonth, addDay).FormatRangeToParts(start, end, clip);
             }
         }
 

@@ -127,6 +127,7 @@ internal sealed class ChineseCalendar(string id) : CalendarSystem
 
     internal override long YearStart(int year) => Year(year).Starts[0];
     internal override int MonthsInYear(int year) => Year(year).Months;
+    internal override int? FixedMonthsPerYear => null;
     internal override bool IsLeapYear(int year) => Year(year).Months == 13;
     protected override int EstimateYear(long epochDays) => (int)Iso.CivilFromDays(epochDays).Year;
     internal override int DaysInMonth(int year, int month) { YearData y = Year(year); return (int)(y.Starts[month] - y.Starts[month - 1]); }

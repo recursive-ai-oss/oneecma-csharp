@@ -1,0 +1,11 @@
+{
+  "id": "run-073-temporal-duration-mixed-signs",
+  "category": "rt:range",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "RangeError",
+    "message": "Invalid duration: fields must all have the same sign and be within range",
+    "note": "Node prints a generic message with an internal source location for this Temporal error, so only the error name is compared with Node; the message is this engine's"
+  }
+}

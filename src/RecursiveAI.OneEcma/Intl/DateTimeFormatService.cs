@@ -101,9 +101,9 @@ internal sealed partial class DateTimeFormatService
 
     /// <summary>Formats an instant as typed parts (ECMA-402 11.5.5 PartitionDateTimePattern).</summary>
     /// <exception cref="IntlException">The value is not a finite time value within the Date range (RangeError).</exception>
-    internal List<DateTimePart> FormatToParts(double epochMs)
+    internal List<DateTimePart> FormatToParts(double epochMs, bool clip = true)
     {
-        double t = CheckTime(epochMs);
+        double t = clip ? CheckTime(epochMs) : Math.Floor(epochMs) + 0.0;
         return FormatWith(_tokens, t, Fields(t), null);
     }
 

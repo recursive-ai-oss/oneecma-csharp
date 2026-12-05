@@ -119,6 +119,7 @@ internal sealed class CopticFamily(string id) : CalendarSystem
     }
 
     internal override int MonthsInYear(int year) => 13;
+    internal override int? FixedMonthsPerYear => 13;
     internal override bool IsLeapYear(int year) => Floor.Mod(Base(year), 4) == 3;
     protected override int EstimateYear(long epochDays) => (int)(Floor.Div((epochDays - Epoch) * 4, 1461) + 1 + (id == "ethioaa" ? AmeteAlemShift : 0));
     internal override int DaysInMonth(int year, int month) => month < 13 ? 30 : IsLeapYear(year) ? 6 : 5;

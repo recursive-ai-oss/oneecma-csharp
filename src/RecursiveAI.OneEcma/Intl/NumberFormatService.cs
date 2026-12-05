@@ -35,7 +35,11 @@ internal sealed partial class NumberFormatService
     private readonly string _numberNs;
     private readonly string _symbolNs;
 
-    private sealed record Layout(Tok[] Prefix, Tok[] Suffix, Tok[]? NegPrefix, Tok[]? NegSuffix);
+    private sealed record Layout(Tok[] Prefix, Tok[] Suffix, Tok[]? NegPrefix, Tok[]? NegSuffix)
+    {
+        /// <summary>A unit pattern without <c>{0}</c> (Arabic one and two years) stands for the whole value: no number is written.</summary>
+        internal bool OmitNumber { get; init; }
+    }
 
     private sealed record NumberSymbols(string Decimal, string Group, string Plus, string Minus, string Percent, string Exponential, string Infinity, string NaN, string Approximately, int MinGrouping);
 
@@ -313,6 +317,11 @@ internal sealed partial class NumberFormatService
             // Compact percent takes the short percent unit pattern, as ICU does ("123 %" with an ordinary space in French).
             string pattern = Style == "percent" ? UnitPattern("percent", "short", cat) : UnitPattern(Unit!, _unitWidth, cat);
             int at = pattern.IndexOf("{0}", StringComparison.Ordinal);
+            if (at < 0)
+            {
+                return new Layout(UnitTokens(pattern), [], null, null) { OmitNumber = true };
+            }
+
             return new Layout(UnitTokens(pattern[..at]), UnitTokens(pattern[(at + 3)..]), null, null);
         }
 
@@ -713,6 +722,11 @@ internal sealed partial class NumberFormatService
         SignKind sign = Sign(negative, x.IsNaN, isZero);
         Layout layout = GetLayout(cat);
         var pieces = new Pieces();
+        if (layout.OmitNumber)
+        {
+            EmitAffix(layout.Prefix, pieces.OuterPrefix, null);
+            return pieces;
+        }
 
         Tok[] prefix = layout.Prefix, suffix = layout.Suffix;
         bool explicitNegative = false;
