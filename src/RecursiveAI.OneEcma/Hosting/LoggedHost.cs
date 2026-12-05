@@ -136,6 +136,11 @@ internal sealed class Recorder
     private ConditionalWeakTable<JsObject, StrongBox<int>> _ids => _idTable ??= new();
     private int _nextId;
 
+    // The first object numbered is the engine's own global object (number 0), which the engine holds for its whole life anyway.
+    // Keeping it here spares every engine a weak table (a table owns GC handles and a finalizer), so engines that never pass
+    // another object across the boundary never make one.
+    private JsObject? _firstObject;
+
     /// <summary>
     /// Objects (functions included) that crossed between script and .NET, in the order they first did. An event of the log names
     /// them by this number. A recording and its replay cross at the same points (host function entries and results, results of
@@ -213,6 +218,18 @@ internal sealed class Recorder
 
     internal bool TryGetId(JsObject o, out int id)
     {
+        if (ReferenceEquals(o, _firstObject))
+        {
+            id = 0;
+            return true;
+        }
+
+        if (_idTable is null)
+        {
+            id = -1;
+            return false;
+        }
+
         if (_ids.TryGetValue(o, out StrongBox<int>? box))
         {
             id = box.Value;
@@ -238,7 +255,15 @@ internal sealed class Recorder
         }
 
         id = _nextId++;
-        _ids.Add(o, new StrongBox<int>(id));
+        if (id == 0)
+        {
+            _firstObject = o;
+        }
+        else
+        {
+            _ids.Add(o, new StrongBox<int>(id));
+        }
+
         if (Replaying)
         {
             Known.Add(o);
