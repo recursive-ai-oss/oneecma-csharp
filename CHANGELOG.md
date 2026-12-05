@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
 ### Added
 
 - **Fast mode, the new default.** `ScriptEngineOptions.Mode` selects `ExecutionMode.Fast` (an untraced tier with frame-slot locals and fused loop steps) or `ExecutionMode.Friendly`. Values, exceptions, limits, `err.message`, `err.stack`, the record log and the reports are identical in both: an uncaught error in fast mode is explained by replaying the recorded run in friendly mode. Measured rows against another .NET engine are in `docs/benchmarks.md`.
