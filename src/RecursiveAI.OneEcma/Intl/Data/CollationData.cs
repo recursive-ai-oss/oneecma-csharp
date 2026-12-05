@@ -94,6 +94,9 @@ internal sealed class CollationData
     /// <summary>Whether some contraction of the table starts with this code point.</summary>
     internal bool IsContractionStart(int cp) => _contractionStarts.Contains(cp);
 
+    /// <summary>Every single-code-point entry of the table.</summary>
+    internal IReadOnlyDictionary<int, CollationElement[]> Singles => _singles;
+
     /// <summary>The elements of a single code point that has its own table entry; false for implicit weights.</summary>
     internal bool TryGetSingle(int cp, out CollationElement[] elements) => _singles.TryGetValue(cp, out elements!);
 
@@ -159,11 +162,18 @@ internal sealed class CollationData
 
     private void Scan()
     {
+        // The special code points U+FFFE and U+FFFF carry the highest weights and are not regular; implicit weights follow the explicit ones.
+        int implicitBase = Math.Min(ImplicitElements(0x17000)[0].Primary, ImplicitElements(0x4E00)[0].Primary);
         int max = 0, maxVar = 0;
         foreach (CollationElement[] ces in _singles.Values.Concat(_contractions.Values))
         {
             foreach (CollationElement e in ces)
             {
+                if (e.Primary >= implicitBase)
+                {
+                    continue;
+                }
+
                 max = Math.Max(max, e.Primary);
                 if (e.Variable)
                 {

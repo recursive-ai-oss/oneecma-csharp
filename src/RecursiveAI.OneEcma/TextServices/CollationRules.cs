@@ -36,6 +36,27 @@ internal sealed class CollationRules
     internal static void Apply(string rules, CollationTable table, Func<string, string?> import) =>
         new CollationRules(rules, table, import).Run();
 
+    // Context-sensitive mappings, defined once every plain rule is in: the context's own elements stay, followed by the new ones.
+    private readonly List<(string Prefix, string Target, Ce[] Elements)> _prefixed = [];
+
+    private void FlushPrefixed()
+    {
+        foreach (var (prefix, target, elements) in _prefixed)
+        {
+            using var cps = new CodePointBuffer(prefix.Length + target.Length + 2);
+            Normalizer.Decompose(prefix + target, false, cps);
+            if (cps.Span.Length is < 2 or > CollationData.MaxPackedLength)
+            {
+                _table.SkippedRules++;
+                continue;
+            }
+
+            _table.Define(cps.Span, [.. _table.ElementsOf(prefix), .. elements]);
+        }
+
+        _prefixed.Clear();
+    }
+
     private void Run()
     {
         while (true)
@@ -43,6 +64,7 @@ internal sealed class CollationRules
             SkipSpace();
             if (_pos >= _text.Length)
             {
+                FlushPrefixed();
                 return;
             }
 
@@ -359,10 +381,11 @@ internal sealed class CollationRules
                 _pos++;
             }
 
-            if (level == 4)
+            if (level >= 4)
             {
-                // The quaternary level only orders kana and Hangul variants for Japanese and Korean.
-                throw new NotSupportedException("Collation rules: quaternary relations (<<<<) are not supported.");
+                // The quaternary level only orders kana and Hangul variants for Japanese and Korean. ECMA-402 compares at most three
+                // levels, so such a pair is equal there and the relation defines the same weights as its reference.
+                level = 0;
             }
 
             list = Star();
@@ -392,9 +415,17 @@ internal sealed class CollationRules
         }
 
         string? expansion = null;
+        string? prefix = null;
         if (_pos < _text.Length && _text[_pos] == '|')
         {
-            throw new NotSupportedException("Collation rules: prefixes (|) are not supported.");
+            // "x|y": the string y, when it follows x (UTS #35 context-sensitive mappings).
+            _pos++;
+            prefix = target;
+            target = ReadString();
+            if (target.Length == 0)
+            {
+                throw Bad("missing string after '|'");
+            }
         }
 
         if (_pos < _text.Length && _text[_pos] == '/')
@@ -403,7 +434,7 @@ internal sealed class CollationRules
             expansion = ReadString();
         }
 
-        Define(level, target, expansion);
+        Define(level, target, expansion, prefix);
     }
 
     private bool Star()
@@ -477,7 +508,7 @@ internal sealed class CollationRules
                 var sb = new StringBuilder();
                 while (_pos < _text.Length && _text[_pos] != '\'')
                 {
-                    sb.Append(_text[_pos++]);
+                    AppendQuoted(sb);
                 }
 
                 _pos++;
@@ -507,7 +538,7 @@ internal sealed class CollationRules
     }
 
     // Defines target relative to the current reference at the given level (0 equal, 1 primary, 2 secondary, 3 tertiary).
-    private void Define(int level, string target, string? expansion)
+    private void Define(int level, string target, string? expansion, string? prefix = null)
     {
         Ce[] elements = (Ce[])_reference.Clone();
         ref Ce last = ref elements[^1];
@@ -557,6 +588,13 @@ internal sealed class CollationRules
             defined = [.. elements, .. _table.ElementsOf(expansion)];
         }
 
+        if (prefix is not null)
+        {
+            _prefixed.Add((prefix, target, defined));
+            _reference = elements;
+            return;
+        }
+
         using var cps = new CodePointBuffer(target.Length + 2);
         Normalizer.Decompose(target, false, cps);
         _table.Define(cps.Span, defined);
@@ -565,6 +603,25 @@ internal sealed class CollationRules
 
     // A string runs until whitespace or a syntax character. Quotes ('...'), '' and backslash escapes make
     // syntax characters literal.
+    // One character inside quotes; unicode escapes still count as escapes there, as in CLDR rule files.
+    private void AppendQuoted(StringBuilder sb)
+    {
+        char c = _text[_pos];
+        if (c == '\\' && _pos + 1 < _text.Length && _text[_pos + 1] is 'u' or 'U')
+        {
+            int digits = _text[_pos + 1] == 'u' ? 4 : 8;
+            if (_pos + 2 + digits <= _text.Length && int.TryParse(_text.AsSpan(_pos + 2, digits), System.Globalization.NumberStyles.AllowHexSpecifier, null, out int cp) && cp <= 0x10FFFF)
+            {
+                sb.Append(char.ConvertFromUtf32(cp));
+                _pos += 2 + digits;
+                return;
+            }
+        }
+
+        sb.Append(c);
+        _pos++;
+    }
+
     private string ReadString()
     {
         var sb = new StringBuilder();
@@ -583,7 +640,7 @@ internal sealed class CollationRules
 
                 while (_pos < _text.Length && _text[_pos] != '\'')
                 {
-                    sb.Append(_text[_pos++]);
+                    AppendQuoted(sb);
                 }
 
                 if (_pos >= _text.Length)

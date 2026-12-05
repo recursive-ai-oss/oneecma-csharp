@@ -97,7 +97,7 @@ internal sealed record CollatorOptions
 /// Both comparison and sort keys are provided. Keys are byte strings whose ordinary byte comparison equals
 /// <c>Compare</c>, so a caller that sorts many strings, or compares one string many times, builds keys once.
 /// Instances are immutable and thread-safe. Han ideographs sort by code point, not by radical and stroke.
-/// Backwards secondary weights (French Canadian) and reordering of scripts are not supported.
+/// Backwards secondary weights (French Canadian) and script reordering follow the locale's tailoring.
 /// </remarks>
 internal sealed class TextCollator
 {
@@ -106,12 +106,18 @@ internal sealed class TextCollator
     private readonly CollationTable _table;
     private readonly CollatorOptions _options;
     private readonly uint _zeroPrimary;
+    private readonly CollationReorder? _reorder;
 
     private TextCollator(CollationTable table, CollatorOptions options)
     {
         _table = table;
         _options = options;
+        _reorder = CollationReorder.Create(table.Root, table.Reorder);
         _zeroPrimary = table.Root.TryGetSingle('0', out CollationElement[] zero) ? (uint)zero[0].Primary << Ce.PrimaryScale : 0;
+        if (_reorder is not null)
+        {
+            _zeroPrimary = _reorder.Map(_zeroPrimary);
+        }
     }
 
     /// <summary>Creates a collator for a locale.</summary>
@@ -124,6 +130,20 @@ internal sealed class TextCollator
         string[] ids = CandidateIds(locale);
         string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation) ?? DefaultType(ids);
         return new TextCollator(TableFor(ids, type), options);
+    }
+
+    /// <summary>
+    /// The locale's own defaults for the options a tailoring can set: whether punctuation is ignored (<c>[alternate shifted]</c>, Thai) and the
+    /// default <c>caseFirst</c> (<c>upper</c> or <c>lower</c>, or null).
+    /// </summary>
+    internal static (bool IgnorePunctuation, string? CaseFirst) DefaultsFor(string locale, CollatorOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(locale);
+        options ??= new CollatorOptions();
+        string[] ids = CandidateIds(locale);
+        string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation) ?? DefaultType(ids);
+        CollationTable table = TableFor(ids, type);
+        return (table.AlternateShifted, table.CaseFirst);
     }
 
     /// <summary>
@@ -259,9 +279,11 @@ internal sealed class TextCollator
         using var cps = new CodePointBuffer(text.Length + 4);
         Normalizer.Decompose(text, false, cps);
         Span<int> all = cps.Span;
+        int from = output.Count;
         if (!_options.Numeric)
         {
             _table.Append(all, output);
+            _reorder?.Apply(output, from);
             return;
         }
 
@@ -289,6 +311,7 @@ internal sealed class TextCollator
         }
 
         _table.Append(all[segment..], output);
+        _reorder?.Apply(output, from);
     }
 
     // A run of digits becomes: a marker element just below the primary of "0" (numbers sort before any
@@ -431,11 +454,25 @@ internal sealed class TextCollator
             if (strength >= CollationStrength.Secondary)
             {
                 key.Add(0);
-                for (int i = 0; i < all.Length; i++)
+                if (_table.BackwardsSecondary)
                 {
-                    if (all[i].Secondary != 0 && !(shifted && dropped[i]))
+                    // [backwards 2]: secondary weights are compared from the end of the string.
+                    for (int i = all.Length - 1; i >= 0; i--)
                     {
-                        key.AddUInt24(all[i].Secondary + 0x800000u);
+                        if (all[i].Secondary != 0 && !(shifted && dropped[i]))
+                        {
+                            key.AddUInt24(all[i].Secondary + 0x800000u);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        if (all[i].Secondary != 0 && !(shifted && dropped[i]))
+                        {
+                            key.AddUInt24(all[i].Secondary + 0x800000u);
+                        }
                     }
                 }
             }

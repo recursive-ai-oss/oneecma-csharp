@@ -94,9 +94,15 @@ internal static partial class IntlJs
         string co = rl.Keys["co"];
         string defaultSensitivity = "variant";
         string sensitivity = o.Str("sensitivity", "base", "accent", "case", "variant") ?? defaultSensitivity;
-        bool ignorePunctuation = o.Bool("ignorePunctuation") ?? false;
+        var baseOptions = new CollatorOptions { Usage = usage == "search" ? CollationUsage.Search : CollationUsage.Sort, Collation = co.Length == 0 ? null : co };
+        (bool defaultIgnore, string? defaultCaseFirst) = TextCollator.DefaultsFor(rl.DataLocale, baseOptions);
+        bool ignorePunctuation = o.Bool("ignorePunctuation") ?? defaultIgnore;
         bool kn = rl.Keys["kn"] == "true";
         string kf = rl.Keys["kf"];
+        if (kf == "false" && caseFirst is null && defaultCaseFirst is "upper" or "lower" && !rl.Locale.Contains("-kf-", StringComparison.Ordinal))
+        {
+            kf = defaultCaseFirst!;
+        }
 
         var options = new CollatorOptions
         {
