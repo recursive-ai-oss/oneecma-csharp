@@ -1153,7 +1153,7 @@ internal sealed partial class Compiler
         int t = NewTemp();
         Expr(sw.Discriminant);
         Emit(Op.StoreLocal, t);
-        CScope? cs = EnterScope(sw.Scope, canElide: true);
+        CScope? cs = EnterScope(sw.Scope, canElide: !sw.Cases.Any(c => HasUsing(c.Consequent)));
         Control? sc = null;
         if (cs is not null)
         {
