@@ -141,7 +141,6 @@ public sealed partial class ScriptEngine
         bool logged = NoteAwaited(p);
         p.IsHandled = true;
         await PumpAsync(() => p.State != 0, cancellationToken).ConfigureAwait(false);
-        AdoptThread();
         JsValue v = Settled(p);
         EndAwait(logged, v);
         return v;
@@ -161,7 +160,6 @@ public sealed partial class ScriptEngine
         }
 
         await RunUntilIdleAsync(cancellationToken).ConfigureAwait(false);
-        AdoptThread();
         return v;
     }
 
@@ -311,8 +309,7 @@ public sealed partial class ScriptEngine
         while (!PumpStep(done, token, out _))
         {
             await WaitForPostAsync(token).ConfigureAwait(false);
-            AdoptThread();
-        }
+            }
     }
 
     private sealed class HostSynchronizationContext(ScriptEngine engine) : SynchronizationContext
