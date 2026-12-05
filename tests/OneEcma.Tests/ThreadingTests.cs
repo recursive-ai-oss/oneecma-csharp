@@ -129,46 +129,102 @@ public class ThreadingTests
     }
 
     [Fact]
-    public void AnEngineUsedFromAnotherThreadThrowsUntilRebound()
+    public void AnIdleEngineCanBeEnteredFromAnotherThread()
     {
         var engine = new ScriptEngine();
         Assert.Equal("2", engine.ToDisplayString(engine.Evaluate("1 + 1", cancellationToken: TestContext.Current.CancellationToken)));
-        Exception? misuse = null;
-        string? afterRebind = null;
-        var t = new Thread(() =>
-        {
-            try
-            {
-                engine.Evaluate("1", cancellationToken: CancellationToken.None);
-            }
-            catch (Exception e)
-            {
-                misuse = e;
-            }
-
-            engine.Rebind();
-            afterRebind = engine.ToDisplayString(engine.Evaluate("6 * 7", cancellationToken: CancellationToken.None));
-        });
+        string? other = null;
+        var t = new Thread(() => other = engine.ToDisplayString(engine.Evaluate("6 * 7", cancellationToken: CancellationToken.None)));
         t.Start();
         t.Join();
-        InvalidOperationException ex = Assert.IsType<InvalidOperationException>(misuse);
-        Assert.Contains("belongs to another thread", ex.Message, StringComparison.Ordinal);
-        Assert.Equal("42", afterRebind);
+        Assert.Equal("42", other);
 
-        // The creating thread is now the foreigner.
-        Assert.Throws<InvalidOperationException>(() => engine.GetProperty(engine.Global, "x"));
+        // And back again: no thread owns an idle engine.
+        Assert.Equal("3", engine.ToDisplayString(engine.Evaluate("1 + 2", cancellationToken: TestContext.Current.CancellationToken)));
+        engine.Rebind();
     }
 
     [Fact]
-    public void RebindWhileRunningIsRefused()
+    public void EnteringWhileAnotherThreadRunsScriptIsRefused()
     {
         var engine = new ScriptEngine();
-        engine.DefineGlobalFunction("tryRebind", 0, (_, _) =>
+        using var inside = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        engine.DefineGlobalFunction("hold", 0, (_, _) =>
         {
-            Assert.Throws<InvalidOperationException>(engine.Rebind);
+            inside.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(30), CancellationToken.None));
             return JsValue.True;
         });
-        Assert.Equal("true", engine.ToDisplayString(engine.Evaluate("tryRebind()", cancellationToken: TestContext.Current.CancellationToken)));
+        string? result = null;
+        var runner = new Thread(() => result = engine.ToDisplayString(engine.Evaluate("hold()", cancellationToken: CancellationToken.None)));
+        runner.Start();
+        Assert.True(inside.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        try
+        {
+            InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => engine.Evaluate("1", cancellationToken: CancellationToken.None));
+            Assert.Contains("in use on another thread", ex.Message, StringComparison.Ordinal);
+            Assert.Throws<InvalidOperationException>(() => engine.GetProperty(engine.Global, "x"));
+            Assert.Throws<InvalidOperationException>(engine.Rebind);
+        }
+        finally
+        {
+            release.Set();
+            runner.Join();
+        }
+
+        Assert.Equal("true", result);
+        Assert.Equal("2", engine.ToDisplayString(engine.Evaluate("1 + 1", cancellationToken: TestContext.Current.CancellationToken)));
+    }
+
+    /// <summary>A context whose continuations always run on a new thread, the way a multi-threaded context may resume a caller on another pool thread.</summary>
+    private sealed class HoppingContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            var t = new Thread(() =>
+            {
+                SetSynchronizationContext(this);
+                d(state);
+            });
+            t.Start();
+        }
+    }
+
+    [Fact]
+    public async Task ACallerResumedOnAnotherThreadAfterAnAsyncApiCanUseTheEngine()
+    {
+        var engine = new ScriptEngine();
+        var done = new TaskCompletionSource<(int Before, int After, string Value)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new HoppingContext().Post(async _ =>
+        {
+            try
+            {
+                HostOperation op = engine.StartHostOperation();
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(50);
+                    op.Complete();
+                });
+                int before = Environment.CurrentManagedThreadId;
+                await engine.RunUntilIdleAsync();
+
+                // The pump may finish without suspending; Yield makes the hop to another thread certain.
+                await Task.Yield();
+                int after = Environment.CurrentManagedThreadId;
+
+                // A synchronous call on whatever thread the caller resumed on.
+                JsValue v = engine.Evaluate("6 * 7", cancellationToken: CancellationToken.None);
+                done.SetResult((before, after, engine.ToDisplayString(v)));
+            }
+            catch (Exception e)
+            {
+                done.SetException(e);
+            }
+        }, null);
+        (int before, int after, string value) = await done.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.NotEqual(before, after);
+        Assert.Equal("42", value);
     }
 
     [Fact]
