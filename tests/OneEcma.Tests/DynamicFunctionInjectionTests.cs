@@ -2,7 +2,7 @@ namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>
 /// CreateDynamicFunction (ECMA-262 20.2.1.1.1): the parameter text and the body text must each be valid on their own, so text that
-/// closes the parameter list or the body early cannot run anything at construction. All four constructors, both execution modes.
+/// closes the parameter list or the body early cannot run anything at construction. All four constructors.
 /// </summary>
 public sealed class DynamicFunctionInjectionTests
 {
@@ -50,7 +50,8 @@ public sealed class DynamicFunctionInjectionTests
         }
     }
 
-    private static ScriptEngine Make(string mode) => new(new ScriptEngineOptions { Mode = mode == "Fast" ? ExecutionMode.Fast : ExecutionMode.Friendly });
+    // This release line has one execution mode; both rows run the same engine.
+    private static ScriptEngine Make(string mode) => new(new ScriptEngineOptions());
 
     private static string Js(string s) => "'" + s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "'";
 

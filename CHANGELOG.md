@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-05
+
+### Fixed
+
+- **The `Function` constructor checks that its body text is one function body.** The parameter text and the body text are each required to parse on their own (ECMA-262 20.2.1.1.1, CreateDynamicFunction), but body text that closed the function early, such as `new Function('a', '}); f(); (function(){')`, was accepted, and its trailing statements ran when the constructor was called. Such text now throws `SyntaxError` and runs nothing. The same applies to the generator, async and async generator function constructors. Upgrade if you build functions from text you do not fully control.
+
 ## [1.1.3] - 2026-12-04
 
 ### Fixed
