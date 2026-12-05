@@ -121,6 +121,8 @@ What `ScriptEngineOptions.Configure` does runs again in a replay and is not logg
 
 ## The explanation budget
 
+**Allocation accounting across a host call.** A replay does not run a host function (unless it runs again, see above), so the allocation limit must see the same bytes in both runs. A host call is charged once, from the value it returns (`ValueCodec.Charge`). While a host function that a replay does not run is executing, the engine's allocation charges for objects the host builds through the public API (`NewObject`, `NewArray`, interface instances) are skipped, and the replay charges nothing for building the decoded value. A function that runs again in a replay charges as usual in both. The log format is unchanged.
+
 The traced replay that explains an uncaught error (and `Replay` with `Trace` on) has a budget of its own, on top of the limits of the recorded run (fuel, allocation, wall clock) and the host's cancellation token, which it also obeys. The budget is deterministic: it is counted, not timed, so the same run always gives the same report. Work counts one unit per traced operation, four per local previewed, and the number of keys the explainer lists; 500,000,000 units are allowed. Retained counts the entries the tracer keeps alive (a new property origin, object origin, global, filtered array or made date); 1,000,000 are allowed. An object with more than 200 own properties is previewed as `{ N properties }` rather than listed. When either is spent the replay stops with `ReplayResult.Divergence = "the traced replay exceeded its work budget"`; the explanation caller keeps the plain report and adds `= note: explanation unavailable: the explanation exceeded its work budget`. Nothing about the log changes.
 
 ## Messages

@@ -162,6 +162,13 @@ internal sealed class Recorder
     /// <summary>True while a host function body runs and no callback is running: the only place a nested operation event can be written.</summary>
     internal bool InHostFn;
 
+    /// <summary>
+    /// True while a host function body runs that a replay does not run again. What it builds for script is charged once, from the value it
+    /// returns (<see cref="ValueCodec.Charge"/>), in the recording and in the replay alike; charging its own allocations too would make the
+    /// recording reach a memory limit earlier than the replay, which has only the returned value to charge.
+    /// </summary>
+    internal bool HostFnNotRerun;
+
     /// <summary>The error the latest operation of the current host call threw (a recording), so a host call that ends by rethrowing it can say so.</summary>
     internal JsException? LastCallbackError;
 

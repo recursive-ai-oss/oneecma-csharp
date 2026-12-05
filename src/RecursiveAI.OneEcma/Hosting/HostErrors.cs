@@ -230,6 +230,8 @@ internal static class HostCalls
         JsException? previousError = rec.LastCallbackError;
         rec.RegisterKnown(t, a);
         rec.InHostFn = true;
+        bool previousNotRerun = rec.HostFnNotRerun;
+        rec.HostFnNotRerun = !site.Live;
         rec.ForceOpaque = false;
         rec.LastCallbackError = null;
         try
@@ -273,6 +275,7 @@ internal static class HostCalls
             rec.Deferred = previousDeferred;
             rec.Deferring = previousDeferring;
             rec.InHostFn = previousDirect;
+            rec.HostFnNotRerun = previousNotRerun;
             rec.ForceOpaque = previousOpaque;
             rec.LastCallbackError = previousError;
             if (deferred is not null)
@@ -312,7 +315,11 @@ internal static class HostCalls
             throw new ReplayDivergedException(rec.Divergence);
         }
 
-        JsValue v = Recorder.ReadOutcome(r, member, Agent.Current.Realm, out bool opaque, out long taskId, null, lastThrown);
+        // Building the recorded value is the replay's own work; what the call costs the script is charged below from the value, exactly as
+        // the recording charged what the host function returned.
+        bool opaque = false;
+        long taskId = -1;
+        JsValue v = Agent.Current.Diagnose(() => Recorder.ReadOutcome(r, member, Agent.Current.Realm, out opaque, out taskId, null, lastThrown));
         if (opaque)
         {
             throw rec.Diverged("a host result the log carries", LogTag.HostCall);
