@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **Time zone offsets no longer depend on the operating system.** The default host reads an IANA tzdata 2025b database embedded in the engine (105 KB), so `Date`, `Intl` and `Temporal` give the same answers on Windows, macOS and Linux, including offsets with seconds and the far future (the zone's final rule). A host can still supply other rules through `IJsHost.TryGetTimeZoneOffset`.
 - **A watchdog can stop a runaway microtask chain.** `Interrupt()` now also notices a chain of tiny jobs that queue each other (every job boundary is a stop check), drops the jobs the engine's own queue still holds when it ends a run, and replays to the same stop (record log event `Stop`). New `ScriptEngine.ClearInterrupt()` and `IsInterruptPending` withdraw and inspect a request that arrived too late. See "Stopping runaway script" in `docs/host-api.md`.
 
 ## [1.1.3] - 2026-12-04

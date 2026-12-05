@@ -23,9 +23,8 @@ and from past 2200 a year with no change means none (rules repeat yearly there),
 Temporal range cost a few hundred offset calls. A host with exact tz rules overrides the member and answers directly.
 The answer is recorded in the record log as `ZoneTransition` (tag 40) and replays without the host.
 
-Offsets with seconds (local mean time before standardization) are exact: `BclTimeZoneSource` corrects the operating
-system's minute-rounded answer from `Intl/SubMinuteOffsets.Data.cs`, generated from tzdata 2025b by
-`tools/tzdata-subminute/gen.py`. A host may supply its own exact offsets instead.
+Offsets come from the embedded tzdata 2025b (`TzdbSource`), so they have seconds where tzdata does (local mean time before
+standardization) and do not depend on the operating system. A host may supply its own offsets instead.
 
 ## Choices the specifications leave open
 

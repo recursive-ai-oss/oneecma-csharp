@@ -6,7 +6,7 @@ Normative description of `Date` as implemented in `Builtins/Date*.cs`: ECMA-262 
 
 - **Clock:** `IJsHost.CurrentTimeMs()` only (`Date.now`, `new Date()`, `Date()`).
 - **Zone:** `IJsHost.TimeZoneId` names the IANA zone used for local time.
-- **Offsets:** `IJsHost.TryGetTimeZoneOffset(zoneId, epochMs, out offsetMs, out isDaylight)`. A default interface member answers from the BCL time zone rules of the machine; `DefaultHost` exposes it as a virtual method; a host that must not depend on the machine overrides it with its own rules. When it returns false, local time is UTC.
+- **Offsets:** `IJsHost.TryGetTimeZoneOffset(zoneId, epochMs, out offsetMs, out isDaylight)`. The default answers from the IANA time zone database embedded in the engine (tzdata 2025b, `Intl/Data/Generated/tzdb.bin`, 105 KB), so every operating system gives the same offsets; `DefaultHost` exposes it as a virtual method; a host that wants the machine's rules or a newer release overrides it. When it returns false, local time is UTC.
 - The BCL rules cover years 1 to 9999. For later instants the engine asks about the same moment in an equivalent 400-year cycle (calendar and weekday repeat exactly; rules do not change that far out). Before year 1 the BCL answers with its earliest offset.
 
 ## Local time
