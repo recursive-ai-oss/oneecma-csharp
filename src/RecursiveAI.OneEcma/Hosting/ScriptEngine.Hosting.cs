@@ -4,7 +4,7 @@ namespace RecursiveAI.OneEcma;
 
 public sealed partial class ScriptEngine
 {
-    private JsRealm? _mainRealm;
+    private JsRealm _mainRealm = null!;
     private readonly ConcurrentQueue<Action> _inbox = new();
 
     /// <summary>True while a host continuation from the inbox runs and no script it called is on the stack.</summary>
@@ -15,15 +15,14 @@ public sealed partial class ScriptEngine
     private int _pendingHostOps;
 
     /// <summary>The engine's realm, as the low-level host API sees it: create values, define properties, call functions.</summary>
-    public JsRealm MainRealm => _mainRealm ??= new JsRealm(this, _realm);
+    public JsRealm MainRealm => _mainRealm;
 
     /// <summary>Creates another realm in this engine: its own global object and its own copy of every built-in. Values pass between realms freely.</summary>
     /// <returns>The new realm.</returns>
     public JsRealm CreateRealm()
     {
-        NoteNotReplayable("a second realm was created");
-        Realm r = Guard(() => Realm.Create(_agent), default);
-        return new JsRealm(this, r);
+        HostOp(OpKind.CreateRealm, new OpArgs());
+        return _realms[^1];
     }
 
     /// <summary>Installs an exported .NET type in the main realm; shorthand for <c>MainRealm.Install(type)</c>.</summary>
@@ -83,10 +82,12 @@ public sealed partial class ScriptEngine
             return value;
         }
 
-        NoteAwaited(p);
+        bool logged = NoteAwaited(p);
         p.IsHandled = true;
         Pump(() => p.State != 0, true, cancellationToken);
-        return Settled(p);
+        JsValue v = Settled(p);
+        EndAwait(logged, v);
+        return v;
     }
 
     /// <summary>Like <see cref="Await"/>, but does not block the calling thread while a host task runs.</summary>
@@ -100,10 +101,12 @@ public sealed partial class ScriptEngine
             return value;
         }
 
-        NoteAwaited(p);
+        bool logged = NoteAwaited(p);
         p.IsHandled = true;
         await PumpAsync(() => p.State != 0, cancellationToken).ConfigureAwait(false);
-        return Settled(p);
+        JsValue v = Settled(p);
+        EndAwait(logged, v);
+        return v;
     }
 
     /// <summary>Runs a script, then waits for what it started without blocking the thread. If the completion value is a promise (an async function was called) the wait ends when that promise settles and its result is returned; otherwise it ends when the engine is idle (no job queued, no host task running).</summary>

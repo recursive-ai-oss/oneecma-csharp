@@ -16,7 +16,7 @@ These files describe behaviour the specifications leave open, the formats the en
 - [stack-traces.md](stack-traces.md): the `err.stack` format and the frames of a report.
 - [error-help.md](error-help.md): how the `= help:` line of a runtime report is chosen, and the idiom table.
 - [syntax-messages.md](syntax-messages.md): the wording of every syntax and early error, with the script that produces it.
-- [record-log.md](record-log.md): the record log (version 1) that makes runs replayable.
+- [record-log.md](record-log.md): the record log (version 2) that makes runs replayable.
 
 ## Language and built-ins
 
