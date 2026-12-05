@@ -1271,6 +1271,7 @@ internal static partial class Vm
 
     private static Frame PrepareDirectEval(Agent ag, Frame f, string src, int flags)
     {
+        Builtins.EnsureCanCompile(f.Realm, CompileStringsKind.DirectEval, [], src, src, [JsValue.FromString(src)]);
         var names = new List<string>();
         for (Env? e = f.Env; e is not null; e = e.Parent)
         {
