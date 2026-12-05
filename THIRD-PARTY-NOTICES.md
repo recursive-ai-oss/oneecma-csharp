@@ -83,6 +83,8 @@ The embedded locale, collation, normalization, text-segmentation, case-folding a
 
 The Unicode conformance files the tests read (`NormalizationTest.txt`, `GraphemeBreakTest.txt`, `WordBreakTest.txt`, `SentenceBreakTest.txt`, and the `CollationTest_CLDR_*.txt` files of the CLDR common archive) are Unicode data files under the same licence. They are fetched by `tools/locale-data/fetch.sh` for the tests and are not part of the repository or of any package.
 
+The Umm al-Qura month lengths for 1300 to 1600 AH (`src/RecursiveAI.OneEcma/Intl/Calendars/UmalquraTable.cs`) were read by `tools/calendar-data/gen-umalqura.mjs` from the formatted output of a Node.js release, whose calendar data comes from ICU (International Components for Unicode). ICU and its data are distributed under the Unicode License v3 above. The table holds only the published month lengths of the calendar, not ICU code.
+
 ## tc39/source-map-tests (fetched, not vendored)
 
 `SourceMapSpecTests` runs the ECMA-426 conformance data of tc39/source-map-tests, fetched at the commit pinned in `tools/source-map-tests/pin.txt` (`fae1fa49815813088c433e8486e330e8d953a444`). The data is not part of this repository or of any package. Its licence, from that commit (`LICENSE.md`):

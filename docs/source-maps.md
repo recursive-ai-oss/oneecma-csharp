@@ -38,6 +38,10 @@ For each diagnostic the primary span is looked up at its start. No mapping: the 
 - **Original text available** (from `sourcesContent`, or from the host's resolver by URL): the diagnostic is rebuilt over the original `SourceText` named by the source URL. Secondary labels that map into the same source stay labels; those that map elsewhere or nowhere become notes naming the other place or the generated position. Help lines that quote code get " (in the generated code)". The rest of a runtime report is carried over: every stack frame of the generated source moves to the original source (its span and the position `err.stack` reports; locals, async and construct flags travel with it; a frame with no mapping, a host frame and a frame of another source stay as they are), provenance steps move like secondary labels (a step that maps elsewhere or nowhere becomes a note), and the did-you-mean suggestions, which hold no positions, are kept. Suggested fixes and recovery steps are dropped. A note `generated position: file:line:col` is added and `Diagnostic.Mapping` records both places (JSON `mapping`).
 - **Original text not available:** the diagnostic keeps the generated source, with its stack, provenance and suggestions unchanged, and gains a note `original position: file:line:col (the original source text is not available)`, and `Mapping.SpansAreOriginal` is false.
 
+## Stack traces
+
+`ScriptEngine.UseStackSourceMaps` makes `err.stack` and `CaptureStack` print original positions; by default `err.stack` is V8's text for the generated code. See `docs/stack-traces.md`.
+
 ## CLI
 
 `oneecma check <file>` follows a trailing `data:` source map comment, or a map file next to the script named by the comment, only when there is something to report; `--source-map <file>` names the map explicitly. Original sources missing from `sourcesContent` are read from the path the map names. A map that cannot be used adds warnings to the report and never changes the exit code. Repaired source (`--repair`) is not remapped.
