@@ -57,7 +57,7 @@ An object the host made (`NewObject`, `NewArray`, `NewHostObject`, `NewFunction`
 
 ### Operations
 
-Every call .NET makes that can run script is a `Callback` event: kind byte, realm number (0 is the first realm, then in creation order), then the operands of the kind. An operand is a *callback value*: a flag byte, then 0 and data, 1 and an object number, or 2 for a value the log cannot carry.
+Every call .NET makes that can run script is a `Callback` event: kind byte, realm number (0 is the first realm, then in creation order), then the operands of the kind. An operand is a *callback value*: a flag byte, then 0 and data, 1 and an object number, 2 for a value the log cannot carry, or 3 and a length-prefixed byte string for a delivered message (see Messages).
 
 | Kind | Made by | Operands |
 |---|---|---|
@@ -108,6 +108,10 @@ What `ScriptEngineOptions.Configure` does runs again in a replay and is not logg
 
 The traced replay that explains an uncaught error (and `Replay` with `Trace` on) has a budget of its own, on top of the limits of the recorded run (fuel, allocation, wall clock) and the host's cancellation token, which it also obeys. The budget is deterministic: it is counted, not timed, so the same run always gives the same report. Work counts one unit per traced operation, four per local previewed, and the number of keys the explainer lists; 500,000,000 units are allowed. Retained counts the entries the tracer keeps alive (a new property origin, object origin, global, filtered array or made date); 1,000,000 are allowed. An object with more than 200 own properties is previewed as `{ N properties }` rather than listed. When either is spent the replay stops with `ReplayResult.Divergence = "the traced replay exceeded its work budget"`; the explanation caller keeps the plain report and adds `= note: explanation unavailable: the explanation exceeded its work budget`. Nothing about the log changes.
 
+## Messages
+
+A value that a host builds in a worker with `ScriptEngine.Deserialize` and passes to a script callback is written into the `Callback` event as the bytes of its serialized form: the callback value kind byte is `3`, followed by a length-prefixed byte string (the persisted encoding of [structured-clone.md](structured-clone.md)). Kinds 0 (data), 1 (an object script passed to a host function) and 2 (not carried) are as above. A replay deserializes the bytes in its own realm, so the worker replays without the engine that sent the message. A message that carries shared memory or live host objects is not persistable and makes the log not replayable instead.
+
 ## Not replayable
 
 The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason`) only when:
@@ -117,6 +121,7 @@ The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason
 - a property key is a symbol (operations take string keys);
 - the host waits (`Await`) for a promise no entry call returned and gets an object, which cannot be numbered at a replayable point;
 - a host function made a nested `EvaluateAsyncBody`, `EvaluateModule`, `RunJobs` or `Await` (these are entry calls only);
+- the run sent or received a `SharedArrayBuffer` (memory another engine can change, which no log holds);
 - the log outgrew `MaxBytes` (default 8 MiB), or the process ran out of memory.
 
 ## Size

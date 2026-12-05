@@ -117,7 +117,7 @@ public sealed class JsPromise
 /// <see cref="JsException"/> when script code it triggers (a getter, a proxy trap) throws. Call these on the engine's thread, either
 /// inside a host callback or from the code that owns the engine.
 /// </summary>
-public sealed class JsRealm
+public sealed partial class JsRealm
 {
     private readonly Realm _realm;
     private readonly Dictionary<Type, JsHostTypeState> _hostTypes = [];

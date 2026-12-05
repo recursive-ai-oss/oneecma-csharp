@@ -145,8 +145,11 @@ public interface IJsHost
     IReadOnlyList<long>? ReplayWeakCollection() => null;
 
     /// <summary>
-    /// Whether <c>Atomics.wait</c> may suspend the running agent ([[CanBlock]], ECMA-262 9.7). The engine has one agent, so a
-    /// permitted wait can only time out, at once and without sleeping. The default is true.
+    /// Whether <c>Atomics.wait</c> may suspend the running agent ([[CanBlock]], ECMA-262 9.7). Each engine is one agent, so each host answers
+    /// for its own: a window's host returns false (<c>Atomics.wait</c> then throws a <c>TypeError</c>, as in a browser), a worker's returns true.
+    /// On memory that never left the engine a permitted wait can only time out, at once and without sleeping; on a SharedArrayBuffer shared with
+    /// another engine it blocks the thread until a notify, the timeout (on <see cref="MonotonicMs"/>), <see cref="ScriptEngine.Terminate"/> or a limit.
+    /// <c>Atomics.waitAsync</c> never blocks and does not consult this. The default is true.
     /// </summary>
     bool CanBlock => true;
 }

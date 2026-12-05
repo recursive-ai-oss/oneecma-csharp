@@ -292,12 +292,29 @@ internal sealed class Recorder
     // ---- callback values ------------------------------------------------------------------------------
 
     /// <summary>Whether a value can be written as a callback value: data, or an object that has a number.</summary>
-    internal bool Describable(JsValue v) => TryGetKnown(v, out _) || ValueCodec.CanEncode(v, this);
+    internal bool Describable(JsValue v) => TryGetKnown(v, out _) || (v.Ref is JsObject o && _messages.TryGetValue(o, out _)) || ValueCodec.CanEncode(v, this);
+
+    // Values built by structured deserialization (a message delivered to this engine), with the bytes they came from. A callback that
+    // receives one logs those bytes (kind 3), so a replay rebuilds the same value without the engine that sent it.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, SerializedValue> _messages = new();
+
+    internal void NoteMessage(JsValue value, SerializedValue data)
+    {
+        if (value.Ref is JsObject o && data.IsPersistable && !Replaying)
+        {
+            _messages.AddOrUpdate(o, data);
+        }
+    }
 
     /// <summary>Writes a value as a flag byte then data (0), an object number (1), or nothing for a value the log cannot carry (2), which makes the host call run again in a replay.</summary>
     internal void WriteCv(JsValue v)
     {
-        if (TryGetKnown(v, out int id))
+        if (v.Ref is JsObject mo && _messages.TryGetValue(mo, out SerializedValue? message))
+        {
+            Log.Byte(3);
+            Log.Blob(message.Bytes.Span);
+        }
+        else if (TryGetKnown(v, out int id))
         {
             Log.Byte(1);
             Log.Varint((ulong)id);
@@ -322,6 +339,8 @@ internal sealed class Recorder
                 return ValueCodec.Decode(r, realm, this);
             case 1:
                 return JsValue.FromObject(ById(checked((int)r.Varint())));
+            case 3:
+                return StructuredDeserializer.Run(realm.Agent, realm, SerializedValue.FromBytes(r.Blob()), new StructuredCloneOptions(), false, null, out _);
             default:
                 // The recorded run held a value the log cannot carry; only the host function that made it can, and it runs again.
                 return default;
