@@ -176,7 +176,7 @@ internal static partial class Builtins
         if (async)
         {
             // 27.4.3.4: an async method, so a bad receiver rejects instead of throwing.
-            disposeFn = r.Method(proto, "disposeAsync", 0, (t, a, nt) =>
+            disposeFn = r.MethodNow(proto, "disposeAsync", 0, (t, a, nt) =>
             {
                 PromiseObject p = Promises.NewPromise(r);
                 try
@@ -206,7 +206,7 @@ internal static partial class Builtins
         }
         else
         {
-            disposeFn = r.Method(proto, "dispose", 0, (t, a, nt) =>
+            disposeFn = r.MethodNow(proto, "dispose", 0, (t, a, nt) =>
             {
                 DisposableStackObject s = This(t, "dispose");
                 if (s.Disposed)

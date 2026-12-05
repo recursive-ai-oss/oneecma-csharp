@@ -56,6 +56,7 @@ internal sealed partial class Realm
         Agent? old = Agent.Enter(Agent);
         Realm saved = Agent.Realm;
         Agent.Realm = this;
+        _fillDepth++;
         try
         {
             Builtins.FillArea(this, area);
@@ -64,8 +65,26 @@ internal sealed partial class Realm
         {
             Agent.Realm = saved;
             Agent.Leave(old);
+            if (--_fillDepth == 0 && _filled is not null)
+            {
+                // The objects built meanwhile keep methods outstanding; changes to them now go through Realize.
+                List<MethodTable> tables = _filled;
+                _filled = null;
+                foreach (MethodTable t in tables)
+                {
+                    t.Seal();
+                }
+            }
         }
     }
+
+    private int _fillDepth;
+    private List<MethodTable>? _filled;
+
+    /// <summary>True while an area is being built, which is when built-in methods are recorded instead of created.</summary>
+    internal bool Filling => _fillDepth > 0;
+
+    internal void NoteFilled(MethodTable table) => (_filled ??= []).Add(table);
 
     /// <summary>Creates every area, in the original order.</summary>
     internal void EnsureAllAreas()
@@ -110,8 +129,29 @@ internal sealed class ShellContents : PendingContents
 
     internal override Shape? Resolve(Shape shape, PropertyKey key)
     {
+        // Most misses on these two prototypes are lookups that walk the prototype chain for a name nobody defines (toJSON, then, a data key).
+        // The names the area gives each of them are fixed, so a name outside them is absent without building the area.
+        if (!_begun && !Defines(_area, key))
+        {
+            return null;
+        }
+
         Complete();
         return _owner.Shape;
+    }
+
+    /// <summary>Whether the Object or Function area gives <c>Object.prototype</c> or <c>Function.prototype</c> this key. A test compares the lists with what the areas create.</summary>
+    internal static bool Defines(Area area, PropertyKey key)
+    {
+        if (key.Ref is string name)
+        {
+            return area == Area.Object
+                ? name is "constructor" or "__defineGetter__" or "__defineSetter__" or "hasOwnProperty" or "__lookupGetter__" or "__lookupSetter__" or "isPrototypeOf"
+                    or "propertyIsEnumerable" or "toString" or "valueOf" or "__proto__" or "toLocaleString"
+                : name is "length" or "name" or "constructor" or "apply" or "bind" or "call" or "toString" or "caller" or "arguments";
+        }
+
+        return area == Area.Function && ReferenceEquals(key.Ref, WellKnown.HasInstance);
     }
 
     internal override void Complete()

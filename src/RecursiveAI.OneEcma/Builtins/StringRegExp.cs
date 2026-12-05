@@ -31,7 +31,7 @@ internal static partial class RegExpBuiltins
     {
         JsObject proto = r.StringPrototype;
 
-        r.Method(proto, "match", 1, (t, a, nt) =>
+        r.MethodNow(proto, "match", 1, (t, a, nt) =>
         {
             RequireCoercible(t, "match");
             JsValue regexp = Ops.Arg(a, 0);
@@ -49,7 +49,7 @@ internal static partial class RegExpBuiltins
             return Ops.Invoke(JsValue.FromObject(rx), new PropertyKey(WellKnown.Match), [Ops.Str(s)]);
         });
 
-        r.Method(proto, "matchAll", 1, (t, a, nt) =>
+        r.MethodNow(proto, "matchAll", 1, (t, a, nt) =>
         {
             RequireCoercible(t, "matchAll");
             JsValue regexp = Ops.Arg(a, 0);
@@ -72,7 +72,7 @@ internal static partial class RegExpBuiltins
             return Ops.Invoke(JsValue.FromObject(rx), new PropertyKey(WellKnown.MatchAll), [Ops.Str(s)]);
         });
 
-        r.Method(proto, "replace", 2, (t, a, nt) =>
+        r.MethodNow(proto, "replace", 2, (t, a, nt) =>
         {
             RequireCoercible(t, "replace");
             JsValue searchValue = Ops.Arg(a, 0);
@@ -103,7 +103,7 @@ internal static partial class RegExpBuiltins
             return Ops.Str(string.Concat(str.AsSpan(0, position), replacement, str.AsSpan(position + searchString.Length)));
         });
 
-        r.Method(proto, "replaceAll", 2, (t, a, nt) =>
+        r.MethodNow(proto, "replaceAll", 2, (t, a, nt) =>
         {
             RequireCoercible(t, "replaceAll");
             JsValue searchValue = Ops.Arg(a, 0);
@@ -160,7 +160,7 @@ internal static partial class RegExpBuiltins
             return Ops.Str(result.ToString());
         });
 
-        r.Method(proto, "search", 1, (t, a, nt) =>
+        r.MethodNow(proto, "search", 1, (t, a, nt) =>
         {
             RequireCoercible(t, "search");
             JsValue regexp = Ops.Arg(a, 0);
@@ -178,7 +178,7 @@ internal static partial class RegExpBuiltins
             return Ops.Invoke(JsValue.FromObject(rx), new PropertyKey(WellKnown.Search), [Ops.Str(s)]);
         });
 
-        r.Method(proto, "split", 2, (t, a, nt) =>
+        r.MethodNow(proto, "split", 2, (t, a, nt) =>
         {
             RequireCoercible(t, "split");
             JsValue separator = Ops.Arg(a, 0);

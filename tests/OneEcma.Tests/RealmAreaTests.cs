@@ -98,6 +98,7 @@ public class RealmAreaTests
                 string path = names[o];
                 var keys = new List<PropertyKey>();
                 o.OwnKeys(keys);
+                Assert.True(keys.Count == keys.Distinct().Count(), path + " repeats " + string.Join(",", keys.GroupBy(k => k).Where(g => g.Count() > 1).Select(g => KeyText(g.Key))));
 
                 // First pass names the children so a self-reference prints the path the object was first found at.
                 var descs = new List<(PropertyKey Key, PropertyDescriptor Desc)>();
@@ -268,6 +269,18 @@ public class RealmAreaTests
         }
 
         Assert.Equal(File.ReadAllText(path), Dump(NewRealm(test262Host: true)).Replace("global GlobalObject ", "global JsObject "));
+    }
+
+    [Fact]
+    public void ShellKeyListsAreWhatTheAreasCreate()
+    {
+        Realm r = Sequential(test262Host: true);
+        foreach ((JsObject o, Area area) in new[] { (r.ObjectPrototype, Area.Object), (r.FunctionPrototype, Area.Function) })
+        {
+            var keys = new List<PropertyKey>();
+            o.OwnKeys(keys);
+            Assert.All(keys, k => Assert.True(ShellContents.Defines(area, k), area + " " + KeyText(k)));
+        }
     }
 
     [Fact]

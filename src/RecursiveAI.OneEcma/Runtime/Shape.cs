@@ -90,6 +90,9 @@ internal sealed class Shape
         internal PropertyKey Key;
         internal PropFlags Flags;
         internal bool Deleted;
+
+        /// <summary>The slot still holds nothing: its value is created from the object's <see cref="MethodTable"/> the first time the key is found.</summary>
+        internal bool Deferred;
     }
 
     internal Shape? Parent { get; }
@@ -119,9 +122,14 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
-            if (_dictIndex is not null && _dictIndex.TryGetValue(key, out int i))
+            if (TryFindEntry(key, out int i))
             {
                 flags = _entries![i].Flags;
+                if (Pending is MethodTable methods)
+                {
+                    methods.Found(this, i);
+                }
+
                 return i;
             }
 
@@ -177,11 +185,69 @@ internal sealed class Shape
         return -1;
     }
 
+    /// <summary>Finds a key of a dictionary shape. Until the key index exists the first few lookups scan the entries.</summary>
+    private bool TryFindEntry(PropertyKey key, out int slot)
+    {
+        if (_dictIndex is null && _entries is { Count: > 0 } entries && (_lookups < 8 || Pending is MethodTable { Open: true }))
+        {
+            if (_lookups < 8)
+            {
+                _lookups++;
+            }
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                DictEntry e = entries[i];
+                if (!e.Deleted && e.Key.Equals(key))
+                {
+                    slot = i;
+                    return true;
+                }
+            }
+
+            slot = -1;
+            return false;
+        }
+
+        if (_dictIndex is null && _entries is not { Count: > 0 })
+        {
+            slot = -1;
+            return false;
+        }
+
+        return EnsureIndex().TryGetValue(key, out slot);
+    }
+
+    private Dictionary<PropertyKey, int> EnsureIndex()
+    {
+        if (_dictIndex is null)
+        {
+            int n = _entries?.Count ?? 0;
+            var m = new Dictionary<PropertyKey, int>(n + 4, PropertyKeyComparer.Instance);
+            for (int i = 0; i < n; i++)
+            {
+                if (!_entries![i].Deleted)
+                {
+                    m[_entries[i].Key] = i;
+                }
+            }
+
+            _dictIndex = m;
+        }
+
+        return _dictIndex;
+    }
+
     private int LookupDictionary(PropertyKey key, out PropFlags flags)
     {
-        if (_dictIndex is not null && _dictIndex.TryGetValue(key, out int i))
+        if (TryFindEntry(key, out int i))
         {
             flags = _entries![i].Flags;
+            if (Pending is MethodTable methods)
+            {
+                methods.Found(this, i);
+            }
+
             return i;
         }
 
@@ -207,8 +273,7 @@ internal sealed class Shape
         {
             // A shape that starts out empty and pending allocates its table when the first property arrives.
             _entries ??= [];
-            _dictIndex ??= new Dictionary<PropertyKey, int>(PropertyKeyComparer.Instance);
-            _dictIndex[key] = _entries.Count;
+            EnsureIndex()[key] = _entries.Count;
             _entries.Add(new DictEntry { Key = key, Flags = flags });
             Count++;
             _live++;
@@ -248,6 +313,52 @@ internal sealed class Shape
         next = new Shape(this, key, flags, null, false);
         _transitions[(key, (byte)flags)] = next;
         return next;
+    }
+
+    /// <summary>Adds a key to a dictionary shape whose value is created later (see <see cref="MethodTable"/>); returns its slot.</summary>
+    internal int AddDeferred(PropertyKey key, PropFlags flags)
+    {
+        // The key index is built when a lookup needs it: an object that is only ever asked for one method never pays for a hash table.
+        _entries ??= new List<DictEntry>(16);
+        int slot = _entries.Count;
+        if (_dictIndex is not null)
+        {
+            _dictIndex[key] = slot;
+        }
+
+        _entries.Add(new DictEntry { Key = key, Flags = flags, Deferred = true });
+        Count++;
+        _live++;
+        return slot;
+    }
+
+    internal bool IsDeferred(int slot) => _entries![slot].Deferred;
+
+    internal void ClearDeferred(int slot)
+    {
+        DictEntry e = _entries![slot];
+        e.Deferred = false;
+        _entries[slot] = e;
+    }
+
+    /// <summary>
+    /// The ordinary shape with the same keys, attributes and prototype, in the same slot order, or null when a deleted slot makes the
+    /// orders differ. A built-in object leaves dictionary mode this way once it is used enough for inline caches to matter.
+    /// </summary>
+    internal Shape? ToChain()
+    {
+        if (!IsDictionary || _live != Count)
+        {
+            return null;
+        }
+
+        Shape r = RootFor(Proto);
+        foreach (DictEntry e in _entries ?? [])
+        {
+            r = r.Add(e.Key, e.Flags);
+        }
+
+        return r;
     }
 
     /// <summary>Keys in creation order (live properties only).</summary>
@@ -296,12 +407,12 @@ internal sealed class Shape
     internal bool IsDeleted(int slot) => IsDictionary && _entries![slot].Deleted;
 
     /// <summary>A private dictionary-mode copy with the same keys, attributes and prototype.</summary>
-    internal Shape ToDictionary()
+    internal Shape ToDictionary(bool lazyIndex = false)
     {
         var d = new Shape(null, default, 0, Proto, true)
         {
-            _entries = new List<DictEntry>(Count + 4),
-            _dictIndex = new Dictionary<PropertyKey, int>(Count + 4, PropertyKeyComparer.Instance),
+            _entries = new List<DictEntry>(lazyIndex ? Math.Max(16, Count + 8) : Count + 4),
+            _dictIndex = lazyIndex ? null : new Dictionary<PropertyKey, int>(Count + 4, PropertyKeyComparer.Instance),
         };
         var keys = new List<PropertyKey>(Count);
         var flags = new List<PropFlags>(Count);
@@ -313,7 +424,11 @@ internal sealed class Shape
 
         for (int i = keys.Count - 1; i >= 0; i--)
         {
-            d._dictIndex[keys[i]] = d._entries.Count;
+            if (d._dictIndex is not null)
+            {
+                d._dictIndex[keys[i]] = d._entries.Count;
+            }
+
             d._entries.Add(new DictEntry { Key = keys[i], Flags = flags[i] });
         }
 
@@ -335,7 +450,7 @@ internal sealed class Shape
         DictEntry e = _entries![slot];
         e.Deleted = true;
         _entries[slot] = e;
-        _dictIndex!.Remove(e.Key);
+        EnsureIndex().Remove(e.Key);
         _live--;
         if (StartsWithDigit(e.Key))
         {
@@ -350,12 +465,12 @@ internal sealed class Shape
     {
         var map = new List<int>(_live);
         var ne = new List<DictEntry>(_live);
-        _dictIndex!.Clear();
+        EnsureIndex().Clear();
         for (int i = 0; i < _entries!.Count; i++)
         {
             if (!_entries[i].Deleted)
             {
-                _dictIndex[_entries[i].Key] = ne.Count;
+                _dictIndex![_entries[i].Key] = ne.Count;
                 ne.Add(_entries[i]);
                 map.Add(i);
             }

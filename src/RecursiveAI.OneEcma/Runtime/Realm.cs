@@ -224,14 +224,34 @@ internal sealed partial class Realm
         return new(this, name, length, fn);
     }
 
-    internal NativeFunction Method(JsObject target, string name, int length, NativeFn fn)
+    /// <summary>
+    /// Defines a built-in method. While an area is being built the function object is not made: it is created when the key is first found
+    /// (see <see cref="MethodTable"/>). A caller that needs the function object itself uses <c>MethodNow</c>.
+    /// </summary>
+    internal void Method(JsObject target, string name, int length, NativeFn fn)
+    {
+        if (!MethodTable.TryAdd(this, target, new PropertyKey(name), name, length, fn, PropFlags.Hidden))
+        {
+            MethodNow(target, name, length, fn);
+        }
+    }
+
+    internal NativeFunction MethodNow(JsObject target, string name, int length, NativeFn fn)
     {
         var f = new NativeFunction(this, name, length, fn);
         target.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden);
         return f;
     }
 
-    internal NativeFunction Method(JsObject target, JsSymbol sym, string name, int length, NativeFn fn, PropFlags flags = PropFlags.Hidden)
+    internal void Method(JsObject target, JsSymbol sym, string name, int length, NativeFn fn, PropFlags flags = PropFlags.Hidden)
+    {
+        if (!MethodTable.TryAdd(this, target, new PropertyKey(sym), name, length, fn, flags))
+        {
+            MethodNow(target, sym, name, length, fn, flags);
+        }
+    }
+
+    internal NativeFunction MethodNow(JsObject target, JsSymbol sym, string name, int length, NativeFn fn, PropFlags flags = PropFlags.Hidden)
     {
         var f = new NativeFunction(this, name, length, fn);
         target.DefineDirect(new PropertyKey(sym), JsValue.FromObject(f), flags);

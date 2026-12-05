@@ -298,7 +298,7 @@ internal static partial class RegExpBuiltins
     private static void SetupPrototype(Realm r, JsObject proto)
     {
         RegExpRealmData d = r.RegExpData;
-        d.ExecFunction = r.Method(proto, "exec", 1, (t, a, nt) =>
+        d.ExecFunction = r.MethodNow(proto, "exec", 1, (t, a, nt) =>
         {
             JsRegExp rx = ThisRegExp(t, "exec");
             return BuiltinExec(rx, Ops.ToStr(Ops.Arg(a, 0)));
