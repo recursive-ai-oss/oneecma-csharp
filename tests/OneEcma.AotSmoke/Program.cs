@@ -113,9 +113,24 @@ DateTimeFormatService range = DateTimeFormatService.Create(["de"], new DateTimeF
 string between = range.FormatRange(1720105509123, 1720105509123 + (3 * 86400000.0));
 DurationFormatService dur = DurationFormatService.Create(["en"], new DurationFormatOptions { Style = "digital" }, "en-US");
 string clock = dur.Format(DurationRecord.Create([null, null, null, null, 1, 2, 3, null, null, null]));
-if (when != "Thursday, July 4, 2024 at 11:05:09 AM EDT" || between != "4.–7. Juli 2024" || clock != "1:02:03")
+if (when != "Thursday, July 4, 2024 at 11:05:09 AM EDT" || between != "4.–7. Juli 2024" || clock != "1:02:03")
 {
     Console.Error.WriteLine($"smoke: date-time {when} | {between} | {clock}");
+    return 1;
+}
+
+// Dictionary word segmentation and a locale outside the six core ones, read from the embedded data.
+var thai = new List<string>();
+string thaiText = "ภาษาไทยเป็นภาษาราชการ";
+foreach (TextSegment s in TextSegmenter.Enumerate(thaiText, SegmentGranularity.Word, dictionary: true))
+{
+    thai.Add(thaiText[s.Start..s.End]);
+}
+
+NumberFormatService hiNf = NumberFormatService.Create(["hi"], new NumberFormatOptions { NumberingSystem = "deva" }, "en-US");
+if (thai.Count != 5 || hiNf.Format(1234567.5) != "१२,३४,५६७.५")
+{
+    Console.Error.WriteLine($"smoke: dictionary or locale data {thai.Count} {hiNf.Format(1234567.5)}");
     return 1;
 }
 
