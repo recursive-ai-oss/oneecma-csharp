@@ -78,6 +78,23 @@ internal static class CldrData
         }
     }
 
+    private static readonly Dictionary<string, WordDictionary> Dictionaries = new(StringComparer.Ordinal);
+
+    /// <summary>The word list used for dictionary word segmentation: <c>thai</c>, <c>lao</c>, <c>khmer</c>, <c>myanmar</c> or <c>cj</c>.</summary>
+    internal static WordDictionary Dictionary(string name)
+    {
+        lock (Gate)
+        {
+            if (!Dictionaries.TryGetValue(name, out WordDictionary? d))
+            {
+                d = WordDictionary.Open(Load("dict-" + name + ".bin"));
+                Dictionaries[name] = d;
+            }
+
+            return d;
+        }
+    }
+
     /// <summary>
     /// Maps a canonical locale tag to the stored locale whose data serves it. Candidates are the tag and its
     /// likely-subtags expansion (<c>zh-TW</c> is <c>zh-Hant-TW</c>), each cut back one subtag at a time (ECMA-402
