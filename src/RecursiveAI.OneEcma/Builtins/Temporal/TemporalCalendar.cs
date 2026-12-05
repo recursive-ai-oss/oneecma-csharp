@@ -232,6 +232,23 @@ internal static partial class Temporal
     /// <summary>CalendarResolveFields for a date, year-month or month-day: merges era/eraYear into year and checks month against monthCode.</summary>
     internal static void ResolveFields(string calendar, CalFields f, string type)
     {
+        if (IsIso(calendar))
+        {
+            // CalendarResolveFields for the ISO calendar: missing fields are TypeErrors, bad month codes RangeErrors.
+            if (type != "month-day" && f.Year is null) throw Errors.Type("Missing required property \"year\"");
+            if (type != "year-month" && f.Day is null) throw Errors.Type("Missing required property \"day\"");
+            if (f.Month is null && f.MonthCode is null) throw Errors.Type("Missing required property \"month\" (or \"monthCode\")");
+            if (f.MonthCode is { } isoCode)
+            {
+                if (!MonthCodes.TryParse(isoCode, out int isoMonth, out bool isoLeap) || isoLeap || isoMonth is < 1 or > 12)
+                    throw Errors.Range($"Invalid monthCode \"{isoCode}\" for the iso8601 calendar");
+                if (f.Month is { } given && given != isoMonth) throw Errors.Range($"The month {given} does not match monthCode \"{isoCode}\"");
+                f.Month = isoMonth;
+            }
+
+            return;
+        }
+
         bool eras = CalendarHasEras(calendar);
         CalendarSystem cal = Cal(calendar);
         bool needsYear = type != "month-day" || f.MonthCode is null || f.Month is not null;
@@ -268,6 +285,27 @@ internal static partial class Temporal
                 f.Month = month;
             }
         }
+    }
+
+    internal static readonly string[] YearMonthFieldNames = ["year", "month", "monthCode"];
+
+    /// <summary>CalendarDateFromFields.</summary>
+    internal static IsoDate CalendarDateFromFields(string calendar, CalFields f, Overflow overflow)
+    {
+        ResolveFields(calendar, f, "date");
+        IsoDate d = FieldsToIsoDate(calendar, f, overflow);
+        if (!DateWithinLimits(d)) throw Errors.Range("Date out of range: the result is outside the range of valid dates (-271821-04-19 to +275760-09-13)");
+        return d;
+    }
+
+    /// <summary>CalendarYearMonthFromFields: the reference date is the first day of the month.</summary>
+    internal static IsoDate CalendarYearMonthFromFields(string calendar, CalFields f, Overflow overflow)
+    {
+        f.Day = 1;
+        ResolveFields(calendar, f, "year-month");
+        IsoDate d = FieldsToIsoDate(calendar, f, overflow);
+        if (!YearMonthWithinLimits(d.Year, d.Month)) throw Errors.Range("Invalid year-month: outside the range of valid dates");
+        return d;
     }
 
     /// <summary>CalendarDateToISO: validates the resolved fields in the calendar and converts to an ISO date.</summary>

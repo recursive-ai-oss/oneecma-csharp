@@ -308,8 +308,7 @@ internal static partial class Temporal
         bool dashes = c.Peek == '-' && c.PeekAt(1) == '-';
         if (dashes) c.I += 2;
         if (!c.Digits(2, out int month)) return null;
-        bool dash = c.Eat('-');
-        if (dash && !dashes) return null;
+        c.Eat('-');
         if (!c.Digits(2, out int day)) return null;
         p.Month = month; p.Day = day;
         if (!ParseAnnotations(c, p, true) || !c.End) return null;
@@ -337,7 +336,7 @@ internal static partial class Temporal
 
         if (p.Time is { } t && !IsValidTime(t.Hour, t.Minute, t.Second, t.Millisecond, t.Microsecond, t.Nanosecond))
             throw Errors.Range($"Invalid {what} string \"{Truncate(s)}\": the time is out of range");
-        if (what != "Temporal.Instant" && p.Calendar is { } cal && CanonicalCalendar(cal) is null) throw Errors.Range($"Invalid calendar \"{cal}\" in {what} string");
+        if (what is not ("Temporal.Instant" or "Temporal.PlainTime") && p.Calendar is { } cal && CanonicalCalendar(cal) is null) throw Errors.Range($"Invalid calendar \"{cal}\" in {what} string");
     }
 
     internal static ParsedIso ParseTimeString(string s)
@@ -350,7 +349,15 @@ internal static partial class Temporal
 
     internal static ParsedIso ParseYearMonthString(string s)
     {
-        ParsedIso? p = ParseYearMonthCore(s) ?? ParseDateTimeCore(s, false) ?? throw BadString("Temporal.PlainYearMonth", s);
+        ParsedIso? p = ParseYearMonthCore(s);
+        if (p is not null)
+        {
+            // ParseISODateTime: a year-month without a day only allows the ISO calendar annotation, and the month must exist.
+            if (p.Month is < 1 or > 12) throw Errors.Range($"Invalid Temporal.PlainYearMonth string \"{Truncate(s)}\": the month does not exist");
+            if (p.Calendar is { } ymCal && !string.Equals(ymCal, "iso8601", StringComparison.OrdinalIgnoreCase)) throw Errors.Range($"Invalid Temporal.PlainYearMonth string \"{Truncate(s)}\": a string without a day needs the iso8601 calendar");
+        }
+
+        p ??= ParseDateTimeCore(s, false) ?? throw BadString("Temporal.PlainYearMonth", s);
         if (p.Z) throw Errors.Range($"Invalid Temporal.PlainYearMonth string \"{Truncate(s)}\": a UTC designator is not allowed");
         Validate(p, s, "Temporal.PlainYearMonth");
         return p;
@@ -358,7 +365,10 @@ internal static partial class Temporal
 
     internal static ParsedIso ParseMonthDayString(string s)
     {
-        ParsedIso? p = ParseMonthDayCore(s) ?? ParseDateTimeCore(s, false) ?? throw BadString("Temporal.PlainMonthDay", s);
+        ParsedIso? p = ParseMonthDayCore(s);
+        if (p is not null && p.Calendar is { } mdCal && !string.Equals(mdCal, "iso8601", StringComparison.OrdinalIgnoreCase))
+            throw Errors.Range($"Invalid Temporal.PlainMonthDay string \"{Truncate(s)}\": a string without a year needs the iso8601 calendar");
+        p ??= ParseDateTimeCore(s, false) ?? throw BadString("Temporal.PlainMonthDay", s);
         if (p.Z) throw Errors.Range($"Invalid Temporal.PlainMonthDay string \"{Truncate(s)}\": a UTC designator is not allowed");
         if (p.Year is null && p.Month is { } m && p.Day is { } d && !IsValidIsoDate(1972, m, d)) throw Errors.Range($"Invalid Temporal.PlainMonthDay string \"{Truncate(s)}\": the date does not exist");
         Validate(p, s, "Temporal.PlainMonthDay");

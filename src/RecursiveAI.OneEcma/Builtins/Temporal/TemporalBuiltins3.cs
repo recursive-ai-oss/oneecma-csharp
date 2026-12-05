@@ -191,20 +191,13 @@ internal static partial class Temporal
                 Dur d = ToDuration(A(a, 0));
                 if (subtract) d = Negate(d);
                 Overflow ov = GetOverflow(GetOptionsObject(A(a, 1)));
-                int sign = DurationSign(d);
-                IsoDate start = p.Date;
-                if (sign < 0)
-                {
-                    IsoDate next = DateAdd(p.Calendar, start, 0, 1, 0, 0, Overflow.Constrain);
-                    start = AddDays(next, -1);
-                }
-
-                InternalDuration idur = ToInternalWithDaysAsTime(d);
-                double days = (double)(idur.Time / NsPerDay);
-                IsoDate added = DateAdd(p.Calendar, start, d.Years, d.Months, d.Weeks, days, ov);
-                CalFields f = DateToFields(p.Calendar, added, "year-month");
-                ResolveFields(p.Calendar, f, "year-month");
-                return YearMonthValue(YearMonthIsoDate(p.Calendar, f, ov), p.Calendar);
+                // AddDurationToYearMonth: only years and months can be added to a month.
+                if (d.Weeks != 0 || d.Days != 0 || TimeNs(d) != 0) throw Errors.Range("A year-month can only be changed by years and months, not weeks, days or time units");
+                CalFields fields = DateToFields(p.Calendar, p.Date, "year-month");
+                fields.Day = 1;
+                IsoDate date = CalendarDateFromFields(p.Calendar, fields, Overflow.Constrain);
+                IsoDate added = DateAdd(p.Calendar, date, d.Years, d.Months, 0, 0, ov);
+                return YearMonthValue(CalendarYearMonthFromFields(p.Calendar, DateToFields(p.Calendar, added, "year-month"), ov), p.Calendar);
             });
         }
 
@@ -214,11 +207,10 @@ internal static partial class Temporal
             JsObject o = A(a, 0).Ref as JsObject ?? throw Errors.Type($"Invalid year-month-like: {Show(A(a, 0))} (expected an object)");
             RejectCalendarOrTimeZone(o);
             CalFields current = DateToFields(p.Calendar, p.Date, "year-month");
-            CalFields partial = PrepareFields(p.Calendar, o, DateFieldNames, [], null);
+            CalFields partial = PrepareFields(p.Calendar, o, YearMonthFieldNames, [], null);
             CalFields merged = MergeFields(p.Calendar, current, partial);
             Overflow ov = GetOverflow(GetOptionsObject(A(a, 1)));
-            ResolveFields(p.Calendar, merged, "year-month");
-            return YearMonthValue(YearMonthIsoDate(p.Calendar, merged, ov), p.Calendar);
+            return YearMonthValue(CalendarYearMonthFromFields(p.Calendar, merged, ov), p.Calendar);
         });
         foreach (bool since in new[] { false, true })
         {
@@ -230,7 +222,10 @@ internal static partial class Temporal
                 DiffSettings s = GetDifferenceSettings(since, GetOptionsObject(A(a, 1)), "date",
                     [TUnit.Week, TUnit.Day, TUnit.Hour, TUnit.Minute, TUnit.Second, TUnit.Millisecond, TUnit.Microsecond, TUnit.Nanosecond], TUnit.Month, TUnit.Year);
                 if (CompareDate(p.Date, other) == 0) return DurationValue(Dur.Zero);
-                IsoDate thisDate = p.Date, otherDate = other;
+                CalFields thisFields = DateToFields(p.Calendar, p.Date, "year-month"); thisFields.Day = 1;
+                IsoDate thisDate = CalendarDateFromFields(p.Calendar, thisFields, Overflow.Constrain);
+                CalFields otherFields = DateToFields(p.Calendar, other, "year-month"); otherFields.Day = 1;
+                IsoDate otherDate = CalendarDateFromFields(p.Calendar, otherFields, Overflow.Constrain);
                 var dd = DateUntil(p.Calendar, thisDate, otherDate, s.Largest);
                 var idur = new InternalDuration(dd.Years, dd.Months, 0, 0, 0);
                 if (s.Smallest != TUnit.Month || s.Increment != 1)

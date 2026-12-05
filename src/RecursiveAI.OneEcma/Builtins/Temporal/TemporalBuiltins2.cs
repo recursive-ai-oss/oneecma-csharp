@@ -6,7 +6,7 @@ internal static partial class Temporal
     /// <summary>RejectObjectWithCalendarOrTimeZone.</summary>
     internal static void RejectCalendarOrTimeZone(JsObject o)
     {
-        if (o is JsPlainDate or JsPlainDateTime or JsPlainMonthDay or JsPlainYearMonth or JsZonedDateTime)
+        if (o is JsPlainDate or JsPlainDateTime or JsPlainMonthDay or JsPlainTime or JsPlainYearMonth or JsZonedDateTime)
             throw Errors.Type("The argument must be a plain object of fields, not a Temporal object with a calendar or time zone");
         if (!o.Get("calendar").IsUndefined) throw Errors.Type("The argument must not have a calendar property");
         if (!o.Get("timeZone").IsUndefined) throw Errors.Type("The argument must not have a timeZone property");
@@ -275,8 +275,7 @@ internal static partial class Temporal
         {
             JsPlainDate p = This<JsPlainDate>(t, "Temporal.PlainDate.prototype.toPlainYearMonth");
             CalFields f = DateToFields(p.Calendar, p.Date, "year-month");
-            ResolveFields(p.Calendar, f, "year-month");
-            return Obj(NewPlainYearMonth(YearMonthIsoDate(p.Calendar, f, Overflow.Constrain), p.Calendar));
+            return Obj(NewPlainYearMonth(CalendarYearMonthFromFields(p.Calendar, f, Overflow.Constrain), p.Calendar));
         });
         Method(r, proto, "toPlainMonthDay", 0, (t, a, nt) =>
         {
