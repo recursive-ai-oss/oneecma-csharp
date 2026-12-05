@@ -198,4 +198,89 @@ public sealed class HostOwnedJobQueueTests
         Assert.Equal(2, host.Called);
         Assert.Equal("5,b", Eval(engine, "log.join()"));
     }
+    private sealed class ModuleLoopHost : DefaultHost, IJsJobQueueHost
+    {
+        internal readonly Dictionary<string, string> Files = new(StringComparer.Ordinal);
+        internal readonly Queue<Action> Fifo = new();
+        internal readonly Queue<Action> Tasks = new();
+        internal readonly List<HostJob> LoadJobs = [];
+
+        public void EnqueuePromiseJob(HostJob job) => Fifo.Enqueue(() => job.Run());
+
+        public void EnqueueFinalizationRegistryCleanupJob(HostJob job) => Tasks.Enqueue(() => job.Run());
+
+        public void EnqueueModuleLoadJob(HostJob job)
+        {
+            LoadJobs.Add(job);
+            Tasks.Enqueue(() => job.Run());
+        }
+
+        public override void HostLoadImportedModule(ModuleLoadRequest request)
+        {
+            string id = request.Specifier.TrimStart('.', '/');
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(3);
+                if (Files.TryGetValue(id, out string? text))
+                {
+                    request.Complete(new HostModule(id, text));
+                }
+                else
+                {
+                    request.NotFound();
+                }
+            });
+        }
+    }
+
+    [Fact]
+    public void ModuleLoadsTheHostFinishesLaterAreTasksOfTheHostsOwnLoop()
+    {
+        var host = new ModuleLoopHost();
+        host.Files["main.js"] = "import { x } from './dep.js'; globalThis.out = x + 1; Promise.resolve().then(() => { globalThis.out += 100; });";
+        host.Files["dep.js"] = "export const x = 41;";
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        JsValue p = engine.ImportModule("main.js", Ct);
+        PromiseObjectState(engine, p, out JsPromiseState state);
+        Assert.Equal(JsPromiseState.Pending, state);
+
+        for (int i = 0; i < 2000 && state == JsPromiseState.Pending; i++)
+        {
+            engine.RunHostCompletions(Ct);
+            while (host.Tasks.TryDequeue(out Action? task))
+            {
+                task();
+            }
+
+            while (host.Fifo.TryDequeue(out Action? micro))
+            {
+                micro();
+            }
+
+            engine.ClearKeptObjects();
+            PromiseObjectState(engine, p, out state);
+            if (state == JsPromiseState.Pending)
+            {
+                Thread.Sleep(2);
+            }
+        }
+
+        Assert.Equal(JsPromiseState.Fulfilled, state);
+        Assert.Equal(2, host.LoadJobs.Count);
+        Assert.All(host.LoadJobs, j => Assert.Equal(HostJobKind.ModuleLoad, j.Kind));
+        while (host.Fifo.TryDequeue(out Action? rest))
+        {
+            rest();
+        }
+
+        string recorded = Eval(engine, "String(out)");
+        Assert.Equal("142", recorded);
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+        ReplayResult r = Replay(engine);
+        Assert.Null(r.Divergence);
+        Assert.Equal(recorded, r.Engine.ToDisplayString(r.Value));
+    }
+
+    private static void PromiseObjectState(ScriptEngine engine, JsValue p, out JsPromiseState state)
+        => state = engine.MainRealm.AsPromise(p)!.State;
 }
