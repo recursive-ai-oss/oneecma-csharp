@@ -18,6 +18,8 @@ internal sealed partial class Realm
     internal Dictionary<string, Cell> GlobalLexicals => _globalLexicals ??= new(StringComparer.Ordinal);
 
     /// <summary>True when any global lexical declaration exists (lets the common global read skip the dictionary).</summary>
+    internal int GlobalLexicalCount => _globalLexicals?.Count ?? 0;
+
     internal bool HasGlobalLexicals => _globalLexicals is { Count: > 0 };
 
     /// <summary>The intrinsic objects by their spec names (<c>%Array.prototype%</c>); a name whose area is not created yet creates it.</summary>
