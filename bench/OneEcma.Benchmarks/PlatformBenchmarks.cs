@@ -79,6 +79,56 @@ public class PlatformBenchmarks : IDisposable
         }
     }
 
+    /// <summary>Runs every row N times per engine and prints the fastest and the median time and the bytes allocated, for both log modes.</summary>
+    internal static void RunMin(int runs)
+    {
+        foreach (bool fresh in new[] { false, true })
+        {
+            var b = new PlatformBenchmarks { Fresh = fresh };
+            b.Setup();
+            (string Name, Func<string> One, Func<string> Jint)[] rows =
+            [
+                ("accessor", b.OneEcmaAccessorRead, b.JintAccessorRead),
+                ("method", b.OneEcmaMethodCall, b.JintMethodCall),
+                ("indexed", b.OneEcmaIndexedRead, b.JintIndexedRead),
+            ];
+            foreach ((string name, Func<string> one, Func<string> jint) in rows)
+            {
+                var oneMs = new List<double>();
+                var jintMs = new List<double>();
+                long oneBytes = 0;
+                long jintBytes = 0;
+                for (int i = 0; i < runs; i++)
+                {
+                    foreach (bool useOne in new[] { true, false })
+                    {
+                        b.Rebuild();
+                        GC.Collect();
+                        long a0 = GC.GetAllocatedBytesForCurrentThread();
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        _ = useOne ? one() : jint();
+                        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                        long bytes = GC.GetAllocatedBytesForCurrentThread() - a0;
+                        (useOne ? oneMs : jintMs).Add(ms);
+                        if (useOne)
+                        {
+                            oneBytes = bytes;
+                        }
+                        else
+                        {
+                            jintBytes = bytes;
+                        }
+                    }
+                }
+
+                oneMs.Sort();
+                jintMs.Sort();
+                string F(double v) => v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                Console.WriteLine($"fresh={fresh,-5} {name,-9} onecma min {F(oneMs[0]),7} med {F(oneMs[runs / 2]),7} ms {oneBytes / 1024,7} KB | jint min {F(jintMs[0]),7} med {F(jintMs[runs / 2]),7} ms {jintBytes / 1024,7} KB | ratio min {F(oneMs[0] / jintMs[0])} med {F(oneMs[runs / 2] / jintMs[runs / 2])}");
+            }
+        }
+    }
+
     [GlobalCleanup]
     public void Dispose()
     {

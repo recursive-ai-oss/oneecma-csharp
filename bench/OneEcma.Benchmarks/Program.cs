@@ -62,6 +62,13 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 1 && args[0] == "platform-min")
+        {
+            // The platform rows without BenchmarkDotNet: each row alternates the two engines and reports the fastest and the median of N runs, which a busy host disturbs far less than a mean.
+            PlatformBenchmarks.RunMin(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 25);
+            return;
+        }
+
         if (args.Length >= 1 && args[0] == "longrun")
         {
             LongRun(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 12);

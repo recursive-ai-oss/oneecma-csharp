@@ -192,12 +192,18 @@ public sealed class RecordLog
 
     internal void Double(double d)
     {
-        Span<byte> tmp = stackalloc byte[8];
-        BinaryPrimitives.WriteInt64LittleEndian(tmp, BitConverter.DoubleToInt64Bits(d));
-        foreach (byte b in tmp)
+        if (_closed)
         {
-            Byte(b);
+            return;
         }
+
+        while (_len + 8 > _buf.Length)
+        {
+            Array.Resize(ref _buf, _buf.Length * 2);
+        }
+
+        BinaryPrimitives.WriteInt64LittleEndian(_buf.AsSpan(_len), BitConverter.DoubleToInt64Bits(d));
+        _len += 8;
     }
 
     internal void Str(string s)

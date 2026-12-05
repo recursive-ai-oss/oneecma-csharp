@@ -145,4 +145,27 @@ public sealed class PlatformReplayTests
         Assert.Null(r.Divergence);
         Assert.Equal(original, r.Exception!.Report!.ToString());
     }
+
+    [Fact]
+    public void ALogThatOutgrewItsLimitStopsGrowingAndTheHostCallsStillRun()
+    {
+        var log = new RecordLog(maxBytes: 4096);
+        var engine = new ScriptEngine(new ScriptEngineOptions { Log = log, CreateGlobal = r => MiniDomRuntime.Create(r).WindowObject });
+        JsValue v = engine.Evaluate("let n = 0; for (let i = 0; i < 20000; i++) { n += document.body.nodeType; } n", "t.js", Ct);
+        Assert.Equal(20000 * 1, v.AsNumber);
+        Assert.False(log.IsReplayable);
+        Assert.Contains("limit", log.NotReplayableReason, StringComparison.Ordinal);
+        Assert.True(log.Length < 4096 + 256, "the log kept growing: " + log.Length);
+    }
+
+    [Fact]
+    public void ALegacyHandlerThatFindsNothingReplaysAsAbsentNotAsUndefined()
+    {
+        // A named getter that finds nothing and one that finds the value undefined are different answers.
+        AssertReplays(NewEngine(), """
+            var d = document.createElement('div'); document.body.appendChild(d);
+            var ds = d.dataset; ds.a = 'x';
+            [ds.a, ds.b, 'a' in ds, 'b' in ds, Object.keys(ds).join()].join('|');
+            """, "x||true|false|a");
+    }
 }

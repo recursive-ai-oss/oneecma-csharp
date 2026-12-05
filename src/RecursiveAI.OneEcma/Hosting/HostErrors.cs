@@ -192,13 +192,17 @@ internal static class HostCalls
     internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
         string member = site.Member;
-        Recorder? rec = Agent.Current.Recorder;
-        if (rec is null || Agent.Current.Diagnosing || Agent.Current.Observing > 0)
+        Agent ag = Agent.Current;
+        Recorder? rec = ag.Recorder;
+
+        // Nothing is recorded for a log no replay can use (it outgrew its limit, or the run did something it cannot hold), nor for what
+        // diagnostics read; the host function just runs. The recording of a replayable log is the cost the rest of this class keeps small.
+        if (rec is null || ag.Diagnosing || ag.Observing > 0 || (rec.Log.NotReplayableReason is not null && rec.Reader is null))
         {
             try
             {
                 JsValue unrecorded = fn(t, a);
-                ValueCodec.Charge(Agent.Current, unrecorded);
+                ValueCodec.Charge(ag, unrecorded);
                 return unrecorded;
             }
             catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
@@ -207,10 +211,10 @@ internal static class HostCalls
             }
         }
 
-        return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(rec, fn, site, t, a);
+        return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(ag, rec, fn, site, t, a);
     }
 
-    private static JsValue Record(Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
+    private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
         string member = site.Member;
         long previous = rec.CurrentCall;
@@ -236,7 +240,7 @@ internal static class HostCalls
             {
                 // The host's answer has entered the engine and the log holds a copy (the log is size-capped): both count. The entry is
                 // written first so that a replay, which reads the entry and then charges, stops at the same call.
-                ValueCodec.Charge(Agent.Current, result);
+                ValueCodec.Charge(ag, result);
             }
 
             // What the host hands back to script is something it may hand to a callback later: it gets a number now.
