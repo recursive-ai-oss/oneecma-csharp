@@ -5,6 +5,8 @@ These files describe behaviour the specifications leave open, the formats the en
 ## Using the library
 
 - [host-api.md](host-api.md): the low-level host API (`ScriptEngine`, `JsRealm`, `JsValue`, promises, modules, limits, errors across the boundary).
+- [structured-clone.md](structured-clone.md): serializing values between engines (`postMessage`, `structuredClone`, IndexedDB): the API, host objects, transfer, shared memory and the versioned byte encoding.
+- [window-proxy.md](window-proxy.md): the WindowProxy design note: navigation, the global this value and what a browser adds.
 - [js-export.md](js-export.md): `[JsExport]` bindings, boundary errors, generator diagnostics and the JSON-Schema tool helper.
 - [repair-table.md](repair-table.md): the auto-repair table (version 2): each rule, its example and when it applies.
 - [source-maps.md](source-maps.md): ECMA-426 source maps and how reports use them.
@@ -28,6 +30,7 @@ These files describe behaviour the specifications leave open, the formats the en
 - [builtins-string-number-json.md](builtins-string-number-json.md): `String`, `Number`, `Math`, `JSON`, `BigInt` and the URI functions.
 - [collections-proxy.md](collections-proxy.md): `Map`, `Set`, weak references, `Reflect` and `Proxy`.
 - [date.md](date.md): `Date` parsing, formatting and time zones.
+- [temporal.md](temporal.md): `Temporal`: the types, the host seam for zones and the clock, limits, formatting, and the choices the specification leaves open.
 - [resource-management.md](resource-management.md): `using`, `DisposableStack`, `SuppressedError`, iterator chunks, windows, includes, join, zip and `Atomics.pause`.
 - [regexp.md](regexp.md): the RegExp engine, its limits and Unicode data.
 

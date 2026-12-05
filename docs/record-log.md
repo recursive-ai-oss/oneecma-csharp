@@ -15,6 +15,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Mono` (5) | `IJsHost.MonotonicMs` read by script (`performance.now`) | double. Limit polling is not recorded: how often it runs depends on fuel, not on the script. |
 | `Random` (6) | `IJsHost.NextRandom` | double |
 | `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale` | string |
+| `ZoneTransition` (40) | `TryGetTimeZoneTransition` | flags byte (1 known, 2 has a transition), then the transition instant as a double when flagged |
 | `ZoneOffset` (9) | `TryGetTimeZoneOffset` | zigzag varint offset in ms, flags byte (1 known, 2 daylight) |
 | `Resolve` (10) | a module load request finished before `HostLoadImportedModule` returned (the default host's `ResolveModule` is one) | the load outcome: a kind byte, then its fields. 0 not found; 1 source (id, source text); 2 JSON module (id, JSON text); 3 synthetic module (id, count, then name and value per export); 4 failed (error kind, message); 5 failed with a value; 6 not data (the log is marked not replayable). Kinds 0 and 1 are the original `ResolveModule` payload |
 | `LoadPending` (20) | `HostLoadImportedModule` returned without finishing the request | the request number |
@@ -57,7 +58,7 @@ An object the host made (`NewObject`, `NewArray`, `NewHostObject`, `NewFunction`
 
 ### Operations
 
-Every call .NET makes that can run script is a `Callback` event: kind byte, realm number (0 is the first realm, then in creation order), then the operands of the kind. An operand is a *callback value*: a flag byte, then 0 and data, 1 and an object number, or 2 for a value the log cannot carry.
+Every call .NET makes that can run script is a `Callback` event: kind byte, realm number (0 is the first realm, then in creation order), then the operands of the kind. An operand is a *callback value*: a flag byte, then 0 and data, 1 and an object number, 2 for a value the log cannot carry, or 3 and a length-prefixed byte string for a delivered message (see Messages).
 
 | Kind | Made by | Operands |
 |---|---|---|
@@ -108,6 +109,10 @@ What `ScriptEngineOptions.Configure` does runs again in a replay and is not logg
 
 The traced replay that explains an uncaught error (and `Replay` with `Trace` on) has a budget of its own, on top of the limits of the recorded run (fuel, allocation, wall clock) and the host's cancellation token, which it also obeys. The budget is deterministic: it is counted, not timed, so the same run always gives the same report. Work counts one unit per traced operation, four per local previewed, and the number of keys the explainer lists; 500,000,000 units are allowed. Retained counts the entries the tracer keeps alive (a new property origin, object origin, global, filtered array or made date); 1,000,000 are allowed. An object with more than 200 own properties is previewed as `{ N properties }` rather than listed. When either is spent the replay stops with `ReplayResult.Divergence = "the traced replay exceeded its work budget"`; the explanation caller keeps the plain report and adds `= note: explanation unavailable: the explanation exceeded its work budget`. Nothing about the log changes.
 
+## Messages
+
+A value that a host builds in a worker with `ScriptEngine.Deserialize` and passes to a script callback is written into the `Callback` event as the bytes of its serialized form: the callback value kind byte is `3`, followed by a length-prefixed byte string (the persisted encoding of [structured-clone.md](structured-clone.md)). Kinds 0 (data), 1 (an object script passed to a host function) and 2 (not carried) are as above. A replay deserializes the bytes in its own realm, so the worker replays without the engine that sent the message. A message that carries shared memory or live host objects is not persistable and makes the log not replayable instead.
+
 ## Not replayable
 
 The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason`) only when:
@@ -117,6 +122,7 @@ The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason
 - a property key is a symbol (operations take string keys);
 - the host waits (`Await`) for a promise no entry call returned and gets an object, which cannot be numbered at a replayable point;
 - a host function made a nested `EvaluateAsyncBody`, `EvaluateModule`, `RunJobs` or `Await` (these are entry calls only);
+- the run sent or received a `SharedArrayBuffer` (memory another engine can change, which no log holds);
 - the log outgrew `MaxBytes` (default 8 MiB), or the process ran out of memory.
 
 ## Size

@@ -1,0 +1,11 @@
+{
+  "id": "run-070-temporal-instant-add-years",
+  "category": "rt:range",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "RangeError",
+    "message": "Instant arithmetic cannot use years, months, weeks or days",
+    "note": "Node prints a generic message with an internal source location for this Temporal error, so only the error name is compared with Node; the message is this engine's"
+  }
+}

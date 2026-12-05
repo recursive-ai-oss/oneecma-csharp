@@ -45,6 +45,19 @@ public interface IJsHost
     }
 
     /// <summary>
+    /// The next or previous change of UTC offset of a time zone, for <c>Temporal.ZonedDateTime</c> (<c>getTimeZoneTransition</c>, and the
+    /// search for the possible instants of a wall-clock time). The default derives the answer from <see cref="TryGetTimeZoneOffset"/> by
+    /// sampling, so a host that supplies offsets already supplies transitions; a host with exact tzdata overrides this to answer directly.
+    /// </summary>
+    /// <param name="zoneId">An IANA zone id.</param>
+    /// <param name="epochMs">The instant to search from, in milliseconds since the Unix epoch.</param>
+    /// <param name="forward">True for the first transition strictly after <paramref name="epochMs"/>, false for the last strictly before it.</param>
+    /// <param name="transitionMs">The instant the new offset applies from, in whole milliseconds; NaN when the zone has no such transition.</param>
+    /// <returns>False when the zone is unknown.</returns>
+    bool TryGetTimeZoneTransition(string zoneId, double epochMs, bool forward, out double transitionMs) =>
+        RecursiveAI.OneEcma.Intl.TimeZoneTransitions.Find(this, zoneId, epochMs, forward, out transitionMs);
+
+    /// <summary>
     /// Resolves a module specifier synchronously. <paramref name="referrerId"/> is the Id of the importing module, or null for
     /// <c>import()</c> from a script. Returns null when the module does not exist. This is what the default
     /// <see cref="HostLoadImportedModule"/> calls; a host that loads modules asynchronously, or makes JSON, CSS or other synthetic
@@ -145,8 +158,11 @@ public interface IJsHost
     IReadOnlyList<long>? ReplayWeakCollection() => null;
 
     /// <summary>
-    /// Whether <c>Atomics.wait</c> may suspend the running agent ([[CanBlock]], ECMA-262 9.7). The engine has one agent, so a
-    /// permitted wait can only time out, at once and without sleeping. The default is true.
+    /// Whether <c>Atomics.wait</c> may suspend the running agent ([[CanBlock]], ECMA-262 9.7). Each engine is one agent, so each host answers
+    /// for its own: a window's host returns false (<c>Atomics.wait</c> then throws a <c>TypeError</c>, as in a browser), a worker's returns true.
+    /// On memory that never left the engine a permitted wait can only time out, at once and without sleeping; on a SharedArrayBuffer shared with
+    /// another engine it blocks the thread until a notify, the timeout (on <see cref="MonotonicMs"/>), <see cref="ScriptEngine.Terminate"/> or a limit.
+    /// <c>Atomics.waitAsync</c> never blocks and does not consult this. The default is true.
     /// </summary>
     bool CanBlock => true;
 }

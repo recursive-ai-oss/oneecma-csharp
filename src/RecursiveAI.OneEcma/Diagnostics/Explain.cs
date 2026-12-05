@@ -1137,6 +1137,7 @@ internal static partial class Explain
 
     private static bool BlamesArgument(string h) =>
         h == "Cannot convert undefined or null to object" || h == "Invalid array length"
+        || h.StartsWith("Invalid Temporal.", StringComparison.Ordinal) || h.StartsWith("Missing required property ", StringComparison.Ordinal)
         || h.StartsWith("The number NaN cannot be converted to a BigInt", StringComparison.Ordinal) || h.EndsWith(" in JSON", StringComparison.Ordinal)
         || h.Contains(" in JSON at position", StringComparison.Ordinal) || h.EndsWith(" is not valid JSON", StringComparison.Ordinal);
 
@@ -1196,7 +1197,7 @@ internal static partial class Explain
             return;
         }
 
-        d.PrimaryLabel = "`" + Pretty(p, p.Keys.Count) + "` is " + (ev.Value.IsNullish || ev.Value.IsNumber || ev.Value.IsBoolean ? Preview(ev.Value) : TypeWord(ev.Value));
+        d.PrimaryLabel = "`" + Pretty(p, p.Keys.Count) + "` is " + (ev.Value.IsNullish || ev.Value.IsNumber || ev.Value.IsBoolean || (ev.Value.IsString && d.Headline.StartsWith("Invalid Temporal.", StringComparison.Ordinal)) ? Preview(ev.Value) : TypeWord(ev.Value));
         if (p.Keys.Count == 0)
         {
             AddOrigin(d, p.Root, ev.RootOrigin, ev.Root, true);

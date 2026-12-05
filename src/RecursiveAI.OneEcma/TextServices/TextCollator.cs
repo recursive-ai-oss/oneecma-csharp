@@ -97,7 +97,7 @@ internal sealed record CollatorOptions
 /// Both comparison and sort keys are provided. Keys are byte strings whose ordinary byte comparison equals
 /// <c>Compare</c>, so a caller that sorts many strings, or compares one string many times, builds keys once.
 /// Instances are immutable and thread-safe. Han ideographs sort by code point, not by radical and stroke.
-/// Backwards secondary weights (French Canadian) and reordering of scripts are not supported.
+/// Backwards secondary weights (French Canadian) and script reordering follow the locale's tailoring.
 /// </remarks>
 internal sealed class TextCollator
 {
@@ -106,12 +106,18 @@ internal sealed class TextCollator
     private readonly CollationTable _table;
     private readonly CollatorOptions _options;
     private readonly uint _zeroPrimary;
+    private readonly CollationReorder? _reorder;
 
     private TextCollator(CollationTable table, CollatorOptions options)
     {
         _table = table;
         _options = options;
+        _reorder = CollationReorder.Create(table.Root, table.Reorder);
         _zeroPrimary = table.Root.TryGetSingle('0', out CollationElement[] zero) ? (uint)zero[0].Primary << Ce.PrimaryScale : 0;
+        if (_reorder is not null)
+        {
+            _zeroPrimary = _reorder.Map(_zeroPrimary);
+        }
     }
 
     /// <summary>Creates a collator for a locale.</summary>
@@ -121,54 +127,136 @@ internal sealed class TextCollator
     {
         ArgumentNullException.ThrowIfNull(locale);
         options ??= new CollatorOptions();
-        string language = LanguageOf(locale);
-        string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation);
-        return new TextCollator(TableFor(language, type), options);
+        string[] ids = CandidateIds(locale);
+        string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation) ?? DefaultType(ids);
+        return new TextCollator(TableFor(ids, type), options);
     }
 
-    private static string LanguageOf(string locale)
+    /// <summary>
+    /// The locale's own defaults for the options a tailoring can set: whether punctuation is ignored (<c>[alternate shifted]</c>, Thai) and the
+    /// default <c>caseFirst</c> (<c>upper</c> or <c>lower</c>, or null).
+    /// </summary>
+    internal static (bool IgnorePunctuation, string? CaseFirst) DefaultsFor(string locale, CollatorOptions? options = null)
     {
-        if (!CldrData.TryResolveLocale(locale, out string id))
+        ArgumentNullException.ThrowIfNull(locale);
+        options ??= new CollatorOptions();
+        string[] ids = CandidateIds(locale);
+        string type = options.Usage == CollationUsage.Search ? "search" : MapType(options.Collation) ?? DefaultType(ids);
+        CollationTable table = TableFor(ids, type);
+        return (table.AlternateShifted, table.CaseFirst);
+    }
+
+    /// <summary>
+    /// The locale ids whose collation data can serve a tag, most specific first and ending with the root: the tag and its likely-subtags
+    /// stored locale each cut back one subtag at a time (zh-TW gives zh-Hant, zh-Hant-TW, zh), as UTS #35 collation inheritance walks.
+    /// </summary>
+    private static string[] CandidateIds(string locale)
+    {
+        var ids = new List<string>();
+        void AddChain(string start)
         {
-            return "root";
+            for (string c = start; c.Length > 0;)
+            {
+                if (!ids.Contains(c))
+                {
+                    ids.Add(c);
+                }
+
+                int dash = c.LastIndexOf('-');
+                c = dash < 0 ? "" : c[..dash];
+            }
         }
 
-        int dash = id.IndexOf('-', StringComparison.Ordinal);
-        return dash < 0 ? id : id[..dash];
+        if (CldrData.TryResolveLocale(locale, out string stored))
+        {
+            AddChain(stored);
+        }
+
+        AddChain(locale);
+
+        // Bokmål and Nynorsk are collated by the Norwegian rules (CLDR keeps them under the macrolanguage).
+        if (ids.Contains("nb") || ids.Contains("nn"))
+        {
+            AddChain("no");
+        }
+
+        ids.Add("root");
+        return [.. ids];
+    }
+
+    /// <summary>The collation types (CLDR names, standard and search excluded) a locale has tailorings for, its own and its parents', plus the root's.</summary>
+    internal static IEnumerable<string> TypesFor(string locale)
+    {
+        DataTree sup = CldrData.Supplemental;
+        var types = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string id in CandidateIds(locale))
+        {
+            foreach (string t in sup.GetKeys("collationTailoring", id))
+            {
+                if (t is not ("standard" or "search"))
+                {
+                    types.Add(t);
+                }
+            }
+        }
+
+        return types;
+    }
+
+    // The locale's default collation (CLDR defaultCollation): zh sorts by pinyin, zh-Hant by stroke, the rest by standard.
+    private static string DefaultType(string[] ids)
+    {
+        DataTree sup = CldrData.Supplemental;
+        foreach (string id in ids)
+        {
+            if (sup.GetString("collationDefault", id) is { } def)
+            {
+                return def;
+            }
+        }
+
+        return "standard";
     }
 
     // BCP 47 collation types to the names CLDR uses in its collation files.
-    private static string MapType(string? bcp47) => bcp47 switch
+    private static string? MapType(string? bcp47) => bcp47 switch
     {
-        null or "" or "standard" => "standard",
+        null or "" => null,
         "phonebk" => "phonebook",
         "trad" => "traditional",
+        "dict" => "dictionary",
         _ => bcp47,
     };
 
-    private static string? RulesFor(string language, string type)
+    private static (string Id, string Rules)? RulesFor(string[] ids, string type)
     {
-        DataTree sup = CldrData.Supplemental;
-        // The root has an eor (European ordering rules) collation that every language shares; a language's own eor rules import it.
-        return sup.GetString("collationTailoring", language, type) ?? (type == "eor" ? sup.GetString("collationTailoring", "root", type) : null);
-    }
-
-    private static CollationTable TableFor(string language, string type)
-    {
-        string? rules = RulesFor(language, type);
-        if (rules is null && type == "search")
+        DataTree text = CldrData.CollationRuleText;
+        foreach (string id in ids)
         {
-            rules = RulesFor("root", "search");
-            language = "root";
+            if (text.GetString(id, type) is { } rules)
+            {
+                return (id, rules);
+            }
         }
 
-        string key = rules is null ? "root|standard" : language + "|" + type;
+        return null;
+    }
+
+    private static CollationTable TableFor(string[] ids, string type)
+    {
+        (string Id, string Rules)? found = RulesFor(ids, type);
+        if (found is null && type == "search")
+        {
+            found = RulesFor(["root"], "search");
+        }
+
+        string key = found is null ? "root|standard" : found.Value.Id + "|" + type;
         return Tables.GetOrAdd(key, _ =>
         {
             var table = new CollationTable(CldrData.Collation);
-            if (rules is not null)
+            if (found is not null)
             {
-                CollationRules.Apply(rules, table, ResolveImport);
+                CollationRules.Apply(found.Value.Rules, table, ResolveImport);
             }
 
             return table;
@@ -181,11 +269,13 @@ internal sealed class TextCollator
         int marker = target.IndexOf("-u-co-", StringComparison.Ordinal);
         if (marker < 0)
         {
-            return null;
+            // A bare locale imports its standard collation.
+            return RulesFor(CandidateIds(target == "und" ? "root" : target), "standard")?.Rules;
         }
 
         string lang = target[..marker];
-        return RulesFor(lang == "und" ? "root" : lang, MapType(target[(marker + 6)..]));
+        string[] ids = CandidateIds(lang == "und" ? "root" : lang);
+        return RulesFor(ids, MapType(target[(marker + 6)..]) ?? "standard")?.Rules;
     }
 
     /// <summary>The settings this collator was created with.</summary>
@@ -198,9 +288,11 @@ internal sealed class TextCollator
         using var cps = new CodePointBuffer(text.Length + 4);
         Normalizer.Decompose(text, false, cps);
         Span<int> all = cps.Span;
+        int from = output.Count;
         if (!_options.Numeric)
         {
             _table.Append(all, output);
+            _reorder?.Apply(output, from);
             return;
         }
 
@@ -228,6 +320,7 @@ internal sealed class TextCollator
         }
 
         _table.Append(all[segment..], output);
+        _reorder?.Apply(output, from);
     }
 
     // A run of digits becomes: a marker element just below the primary of "0" (numbers sort before any
@@ -370,11 +463,25 @@ internal sealed class TextCollator
             if (strength >= CollationStrength.Secondary)
             {
                 key.Add(0);
-                for (int i = 0; i < all.Length; i++)
+                if (_table.BackwardsSecondary)
                 {
-                    if (all[i].Secondary != 0 && !(shifted && dropped[i]))
+                    // [backwards 2]: secondary weights are compared from the end of the string.
+                    for (int i = all.Length - 1; i >= 0; i--)
                     {
-                        key.AddUInt24(all[i].Secondary + 0x800000u);
+                        if (all[i].Secondary != 0 && !(shifted && dropped[i]))
+                        {
+                            key.AddUInt24(all[i].Secondary + 0x800000u);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < all.Length; i++)
+                    {
+                        if (all[i].Secondary != 0 && !(shifted && dropped[i]))
+                        {
+                            key.AddUInt24(all[i].Secondary + 0x800000u);
+                        }
                     }
                 }
             }

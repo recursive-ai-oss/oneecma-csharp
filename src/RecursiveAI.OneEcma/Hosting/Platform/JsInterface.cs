@@ -1,0 +1,809 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace RecursiveAI.OneEcma;
+
+/// <summary>A regular or static operation of a platform interface (Web IDL 3.7.7): <paramref name="self"/> has passed the brand check.</summary>
+/// <param name="self">The receiver, an instance of the interface (or of a derived one).</param>
+/// <param name="args">The arguments as passed; read-only and valid only during the call. Convert them to their IDL types here.</param>
+/// <returns>The result as a script value.</returns>
+public delegate JsValue JsPlatformOperation(JsHostObject self, ReadOnlySpan<JsValue> args);
+
+/// <summary>The getter of an attribute (Web IDL 3.7.6); <paramref name="self"/> has passed the brand check.</summary>
+/// <param name="self">The receiver.</param>
+/// <returns>The attribute's value as a script value.</returns>
+public delegate JsValue JsPlatformGetter(JsHostObject self);
+
+/// <summary>The setter of a writable attribute (Web IDL 3.7.6); <paramref name="self"/> has passed the brand check.</summary>
+/// <param name="self">The receiver.</param>
+/// <param name="value">The assigned script value; convert it to the attribute's IDL type here.</param>
+public delegate void JsPlatformSetter(JsHostObject self, JsValue value);
+
+/// <summary>Reads entry <paramref name="index"/> of a pair iterable's current list of value pairs (Web IDL 3.7.9). Returns false at the end.</summary>
+/// <param name="self">The iterated object.</param>
+/// <param name="index">The position, from 0.</param>
+/// <param name="key">The key of the pair.</param>
+/// <param name="value">The value of the pair.</param>
+public delegate bool JsPairAt(JsHostObject self, int index, out JsValue key, out JsValue value);
+
+/// <summary>Returns the backing Map or Set of a maplike or setlike object (Web IDL 3.7.11 and 3.7.12), made with <see cref="JsInterface.NewBackingMap"/> or <see cref="JsInterface.NewBackingSet"/>.</summary>
+/// <param name="self">The object.</param>
+public delegate JsObject JsBackingStore(JsHostObject self);
+
+/// <summary>Extended attributes of an operation or attribute, as flags.</summary>
+[Flags]
+public enum JsExtendedAttributes
+{
+    /// <summary>A plain member, on the interface prototype object (or on the global object for a [Global] interface).</summary>
+    None = 0,
+
+    /// <summary>[LegacyUnforgeable]: an own, non-configurable property of every instance, sharing one function object per realm.</summary>
+    Unforgeable = 1,
+
+    /// <summary>[Replaceable] (attributes): assigning defines an own data property on the receiver instead of calling a setter.</summary>
+    Replaceable = 2,
+
+    /// <summary>[Unscopable]: the name is listed in the interface prototype object's <c>Symbol.unscopables</c>.</summary>
+    Unscopable = 4,
+
+    /// <summary>[LegacyLenientThis] (attributes): a receiver that is not an instance gives <c>undefined</c> instead of a TypeError.</summary>
+    LenientThis = 8,
+
+    /// <summary>[LegacyLenientSetter] (attributes): assigning to a read-only attribute does nothing, even in strict code.</summary>
+    LenientSetter = 16,
+}
+
+/// <summary>Everything the engine needs to create an interface object and its prototype (Web IDL 3.7.1 and 3.7.3).</summary>
+public sealed class JsInterfaceDefinition
+{
+    /// <summary>Describes an interface.</summary>
+    /// <param name="name">The interface identifier; also the name of the interface object and of the global property.</param>
+    /// <param name="brand">The brand shared by every realm that defines this interface.</param>
+    public JsInterfaceDefinition(string name, JsBrand brand)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(brand);
+        Name = name;
+        Brand = brand;
+    }
+
+    /// <summary>The interface identifier.</summary>
+    public string Name { get; }
+
+    /// <summary>The brand objects of this interface carry.</summary>
+    public JsBrand Brand { get; }
+
+    /// <summary>The inherited interface in the same realm: it supplies the interface object's and prototype's [[Prototype]]. Must have been defined already.</summary>
+    public JsInterface? Parent { get; set; }
+
+    /// <summary>Replaces the parent's prototype as the new prototype object's [[Prototype]] (default: the parent's prototype, or <c>Object.prototype</c>).</summary>
+    public JsObject? PrototypeParent { get; set; }
+
+    /// <summary>
+    /// The constructor steps, or <see langword="null"/> for an interface without a constructor operation, whose interface object throws
+    /// <c>Illegal constructor</c> when called or constructed. Receives <c>new.target</c>: use <see cref="JsInterface.NewObject"/> with it so
+    /// a script subclass's prototype is applied.
+    /// </summary>
+    public HostConstructor? Constructor { get; set; }
+
+    /// <summary>The interface object's <c>length</c>: the length of the shortest constructor overload. Default 0.</summary>
+    public int ConstructorLength { get; set; }
+
+    /// <summary>[Global]: regular members become own properties of the (single) global object; with named properties a named properties object joins the prototype chain (3.7.4). Default false.</summary>
+    public bool IsGlobal { get; set; }
+
+    /// <summary>Define the interface object as a property of the global object ({ writable, configurable, not enumerable }; 3.7). Default true; false for [LegacyNoInterfaceObject].</summary>
+    public bool ExposeOnGlobal { get; set; } = true;
+
+    /// <summary>
+    /// The indexed and named property behavior. On an ordinary interface its instances are legacy platform objects (3.9); on a [Global]
+    /// interface it feeds the named properties object.
+    /// </summary>
+    public JsLegacyPlatformHandler? LegacyHandler { get; set; }
+}
+
+/// <summary>
+/// An interface in one realm: its interface object, its prototype object and the members defined on them (Web IDL 3.7). Create one with
+/// <see cref="JsRealm.DefineInterface"/>, add members, then create instances with <see cref="NewObject"/>. Members may be added until the
+/// first instance is created; unforgeable members are installed on instances when they are created.
+/// </summary>
+public sealed partial class JsInterface
+{
+    private readonly JsInterfaceDefinition _def;
+    private readonly List<InstanceMember> _instanceMembers = [];
+    private readonly HashSet<string> _unforgeableNames = [];
+    private JsObject? _unscopables;
+    private JsHostObject? _globalObject;
+
+    private sealed class InstanceMember
+    {
+        internal PropertyKey Key;
+        internal JsValue Value;
+        internal JsObject? Getter;
+        internal JsObject? Setter;
+        internal PropFlags Flags;
+        internal bool Accessor;
+    }
+
+    internal JsInterface(JsRealm realm, JsInterfaceDefinition def)
+    {
+        Realm = realm;
+        _def = def;
+        Parent = def.Parent;
+        if (def.Parent is not null && !ReferenceEquals(def.Parent.Realm, realm))
+        {
+            throw new ArgumentException("The parent interface belongs to another realm.", nameof(def));
+        }
+
+        Realm engineRealm = realm.Inner;
+        JsObject protoParent = def.PrototypeParent ?? def.Parent?.Prototype ?? engineRealm.ObjectPrototype;
+        if (def.IsGlobal && def.LegacyHandler is { SupportsNamed: true } named)
+        {
+            NamedPropertiesObject = new JsNamedPropertiesObject(protoParent, named, realm, def.Name);
+            protoParent = NamedPropertiesObject;
+        }
+
+        realm.Engine.ChargeAllocation(256);
+        Prototype = new JsObject(protoParent);
+        var ctor = new NativeFunction(engineRealm, def.Name, def.ConstructorLength, ConstructorSteps, true, def.Parent?.Constructor);
+        ctor.DefineDirect("prototype", JsValue.FromObject(Prototype), PropFlags.None);
+        Prototype.DefineDirect("constructor", JsValue.FromObject(ctor), PropFlags.Hidden);
+        Prototype.DefineDirect(new PropertyKey(WellKnown.ToStringTag), JsValue.FromString(def.Name), PropFlags.Configurable);
+        Constructor = ctor;
+        if (def.ExposeOnGlobal)
+        {
+            realm.WhenReady(() => engineRealm.Global.DefineDirect(def.Name, JsValue.FromObject(ctor), PropFlags.Hidden));
+        }
+    }
+
+    /// <summary>The realm this interface lives in.</summary>
+    public JsRealm Realm { get; }
+
+    /// <summary>The interface identifier.</summary>
+    public string Name => _def.Name;
+
+    /// <summary>The brand of instances.</summary>
+    public JsBrand Brand => _def.Brand;
+
+    /// <summary>The inherited interface, or <see langword="null"/>.</summary>
+    public JsInterface? Parent { get; }
+
+    /// <summary>The interface prototype object: regular operations and attributes live here.</summary>
+    public JsObject Prototype { get; }
+
+    /// <summary>The interface object (the constructor function script sees).</summary>
+    public JsObject Constructor { get; }
+
+    /// <summary>Whether the interface is [Global].</summary>
+    public bool IsGlobal => _def.IsGlobal;
+
+    /// <summary>The named properties object between the prototype and its parent, for a [Global] interface with named properties; otherwise null.</summary>
+    public JsObject? NamedPropertiesObject { get; }
+
+    /// <summary>The legacy platform object behavior of instances, or <see langword="null"/>.</summary>
+    public JsLegacyPlatformHandler? LegacyHandler => _def.LegacyHandler;
+
+    internal bool IsUnforgeableName(string name)
+    {
+        for (JsInterface? i = this; i is not null; i = i.Parent)
+        {
+            if (i._unforgeableNames.Contains(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // ---- interface object (3.7.1) ------------------------------------------------------------------------
+
+    private JsValue ConstructorSteps(JsValue thisValue, ReadOnlySpan<JsValue> args, JsObject? newTarget)
+    {
+        if (_def.Constructor is null)
+        {
+            throw JsPlatform.IllegalConstructor(Name, false);
+        }
+
+        if (newTarget is null)
+        {
+            throw JsPlatform.IllegalConstructor(Name, true);
+        }
+
+        try
+        {
+            return _def.Constructor(args, newTarget);
+        }
+        catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+        {
+            throw HostErrors.FromException(e, Name + " constructor");
+        }
+    }
+
+    /// <summary>
+    /// The prototype for an object created for <paramref name="newTarget"/>: its <c>prototype</c> property, or, when that is not an object,
+    /// this interface's prototype in the realm of <paramref name="newTarget"/> (Web IDL 3.7.1 "internally create a new object implementing I").
+    /// </summary>
+    /// <param name="newTarget">The <c>new.target</c> a constructor received.</param>
+    public JsObject PrototypeFor(JsObject newTarget)
+    {
+        ArgumentNullException.ThrowIfNull(newTarget);
+        return Ops.GetPrototypeFromConstructor(newTarget, r => Realm.Engine.HostRealmFor(r).GetInterface(Brand)?.Prototype ?? Prototype);
+    }
+
+    /// <summary>Whether <paramref name="newTarget"/> is this interface's own interface object, not a script subclass (HTML 3.2.3 HTMLConstructor step 2).</summary>
+    /// <param name="newTarget">The <c>new.target</c> a constructor received.</param>
+    public bool IsActiveFunction(JsObject newTarget) => ReferenceEquals(newTarget, Constructor);
+
+    // ---- instances ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Creates a platform object for <paramref name="target"/>: branded with this interface, with this interface's prototype (or the one
+    /// <paramref name="newTarget"/> asks for), its unforgeable properties installed, and remembered as <paramref name="target"/>'s wrapper in this
+    /// realm. An interface with a <see cref="JsInterfaceDefinition.LegacyHandler"/> (and not [Global]) creates a legacy platform object.
+    /// The creation is charged to the memory limit.
+    /// </summary>
+    /// <param name="target">The .NET object the wrapper stands for.</param>
+    /// <param name="newTarget">The <c>new.target</c> of a constructor call, or <see langword="null"/>.</param>
+    /// <returns>The new object.</returns>
+    public JsHostObject NewObject(object target, JsObject? newTarget = null)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        JsObject proto = newTarget is null ? Prototype : PrototypeFor(newTarget);
+        Realm.Engine.ChargeAllocation(64 + (32L * _instanceMembers.Count));
+        JsHostObject o = _def.LegacyHandler is { } h && !_def.IsGlobal ? new JsLegacyHostObject(proto, target, h, false) : new JsHostObject(proto, target);
+        o.Brand = Brand;
+        o.Interface = this;
+        foreach (InstanceMember m in _instanceMembers)
+        {
+            Install(o, m);
+        }
+
+        if (_def.IsGlobal)
+        {
+            _globalObject ??= o;
+        }
+
+        Realm.Remember(target, o);
+        return o;
+    }
+
+    private static void Install(JsObject o, InstanceMember m)
+    {
+        if (m.Accessor)
+        {
+            o.DefineAccessorDirect(m.Key, m.Getter, m.Setter, m.Flags);
+        }
+        else
+        {
+            o.DefineDirect(m.Key, m.Value, m.Flags);
+        }
+    }
+
+    // ---- brand checks (3.7.6, 3.7.7) ------------------------------------------------------------------------
+
+    /// <summary>Whether a script value is an instance of this interface (or of a derived one).</summary>
+    /// <param name="value">Any script value.</param>
+    public bool IsInstance(JsValue value) => Unwrap(value) is { Brand: { } b } && b.ImplementsFast(Brand);
+
+    /// <summary>Returns the platform object if <paramref name="value"/> is an instance of this interface.</summary>
+    /// <param name="value">Any script value.</param>
+    /// <param name="instance">The instance.</param>
+    public bool TryGetInstance(JsValue value, [NotNullWhen(true)] out JsHostObject? instance)
+    {
+        if (Unwrap(value) is { Brand: { } b } r && b.ImplementsFast(Brand))
+        {
+            instance = r;
+            return true;
+        }
+
+        instance = null;
+        return false;
+    }
+
+    /// <summary>The .NET object behind <paramref name="value"/>, if it is an instance of this interface and its target is a <typeparamref name="T"/>.</summary>
+    /// <typeparam name="T">The expected .NET type.</typeparam>
+    /// <param name="value">Any script value.</param>
+    /// <param name="target">The target.</param>
+    public bool TryGetTarget<T>(JsValue value, [NotNullWhen(true)] out T? target)
+        where T : class
+    {
+        if (TryGetInstance(value, out JsHostObject? h) && h.Target is T t)
+        {
+            target = t;
+            return true;
+        }
+
+        target = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Converts an argument that must be an instance of this interface (Web IDL 3.2.? interface types). Throws a TypeError whose report names the
+    /// member, the argument path, the interface and what was passed.
+    /// </summary>
+    /// <param name="value">The argument.</param>
+    /// <param name="member">The member being called, such as <c>Node.appendChild</c>.</param>
+    /// <param name="signature">The member's signature, or empty.</param>
+    /// <param name="argumentPath">The argument's path, such as <c>child</c> or <c>options.root</c>.</param>
+    /// <returns>The instance.</returns>
+    /// <exception cref="JsException">The value is not an instance.</exception>
+    public JsHostObject RequireInstance(JsValue value, string member, string signature, string argumentPath)
+    {
+        if (TryGetInstance(value, out JsHostObject? h))
+        {
+            return h;
+        }
+
+        throw JsPlatform.ArgumentType(Realm, member, signature, argumentPath, JsMarshal.An(Name) + " object", value, "pass an object created by the platform that implements " + Name);
+    }
+
+    /// <summary>The platform object a receiver stands for: itself, or the window a window proxy currently forwards to (HTML 7.2.2.1).</summary>
+    private static JsHostObject? Unwrap(JsValue v) => v.Ref is JsHostObject h ? h : v.Ref is JsWindowProxy { Window: JsHostObject w } ? w : null;
+
+    private JsHostObject Receive(JsValue t, string name)
+    {
+        if (t.Ref is JsHostObject h && h.Brand is { } b && b.ImplementsFast(Brand))
+        {
+            return h;
+        }
+
+        return ReceiveSlow(t) ?? throw JsPlatform.IllegalInvocation(Name, name, t, Realm.Engine.DetailedIllegalInvocation);
+    }
+
+    private JsHostObject? ReceiveSlow(JsValue t)
+    {
+        if (t.Ref is JsWindowProxy { Window: JsHostObject r } && r.Brand is { } rb && rb.ImplementsFast(Brand))
+        {
+            return r;
+        }
+
+        // 3.7.7: a null or undefined this is the realm's global object, which then has to implement the interface.
+        if (t.IsNullish && Realm.Inner.Global is JsHostObject g && g.Brand is { } gb && gb.ImplementsFast(Brand))
+        {
+            return g;
+        }
+
+        return null;
+    }
+
+    // ---- members ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Defines a regular operation (3.7.7): a method with { writable, enumerable, configurable } on the prototype, or an own property of instances
+    /// when [Unforgeable] or when the interface is [Global]. A call whose <c>this</c> is not an instance throws <c>Illegal invocation</c>.
+    /// </summary>
+    /// <param name="name">The operation identifier.</param>
+    /// <param name="length">The function's <c>length</c>: the number of required arguments of the shortest overload.</param>
+    /// <param name="operation">The implementation.</param>
+    /// <param name="flags">[LegacyUnforgeable] and [Unscopable].</param>
+    /// <returns>The function object.</returns>
+    public JsObject Operation(string name, int length, JsPlatformOperation operation, JsExtendedAttributes flags = JsExtendedAttributes.None)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(operation);
+        string member = Name + "." + name;
+        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member));
+        Place(new PropertyKey(name), JsValue.FromObject(f), null, null, false, flags);
+        return f;
+    }
+
+    /// <summary>
+    /// Defines a regular attribute (3.7.6): an accessor with { enumerable, configurable } whose getter is named <c>get name</c>. Without
+    /// <paramref name="setter"/> the attribute is read-only (assignment is ignored, or a TypeError in strict code).
+    /// </summary>
+    /// <param name="name">The attribute identifier.</param>
+    /// <param name="getter">The getter.</param>
+    /// <param name="setter">The setter, or <see langword="null"/> for a read-only attribute.</param>
+    /// <param name="flags">[LegacyUnforgeable], [Replaceable], [LegacyLenientThis], [LegacyLenientSetter], [Unscopable].</param>
+    public void Attribute(string name, JsPlatformGetter getter, JsPlatformSetter? setter = null, JsExtendedAttributes flags = JsExtendedAttributes.None)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(getter);
+        string member = Name + "." + name;
+        bool lenient = (flags & JsExtendedAttributes.LenientThis) != 0;
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(
+            (t, _) => lenient ? (ReceiveOrNull(t) is { } s ? getter(s) : default) : getter(Receive(t, name)),
+            member));
+        NativeFunction? s = null;
+        if ((flags & JsExtendedAttributes.Replaceable) != 0)
+        {
+            // 3.7.6: CreateDataPropertyOrThrow(jsValue, id, V).
+            s = Realm.Inner.Fn("set " + name, 1, (t, a, _) =>
+            {
+                if (t.Ref is not JsObject target)
+                {
+                    throw JsPlatform.IllegalInvocation(Name, name, t, Realm.Engine.DetailedIllegalInvocation);
+                }
+
+                if (!lenient)
+                {
+                    _ = Receive(t, name);
+                }
+
+                target.CreateDataPropertyOrThrow(new PropertyKey(name), Arg(a, 0));
+                return default;
+            });
+        }
+        else if (setter is not null)
+        {
+            s = Realm.Inner.Fn("set " + name, 1, HostCalls.Wrap((t, a) =>
+            {
+                if (lenient && ReceiveOrNull(t) is null)
+                {
+                    return default;
+                }
+
+                JsHostObject self = lenient ? ReceiveOrNull(t)! : Receive(t, name);
+                setter(self, a.Length > 0 ? a[0] : default);
+                return default;
+            }, member));
+        }
+        else if ((flags & JsExtendedAttributes.LenientSetter) != 0)
+        {
+            s = Realm.Inner.Fn("set " + name, 1, (_, _, _) => default);
+        }
+
+        Place(new PropertyKey(name), default, g, s, true, flags);
+    }
+
+    private JsHostObject? ReceiveOrNull(JsValue t)
+    {
+        if (t.Ref is JsHostObject h && h.Brand is { } b && b.ImplementsFast(Brand))
+        {
+            return h;
+        }
+
+        return ReceiveSlow(t);
+    }
+
+    /// <summary>Defines a constant (3.7.5) on the interface object and the prototype: { writable false, enumerable, configurable false }.</summary>
+    /// <param name="name">The constant identifier.</param>
+    /// <param name="value">The value.</param>
+    public void Constant(string name, JsValue value)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        Constructor.DefineDirect(name, value, PropFlags.Enumerable);
+        Prototype.DefineDirect(name, value, PropFlags.Enumerable);
+    }
+
+    /// <summary>Defines a static operation (3.7.7) on the interface object. <c>this</c> is whatever the caller passed; there is no brand check.</summary>
+    /// <param name="name">The identifier.</param>
+    /// <param name="length">The function's <c>length</c>.</param>
+    /// <param name="operation">The implementation.</param>
+    /// <returns>The function object.</returns>
+    public JsObject StaticOperation(string name, int length, HostFunction operation)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(operation);
+        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name));
+        Constructor.DefineDirect(name, JsValue.FromObject(f), PropFlags.Default);
+        return f;
+    }
+
+    /// <summary>Defines a static attribute (3.7.6) on the interface object.</summary>
+    /// <param name="name">The identifier.</param>
+    /// <param name="getter">The getter.</param>
+    /// <param name="setter">The setter, or <see langword="null"/> for a read-only attribute.</param>
+    public void StaticAttribute(string name, HostFunction getter, HostFunction? setter = null)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(getter);
+        string member = Name + "." + name;
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, member));
+        NativeFunction? s = setter is null ? null : Realm.Inner.Fn("set " + name, 1, HostCalls.Wrap(setter, member));
+        Constructor.DefineAccessorDirect(name, g, s, PropFlags.Enumerable | PropFlags.Configurable);
+    }
+
+    private void Place(PropertyKey key, JsValue value, JsObject? getter, JsObject? setter, bool accessor, JsExtendedAttributes flags)
+    {
+        bool unforgeable = (flags & JsExtendedAttributes.Unforgeable) != 0;
+        PropFlags pf = PropFlags.Enumerable | (unforgeable ? 0 : PropFlags.Configurable | (accessor ? 0 : PropFlags.Writable));
+        if (unforgeable || _def.IsGlobal)
+        {
+            var m = new InstanceMember { Key = key, Value = value, Getter = getter, Setter = setter, Flags = pf, Accessor = accessor };
+            _instanceMembers.Add(m);
+            if (unforgeable && key.String is { } n)
+            {
+                _unforgeableNames.Add(n);
+            }
+
+            if (_globalObject is not null)
+            {
+                Install(_globalObject, m);
+            }
+        }
+        else if (accessor)
+        {
+            Prototype.DefineAccessorDirect(key, getter, setter, pf);
+        }
+        else
+        {
+            Prototype.DefineDirect(key, value, pf);
+        }
+
+        if ((flags & JsExtendedAttributes.Unscopable) != 0 && key.String is { } us)
+        {
+            if (_unscopables is null)
+            {
+                _unscopables = new JsObject((JsObject?)null);
+                Prototype.DefineDirect(new PropertyKey(WellKnown.Unscopables), JsValue.FromObject(_unscopables), PropFlags.Configurable);
+            }
+
+            _unscopables.DefineDirect(us, JsValue.True, PropFlags.Default);
+        }
+    }
+
+    // ---- iterable, maplike, setlike (3.7.9 to 3.7.12) -----------------------------------------------------------
+
+    private static readonly string[] ArrayIterationNames = ["entries", "keys", "values", "forEach"];
+
+    private static JsValue Arg(ReadOnlySpan<JsValue> a, int i) => i < a.Length ? a[i] : default;
+
+    /// <summary>
+    /// Declares a value iterable over the indexed properties (3.7.9: the interface has an indexed property getter and a <c>length</c> attribute):
+    /// <c>@@iterator</c>, <c>entries</c>, <c>keys</c>, <c>values</c> and <c>forEach</c> are the <c>Array.prototype</c> functions themselves.
+    /// </summary>
+    public void ValueIterable() => Realm.WhenReady(() =>
+    {
+        JsObject ap = Realm.Inner.ArrayPrototype;
+        Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), Realm.Inner.ArrayProtoValues, PropFlags.Hidden);
+        foreach (string n in ArrayIterationNames)
+        {
+            Prototype.DefineDirect(n, ap.Get(n), PropFlags.Default);
+        }
+    });
+
+    /// <summary>
+    /// Declares a pair iterable (3.7.9): <c>entries</c> (also <c>@@iterator</c>), <c>keys</c>, <c>values</c> and <c>forEach</c>, and the iterator
+    /// prototype object <c>%Name Iterator%</c>. The list is read live by index, so changes while iterating are seen as the spec requires.
+    /// </summary>
+    /// <param name="pairAt">Reads the pair at an index.</param>
+    public void PairIterable(JsPairAt pairAt)
+    {
+        ArgumentNullException.ThrowIfNull(pairAt);
+        Realm.WhenReady(() =>
+        {
+            Realm engineRealm = Realm.Inner;
+            var iterProto = new JsObject(engineRealm.IteratorPrototype);
+            iterProto.DefineDirect(new PropertyKey(WellKnown.ToStringTag), JsValue.FromString(Name + " Iterator"), PropFlags.Configurable);
+            string iterName = Name + " Iterator";
+            NativeFunction next = engineRealm.Fn("next", 0, (t, _, _) =>
+            {
+                if (t.Ref is not PlatformIteratorObject it || !ReferenceEquals(it.Owner, this))
+                {
+                    throw JsPlatform.IllegalInvocation(iterName, "next", t, Realm.Engine.DetailedIllegalInvocation);
+                }
+
+                bool has;
+                JsValue key;
+                JsValue value;
+                try
+                {
+                    has = pairAt(it.Target, it.Index, out key, out value);
+                }
+                catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+                {
+                    throw HostErrors.FromException(e, Name + " iterator");
+                }
+
+                if (!has)
+                {
+                    return JsValue.FromObject(Ops.CreateIterResult(default, true));
+                }
+
+                it.Index++;
+                JsValue result = it.Kind switch
+                {
+                    0 => key,
+                    1 => value,
+                    _ => JsValue.FromObject(JsArray.FromList(engineRealm.ArrayPrototype, [key, value])),
+                };
+                return JsValue.FromObject(Ops.CreateIterResult(result, false));
+            });
+            iterProto.DefineDirect("next", JsValue.FromObject(next), PropFlags.Default);
+
+            JsObject Make(JsHostObject self, int kind)
+            {
+                Realm.Engine.ChargeAllocation(96);
+                return new PlatformIteratorObject(iterProto, this, self, kind);
+            }
+
+            JsObject entries = Operation("entries", 0, (self, _) => JsValue.FromObject(Make(self, 2)));
+            Operation("keys", 0, (self, _) => JsValue.FromObject(Make(self, 0)));
+            Operation("values", 0, (self, _) => JsValue.FromObject(Make(self, 1)));
+            Operation("forEach", 1, (self, a) =>
+            {
+                JsValue callback = Arg(a, 0);
+                if (!Ops.IsCallable(callback))
+                {
+                    throw JsPlatform.ArgumentType(Realm, Name + ".forEach", "forEach(callback, thisArg)", "callback", "a function", callback);
+                }
+
+                JsValue thisArg = Arg(a, 1);
+                for (int i = 0; ; i++)
+                {
+                    if (!pairAt(self, i, out JsValue k, out JsValue v))
+                    {
+                        break;
+                    }
+
+                    Ops.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
+                }
+
+                return default;
+            });
+            Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(entries), PropFlags.Hidden);
+        });
+    }
+
+    /// <summary>Creates an empty <c>Map</c> of this realm to use as the backing store of a maplike object.</summary>
+    public JsObject NewBackingMap() => Realm.Run(() => Ops.Construct(Realm.Inner.Intrinsics["%Map%"], []));
+
+    /// <summary>Creates an empty <c>Set</c> of this realm to use as the backing store of a setlike object.</summary>
+    public JsObject NewBackingSet() => Realm.Run(() => Ops.Construct(Realm.Inner.Intrinsics["%Set%"], []));
+
+    /// <summary>
+    /// Declares a maplike interface (3.7.11): <c>size</c>, <c>entries</c>, <c>keys</c>, <c>values</c>, <c>forEach</c>, <c>get</c>, <c>has</c>,
+    /// <c>@@iterator</c> and, unless read-only, <c>set</c>, <c>delete</c> and <c>clear</c>, all working on the object's backing Map.
+    /// Keys and values are stored as passed: convert them to their IDL types before calling a set operation of your own.
+    /// </summary>
+    /// <param name="backing">Returns the backing Map of an object.</param>
+    /// <param name="readOnly">Whether the declaration is <c>readonly maplike</c>.</param>
+    public void Maplike(JsBackingStore backing, bool readOnly = false) => CollectionLike(true, backing, readOnly);
+
+    /// <summary>Declares a setlike interface (3.7.12): <c>size</c>, <c>entries</c>, <c>keys</c>, <c>values</c>, <c>forEach</c>, <c>has</c>, <c>@@iterator</c> and, unless read-only, <c>add</c>, <c>delete</c> and <c>clear</c>.</summary>
+    /// <param name="backing">Returns the backing Set of an object.</param>
+    /// <param name="readOnly">Whether the declaration is <c>readonly setlike</c>.</param>
+    public void Setlike(JsBackingStore backing, bool readOnly = false) => CollectionLike(false, backing, readOnly);
+
+    private void CollectionLike(bool isMap, JsBackingStore backing, bool readOnly)
+    {
+        ArgumentNullException.ThrowIfNull(backing);
+        Realm.WhenReady(() =>
+        {
+            JsObject coll = (JsObject)Realm.Inner.Intrinsics[isMap ? "%Map%" : "%Set%"].Get("prototype").Ref!;
+
+            // The intrinsic functions, read once: later changes to Map.prototype or Set.prototype do not affect the interface.
+            JsValue Intrinsic(string n) => coll.Get(n);
+            JsValue Run(JsValue fn, JsHostObject self, ReadOnlySpan<JsValue> a) => Ops.Call(fn, JsValue.FromObject(backing(self)), a);
+
+            JsValue sizeGetter = coll.GetOwnProperty("size", out PropertyDescriptor sd) && sd.Get.AsObject is { } sg ? JsValue.FromObject(sg) : default;
+            Attribute("size", self => Run(sizeGetter, self, default));
+            JsValue entriesFn = Intrinsic("entries");
+            JsValue keysFn = Intrinsic("keys");
+            JsValue valuesFn = Intrinsic("values");
+            JsValue forEachFn = Intrinsic("forEach");
+            JsValue hasFn = Intrinsic("has");
+            JsObject entries = Operation("entries", 0, (self, a) => Run(entriesFn, self, a));
+            JsObject values = Operation("values", 0, (self, a) => Run(valuesFn, self, a));
+            if (isMap)
+            {
+                Operation("keys", 0, (self, a) => Run(keysFn, self, a));
+            }
+            else
+            {
+                // 3.7.12.4: keys is the very function values is.
+                Prototype.DefineDirect("keys", JsValue.FromObject(values), PropFlags.Default);
+            }
+
+            string forEachMember = Name + ".forEach";
+            Operation("forEach", 1, (self, a) =>
+            {
+                JsValue callback = Arg(a, 0);
+                if (!Ops.IsCallable(callback))
+                {
+                    throw JsPlatform.ArgumentType(Realm, forEachMember, "forEach(callback, thisArg)", "callback", "a function", callback);
+                }
+
+                JsValue thisArg = Arg(a, 1);
+                JsValue wrapper = JsValue.FromObject(Realm.Inner.Fn(string.Empty, 3, (_, ca, _) =>
+                {
+                    // 3.7.11.6: the callback sees the interface object, not the backing store.
+                    JsValue v = Arg(ca, 0);
+                    JsValue k = Arg(ca, 1);
+                    return Ops.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
+                }));
+                Run(forEachFn, self, [wrapper]);
+                return default;
+            });
+            string hasMember = Name + ".has";
+            Operation("has", 1, (self, a) =>
+            {
+                if (a.Length < 1)
+                {
+                    throw JsPlatform.ArgumentsRequired(hasMember, "has(key)", 1, a.Length);
+                }
+
+                return Run(hasFn, self, a);
+            });
+            if (isMap)
+            {
+                JsValue getFn = Intrinsic("get");
+                string getMember = Name + ".get";
+                Operation("get", 1, (self, a) =>
+                {
+                    if (a.Length < 1)
+                    {
+                        throw JsPlatform.ArgumentsRequired(getMember, "get(key)", 1, a.Length);
+                    }
+
+                    return Run(getFn, self, a);
+                });
+            }
+
+            if (!readOnly)
+            {
+                JsValue deleteFn = Intrinsic("delete");
+                JsValue clearFn = Intrinsic("clear");
+                if (isMap)
+                {
+                    JsValue setFn = Intrinsic("set");
+                    string setMember = Name + ".set";
+                    Operation("set", 2, (self, a) =>
+                    {
+                        if (a.Length < 2)
+                        {
+                            throw JsPlatform.ArgumentsRequired(setMember, "set(key, value)", 2, a.Length);
+                        }
+
+                        Run(setFn, self, a);
+                        return JsValue.FromObject(self);
+                    });
+                }
+                else
+                {
+                    JsValue addFn = Intrinsic("add");
+                    string addMember = Name + ".add";
+                    Operation("add", 1, (self, a) =>
+                    {
+                        if (a.Length < 1)
+                        {
+                            throw JsPlatform.ArgumentsRequired(addMember, "add(value)", 1, a.Length);
+                        }
+
+                        Run(addFn, self, a);
+                        return JsValue.FromObject(self);
+                    });
+                }
+
+                string delMember = Name + ".delete";
+                Operation("delete", 1, (self, a) =>
+                {
+                    if (a.Length < 1)
+                    {
+                        throw JsPlatform.ArgumentsRequired(delMember, "delete(key)", 1, a.Length);
+                    }
+
+                    return Run(deleteFn, self, a);
+                });
+                Operation("clear", 0, (self, a) =>
+                {
+                    Run(clearFn, self, a);
+                    return default;
+                });
+            }
+
+            Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(isMap ? entries : values), PropFlags.Hidden);
+        });
+    }
+
+    /// <inheritdoc/>
+    public override string ToString() => "interface " + Name;
+}
+
+/// <summary>A default iterator object of a pair iterable (3.7.9.1).</summary>
+internal sealed class PlatformIteratorObject : JsObject
+{
+    internal readonly JsInterface Owner;
+    internal readonly JsHostObject Target;
+    internal readonly int Kind;
+    internal int Index;
+
+    internal PlatformIteratorObject(JsObject proto, JsInterface owner, JsHostObject target, int kind)
+        : base(proto)
+    {
+        Owner = owner;
+        Target = target;
+        Kind = kind;
+    }
+}

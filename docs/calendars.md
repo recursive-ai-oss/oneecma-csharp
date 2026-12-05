@@ -28,3 +28,7 @@ few seconds of local midnight; results are otherwise identical on every platform
 Checked against Node's `Intl.DateTimeFormat` for every day from 1900 to 2100: identical for all calendars except
 chinese (11 month boundaries) and dangi (4), where a new moon or solar term falls within minutes of local midnight and
 the astronomical result is used.
+
+## Formatting in every calendar
+
+`Intl.DateTimeFormat` formats in each of these calendars for every CLDR 48 locale. A locale blob has one `cal-<name>` section per calendar it has data for: month, era and cyclic-year names, month patterns (leap-month forms), date formats, available formats and date-time glue; `iso8601` comes from the root. The calendar a locale uses by default follows the region (`CalendarPreference`): `gregory` for most, `islamic-umalqura` for `ar-SA`, `buddhist` for `th`, `persian` for `fa`, and so on. Weekday names, day periods and time patterns are always the Gregorian ones, and a calendar's available formats stand alone (they are not mixed with the Gregorian ones). Resolved fields carry the era, the era year, the month key and whether the month is a leap month, which produce the `era`, `relatedYear` and `yearName` parts. Digit overrides that a calendar pattern requests with `numbers=` (Han day numerals for `chinese` and `dangi` in `ja`, `zh` and `yue`, Hebrew numerals, Japanese year numerals, lowercase Roman numerals for `haw`) are not applied: the pattern's numbering system is the one of the formatter. A probe of 16 calendars in `en`, `ar`, `ja` and `zh` against Node differs only there.

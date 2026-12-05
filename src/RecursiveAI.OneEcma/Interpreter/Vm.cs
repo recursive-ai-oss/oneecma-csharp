@@ -152,7 +152,7 @@ internal static partial class Vm
         }
         else if (thisValue.IsNullish)
         {
-            f.This = JsValue.FromObject(fn.Realm.Global);
+            f.This = JsValue.FromObject(fn.Realm.GlobalThis);
         }
         else if (!thisValue.IsObject)
         {

@@ -1,0 +1,9 @@
+error[TypeError]: Missing required property "day"
+ --> case.js:2:35
+  |
+1 | const parts = { year: 2024, month: 2 };
+  |               ------------------------ `parts` comes from here: { year, month }
+2 | const d = Temporal.PlainDate.from(parts);
+  |                                   ^^^^^ `parts` is an Object
+  |
+  = stack: <top-level> (case.js:2)

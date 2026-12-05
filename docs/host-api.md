@@ -292,6 +292,232 @@ Reports interleave frames: `StackFrameInfo.IsHost` marks a .NET frame (`Function
 Text shows `Member (File.cs:38)` or `Member [.NET]` when there is no line (NativeAOT keeps method names only). JSON adds `host: true` and
 `hostLine`. Frames from the engine, the generated bindings and the BCL are left out.
 
+## Threads, agents and workers
+
+An engine runs one call at a time, on whichever thread entered it. A host that wants several agents (a window, dedicated and shared workers) creates **one `ScriptEngine` per agent, each on its own thread**, and they all run in parallel. Engines share no mutable static state (see [runtime.md](runtime.md), "Engines on several threads"); what they exchange goes through [structured clone](structured-clone.md): values are copied, and a `SharedArrayBuffer` is shared by reference to the same memory.
+
+- **One thread inside at a time.** An engine is not thread-safe, but it is not tied to a thread either: an idle engine may be entered from any thread, one after another. Entering an entry call (`Evaluate`, `Call`, `RunJobs`, `GetProperty` and the rest) claims the engine with one interlocked compare-exchange until the outermost call returns. A second thread that enters while the first is inside (running script, or in a host function called from script) gets `InvalidOperationException` ("This ScriptEngine is in use on another thread...") before anything is touched. A host callback that calls back into the engine on the same thread is the normal re-entrant case. So a caller that resumes on another pool thread after `await engine.RunUntilIdleAsync()` (any multi-threaded `SynchronizationContext`) can simply make its next call; the host still has to serialize calls itself if several threads share one engine. `ScriptEngine.Rebind()` is kept for compatibility and only checks that no other thread is inside. The engine's thread-affine pieces (`Agent.Current`, the thread-static guards) are set on entry and cleared on exit, so nothing is bound to the previous thread. A host on a UI thread calls everything from that thread; its `SynchronizationContext` delivers host-task continuations through the engine's event loop as before.
+- **Terminate and Interrupt.** `ScriptEngine.Terminate()` and `Interrupt()` are the only members that may be called from any thread at any time. The running script stops at its next fuel check (every call, loop back-edge and long built-in; a refill happens at least every 4096 steps) and the entry call throws `JsLimitException` with `LimitKind.Terminated` and a report; script cannot catch it. A blocked `Atomics.wait` wakes at once. `Terminate` is permanent (`IsTerminated`; every later entry call throws the same limit, and the engine's wait-list entries are released), the right call for `worker.terminate()` or closing a window. `Interrupt` ends one run: the request is consumed when it fires, the engine stays usable, and a request made while the engine is idle ends the next run. Both are lock-free (an interlocked flag read at every refill), so they cost nothing on the normal path and cannot race with the run.
+- **Delivering events.** `ScriptEngine.Dispatch(Action)` queues work for the engine's thread from any thread (a timer fired, a message arrived); the action runs inside the event loop (`RunUntilIdle`, `Await`, and the async versions), outside any script, and may call script with `Call`. The loop returns when the engine is idle and no host work is pending, so a host that expects a later `Dispatch` holds `StartHostOperation()` (engine thread) and calls `HostOperation.Complete()` (any thread) when the work was dispatched or abandoned. A worker's message loop is therefore: wait for a message, `Deserialize` it, `Call` the script's handler, `RunUntilIdle`.
+- **Blocking.** `IJsHost.CanBlock` is per engine: a window's host returns false (so `Atomics.wait` throws `TypeError` there, as in a browser) and a worker's host returns true. `Atomics.waitAsync` works in both.
+- **Recording.** Each engine records its own log. A message delivered to a worker is logged as data: `JsRealm.Deserialize` remembers the bytes of the value it built, and when the host passes that value to a script callback the log holds the bytes (callback value kind 3, see [record-log.md](record-log.md)), so the worker replays alone without the sender. Pass each delivered message to one callback. An engine that shared a `SharedArrayBuffer` with another live agent (sent one, or received one) is marked not replayable, with the reason named.
+- **Structured clone.** `ScriptEngine.Serialize`, `Deserialize`, `Clone` and `JsRealm.Deserialize`, with `StructuredCloneOptions` (transfer list, host hook, `AllowSharedMemory`, `MaxDepth`) and `IStructuredCloneHost` for platform objects; see [structured-clone.md](structured-clone.md).
+
+## Platform objects
+
+A Web IDL binding generator (a DOM, a worker global scope) targets this layer instead of `[JsExport]`. It builds, per realm, the objects
+Web IDL section 3.7 describes, with the receiver checks and error messages scripts see in a browser. Everything is in `Hosting/Platform/`;
+the types are `JsBrand`, `JsHostObject`, `JsInterface`, `JsInterfaceDefinition`, `JsExtendedAttributes`, `JsLegacyPlatformHandler`, `JsPlatform`
+and the members of `JsRealm` and `ScriptEngine` listed at the end. `tests/OneEcma.Tests/MiniDom/MiniDom.cs` is a complete example built only on
+these (nodes, elements, a NodeList, an HTMLCollection, a dataset, custom elements, a Window global); read it with this section.
+
+### Brands and interfaces
+
+```csharp
+static readonly JsBrand Node = new("Node"), Element = new("Element", Node), HtmlDiv = new("HTMLDivElement", new JsBrand("HTMLElement", Element));
+
+JsInterface element = realm.DefineInterface(new JsInterfaceDefinition("Element", Brands.Element) { Parent = node });
+element.Attribute("id", self => JsValue.FromString(((El)self.Target).Id), (self, v) => ((El)self.Target).Id = realm.ToDisplayString(v));
+element.Operation("getAttribute", 1, (self, args) => /* convert args, call .NET, return a script value */);
+JsHostObject wrapper = element.NewObject(netElement);
+```
+
+- A **brand** is an interface's identity, created once and shared by every realm. A brand names its parent, so `Implements` is a constant-time
+  array compare and an object of `HTMLDivElement` passes an `Element` check.
+- `realm.DefineInterface` creates the **interface object** (a function named after the interface, whose [[Prototype]] is the parent's
+  interface object) and the **interface prototype object** (whose [[Prototype]] is the parent's prototype or `Object.prototype`), with
+  `prototype`, `constructor` and `Symbol.toStringTag` as Web IDL 3.7.1 and 3.7.3 give them, and a global property for the interface object
+  (`ExposeOnGlobal`, default true). One interface per brand per realm; `realm.GetInterface(brand)` finds it.
+- `iface.NewObject(target, newTarget)` creates a platform object: a `JsHostObject` (so it records like `NewHostObject`; `Target` is the .NET object,
+  `Brand` and `Interface` say what it is), charged to the memory limit, remembered as the target's wrapper in this realm. With a `newTarget` the
+  prototype comes from `newTarget.prototype`, or from this interface's prototype **in the realm of `newTarget`** when that is not an object.
+- Members: `Operation`, `Attribute`, `Constant`, `StaticOperation`, `StaticAttribute`. Property attributes are Web IDL's: operations are
+  `{ writable, enumerable, configurable }` methods, attributes are `{ enumerable, configurable }` accessors named `get x`/`set x`, constants are
+  `{ enumerable }` on the interface object and the prototype. A read-only attribute has no setter (ignored in sloppy code, a TypeError in strict
+  code). `JsExtendedAttributes` adds `Unforgeable` (own, non-configurable property of every instance, one function object per realm),
+  `Replaceable`, `LenientThis`, `LenientSetter` and `Unscopable` (listed in the prototype's `Symbol.unscopables`).
+- A **[Global] interface** (`IsGlobal`) defines its operations and attributes on the global object itself instead of the prototype (3.7.6, 3.7.7).
+- `RequireInstance(value, member, signature, argumentPath)`, `IsInstance`, `TryGetInstance` and `TryGetTarget<T>` give a binding the
+  brand-checked conversions of interface-typed arguments.
+
+### Receiver checks
+
+Every operation and accessor checks `this` first: a `JsHostObject` whose brand implements the interface (or a window proxy whose window does) passes
+in a type test and an array compare. A `this` of `null` or `undefined` is the realm's global object, which has to implement the interface (3.7.7).
+Anything else throws `TypeError: Illegal invocation`, V8's message for a member of an API template, and the report names the interface, the member and
+what `this` was:
+
+```
+error[TypeError]: Illegal invocation
+ --> page.js:2:1
+  |
+2 | f('id');
+  | ^ `this` is undefined here, but Element.getAttribute needs an Element object
+  |
+  = help: call it on the object, as in obj.getAttribute(...), or bind it first: obj.getAttribute.bind(obj)
+  = note: interface member: Element.getAttribute
+  = stack: Element.getAttribute [.NET] <- <top-level> (page.js:2)
+```
+
+The other errors a binding needs are built by `JsPlatform` with the same layout and the wording below. `err.message` is the headline and `err.stack`
+is V8's format.
+
+| Situation | `err.message` | Call |
+|---|---|---|
+| wrong receiver | `Illegal invocation` | `IllegalInvocation(interface, member, thisValue)` (done for you by `Operation`/`Attribute`) |
+| interface without constructor, called or constructed | `Illegal constructor` | `IllegalConstructor(interface, constructible: false)` (done by the interface object) |
+| constructible interface called without `new` | `Class constructor X cannot be invoked without 'new'` | the same, `constructible: true` |
+| too few arguments | `Element.setAttribute: 2 arguments required, but 1 found.` | `ArgumentsRequired(member, signature, required, found)` |
+| argument of the wrong type, at a path | `Node.appendChild: argument 'node' must be a Node object, got an object with key tag` | `ArgumentType(realm, member, signature, "options.items[2].price", expected, actual, hint)` |
+| required member or argument absent | `Member: argument 'path' is missing; expected ...` | `ArgumentMissing(...)` |
+
+```
+error[TypeError]: Element.scrollTo: argument 'options.top' must be a number (unrestricted double), got string "10"
+ --> page.js:2:1
+  |
+2 | el.scrollTo({ left: 1, top: '10' });
+  | ^^^^^^^^^^^ `options.top` is string "10", expected a number (unrestricted double)
+  |
+  = help: convert the string first: Number("10")
+  = note: host function: scrollTo(optional ScrollToOptions options)
+  = stack: Element.scrollTo [.NET] <- <top-level> (page.js:2)
+```
+
+Operations and accessors are host functions: they run through the same wrapper as `NewFunction`, so a .NET exception becomes an `Error` naming its
+type, a `JsException` passes through, and the call and its result are recorded and replayed like any host call (the member name in the log is
+`Interface.member`). Hosts convert arguments to IDL types themselves (the engine cannot know the types); `JsPlatform` supplies the errors.
+
+The message of the wrong-receiver error is exactly `Illegal invocation` by default, as in Chrome; the interface and member are in the report. A host that wants them in `err.message` sets
+`ScriptEngineOptions.DetailedIllegalInvocation` (and `ReplayOptions.DetailedIllegalInvocation` for a replay): `Illegal invocation: Node.prototype.appendChild called on an object that is not a Node`
+(a primitive receiver reads `called on 5, which is not a Node`). `JsPlatform.IllegalInvocation(interface, member, this, detailed)` makes the same error for hand-written bindings.
+
+### Constructors, `new.target` and HTMLConstructor
+
+`JsInterfaceDefinition.Constructor` is a `HostConstructor`: it receives the arguments and `new.target` and returns the object. Without one the
+interface object throws `Illegal constructor` both ways. `iface.PrototypeFor(newTarget)` and `iface.NewObject(target, newTarget)` apply a script
+subclass's prototype; `iface.IsActiveFunction(newTarget)` tells `new HTMLElement()` from `class X extends HTMLElement`. The host decides everything
+else, as HTML 3.2.3 "HTMLConstructor" does: look up the custom element definition by `newTarget`, create a new element or take the one being
+upgraded from the construction stack, and for an upgrade call `realm.SetPrototypeOf(element, iface.PrototypeFor(newTarget))` and return the same
+wrapper. `super()` in the script subclass then receives that object, runs the class's field initializers on it and continues. The mini DOM's
+`HtmlConstructor` and `customElements.define` do this in forty lines.
+
+### Iterables, maplike and setlike
+
+- `iface.ValueIterable()` (an indexed getter and a `length`): `@@iterator`, `entries`, `keys`, `values` and `forEach` are the `Array.prototype` functions.
+- `iface.PairIterable(pairAt)`: `entries` (also `@@iterator`), `keys`, `values`, `forEach`, and the iterator prototype `%X Iterator%` with
+  `next` and the tag `X Iterator`. `pairAt(self, index, out key, out value)` reads the live list, so changes during iteration behave as 3.7.9 says.
+- `iface.Maplike(backing, readOnly)`, `iface.Setlike(backing, readOnly)`: `size`, `entries`, `keys`, `values`, `forEach`, `get`/`has`/`set`/`delete`/`clear`
+  (`has`/`add`/`delete`/`clear` for a set; `keys` is the very function `values`), and `@@iterator`. They work on the object's backing Map or Set, made with
+  `NewBackingMap()`/`NewBackingSet()` and returned by `backing(self)`. The intrinsic functions are captured when the interface is set up, so script
+  changes to `Map.prototype` do not reach it, and `forEach` passes the platform object, not the backing store. Declare your own `add`/`set` with
+  `Operation` afterwards to replace the default (3.7.11.9, 3.7.12.8).
+
+### Async iterables (Web IDL 3.7.10)
+
+`iface.AsyncIterable(new JsAsyncIterableDefinition(next) { Initialize, Return, IsPair, Length })` defines `values` and `@@asyncIterator`
+(`async iterable<V>`), or `keys`, `values`, `entries` with `@@asyncIterator` = `entries` (`async iterable<K, V>`, `IsPair`). There is no `forEach`.
+
+- `Initialize(self, args)` is the initialization steps: it gets the call's arguments (`values(optional options)`), converts them, may throw a TypeError
+  (which makes `values()` throw), and returns the iterator's state object.
+- `next(self, state)` returns a `Task<JsAsyncItem>`: `JsAsyncItem.Of(value)`, `Of(key, value)` or `End`. A faulted task or a thrown `JsException`
+  rejects the promise of `next()` and finishes the iterator (a .NET exception arrives as an `Error` naming the .NET type).
+- `Return(self, state, reason)` is the asynchronous iterator return steps. It runs once, on `return()` of an unfinished iterator; `return(x)` then
+  fulfils with `{ value: x, done: true }`.
+- The iterator prototype is `%X AsyncIterator%` (tag `X AsyncIterator`, inheriting `%AsyncIteratorPrototype%`) with `next` and `return`. Calls on one
+  iterator wait for the call before (the spec's ongoing promise), so `Promise.all([it.next(), it.next()])` yields items in order. A receiver that is not the
+  iterator gives a rejected promise, not a throw.
+- The steps run through `JsMarshal.FromTask`: each call is a recorded host call, so replay and the report's .NET frames work as for any async host method.
+  The host's task continues on the engine's thread.
+
+### Callback interfaces and callback functions (3.2.18, 3.2.19, 3.12)
+
+`JsCallbacks.ToFunction(realm, value, member, signature, argumentPath, conversion)` and `JsCallbacks.ToInterface(realm, value, operation, member, signature, argumentPath, conversion)`
+convert an argument and return a `JsCallback` (or `null`). `JsCallbackConversion.Nullable` lets `null`/`undefined` through; `TreatNonObjectAsNull` is
+[LegacyTreatNonObjectAsNull] (any non-callable value gives `null`, as for `onclick = 5`). A value that does not convert throws a TypeError whose report names the
+member, the argument path and what was passed (`pass a function, or an object such as { handleEvent(...) { ... } }`).
+
+- `callback.Invoke(thisArg, args)` is "invoke a callback function" / "call a user object's operation" with rethrow behavior: a callable value is called with
+  `thisArg`; an object has its operation read at *call* time (so a method added after registration works), is the receiver, and a missing or non-callable
+  operation is a TypeError `callback.handleEvent is not a function` with a report naming the member it was passed to.
+- `callback.TryInvoke(thisArg, args, out result, out error)` is the "report" behavior (DOM's inner invoke): a script exception comes back in `error` for
+  the host to report and go on. Limits and cancellation still escape.
+- `callback.IsSameCallback(other)` compares the script objects (`removeEventListener`). Calls are made with `JsRealm.Call`, so they are recorded.
+- `realm.DefineCallbackInterface(name, constants)` defines the interface object of a callback interface with constants (`NodeFilter`): a function with `length` 0, the
+  constants, no `prototype`; calling it throws `Illegal constructor`, `new` says `NodeFilter is not a constructor`.
+
+### Namespaces (3.13)
+
+`realm.DefineNamespace(name)` makes a plain object with `[[Prototype]]` `Object.prototype` and `@@toStringTag` = the name `{ configurable }`, defined on the global
+(`{ writable, configurable }`). Members, from `JsNamespace`: `Operation` (`{ writable, enumerable, configurable }`, no receiver check, so `const { log } = console`
+works), `Attribute` (read-only accessor, `get name`) and `Constant`. Partial namespaces add members later; `realm.GetNamespace(name)` finds one. Calls are recorded
+as `Name.member`.
+
+### Legacy factory functions (3.8)
+
+`iface.LegacyFactoryFunction(name, length, construct)` defines `new Image()`-style functions: `prototype` is the interface prototype object (non-writable,
+non-enumerable, non-configurable), the global property is `{ writable, configurable }`, calling without `new` throws `Class constructor Image cannot be invoked without 'new'`,
+and `construct(args, newTarget)` uses `iface.NewObject(target, newTarget)` so a script subclass works. As with interface constructors, the steps are not recorded.
+
+### Legacy platform objects
+
+An interface with indexed or named properties passes a `JsLegacyPlatformHandler` as `LegacyHandler`; its instances are `JsLegacyHostObject`s,
+native exotic objects (not proxies) implementing 3.9.1 to 3.9.6: [[GetOwnProperty]], [[Set]], [[DefineOwnProperty]], [[Delete]],
+[[PreventExtensions]] (always false) and [[OwnPropertyKeys]] (indices, visible names, own strings, own symbols), with the named property
+visibility algorithm of 3.9.7 (own properties and, unless `OverrideBuiltIns`, prototype properties hide a name), `UnenumerableNamed`, and the
+`creating` flag for setters. Override only what the interface has: `SupportsIndexed`/`IndexedLength`/`TryGetIndexed`/`HasIndexedSetter`/`SetIndexed`,
+`SupportsNamed`/`TryGetNamed`/`GetSupportedNames`/`HasNamedSetter`/`SetNamed`/`HasNamedDeleter`/`DeleteNamed`. Sparse indices override `IsSupportedIndex` and
+`GetSupportedIndices`. The flags are read once when an object is created.
+
+Performance: an object whose interface supports only indexed properties behaves like an ordinary object for every identifier-named key (inline
+caches apply), and `list[i]` and `list[i] = v` with a number go straight to the handler without building a key string; named support turns off
+the inline caches for that object, because a name can shadow or be shadowed. An unsupported index falls back to the ordinary algorithm, so the
+prototype chain still answers. Handler answers are not written to the record log: they must come from state that script changes only through
+recorded calls. A .NET exception in a handler becomes an `Error` naming the interface and hook.
+
+### The host-defined global
+
+`ScriptEngineOptions.CreateGlobal` (and `ScriptEngine.CreateRealm(JsGlobalFactory)`, `ReplayOptions.CreateGlobal`) is InitializeHostDefinedRealm
+(ECMA-262 9.6): the engine creates the realm's `Object.prototype`, `Function.prototype` and `Array.prototype`, calls the factory, uses the object it
+returns as the global object and then installs the other built-ins on it. In the factory define the interfaces (their global properties appear
+when the realm is complete) and create the Window with `iface.NewObject`:
+
+```csharp
+var engine = new ScriptEngine(new ScriptEngineOptions { CreateGlobal = realm => MiniDomRuntime.Create(realm).WindowObject });
+```
+
+While the factory runs `realm.Global` is not set and the other built-ins (`Map`, `Symbol`, `Array.prototype.values`) do not exist, so helpers that need them
+(`ValueIterable`, `Maplike`, `PairIterable`, the global property of an interface) wait until the realm is complete. A [Global] interface with a
+legacy handler that supports named properties gets the **named properties object** of 3.7.4 between its prototype and its parent's prototype
+(`Window.prototype` -> `WindowProperties` -> `EventTarget.prototype` -> `Object.prototype`), whose [[GetOwnProperty]] answers from the handler for the global
+object, whose [[DefineOwnProperty]], [[Delete]] and [[PreventExtensions]] fail and whose prototype is immutable. A free identifier then resolves to
+a named property after the global object's own properties, as in a browser.
+
+The record log and replay need the same factory: it is part of the world the host rebuilds, like `Configure`. Creating a second realm still marks the
+log as not replayable.
+
+### Several realms
+
+Realms share one thread, one job queue and one set of limits, and values cross freely. A brand is realm-independent, so a method of one realm works
+on another realm's objects and a `TypeError` is thrown in the realm of the function. Each `JsRealm` has its own wrapper cache: `realm.GetWrapper(target,
+create)` returns the platform object that stands for a .NET object in that realm, creating it with the realm's interface the first time, so one .NET
+object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache). The
+host owns the policy (which realm sees which object, access checks between them). `realm.RealmOf(function)` is GetFunctionRealm for `new.target`.
+
+### WindowProxy
+
+`realm.NewWindowProxy(window)` makes the exotic object of HTML 7.2.2 (same-origin behavior): every internal method forwards to the window it
+currently stands for, [[PreventExtensions]] fails and the prototype is immutable. `realm.SetGlobalThisValue(proxy)` makes it the realm's
+[[GlobalThisValue]] (`globalThis`, top-level `this`, sloppy-mode `this`), while name lookup still uses the window. `JsRealm.SetWindowProxyTarget(proxy, window)`
+swaps the window (a navigation) and the proxy keeps its identity. Brand checks see through the proxy. The design, and what a browser still has to add (cross-origin
+behavior, the security check of 3.7.6/3.7.7, frames as indexed properties), is in [window-proxy.md](window-proxy.md).
+
+### Added members
+
+`JsHostObject` is no longer sealed and has `Brand` and `Interface`. `JsRealm` gained `DefineInterface`, `GetInterface`, `GetWrapper`, `TryGetWrapper`,
+`RealmOf`, `SetPrototypeOf`, `IsConstructor`, `GlobalThisValue`, `SetGlobalThisValue`, `NewWindowProxy`, `SetWindowProxyTarget` and `GetWindowProxyTarget`;
+`DefineNamespace`, `GetNamespace` and `DefineCallbackInterface`; `JsInterface` gained `LegacyFactoryFunction` and `AsyncIterable`;
+`ScriptEngine` gained `CreateRealm(JsGlobalFactory)`; `ScriptEngineOptions` and `ReplayOptions` gained `CreateGlobal`.
+
 ## Limits
 
 Script that calls a host function spends fuel for the call like any other call; a loop that calls .NET is bounded by the step limit.
@@ -315,5 +541,6 @@ under the same limits and can end the run with `JsLimitException`. The time and 
 
 `JsValue` gained `AsBoolean`, `AsBigInt`, `AsSymbol`, and `AsString`/`FromSymbol` became public. `JsException` has a public constructor.
 `StackFrameInfo` gained `IsHost` and `HostLine`. `ScriptEngine` is `partial`; its new members live in `Hosting/`.
+`LimitKind` gained `Terminated`; `ScriptEngine` gained `Rebind`, `Terminate`, `Interrupt`, `IsTerminated`, `Dispatch`, `StartHostOperation`, `Serialize`, `Deserialize` and `Clone`; `JsRealm` is `partial` and gained `Deserialize`.
 
 Added for web hosts (all additive): `ModuleLoadRequest`, `ModuleReferrerKind`, `IJsHost.HostLoadImportedModule`, `SupportedImportAttributes`, `GetImportMetaProperties`, `EnsureCanCompileStrings` (default members, also virtual on `DefaultHost`; `ResolveModule` now has a default that finds nothing), `CompileStringsRequest`, `CompileStringsKind`, `ScriptEngine.ImportModule`, `EvaluateModuleAsync`, `RunHostCompletions`, `CaptureStack`, `CaptureAsyncContext`, `UseStackSourceMaps`, `JsRealm.NewException`, `NewErrorObject`, `CaptureStack`, `CapturedTrace`, `AsyncStackContext`, `AsyncStackScope` and `StackFrameInfo.Original`.

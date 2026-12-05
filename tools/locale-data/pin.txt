@@ -23,3 +23,5 @@ e2d134d2c52919bace503ebb6a551c1855fe1a1faec18478c78fff254a1793ec  ucd/17.0.0/Gra
 12cb47d028ded0c1cb8a28558f95479cbcd24559c46977015c82f3b50a1cc6e4  ucd/17.0.0/SentenceBreakTest.txt  https://www.unicode.org/Public/17.0.0/ucd/auxiliary/SentenceBreakTest.txt
 # tzdata 2025b (public domain): zone.tab gives the country of each zone, for time zone display names.
 11810413345fc7805017e27ea9fa4885fd74cd61b2911711ad038f5d28d71474  tz/2025b/tzdata2025b.tar.gz  https://data.iana.org/time-zones/releases/tzdata2025b.tar.gz
+# ICU 78.1 data files (Unicode License v3 plus the per-file notices in THIRD-PARTY-NOTICES.md): word lists for dictionary word segmentation.
+e7b652244f27194e0ea46a0d21cfc714ee8a818e1fd82d51a93bc91516fdcf65  icu/78.1/icu4c-78.1-data.zip  https://github.com/unicode-org/icu/releases/download/release-78.1/icu4c-78.1-data.zip

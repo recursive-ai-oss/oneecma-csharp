@@ -45,19 +45,6 @@ public enum JsPromiseState
 /// <returns>The new object.</returns>
 public delegate JsValue HostConstructor(ReadOnlySpan<JsValue> args, JsObject newTarget);
 
-/// <summary>An object that stands for a .NET object in script. Script reads and writes reach the target only through the members its prototype exposes.</summary>
-public sealed class JsHostObject : JsObject
-{
-    internal JsHostObject(JsObject? proto, object target)
-        : base(proto)
-    {
-        Target = target;
-    }
-
-    /// <summary>The .NET object this script object stands for.</summary>
-    public object Target { get; }
-}
-
 /// <summary>A promise created from C#. Resolve or reject it once; script sees an ordinary <c>Promise</c> in <see cref="Value"/>.</summary>
 public sealed class JsPromise
 {
@@ -117,7 +104,7 @@ public sealed class JsPromise
 /// <see cref="JsException"/> when script code it triggers (a getter, a proxy trap) throws. Call these on the engine's thread, either
 /// inside a host callback or from the code that owns the engine.
 /// </summary>
-public sealed class JsRealm
+public sealed partial class JsRealm
 {
     private readonly Realm _realm;
     private readonly Dictionary<Type, JsHostTypeState> _hostTypes = [];
@@ -127,6 +114,7 @@ public sealed class JsRealm
     {
         Engine = engine;
         _realm = realm;
+        realm.HostRealm ??= this;
         Index = index;
     }
 

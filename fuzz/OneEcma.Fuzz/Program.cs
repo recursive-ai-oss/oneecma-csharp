@@ -91,6 +91,12 @@ internal static class Program
         }
 
         // strip <seconds> <outdir> [seed] [seeddir...]: seeded mutation fuzzing of the TypeScript type stripper.
+        // clone <seconds> <outdir> [seed]: mutated structured-clone encodings read back under tight limits.
+        if (args.Length >= 3 && args[0] == "clone")
+        {
+            return CloneFuzz.RunRandom(int.Parse(args[1], CultureInfo.InvariantCulture), args[2], args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 1);
+        }
+
         // strip-file <path>: check one input.
         if (args.Length >= 3 && args[0] == "strip")
         {

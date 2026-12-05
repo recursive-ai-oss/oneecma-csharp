@@ -144,6 +144,20 @@ A request that is over the limit throws `JsLimitException` (`LimitKind.Memory`) 
 
 **Explanation budget.** A traced replay (the one that explains an uncaught error) spends from its own counters, not from the script's: work units and retained entries, both plain counts (500,000,000 and 1,000,000), so the same run always spends the same. Code that does work only for diagnostics (previewing locals, listing keys, recording origins) calls `Agent.Current.Trace?.Spend(n)` with the number of items it looks at, or registers what it keeps alive; spending past the budget throws a `JsLimitException` the explainer turns into the note `explanation unavailable: the explanation exceeded its work budget`. Diagnostics code must never walk a whole object: preview more than 200 properties by count. Details: `docs/record-log.md`.
 
+## Engines on several threads
+
+A host runs one engine per agent on its own thread, all in parallel, so nothing under `src/` may keep mutable state that two engines can reach. The audit (every `static` member of the engine) found three kinds, and a new static has to be one of them:
+
+1. **Immutable data built once**: the Unicode and CLDR tables, the case and identifier tables, the keyword table, `RangeSet.Empty`, the `Tag` sentinels of `JsValue`, the well-known symbols (shared by identity, never registered or mutated), `PropertyKeyComparer`. Lazy ones are published under a lock or with `Lazy<T>` (`CldrData`, `TimeZoneData`, `TimeZoneNames`, `Aliases`, `KeywordAliases`, `RegExpUnicode`), and the objects they publish are not modified after construction.
+2. **Thread-local**: the current agent, the array-join cycle guard, the proxy nesting depth, the marshalling depth and the root collator are `[ThreadStatic]`.
+3. **Per engine, reached through the agent or the realm**: the null-prototype shape root, the symbol registry, the job queue, the wait state of Atomics, the Intl service caches (`ConditionalWeakTable` keyed by realm), the RegExp pattern cache, the token cache (keyed by source text).
+
+Two statics are test knobs and not engine state: `BigMath.BlockBytes` (read-only for engines) and the never-assigned `RegExpHook.Factory`. `SourceText` computes its line table on first use; two threads can both compute it and store equal arrays, which is harmless. A stress test (`ThreadingTests`) runs many engines on many threads doing Intl, RegExp, collections, BigInt, Date, classes and promises and compares every result with the serial run; the test262 runner also runs every test on its own engine in parallel.
+
+An engine is not bound to a thread. `ScriptEngine._ownerThread` is the managed thread inside the engine now, or 0 while idle: the outermost entry call claims it with one compare-exchange and clears it on exit, so an idle engine can be entered from any thread (a caller resumed on another pool thread after an `await` needs nothing special), and a second thread entering while the first is inside is refused with `InvalidOperationException`. The agent and the thread-static guards are installed on entry and removed on exit, so nothing outlives a call on the thread that made it. `Terminate` and `Interrupt` take no claim.
+
+The things that cross engines are exactly: `SerializedValue` bytes, `SharedBlock` (a shared buffer's bytes, length and wait lists, all under one monitor), and what a host puts in `HostObjectState`. A new feature that lets a value or object reach another engine must go through one of these.
+
 ## No host recursion that follows script depth
 
 The VM runs JS-to-JS calls on an explicit frame stack, so JS recursion does not consume the .NET stack. Native code that calls back into script (`Ops.Call`, `Construct`, a getter reached by `Get`, a Proxy trap) does consume it; the VM counts these re-entries and ends the run past `EngineLimits.MaxNativeDepth` (default 120). So:

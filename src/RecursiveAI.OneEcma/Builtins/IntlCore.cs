@@ -352,7 +352,7 @@ internal static partial class IntlJs
             // FilterLocales (9.2.9): the options are coerced and localeMatcher is read, whatever the service.
             var o = new Opts(CoerceOptions(A(a, 1)), name);
             o.Str("localeMatcher", "lookup", "best fit");
-            return StringList(LocaleResolver.SupportedLocales(requested));
+            return StringList(LocaleResolver.SupportedLocales(requested, name));
         });
         return self;
     }

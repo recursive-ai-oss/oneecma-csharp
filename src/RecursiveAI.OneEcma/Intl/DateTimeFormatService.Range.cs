@@ -8,7 +8,7 @@ internal sealed partial class DateTimeFormatService
 {
     /// <summary>Formats a range of two instants (ECMA-402 11.5.8 FormatDateTimeRange).</summary>
     /// <exception cref="IntlException">A value is not a valid time value (RangeError).</exception>
-    internal string FormatRange(double start, double end) => Join(FormatRangeToParts(start, end));
+    internal string FormatRange(double start, double end, bool clip = true) => Join(FormatRangeToParts(start, end, clip));
 
     /// <summary>
     /// Formats a range as typed parts, each tagged <c>startRange</c>, <c>endRange</c> or <c>shared</c> (ECMA-402 11.5.10
@@ -17,16 +17,16 @@ internal sealed partial class DateTimeFormatService
     /// pattern (UTS #35, Date Interval Formats).
     /// </summary>
     /// <exception cref="IntlException">A value is not a valid time value (RangeError).</exception>
-    internal List<DateTimePart> FormatRangeToParts(double start, double end)
+    internal List<DateTimePart> FormatRangeToParts(double start, double end, bool clip = true)
     {
-        double a = CheckTime(start), b = CheckTime(end);
+        double a = clip ? CheckTime(start) : Math.Floor(start) + 0.0, b = clip ? CheckTime(end) : Math.Floor(end) + 0.0;
         LocalFields fa = Fields(a), fb = Fields(b);
         bool is12 = HourCycle is "h11" or "h12";
 
         // The largest differing calendar field, ranked era 0 ... millisecond 8, and its CLDR interval key letter.
         int rank;
         char letter;
-        if (fa.IsAd != fb.IsAd) { rank = 0; letter = 'G'; }
+        if (fa.EraKey != fb.EraKey) { rank = 0; letter = 'G'; }
         else if (fa.Year != fb.Year) { rank = 1; letter = 'y'; }
         else if (fa.Month != fb.Month) { rank = 2; letter = 'M'; }
         else if (fa.Day != fb.Day) { rank = 3; letter = 'd'; }
@@ -49,7 +49,7 @@ internal sealed partial class DateTimeFormatService
             bool addYear = rank == 1 && !hasYear && (hasDay || addDay);
             if (addYear || addMonth || addDay)
             {
-                return _widen(addYear, addMonth, addDay).FormatRangeToParts(start, end);
+                return _widen(addYear, addMonth, addDay).FormatRangeToParts(start, end, clip);
             }
         }
 
@@ -61,13 +61,13 @@ internal sealed partial class DateTimeFormatService
         }
 
         bool hasDate = _tokens.Any(t => t.Letter is 'G' or 'y' or 'Y' or 'u' or 'M' or 'L' or 'd' or 'E' or 'c' or 'e');
-        string fallback = _data.GetString("gregorian", "dateTimeFormats", "intervalFormats", "intervalFormatFallback") ?? "{0} \u2013 {1}";
+        string fallback = _calData.GetString("dateTimeFormats", "intervalFormats", "intervalFormatFallback") ?? "{0} \u2013 {1}";
         bool dayLevel = rank <= 3;
 
         if (!hasDate && hasTime && dayLevel)
         {
             // A time-only format across days gets a short date in front of each time.
-            DateTimePatternGenerator gen = DateTimePatternGenerator.For(_dataLocale);
+            DateTimePatternGenerator gen = DateTimePatternGenerator.For(_dataLocale, Calendar);
             string combined = DateTimePatternGenerator.Glue(gen.GlueFor(3), Pattern, gen.GetBestPattern("yMd"));
             return FallbackParts(PatternToken.Parse(combined), a, b, fa, fb, fallback);
         }
@@ -115,7 +115,7 @@ internal sealed partial class DateTimeFormatService
             return null;
         }
 
-        DateTimePatternGenerator gen = DateTimePatternGenerator.For(_dataLocale);
+        DateTimePatternGenerator gen = DateTimePatternGenerator.For(_dataLocale, Calendar);
         string datePattern = gen.GetBestPattern(date.ToString());
         string timePattern = ReplaceHourLetter(gen.GetBestPattern(time.ToString()), _hourLetter, true);
         return (datePattern, timePattern, gen.RangeGlueFor(Math.Min(2, DateTimePatternGenerator.GlueStyle(DateSkeleton.Parse(_skeleton)))));
@@ -283,7 +283,7 @@ internal sealed partial class DateTimeFormatService
                 {
                     if (tok.Literal.Length > 0)
                     {
-                        result.Add(new DateTimePart("literal", tok.Literal, src));
+                        result.Add(new DateTimePart("literal", LiteralText(tok.Literal), src));
                     }
 
                     continue;
@@ -377,7 +377,7 @@ internal sealed partial class DateTimeFormatService
     {
         string skeleton = IntervalSkeleton(tokens);
         string key = letter.ToString();
-        if (_data.GetString("gregorian", "dateTimeFormats", "intervalFormats", skeleton, key) is { } exact)
+        if (_calData.GetString("dateTimeFormats", "intervalFormats", skeleton, key) is { } exact)
         {
             return exact;
         }
@@ -385,7 +385,7 @@ internal sealed partial class DateTimeFormatService
         // Without the weekday, then closest widths of the month (MMM for MMMM and the like).
         foreach (string alt in Alternatives(skeleton))
         {
-            if (_data.GetString("gregorian", "dateTimeFormats", "intervalFormats", alt, key) is { } p)
+            if (_calData.GetString("dateTimeFormats", "intervalFormats", alt, key) is { } p)
             {
                 return p;
             }

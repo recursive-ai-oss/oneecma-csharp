@@ -1,0 +1,11 @@
+{
+  "id": "run-068-temporal-plaindate-constructor-day",
+  "category": "rt:range",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "RangeError",
+    "message": "Invalid date 2024-2-30: the month or day is out of range",
+    "note": "Node prints a generic message with an internal source location for this Temporal error, so only the error name is compared with Node; the message is this engine's"
+  }
+}

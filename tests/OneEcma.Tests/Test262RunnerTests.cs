@@ -70,8 +70,8 @@ public class Test262RunnerTests
     public void ScopeSkipsLaterEditionFeaturesOnly()
     {
         Scope s = LoadScope();
-        Assert.Equal("Temporal", s.FindOutOfScopeFeature(["Symbol", "Temporal"]));
-        Assert.Null(s.FindOutOfScopeFeature(["upsert", "json-parse-with-source", "iterator-sequencing", "uint8array-base64", "Math.sumPrecise", "Error.isError", "Array.fromAsync", "IsHTMLDDA"]));
+        Assert.Equal("ShadowRealm", s.FindOutOfScopeFeature(["Symbol", "ShadowRealm"]));
+        Assert.Null(s.FindOutOfScopeFeature(["upsert", "json-parse-with-source", "iterator-sequencing", "uint8array-base64", "Math.sumPrecise", "Error.isError", "Array.fromAsync", "IsHTMLDDA", "Temporal", "Intl.Era-monthcode", "explicit-resource-management"]));
     }
 
     [Theory]
@@ -82,19 +82,30 @@ public class Test262RunnerTests
     [InlineData("pt-BR", true)]
     [InlineData("de", true)]
     [InlineData("en-US-u-ca-gregory", true)]
-    [InlineData("ar", false)]
-    [InlineData("es-ES", false)]
-    [InlineData("zh-Hans-CN", false)]
-    [InlineData("fr-CA", false)]
+    [InlineData("ar", true)]
+    [InlineData("es-ES", true)]
+    [InlineData("zh-Hans-CN", true)]
+    [InlineData("fr-CA", true)]
     public void ScopeLocales(string tag, bool supported)
     {
         Assert.Equal(supported, LoadScope().FindUnsupportedLocale([tag]) is null);
     }
 
     [Fact]
-    public void OneUnsupportedLocaleSkipsTheTest()
+    public void ALocaleListScopeSkipsTestsNeedingOtherLocales()
     {
-        Assert.Equal("ja", LoadScope().FindUnsupportedLocale(["en", "ja"]));
+        string file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "locale en-US\nlocale de\n");
+            Scope s = Scope.Load(file);
+            Assert.Equal("ja", s.FindUnsupportedLocale(["en", "ja"]));
+            Assert.Null(s.FindUnsupportedLocale(["en", "de"]));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]
