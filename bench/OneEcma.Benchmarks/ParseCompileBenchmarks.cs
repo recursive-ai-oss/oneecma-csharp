@@ -50,6 +50,51 @@ public class ParseCompileBenchmarks
         return Compiler.CompileScript(pr.Program, pr.Source).Ops.Length;
     }
 
+    /// <summary>
+    /// Where one fresh-engine run of the realistic row spends its time: median microseconds per run over several batches, for creating an
+    /// engine, parsing, parsing and compiling, a whole fresh evaluation, and Jint's whole evaluation.
+    /// </summary>
+    internal static void PrintPhases(string name, int batch, int batches)
+    {
+        var b = new ParseCompileBenchmarks { Script = name };
+        b.Setup();
+        string src = b._source;
+        (string, Func<int>)[] phases =
+        [
+            ("create engine", () => new ScriptEngine().GetHashCode()),
+            ("parse", () => JsParser.Parse(src).Program.End),
+            ("parse+compile", () => { ParseResult pr = JsParser.Parse(src); return Compiler.CompileScript(pr.Program, pr.Source).Ops.Length; }),
+            ("fresh evaluate", () => { var e = new ScriptEngine(); return e.ToDisplayString(e.Evaluate(src)).Length; }),
+            ("jint evaluate", () => new global::Jint.Engine().Evaluate(src).ToString().Length),
+        ];
+        foreach ((string label, Func<int> f) in phases)
+        {
+            for (int i = 0; i < batch * 3; i++)
+            {
+                _ = f();
+            }
+
+            var us = new List<double>();
+            long bytes = 0;
+            for (int k = 0; k < batches; k++)
+            {
+                GC.Collect();
+                long a0 = GC.GetAllocatedBytesForCurrentThread();
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int i = 0; i < batch; i++)
+                {
+                    _ = f();
+                }
+
+                us.Add(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMicroseconds / batch);
+                bytes = (GC.GetAllocatedBytesForCurrentThread() - a0) / batch;
+            }
+
+            us.Sort();
+            Console.WriteLine($"{label,-16} min {us[0]:F2} med {us[us.Count / 2]:F2} us  {bytes / 1024.0:F1} KB");
+        }
+    }
+
     internal static void PrintAllocations()
     {
         foreach (string name in Workloads())
@@ -118,6 +163,12 @@ public class ParseCompileBenchmarks
             if (e.EventName?.StartsWith("GCAllocationTick", StringComparison.Ordinal) == true && e.Payload is not null)
             {
                 string type = e.Payload[e.PayloadNames!.IndexOf("TypeName")]?.ToString() ?? "?";
+                if (type.EndsWith("JsValue[]", StringComparison.Ordinal) && e.PayloadNames!.IndexOf("ObjectSize") is var os and >= 0)
+                {
+                    // The size tells which kind of array it is (a frame's stack, an object's slots, a dense array).
+                    type += " size=" + e.Payload[os];
+                }
+
                 lock (_bytes)
                 {
                     _bytes[type] = _bytes.GetValueOrDefault(type) + 1;
