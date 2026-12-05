@@ -452,7 +452,7 @@ internal sealed partial class Parser
     {
         Token next = PeekToken();
         Token culprit = awaitUsing ? _lex.ScanAhead(next.End) : next;
-        Diagnostic? d = Report("using-position", "Unexpected identifier '" + culprit.Text + "'", culprit.Start, culprit.End, syntactic: true);
+        Diagnostic? d = Report("using-position", UnexpectedMessage(culprit), culprit.Start, culprit.End, syntactic: true);
         if (d is null)
         {
             return;

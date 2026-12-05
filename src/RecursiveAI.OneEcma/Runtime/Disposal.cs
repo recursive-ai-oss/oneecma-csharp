@@ -25,7 +25,10 @@ internal struct DisposableResource
     internal int End;
 }
 
-/// <summary>Where an error thrown while disposing came from: the resource's name and its declaration.</summary>
+/// <summary>
+/// Where a disposal error came from: the resource's name and its declaration. <see cref="AtDeclaration"/> is true when the declaration
+/// itself was rejected (the value cannot be disposed), false when the error was thrown while the resource was being disposed.
+/// </summary>
 internal sealed class DisposalOrigin
 {
     internal DisposalOrigin(string? name, FunctionCode? code, int start, int end, bool async)
@@ -46,6 +49,14 @@ internal sealed class DisposalOrigin
     internal int End { get; }
 
     internal bool Async { get; }
+
+    internal bool AtDeclaration { get; init; }
+
+    /// <summary>What to say beside the primary underline of a rejected declaration.</summary>
+    internal string? Label { get; init; }
+
+    /// <summary>How to fix a rejected declaration.</summary>
+    internal string? Help { get; init; }
 }
 
 /// <summary>
@@ -80,45 +91,81 @@ internal sealed class DisposeRecord
             return;
         }
 
-        JsValue method = GetDisposeMethod(value, async, out bool wrap);
+        var site = new DisposableResource { Value = value, Async = async, Name = name, Code = code, Start = start, End = end };
+        JsValue method = GetDisposeMethod(value, async, site, out bool wrap);
         if (method.IsUndefined)
         {
-            throw Errors.Type(WellKnown.Dispose + " is not a function");
+            string subject = name is null ? "this object" : "`" + name + "`";
+            string have = async ? "has neither `[Symbol.asyncDispose]()` nor `[Symbol.dispose]()`" : "has no `[Symbol.dispose]()` method";
+            string help = !async && HasCallable(value, WellKnown.AsyncDispose)
+                ? subject + " only has `[Symbol.asyncDispose]()`: declare it with `await using` inside an async function"
+                : "give " + subject + " a `[Symbol.dispose]() { ... }` method that releases the resource, or use null or undefined to skip it";
+            throw Fail(site, WellKnown.Dispose + " is not a function", subject + " " + have, help);
         }
 
-        Resources.Add(new DisposableResource { Value = value, Method = method, Async = async, WrapSync = wrap, Name = name, Code = code, Start = start, End = end });
+        site.Method = method;
+        site.WrapSync = wrap;
+        Resources.Add(site);
+    }
+
+    /// <summary>A TypeError for a declaration that cannot be disposed, carrying what the report needs to explain it.</summary>
+    private static JsException Fail(in DisposableResource site, string message, string label, string help)
+    {
+        JsException ex = Errors.Type(message);
+        if (ex.Value.Ref is JsError je)
+        {
+            je.Disposal = new DisposalOrigin(site.Name, site.Code, site.Start, site.End, site.Async) { AtDeclaration = true, Label = label, Help = help };
+        }
+
+        return ex;
+    }
+
+    /// <summary>True when the value has a callable data property under <paramref name="key"/>, found without running getters or proxy traps.</summary>
+    private static bool HasCallable(JsValue value, JsSymbol key)
+    {
+        for (JsObject? o = value.Ref as JsObject; o is not null && o is not ProxyObject; o = o.Proto)
+        {
+            if (o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            {
+                return d.HasValue && Ops.IsCallable(d.Value);
+            }
+        }
+
+        return false;
     }
 
     /// <summary>AddDisposableResource with an explicit method (the value is undefined).</summary>
     internal void AddMethod(JsValue method, bool async) => Resources.Add(new DisposableResource { Method = method, Async = async });
 
     /// <summary>GetDisposeMethod (7.5.3).</summary>
-    private static JsValue GetDisposeMethod(JsValue value, bool async, out bool wrapSync)
+    private static JsValue GetDisposeMethod(JsValue value, bool async, in DisposableResource site, out bool wrapSync)
     {
         wrapSync = false;
         if (!value.IsObject)
         {
-            throw Errors.Type("An object is expected with `using` declarations");
+            string subject = site.Name is null ? "this value" : "`" + site.Name + "`";
+            throw Fail(site, "An object is expected with `using` declarations", subject + " is " + Ops.KindText(value) + ", but `" + (async ? "await using" : "using") + "` needs an object",
+                "use an object with a `[Symbol.dispose]()` method, or null or undefined to skip the resource");
         }
 
         if (!async)
         {
-            return GetMethodNamed(value, WellKnown.Dispose);
+            return GetMethodNamed(value, WellKnown.Dispose, site);
         }
 
-        JsValue asyncMethod = GetMethodNamed(value, WellKnown.AsyncDispose);
+        JsValue asyncMethod = GetMethodNamed(value, WellKnown.AsyncDispose, site);
         if (!asyncMethod.IsUndefined)
         {
             return asyncMethod;
         }
 
-        JsValue syncMethod = GetMethodNamed(value, WellKnown.Dispose);
+        JsValue syncMethod = GetMethodNamed(value, WellKnown.Dispose, site);
         wrapSync = !syncMethod.IsUndefined;
         return syncMethod;
     }
 
     /// <summary>GetMethod (7.3.11) that names the symbol, not the value, when the property is not callable.</summary>
-    private static JsValue GetMethodNamed(JsValue value, JsSymbol key)
+    private static JsValue GetMethodNamed(JsValue value, JsSymbol key, in DisposableResource site)
     {
         JsValue f = Ops.GetV(value, new PropertyKey(key));
         if (f.IsNullish)
@@ -128,7 +175,9 @@ internal sealed class DisposeRecord
 
         if (!Ops.IsCallable(f))
         {
-            throw Errors.Type(key.ToString() + " is not a function");
+            string subject = site.Name is null ? "the object" : "`" + site.Name + "`";
+            throw Fail(site, key.ToString() + " is not a function", subject + "[" + key.Description + "] is " + Ops.KindText(f) + ", not a function",
+                "make it a method: `[" + key.Description + "]() { ... }`");
         }
 
         return f;
@@ -137,7 +186,7 @@ internal sealed class DisposeRecord
     /// <summary>Folds a throw completion into outputCompletion: a second error becomes the <c>error</c> of a SuppressedError that carries the first as <c>suppressed</c>.</summary>
     internal void Merge(JsValue thrown, in DisposableResource res)
     {
-        if (thrown.Ref is JsError je && je.Disposal is null && (res.Name is not null || res.Code is not null))
+        if (thrown.Ref is JsError je && je.Disposal is null && res.Code is not null)
         {
             je.Disposal = new DisposalOrigin(res.Name, res.Code, res.Start, res.End, res.Async);
         }
@@ -145,7 +194,7 @@ internal sealed class DisposeRecord
         if (HasError)
         {
             JsError se = Builtins.NewSuppressedError(Agent.Current.Realm, thrown, Error);
-            if (res.Name is not null || res.Code is not null)
+            if (res.Code is not null)
             {
                 se.Disposal = new DisposalOrigin(res.Name, res.Code, res.Start, res.End, res.Async);
             }

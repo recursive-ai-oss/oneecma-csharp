@@ -234,6 +234,12 @@ internal sealed partial class Parser
                     return Messages.UnexpectedReserved;
                 }
 
+                if (t.Text == "using" && !t.Escaped)
+                {
+                    // V8 has a token for the contextual keyword, so it is named like a punctuator rather than as an identifier.
+                    return "Unexpected token 'using'";
+                }
+
                 return "Unexpected identifier '" + t.Text + "'";
             default:
                 return string.Concat("Unexpected token '", _s.AsSpan(t.Start, t.End - t.Start), "'");
