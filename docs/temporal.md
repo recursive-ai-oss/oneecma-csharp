@@ -64,4 +64,4 @@ formats keep the style when it uses only fields the type has and otherwise fall 
 (ECMA-402 AdjustDateTimeStyleFormat). A `ZonedDateTime` is formatted only by its own `toLocaleString` (it is a TypeError
 for `format`), in its own zone, with a `timeZoneName` default of `short`; offset zones show `GMT+1` and a zero offset
 shows the GMT metazone name (`GMT`). A calendar other than `iso8601` must equal the formatter's calendar, else RangeError.
-The formatter's calendar is `gregory` or `iso8601`; formatting in other calendars is not available yet.
+The formatter's calendar is any supported calendar; a plain date is formatted in it from its ISO fields.
