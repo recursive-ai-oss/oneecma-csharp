@@ -121,7 +121,25 @@ internal sealed class CollationTable
     private readonly HashSet<int> _starts = [];
     private readonly HashSet<int> _suppressed = [];
 
+    // [reorder others digit]: the digit group (from "0" up to the first Latin letter) moves behind every other primary.
+    private uint _digitLow;
+    private uint _digitHigh;
+
     internal CollationTable(CollationData root) => _root = root;
+
+    /// <summary>
+    /// Applies <c>[reorder others digit]</c> (UTS #35 script reordering): digits sort after letters and every other script. Only
+    /// this one reordering is implemented, because it is the only one the supported locales' rules ask for.
+    /// </summary>
+    internal void ReorderDigitsLast()
+    {
+        _digitLow = _root.TryGetSingle('0', out CollationElement[] zero) ? (uint)zero[0].Primary << Ce.PrimaryScale : 0;
+        _digitHigh = _root.TryGetSingle('a', out CollationElement[] a) ? (uint)a[0].Primary << Ce.PrimaryScale : 0;
+    }
+
+    private const uint DigitShift = 0x1000_0000;
+
+    private Ce Reordered(Ce ce) => _digitHigh != 0 && ce.Primary >= _digitLow && ce.Primary < _digitHigh ? ce with { Primary = ce.Primary + DigitShift } : ce;
 
     /// <summary>The root table underneath the tailorings.</summary>
     internal CollationData Root => _root;
@@ -244,14 +262,14 @@ internal sealed class CollationTable
             {
                 foreach (Ce ce in tailored)
                 {
-                    output.Add(ce);
+                    output.Add(Reordered(ce));
                 }
             }
             else
             {
                 foreach (CollationElement e in rootElements!)
                 {
-                    output.Add(Ce.FromRoot(e));
+                    output.Add(Reordered(Ce.FromRoot(e)));
                 }
             }
 

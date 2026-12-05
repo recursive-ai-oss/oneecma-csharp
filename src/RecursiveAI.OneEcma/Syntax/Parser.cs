@@ -234,6 +234,12 @@ internal sealed partial class Parser
                     return Messages.UnexpectedReserved;
                 }
 
+                if (t.Text == "using" && !t.Escaped)
+                {
+                    // V8 has a token for the contextual keyword, so it is named like a punctuator rather than as an identifier.
+                    return "Unexpected token 'using'";
+                }
+
                 return "Unexpected identifier '" + t.Text + "'";
             default:
                 return string.Concat("Unexpected token '", _s.AsSpan(t.Start, t.End - t.Start), "'");
@@ -640,6 +646,13 @@ internal sealed partial class Parser
 
             Binding? top = varScope.Lookup(name);
             if (top is { Kind: BindingKind.Parameter })
+            {
+                continue;
+            }
+
+            // FunctionDeclarationInstantiation step 22.f appends "arguments" to parameterNames when the function has an
+            // arguments object, so B.3.2.1 does not hoist a block function of that name over it.
+            if (name == "arguments" && varScope is { Kind: ScopeKind.Function, IsArrowFunction: false } && top is null)
             {
                 continue;
             }

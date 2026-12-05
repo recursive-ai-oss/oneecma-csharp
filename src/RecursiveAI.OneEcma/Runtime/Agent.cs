@@ -162,6 +162,9 @@ internal sealed class Agent
 
     internal Realm Realm = null!;
 
+    /// <summary>The next ticket of [[AsyncEvaluationOrder]] (16.2.1.5.3): modules waiting on top-level await run their dependents in ticket order.</summary>
+    internal long ModuleAsyncCounter;
+
     /// <summary>The root of shapes for objects with a null prototype; per agent so engines on different threads share no mutable shape state.</summary>
     internal readonly Shape NullProtoRoot = new(null, default, 0, null, false);
 
@@ -512,7 +515,7 @@ internal sealed class Agent
     // V8 leaves these constructors out of the trace of the error they raise or create.
     private static readonly HashSet<string> HiddenConstructors =
     [
-        "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "Array", "Proxy",
+        "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "SuppressedError", "Array", "Proxy",
     ];
 
     private static StackFrameInfo? NativeInfo(NativeFunction fn, JsValue thisValue, bool isNew)

@@ -201,6 +201,10 @@ internal static class AtomicsBuiltin
             return v;
         });
 
+        // 25.4.12 Atomics.pause ( ): a hint that the caller is spin-waiting. The engine runs one agent, so there is nothing to wait for
+        // and no argument is read.
+        r.Method(atomics, "pause", 0, (t, a, nt) => default);
+
         // 25.4.8 Atomics.isLockFree ( size )
         r.Method(atomics, "isLockFree", 1, (t, a, nt) =>
         {

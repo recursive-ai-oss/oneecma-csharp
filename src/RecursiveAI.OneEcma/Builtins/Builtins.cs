@@ -28,6 +28,7 @@ internal static partial class Builtins
         SetupCoreExtras(r);
         SetupCollections(r);
         SetupWeak(r);
+        SetupDisposal(r);
         SetupReflect(r);
         SetupDate(r);
         SetupProxy(r);
@@ -600,6 +601,7 @@ internal static partial class Builtins
         });
         r.Method(proto, WellKnown.HasInstance, "[Symbol.hasInstance]", 1, (t, a, nt) => Ops.Bool(Ops.OrdinaryHasInstance(t, A(a, 0))), PropFlags.None);
         r.ThrowTypeError = new NativeFunction(r, string.Empty, 0, (t, a, nt) => throw Errors.Type("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
+        ((NativeFunction)r.ThrowTypeError).IsThrowTypeError = true;
         r.ThrowTypeError.DefineDirect("length", JsValue.FromNumber(0), PropFlags.None);
         r.ThrowTypeError.DefineDirect("name", Ops.Str(string.Empty), PropFlags.None);
         r.ThrowTypeError.PreventExtensions();
@@ -767,7 +769,7 @@ internal static partial class Builtins
         }, proto);
         foreach ((string n, JsSymbol s) in new[]
         {
-            ("asyncIterator", WellKnown.AsyncIterator), ("hasInstance", WellKnown.HasInstance), ("isConcatSpreadable", WellKnown.IsConcatSpreadable),
+            ("asyncDispose", WellKnown.AsyncDispose), ("dispose", WellKnown.Dispose), ("asyncIterator", WellKnown.AsyncIterator), ("hasInstance", WellKnown.HasInstance), ("isConcatSpreadable", WellKnown.IsConcatSpreadable),
             ("iterator", WellKnown.Iterator), ("match", WellKnown.Match), ("matchAll", WellKnown.MatchAll), ("replace", WellKnown.Replace),
             ("search", WellKnown.Search), ("species", WellKnown.Species), ("split", WellKnown.Split), ("toPrimitive", WellKnown.ToPrimitive),
             ("toStringTag", WellKnown.ToStringTag), ("unscopables", WellKnown.Unscopables),

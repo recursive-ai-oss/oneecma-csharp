@@ -121,7 +121,7 @@ internal static partial class IntlJs
             var o = r.NewObject();
             Put(o, "locale", d.Locale);
             Put(o, "calendar", DateTimeFormatService.Calendar);
-            Put(o, "numberingSystem", DateTimeFormatService.NumberingSystem);
+            Put(o, "numberingSystem", d.NumberingSystem);
             Put(o, "timeZone", d.TimeZone);
             Put(o, "hourCycle", d.HourCycle);
             Put(o, "hour12", d.Hour12);

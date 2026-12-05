@@ -202,7 +202,7 @@ public sealed class WebModuleTests
         // An attribute the host does not list never reaches it.
         int before = host.Requests.Count;
         JsException unsupported = await Assert.ThrowsAsync<JsException>(() => engine.EvaluateModuleAsync("bad.js", Ct));
-        Assert.Equal("Import attribute \"flavor\" with value \"x\" is not supported in 'm.js'", unsupported.Message.Replace("TypeError: ", string.Empty));
+        Assert.Equal("Import attribute \"flavor\" with value \"x\" is not supported in 'm.js'", unsupported.Message.Replace("SyntaxError: ", string.Empty));
         Assert.Equal(before + 1, host.Requests.Count);
 
         // The host decides what a missing or wrong type means.
