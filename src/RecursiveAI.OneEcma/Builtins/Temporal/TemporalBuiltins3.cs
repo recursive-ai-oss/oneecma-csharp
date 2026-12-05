@@ -159,7 +159,7 @@ internal static partial class Temporal
     private static string YearMonthString(IsoDate d, string cal, ShowCalendar show)
     {
         string s = PadYear(d.Year) + "-" + d.Month.ToString("00", System.Globalization.NumberFormatInfo.InvariantInfo);
-        if (show is ShowCalendar.Always or ShowCalendar.Critical || (show == ShowCalendar.Auto && !IsIso(cal))) s += "-" + d.Day.ToString("00", System.Globalization.NumberFormatInfo.InvariantInfo);
+        if (show is ShowCalendar.Always or ShowCalendar.Critical || !IsIso(cal)) s += "-" + d.Day.ToString("00", System.Globalization.NumberFormatInfo.InvariantInfo);
         return s + CalendarAnnotation(cal, show);
     }
 
@@ -333,7 +333,7 @@ internal static partial class Temporal
     private static string MonthDayString(IsoDate d, string cal, ShowCalendar show)
     {
         string s = d.Month.ToString("00", System.Globalization.NumberFormatInfo.InvariantInfo) + "-" + d.Day.ToString("00", System.Globalization.NumberFormatInfo.InvariantInfo);
-        if (show is ShowCalendar.Always or ShowCalendar.Critical || (show == ShowCalendar.Auto && !IsIso(cal))) s = PadYear(d.Year) + "-" + s;
+        if (show is ShowCalendar.Always or ShowCalendar.Critical || !IsIso(cal)) s = PadYear(d.Year) + "-" + s;
         return s + CalendarAnnotation(cal, show);
     }
 }

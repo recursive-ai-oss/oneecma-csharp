@@ -103,7 +103,7 @@ internal static partial class IntlJs
             return new ValueFormat(dtf, number, true);
         }
 
-        string calendar = DateTimeFormatService.Calendar;
+        string calendar = dtf.Calendar;
         TemporalKind kind;
         double ms;
         switch (value)
@@ -199,9 +199,9 @@ internal static partial class IntlJs
         DateTimeFormatService dtf = CreateDateTimeFormat(Locales(locales), options, required, defaults, true, zone);
         if (value is JsZonedDateTime z)
         {
-            if (z.Calendar != "iso8601" && z.Calendar != DateTimeFormatService.Calendar)
+            if (z.Calendar != "iso8601" && z.Calendar != dtf.Calendar)
             {
-                throw CalendarMismatch(z.Calendar, DateTimeFormatService.Calendar);
+                throw CalendarMismatch(z.Calendar, dtf.Calendar);
             }
 
             DateTimeFormatService instantFormat = dtf.ForTemporal(TemporalKind.Instant)!;
@@ -263,7 +263,7 @@ internal static partial class IntlJs
             var d = (DateTimeFormatService)Unwrap(r, t, "DateTimeFormat", "resolvedOptions").Data!;
             var o = r.NewObject();
             Put(o, "locale", d.Locale);
-            Put(o, "calendar", DateTimeFormatService.Calendar);
+            Put(o, "calendar", d.Calendar);
             Put(o, "numberingSystem", DateTimeFormatService.NumberingSystem);
             Put(o, "timeZone", d.TimeZone);
             Put(o, "hourCycle", d.HourCycle);
@@ -394,9 +394,16 @@ internal static partial class IntlJs
     /// <summary>ToDurationRecord (ECMA-402 13.5.3): ten properties read in unit order, each an integral Number.</summary>
     private static DurationRecord ToDurationRecord(JsValue duration)
     {
+        // Temporal integration: a Temporal.Duration is read from its slots (no getters run) and a string is a duration string.
+        Dur? temporal = duration.Ref is JsDuration jd ? jd.Value : duration.IsString ? Temporal.ParseDurationString(duration.AsString) : null;
+        if (temporal is { } td)
+        {
+            return Svc(() => DurationRecord.Create([td.Years, td.Months, td.Weeks, td.Days, td.Hours, td.Minutes, td.Seconds, td.Milliseconds, td.Microseconds, td.Nanoseconds]));
+        }
+
         if (duration.Ref is not JsObject obj)
         {
-            throw duration.IsString ? Errors.Range("Invalid duration: a string is not a duration") : Errors.Type("Invalid duration: not an object");
+            throw Errors.Type("Invalid duration: not an object or a duration string");
         }
 
         var fields = new double?[DurationRecord.UnitNames.Length];

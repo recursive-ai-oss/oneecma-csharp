@@ -1,0 +1,7 @@
+error[RangeError]: Invalid duration: fields must all have the same sign and be within range
+ --> case.js:2:15
+  |
+2 | const total = Temporal.Duration.from({ hours: spans[0].hours, minutes: spans[1].minutes });
+  |               ^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = stack: <top-level> (case.js:2)

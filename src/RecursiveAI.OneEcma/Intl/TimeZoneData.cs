@@ -106,10 +106,9 @@ internal static class TimeZoneData
                 string canonical = aliases[0] is "Etc/UTC" or "Etc/GMT" ? "UTC" : aliases[0];
                 foreach (string alias in aliases)
                 {
-                    // The four legacy US rule zones stay zones of their own in ICU-based engines, though tzdata now links them.
                     identifiers[alias.ToLowerInvariantAscii()] = alias;
                     aliasSets[alias.ToLowerInvariantAscii()] = aliases;
-                    map[alias.ToLowerInvariantAscii()] = alias is "EST5EDT" or "CST6CDT" or "MST7MDT" or "PST8PDT" ? alias : canonical;
+                    map[alias.ToLowerInvariantAscii()] = canonical;
                 }
             }
 

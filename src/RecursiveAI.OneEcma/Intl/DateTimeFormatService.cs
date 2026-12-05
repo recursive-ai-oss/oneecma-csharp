@@ -59,8 +59,8 @@ internal sealed partial class DateTimeFormatService
     /// <summary>The resolved locale tag.</summary>
     internal string Locale { get; private set; } = "";
 
-    /// <summary>Always <c>gregory</c>.</summary>
-    internal static string Calendar => "gregory";
+    /// <summary>The resolved calendar: <c>gregory</c> or <c>iso8601</c>.</summary>
+    internal string Calendar { get; private set; } = "gregory";
 
     /// <summary>Always <c>latn</c>.</summary>
     internal static string NumberingSystem => "latn";

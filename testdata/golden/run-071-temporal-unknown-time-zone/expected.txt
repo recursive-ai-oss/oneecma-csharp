@@ -1,0 +1,7 @@
+error[RangeError]: Unknown time zone "Mars/Olympus"
+ --> case.js:2:17
+  |
+2 | const now = new Temporal.ZonedDateTime(0n, settings.zone);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = stack: <top-level> (case.js:2)

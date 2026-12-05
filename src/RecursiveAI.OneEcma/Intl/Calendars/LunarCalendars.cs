@@ -83,7 +83,7 @@ internal sealed class IslamicCalendar(string id) : CalendarSystem
     }
 
     internal override int DaysInYear(int year) => (int)(YearStart(year + 1) - YearStart(year));
-    protected override int MaxCommonMonthDays(int n) => (n & 1) == 1 || n == 12 ? 30 : 29;
+    protected override int MaxCommonMonthDays(int n) => (n & 1) == 1 || n == 12 || id == "islamic-umalqura" ? 30 : 29;
 
     internal override (string? Era, int? EraYear) EraOf(int year, long epochDays) => year >= 1 ? ("ah", year) : ("bh", 1 - year);
     internal override string? CanonicalEra(string era) => era is "ah" or "bh" ? era : null;

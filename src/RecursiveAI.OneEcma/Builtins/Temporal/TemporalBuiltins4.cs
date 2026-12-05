@@ -137,8 +137,10 @@ internal static partial class Temporal
                 Int128 start = StartOfDay(z.Zone, local.Date), end = StartOfDay(z.Zone, AddDays(local.Date, 1));
                 Int128 dayLength = end - start;
                 if (dayLength <= 0) throw Errors.Range("The day has no length in this time zone");
-                Int128 rounded = RoundToIncrement(z.Ns - start, dayLength, mode);
-                epoch = start + rounded;
+                // When midnight happens twice, the second hour-run of a date lies past the next date's first start; the result is
+                // still one of the two day starts, never an instant between them.
+                if (z.Ns - start >= dayLength) epoch = mode is RoundingMode.Floor or RoundingMode.Trunc ? start : end;
+                else epoch = start + RoundToIncrement(z.Ns - start, dayLength, mode);
             }
             else
             {

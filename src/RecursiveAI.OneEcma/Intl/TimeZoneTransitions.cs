@@ -28,6 +28,18 @@ internal static class TimeZoneTransitions
         {
             double limit = Math.Max(ForwardLimitMs, from + 366 * Day);
             double a = from;
+            if (a < BackwardLimitMs - 366 * Day)
+            {
+                // Long before the first rule a zone has one offset: bisect once to the first change, if any, instead of stepping to it.
+                if (Offset(host, zoneId, a) != Offset(host, zoneId, BackwardLimitMs))
+                {
+                    transitionMs = Bisect(host, zoneId, a, BackwardLimitMs);
+                    return true;
+                }
+
+                a = BackwardLimitMs;
+            }
+
             while (a < limit)
             {
                 double b = Math.Min(a + StepMs, limit);
@@ -45,8 +57,18 @@ internal static class TimeZoneTransitions
             double to = Math.Ceiling(epochMs);
             double limit = Math.Min(BackwardLimitMs, to - 366 * Day);
             double b = to - 1; // offset at the last millisecond before the instant
+            // Past the sampled rules, a zone repeats one year of offsets forever: a year without a change means none until then.
+            double yearEnd = b - 366 * Day;
+            bool farFuture = b > ForwardLimitMs + 366 * Day;
             while (b > limit)
             {
+                if (farFuture && b <= yearEnd)
+                {
+                    b = Math.Min(b, ForwardLimitMs);
+                    farFuture = false;
+                    continue;
+                }
+
                 double a = Math.Max(b - StepMs, limit);
                 if (Offset(host, zoneId, a) != Offset(host, zoneId, b))
                 {

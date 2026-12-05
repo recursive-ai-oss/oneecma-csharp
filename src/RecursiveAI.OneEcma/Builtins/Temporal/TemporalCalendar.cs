@@ -65,7 +65,7 @@ internal static partial class Temporal
                 cal.TryMonthOfCode(y0, cal.ConstrainMonthCode(code), out m0);
             }
 
-            if (!cal.TryBalance(y0, (long)m0 + (long)months + 1, 0, out int ey, out int em, out int ed)) throw Errors.Range("Date arithmetic out of range");
+            if (!Balance(cal, y0, (long)m0 + (long)months + 1, 0, out int ey, out int em, out int ed)) throw Errors.Range("Date arithmetic out of range");
             int regulated = parts.Day;
             if (regulated > ed)
             {
@@ -73,7 +73,7 @@ internal static partial class Temporal
                 regulated = ed;
             }
 
-            if (!cal.TryBalance(ey, em, regulated + 7 * (long)weeks + (long)days, out int by, out int bm, out int bd)) throw Errors.Range("Date arithmetic out of range");
+            if (!Balance(cal, ey, em, regulated + 7 * (long)weeks + (long)days, out int by, out int bm, out int bd)) throw Errors.Range("Date arithmetic out of range");
             if (!cal.TryToEpochDays(by, bm, bd, out long epoch)) throw Errors.Range("Date arithmetic out of range");
             result = FromEpochDays(epoch);
         }
@@ -111,13 +111,24 @@ internal static partial class Temporal
         int m0;
         if (iso) m0 = parts.Month;
         else if (!cal.TryMonthOfCode(y0, parts.MonthCode, out m0)) cal.TryMonthOfCode(y0, cal.ConstrainMonthCode(parts.MonthCode), out m0);
-        if (!cal.TryBalance(y0, (long)m0 + months, 1, out int ay, out int am, out _)) return true;
+        if (!Balance(cal, y0, (long)m0 + months, 1, out int ay, out int am, out _)) return true;
         if (CompareSurpassesMonth(sign, ay, am, parts.Day, target)) return true;
         if (weeks == 0 && days == 0) return false;
-        if (!cal.TryBalance(ay, am + 1, 0, out int ey, out int em, out int ed)) return true;
+        if (!Balance(cal, ay, am + 1, 0, out int ey, out int em, out int ed)) return true;
         int reg = Math.Min(parts.Day, ed);
-        if (!cal.TryBalance(ey, em, reg + 7 * weeks + days, out int by, out int bm, out int bd)) return true;
+        if (!Balance(cal, ey, em, reg + 7 * weeks + days, out int by, out int bm, out int bd)) return true;
         return CompareSurpassesMonth(sign, by, bm, bd, target);
+    }
+
+    /// <summary>
+    /// Balances a date through the calendar, charging fuel first: calendars with a variable number of months per year walk the years one by one,
+    /// so a huge month count must cost steps rather than run free.
+    /// </summary>
+    private static bool Balance(CalendarSystem cal, int year, long month, long day, out int ry, out int rm, out int rd)
+    {
+        long units = cal.FixedMonthsPerYear is null ? Math.Min(Math.Abs(month) >> 2, 4_000_000) : 0;
+        Agent.Current.Charge(16 + units);
+        return cal.TryBalance(year, month, day, out ry, out rm, out rd);
     }
 
     /// <summary>The largest magnitude n (stepping by sign) for which the date addition does not surpass the target; gallops then bisects.</summary>

@@ -45,7 +45,7 @@ internal sealed partial class DateTimeFormatService
         };
         ResolvedLocale r = LocaleResolver.Resolve(locales, ["ca", "hc", "nu"], optionKeys, (_, key) => key switch
         {
-            "ca" => ["gregory"],
+            "ca" => ["gregory", "iso8601"],
             "nu" => ["latn"],
             _ => ["", "h11", "h12", "h23", "h24"],
         }, defaultLocale);
@@ -53,7 +53,7 @@ internal sealed partial class DateTimeFormatService
         if (options.Hour12 is not null)
         {
             // An hour12 option overrides the hc keyword of the locale, which then does not show in the resolved locale.
-            localeTag = LocaleResolver.Resolve(locales, ["ca", "nu"], optionKeys, (_, key) => key == "ca" ? ["gregory"] : ["latn"], defaultLocale).Locale;
+            localeTag = LocaleResolver.Resolve(locales, ["ca", "nu"], optionKeys, (_, key) => key == "ca" ? ["gregory", "iso8601"] : ["latn"], defaultLocale).Locale;
         }
 
         var svc = new DateTimeFormatService(zones)
@@ -63,6 +63,7 @@ internal sealed partial class DateTimeFormatService
             _data = CldrData.GetLocale(r.DataLocale),
             _origin = new Origin(locales, options, defaultLocale, defaultTimeZone, zones, zoned),
         };
+        svc.Calendar = r.Keys.TryGetValue("ca", out string? caKey) && caKey.Length > 0 ? caKey : "gregory";
         string? hcKey = r.Keys.TryGetValue("hc", out string? h) && h.Length > 0 ? h : null;
 
         // The resolved time zone keeps the spelling of the identifier asked for (a link name stays a link name); offsets and names
@@ -126,6 +127,7 @@ internal sealed partial class DateTimeFormatService
             svc.DateStyle = options.DateStyle;
             svc.TimeStyle = options.TimeStyle;
             svc.BuildStyled(options.DateStyle, options.TimeStyle, hc, hcRequested);
+            svc.ResolveFromPattern();
             return svc;
         }
 

@@ -407,7 +407,7 @@ public class IntlTest262Tests
                         return c.GetProperty("prop").GetString() switch
                         {
                             "locale" => f.Locale,
-                            "calendar" => DateTimeFormatService.Calendar,
+                            "calendar" => f.Calendar,
                             "numberingSystem" => DateTimeFormatService.NumberingSystem,
                             "timeZone" => f.TimeZone,
                             "hourCycle" => f.HourCycle,

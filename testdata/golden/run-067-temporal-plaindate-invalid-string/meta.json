@@ -1,0 +1,11 @@
+{
+  "id": "run-067-temporal-plaindate-invalid-string",
+  "category": "rt:range",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "RangeError",
+    "message": "Invalid Temporal.PlainDate string \"2024-13-45\": the date does not exist",
+    "note": "Node prints a generic message with an internal source location for this Temporal error, so only the error name is compared with Node; the message is this engine's"
+  }
+}

@@ -211,19 +211,6 @@ internal static partial class Temporal
         return (parsedDt, c);
     }
 
-    internal static IsoDate ReferenceDateFor(string calendar, CalFields f, Overflow ov, bool monthDay)
-    {
-        // Year-month: day 1 of the month. Month-day: the reference year of the calendar for that month and day.
-        if (!monthDay)
-        {
-            f.Day = 1;
-            IsoDate d = FieldsToIsoDate(calendar, f, ov);
-            return d;
-        }
-
-        return default;
-    }
-
     internal static IsoDate ToYearMonthDate(JsValue item, JsValue options, out string calendar)
     {
         if (item.Ref is JsObject o)
@@ -261,6 +248,8 @@ internal static partial class Temporal
         }
 
         // Non-ISO: resolve month code (from month and year when needed), then pick the reference date.
+        // A year far outside every calendar's valid range bails out before any month information is computed.
+        if (f.Year is { } yr && Math.Abs(yr) > 300_000) throw Errors.Range($"Invalid year {yr}: outside the range of valid dates");
         string monthCode;
         if (f.Year is { } y && f.MonthCode is null)
         {
@@ -273,6 +262,26 @@ internal static partial class Temporal
         {
             monthCode = f.MonthCode!;
             if (!cal.IsValidMonthCode(monthCode)) throw Errors.Range($"Invalid monthCode \"{monthCode}\" for the {calendar} calendar");
+        }
+
+        double dayInYear = f.Day!.Value;
+        if (f.Year is { } yy)
+        {
+            // With a year, the day is checked against that year's month; the reference date still comes from the month code.
+            int yi = (int)yy;
+            if (!cal.TryMonthOfCode(yi, monthCode, out int mo))
+            {
+                if (ov == Overflow.Reject) throw Errors.Range($"Invalid monthCode \"{monthCode}\": the year {yi} of the {calendar} calendar has no such month");
+                monthCode = cal.ConstrainMonthCode(monthCode);
+                if (!cal.TryMonthOfCode(yi, monthCode, out mo)) throw Errors.Range($"Invalid monthCode \"{monthCode}\" for the {calendar} calendar");
+            }
+
+            int inMonth = cal.DaysInMonth(yi, mo);
+            if (dayInYear > inMonth)
+            {
+                if (ov == Overflow.Reject) throw Errors.Range($"Invalid day {dayInYear}: the month has {inMonth} days");
+                f.Day = inMonth;
+            }
         }
 
         double dd = f.Day!.Value;
@@ -315,7 +324,7 @@ internal static partial class Temporal
         ParsedIso p = ParseMonthDayString(item.AsString);
         calendar = p.Calendar is { } pc ? CanonicalCalendar(pc)! : "iso8601";
         GetOverflow(GetOptionsObject(options));
-        if (p.Year is { } parsedYear && !DateWithinLimits(new IsoDate(parsedYear, p.Month!.Value, p.Day!.Value)))
+        if (!IsIso(calendar) && p.Year is { } parsedYear && !DateWithinLimits(new IsoDate(parsedYear, p.Month!.Value, p.Day!.Value)))
             throw Errors.Range("Invalid month-day string: the date is outside the range of valid dates");
         if (IsIso(calendar)) return new IsoDate(1972, p.Month!.Value, p.Day!.Value);
         var iso = new IsoDate(p.Year ?? 1972, p.Month!.Value, p.Day!.Value);
