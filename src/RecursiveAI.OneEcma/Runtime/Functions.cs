@@ -284,6 +284,9 @@ internal sealed class JsError : JsObject
 {
     internal List<StackFrameInfo>? Frames;
 
+    /// <summary>The resource whose disposal threw this error, when it was thrown while a scope's resources were being disposed.</summary>
+    internal DisposalOrigin? Disposal;
+
     /// <summary>True until <c>stack</c> is first read: V8 formats the header ("Name: message") then, so a name or message set after construction shows.</summary>
     internal bool StackPending;
 

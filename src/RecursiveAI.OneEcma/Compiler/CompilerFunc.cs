@@ -172,7 +172,7 @@ internal sealed partial class Compiler
                 Emit(Op.GenStart);
             }
 
-            Statements(body.Body);
+            Statements(body.Body, (body.End - 1, body.End));
             Emit(Op.ReturnUndef);
         }
         else
@@ -623,9 +623,27 @@ internal sealed partial class Compiler
         CScope? top = EnterScope(program.Scope, true, extra, true);
         HoistFunctions(ModuleDeclarations(program.Body));
         Emit(Op.GenStart);
+        bool usingAsync = false;
+        bool anyUsing = false;
+        foreach (Node st in program.Body)
+        {
+            if (st is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } ud)
+            {
+                anyUsing = true;
+                usingAsync |= ud.DeclarationKind == VarKind.AwaitUsing;
+            }
+        }
+
+        // 16.2.1.5.3.4: the resources of the module's using declarations are disposed when its body ends.
+        DisposeRegion? region = anyUsing ? BeginDispose(usingAsync) : null;
         foreach (Node st in program.Body)
         {
             ModuleItem(st);
+        }
+
+        if (region is not null)
+        {
+            EndDispose(region, (program.End, program.End));
         }
 
         Emit(Op.ReturnUndef);

@@ -28,6 +28,7 @@ internal static partial class Builtins
         SetupCoreExtras(r);
         SetupCollections(r);
         SetupWeak(r);
+        SetupDisposal(r);
         SetupReflect(r);
         SetupDate(r);
         SetupProxy(r);
@@ -762,7 +763,7 @@ internal static partial class Builtins
         }, proto);
         foreach ((string n, JsSymbol s) in new[]
         {
-            ("asyncIterator", WellKnown.AsyncIterator), ("hasInstance", WellKnown.HasInstance), ("isConcatSpreadable", WellKnown.IsConcatSpreadable),
+            ("asyncDispose", WellKnown.AsyncDispose), ("dispose", WellKnown.Dispose), ("asyncIterator", WellKnown.AsyncIterator), ("hasInstance", WellKnown.HasInstance), ("isConcatSpreadable", WellKnown.IsConcatSpreadable),
             ("iterator", WellKnown.Iterator), ("match", WellKnown.Match), ("matchAll", WellKnown.MatchAll), ("replace", WellKnown.Replace),
             ("search", WellKnown.Search), ("species", WellKnown.Species), ("split", WellKnown.Split), ("toPrimitive", WellKnown.ToPrimitive),
             ("toStringTag", WellKnown.ToStringTag), ("unscopables", WellKnown.Unscopables),

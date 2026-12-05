@@ -1985,6 +1985,47 @@ internal static partial class Vm
 
                         case Op.Debugger:
                             break;
+
+                        // ---- explicit resource management (ECMA-262 7.5, 14.3.1) ----
+                        case Op.DisposeNew:
+                            ag.Alloc(96);
+                            st[sp++] = DisposeRecord.Wrap(new DisposeRecord());
+                            break;
+                        case Op.DisposeAdd:
+                            {
+                                var site = (UsingSite)fc.Tables[ins.B >> 1];
+                                ((DisposeRecord)st[ins.A].Ref!).Add(st[sp - 1], (ins.B & 1) != 0, site.Name, fc, site.Start, site.End);
+                                break;
+                            }
+
+                        case Op.DisposeSetErr:
+                            {
+                                var rec = (DisposeRecord)st[ins.A].Ref!;
+                                rec.HasError = true;
+                                rec.Error = st[--sp];
+                                break;
+                            }
+
+                        case Op.DisposeRun:
+                            ((DisposeRecord)st[ins.A].Ref!).RunSync();
+                            break;
+                        case Op.DisposeStep:
+                            if (((DisposeRecord)st[ins.B].Ref!).Step(out JsValue disposeAwait))
+                            {
+                                st[sp++] = disposeAwait;
+                            }
+                            else
+                            {
+                                pc = ins.A;
+                            }
+
+                            break;
+                        case Op.DisposeCatch:
+                            ((DisposeRecord)st[ins.A].Ref!).MergeAwaited(st[--sp]);
+                            break;
+                        case Op.DisposeFinish:
+                            ((DisposeRecord)st[ins.A].Ref!).ThrowIfError();
+                            break;
                         default:
                             throw new InvalidOperationException("opcode " + ins.Op);
                     }

@@ -19,6 +19,19 @@ internal sealed class IteratorHelperObject : JsObject
     internal List<(JsValue Method, JsValue Iterable)>? Sources;
     internal int SourceIndex;
 
+    /// <summary>chunks and windows: the buffer, its size, whether windows may end undersized, and whether the final partial result has been yielded.</summary>
+    internal List<JsValue>? Buffer;
+    internal int Size;
+    internal bool AllowPartial;
+    internal bool Drained;
+
+    /// <summary>Iterator.zip and zipKeyed (27.1.3.4.1 IteratorZip): the iterators (null once exhausted in longest mode), those still open, the mode, the padding and the key list.</summary>
+    internal IteratorRecord?[]? ZipIters;
+    internal List<IteratorRecord>? Open;
+    internal ZipMode Mode;
+    internal JsValue[]? Padding;
+    internal PropertyKey[]? ZipKeys;
+
     internal IteratorHelperObject(JsObject proto)
         : base(proto)
     {
@@ -64,14 +77,31 @@ internal sealed class IteratorHelperObject : JsObject
         }
 
         int was = State;
+        if (was == Start)
+        {
+            // 27.1.2.1.2 step 5: the helper is completed before its iterators are closed, so a return() that calls next() sees it finished.
+            State = Completed;
+            if (Kind == HelperKind.Zip)
+            {
+                IteratorHelpers.CloseAllNormally(Open!);
+            }
+            else if (Underlying is not null)
+            {
+                Ops.IteratorClose(Underlying);
+            }
+
+            return JsValue.FromObject(Ops.CreateIterResult(default, true));
+        }
+
         State = Running;
         try
         {
-            if (was == Start)
+            if (Kind == HelperKind.Zip)
             {
-                if (Underlying is not null)
+                // IteratorZip: a helper suspended at a yield closes every iterator still open, last first.
+                if (was == Suspended)
                 {
-                    Ops.IteratorClose(Underlying);
+                    IteratorHelpers.CloseAllNormally(Open!);
                 }
             }
             else if (was == Suspended)
@@ -98,8 +128,9 @@ internal sealed class IteratorHelperObject : JsObject
                         Ops.IteratorClose(Inner);
                     }
                 }
-                else
+                else if (!Underlying!.Done)
                 {
+                    // After the last partial chunk or window the underlying iterator has finished, and there is nothing left to close.
                     Ops.IteratorClose(Underlying!);
                 }
             }
@@ -179,6 +210,73 @@ internal sealed class IteratorHelperObject : JsObject
 
                 return Ops.IteratorStepValue(Underlying!, out value);
 
+            case HelperKind.Chunks:
+                if (Drained)
+                {
+                    return false;
+                }
+
+                while (true)
+                {
+                    if (!Ops.IteratorStepValue(Underlying!, out JsValue v))
+                    {
+                        if (Buffer!.Count > 0)
+                        {
+                            Drained = true;
+                            value = IteratorHelpers.BufferArray(Buffer);
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    Agent.Current.Alloc(16);
+                    Buffer!.Add(v);
+                    if (Buffer.Count == Size)
+                    {
+                        value = IteratorHelpers.BufferArray(Buffer);
+                        Buffer.Clear();
+                        return true;
+                    }
+                }
+
+            case HelperKind.Windows:
+                if (Drained)
+                {
+                    return false;
+                }
+
+                while (true)
+                {
+                    if (!Ops.IteratorStepValue(Underlying!, out JsValue v))
+                    {
+                        if (AllowPartial && Buffer!.Count > 0 && Buffer.Count < Size)
+                        {
+                            Drained = true;
+                            value = IteratorHelpers.BufferArray(Buffer);
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    if (Buffer!.Count == Size)
+                    {
+                        Buffer.RemoveAt(0);
+                    }
+
+                    Agent.Current.Alloc(16);
+                    Buffer.Add(v);
+                    if (Buffer.Count == Size)
+                    {
+                        value = IteratorHelpers.BufferArray(Buffer);
+                        return true;
+                    }
+                }
+
+            case HelperKind.Zip:
+                return ZipStep(out value);
+
             case HelperKind.FlatMap:
                 while (true)
                 {
@@ -253,6 +351,106 @@ internal sealed class IteratorHelperObject : JsObject
         }
     }
 
+    /// <summary>One turn of the IteratorZip closure (27.1.3.4.1): step every iterator once and yield the combined result.</summary>
+    private bool ZipStep(out JsValue value)
+    {
+        value = default;
+        IteratorRecord?[] iters = ZipIters!;
+        List<IteratorRecord> open = Open!;
+        int count = iters.Length;
+        if (count == 0)
+        {
+            return false;
+        }
+
+        var results = new List<JsValue>(count);
+        for (int i = 0; i < count; i++)
+        {
+            IteratorRecord? iter = iters[i];
+            JsValue result;
+            if (iter is null)
+            {
+                // Longest mode: this iterator is exhausted, so it contributes its padding.
+                result = Padding![i];
+            }
+            else
+            {
+                bool has;
+                JsValue v;
+                try
+                {
+                    has = Ops.IteratorStepValue(iter, out v);
+                }
+                catch (JsException e)
+                {
+                    open.Remove(iter);
+                    IteratorHelpers.CloseAllAbruptly(open, e);
+                    throw;
+                }
+
+                if (!has)
+                {
+                    open.Remove(iter);
+                    if (Mode == ZipMode.Shortest)
+                    {
+                        IteratorHelpers.CloseAllNormally(open);
+                        return false;
+                    }
+
+                    if (Mode == ZipMode.Strict)
+                    {
+                        if (i != 0)
+                        {
+                            IteratorHelpers.CloseAllAbruptly(open, Errors.Type(IteratorHelpers.StrictLengthMessage(i)));
+                        }
+
+                        // The first iterator finished: every other one must finish too.
+                        for (int k = 1; k < count; k++)
+                        {
+                            IteratorRecord other = iters[k]!;
+                            bool stillOpen;
+                            try
+                            {
+                                stillOpen = IteratorHelpers.StepOnly(other);
+                            }
+                            catch (JsException e)
+                            {
+                                open.Remove(other);
+                                IteratorHelpers.CloseAllAbruptly(open, e);
+                                throw;
+                            }
+
+                            if (stillOpen)
+                            {
+                                IteratorHelpers.CloseAllAbruptly(open, Errors.Type(IteratorHelpers.StrictLengthMessage(k)));
+                            }
+
+                            open.Remove(other);
+                        }
+
+                        return false;
+                    }
+
+                    if (open.Count == 0)
+                    {
+                        return false;
+                    }
+
+                    iters[i] = null;
+                    v = Padding![i];
+                }
+
+                result = v;
+            }
+
+            results.Add(result);
+        }
+
+        Agent.Current.Alloc(64 + (16L * count));
+        value = ZipKeys is null ? JsValue.FromObject(Ops.CreateArray(results)) : IteratorHelpers.KeyedResult(ZipKeys, results);
+        return true;
+    }
+
     /// <summary>Calls the helper's function with (value, counter); a throw closes the underlying iterator first (IfAbruptCloseIterator).</summary>
     private JsValue CallClosing(JsValue v)
     {
@@ -276,6 +474,16 @@ internal enum HelperKind
     Drop,
     FlatMap,
     Concat,
+    Chunks,
+    Windows,
+    Zip,
+}
+
+internal enum ZipMode
+{
+    Shortest,
+    Longest,
+    Strict,
 }
 
 /// <summary>The object %WrapForValidIteratorPrototype% inherits for (27.1.3.2.2.1): an iterator record behind an ordinary object.</summary>
@@ -330,6 +538,8 @@ internal static class IteratorHelpers
 
         r.Method(ctor, "from", 1, (t, a, nt) => From(r, A(a, 0)));
         r.Method(ctor, "concat", 0, (t, a, nt) => Concat(r, a));
+        r.Method(ctor, "zip", 1, (t, a, nt) => Zip(r, A(a, 0), A(a, 1), keyed: false));
+        r.Method(ctor, "zipKeyed", 1, (t, a, nt) => Zip(r, A(a, 0), A(a, 1), keyed: true));
 
         // %WrapForValidIteratorPrototype% (27.1.3.2.2.1)
         var wrap = new JsObject(proto);
@@ -371,17 +581,21 @@ internal static class IteratorHelpers
             : throw Errors.Type("Method Iterator Helper.prototype.return called on incompatible receiver " + Ops.DisplayValue(t)));
         helperProto.DefineDirect(tag, Ops.Str("Iterator Helper"), PropFlags.Configurable);
 
+        r.Method(proto, "chunks", 1, (t, a, nt) => Chunked(r, t, A(a, 0), default, HelperKind.Chunks));
         r.Method(proto, "drop", 1, (t, a, nt) => TakeDrop(r, t, A(a, 0), HelperKind.Drop));
         r.Method(proto, "every", 1, (t, a, nt) => Eager(t, a, "every"));
         r.Method(proto, "filter", 1, (t, a, nt) => Lazy(r, t, A(a, 0), HelperKind.Filter, "filter"));
         r.Method(proto, "find", 1, (t, a, nt) => Eager(t, a, "find"));
         r.Method(proto, "flatMap", 1, (t, a, nt) => Lazy(r, t, A(a, 0), HelperKind.FlatMap, "flatMap"));
         r.Method(proto, "forEach", 1, (t, a, nt) => Eager(t, a, "forEach"));
+        r.Method(proto, "includes", 1, (t, a, nt) => Includes(t, a));
+        r.Method(proto, "join", 1, (t, a, nt) => Join(t, A(a, 0)));
         r.Method(proto, "map", 1, (t, a, nt) => Lazy(r, t, A(a, 0), HelperKind.Map, "map"));
         r.Method(proto, "reduce", 1, (t, a, nt) => Reduce(t, a));
         r.Method(proto, "some", 1, (t, a, nt) => Eager(t, a, "some"));
         r.Method(proto, "take", 1, (t, a, nt) => TakeDrop(r, t, A(a, 0), HelperKind.Take));
         r.Method(proto, "toArray", 0, (t, a, nt) => ToArray(t));
+        r.Method(proto, "windows", 1, (t, a, nt) => Chunked(r, t, A(a, 0), A(a, 1), HelperKind.Windows));
     }
 
     /// <summary>SetterThatIgnoresPrototypeProperties (27.1.3.3.1.2 note).</summary>
@@ -486,6 +700,432 @@ internal static class IteratorHelpers
         }
 
         return JsValue.FromObject(new IteratorHelperObject(r.Intrinsics["%IteratorHelperPrototype%"]) { Kind = HelperKind.Concat, Sources = sources });
+    }
+
+    // ---- chunks, windows, includes and join (27.1.3.3) --------------------------------------------------------
+
+    private static bool IsIntegral(JsValue v) => v.IsNumber && double.IsFinite(v.Num) && Math.Floor(v.Num) == v.Num;
+
+    /// <summary>Iterator.prototype.chunks (27.1.3.3.1) and windows (27.1.3.3.16): a bad argument closes the receiver, then throws.</summary>
+    private static JsValue Chunked(Realm r, JsValue t, JsValue size, JsValue undersized, HelperKind kind)
+    {
+        string name = kind == HelperKind.Chunks ? "chunks" : "windows";
+        string arg = kind == HelperKind.Chunks ? "chunkSize" : "windowSize";
+        JsObject o = RequireObject(t, name);
+        var closing = new IteratorRecord(o, default);
+        if (!IsIntegral(size))
+        {
+            Ops.IteratorCloseSilently(closing);
+            throw Errors.Type("Iterator.prototype." + name + " needs an integer " + arg + ", got " + Ops.DisplayValue(size));
+        }
+
+        if (size.Num < 1 || size.Num > uint.MaxValue)
+        {
+            Ops.IteratorCloseSilently(closing);
+            throw Errors.Range("Iterator.prototype." + name + " needs " + arg + " between 1 and 4294967295, got " + Ops.NumberToStr(size.Num));
+        }
+
+        bool allowPartial = false;
+        if (kind == HelperKind.Windows)
+        {
+            if (!undersized.IsUndefined)
+            {
+                string? u = undersized.IsString ? undersized.AsString : null;
+                if (u is not ("only-full" or "allow-partial"))
+                {
+                    Ops.IteratorCloseSilently(closing);
+                    throw Errors.Type("Iterator.prototype.windows needs undersized to be \"only-full\" or \"allow-partial\", got " + Ops.DisplayValue(undersized));
+                }
+
+                allowPartial = u == "allow-partial";
+            }
+        }
+
+        IteratorRecord rec = Direct(o);
+        return JsValue.FromObject(new IteratorHelperObject(r.Intrinsics["%IteratorHelperPrototype%"])
+        {
+            Kind = kind,
+            Underlying = rec,
+            Size = (int)Math.Min(size.Num, int.MaxValue),
+            AllowPartial = allowPartial,
+            Buffer = [],
+        });
+    }
+
+    /// <summary>The Array a chunk or window yields: a copy, because the buffer keeps being used.</summary>
+    internal static JsValue BufferArray(List<JsValue> buffer)
+    {
+        Agent.Current.Alloc(64 + (16L * buffer.Count));
+        return JsValue.FromObject(Ops.CreateArray([.. buffer]));
+    }
+
+    /// <summary>Iterator.prototype.includes (27.1.3.3.9).</summary>
+    private static JsValue Includes(JsValue t, ReadOnlySpan<JsValue> a)
+    {
+        JsObject o = RequireObject(t, "includes");
+        var closing = new IteratorRecord(o, default);
+        JsValue skippedElements = A(a, 1);
+        double toSkip = 0;
+        if (!skippedElements.IsUndefined)
+        {
+            if (!skippedElements.IsNumber || !(double.IsInfinity(skippedElements.Num) || IsIntegral(skippedElements)))
+            {
+                Ops.IteratorCloseSilently(closing);
+                throw Errors.Type("Iterator.prototype.includes needs an integer or Infinity for skippedElements, got " + Ops.DisplayValue(skippedElements));
+            }
+
+            toSkip = skippedElements.Num;
+        }
+
+        if (toSkip < 0)
+        {
+            Ops.IteratorCloseSilently(closing);
+            throw Errors.Range("Iterator.prototype.includes needs a skippedElements that is not negative, got " + Ops.NumberToStr(toSkip));
+        }
+
+        if (double.IsFinite(toSkip) && toSkip > ArrayAlgo.MaxSafeInteger)
+        {
+            Ops.IteratorCloseSilently(closing);
+            throw Errors.Range("Iterator.prototype.includes needs a skippedElements of at most 9007199254740991, got " + Ops.NumberToStr(toSkip));
+        }
+
+        IteratorRecord rec = Direct(o);
+        double skipped = 0;
+        while (Ops.IteratorStepValue(rec, out JsValue value))
+        {
+            if (skipped < toSkip)
+            {
+                skipped++;
+            }
+            else if (Ops.SameValueZero(value, A(a, 0)))
+            {
+                // IteratorClose(iterated, NormalCompletion(true)): an error from return() replaces the result.
+                Ops.IteratorClose(rec);
+                return JsValue.True;
+            }
+        }
+
+        return JsValue.False;
+    }
+
+    /// <summary>Iterator.prototype.join (27.1.3.3.10).</summary>
+    private static JsValue Join(JsValue t, JsValue separator)
+    {
+        JsObject o = RequireObject(t, "join");
+        var closing = new IteratorRecord(o, default);
+        string sep = ",";
+        if (!separator.IsUndefined)
+        {
+            try
+            {
+                sep = Ops.ToStr(separator);
+            }
+            catch (JsException)
+            {
+                Ops.IteratorCloseSilently(closing);
+                throw;
+            }
+        }
+
+        IteratorRecord rec = Direct(o);
+        var sb = new System.Text.StringBuilder();
+        long charged = 0; // characters already billed to the allocation budget
+        bool first = true;
+        while (Ops.IteratorStepValue(rec, out JsValue value))
+        {
+            if (first)
+            {
+                first = false;
+            }
+            else
+            {
+                sb.Append(sep);
+            }
+
+            if (!value.IsNullish)
+            {
+                try
+                {
+                    sb.Append(Ops.ToStr(value));
+                }
+                catch (JsException)
+                {
+                    Ops.IteratorCloseSilently(rec);
+                    throw;
+                }
+            }
+
+            ArrayAlgo.CheckStringLength(sb.Length);
+            if (sb.Length > charged)
+            {
+                Agent.Current.Alloc((sb.Length - charged) * 2L);
+                charged = sb.Length;
+            }
+        }
+
+        Agent.Current.Alloc(sb.Length * 2L);
+        return Ops.Str(sb.ToString());
+    }
+
+    // ---- joint iteration (27.1.3.2.4, 27.1.3.2.5, 27.1.3.4.1) -------------------------------------------------
+
+    internal static string StrictLengthMessage(int index) =>
+        "Iterator.zip in strict mode needs iterators of equal length, but iterator " + Ops.NumberToStr(index) + " ended at a different time";
+
+    /// <summary>IteratorCloseAll (7.4.12) with a normal or return completion: errors from return() are thrown, the first one last-closed wins.</summary>
+    internal static void CloseAllNormally(List<IteratorRecord> iters)
+    {
+        JsException? pending = null;
+        for (int i = iters.Count - 1; i >= 0; i--)
+        {
+            if (pending is not null)
+            {
+                Ops.IteratorCloseSilently(iters[i]);
+                continue;
+            }
+
+            try
+            {
+                Ops.IteratorClose(iters[i]);
+            }
+            catch (JsException e)
+            {
+                pending = e;
+            }
+        }
+
+        if (pending is not null)
+        {
+            throw pending;
+        }
+    }
+
+    /// <summary>IteratorCloseAll (7.4.12) with a throw completion: every iterator is closed, errors from return() are dropped, then <paramref name="completion"/> is thrown.</summary>
+    internal static void CloseAllAbruptly(List<IteratorRecord> iters, JsException completion)
+    {
+        for (int i = iters.Count - 1; i >= 0; i--)
+        {
+            Ops.IteratorCloseSilently(iters[i]);
+        }
+
+        throw completion;
+    }
+
+    /// <summary>The finishResults closure of Iterator.zipKeyed: a null-prototype object keyed by the original keys.</summary>
+    internal static JsValue KeyedResult(PropertyKey[] keys, List<JsValue> results)
+    {
+        var obj = new JsObject((JsObject?)null);
+        for (int i = 0; i < keys.Length; i++)
+        {
+            obj.CreateDataPropertyOrThrow(keys[i], results[i]);
+        }
+
+        return JsValue.FromObject(obj);
+    }
+
+    /// <summary>Iterator.zip and Iterator.zipKeyed: read the options, collect the iterators, then hand them to IteratorZip.</summary>
+    private static JsValue Zip(Realm r, JsValue iterables, JsValue options, bool keyed)
+    {
+        string fn = keyed ? "Iterator.zipKeyed" : "Iterator.zip";
+        if (iterables.Ref is not JsObject iterablesObj)
+        {
+            throw Errors.Type(fn + " called on non-object");
+        }
+
+        // GetOptionsObject, then GetStringOption(options, "mode", reject, shortest/longest/strict, shortest).
+        JsObject? opts = null;
+        if (!options.IsUndefined)
+        {
+            opts = options.Ref as JsObject ?? throw Errors.Type(Ops.DisplayValue(options) + " is not an object");
+        }
+
+        ZipMode mode = ZipMode.Shortest;
+        JsValue modeValue = opts is null ? default : opts.Get("mode");
+        if (!modeValue.IsUndefined)
+        {
+            string? m = modeValue.IsString ? modeValue.AsString : null;
+            if (m is null)
+            {
+                throw Errors.Type(fn + " needs the mode option to be a string, got " + Ops.DisplayValue(modeValue));
+            }
+
+            mode = m switch
+            {
+                "shortest" => ZipMode.Shortest,
+                "longest" => ZipMode.Longest,
+                "strict" => ZipMode.Strict,
+                _ => throw Errors.Type(fn + " needs the mode option to be \"shortest\", \"longest\" or \"strict\", got \"" + m + "\""),
+            };
+        }
+
+        JsValue paddingOption = default;
+        if (mode == ZipMode.Longest)
+        {
+            paddingOption = opts is null ? default : opts.Get("padding");
+            if (!paddingOption.IsUndefined && paddingOption.Ref is not JsObject)
+            {
+                throw Errors.Type(fn + " needs the padding option to be an object, got " + Ops.DisplayValue(paddingOption));
+            }
+        }
+
+        var iters = new List<IteratorRecord>();
+        var padding = new List<JsValue>();
+        PropertyKey[]? keys = null;
+        if (!keyed)
+        {
+            IteratorRecord input = Ops.GetIterator(iterables);
+            while (true)
+            {
+                JsValue next;
+                try
+                {
+                    if (!Ops.IteratorStepValue(input, out next))
+                    {
+                        break;
+                    }
+                }
+                catch (JsException e)
+                {
+                    CloseAllAbruptly(iters, e);
+                    throw;
+                }
+
+                try
+                {
+                    iters.Add(GetIteratorFlattenable(next, false, fn));
+                }
+                catch (JsException e)
+                {
+                    var needClosing = new List<IteratorRecord> { input };
+                    needClosing.AddRange(iters);
+                    CloseAllAbruptly(needClosing, e);
+                    throw;
+                }
+            }
+
+            if (mode == ZipMode.Longest)
+            {
+                FillPaddingFromIterable(iters, padding, paddingOption);
+            }
+        }
+        else
+        {
+            var keyList = new List<PropertyKey>();
+            try
+            {
+                var all = new List<PropertyKey>();
+                iterablesObj.OwnKeys(all);
+                foreach (PropertyKey key in all)
+                {
+                    if (iterablesObj.GetOwnProperty(key, out PropertyDescriptor desc) && desc.Enumerable)
+                    {
+                        JsValue value = iterablesObj.Get(key);
+                        if (!value.IsUndefined)
+                        {
+                            keyList.Add(key);
+                            iters.Add(GetIteratorFlattenable(value, false, fn));
+                        }
+                    }
+                }
+
+                if (mode == ZipMode.Longest)
+                {
+                    var opt = paddingOption.Ref as JsObject;
+                    foreach (PropertyKey key in keyList)
+                    {
+                        padding.Add(opt is null ? default : opt.Get(key));
+                    }
+                }
+            }
+            catch (JsException e)
+            {
+                CloseAllAbruptly(iters, e);
+                throw;
+            }
+
+            keys = [.. keyList];
+        }
+
+        if (mode == ZipMode.Longest && paddingOption.IsUndefined)
+        {
+            for (int i = 0; i < iters.Count; i++)
+            {
+                padding.Add(default);
+            }
+        }
+
+        Agent.Current.Alloc(160 + (32L * iters.Count));
+        return JsValue.FromObject(new IteratorHelperObject(r.Intrinsics["%IteratorHelperPrototype%"])
+        {
+            Kind = HelperKind.Zip,
+            ZipIters = [.. iters],
+            Open = [.. iters],
+            Mode = mode,
+            Padding = [.. padding],
+            ZipKeys = keys,
+        });
+    }
+
+    /// <summary>Iterator.zip step: with an iterable padding option, take one padding value per iterator, then close the padding iterator if it has more.</summary>
+    private static void FillPaddingFromIterable(List<IteratorRecord> iters, List<JsValue> padding, JsValue paddingOption)
+    {
+        if (paddingOption.IsUndefined)
+        {
+            return;
+        }
+
+        IteratorRecord paddingIter;
+        try
+        {
+            paddingIter = Ops.GetIterator(paddingOption);
+        }
+        catch (JsException e)
+        {
+            CloseAllAbruptly(iters, e);
+            throw;
+        }
+
+        bool using_ = true;
+        for (int i = 0; i < iters.Count; i++)
+        {
+            if (using_)
+            {
+                JsValue next;
+                try
+                {
+                    if (!Ops.IteratorStepValue(paddingIter, out next))
+                    {
+                        using_ = false;
+                        padding.Add(default);
+                        continue;
+                    }
+                }
+                catch (JsException e)
+                {
+                    CloseAllAbruptly(iters, e);
+                    throw;
+                }
+
+                padding.Add(next);
+            }
+            else
+            {
+                padding.Add(default);
+            }
+        }
+
+        if (using_)
+        {
+            try
+            {
+                Ops.IteratorClose(paddingIter);
+            }
+            catch (JsException e)
+            {
+                CloseAllAbruptly(iters, e);
+                throw;
+            }
+        }
     }
 
     private static JsObject RequireObject(JsValue t, string method) =>
