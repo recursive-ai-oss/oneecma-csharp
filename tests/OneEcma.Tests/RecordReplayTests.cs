@@ -187,4 +187,53 @@ public sealed class RecordReplayTests
         ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(bytes), new ReplayOptions { Trace = false }, TestContext.Current.CancellationToken);
         Assert.NotNull(r.Divergence);
     }
+
+    private static JsValue Sample(int i) => (i % 14) switch
+    {
+        0 => JsValue.FromNumber(i),
+        1 => JsValue.FromNumber(-i),
+        2 => JsValue.FromNumber(-0.0),
+        3 => JsValue.FromNumber(2147483648.0 + i),
+        4 => JsValue.FromNumber(-2147483648.0),
+        5 => JsValue.FromNumber(i + 0.25),
+        6 => JsValue.FromString("s" + i),
+        7 => JsValue.FromString(new string('x', 300 + i % 50)),
+        8 => JsValue.FromString("héllo 世界 " + i),
+        9 => JsValue.Undefined,
+        10 => JsValue.Null,
+        11 => JsValue.FromBoolean(i % 2 == 0),
+        12 => JsValue.FromNumber(double.NaN),
+        _ => JsValue.FromNumber(2147483647.0),
+    };
+
+    private static ScriptEngine SampleEngine(string[] names)
+    {
+        var engine = new ScriptEngine();
+        foreach (string n in names)
+            engine.DefineGlobalFunction(n, 1, (_, a) => Sample((int)engine.MainRealm.ToNumber(a[0])));
+        return engine;
+    }
+
+    [Fact]
+    public void HostCallResultsOfEveryKindSurviveRecordReplayAndSerializationAcrossChunks()
+    {
+        const string src = "let out = []; for (let i = 0; i < 3000; i++) { const v = (i % 2 ? alpha : beta)(i); out.push(Object.is(v, -0) ? '-0' : typeof v === 'string' ? v.length + v.charCodeAt(0) : String(v)); } out.join('|')";
+        var engine = SampleEngine(["alpha", "beta"]);
+        string original = Show(engine, engine.Evaluate(src, "t.js", TestContext.Current.CancellationToken));
+        byte[] bytes = engine.RecordLog.ToArray();
+        Assert.True(bytes.Length > 65536, "the log crosses the chunk growth boundary");
+
+        RecordLog loaded = RecordLog.FromArray(bytes);
+        Assert.Equal(bytes, loaded.ToArray());
+        ReplayResult r = ScriptEngine.Replay(loaded, new ReplayOptions { Trace = false, Configure = e => { } }, TestContext.Current.CancellationToken);
+        Assert.Null(r.Divergence);
+        Assert.Equal(original, Show(r.Engine, r.Value));
+
+        // A second, separate log starts its own member numbering and must still read back alone.
+        var other = SampleEngine(["beta", "gamma"]);
+        string second = Show(other, other.Evaluate("[gamma(6), beta(7), gamma(8)].join()", "u.js", TestContext.Current.CancellationToken));
+        ReplayResult r2 = ScriptEngine.Replay(RecordLog.FromArray(other.RecordLog.ToArray()), new ReplayOptions { Trace = false }, TestContext.Current.CancellationToken);
+        Assert.Null(r2.Divergence);
+        Assert.Equal(second, Show(r2.Engine, r2.Value));
+    }
 }
