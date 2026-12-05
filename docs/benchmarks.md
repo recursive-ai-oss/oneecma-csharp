@@ -28,11 +28,9 @@ Why a minified-bundle row on preact: jQuery needs a DOM to load, and preact is o
 - Inputs are fetched by `tools/bench-inputs/fetch.sh` at pinned versions with their SHA-256 and never committed. `tools/bench-inputs/run-suite.sh` runs the whole suite and the memory pass and samples the load average and the busiest processes every 20 s into a log.
 - The machine is shared. A timing run takes an exclusive benchmark lock on it, checked atomically at the start of the job, and is repeated if the load log shows an overlapping heavy job. The lock stops other benchmarks, not other people's small jobs, so the load log is part of the record.
 
-Machine: AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux x64, .NET SDK 10.0.402 / runtime 10.0.13, Node v24.22.1.
-
 ## Release 1.2.0 (fast mode, the default)
 
-Two runs on a benchmark lease (the machine runs nothing else), Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) sampled every 20 s: 1.2-3.0 in the first run, 2.2-3.7 in the second. Every row passed the byte-for-byte check against Node v24.22.1 first. Ratio is this engine / Jint; lower is better.
+Two runs on a benchmark lease (the machine runs nothing else), Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403 / runtime 10.0.14, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) sampled every 20 s: 1.2-3.0 in the first run, 2.2-3.7 in the second. Every row passed the byte-for-byte check against Node v24.22.1 first. Ratio is this engine / Jint; lower is better.
 
 Kernels and bundles, the release candidate before the platform warm-up change, which touched only the platform harness and one host-call recording path these rows don't use. Fresh engine per run, 8 iterations after 2 warm-ups:
 
@@ -65,9 +63,11 @@ Platform rows and `realistic`, the release commit itself (second run). Both engi
 | indexed read | fresh | 32.60 ms | 15.46 ms | 0.15 ms | **0.47** | 35.6 MB | 1.7 MB |
 | `realistic` | fresh, 8 iterations | 28.86 us | 28.05 us | 0.39 us | **0.97** | 71.2 KB | 71.4 KB |
 
-Every row is faster than Jint in fast mode. The narrowest are the fresh-engine accessor read (0.96, within its error of 0.49 ms) and `realistic` (0.97); friendly mode's `realistic` is 1.01 and its `strings` 1.07. The platform rows measure steady state. In the first quarter second of a process, before the runtime has tiered up the host-call path, this engine's platform calls are slower than Jint's.
+In fast mode this engine is ahead of Jint on every row, or level with it within the measurement error on two: the fresh-engine accessor read (0.96, with an error of 0.49 ms on a 7.0 ms mean) and `realistic` (0.97, with an error of 0.39 us on a 28 us mean). Every other row is clearly ahead. friendly mode's `realistic` is 1.01 and its `strings` 1.07. The platform rows measure steady state. In the first quarter second of a process, before the runtime has tiered up the host-call path, this engine's platform calls are slower than Jint's.
 
 ## Results at 1.0.0
+
+Machine: AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux x64, .NET SDK 10.0.402 / runtime 10.0.13, Node v24.22.1.
 
 One run on the current engine. Load average 4.1 before, 3.4 after, 3.2-3.5 during (sampled every 20 s); the only other work on the machine was single-core background jobs (a compiler server, a compressor and a few `dotnet` processes at about one core each), so the run was not overlapped by a heavy job. Time per fresh-engine run; ratio is this engine / Jint.
 
@@ -100,7 +100,9 @@ One run on the current engine. Load average 4.1 before, 3.4 after, 3.2-3.5 durin
 - The preact row uses a serializer of ours rather than a DOM renderer; the React row uses the legacy synchronous renderer, not the streaming one.
 - Eight iterations and two warm-ups can give wide errors on GC-heavy rows.
 
-## Platform objects against Jint's CLR interop (indicative)
+## Platform objects against Jint's CLR interop (indicative, superseded)
+
+*Superseded by the platform rows in "Release 1.2.0" above: host-call recording was made cheaper and the rows are now measured after the runtime has tiered up. Kept for history.*
 
 `PlatformBenchmarks` runs DOM-like host calls in a long-lived engine, 100,000 each: an accessor read, a method call and an indexed read of a list (the mini DOM's branded interface, prototype accessors and a legacy platform object, against Jint reading the same C# objects through its CLR interop). Machine: Ryzen 9 7950X3D, 32 logical cores, a shared Linux node at load 15-31 with its jobs at the lowest CPU priority, .NET 10.0.15, BenchmarkDotNet 0.15.8, Jint 4.17.0, 10 iterations after 2 warm-ups. This is not a quiet-machine run: compare the ratios, not the milliseconds.
 

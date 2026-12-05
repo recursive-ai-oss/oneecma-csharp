@@ -66,7 +66,7 @@ Where the specification leaves room, Node's behaviour is followed: Spanish list 
 
 ### DateTimeFormat
 
-`DateTimeFormatService.Create(locales, options, defaultLocale, defaultTimeZone, zones, required = "any", defaults = "date")`. The instant is epoch milliseconds (a `Date` time value, ±8.64e15); the zone offset comes from an `ITimeZoneSource` passed in, never from the machine. Gregorian calendar and Latin digits; any other `calendar` or `numberingSystem` falls back to them (ECMA-402 9.2.7).
+`DateTimeFormatService.Create(locales, options, defaultLocale, defaultTimeZone, zones, required = "any", defaults = "date")`. The instant is epoch milliseconds (a `Date` time value, ±8.64e15); the zone offset comes from an `ITimeZoneSource` passed in, never from the machine. Every ECMA-402 calendar and every CLDR numbering system is supported; an unknown `calendar` or `numberingSystem` value falls back to the locale default (ECMA-402 9.2.7).
 
 - **Pattern choice.** The options become a UTS 35 skeleton (`EEE`, `y`, `MMM`, `d`, `h`/`H`/`K`/`k` by hour cycle, `m`, `s`, `S` per fractional digit, `B` for `dayPeriod`, `z`/`zzzz`/`O`/`OOOO`/`v`/`vvvv` for `timeZoneName`), and `DateTimePatternGenerator` picks the CLDR pattern: the candidates are the single-field canonical patterns, the locale's date and time styles and `availableFormats`; the distance counts 0x1000 for a field the candidate lacks, 0x10000 for one it adds and the difference of the field types otherwise; a 12-hour candidate never stands in for a 24-hour request. A request no candidate satisfies is split into a date part and a time part, joined with `dateTimeFormats` (the `atTime` variant for formats; the plain one between a date and a time interval), and fields still missing are added with `appendItems`. Widths are then adjusted to the request. Ties go to the earlier candidate unless the later one lacks a higher-numbered field; candidates are visited in a fixed order, never by hash order.
 - **Styles.** `dateStyle`/`timeStyle` use the locale's `dateFormats`/`timeFormats` directly, glued with the `atTime` pattern of the date style. Mixing them with component options is a `TypeError` (`Invalid option : option`).
@@ -93,10 +93,10 @@ One behavior the specification text does not state but the reference shows, and 
 
 ## Known gaps
 
-- Locales outside the six (the lookup falls back to the default locale).
+- Locales that CLDR 48 does not have fall back to the default locale.
 - `Intl.Locale` `getCalendars`, `getHourCycles` and `getNumberingSystems` list one entry, the keyword if given and otherwise the region's preference: CLDR carries one for each region and Node gives the same lists. `getCollations` lists only the collation types the Collator can use (the tailorings of the language: `trad` for `es`, `phonebk` for `de`); Node also lists the root types `emoji` and `eor`, which the Collator does not implement (see the text services notes). A locale without a collation tailoring lists only the root types.
 - `best fit` is the lookup matcher.
-- DateTimeFormat formats the Gregorian calendar (and `iso8601`, which prints as Gregorian) with eras BC/AD only; other calendars are not formatted yet. `Temporal` objects are formatted by the JS layer through per-type derived formats; see [temporal.md](temporal.md).
+- `Temporal` objects are formatted by the JS layer through per-type derived formats; see [temporal.md](temporal.md).
 - Hour-only 24-hour patterns with a time zone name (`hour: "numeric", hourCycle: "h23", timeZoneName`): the plain hour pattern of the locale is joined with the zone by the locale's time zone append item, and the hour takes the width of the locale's hour-and-minute pattern. This reproduces the reference for 90 of 101 sampled locales; CLDR's combined hour-and-zone patterns (`Hv`) are not used for this skeleton.
 - `Intl.Locale.prototype.getHourCycles` reports the cycle of the locale's own short time format (as `DateTimeFormat` defaults it), falling back to the region's preference.
 - The JS-facing constructors and `Date` arithmetic are not part of these services.
@@ -120,7 +120,7 @@ Informal (`ONEECMA_INTL_THROUGHPUT=<file>`, Release build, 1000 random doubles w
 
 - Options are read in the order ECMA-402 specifies (GetOption, GetNumberOption), so getters observe the same sequence as in the specification.
 - The default locale is `IJsHost.DefaultLocale`; the default time zone is `IJsHost.TimeZoneId`, with offsets from `IJsHost.TryGetTimeZoneOffset`.
-- test262 `intl402` on the engine: 1199 pass, 0 fail, 0 documented (the tests of the Temporal built-ins are skipped with that feature).
+- test262 `intl402` on the engine: 3,305 pass, 0 fail, 0 documented, Temporal's Intl tests included.
 - A JavaScript-level differential (`tools/intl-diff/js-surface.js`, 228 rows recorded from the reference engine) has 7 documented differences, listed in `tools/intl-diff/js-surface.deviations.txt`.
 
 ## Locale sweep

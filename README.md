@@ -187,10 +187,10 @@ oneecma repl                             multi-line input, top-level await, .exi
 
 ## What is supported
 
-- The ES2026 language and built-ins (ECMA-262, 17th edition): strict and sloppy mode, modules and dynamic import, generators, async functions and async generators, classes with private members, BigInt, `Proxy` and `Reflect`, typed arrays, `Atomics` (single agent), `Date`, iterator helpers, and Annex B. Temporal is a later edition and is not included.
+- The current ECMA-262 draft, which includes ES2026 (the 17th edition): strict and sloppy mode, modules and dynamic import, generators, async functions and async generators, classes with private members, BigInt, `Proxy` and `Reflect`, typed arrays, `Atomics` and shared memory, `Date`, iterator helpers and Annex B, plus the next-edition features: Temporal (every type and every ECMA-402 calendar), explicit resource management (`using`, `await using`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`), iterator chunks, windows, `includes`, `join`, `Iterator.zip` and `zipKeyed`, and `Atomics.pause`.
 - Its own backtracking RegExp engine with the `u` and `v` flags, lookbehind, named groups and Unicode properties; every backtracking step is charged to the fuel limit.
 - Source maps (ECMA-426): reports about minified or generated code point at the original source.
-- Intl (ECMA-402) for `en-US`, `en-GB`, `es` (including `es-US`), `fr`, `de` and `pt-BR`, Gregorian calendar and Latin digits, generated from CLDR 48.0 and Unicode 17.0.0. Unsupported locales fall back to the default locale. Adding a locale is a data change ([docs/locale-data.md](docs/locale-data.md)).
+- Intl (ECMA-402) for every locale in CLDR 48.0, with every ECMA-402 calendar and numbering system, collation tailorings, and dictionary word segmentation for Thai, Lao, Khmer, Myanmar, Chinese and Japanese, generated from CLDR 48.0 and Unicode 17.0.0. Locale data is embedded and loaded per locale on first use. A locale CLDR does not have falls back to the default locale ([docs/locale-data.md](docs/locale-data.md)).
 
 ## Limits and sandbox
 
@@ -233,18 +233,21 @@ Constructs that need generated code (`enum`, namespaces with values, constructor
 
 ## Conformance
 
-Pass rates on the [test262](https://github.com/tc39/test262) suite pinned in `tools/test262/pin.txt`, run by `tools/OneEcma.Test262` in strict and sloppy variants. Every failing test is listed with its reason in `tools/test262/documented-engine.txt`; documented failures stay in the denominator.
+Results on the [test262](https://github.com/tc39/test262) suite pinned in `tools/test262/pin.txt`, run by `tools/OneEcma.Test262` in strict and sloppy variants, with the same counts in both execution modes (fast and friendly). No failure is documented or excused: `tools/test262/documented-engine.txt` is empty.
 
-| Directory | Pass | Documented failures | Unexpected failures |
+| Directory | Pass | Fail | Documented failures |
 |---|---:|---:|---:|
-| `language` | 22,973 | 31 | 0 |
-| `built-ins` | 18,337 | 146 | 0 |
-| `annexB` | 1,057 | 3 | 0 |
-| `intl402` (six locales) | 1,104 | 17 | 0 |
+| `language` | 23,194 | 0 | 0 |
+| `built-ins` | 23,565 | 0 | 0 |
+| `annexB` | 1,060 | 0 | 0 |
+| `intl402` | 3,305 | 0 | 0 |
+| **Total** | **51,124** | **0** | **0** |
+
+Temporal and the other next-edition features are in scope. The 892 skipped tests belong to proposals below stage 4 (`ShadowRealm`, decorators, source-phase and deferred imports and others), each listed with its reason in `tools/test262/scope.txt`.
 
 Speed against Jint, including lodash, preact and a React server render checked byte for byte against Node, is in [docs/benchmarks.md](docs/benchmarks.md).
 
-`err.message` and `err.stack` are compared with Node on a differential corpus ([docs/stack-traces.md](docs/stack-traces.md)). Tests that need features of a later edition (Temporal and others) are skipped with a reason in `tools/test262/scope.txt`.
+`err.message` and `err.stack` are compared with Node on a differential corpus ([docs/stack-traces.md](docs/stack-traces.md)).
 
 ## Documentation
 
