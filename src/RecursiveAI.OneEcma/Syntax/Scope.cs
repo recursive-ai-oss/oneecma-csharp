@@ -176,6 +176,9 @@ public sealed class Scope
 
     internal Dictionary<string, PrivateKind>? _privateNames;
 
+    /// <summary>Compiler cache: whether a function, class or direct eval lies inside this scope; null until asked.</summary>
+    internal bool? ClosuresBelow;
+
     /// <summary>Names var-declared in a nested block that passed through this (non-var) scope.</summary>
     internal HashSet<string>? VarThrough;
 

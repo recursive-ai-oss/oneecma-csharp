@@ -69,6 +69,32 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 3 && args[0] == "phases")
+        {
+            // Where one fresh-engine run of a row spends its time: realm creation, parsing, and compiling plus running. Medians in ms.
+            string source = BenchWorkloads.All().First(x => x.Name == args[1]).Source;
+            int count = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
+            var create = new List<double>();
+            var parse = new List<double>();
+            var run = new List<double>();
+            for (int i = 0; i < count; i++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
+                create.Add(clock.Elapsed.TotalMilliseconds);
+                clock.Restart();
+                _ = RecursiveAI.OneEcma.Syntax.JsParser.Parse(source, new RecursiveAI.OneEcma.Syntax.ParseOptions());
+                parse.Add(clock.Elapsed.TotalMilliseconds);
+                clock.Restart();
+                engine.Evaluate(source);
+                run.Add(clock.Elapsed.TotalMilliseconds);
+            }
+
+            static string Med(List<double> l) => l.OrderBy(x => x).ElementAt(l.Count / 2).ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            Console.WriteLine($"{args[1]} {mode}: create {Med(create)} ms, parse {Med(parse)} ms, parse+compile+run {Med(run)} ms (median of {count}); first run {run[0]:F1} ms");
+            return;
+        }
+
         if (args.Length >= 1 && args[0] == "longrun")
         {
             LongRun(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 12);

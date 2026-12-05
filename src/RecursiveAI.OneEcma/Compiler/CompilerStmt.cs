@@ -429,6 +429,11 @@ internal sealed partial class Compiler
 
     // ---- loops --------------------------------------------------------------------------------
 
+    /// <summary>
+    /// True when the scope contains a direct eval or any scope that makes a function or class (a closure could capture its bindings).
+    /// Answered once per scope: the answer for a scope is the answer for its children plus its own, and asking again for every nested
+    /// scope would walk each subtree once per level of nesting.
+    /// </summary>
     private static bool ScopeHasClosures(Scope? s)
     {
         if (s is null)
@@ -436,27 +441,50 @@ internal sealed partial class Compiler
             return false;
         }
 
-        if (s.ContainsDirectEval)
+        if (s.ClosuresBelow is { } known)
         {
-            return true;
+            return known;
         }
 
-        var stack = new Stack<Scope>(s.Children);
+        // Post-order over the children without recursion: a scope is settled when all its children are.
+        var stack = new Stack<(Scope Scope, int Next)>();
+        stack.Push((s, 0));
         while (stack.Count > 0)
         {
-            Scope c = stack.Pop();
-            if (c.Kind is ScopeKind.Function or ScopeKind.Class or ScopeKind.ClassFieldInitializer or ScopeKind.ClassStaticBlock)
+            (Scope cur, int next) = stack.Pop();
+            if (cur.ClosuresBelow is null && cur.ContainsDirectEval)
             {
-                return true;
+                cur.ClosuresBelow = true;
             }
 
-            foreach (Scope cc in c.Children)
+            bool done = cur.ClosuresBelow is not null;
+            while (!done && next < cur.Children.Count)
             {
-                stack.Push(cc);
+                Scope child = cur.Children[next];
+                if (child.Kind is ScopeKind.Function or ScopeKind.Class or ScopeKind.ClassFieldInitializer or ScopeKind.ClassStaticBlock || child.ClosuresBelow == true)
+                {
+                    cur.ClosuresBelow = true;
+                    done = true;
+                }
+                else if (child.ClosuresBelow is null)
+                {
+                    stack.Push((cur, next));
+                    stack.Push((child, 0));
+                    break;
+                }
+                else
+                {
+                    next++;
+                }
+            }
+
+            if (!done && next >= cur.Children.Count)
+            {
+                cur.ClosuresBelow = false;
             }
         }
 
-        return false;
+        return s.ClosuresBelow == true;
     }
 
     private void ForLoop(ForStatement fs, List<string>? labels)
