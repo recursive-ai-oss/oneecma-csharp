@@ -12,7 +12,7 @@ internal sealed partial class Compiler
         if (fn.Id is not null && !fn.IsArrow && fn.Flavor == FunctionFlavor.Normal)
         {
             // A named function expression sees its own name in an extra scope (15.2.5 InstantiateOrdinaryFunctionExpression).
-            var info = new ScopeInfo { Names = [fn.Id.Name], Kinds = [ScopeInfo.KFuncName], Template = new JsValue[1] };
+            var info = new ScopeInfo { Names = [fn.Id.Name], Kinds = [ScopeInfo.KFuncName], Template = new JsValue[1], ChargeAtCreate = ChargeScopesAtCreate };
             _f.Scopes.Add(info);
             var cs = new CScope { Parent = _scope, Info = info, Slots = new Dictionary<string, int> { [fn.Id.Name] = 0 } };
             _scope = cs;
@@ -92,7 +92,9 @@ internal sealed partial class Compiler
         // ECMA-262 10.2.11 steps 27-28: with parameter expressions the body's vars live in their own environment, so closures
         // made in the parameter list never see them.
         bool splitBody = paramsTdz && fn.Body is BlockStatement;
-        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, splitBody ? static b => b.Kind == BindingKind.Parameter : null);
+        // A mapped arguments object holds the parameters' environment, so such a function keeps it.
+        bool mappedArguments = needsArguments && !fn.IsStrict && fn.HasSimpleParameterList;
+        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: !paramsTdz && !mappedArguments && !(fn.Body is BlockStatement fb && HasUsing(fb.Body)));
         _f.FunctionTopScope = top;
         if (splitBody && top?.Info is not null)
         {
@@ -118,7 +120,7 @@ internal sealed partial class Compiler
             }
 
             Emit(Op.CreateArguments, table, mapped ? 1 : 0);
-            Emit(Op.InitSlot, 0, top!.Slots!["arguments"]);
+            InitIdent("arguments");
         }
 
         for (int i = 0; i < fn.Params.Count; i++)
@@ -587,7 +589,7 @@ internal sealed partial class Compiler
             return null;
         }
 
-        var info = new ScopeInfo { Names = [.. names], Kinds = [.. kinds], Template = new JsValue[names.Count] };
+        var info = new ScopeInfo { Names = [.. names], Kinds = [.. kinds], Template = new JsValue[names.Count], ChargeAtCreate = ChargeScopesAtCreate };
         for (int i = 0; i < names.Count; i++)
         {
             info.Template[i] = JsValue.Tdz;

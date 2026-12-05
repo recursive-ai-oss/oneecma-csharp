@@ -320,6 +320,15 @@ No row is slower. Startup time is unchanged within noise; only its allocation mo
 the loop-sequence change gave closures 48.5 and 50.5 ms and strings 5.3 ms, so the first three changes account for most of the
 closures row and the loop sequences for most of the strings row.
 
+## Two execution tiers (`ExecutionMode`)
+
+`ScriptEngineOptions.Mode` is `Fast` (the default) or `Friendly`. Both run the same bytecode VM and have the same semantics, limits, recording and cancellation; they differ in how much bookkeeping the run keeps for explanations.
+
+- **Fast.** Bindings that nothing can capture (no closure, class or direct `eval` inside the scope, no `with`, not a module, global, class or eval scope, no mapped `arguments`, no `using` declaration in the scope) live in frame slots instead of an environment. Let/const temporal-dead-zone checks are compiled in only where an access can precede the initialisation. A few short number sequences (compare a local with an integer constant and branch, `a++`, `a += n`) compile to one fused instruction that tests its operand types and otherwise does exactly what the first unfused instruction did; the instructions after it stay in place, so positions and jump targets are the unfused ones.
+- **Friendly.** Every scope has an environment, no fusion. This is what the explaining replay always runs in.
+- **Reports.** An error that reaches a report is explained by replaying the record log in friendly mode (provenance, locals, did-you-mean), so a fast run's report is byte-identical to a friendly run's. The scripts in the execution-mode test render in both modes, including JSON, and compare.
+- **Charging.** Environments are billed when first held (see `runtime.md`), which does not depend on whether an environment was materialised, so both modes hit a limit at the same step.
+
 ## Realm creation
 
 A new realm defines roughly 1,500 built-in functions. Two costs dominated it and are fixed in `Shape`:

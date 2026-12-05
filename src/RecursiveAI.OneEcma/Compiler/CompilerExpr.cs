@@ -271,6 +271,18 @@ internal sealed partial class Compiler
         Ref r = Resolve(name);
         switch (r.Kind)
         {
+            case RefKind.Local when r.Var is { } fv:
+                if (r.BindingKind is ScopeInfo.KLet or ScopeInfo.KConst && (!fv.Initialized || fv.AlwaysChecked))
+                {
+                    NeedTdz(fv);
+                    Emit(Op.LoadLocalChecked, r.Slot, NameConst(name));
+                }
+                else
+                {
+                    Emit(Op.LoadLocal, r.Slot);
+                }
+
+                break;
             case RefKind.Local:
                 if (r.BindingKind == ScopeInfo.KImport)
                 {
@@ -305,6 +317,24 @@ internal sealed partial class Compiler
         Ref r = Resolve(name);
         switch (r.Kind)
         {
+            case RefKind.Local when r.Var is { } fv:
+                switch (r.BindingKind)
+                {
+                    case ScopeInfo.KConst:
+                        NeedTdz(fv);
+                        Emit(Op.ThrowConstAssignLocal, r.Slot, NameConst(name));
+                        Emit(Op.Pop);
+                        break;
+                    case ScopeInfo.KLet when !fv.Initialized || fv.AlwaysChecked:
+                        NeedTdz(fv);
+                        Emit(Op.StoreLocalChecked, r.Slot, NameConst(name));
+                        break;
+                    default:
+                        Emit(Op.StoreLocal, r.Slot);
+                        break;
+                }
+
+                break;
             case RefKind.Local:
                 switch (r.BindingKind)
                 {
@@ -345,6 +375,10 @@ internal sealed partial class Compiler
         Ref r = Resolve(name);
         switch (r.Kind)
         {
+            case RefKind.Local when r.Var is { } fv:
+                Emit(Op.StoreLocal, r.Slot);
+                fv.Initialized = true;
+                break;
             case RefKind.Local:
                 Emit(Op.InitSlot, r.Hops, r.Slot);
                 break;
