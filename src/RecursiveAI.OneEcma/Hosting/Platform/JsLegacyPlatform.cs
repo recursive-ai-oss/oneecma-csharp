@@ -1,0 +1,569 @@
+namespace RecursiveAI.OneEcma;
+
+/// <summary>
+/// The indexed and named property behavior of a legacy platform object (Web IDL 3.9): <c>NodeList[i]</c>, <c>HTMLCollection["id"]</c>,
+/// <c>DOMStringMap</c>, <c>Storage</c>. A host subclasses it once per interface and passes it to <see cref="JsInterfaceDefinition.LegacyHandler"/>;
+/// the engine implements [[GetOwnProperty]], [[Set]], [[DefineOwnProperty]], [[Delete]], [[PreventExtensions]] and [[OwnPropertyKeys]] over it.
+/// </summary>
+/// <remarks>
+/// <para>The members are the interface's special operations. Override <see cref="SupportsIndexed"/> or <see cref="SupportsNamed"/> to turn the
+/// behavior on; the flags must not change after the interface is defined. Methods run on the engine's thread and may throw any .NET exception
+/// (it reaches script as an <c>Error</c> naming the exception type) or a <see cref="JsException"/>.</para>
+/// <para>Answers are not written to the record log. A getter must answer from state that script can change only through recorded calls.</para>
+/// </remarks>
+public abstract class JsLegacyPlatformHandler
+{
+    /// <summary>Whether the interface has an indexed property getter. Default false.</summary>
+    public virtual bool SupportsIndexed => false;
+
+    /// <summary>Whether the interface has a named property getter. Default false.</summary>
+    public virtual bool SupportsNamed => false;
+
+    /// <summary>Whether the interface has an indexed property setter. Default false (indexed properties are then read-only).</summary>
+    public virtual bool HasIndexedSetter => false;
+
+    /// <summary>Whether the interface has a named property setter. Default false.</summary>
+    public virtual bool HasNamedSetter => false;
+
+    /// <summary>Whether the interface has a named property deleter. Default false.</summary>
+    public virtual bool HasNamedDeleter => false;
+
+    /// <summary>[LegacyOverrideBuiltIns]: named properties win over the prototype chain's properties. Default false.</summary>
+    public virtual bool OverrideBuiltIns => false;
+
+    /// <summary>[LegacyUnenumerableNamedProperties]: named properties are not enumerable. Default false.</summary>
+    public virtual bool UnenumerableNamed => false;
+
+    /// <summary>The number of supported property indices when they are <c>0 … length-1</c>. Default 0.</summary>
+    /// <param name="self">The object.</param>
+    public virtual uint IndexedLength(JsHostObject self) => 0;
+
+    /// <summary>Whether <paramref name="index"/> is a supported property index. Default: below <see cref="IndexedLength"/>. Override for sparse indices (and then also <see cref="GetSupportedIndices"/>).</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="index">The index.</param>
+    public virtual bool IsSupportedIndex(JsHostObject self, uint index) => index < IndexedLength(self);
+
+    /// <summary>Adds the supported property indices in ascending order. Default: <c>0 … length-1</c>.</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="indices">Receives the indices.</param>
+    public virtual void GetSupportedIndices(JsHostObject self, List<uint> indices)
+    {
+        ArgumentNullException.ThrowIfNull(indices);
+        uint n = IndexedLength(self);
+        for (uint i = 0; i < n; i++)
+        {
+            indices.Add(i);
+        }
+    }
+
+    /// <summary>The indexed property getter. Returns false when <paramref name="index"/> is not supported.</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="index">The index.</param>
+    /// <param name="value">The property value, a script value (wrap platform objects with <see cref="JsInterface.NewObject"/> or the realm's wrapper cache).</param>
+    public virtual bool TryGetIndexed(JsHostObject self, uint index, out JsValue value)
+    {
+        value = default;
+        return false;
+    }
+
+    /// <summary>The indexed property setter; <paramref name="creating"/> is true when the index is not a supported index. Convert <paramref name="value"/> to the IDL type here (a failed conversion throws a TypeError).</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="index">The index.</param>
+    /// <param name="value">The script value.</param>
+    /// <param name="creating">Whether the index is new.</param>
+    public virtual void SetIndexed(JsHostObject self, uint index, JsValue value, bool creating) => throw new NotSupportedException("The interface has no indexed property setter.");
+
+    /// <summary>
+    /// The named property getter. Returns false when <paramref name="name"/> is not a supported property name. The engine calls it before it decides
+    /// whether the name is visible (3.9.7), so it must have no side effects.
+    /// </summary>
+    /// <param name="self">The object.</param>
+    /// <param name="name">The property name (never an array index when the interface supports indexed properties).</param>
+    /// <param name="value">The property value.</param>
+    public virtual bool TryGetNamed(JsHostObject self, string name, out JsValue value)
+    {
+        value = default;
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="name"/> is a supported property name. Default: <see cref="TryGetNamed"/> succeeds. Override when finding the value is costly.</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="name">The name.</param>
+    public virtual bool IsSupportedName(JsHostObject self, string name) => TryGetNamed(self, name, out _);
+
+    /// <summary>Adds the supported property names, in the interface's order and without duplicates.</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="names">Receives the names.</param>
+    public virtual void GetSupportedNames(JsHostObject self, List<string> names)
+    {
+    }
+
+    /// <summary>The named property setter; <paramref name="creating"/> is true when the name is not supported yet.</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="value">The script value, to convert to the IDL type.</param>
+    /// <param name="creating">Whether the name is new.</param>
+    public virtual void SetNamed(JsHostObject self, string name, JsValue value, bool creating) => throw new NotSupportedException("The interface has no named property setter.");
+
+    /// <summary>The named property deleter. Returns false when the deletion failed (a strict-mode TypeError).</summary>
+    /// <param name="self">The object.</param>
+    /// <param name="name">The name.</param>
+    public virtual bool DeleteNamed(JsHostObject self, string name) => false;
+}
+
+/// <summary>
+/// A platform object with indexed and/or named properties (Web IDL 3.9). Its internal methods follow the spec's algorithms, so
+/// <c>Object.getOwnPropertyDescriptor</c>, <c>in</c>, <c>delete</c>, <c>Object.keys</c> and strict-mode failures behave as in a browser.
+/// </summary>
+internal sealed class JsLegacyHostObject : JsHostObject
+{
+    internal readonly JsLegacyPlatformHandler Handler;
+    private readonly bool _indexed;
+    private readonly bool _named;
+    private readonly bool _override;
+    private readonly bool _global;
+
+    internal JsLegacyHostObject(JsObject? proto, object target, JsLegacyPlatformHandler handler, bool isGlobal)
+        : base(proto, target)
+    {
+        Handler = handler;
+        _indexed = handler.SupportsIndexed;
+        _named = handler.SupportsNamed;
+        _override = handler.OverrideBuiltIns;
+        _global = isGlobal;
+
+        // Named properties can shadow or be shadowed by identifier-named properties, so such a site must not cache a slot.
+        // Indexed-only objects behave like ordinary objects for every identifier-named property.
+        OverridesGet = _named;
+        OverridesSet = true;
+    }
+
+    internal override bool IsPlainStorage => !_named;
+
+    private string Where => (Interface?.Name ?? Brand?.Name ?? "platform object");
+
+    private static bool IsFault(Exception e) => e is not (JsException or JsLimitException or OperationCanceledException);
+
+    // ---- host hooks, with .NET exceptions turned into script errors ---------------------------------
+
+    internal bool TryGetIndexedFast(uint index, out JsValue value)
+    {
+        if (!_indexed)
+        {
+            value = default;
+            return false;
+        }
+
+        try
+        {
+            return Handler.TryGetIndexed(this, index, out value);
+        }
+        catch (Exception e) when (IsFault(e))
+        {
+            throw HostErrors.FromException(e, Where + " indexed property getter");
+        }
+    }
+
+    /// <summary>Fast path of an indexed write: false when the generic algorithm has to run.</summary>
+    internal bool TrySetIndexedFast(uint index, JsValue value)
+    {
+        if (!_indexed || !Handler.HasIndexedSetter)
+        {
+            return false;
+        }
+
+        InvokeIndexedSetter(index, value);
+        return true;
+    }
+
+    private void InvokeIndexedSetter(uint index, JsValue value)
+    {
+        try
+        {
+            bool creating = !Handler.IsSupportedIndex(this, index);
+            Handler.SetIndexed(this, index, value, creating);
+        }
+        catch (Exception e) when (IsFault(e))
+        {
+            throw HostErrors.FromException(e, Where + " indexed property setter");
+        }
+    }
+
+    private void InvokeNamedSetter(string name, JsValue value)
+    {
+        try
+        {
+            bool creating = !Handler.IsSupportedName(this, name);
+            Handler.SetNamed(this, name, value, creating);
+        }
+        catch (Exception e) when (IsFault(e))
+        {
+            throw HostErrors.FromException(e, Where + " named property setter");
+        }
+    }
+
+    private bool SupportedName(string name)
+    {
+        try
+        {
+            return Handler.IsSupportedName(this, name);
+        }
+        catch (Exception e) when (IsFault(e))
+        {
+            throw HostErrors.FromException(e, Where + " named property getter");
+        }
+    }
+
+    private bool TryNamed(string name, out JsValue value)
+    {
+        try
+        {
+            return Handler.TryGetNamed(this, name, out value);
+        }
+        catch (Exception e) when (IsFault(e))
+        {
+            throw HostErrors.FromException(e, Where + " named property getter");
+        }
+    }
+
+    // ---- Web IDL 3.9.7 ---------------------------------------------------------------------------------
+
+    /// <summary>The named property visibility algorithm (3.9.7), for a name already known to be supported.</summary>
+    private bool NamedVisible(string name)
+    {
+        if (base.GetOwnProperty(name, out _))
+        {
+            return false;
+        }
+
+        if (_override)
+        {
+            return true;
+        }
+
+        for (JsObject? p = GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
+        {
+            if (p is not JsNamedPropertiesObject && p.GetOwnProperty(name, out _))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>LegacyPlatformObjectGetOwnProperty (3.9.7).</summary>
+    private bool LegacyGetOwn(PropertyKey key, bool ignoreNamed, out PropertyDescriptor desc)
+    {
+        if (key.Ref is string s)
+        {
+            if (_indexed && PropertyKey.TryParseIndex(s, out uint index))
+            {
+                if (TryGetIndexedFast(index, out JsValue v))
+                {
+                    PropFlags f = PropFlags.Enumerable | PropFlags.Configurable | (Handler.HasIndexedSetter ? PropFlags.Writable : 0);
+                    desc = PropertyDescriptor.Data(v, f);
+                    return true;
+                }
+
+                ignoreNamed = true;
+            }
+
+            if (_named && !ignoreNamed && TryNamed(s, out JsValue nv) && NamedVisible(s))
+            {
+                PropFlags f = PropFlags.Configurable | (Handler.UnenumerableNamed ? 0 : PropFlags.Enumerable) | (Handler.HasNamedSetter ? PropFlags.Writable : 0);
+                desc = PropertyDescriptor.Data(nv, f);
+                return true;
+            }
+        }
+
+        return base.GetOwnProperty(key, out desc);
+    }
+
+    // ---- internal methods (3.9.1 to 3.9.6) ----------------------------------------------------------------
+
+    internal override bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc) => LegacyGetOwn(key, false, out desc);
+
+    internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value)
+    {
+        if (key.Ref is string s)
+        {
+            if (_indexed && PropertyKey.TryParseIndex(s, out uint index))
+            {
+                if (TryGetIndexedFast(index, out value))
+                {
+                    return true;
+                }
+
+                return base.TryGetOwn(key, receiver, out value);
+            }
+
+            if (_named && TryNamed(s, out value) && NamedVisible(s))
+            {
+                return true;
+            }
+        }
+
+        return base.TryGetOwn(key, receiver, out value);
+    }
+
+    internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
+    {
+        if (key.Ref is string s && ReferenceEquals(receiver.Ref, this))
+        {
+            if (_indexed && Handler.HasIndexedSetter && PropertyKey.TryParseIndex(s, out uint index))
+            {
+                InvokeIndexedSetter(index, value);
+                return true;
+            }
+
+            if (_named && Handler.HasNamedSetter)
+            {
+                InvokeNamedSetter(s, value);
+                return true;
+            }
+        }
+
+        // OrdinarySetWithOwnDescriptor (10.1.9.2) with the descriptor of 3.9.7 (named properties ignored).
+        bool found = LegacyGetOwn(key, true, out PropertyDescriptor own);
+        if (!found)
+        {
+            JsObject? parent = GetPrototypeOf();
+            if (parent is not null)
+            {
+                return parent.Set(key, value, receiver);
+            }
+
+            own = PropertyDescriptor.Data(default, PropFlags.Default);
+        }
+
+        if (own.IsAccessor)
+        {
+            if (own.Set.AsObject is not JsObject setter)
+            {
+                return false;
+            }
+
+            setter.Call(receiver, [value]);
+            return true;
+        }
+
+        if (!own.Writable || receiver.Ref is not JsObject r)
+        {
+            return false;
+        }
+
+        if (r.GetOwnProperty(key, out PropertyDescriptor existing))
+        {
+            if (existing.IsAccessor || !existing.Writable)
+            {
+                return false;
+            }
+
+            return r.DefineOwnProperty(key, new PropertyDescriptor { Value = value, HasValue = true });
+        }
+
+        return r.DefineOwnProperty(key, PropertyDescriptor.Data(value, PropFlags.Default));
+    }
+
+    internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
+    {
+        if (key.Ref is string s)
+        {
+            if (_indexed && PropertyKey.TryParseIndex(s, out uint index))
+            {
+                if (!desc.IsData || !Handler.HasIndexedSetter)
+                {
+                    return false;
+                }
+
+                InvokeIndexedSetter(index, desc.Value);
+                return true;
+            }
+
+            if (_named && !_global && !(Interface?.IsUnforgeableName(s) ?? false))
+            {
+                bool creating = !SupportedName(s);
+                if (_override || !base.GetOwnProperty(key, out _))
+                {
+                    if (!creating && !Handler.HasNamedSetter)
+                    {
+                        return false;
+                    }
+
+                    if (Handler.HasNamedSetter)
+                    {
+                        if (!desc.IsData)
+                        {
+                            return false;
+                        }
+
+                        InvokeNamedSetter(s, desc.Value);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return base.DefineOwnProperty(key, desc);
+    }
+
+    internal override bool Delete(PropertyKey key)
+    {
+        if (key.Ref is string s)
+        {
+            if (_indexed && PropertyKey.TryParseIndex(s, out uint index))
+            {
+                return !Handler.IsSupportedIndex(this, index);
+            }
+
+            if (_named && !_global && SupportedName(s) && NamedVisible(s))
+            {
+                if (!Handler.HasNamedDeleter)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    return Handler.DeleteNamed(this, s);
+                }
+                catch (Exception e) when (IsFault(e))
+                {
+                    throw HostErrors.FromException(e, Where + " named property deleter");
+                }
+            }
+        }
+
+        return base.Delete(key);
+    }
+
+    internal override bool PreventExtensions() => false;
+
+    internal override void OwnKeys(List<PropertyKey> keys)
+    {
+        try
+        {
+            if (_indexed)
+            {
+                var indices = new List<uint>();
+                Handler.GetSupportedIndices(this, indices);
+                Agent.CurrentOrNull?.Charge(indices.Count >> 3);
+                foreach (uint i in indices)
+                {
+                    keys.Add(new PropertyKey(Ops.NumberToStr(i)));
+                }
+            }
+
+            if (_named)
+            {
+                var names = new List<string>();
+                Handler.GetSupportedNames(this, names);
+                Agent.CurrentOrNull?.Charge(names.Count >> 3);
+                foreach (string n in names)
+                {
+                    if (NamedVisible(n))
+                    {
+                        keys.Add(new PropertyKey(n));
+                    }
+                }
+            }
+        }
+        catch (Exception e) when (IsFault(e))
+        {
+            throw HostErrors.FromException(e, Where + " supported property names");
+        }
+
+        base.OwnKeys(keys);
+    }
+}
+
+/// <summary>
+/// The named properties object of a [Global] interface that supports named properties (Web IDL 3.7.4): the object between the interface
+/// prototype and its parent that exposes the realm's global object's named properties.
+/// </summary>
+internal sealed class JsNamedPropertiesObject : JsObject
+{
+    private readonly JsLegacyPlatformHandler _handler;
+    private readonly JsRealm _realm;
+    private readonly string _className;
+
+    internal JsNamedPropertiesObject(JsObject proto, JsLegacyPlatformHandler handler, JsRealm realm, string interfaceName)
+        : base(proto)
+    {
+        _handler = handler;
+        _realm = realm;
+        _className = interfaceName + "Properties";
+        OverridesGet = true;
+    }
+
+    internal override string ClassName => _className;
+
+    internal override bool ImmutablePrototype => true;
+
+    internal override bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc)
+    {
+        if (key.Ref is string s && _realm.Inner.Global is JsHostObject self && _handler.SupportsNamed)
+        {
+            bool supported;
+            JsValue v = default;
+            try
+            {
+                supported = _handler.TryGetNamed(self, s, out v) && Visible(self, s);
+            }
+            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+            {
+                throw HostErrors.FromException(e, _className + " named property getter");
+            }
+
+            if (supported)
+            {
+                desc = PropertyDescriptor.Data(v, PropFlags.Writable | PropFlags.Configurable | (_handler.UnenumerableNamed ? 0 : PropFlags.Enumerable));
+                return true;
+            }
+        }
+
+        return base.GetOwnProperty(key, out desc);
+    }
+
+    private bool Visible(JsHostObject self, string name)
+    {
+        if (self.GetOwnProperty(name, out _))
+        {
+            return false;
+        }
+
+        if (_handler.OverrideBuiltIns)
+        {
+            return true;
+        }
+
+        for (JsObject? p = self.GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
+        {
+            if (p is not JsNamedPropertiesObject && p.GetOwnProperty(name, out _))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value)
+    {
+        if (GetOwnProperty(key, out PropertyDescriptor d))
+        {
+            value = d.Value;
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc) => false;
+
+    internal override bool Delete(PropertyKey key) => false;
+
+    internal override bool PreventExtensions() => false;
+}

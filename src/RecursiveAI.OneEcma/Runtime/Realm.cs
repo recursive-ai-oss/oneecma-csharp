@@ -94,10 +94,24 @@ internal sealed partial class Realm
     /// <summary>The shape of <c>{ value, done }</c> iterator results, created on first use.</summary>
     internal Shape IterResultShape => _iterResultShape ??= Shape.RootFor(ObjectPrototype).Add("value", PropFlags.Default).Add("done", PropFlags.Default);
 
+    /// <summary>The array prototype when it exists already (a host-defined realm makes it before the global object), without creating the Array area.</summary>
+    internal JsObject? ArrayPrototypeIfMade => _arrayPrototype;
+
     private JsObject Need(Area area, ref JsObject? field)
     {
         EnsureArea(area);
         return field ?? throw new InvalidOperationException("The built-ins of area " + area + " did not create the requested intrinsic.");
+    }
+    /// <summary>The host-side view of this realm (created on first use for realms made by script).</summary>
+    internal JsRealm? HostRealm;
+
+    private JsObject? _globalThis;
+
+    /// <summary>The realm's [[GlobalThisValue]] (9.3): the global object unless the host installed a WindowProxy-like stand-in.</summary>
+    internal JsObject GlobalThis
+    {
+        get => _globalThis ?? Global;
+        set => _globalThis = value;
     }
 
     internal Realm(Agent agent)
@@ -281,14 +295,14 @@ internal sealed partial class Realm
     internal JsObject NewObject() => new(ObjectPrototype);
 
     /// <summary>CreateRealm (9.3.1) followed by SetDefaultGlobalBindings.</summary>
-    internal static Realm Create(Agent agent)
+    internal static Realm Create(Agent agent, Func<Realm, JsObject>? globalFactory = null)
     {
         var r = new Realm(agent);
         Realm saved = agent.Realm;
         agent.Realm = r;
         try
         {
-            r.Initialize();
+            r.Initialize(globalFactory);
         }
         finally
         {
@@ -301,12 +315,7 @@ internal sealed partial class Realm
         return r;
     }
 
-    /// <summary>
-    /// Creates the three objects every other built-in hangs from and nothing else: <c>Object.prototype</c>, <c>Function.prototype</c> and the
-    /// global object. Each is empty and fills itself in (or, for the global object, fills in the area a name belongs to) the first time a
-    /// property lookup reaches it, so a realm costs a few objects until a script touches a built-in.
-    /// </summary>
-    private void Initialize()
+    private void Initialize(Func<Realm, JsObject>? globalFactory)
     {
         var objectContents = new ShellContents(this, Area.Object);
         ObjectPrototype = new ObjectPrototypeObject(objectContents.NewShape(null));
@@ -314,7 +323,21 @@ internal sealed partial class Realm
         var functionContents = new ShellContents(this, Area.Function);
         FunctionPrototype = new FunctionPrototypeObject(this, functionContents.NewShape(ObjectPrototype));
         functionContents.Bind(FunctionPrototype);
-        Global = new GlobalObject(this, ObjectPrototype);
+        if (globalFactory is null)
+        {
+            Global = new GlobalObject(this, ObjectPrototype);
+            return;
+        }
+
+        // InitializeHostDefinedRealm (9.6): the host makes the global object once the object, function and array prototypes exist and before the
+        // other built-ins are installed on it. The array prototype is made now, so the factory can hand it out; the Array area fills it in later.
+        var arrayContents = new ShellContents(this, Area.Array);
+        var arrayPrototype = new JsArray(arrayContents.NewShape(ObjectPrototype));
+        arrayContents.Bind(arrayPrototype);
+        _arrayPrototype = arrayPrototype;
+        JsObject host = globalFactory(this);
+        Global = host;
+        GlobalContents.Attach(this, host);
     }
 }
 

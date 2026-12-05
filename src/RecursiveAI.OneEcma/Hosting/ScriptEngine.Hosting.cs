@@ -20,12 +20,49 @@ public sealed partial class ScriptEngine
     /// <summary>The engine's realm, as the low-level host API sees it: create values, define properties, call functions.</summary>
     public JsRealm MainRealm => _mainRealm;
 
+    /// <summary>The host-side view of an engine realm, created on first use for realms made by script (<c>$262.createRealm</c>, <c>ShadowRealm</c>) or inside a host-defined global factory. It takes the next realm number.</summary>
+    internal JsRealm HostRealmFor(Realm r)
+    {
+        if (r.HostRealm is { } existing)
+        {
+            return existing;
+        }
+
+        var made = new JsRealm(this, r, _realms.Count);
+        _realms.Add(made);
+        return made;
+    }
+
     /// <summary>Creates another realm in this engine: its own global object and its own copy of every built-in. Values pass between realms freely.</summary>
     /// <returns>The new realm.</returns>
     public JsRealm CreateRealm()
     {
         HostOp(OpKind.CreateRealm, new OpArgs());
         return _realms[^1];
+    }
+
+    /// <summary>
+    /// Creates another realm whose global object the host makes (ECMA-262 9.6 InitializeHostDefinedRealm): a Window, a worker global scope, any platform
+    /// object with its own prototype chain. The realm's other built-ins are installed on that object after <paramref name="createGlobal"/> returns.
+    /// </summary>
+    /// <param name="createGlobal">Makes the global object; see <see cref="JsGlobalFactory"/> for what exists while it runs.</param>
+    /// <returns>The new realm.</returns>
+    public JsRealm CreateRealm(JsGlobalFactory createGlobal)
+    {
+        ArgumentNullException.ThrowIfNull(createGlobal);
+        NoteNotReplayable("a second realm was created");
+        return Guard(() =>
+        {
+            JsRealm? host = null;
+            Realm r = Realm.Create(_agent, rr =>
+            {
+                host = HostRealmFor(rr);
+                host.BeginHostDefined();
+                return createGlobal(host);
+            });
+            host!.MarkReady();
+            return host;
+        }, default);
     }
 
     /// <summary>Installs an exported .NET type in the main realm; shorthand for <c>MainRealm.Install(type)</c>.</summary>
@@ -107,6 +144,7 @@ public sealed partial class ScriptEngine
         bool logged = NoteAwaited(p);
         p.IsHandled = true;
         await PumpAsync(() => p.State != 0, cancellationToken).ConfigureAwait(false);
+        AdoptThread();
         JsValue v = Settled(p);
         EndAwait(logged, v);
         return v;
@@ -126,6 +164,7 @@ public sealed partial class ScriptEngine
         }
 
         await RunUntilIdleAsync(cancellationToken).ConfigureAwait(false);
+        AdoptThread();
         return v;
     }
 
@@ -161,6 +200,16 @@ public sealed partial class ScriptEngine
 
     private bool PumpStep(Func<bool>? done, CancellationToken token, out bool finished)
     {
+        if (_agent.AtomicsState is not null)
+        {
+            // Atomics.waitAsync waiters on memory shared with other engines time out on the host clock, here, on the engine's thread.
+            Guard(() =>
+            {
+                AtomicsBuiltin.ExpireDue(_agent);
+                return 0;
+            }, token);
+        }
+
         while (_inbox is not null && _inbox.TryDequeue(out Action? a))
         {
             // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
@@ -200,15 +249,32 @@ public sealed partial class ScriptEngine
 
     private void WaitForPost(CancellationToken token)
     {
+        int ms = 50;
+        if (_agent.AtomicsState is not null)
+        {
+            double next = AtomicsBuiltin.NextDeadline(_agent);
+            if (next < ms)
+            {
+                ms = Math.Max(1, (int)Math.Ceiling(next));
+            }
+        }
+
         lock (_gate)
         {
             if (_inbox is null || _inbox.IsEmpty)
             {
-                Monitor.Wait(_gate, 50);
+                Monitor.Wait(_gate, ms);
             }
         }
 
         token.ThrowIfCancellationRequested();
+
+        // A host that waits for host work still honours termination, the wall clock and cancellation.
+        Guard(() =>
+        {
+            _agent.CheckInterrupts();
+            return 0;
+        }, token);
     }
 
     private Task WaitForPostAsync(CancellationToken token)
@@ -224,7 +290,23 @@ public sealed partial class ScriptEngine
             tcs = _waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
+        if (_agent.AtomicsState is not null && AtomicsBuiltin.NextDeadline(_agent) is var next && !double.IsPositiveInfinity(next))
+        {
+            return WaitOrTimeout(tcs.Task, Math.Max(1, next), token);
+        }
+
         return tcs.Task.WaitAsync(token);
+    }
+
+    private static async Task WaitOrTimeout(Task task, double ms, CancellationToken token)
+    {
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromMilliseconds(ms), token).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+        }
     }
 
     private async Task PumpAsync(Func<bool>? done, CancellationToken token)
@@ -232,6 +314,7 @@ public sealed partial class ScriptEngine
         while (!PumpStep(done, token, out _))
         {
             await WaitForPostAsync(token).ConfigureAwait(false);
+            AdoptThread();
         }
     }
 

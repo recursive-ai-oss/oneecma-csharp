@@ -143,6 +143,11 @@ internal sealed class ShellContents : PendingContents
     /// <summary>Whether the Object or Function area gives <c>Object.prototype</c> or <c>Function.prototype</c> this key. A test compares the lists with what the areas create.</summary>
     internal static bool Defines(Area area, PropertyKey key)
     {
+        if (area != Area.Object && area != Area.Function)
+        {
+            return true;
+        }
+
         if (key.Ref is string name)
         {
             return area == Area.Object
@@ -202,6 +207,25 @@ internal sealed class GlobalContents : PendingContents
     }
 
     internal override void Complete() => _realm.EnsureAllAreas();
+
+    /// <summary>
+    /// Makes a host-defined global object create the built-ins by area like the default one: its shape goes to dictionary mode with this
+    /// as the hook, so a lookup of a built-in name that the object lacks creates the area that owns the name. A global that is already
+    /// pending something else gets every area now.
+    /// </summary>
+    internal static void Attach(Realm realm, JsObject global)
+    {
+        Shape shape = global.Shape;
+        if (shape.Pending is not null)
+        {
+            realm.EnsureAllAreas();
+            return;
+        }
+
+        Shape dictionary = shape.IsDictionary ? shape : shape.ToDictionary();
+        dictionary.Pending = new GlobalContents(realm);
+        global.Shape = dictionary;
+    }
 }
 
 /// <summary>The global object (ECMA-262 9.3.3 / 19.1).</summary>

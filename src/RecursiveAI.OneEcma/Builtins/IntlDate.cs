@@ -120,7 +120,7 @@ internal static partial class IntlJs
             var d = (DateTimeFormatService)Unwrap(r, t, "DateTimeFormat", "resolvedOptions").Data!;
             var o = r.NewObject();
             Put(o, "locale", d.Locale);
-            Put(o, "calendar", DateTimeFormatService.Calendar);
+            Put(o, "calendar", d.Calendar);
             Put(o, "numberingSystem", d.NumberingSystem);
             Put(o, "timeZone", d.TimeZone);
             Put(o, "hourCycle", d.HourCycle);

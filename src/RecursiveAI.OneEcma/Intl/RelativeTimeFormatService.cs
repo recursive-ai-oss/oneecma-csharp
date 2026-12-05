@@ -16,8 +16,8 @@ internal sealed class RelativeTimeFormatService
 
     private RelativeTimeFormatService(string locale, string dataLocale, string style, string numeric, string numberingSystem)
     {
-        NumberingSystem = numberingSystem;
         Locale = locale;
+        NumberingSystem = numberingSystem;
         Style = style;
         Numeric = numeric;
         _data = LocaleResolver.DataFor(dataLocale);
@@ -61,8 +61,8 @@ internal sealed class RelativeTimeFormatService
             throw IntlException.Range($"Value {numeric} out of range for Intl.RelativeTimeFormat options property numeric");
         }
 
-        ResolvedLocale r = LocaleResolver.Resolve(locales, ["nu"], new Dictionary<string, string?> { ["nu"] = numberingSystem }, (_, _) => NumberingSystems.ResolveOrder, defaultLocale);
-        return new RelativeTimeFormatService(r.Locale, r.DataLocale, style, numeric, r.Keys.TryGetValue("nu", out string? nu) && nu.Length > 0 ? nu : "latn");
+        ResolvedLocale r = LocaleResolver.Resolve(locales, ["nu"], new Dictionary<string, string?> { ["nu"] = numberingSystem }, (loc, _) => NumberingSystems.KeyValues(loc), defaultLocale);
+        return new RelativeTimeFormatService(r.Locale, r.DataLocale, style, numeric, r.Keys["nu"]);
     }
 
     /// <summary>SingularRelativeTimeUnit (17.5.?): accepts <c>day</c> and <c>days</c> alike.</summary>
@@ -128,6 +128,13 @@ internal sealed class RelativeTimeFormatService
         pattern ??= "{0}";
         var parts = new List<RelativeTimePart>();
         int at = pattern.IndexOf("{0}", StringComparison.Ordinal);
+        if (at < 0)
+        {
+            // A plural category whose pattern has no placeholder (Arabic and Hebrew "one" and "two": "in one day") names the amount in words.
+            parts.Add(new RelativeTimePart("literal", pattern, null));
+            return parts;
+        }
+
         if (at > 0)
         {
             parts.Add(new RelativeTimePart("literal", pattern[..at], null));

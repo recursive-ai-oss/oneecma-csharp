@@ -90,7 +90,8 @@ public sealed class EngineBackend : ITestBackend
 
         var host = new TestHost(test);
         var limits = new EngineLimits { WallClockMs = timeout.TotalMilliseconds, MaxAllocatedBytes = 768L << 20, Fuel = 20_000_000_000L };
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false });
+        var cluster = new AgentCluster(timeout);
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false, Configure = cluster.InstallMain });
         string phase = "runtime";
         try
         {
@@ -113,7 +114,8 @@ public sealed class EngineBackend : ITestBackend
 
             if (test.IsAsync)
             {
-                engine.RunJobs(cancellationToken);
+                // Not just the job queue: Atomics.waitAsync promises settle through the engine's event loop when other agents notify them.
+                engine.RunUntilIdle(cancellationToken);
                 string? verdict = host.AsyncVerdict;
                 if (verdict is null)
                 {
@@ -146,6 +148,10 @@ public sealed class EngineBackend : ITestBackend
         catch (Exception e) when (e is not OperationCanceledException)
         {
             return new BackendResult(true, "runtime", e.GetType().Name, e.Message);
+        }
+        finally
+        {
+            cluster.Stop();
         }
     }
 

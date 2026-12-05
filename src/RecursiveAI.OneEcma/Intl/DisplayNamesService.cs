@@ -295,6 +295,17 @@ internal sealed class DisplayNamesService
             joined = separator.Replace("{0}", joined, StringComparison.Ordinal).Replace("{1}", extra[i], StringComparison.Ordinal);
         }
 
+        // The qualifiers sit inside the pattern's brackets, so brackets of the same kind in them become the other kind
+        // ("English (Australia [Oceania])"), half-width or full-width as the pattern has them.
+        if (pattern.Contains('(', StringComparison.Ordinal))
+        {
+            joined = joined.Replace('(', '[').Replace(')', ']');
+        }
+        else if (pattern.Contains('\uFF08', StringComparison.Ordinal))
+        {
+            joined = joined.Replace('\uFF08', '\uFF3B').Replace('\uFF09', '\uFF3D');
+        }
+
         return pattern.Replace("{0}", language, StringComparison.Ordinal).Replace("{1}", joined, StringComparison.Ordinal);
     }
 }

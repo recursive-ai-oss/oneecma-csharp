@@ -27,7 +27,13 @@ internal sealed class JsArrayBuffer : JsObject
 
     internal override string ClassName => Shared ? "SharedArrayBuffer" : "ArrayBuffer";
 
-    internal int ByteLength => Data.Length;
+    /// <summary>
+    /// The memory a SharedArrayBuffer shares with the buffers other engines made from the same block (structured clone), or null for an
+    /// ArrayBuffer. For a growable shared buffer <see cref="Data"/> is allocated at its maximum size and the current length lives here.
+    /// </summary>
+    internal SharedBlock? Block;
+
+    internal int ByteLength => Block is null ? Data.Length : Block.Length;
 
     internal bool Resizable => MaxByteLength >= 0;
 
@@ -69,14 +75,28 @@ internal sealed class JsArrayBuffer : JsObject
 
     private static JsArrayBuffer AllocateAfterProto(JsObject proto, long byteLength, long maxByteLength, bool shared)
     {
-        byte[] block = CreateBlock(byteLength);
         if (maxByteLength > MaxBlockBytes)
         {
+            // Reached only after the same checks as CreateBlock for the length itself.
+            CreateBlock(byteLength);
             throw Errors.Range("Array buffer allocation failed");
         }
 
-        return new JsArrayBuffer(proto, block) { MaxByteLength = maxByteLength, Shared = shared };
+        if (shared)
+        {
+            // A growable shared buffer never moves, so another engine's view of the same bytes stays valid when it grows (25.2.5.3):
+            // it is allocated at its maximum length, and only the length changes.
+            byte[] bytes = CreateBlock(Math.Max(byteLength, maxByteLength));
+            return new JsArrayBuffer(proto, bytes) { MaxByteLength = maxByteLength, Shared = true, Block = new SharedBlock(bytes, (int)byteLength) };
+        }
+
+        byte[] block = CreateBlock(byteLength);
+        return new JsArrayBuffer(proto, block) { MaxByteLength = maxByteLength, Shared = false };
     }
+
+    /// <summary>A SharedArrayBuffer of this realm over memory another engine (or an earlier clone) already owns.</summary>
+    internal static JsArrayBuffer OverBlock(JsObject proto, SharedBlock block, long maxByteLength) =>
+        new(proto, block.Bytes) { MaxByteLength = maxByteLength, Shared = true, Block = block };
 
     /// <summary>A fresh fixed-length %ArrayBuffer% of the given size (used by typed array allocation and cloning).</summary>
     internal static JsArrayBuffer NewDefault(long byteLength) =>
@@ -92,6 +112,12 @@ internal sealed class JsArrayBuffer : JsObject
     /// <summary>Resizes in place (ArrayBuffer.prototype.resize, SharedArrayBuffer.prototype.grow); new bytes are zero.</summary>
     internal void ResizeTo(long newLength)
     {
+        if (Block is not null)
+        {
+            Block.Grow((int)newLength);
+            return;
+        }
+
         if (newLength == Data.Length)
         {
             return;

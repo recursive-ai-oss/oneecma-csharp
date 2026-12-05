@@ -33,6 +33,7 @@ internal sealed partial class NumberFormatService
     private readonly string? _currencySymbolText;
     private readonly string _unitWidth;
     private readonly string _numberNs;
+    private readonly string _symbolNs;
 
     private sealed record Layout(Tok[] Prefix, Tok[] Suffix, Tok[]? NegPrefix, Tok[]? NegSuffix);
 
@@ -45,7 +46,8 @@ internal sealed partial class NumberFormatService
         _data = LocaleResolver.DataFor(dataLocale);
         Digits = digits;
         NumberingSystem = numberingSystem;
-        _numberNs = "-numberSystem-latn";
+        _numberNs = NumberingSystems.DataSuffix(_data, "decimalFormats", numberingSystem);
+        _symbolNs = NumberingSystems.DataSuffix(_data, "symbols", numberingSystem);
         Style = o.Style ?? "decimal";
         Notation = o.Notation ?? "standard";
         CompactDisplay = o.CompactDisplay ?? "short";
@@ -94,7 +96,7 @@ internal sealed partial class NumberFormatService
     /// <summary>The resolved locale tag.</summary>
     internal string Locale { get; }
 
-    /// <summary>The resolved numbering system (always <c>latn</c>).</summary>
+    /// <summary>The resolved numbering system.</summary>
     internal string NumberingSystem { get; }
 
     /// <summary>The resolved style.</summary>
@@ -145,7 +147,7 @@ internal sealed partial class NumberFormatService
             locales,
             ["nu"],
             new Dictionary<string, string?> { ["nu"] = options.NumberingSystem },
-            (_, _) => NumberingSystems.ResolveOrder,
+            (loc, _) => NumberingSystems.KeyValues(loc),
             defaultLocale);
 
         string style = Choice(options.Style, "style", "decimal", "percent", "currency", "unit");
@@ -203,7 +205,7 @@ internal sealed partial class NumberFormatService
 
         DigitOptions digits = DigitOptions.Resolve(options.Digits, mnfd, mxfd, notation == "compact");
         NumberFormatOptions resolved = options with { Currency = currency, Style = style, Notation = notation };
-        return new NumberFormatService(r.Locale, r.DataLocale, resolved, digits, r.Keys.TryGetValue("nu", out string? nu) && nu.Length > 0 ? nu : "latn");
+        return new NumberFormatService(r.Locale, r.DataLocale, resolved, digits, r.Keys["nu"]);
     }
 
     private static string Choice(string? value, string name, params string[] allowed)
@@ -245,7 +247,7 @@ internal sealed partial class NumberFormatService
 
     private NumberSymbols LoadSymbols()
     {
-        string sym = "symbols" + _numberNs;
+        string sym = "symbols" + _symbolNs;
         string G(string k, string fallback)
         {
             string? v = _data.GetString("numbers", sym, k);
@@ -253,14 +255,16 @@ internal sealed partial class NumberFormatService
         }
 
         string mg = _data.GetString("numbers", "minimumGroupingDigits") ?? "1";
-        if (NumberingSystems.SymbolsOf(NumberingSystem) is { } own)
+        // Currency amounts use the currency-specific separators when the locale has them (CLDR currencyDecimal, currencyGroup).
+        string dec = G("decimal", "."), grp = G("group", ",");
+        if (Style == "currency")
         {
-            // CLDR gives these systems symbols of their own (root locale); the patterns stay the locale's Latin ones.
-            return new NumberSymbols(own[0], own[1], own[3], own[4], own[2], own[6], own[8], own[9], own[5], int.Parse(mg, NumberFormatInfo.InvariantInfo));
+            dec = G("currencyDecimal", dec);
+            grp = G("currencyGroup", grp);
         }
 
         return new NumberSymbols(
-            G("decimal", "."), G("group", ","), G("plusSign", "+"), G("minusSign", "-"), G("percentSign", "%"),
+            dec, grp, G("plusSign", "+"), G("minusSign", "-"), G("percentSign", "%"),
             G("exponential", "E"), G("infinity", "∞"), G("nan", "NaN"), G("approximatelySign", "~"),
             int.Parse(mg, NumberFormatInfo.InvariantInfo));
     }
@@ -440,7 +444,7 @@ internal sealed partial class NumberFormatService
     {
         bool currency = Style == "currency" && CurrencyDisplay != "name";
         string display = CompactDisplay;
-        string id = $"{_data.Id}|{display}|{currency}";
+        string id = $"{_data.Id}|{display}|{currency}|{_numberNs}";
         return CompactTables.GetOrAdd(id, _ =>
         {
             var table = new CompactTable();
@@ -740,11 +744,11 @@ internal sealed partial class NumberFormatService
         {
             if (sign == SignKind.Minus)
             {
-                pieces.MiddlePrefix.Add(new NumberPart("minusSign", _symbols.Minus));
+                AddSymbol(pieces.MiddlePrefix, "minusSign", _symbols.Minus, null);
             }
             else if (sign == SignKind.Plus)
             {
-                pieces.MiddlePrefix.Add(new NumberPart("plusSign", _symbols.Plus));
+                AddSymbol(pieces.MiddlePrefix, "plusSign", _symbols.Plus, null);
             }
         }
 
@@ -773,6 +777,35 @@ internal sealed partial class NumberFormatService
         return pieces;
     }
 
+    // A sign or percent symbol that carries bidirectional marks (U+061C, U+200E, U+200F) around its visible character emits the marks as
+    // literal parts, so the part of the sign type is only the sign itself (the way ICU's field positions cover it).
+    private static void AddSymbol(List<NumberPart> parts, string type, string text, string? source)
+    {
+        int start = 0, end = text.Length;
+        while (start < end - 1 && IsBidiMark(text[start]))
+        {
+            start++;
+        }
+
+        while (end - 1 > start && IsBidiMark(text[end - 1]))
+        {
+            end--;
+        }
+
+        if (start > 0)
+        {
+            parts.Add(new NumberPart("literal", text[..start], source));
+        }
+
+        parts.Add(new NumberPart(type, text[start..end], source));
+        if (end < text.Length)
+        {
+            parts.Add(new NumberPart("literal", text[end..], source));
+        }
+    }
+
+    private static bool IsBidiMark(char c) => c is '\u061C' or '\u200E' or '\u200F';
+
     private void EmitAffix(Tok[] toks, List<NumberPart> parts, string? source)
     {
         foreach (Tok t in toks)
@@ -783,13 +816,13 @@ internal sealed partial class NumberFormatService
                     AddLiteral(parts, t.Text, source);
                     break;
                 case TokKind.Percent:
-                    parts.Add(new NumberPart(Style == "percent" && Notation == "compact" ? "unit" : "percentSign", _symbols.Percent, source));
+                    AddSymbol(parts, Style == "percent" && Notation == "compact" ? "unit" : "percentSign", _symbols.Percent, source);
                     break;
                 case TokKind.Minus:
-                    parts.Add(new NumberPart("minusSign", _symbols.Minus, source));
+                    AddSymbol(parts, "minusSign", _symbols.Minus, source);
                     break;
                 case TokKind.Plus:
-                    parts.Add(new NumberPart("plusSign", _symbols.Plus, source));
+                    AddSymbol(parts, "plusSign", _symbols.Plus, source);
                     break;
                 case TokKind.Currency:
                     string text = t.Text.StartsWith("3:", StringComparison.Ordinal) ? t.Text[2..]
@@ -871,7 +904,7 @@ internal sealed partial class NumberFormatService
         if (d.Fraction.Length > 0)
         {
             parts.Add(new NumberPart("decimal", _symbols.Decimal, source));
-            parts.Add(new NumberPart("fraction", NumberingSystems.MapDigits(d.Fraction, NumberingSystem), source));
+            parts.Add(new NumberPart("fraction", NumberingSystems.Map(d.Fraction, NumberingSystem), source));
         }
 
         if (Notation is "scientific" or "engineering")
@@ -880,11 +913,11 @@ internal sealed partial class NumberFormatService
             int e = scaled.Exponent;
             if (e < 0)
             {
-                parts.Add(new NumberPart("exponentMinusSign", _symbols.Minus, source));
+                AddSymbol(parts, "exponentMinusSign", _symbols.Minus, source);
                 e = -e;
             }
 
-            parts.Add(new NumberPart("exponentInteger", NumberingSystems.MapDigits(e.ToString(NumberFormatInfo.InvariantInfo), NumberingSystem), source));
+            parts.Add(new NumberPart("exponentInteger", NumberingSystems.Map(e.ToString(NumberFormatInfo.InvariantInfo), NumberingSystem), source));
         }
     }
 
@@ -901,7 +934,7 @@ internal sealed partial class NumberFormatService
         };
         if (_groupingMode == "false" || integer.Length < primary + minGroup)
         {
-            parts.Add(new NumberPart("integer", NumberingSystems.MapDigits(integer, NumberingSystem), source));
+            parts.Add(new NumberPart("integer", NumberingSystems.Map(integer, NumberingSystem), source));
             return;
         }
 
@@ -918,12 +951,12 @@ internal sealed partial class NumberFormatService
         int prev = 0;
         foreach (int c in cuts)
         {
-            parts.Add(new NumberPart("integer", NumberingSystems.MapDigits(integer[prev..c], NumberingSystem), source));
+            parts.Add(new NumberPart("integer", NumberingSystems.Map(integer[prev..c], NumberingSystem), source));
             parts.Add(new NumberPart("group", _symbols.Group, source));
             prev = c;
         }
 
-        parts.Add(new NumberPart("integer", NumberingSystems.MapDigits(integer[prev..], NumberingSystem), source));
+        parts.Add(new NumberPart("integer", NumberingSystems.Map(integer[prev..], NumberingSystem), source));
     }
 
     // CLDR currencySpacing: insert a no-break space between a letter-ending currency and an adjoining digit.

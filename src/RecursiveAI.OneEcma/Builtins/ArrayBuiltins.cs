@@ -16,7 +16,8 @@ internal static partial class Builtins
 
     private static void SetupArray(Realm r)
     {
-        JsObject proto = new JsArray(r.ObjectPrototype);
+        // A host-defined global is made after the array prototype, so the prototype may exist before this area runs (see Realm.Initialize).
+        JsObject proto = r.ArrayPrototypeIfMade ?? new JsArray(r.ObjectPrototype);
         r.ArrayPrototype = proto;
         NativeFunction ctor = r.Ctor("Array", 1, ArrayProto.Construct, proto);
         r.Method(ctor, "isArray", 1, (t, a, nt) => Ops.Bool(Ops.IsArray(A(a, 0))));

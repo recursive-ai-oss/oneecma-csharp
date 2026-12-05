@@ -10,9 +10,11 @@ internal sealed class ListFormatService
 {
     private readonly string _two, _start, _middle, _end;
     private readonly bool _spanish;
+    private readonly bool _hebrew;
 
     private ListFormatService(string locale, string dataLocale, string type, string style, string[] patterns)
     {
+        _hebrew = dataLocale == "he" || dataLocale.StartsWith("he-", StringComparison.Ordinal);
         _spanish = dataLocale == "es" || dataLocale.StartsWith("es-", StringComparison.Ordinal);
         Locale = locale;
         Type = type;
@@ -167,6 +169,14 @@ internal sealed class ListFormatService
     // starting with o, ho, 8 or a lone 11. The reference formatter applies the same rewrite, so this does too.
     private string Spanish(string pattern, string next)
     {
+        if (_hebrew)
+        {
+            // Hebrew attaches the conjunction "\u05D5" to the next word and separates it with a hyphen when that word does not start in Hebrew script.
+            return next.Length > 0 && (next[0] < '\u0590' || next[0] > '\u05FF') && char.IsLetterOrDigit(next[0])
+                ? pattern.Replace("\u05D5{1}", "\u05D5-{1}", StringComparison.Ordinal)
+                : pattern;
+        }
+
         if (!_spanish)
         {
             return pattern;

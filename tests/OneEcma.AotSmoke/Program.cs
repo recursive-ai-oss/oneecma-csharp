@@ -113,9 +113,24 @@ DateTimeFormatService range = DateTimeFormatService.Create(["de"], new DateTimeF
 string between = range.FormatRange(1720105509123, 1720105509123 + (3 * 86400000.0));
 DurationFormatService dur = DurationFormatService.Create(["en"], new DurationFormatOptions { Style = "digital" }, "en-US");
 string clock = dur.Format(DurationRecord.Create([null, null, null, null, 1, 2, 3, null, null, null]));
-if (when != "Thursday, July 4, 2024 at 11:05:09 AM EDT" || between != "4.–7. Juli 2024" || clock != "1:02:03")
+if (when != "Thursday, July 4, 2024 at 11:05:09 AM EDT" || between != "4.–7. Juli 2024" || clock != "1:02:03")
 {
     Console.Error.WriteLine($"smoke: date-time {when} | {between} | {clock}");
+    return 1;
+}
+
+// Dictionary word segmentation and a locale outside the six core ones, read from the embedded data.
+var thai = new List<string>();
+string thaiText = "ภาษาไทยเป็นภาษาราชการ";
+foreach (TextSegment s in TextSegmenter.Enumerate(thaiText, SegmentGranularity.Word, dictionary: true))
+{
+    thai.Add(thaiText[s.Start..s.End]);
+}
+
+NumberFormatService hiNf = NumberFormatService.Create(["hi"], new NumberFormatOptions { NumberingSystem = "deva" }, "en-US");
+if (thai.Count != 5 || hiNf.Format(1234567.5) != "१२,३४,५६७.५")
+{
+    Console.Error.WriteLine($"smoke: dictionary or locale data {thai.Count} {hiNf.Format(1234567.5)}");
     return 1;
 }
 
@@ -151,6 +166,34 @@ if (runner.ToDisplayString(binary) != "4,1,0,SGk=")
 {
     Console.Error.WriteLine("smoke: binary data gave " + runner.ToDisplayString(binary));
     return 1;
+}
+
+// Structured clone between two engines, shared memory, and a terminate from another thread.
+var peer = new ScriptEngine();
+SerializedValue sent = runner.Serialize(runner.Evaluate("({ n: 1n, d: new Date(5), m: new Map([[1, [2]]]), t: new Uint8Array([1, 2]), e: new RangeError('x') })"));
+JsValue received = peer.Deserialize(SerializedValue.FromBytes(sent.ToArray()));
+peer.SetProperty(peer.Global, "msg", received);
+if (peer.ToDisplayString(peer.Evaluate("[msg.n, msg.d.getTime(), msg.m.get(1), msg.t, msg.e.name].join()")) != "1,5,2,1,2,RangeError")
+{
+    Console.Error.WriteLine("smoke: structured clone gave something else");
+    return 1;
+}
+
+var stopper = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { Fuel = long.MaxValue / 2 } });
+stopper.DefineGlobalFunction("go", 0, (_, _) =>
+{
+    var killer = new Thread(stopper.Terminate);
+    killer.Start();
+    return default;
+});
+try
+{
+    stopper.Evaluate("go(); for (;;) {}");
+    Console.Error.WriteLine("smoke: terminate did not stop the loop");
+    return 1;
+}
+catch (JsLimitException e) when (e.Kind == LimitKind.Terminated)
+{
 }
 
 // The Intl objects of the JavaScript layer: option reading, services and locale data under NativeAOT.
@@ -216,6 +259,33 @@ catch (JsException e)
     return 1;
 }
 
+// Platform objects: a host-defined global, brands with inheritance, a subclass through new.target and a legacy indexed object.
+JsBrand baseBrand = new("Thing");
+JsBrand derivedBrand = new("SubThing", baseBrand);
+JsInterface? thing = null;
+JsInterface? sub = null;
+var platform = new ScriptEngine(new ScriptEngineOptions
+{
+    CreateGlobal = realm =>
+    {
+        thing = realm.DefineInterface(new JsInterfaceDefinition("Thing", baseBrand) { Constructor = (_, nt) => JsValue.FromObject(thing!.NewObject(new object(), nt)) });
+        thing.Operation("name", 0, (self, _) => JsValue.FromString(self.Brand!.Name));
+        sub = realm.DefineInterface(new JsInterfaceDefinition("SubThing", derivedBrand) { Parent = thing, LegacyHandler = new SmokeList() });
+        sub.Attribute("length", _ => JsValue.FromNumber(3));
+        return thing.NewObject(new object());
+    },
+});
+platform.MainRealm.DefineData(platform.Global, "made", JsValue.FromObject(sub!.NewObject(new object())));
+string platformText = platform.ToDisplayString(platform.Evaluate(
+    "class Mine extends Thing {} const m = new Mine();\n" +
+    "let message = ''; try { Thing.prototype.name.call({}); } catch (e) { message = e.message; }\n" +
+    "[m instanceof Thing, Thing.prototype.name.call(made), made[2], made[3], made.length, message, Object.getPrototypeOf(globalThis) === Thing.prototype].join()", "platform.js"));
+if (platformText != "true,SubThing,20,,3,Illegal invocation,true")
+{
+    Console.Error.WriteLine("smoke: platform objects gave " + platformText);
+    return 1;
+}
+
 // An explained runtime report: the traced replay says where the value came from and what the object holds.
 try
 {
@@ -247,5 +317,19 @@ internal sealed class FixedZone(int offsetMs, bool daylight) : ITimeZoneSource
     {
         offset = new TimeZoneOffset(offsetMs, daylight);
         return true;
+    }
+}
+
+/// <summary>A legacy platform object handler: three indexed properties.</summary>
+internal sealed class SmokeList : JsLegacyPlatformHandler
+{
+    public override bool SupportsIndexed => true;
+
+    public override uint IndexedLength(JsHostObject self) => 3;
+
+    public override bool TryGetIndexed(JsHostObject self, uint index, out JsValue value)
+    {
+        value = JsValue.FromNumber(index * 10);
+        return index < 3;
     }
 }

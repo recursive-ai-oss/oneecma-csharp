@@ -112,6 +112,16 @@ public sealed class RecordLog
         _buf[_len++] = b;
     }
 
+    /// <summary>A length-prefixed run of bytes (a structured-clone message delivered to script).</summary>
+    internal void Blob(ReadOnlySpan<byte> bytes)
+    {
+        Varint((ulong)bytes.Length);
+        foreach (byte b in bytes)
+        {
+            Byte(b);
+        }
+    }
+
     internal void Varint(ulong v)
     {
         while (v >= 0x80)
@@ -285,6 +295,19 @@ internal sealed class LogReader
         }
     }
 
+    internal byte[] Blob()
+    {
+        int n = checked((int)Varint());
+        if (n < 0 || Pos + n > _end)
+        {
+            throw new FormatException("The record log ends in the middle of an event.");
+        }
+
+        byte[] bytes = _buf.AsSpan(Pos, n).ToArray();
+        Pos += n;
+        return bytes;
+    }
+
     internal long Zigzag()
     {
         ulong u = Varint();
@@ -409,6 +432,7 @@ internal sealed class LogReader
             case 0: ValueCodec.Skip(this); break;
             case 1: Varint(); break;
             case 2: break;
+            case 3: Blob(); break;
             default: throw new FormatException("Bad callback value in the record log.");
         }
     }

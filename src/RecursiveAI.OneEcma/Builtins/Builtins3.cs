@@ -95,7 +95,7 @@ internal static partial class Builtins
         }
 
         FunctionCode code = Compiler.CompileEval(pr.Program, pr.Source, false);
-        var f = new Frame(code, r) { Env = null, This = JsValue.FromObject(r.Global) };
+        var f = new Frame(code, r) { Env = null, This = JsValue.FromObject(r.GlobalThis) };
         return Vm.RunEntry(r.Agent, f);
     }
 

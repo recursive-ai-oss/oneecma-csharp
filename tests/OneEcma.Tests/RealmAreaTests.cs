@@ -284,6 +284,16 @@ public class RealmAreaTests
     }
 
     [Fact]
+    public void HostDefinedGlobalCreatesBuiltInsByArea()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CreateGlobal = r => r.NewObject() });
+        Assert.Equal("2", engine.ToDisplayString(engine.Evaluate("1 + 1;", cancellationToken: TestContext.Current.CancellationToken)));
+        Assert.Equal(0, CreatedAreaCount(engine));
+        string text = engine.ToDisplayString(engine.Evaluate("Math.abs(-2) + [1, 2].map(x => x * 2).join() + typeof Map + Object.getOwnPropertyNames(globalThis).includes('Reflect');", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal("22,4functiontrue", text);
+    }
+
+    [Fact]
     public void PlainSumNeedsNoBuiltIns()
     {
         var engine = new ScriptEngine();

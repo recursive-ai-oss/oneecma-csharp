@@ -89,14 +89,20 @@ internal static partial class IntlJs
             "co" => [string.Empty, .. CollationTypes(locale)],
             "kn" => ["false", "true"],
             _ => ["false", "lower", "upper"],
-        }, DefaultLocale()));
+        }, DefaultLocale(), "Collator"));
 
         string co = rl.Keys["co"];
         string defaultSensitivity = "variant";
         string sensitivity = o.Str("sensitivity", "base", "accent", "case", "variant") ?? defaultSensitivity;
-        bool ignorePunctuation = o.Bool("ignorePunctuation") ?? false;
+        var baseOptions = new CollatorOptions { Usage = usage == "search" ? CollationUsage.Search : CollationUsage.Sort, Collation = co.Length == 0 ? null : co };
+        (bool defaultIgnore, string? defaultCaseFirst) = TextCollator.DefaultsFor(rl.DataLocale, baseOptions);
+        bool ignorePunctuation = o.Bool("ignorePunctuation") ?? defaultIgnore;
         bool kn = rl.Keys["kn"] == "true";
         string kf = rl.Keys["kf"];
+        if (kf == "false" && caseFirst is null && defaultCaseFirst is "upper" or "lower" && !rl.Locale.Contains("-kf-", StringComparison.Ordinal))
+        {
+            kf = defaultCaseFirst!;
+        }
 
         var options = new CollatorOptions
         {
@@ -115,35 +121,25 @@ internal static partial class IntlJs
     /// <summary>The collation types a locale's language has usable tailorings for, as BCP 47 type names (standard and search excluded).</summary>
     private static SortedSet<string> CollationTypes(string locale)
     {
-        string lang = locale.Split('-')[0];
         lock (CollationCache)
         {
-            if (CollationCache.TryGetValue(lang, out SortedSet<string>? cached))
+            if (CollationCache.TryGetValue(locale, out SortedSet<string>? cached))
             {
                 return cached;
             }
 
             var list = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (string type in CldrData.Supplemental.GetKeys("collationTailoring", lang).Append("eor").Distinct())
+            foreach (string type in TextCollator.TypesFor(locale))
             {
-                if (type is "standard" or "search")
+                string bcp = type switch { "phonebook" => "phonebk", "traditional" => "trad", "dictionary" => "dict", _ => type };
+                // Only registered BCP 47 collation types can be asked for (CLDR also has private tailorings such as private-kana).
+                if (Array.IndexOf(CldrData.Supplemental.GetKeys("bcp47", "collation", "co"), bcp) >= 0)
                 {
-                    continue;
-                }
-
-                string bcp = type switch { "phonebook" => "phonebk", "traditional" => "trad", _ => type };
-                try
-                {
-                    _ = TextCollator.Create(lang, new CollatorOptions { Collation = bcp });
                     list.Add(bcp);
-                }
-                catch (FormatException)
-                {
-                    // A tailoring whose rules import data the engine does not carry is not offered.
                 }
             }
 
-            CollationCache[lang] = list;
+            CollationCache[locale] = list;
             return list;
         }
     }

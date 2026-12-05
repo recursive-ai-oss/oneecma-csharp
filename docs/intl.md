@@ -2,7 +2,7 @@
 
 Normative description of the engine-internal services behind `Intl.NumberFormat`, `PluralRules`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `DateTimeFormat`, `DurationFormat`, time zone identifiers and the locale machinery, as implemented in `RecursiveAI.OneEcma.Intl`. The JavaScript constructors and option reading (property access, `ToString`/`ToBoolean`/`ToNumber` conversions, abrupt completions from user getters) sit on top of these services and are not part of them: every option arrives as a string, integer or boolean, and an invalid value raises `IntlException` (`Kind` is `Range` or `Type`, which map to `RangeError` and `TypeError`).
 
-Data comes from the embedded CLDR 48.0 tables (`docs/locale-data.md`). Supported locales: `en-US`, `en-GB`, `es` (and `es-US`), `fr`, `de`, `pt-BR`; Gregorian calendar; every numeric numbering system of CLDR (`NumberingSystems`, generated into `NumberingSystemData` by `tools/gen-numbering-systems.py`: ten digits each, with the root locale's own symbols for `arab` and `arabext` and the Latin symbols and patterns otherwise). The default locale is a parameter of every `Create`.
+Data comes from the embedded CLDR 48.0 tables (`docs/locale-data.md`). Supported locales: every locale CLDR 48 ships (766 stored blobs, loaded one at a time on first use, never at realm creation); every ECMA-402 calendar (Gregorian and the others, `docs/calendars.md`); every numeric numbering system of CLDR (`NumberingSystems`, generated into `NumberingSystemData` by `tools/gen-numbering-systems.py`: ten digits each, with the root locale's own symbols for `arab` and `arabext` and the Latin symbols and patterns otherwise). The default locale is a parameter of every `Create`.
 
 ## Surface
 
@@ -49,7 +49,7 @@ Deviations, with the rule followed:
 - **Huge values (`1e21`)**: ICU overflows the plural operands, so PluralRules and the RelativeTimeFormat plural choice differ; the CLDR rules on the exact value are followed.
 - **DisplayNames code canonicalization**: ECMA-402 canonicalizes region and script codes and calendar aliases before lookup (`us` is `US`); Node returns its input spelling or no name.
 - **Range with a currency code**: Node shifts the source labels of the code prefix; the specification's shared/start/end labels are kept.
-- **Locale set**: `supportedLocalesOf`, the resolved locale and `supportedValuesOf` depend on the available-locale set (six locales here, all of CLDR in Node); `supportedValuesOf` lists only what the data set carries (calendar `gregory`, numbering system `latn`).
+- **Locale set**: `supportedLocalesOf`, the resolved locale and `supportedValuesOf` depend on the available-locale set (every CLDR 48 locale, as in Node); `supportedValuesOf` lists the calendars of `CalendarSystem`, the numbering systems of `NumberingSystems` and only the collation types the Collator implements. Node also lists the legacy calendar types `islamic` and `islamic-rgsa`, which ECMA-402 does not require.
 - **Locale algorithms**: `minimize` of `und-Hant` and the base name of `en-u-va-posix` follow the ECMA-402 algorithms; ICU keeps the language / variant keyword.
 
 Date-time and duration deviations:
@@ -79,7 +79,7 @@ Where the specification leaves room, Node's behaviour is followed: Spanish list 
 
 ### DurationFormat
 
-`DurationFormatService.Create(locales, options, defaultLocale)` follows ECMA-402 section 13: `style` (`long`, `short`, `narrow`, `digital`) and per-unit `style`/`display` options (`GetDurationUnitOptions`, `ValidateDurationUnitStyle`), `fractionalDigits` 0 to 9, `numberingSystem` (only `latn` is carried). Digital style and numeric units join hours, minutes and seconds with the separators of the `durationUnit` patterns (`:` in all six locales); sub-second units shown as `numeric` fold into the seconds as a fraction truncated to `fractionalDigits` (default up to 9). The unit pieces are formatted with `NumberFormatService` (style `unit`, `unitDisplay` from the unit style) and joined with the `unit` list pattern of `ListFormatService` (`digital` uses `short`). `DurationRecord.Create` takes the ten fields (null for undefined) and enforces integers, equal signs, the 2^32 limit on years, months and weeks and the 2^53 s limit on the total (exact arithmetic).
+`DurationFormatService.Create(locales, options, defaultLocale)` follows ECMA-402 section 13: `style` (`long`, `short`, `narrow`, `digital`) and per-unit `style`/`display` options (`GetDurationUnitOptions`, `ValidateDurationUnitStyle`), `fractionalDigits` 0 to 9, `numberingSystem` (only `latn` is carried). Digital style and numeric units join hours, minutes and seconds with the separators of the `durationUnit` patterns (`:` in the locales of the corpus); sub-second units shown as `numeric` fold into the seconds as a fraction truncated to `fractionalDigits` (default up to 9). The unit pieces are formatted with `NumberFormatService` (style `unit`, `unitDisplay` from the unit style) and joined with the `unit` list pattern of `ListFormatService` (`digital` uses `short`). `DurationRecord.Create` takes the ten fields (null for undefined) and enforces integers, equal signs, the 2^32 limit on years, months and weeks and the 2^53 s limit on the total (exact arithmetic).
 
 One behavior the specification text does not state but the reference shows, and the corpus confirms: seconds shown as a number after a spelled-out unit (`5 min:07`) are appended to the previous list item with the minute/second separator instead of being a list item of their own. Parts carry `unit` for everything inside a unit's number and label; the list separators have none.
 
@@ -93,11 +93,12 @@ One behavior the specification text does not state but the reference shows, and 
 
 ## Known gaps
 
-- Calendars other than Gregorian.
 - Locales outside the six (the lookup falls back to the default locale).
-- `Intl.Locale` `getCalendars`, `getHourCycles` and `getNumberingSystems` list one entry, the keyword if given and otherwise the region's preference: CLDR carries one for each of the six locales and Node gives the same lists for them. `getCollations` lists only the collation types the Collator can use (the tailorings of the language: `trad` for `es`, `phonebk` for `de`); Node also lists the root types `emoji` and `eor`, which the Collator does not implement (see the text services notes). Outside the six locales the lists follow the default-locale fallback, so Node's longer lists for `ja`, `ar`, `th` and others differ by design.
+- `Intl.Locale` `getCalendars`, `getHourCycles` and `getNumberingSystems` list one entry, the keyword if given and otherwise the region's preference: CLDR carries one for each region and Node gives the same lists. `getCollations` lists only the collation types the Collator can use (the tailorings of the language: `trad` for `es`, `phonebk` for `de`); Node also lists the root types `emoji` and `eor`, which the Collator does not implement (see the text services notes). A locale without a collation tailoring lists only the root types.
 - `best fit` is the lookup matcher.
-- DateTimeFormat has no non-Gregorian calendars, no `era` beyond BC/AD, and `Temporal` objects are not accepted (the JS layer converts `Date`s to time values).
+- Hour-only 24-hour patterns with a time zone name (`hour: "numeric", hourCycle: "h23", timeZoneName`): the plain hour pattern of the locale is joined with the zone by the locale's time zone append item, and the hour takes the width of the locale's hour-and-minute pattern. This reproduces the reference for 90 of 101 sampled locales; CLDR's combined hour-and-zone patterns (`Hv`) are not used for this skeleton.
+- `Intl.Locale.prototype.getHourCycles` reports the cycle of the locale's own short time format (as `DateTimeFormat` defaults it), falling back to the region's preference.
+- `Temporal` objects are not accepted by the services themselves (the JS layer converts `Date`s to time values).
 - The JS-facing constructors and `Date` arithmetic are not part of these services.
 - ICU's quirks above are not reproduced.
 
@@ -119,5 +120,9 @@ Informal (`ONEECMA_INTL_THROUGHPUT=<file>`, Release build, 1000 random doubles w
 
 - Options are read in the order ECMA-402 specifies (GetOption, GetNumberOption), so getters observe the same sequence as in the specification.
 - The default locale is `IJsHost.DefaultLocale`; the default time zone is `IJsHost.TimeZoneId`, with offsets from `IJsHost.TryGetTimeZoneOffset`.
-- test262 `intl402` on the engine: 1112 pass, 0 fail, 9 documented (non-Gregorian calendars and one locale not in the data), 78 skipped for locales outside the supported set.
+- test262 `intl402` on the engine: 1199 pass, 0 fail, 0 documented (the tests of the Temporal built-ins are skipped with that feature).
 - A JavaScript-level differential (`tools/intl-diff/js-surface.js`, 228 rows recorded from the reference engine) has 7 documented differences, listed in `tools/intl-diff/js-surface.deviations.txt`.
+
+## Locale sweep
+
+`tools/intl-diff/locale-sweep.js` runs unchanged in Node and in the engine: 6,972 rows (NumberFormat, PluralRules, ListFormat, RelativeTimeFormat, DisplayNames, DateTimeFormat in every style and calendar, Collator, Segmenter, Intl.Locale and the `supportedLocalesOf` probes) over 101 locales across all scripts CLDR covers. The output of Node v24.22.1 (ICU 78.3, CLDR 48.0) is recorded in `testdata/intl/locale-sweep.node24.txt.gz`. 6,918 rows match; the other 54 are listed with their reasons in `testdata/intl/sweep-deviations.txt` (ICU data that differs from the CLDR 48 JSON: the `fr-CH` group separator, the `zh-Hant` date-time glue, the Arabic-digit symbol of `az`, plural rules for `rw`; pattern choices for hour-only skeletons with a zone in eight locales; abbreviated day periods inherited from the root). `LocaleSweepTests` fails on any undocumented difference and on a documented row that has started to match.
