@@ -59,13 +59,14 @@ internal static class Program
             // A name that is a file path runs that script instead, and the mean time per run is printed.
             string source = File.Exists(args[1]) ? File.ReadAllText(args[1]) : BenchWorkloads.All().First(x => x.Name == args[1]).Source;
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            long bytes0 = GC.GetAllocatedBytesForCurrentThread();
             int count = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
             for (int i = 0; i < count; i++)
             {
                 new ScriptEngine(new ScriptEngineOptions { Mode = mode }).Evaluate(source);
             }
 
-            Console.WriteLine((clock.Elapsed.TotalMilliseconds / count).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " ms/run");
+            Console.WriteLine((clock.Elapsed.TotalMilliseconds / count).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " ms/run, " + ((GC.GetAllocatedBytesForCurrentThread() - bytes0) / count / 1024) + " KB/run");
             return;
         }
 
