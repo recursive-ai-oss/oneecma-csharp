@@ -188,6 +188,9 @@ internal sealed class Agent
     /// <summary>Records (or replays) everything the run takes from the host; null only inside a replay-free internal engine.</summary>
     internal Recorder? Recorder;
 
+    /// <summary>True for a run in fast mode: code is compiled with frame-slot bindings. Never set together with <see cref="Trace"/>.</summary>
+    internal bool FastMode;
+
     /// <summary>The traced-replay state, or null for a normal run.</summary>
     internal TraceState? Trace;
 

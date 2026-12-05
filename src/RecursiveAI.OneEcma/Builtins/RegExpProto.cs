@@ -402,6 +402,62 @@ internal static partial class RegExpBuiltins
         r.Method(proto, WellKnown.Replace, "[Symbol.replace]", 2, (t, a, nt) => SymbolReplace(ThisObject(t, "@@replace"), Ops.ToStr(Ops.Arg(a, 0)), Ops.Arg(a, 1)));
         r.Method(proto, WellKnown.Search, "[Symbol.search]", 1, (t, a, nt) => SymbolSearch(ThisObject(t, "@@search"), Ops.ToStr(Ops.Arg(a, 0))));
         r.Method(proto, WellKnown.Split, "[Symbol.split]", 2, (t, a, nt) => SymbolSplit(r, ThisObject(t, "@@split"), Ops.ToStr(Ops.Arg(a, 0)), Ops.Arg(a, 1)));
+        CapturePristine(d, proto);
+    }
+
+    /// <summary>How many replaces took the direct path; tests use it to prove the path is reachable on a fresh engine.</summary>
+    internal static int PristineReplaces;
+
+    private static readonly string[] ObservedMembers = ["exec", "flags", "global", "hasIndices", "ignoreCase", "multiline", "dotAll", "unicode", "unicodeSets", "sticky"];
+
+    private static void CapturePristine(RegExpRealmData d, JsObject proto)
+    {
+        var list = new List<(int, object?, JsObject?)>();
+        foreach (string name in ObservedMembers)
+        {
+            int slot = proto.Shape.Lookup(new PropertyKey(name), out _);
+            if (slot < 0)
+            {
+                return;
+            }
+
+            // The lookup above created a deferred method; a slot that still holds a placeholder would never compare equal.
+            object? v = proto.Slots[slot].Ref;
+            if (!(v is JsObject || (v is AccessorPair { Getter: not null })))
+            {
+                return;
+            }
+
+            list.Add((slot, v, (v as AccessorPair)?.Getter));
+        }
+
+        d.Pristine = [.. list];
+    }
+
+    /// <summary>
+    /// True when nothing a replace would observe can differ from the built-in algorithm: the object is a plain RegExp with only its
+    /// own lastIndex (a writable number), its prototype is the realm's, and exec and the flag getters are the originals. Then the
+    /// match can run without building result arrays or calling back into script (22.2.6.11 steps are unobservable).
+    /// </summary>
+    private static bool IsPristine(JsRegExp rx, RegExpRealmData d)
+    {
+        (int Slot, object? Value, JsObject? Getter)[]? p = d.Pristine;
+        Shape sh = rx.Shape;
+        if (p is null || sh.IsDictionary || sh.Count != 1 || sh.Flags != PropFlags.Writable || !ReferenceEquals(sh.Proto, d.Prototype) || !rx.Slots[0].IsNumber)
+        {
+            return false;
+        }
+
+        JsObject proto = d.Prototype;
+        foreach ((int slot, object? value, JsObject? getter) in p)
+        {
+            if (slot >= proto.Slots.Length || !ReferenceEquals(proto.Slots[slot].Ref, value) || (value is AccessorPair ap && !ReferenceEquals(ap.Getter, getter)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string FlagsOf(JsObject rx) => Ops.ToStr(rx.Get("flags"));
@@ -469,6 +525,11 @@ internal static partial class RegExpBuiltins
         int lengthS = s.Length;
         bool functional = Ops.IsCallable(replaceValue);
         string replaceStr = functional ? string.Empty : Ops.ToStr(replaceValue);
+        if (!functional && rx is JsRegExp jr && !jr.Sticky && jr.Program.GroupNames.Count == 0 && IsPristine(jr, ag.Realm.RegExpData) && ReferenceEquals(jr.Realm, ag.Realm))
+        {
+            return ReplacePristine(jr, ag, s, replaceStr);
+        }
+
         string flags = FlagsOf(rx);
         bool global = flags.Contains('g');
         bool fullUnicode = false;
@@ -567,6 +628,117 @@ internal static partial class RegExpBuiltins
 
         ag.Alloc((lengthS - nextSourcePosition) * 2L);
         return Ops.Str(acc.Append(s, nextSourcePosition, lengthS - nextSourcePosition).ToString());
+    }
+
+    /// <summary>
+    /// The replace loop of 22.2.6.11 for a pristine, non-sticky RegExp without named groups and a string replacement: the same matches,
+    /// lastIndex writes and legacy-static updates as the generic loop, without the result arrays nobody can see.
+    /// </summary>
+    private static JsValue ReplacePristine(JsRegExp rx, Agent ag, string s, string replaceStr)
+    {
+        PristineReplaces++;
+        bool global = rx.Global;
+        bool fullUnicode = rx.FullUnicode;
+        RegExpRealmData data = ag.Realm.RegExpData;
+        data.Fuel ??= new AgentFuel(ag);
+        long index = 0;
+        if (!global)
+        {
+            // RegExpBuiltinExec ignores lastIndex unless the regexp is global or sticky; the number was checked by IsPristine.
+            index = 0;
+        }
+
+        StringBuilder? acc = null;
+        int nextSourcePosition = 0;
+        bool simple = replaceStr.IndexOf('$') < 0;
+        while (true)
+        {
+            ag.Tick();
+            if (index > s.Length)
+            {
+                break;
+            }
+
+            RegExpExecResult res = rx.Program.Exec(s, (int)index, false, data.Fuel);
+            if (res.Outcome == RegExpOutcome.LimitExceeded)
+            {
+                throw res.Limit == RegExpLimitKind.Memory
+                    ? ag.Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + ag.Limits.MaxAllocatedBytes.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes (regular expression backtrack stack)")
+                    : ag.Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + ag.Limits.Fuel.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
+            }
+
+            if (res.Outcome == RegExpOutcome.NoMatch)
+            {
+                break;
+            }
+
+            RegExpMatch m = res.Match!;
+            if (ReferenceEquals(rx.Realm, ag.Realm) && rx.LegacyFeatures)
+            {
+                UpdateLegacy(ag.Realm, s, m);
+            }
+            else
+            {
+                data.MatchValid = false;
+                data.InputValid = false;
+            }
+
+            int position = m.Start;
+            int matchLength = m.End - m.Start;
+            string replacement;
+            if (simple)
+            {
+                replacement = replaceStr;
+            }
+            else
+            {
+                var captures = new List<JsValue>(m.GroupCount);
+                for (int i = 1; i <= m.GroupCount; i++)
+                {
+                    captures.Add(m.IsGroupMatched(i) ? Ops.Str(s.Substring(m.GetGroupStart(i), m.GetGroupEnd(i) - m.GetGroupStart(i))) : default);
+                }
+
+                replacement = GetSubstitution(s.Substring(position, matchLength), s, position, captures, default, replaceStr);
+            }
+
+            if (position >= nextSourcePosition)
+            {
+                ag.Alloc(((long)(position - nextSourcePosition) + replacement.Length) * 2);
+                acc ??= new StringBuilder();
+                acc.Append(s, nextSourcePosition, position - nextSourcePosition).Append(replacement);
+                nextSourcePosition = position + matchLength;
+            }
+
+            if (!global)
+            {
+                break;
+            }
+
+            index = m.End;
+            if (matchLength == 0)
+            {
+                index = AdvanceStringIndex(s, index, fullUnicode);
+            }
+        }
+
+        if (global)
+        {
+            // The failed exec that ends a global loop stores 0 (22.2.7.2 step 12.a), and the loop starts by storing 0.
+            rx.Slots[0] = Num(0);
+        }
+
+        if (acc is null)
+        {
+            return Ops.Str(s);
+        }
+
+        if (nextSourcePosition >= s.Length)
+        {
+            return Ops.Str(acc.ToString());
+        }
+
+        ag.Alloc((s.Length - nextSourcePosition) * 2L);
+        return Ops.Str(acc.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString());
     }
 
     /// <summary>GetSubstitution (22.1.3.19.1).</summary>

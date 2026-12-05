@@ -13,6 +13,7 @@ internal static class Program
           --backend engine|node   engine (default) = the library; node = Node as a black-box reference
           --node <path>           node executable for the node backend (default: node on PATH)
           --suite <dir>           test262 checkout (default: $ONEECMA_TEST262, else $HOME/oneecma/test262/<pinned sha>)
+          --mode fast|friendly    execution mode of the engine backend (default fast)
           --parse-only            only parse: negative parse-phase tests and positive parses
           --scope <file>          scope file (default: tools/test262/scope.txt)
           --documented <file>     documented failures (default: none)
@@ -30,6 +31,7 @@ internal static class Program
         string backendName = "engine";
         string? nodePath = null, suite = null, scopePath = null, docPath = null, jsonPath = null, failPath = null;
         bool parseOnly = false, quiet = false;
+        var mode = ExecutionMode.Fast;
         int jobs = Environment.ProcessorCount, depth = 2;
         double timeout = 30;
 
@@ -51,6 +53,9 @@ internal static class Program
                     case "--jobs": jobs = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--depth": depth = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--timeout": timeout = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--mode":
+                        mode = Next() switch { "fast" => ExecutionMode.Fast, "friendly" => ExecutionMode.Friendly, _ => throw new ArgumentException("--mode is fast or friendly") };
+                        break;
                     case "--parse-only": parseOnly = true; break;
                     case "--quiet": quiet = true; break;
                     case "-h" or "--help": Console.WriteLine(Usage); return 0;
@@ -86,7 +91,7 @@ internal static class Program
         ITestBackend backend;
         switch (backendName)
         {
-            case "engine": backend = new EngineBackend(); break;
+            case "engine": backend = new EngineBackend(mode); break;
             case "node": backend = new NodeBackend(nodePath ?? "node"); break;
             default:
                 Console.Error.WriteLine("unknown backend " + backendName);

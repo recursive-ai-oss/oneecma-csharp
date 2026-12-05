@@ -8,6 +8,14 @@ namespace RecursiveAI.OneEcma;
 /// <summary>String constructor, String.prototype (ECMA-262 22.1, Annex B.2.2) and %StringIteratorPrototype% (22.1.5).</summary>
 internal static partial class Builtins
 {
+    /// <summary>String.prototype.charCodeAt (22.1.3.3). A single shared delegate, so the interpreter can recognise the built-in by reference and skip the generic native-call path.</summary>
+    internal static readonly NativeFn CharCodeAt = static (t, a, nt) =>
+    {
+        string s = ThisStr(t, "charCodeAt");
+        double p = Ops.ToIntegerOrInfinity(A(a, 0));
+        return Ops.Num(p >= 0 && p < s.Length ? s[(int)p] : double.NaN);
+    };
+
     [ThreadStatic]
     private static TextCollator? t_rootCollator;
 
@@ -328,12 +336,7 @@ internal static partial class Builtins
             double p = Ops.ToIntegerOrInfinity(A(a, 0));
             return Ops.Str(p >= 0 && p < s.Length ? CharStr(s[(int)p]) : string.Empty);
         });
-        r.Method(proto, "charCodeAt", 1, (t, a, nt) =>
-        {
-            string s = ThisStr(t, "charCodeAt");
-            double p = Ops.ToIntegerOrInfinity(A(a, 0));
-            return Ops.Num(p >= 0 && p < s.Length ? s[(int)p] : double.NaN);
-        });
+        r.Method(proto, "charCodeAt", 1, CharCodeAt);
         r.Method(proto, "codePointAt", 1, (t, a, nt) =>
         {
             string s = ThisStr(t, "codePointAt");

@@ -14,6 +14,13 @@ internal static class Program
             return;
         }
 
+        // An optional trailing "friendly" selects friendly mode for the `once` and `loop` commands.
+        ExecutionMode mode = args.Length > 0 && args[^1] == "friendly" ? ExecutionMode.Friendly : ExecutionMode.Fast;
+        if (mode == ExecutionMode.Friendly)
+        {
+            args = args[..^1];
+        }
+
         if (args.Length == 3 && args[0] == "once")
         {
             // One fresh-engine run of one row in this process, so an outer `time -v` reports its peak resident memory.
@@ -25,7 +32,7 @@ internal static class Program
             }
             else
             {
-                var engine = new ScriptEngine();
+                var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
                 result = engine.ToDisplayString(engine.Evaluate(src));
             }
 
@@ -86,13 +93,40 @@ internal static class Program
             // A name that is a file path runs that script instead, and the mean time per run is printed.
             string source = File.Exists(args[1]) ? File.ReadAllText(args[1]) : BenchWorkloads.All().First(x => x.Name == args[1]).Source;
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            long bytes0 = GC.GetAllocatedBytesForCurrentThread();
             int count = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
             for (int i = 0; i < count; i++)
             {
-                new ScriptEngine().Evaluate(source);
+                new ScriptEngine(new ScriptEngineOptions { Mode = mode }).Evaluate(source);
             }
 
-            Console.WriteLine((clock.Elapsed.TotalMilliseconds / count).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " ms/run");
+            Console.WriteLine((clock.Elapsed.TotalMilliseconds / count).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " ms/run, " + ((GC.GetAllocatedBytesForCurrentThread() - bytes0) / count / 1024) + " KB/run");
+            return;
+        }
+
+        if (args.Length == 3 && args[0] == "phases")
+        {
+            // Where one fresh-engine run of a row spends its time: realm creation, parsing, and compiling plus running. Medians in ms.
+            string source = BenchWorkloads.All().First(x => x.Name == args[1]).Source;
+            int count = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
+            var create = new List<double>();
+            var parse = new List<double>();
+            var run = new List<double>();
+            for (int i = 0; i < count; i++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
+                create.Add(clock.Elapsed.TotalMilliseconds);
+                clock.Restart();
+                _ = RecursiveAI.OneEcma.Syntax.JsParser.Parse(source, new RecursiveAI.OneEcma.Syntax.ParseOptions());
+                parse.Add(clock.Elapsed.TotalMilliseconds);
+                clock.Restart();
+                engine.Evaluate(source);
+                run.Add(clock.Elapsed.TotalMilliseconds);
+            }
+
+            static string Med(List<double> l) => l.OrderBy(x => x).ElementAt(l.Count / 2).ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            Console.WriteLine($"{args[1]} {mode}: create {Med(create)} ms, parse {Med(parse)} ms, parse+compile+run {Med(run)} ms (median of {count}); first run {run[0]:F1} ms");
             return;
         }
 
