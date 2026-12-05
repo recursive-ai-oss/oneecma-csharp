@@ -73,7 +73,8 @@ internal static partial class ModuleLoader
             {
                 if (!supported.Contains(a.Key))
                 {
-                    finish(null, FailValue("TypeError", "Import attribute \"" + a.Key + "\" with value \"" + a.Value + "\" is not supported in '" + rq.Specifier + "'", info, dynamic ? info.CallSpan : rq.Span, "this host supports the import attributes: " + (supported.Count == 0 ? "none" : string.Join(", ", supported))));
+                    // 13.3.10.1 step: import() rejects with a TypeError; 16.2.1.5.1.1 InnerModuleLoading: a static request fails with a SyntaxError.
+                    finish(null, FailValue(dynamic ? "TypeError" : "SyntaxError", "Import attribute \"" + a.Key + "\" with value \"" + a.Value + "\" is not supported in '" + rq.Specifier + "'", info, dynamic ? info.CallSpan : rq.Span, "this host supports the import attributes: " + (supported.Count == 0 ? "none" : string.Join(", ", supported))));
                     return;
                 }
             }
@@ -147,7 +148,18 @@ internal static partial class ModuleLoader
                 }
 
                 realm.Agent.Alloc((4L * o.Text.Length) + 64);
-                JsValue json = new JsonParser(o.Text, false).Parse(out _);
+                JsValue json;
+                try
+                {
+                    json = new JsonParser(o.Text, false).Parse(out _);
+                }
+                catch (JsException je)
+                {
+                    // ParseJSONModule (16.2.1.7): a parse failure is a link-time error of the import, not a runtime one.
+                    string text = je.Report?.Headline ?? je.Message;
+                    throw new JsException(FailValue("SyntaxError", text.StartsWith("SyntaxError: ", StringComparison.Ordinal) ? text[13..] : text, info, at));
+                }
+
                 return MakeSynthetic(realm, o.Id, ["default"], [json]);
             case LoadKind.Exports:
                 if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? made))
@@ -374,7 +386,9 @@ internal static partial class ModuleLoader
                 return;
             }
 
-            LoadGraph(m, () =>
+            // 13.3.10.1.1 ContinueDynamicImport runs from a reaction on the load promise, so it is a job of its own even when the
+            // host answered at once: an import() made while a module evaluates cannot preempt that evaluation.
+            LoadGraph(m, () => realm.Agent.EnqueueJob(() =>
             {
                 try
                 {
@@ -386,7 +400,7 @@ internal static partial class ModuleLoader
                 {
                     Promises.Reject(promise, e.Value);
                 }
-            }, e => Promises.Reject(promise, e));
+            }), e => Promises.Reject(promise, e));
         });
     }
 }

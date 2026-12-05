@@ -46,6 +46,8 @@ internal sealed partial class Compiler
         Emit(Op.LoadThis);
         Emit(Op.Pop);
         Expr(sm.Property);
+        // 13.3.7.1 steps 5-7: the super base is captured now; ToPropertyKey runs later (GetValue / PutValue).
+        Emit(Op.SuperRefElem);
     }
 
     private void ExprDiscard(Node n)
@@ -629,13 +631,14 @@ internal sealed partial class Compiler
                 }
 
             case MemberExpression { Object: SuperExpression } sm:
+                // 13.3.7.1 step 2: GetThisBinding comes before the property expression is evaluated.
+                Emit(Op.LoadThis);
+                Emit(Op.Pop);
                 if (sm.Computed)
                 {
                     ExprDiscard(sm.Property);
                 }
 
-                Emit(Op.LoadThis);
-                Emit(Op.Pop);
                 Emit(Op.ThrowError, 1, NameConst("Unsupported reference to 'super'"));
                 Emit(Op.PushTrue);
                 return;

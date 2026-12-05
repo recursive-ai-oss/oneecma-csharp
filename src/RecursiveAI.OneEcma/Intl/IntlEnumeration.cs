@@ -18,7 +18,7 @@ internal static class IntlEnumeration
             case "calendar":
                 return ["gregory"];
             case "numberingSystem":
-                return ["latn"];
+                return [.. NumberingSystems.Names];
             case "unit":
                 return NumberFormatService.SanctionedUnits;
             case "collation":

@@ -202,7 +202,7 @@ internal sealed partial class Compiler
             case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
             case Op.CreateArguments: case Op.CollectRest: case Op.GetMethod:
             case Op.GetIterator: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
-            case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef:
+            case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef: case Op.GlobalUnbound:
                 return 1;
             case Op.Dup2: case Op.LoadDynCall:
                 return 2;

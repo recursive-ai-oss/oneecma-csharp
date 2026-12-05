@@ -149,7 +149,8 @@ internal sealed class TextCollator
     private static string? RulesFor(string language, string type)
     {
         DataTree sup = CldrData.Supplemental;
-        return sup.GetString("collationTailoring", language, type);
+        // The root has an eor (European ordering rules) collation that every language shares; a language's own eor rules import it.
+        return sup.GetString("collationTailoring", language, type) ?? (type == "eor" ? sup.GetString("collationTailoring", "root", type) : null);
     }
 
     private static CollationTable TableFor(string language, string type)

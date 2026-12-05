@@ -15,9 +15,28 @@ internal sealed partial class Compiler
                 AssignDynamic(a, dynId, discard, logical, compound);
                 return;
             case Identifier id:
+                // 6.2.5.6 PutValue step 3: an unresolvable strict reference is decided when the reference is made,
+                // before the right-hand side can create the global.
+                int unboundGuard = -1;
+                if (a.Operator == AssignOp.Assign && _f.Strict && Resolve(id.Name).Kind == RefKind.Global && a.Right is not (NumberLiteral or StringLiteral or BooleanLiteral or NullLiteral or FunctionNode))
+                {
+                    unboundGuard = NewTemp();
+                    Emit(Op.GlobalUnbound, NameConst(id.Name));
+                    Emit(Op.StoreLocal, unboundGuard);
+                }
+
                 if (a.Operator == AssignOp.Assign)
                 {
                     ExprNamedUnlessParenthesized(a.Right, id);
+                    if (unboundGuard >= 0)
+                    {
+                        JumpLabel bound = NewLabel();
+                        Emit(Op.LoadLocal, unboundGuard);
+                        Jump(Op.JmpIfFalse, bound);
+                        Emit(Op.ThrowError, 1, NameConst(id.Name + " is not defined"));
+                        Mark(bound);
+                        FreeTemp(unboundGuard);
+                    }
                 }
                 else if (logical)
                 {
@@ -161,12 +180,8 @@ internal sealed partial class Compiler
         string? name = computed ? null : ((Identifier)sm.Property).Name;
         if (computed)
         {
+            // The key is converted by the first GetValue, or by PutValue after the right-hand side (13.15.2).
             SuperKeyExpr(sm);
-            if (a.Operator != AssignOp.Assign)
-            {
-                // For plain assignment the key is converted after the right-hand side (13.15.2, PutValue).
-                Emit(Op.ToPropKey);
-            }
         }
 
         if (a.Operator == AssignOp.Assign)
@@ -422,7 +437,6 @@ internal sealed partial class Compiler
                     if (computed)
                     {
                         SuperKeyExpr(sm);
-                        Emit(Op.ToPropKey);
                         Emit(Op.Dup);
                         Emit(Op.GetSuperElem);
                     }
@@ -643,6 +657,10 @@ internal sealed partial class Compiler
                 ObjectPatternBind(obj, mode);
                 break;
             case CallExpression:
+                // Annex B "Runtime Errors for Function Call Assignment Targets": the call runs, then the
+                // reference it would produce is rejected with a ReferenceError (the result is never converted).
+                Emit(Op.Pop);
+                Expr(t);
                 Emit(Op.Pop);
                 Emit(Op.ThrowError, 1, NameConst("Invalid left-hand side in assignment"));
                 break;

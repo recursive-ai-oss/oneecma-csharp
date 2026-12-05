@@ -38,13 +38,13 @@ internal sealed partial class NumberFormatService
 
     private sealed record NumberSymbols(string Decimal, string Group, string Plus, string Minus, string Percent, string Exponential, string Infinity, string NaN, string Approximately, int MinGrouping);
 
-    private NumberFormatService(string locale, string dataLocale, NumberFormatOptions o, DigitOptions digits)
+    private NumberFormatService(string locale, string dataLocale, NumberFormatOptions o, DigitOptions digits, string numberingSystem)
     {
         Locale = locale;
         _dataLocale = dataLocale;
         _data = LocaleResolver.DataFor(dataLocale);
         Digits = digits;
-        NumberingSystem = "latn";
+        NumberingSystem = numberingSystem;
         _numberNs = "-numberSystem-latn";
         Style = o.Style ?? "decimal";
         Notation = o.Notation ?? "standard";
@@ -145,7 +145,7 @@ internal sealed partial class NumberFormatService
             locales,
             ["nu"],
             new Dictionary<string, string?> { ["nu"] = options.NumberingSystem },
-            (_, _) => ["latn"],
+            (_, _) => NumberingSystems.ResolveOrder,
             defaultLocale);
 
         string style = Choice(options.Style, "style", "decimal", "percent", "currency", "unit");
@@ -203,7 +203,7 @@ internal sealed partial class NumberFormatService
 
         DigitOptions digits = DigitOptions.Resolve(options.Digits, mnfd, mxfd, notation == "compact");
         NumberFormatOptions resolved = options with { Currency = currency, Style = style, Notation = notation };
-        return new NumberFormatService(r.Locale, r.DataLocale, resolved, digits);
+        return new NumberFormatService(r.Locale, r.DataLocale, resolved, digits, r.Keys.TryGetValue("nu", out string? nu) && nu.Length > 0 ? nu : "latn");
     }
 
     private static string Choice(string? value, string name, params string[] allowed)
@@ -253,6 +253,12 @@ internal sealed partial class NumberFormatService
         }
 
         string mg = _data.GetString("numbers", "minimumGroupingDigits") ?? "1";
+        if (NumberingSystems.SymbolsOf(NumberingSystem) is { } own)
+        {
+            // CLDR gives these systems symbols of their own (root locale); the patterns stay the locale's Latin ones.
+            return new NumberSymbols(own[0], own[1], own[3], own[4], own[2], own[6], own[8], own[9], own[5], int.Parse(mg, NumberFormatInfo.InvariantInfo));
+        }
+
         return new NumberSymbols(
             G("decimal", "."), G("group", ","), G("plusSign", "+"), G("minusSign", "-"), G("percentSign", "%"),
             G("exponential", "E"), G("infinity", "∞"), G("nan", "NaN"), G("approximatelySign", "~"),
@@ -865,7 +871,7 @@ internal sealed partial class NumberFormatService
         if (d.Fraction.Length > 0)
         {
             parts.Add(new NumberPart("decimal", _symbols.Decimal, source));
-            parts.Add(new NumberPart("fraction", d.Fraction, source));
+            parts.Add(new NumberPart("fraction", NumberingSystems.MapDigits(d.Fraction, NumberingSystem), source));
         }
 
         if (Notation is "scientific" or "engineering")
@@ -878,7 +884,7 @@ internal sealed partial class NumberFormatService
                 e = -e;
             }
 
-            parts.Add(new NumberPart("exponentInteger", e.ToString(NumberFormatInfo.InvariantInfo), source));
+            parts.Add(new NumberPart("exponentInteger", NumberingSystems.MapDigits(e.ToString(NumberFormatInfo.InvariantInfo), NumberingSystem), source));
         }
     }
 
@@ -895,7 +901,7 @@ internal sealed partial class NumberFormatService
         };
         if (_groupingMode == "false" || integer.Length < primary + minGroup)
         {
-            parts.Add(new NumberPart("integer", integer, source));
+            parts.Add(new NumberPart("integer", NumberingSystems.MapDigits(integer, NumberingSystem), source));
             return;
         }
 
@@ -912,12 +918,12 @@ internal sealed partial class NumberFormatService
         int prev = 0;
         foreach (int c in cuts)
         {
-            parts.Add(new NumberPart("integer", integer[prev..c], source));
+            parts.Add(new NumberPart("integer", NumberingSystems.MapDigits(integer[prev..c], NumberingSystem), source));
             parts.Add(new NumberPart("group", _symbols.Group, source));
             prev = c;
         }
 
-        parts.Add(new NumberPart("integer", integer[prev..], source));
+        parts.Add(new NumberPart("integer", NumberingSystems.MapDigits(integer[prev..], NumberingSystem), source));
     }
 
     // CLDR currencySpacing: insert a no-break space between a letter-ending currency and an adjoining digit.
