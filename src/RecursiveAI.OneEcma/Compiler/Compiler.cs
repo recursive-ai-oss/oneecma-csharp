@@ -705,15 +705,34 @@ internal sealed partial class Compiler
     private bool _unknownParent;
 
     /// <summary>
-    /// Marks the first instruction of the sequences listed in <see cref="Fusion"/>. Nothing is removed or moved: the untraced dispatch
-    /// loop may run a marked sequence in one step when its operands are numbers, and otherwise (and in every traced run) executes
-    /// the instructions one by one, so behaviour, positions and jump targets are exactly those of the unmarked code.
+    /// Fast mode: replaces the first instruction of a short sequence by one that runs the whole sequence in a single step when its
+    /// operands are numbers (and otherwise does what the replaced instruction did). Nothing is removed or moved: the instructions after
+    /// the first keep their places and remain jump targets, so behaviour, positions and handlers are those of the unfused code.
     /// </summary>
     private static Instr[] Fuse(Instr[] ops)
     {
-        for (int i = 0; i + 3 < ops.Length; i++)
+        for (int i = 0; i + 1 < ops.Length; i++)
         {
-            if (ops[i].Op is not (Op.LoadSlot or Op.LoadLocal))
+            if (ops[i + 1].Op == Op.JmpIfFalse)
+            {
+                Op fused = ops[i].Op switch
+                {
+                    Op.Lt => Op.FLtJf,
+                    Op.Le => Op.FLeJf,
+                    Op.Gt => Op.FGtJf,
+                    Op.Ge => Op.FGeJf,
+                    Op.StrictEq => Op.FStrictEqJf,
+                    Op.StrictNe => Op.FStrictNeJf,
+                    _ => Op.Nop,
+                };
+                if (fused != Op.Nop)
+                {
+                    ops[i].Op = fused;
+                    continue;
+                }
+            }
+
+            if (i + 3 >= ops.Length || ops[i].Op is not (Op.LoadSlot or Op.LoadLocal))
             {
                 continue;
             }
@@ -722,17 +741,18 @@ internal sealed partial class Compiler
             Instr b = ops[i + 1];
             Instr c = ops[i + 2];
             Instr d = ops[i + 3];
+            bool local = a.Op == Op.LoadLocal;
             if (b.Op == Op.PushInt && c.Op is Op.Lt or Op.Le or Op.Gt or Op.Ge && d.Op == Op.JmpIfFalse)
             {
-                ops[i].Fused = Fusion.CompareSlotInt;
+                ops[i].Op = local ? Op.FCmpLocalInt : Op.FCmpSlotInt;
             }
             else if (b.Op == Op.ToNumeric && c.Op == Op.Inc && SameStore(a, d))
             {
-                ops[i].Fused = Fusion.IncrementSlot;
+                ops[i].Op = local ? Op.FIncLocal : Op.FIncSlot;
             }
             else if (b.Op == Op.PushInt && c.Op == Op.Add && SameStore(a, d))
             {
-                ops[i].Fused = Fusion.AddIntToSlot;
+                ops[i].Op = local ? Op.FAddIntLocal : Op.FAddIntSlot;
             }
         }
 
@@ -747,7 +767,7 @@ internal sealed partial class Compiler
     {
         var code = new FunctionCode
         {
-            Ops = Fuse([.. f.Ops]),
+            Ops = _fast ? Fuse([.. f.Ops]) : [.. f.Ops],
             SpanStart = [.. f.SpanS],
             SpanEnd = [.. f.SpanE],
             Pos = [.. f.PosL],

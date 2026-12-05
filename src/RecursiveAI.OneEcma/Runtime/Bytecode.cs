@@ -57,36 +57,20 @@ internal enum Op : byte
 
     // misc
     Debugger, ThrowIfNotObject, CheckObjectCoercibleDestructure, GetAsyncIterator,
+
+    // Fast mode only: the first instruction of a short sequence is replaced by one that runs the whole sequence when its operands are
+    // numbers and otherwise does exactly what the instruction it replaced did. The instructions after it stay in place (and stay jump
+    // targets), so positions and behaviour are those of the unfused code. See Compiler.Fuse.
+    FCmpLocalInt, FCmpSlotInt, FIncLocal, FIncSlot, FAddIntLocal, FAddIntSlot, FLtJf, FLeJf, FGtJf, FGeJf, FStrictEqJf, FStrictNeJf,
 }
 
 internal struct Instr
 {
     internal Op Op;
-
-    /// <summary>
-    /// Set on the first instruction of a short sequence that the untraced run may execute in one step (see <see cref="Fusion"/>). The
-    /// instructions after it are unchanged and still reachable by a jump, so ignoring this field is always correct.
-    /// </summary>
-    internal Fusion Fused;
     internal int A;
     internal int B;
 
     public override readonly string ToString() => Op + " " + A + " " + B;
-}
-
-/// <summary>Instruction sequences the dispatch loop can run as one step when the operands are numbers.</summary>
-internal enum Fusion : byte
-{
-    None,
-
-    /// <summary><c>LoadSlot a; PushInt n; Lt|Le|Gt|Ge; JmpIfFalse t</c>: a loop condition against a constant.</summary>
-    CompareSlotInt,
-
-    /// <summary><c>LoadSlot a; ToNumeric; Inc; StoreSlot a</c>: <c>a++</c> as a statement.</summary>
-    IncrementSlot,
-
-    /// <summary><c>LoadSlot a; PushInt n; Add; StoreSlot a</c>: <c>a += n</c> as a statement.</summary>
-    AddIntToSlot,
 }
 
 /// <summary>One live binding table: names and kinds of a runtime scope, shared by all its instances.</summary>

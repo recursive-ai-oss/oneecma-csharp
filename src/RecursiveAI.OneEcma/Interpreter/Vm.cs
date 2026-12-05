@@ -314,42 +314,6 @@ internal static partial class Vm
                     f.Pc = pc;
                     pc++;
                     tracer.OnOp(f, ins, pc - 1, st, sp);
-                    if (typeof(TTrace) == typeof(NoTrace) && ins.Fused != Fusion.None)
-                    {
-                        // A marked sequence over a number binding runs in one step; anything else falls through to the first
-                        // instruction's own case and the rest run one by one. A traced run never takes this path.
-                        ref JsValue fv = ref (ins.Op == Op.LoadLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
-                        if (fv.IsNumber)
-                        {
-                            switch (ins.Fused)
-                            {
-                                case Fusion.CompareSlotInt:
-                                    {
-                                        double x = fv.Num;
-                                        double y = code[pc].A;
-                                        bool r = code[pc + 1].Op switch
-                                        {
-                                            Op.Lt => x < y,
-                                            Op.Le => x <= y,
-                                            Op.Gt => x > y,
-                                            _ => x >= y,
-                                        };
-                                        pc = r ? pc + 3 : code[pc + 2].A;
-                                        continue;
-                                    }
-
-                                case Fusion.IncrementSlot:
-                                    fv = JsValue.FromNumber(fv.Num + 1);
-                                    pc += 3;
-                                    continue;
-                                case Fusion.AddIntToSlot:
-                                    fv = JsValue.FromNumber(fv.Num + code[pc].A);
-                                    pc += 3;
-                                    continue;
-                            }
-                        }
-                    }
-
                     switch (ins.Op)
                     {
                         case Op.Nop:
@@ -419,6 +383,155 @@ internal static partial class Vm
                         case Op.SetLocal:
                             st[ins.A] = st[sp - 1];
                             break;
+                        case Op.FCmpLocalInt:
+                        case Op.FCmpSlotInt:
+                            {
+                                ref JsValue fv = ref (ins.Op == Op.FCmpLocalInt ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
+                                if (fv.IsNumber)
+                                {
+                                    double x = fv.Num;
+                                    double y = code[pc].A;
+                                    bool r = code[pc + 1].Op switch
+                                    {
+                                        Op.Lt or Op.FLtJf => x < y,
+                                        Op.Le or Op.FLeJf => x <= y,
+                                        Op.Gt or Op.FGtJf => x > y,
+                                        _ => x >= y,
+                                    };
+                                    pc = r ? pc + 3 : code[pc + 2].A;
+                                    break;
+                                }
+
+                                if (ins.Op == Op.FCmpLocalInt)
+                                {
+                                    goto case Op.LoadLocal;
+                                }
+
+                                goto case Op.LoadSlot;
+                            }
+
+                        case Op.FIncLocal:
+                        case Op.FIncSlot:
+                            {
+                                ref JsValue fv = ref (ins.Op == Op.FIncLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
+                                if (fv.IsNumber)
+                                {
+                                    fv = JsValue.FromNumber(fv.Num + 1);
+                                    pc += 3;
+                                    break;
+                                }
+
+                                if (ins.Op == Op.FIncLocal)
+                                {
+                                    goto case Op.LoadLocal;
+                                }
+
+                                goto case Op.LoadSlot;
+                            }
+
+                        case Op.FAddIntLocal:
+                        case Op.FAddIntSlot:
+                            {
+                                ref JsValue fv = ref (ins.Op == Op.FAddIntLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
+                                if (fv.IsNumber)
+                                {
+                                    fv = JsValue.FromNumber(fv.Num + code[pc].A);
+                                    pc += 3;
+                                    break;
+                                }
+
+                                if (ins.Op == Op.FAddIntLocal)
+                                {
+                                    goto case Op.LoadLocal;
+                                }
+
+                                goto case Op.LoadSlot;
+                            }
+
+                        case Op.FLtJf:
+                            {
+                                JsValue b = st[sp - 1];
+                                JsValue a = st[sp - 2];
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    sp -= 2;
+                                    pc = a.Num < b.Num ? pc + 1 : code[pc].A;
+                                    break;
+                                }
+
+                                goto case Op.Lt;
+                            }
+
+                        case Op.FLeJf:
+                            {
+                                JsValue b = st[sp - 1];
+                                JsValue a = st[sp - 2];
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    sp -= 2;
+                                    pc = a.Num <= b.Num ? pc + 1 : code[pc].A;
+                                    break;
+                                }
+
+                                goto case Op.Le;
+                            }
+
+                        case Op.FGtJf:
+                            {
+                                JsValue b = st[sp - 1];
+                                JsValue a = st[sp - 2];
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    sp -= 2;
+                                    pc = a.Num > b.Num ? pc + 1 : code[pc].A;
+                                    break;
+                                }
+
+                                goto case Op.Gt;
+                            }
+
+                        case Op.FGeJf:
+                            {
+                                JsValue b = st[sp - 1];
+                                JsValue a = st[sp - 2];
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    sp -= 2;
+                                    pc = a.Num >= b.Num ? pc + 1 : code[pc].A;
+                                    break;
+                                }
+
+                                goto case Op.Ge;
+                            }
+
+                        case Op.FStrictEqJf:
+                            {
+                                JsValue b = st[sp - 1];
+                                JsValue a = st[sp - 2];
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    sp -= 2;
+                                    pc = a.Num == b.Num ? pc + 1 : code[pc].A;
+                                    break;
+                                }
+
+                                goto case Op.StrictEq;
+                            }
+
+                        case Op.FStrictNeJf:
+                            {
+                                JsValue b = st[sp - 1];
+                                JsValue a = st[sp - 2];
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    sp -= 2;
+                                    pc = a.Num != b.Num ? pc + 1 : code[pc].A;
+                                    break;
+                                }
+
+                                goto case Op.StrictNe;
+                            }
+
                         case Op.LoadLocalChecked:
                             {
                                 JsValue v = st[ins.A];
