@@ -25,7 +25,7 @@ internal enum Op : byte
 
     // properties
     GetProp, SetProp, GetElem, SetElem, GetMethod, GetElemMethod, DeleteProp, DeleteElem,
-    GetSuper, GetSuperElem, SetSuper, SetSuperElem, ToPropKey,
+    GetSuper, GetSuperElem, SetSuper, SetSuperElem, ToPropKey, SuperRefElem, GlobalUnbound,
     PrivateGet, PrivateSet, PrivateIn,
     In, InstanceOf,
 
@@ -62,6 +62,9 @@ internal enum Op : byte
     // numbers and otherwise does exactly what the instruction it replaced did. The instructions after it stay in place (and stay jump
     // targets), so positions and behaviour are those of the unfused code. See Compiler.Fuse.
     FCmpLocalInt, FCmpSlotInt, FIncLocal, FIncSlot, FAddIntLocal, FAddIntSlot, FLtJf, FLeJf, FGtJf, FGeJf, FStrictEqJf, FStrictNeJf,
+
+    // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
+    DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
 }
 
 internal struct Instr
@@ -381,6 +384,9 @@ internal sealed class Frame
     internal JsValue Completion;
     internal int Base;
     internal bool AwaitedInStar;
+
+    /// <summary>True while a <c>return</c> resumption of an async <c>yield*</c> is being awaited (27.6.3.7 AsyncGeneratorUnwrapYieldResumption).</summary>
+    internal bool StarUnwrap;
     internal ResumeMode StarMode;
     internal bool RawYield;
 
@@ -471,6 +477,7 @@ internal sealed class Frame
             f.IsConstruct = false;
             f.NativeCallerNew = false;
             f.AwaitedInStar = false;
+            f.StarUnwrap = false;
             f.RawYield = false;
             f.ArgOff = 0;
             f.ArgCount = 0;

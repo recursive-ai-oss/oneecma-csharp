@@ -1,0 +1,16 @@
+{
+  "id": "run-068-using-a-number",
+  "category": "rt:disposal",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "TypeError",
+    "message": "An object is expected with `using` declarations",
+    "line": 2,
+    "column": 16,
+    "stack_head": [
+      "  using conn = 42;",
+      "               ^"
+    ]
+  }
+}

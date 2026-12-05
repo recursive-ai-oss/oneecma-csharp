@@ -35,6 +35,16 @@ of a report is the start of the primary span.
 - Binding and assignment targets are separate pattern nodes (object, array, assignment, rest patterns), produced by
   reinterpreting the cover grammar (`a = [x, y]`, arrow parameters) with the early errors of ECMA-262 13.15.5
   and 15.2.1.
+- `using x = e` and `await using x = e` are a `VariableDeclaration` whose `DeclarationKind` is `VarKind.Using` or
+  `VarKind.AwaitUsing`; the binding is a constant one (`BindingKind.Const`) and the target is always an identifier.
+  `using` is a contextual keyword: a declaration starts only where `using` is followed on the same line by an identifier
+  (ECMA-262 14.3.1: `using` [no LineTerminator here] BindingIdentifier), so `using[x]`, `using in y` and `using` at the end of a
+  line stay expressions. `await using` needs `await` and `using` on one line with an identifier after them, in code where
+  `await` is a keyword (async functions and modules). In a `for` head, `using of` is never a declaration unless `=` follows
+  (`for (using of of xs)` iterates with a variable named `using`; `for (using of = null;;)` declares `of`). A using
+  declaration is accepted in a block, a function or static-block body, a module body and the head of `for` and `for-of`/`for await`;
+  directly in a script or eval code, a `switch` case or a single-statement body it is reported with the headline V8 gives, as the
+  name after `using` being unexpected.
 - Optional chains are a `ChainExpression` wrapper around member and call nodes (ECMA-262 13.3.9).
 - Module declarations (`import`, `export`) have their own nodes; `import(...)` is `ImportCall`, `import.meta` and
   `new.target` are `MetaProperty`.

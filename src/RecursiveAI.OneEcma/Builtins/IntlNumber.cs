@@ -124,7 +124,7 @@ internal static partial class IntlJs
             }
 
             var list = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (string type in CldrData.Supplemental.GetKeys("collationTailoring", lang))
+            foreach (string type in CldrData.Supplemental.GetKeys("collationTailoring", lang).Append("eor").Distinct())
             {
                 if (type is "standard" or "search")
                 {

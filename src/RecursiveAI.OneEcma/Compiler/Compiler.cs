@@ -106,6 +106,20 @@ internal sealed class Control
 
     /// <summary>For a scope entry whose bindings live in the frame: there is no environment to pop.</summary>
     internal bool NoEnv;
+
+    /// <summary>For a using region: the cleanup that disposes the scope's resources on every way out.</summary>
+    internal DisposeRegion? Dispose;
+}
+
+/// <summary>The code span of one scope that owns <c>using</c> declarations: its record local and the handler that disposes on a throw.</summary>
+internal sealed class DisposeRegion
+{
+    internal int Temp;
+    internal bool Async;
+    internal JumpLabel Handler = new();
+    internal JumpLabel End = new();
+    internal Control? Ctl;
+    internal int BaseDepth;
 }
 
 /// <summary>Compiles the syntax tree to bytecode (ECMA-262 semantics are cited where the code encodes a rule that is not obvious).</summary>
@@ -163,6 +177,9 @@ internal sealed partial class Compiler
         internal bool HasAwait;
         internal CScope? FunctionTopScope;
         internal bool InClassFieldInit;
+
+        /// <summary>The innermost scope with <c>using</c> declarations being compiled.</summary>
+        internal List<DisposeRegion> Disposes = [];
     }
 
     // ---- entry points ------------------------------------------------------------------------
@@ -244,7 +261,7 @@ internal sealed partial class Compiler
             case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
             case Op.CreateArguments: case Op.CollectRest: case Op.GetMethod:
             case Op.GetIterator: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
-            case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef:
+            case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef: case Op.GlobalUnbound:
                 return 1;
             case Op.Dup2: case Op.LoadDynCall:
                 return 2;
@@ -268,6 +285,8 @@ internal sealed partial class Compiler
             case Op.SuperCall: return a < 0 ? 1 : 1 - a;
             case Op.NewClass: return (b & 1) != 0 ? 1 : 2;
             case Op.YieldStar: return -2;
+            case Op.DisposeNew: case Op.DisposeStep: return 1;
+            case Op.DisposeSetErr: case Op.DisposeCatch: return -1;
             case Op.PutDynRef: return (b & 2) != 0 ? -1 : -2;
             case Op.ImportCallOp: return a == 1 ? -1 : 0;
             default: return 0;

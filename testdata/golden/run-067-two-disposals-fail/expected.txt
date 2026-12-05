@@ -1,0 +1,14 @@
+error[SuppressedError]: An error was suppressed during disposal
+ --> case.js:8:3
+  |
+5 |   using a = res("a", true);
+  |   ------------------------ `a` is disposed when its scope exits
+...
+8 |   return 1;
+  |   ^^^^^^^^^
+  |
+  = help: a SuppressedError holds the later error in `.error` and the earlier ones in `.suppressed`; fix the first error in the list, the later ones may follow from it
+  = note: disposal failed 2 times; the errors, in the order they happened:
+  = note:   1. Error: b failed to close (disposing `b`) at case.js:2:53
+  = note:   2. Error: a failed to close (disposing `a`) at case.js:2:53
+  = stack: work (case.js:8) ← <top-level> (case.js:10)

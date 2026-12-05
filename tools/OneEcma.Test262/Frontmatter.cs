@@ -45,7 +45,7 @@ public sealed class TestMetadata
 
         var entries = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         List<string>? current = null;
-        foreach (string raw in source.AsSpan(start + 5, end - start - 5).ToString().Split('\n'))
+        foreach (string raw in source.AsSpan(start + 5, end - start - 5).ToString().Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
         {
             string line = raw.TrimEnd('\r');
             if (line.Length == 0)

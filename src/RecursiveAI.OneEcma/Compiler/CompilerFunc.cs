@@ -94,7 +94,7 @@ internal sealed partial class Compiler
         bool splitBody = paramsTdz && fn.Body is BlockStatement;
         // A mapped arguments object holds the parameters' environment, so such a function keeps it.
         bool mappedArguments = needsArguments && !fn.IsStrict && fn.HasSimpleParameterList;
-        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: !paramsTdz && !mappedArguments);
+        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: !paramsTdz && !mappedArguments && !(fn.Body is BlockStatement fb && HasUsing(fb.Body)));
         _f.FunctionTopScope = top;
         if (splitBody && top?.Info is not null)
         {
@@ -174,7 +174,7 @@ internal sealed partial class Compiler
                 Emit(Op.GenStart);
             }
 
-            Statements(body.Body);
+            Statements(body.Body, (body.End - 1, body.End));
             Emit(Op.ReturnUndef);
         }
         else
@@ -546,7 +546,8 @@ internal sealed partial class Compiler
         {
             // Sloppy eval: var and function declarations go to the caller's variable environment (19.2.1.3 EvalDeclarationInstantiation).
             cs = EnterEvalLexicalScope(program.Scope);
-            Emit(Op.DeclareEvalVar, AddTable(d));
+            // B = 1 when the eval code has a lexical environment of its own, which the var/let conflict walk must skip.
+            Emit(Op.DeclareEvalVar, AddTable(d), cs is null ? 0 : 1);
         }
 
         foreach (FunctionDeclaration fd in TopLevelFunctions(program.Body))
@@ -625,9 +626,27 @@ internal sealed partial class Compiler
         CScope? top = EnterScope(program.Scope, true, extra, true);
         HoistFunctions(ModuleDeclarations(program.Body));
         Emit(Op.GenStart);
+        bool usingAsync = false;
+        bool anyUsing = false;
+        foreach (Node st in program.Body)
+        {
+            if (st is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } ud)
+            {
+                anyUsing = true;
+                usingAsync |= ud.DeclarationKind == VarKind.AwaitUsing;
+            }
+        }
+
+        // 16.2.1.5.3.4: the resources of the module's using declarations are disposed when its body ends.
+        DisposeRegion? region = anyUsing ? BeginDispose(usingAsync) : null;
         foreach (Node st in program.Body)
         {
             ModuleItem(st);
+        }
+
+        if (region is not null)
+        {
+            EndDispose(region, (program.End, program.End));
         }
 
         Emit(Op.ReturnUndef);

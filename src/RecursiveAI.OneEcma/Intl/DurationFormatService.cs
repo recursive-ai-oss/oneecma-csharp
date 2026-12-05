@@ -200,7 +200,7 @@ internal sealed class DurationFormatService
             locales,
             ["nu"],
             new Dictionary<string, string?> { ["nu"] = options.NumberingSystem },
-            (_, _) => ["latn"],
+            (_, _) => NumberingSystems.ResolveOrder,
             defaultLocale);
 
         var svc = new DurationFormatService

@@ -21,7 +21,7 @@ internal static class Program
         "async ", "await ", "yield ", "function ", "class ", "extends ", "static ", "get ", "set ", "let ", "const ", "var ",
         "import ", "export ", "default ", "from ", "as ", "of ", "in ", "new.target", "import.meta", "super", "#x", "0x", "1e",
         "1_", "08", "0n", "<!--", "-->", "\u2028", "\u2029", "\uD800", "\uFEFF", "'use strict'", "\n", ";", ",", ":", "?", "label:",
-        "/(?<a>", "/[", "/u", "with(a)", "eval", "arguments", "delete x", "if(", "for(", "for await(", "try{", "catch(", "switch(",
+        "using ", "await using ", "using of ", "Symbol.dispose", "/(?<a>", "/[", "/u", "with(a)", "eval", "arguments", "delete x", "if(", "for(", "for await(", "try{", "catch(", "switch(",
     ];
 
     private static string? _outDir;
