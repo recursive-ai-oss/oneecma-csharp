@@ -643,6 +643,18 @@ internal static partial class Builtins
             throw Errors.Syntax(pr.Diagnostics[0].Headline);
         }
 
+        // 20.2.1.1.1: the assembled text must be exactly one function whose parameters end and whose body block begins and ends
+        // where the pieces were joined. Text that closes the parameter list or the body early, or opens a second construct, is not that.
+        int braceAt = 1 + (prefix + " anonymous(" + ps + "\n) ").Length;
+        if (pr.Program.Body.Count != 1
+            || pr.Program.Body[0] is not Syntax.ExpressionStatement { Expression: Syntax.FunctionNode fn }
+            || fn.Start != 1
+            || fn.Body.Start != braceAt
+            || fn.Body.End != 1 + src.Length)
+        {
+            throw Errors.Syntax("Unexpected token '}'");
+        }
+
         FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
         var frame = new Frame(code, r) { Env = null, This = JsValue.FromObject(r.Global), Func = null };
         JsValue fv = Vm.RunEntry(r.Agent, frame);
