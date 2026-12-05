@@ -61,6 +61,31 @@ An ordinary function's own `prototype` object (ECMA-262 10.2.5 MakeConstructor) 
 
 `Shape.DigitKeys` counts the keys that start with a decimal digit (kept in step by `Add` and `Remove`, also in dictionary mode). `ArrayAlgo.ChainIndexFree` uses it, so `push` and similar fast paths decide in constant time per prototype whether an index key could be intercepted.
 
+## The realm model: built-ins created on demand
+
+A new realm is four objects: the realm, `Object.prototype`, `Function.prototype` and the global object. Everything else (every constructor, prototype and namespace, the Intl objects included) is created the first time a script, or the engine on its behalf, reaches it. An engine that only computes with numbers and strings never creates one, which is what makes engine creation cost a few hundred nanoseconds and under 2 KB.
+
+The built-ins are split into **areas** (`Area` in `Runtime/RealmAreas.cs`): Object, Function, Errors, Symbol, Iterators, Array, String, Number (Number, Boolean, BigInt, the global parse and URI functions), Promise, Generators, Globals (`eval`), MathJson, Collections, Weak, Reflect, Date, Proxy, BinaryData, RegExp, Intl, Host and Basics (`globalThis`, `undefined`, `NaN`, `Infinity`). `Builtins.FillArea` runs one area's setup code, in the same order the whole realm was once built in. Creating an area is the engine's own work: it is not charged to fuel or the allocation limit, and it runs with the realm's own agent current whoever asked.
+
+An area is created by whichever of these reaches it first:
+
+- **A global name.** The global object starts with an empty dictionary shape carrying a `PendingContents` hook. A lookup that misses calls the hook, which creates the area that defines the name (`AreaTables.GlobalArea`) and looks again. A user `var Array` therefore finds the built-in first, as before; `delete` and redefinition act on the real property.
+- **An object that starts empty.** `Object.prototype` and `Function.prototype` are created with an empty pending shape (`ShellContents`). Their first property lookup, from any code that goes through `Shape.Lookup`, creates their area. Listing keys, adding a property and the other storage primitives complete them first (`JsObject.Lazy`, `Shape.Pending`).
+- **A realm field.** `Realm.ArrayPrototype`, `StringPrototype`, `PromisePrototype`, `ErrorPrototypes`, `RegExpData` and the other named intrinsics are properties that create their area when read before it exists. Creating any object with such a prototype reads the property, so an object never exists without its prototype's methods.
+- **A named intrinsic.** `Realm.Intrinsics["%Map.prototype%"]` and `TryGetValue` create the area `AreaTables.IntrinsicArea` names.
+
+What stays exactly as it was, and is checked by `RealmAreaTests`: the key order of every object (a dump of everything reachable from the global object is equal to the one of a realm built all at once, whatever order the areas were created in), attributes, function `name` and `length`, identity of every function, `Object.getOwnPropertyNames(globalThis)` (built-in names in their original order, then the script's, a built-in that was deleted and defined again after them), proxies over the global object, `delete` and redefinition of built-ins, separate realms, and the record log (replay creates the same areas in the same order, because the script touches the same things).
+
+Rules for a new or changed built-in area:
+
+1. An area creates every property of the global names and intrinsics it owns, and writes into no object another area owns. A step that must extend an object of another area (the RegExp-based `String.prototype` methods, `Error.isError`, `Promise.try`, `Object.hasOwn`, the ECMA-402 locale methods that replace `toLocaleString` and friends) is called from `FillArea` right after the owner's setup, in the order it used to run.
+2. A new global name or named intrinsic goes into `Runtime/AreaTables.Data.cs`. `RealmAreaTests.AreaTablesMatchWhatEachAreaCreates` creates the areas one by one in the original order and fails when the file disagrees; setting `ONEECMA_WRITE_AREA_TABLES` to a path makes it write the new file.
+3. Read another area's objects through the realm fields, `Intrinsics` or the global object, never from a captured local of another setup, so the other area is created when you need it. Setup code that needs an object of its own area before it has set the field must create it first.
+4. Per-process state that setup uses must be immutable (`AreaTables` is a `FrozenDictionary`); anything mutable belongs to the realm. Engines run on separate threads.
+5. Code that lists or counts an object's own properties without `OwnKeys` (diagnostics, previews) uses `JsObject.OwnPropertyCount`, which completes a pending object first.
+
+Small things that keep an engine cheap to create: collections that most engines never use (the inbox queue, the symbol registry, the weak-reference tracker, host-task tables, the random generator of the default host, the compiler's constant and name indexes, the parser's error bookkeeping) are made on first use.
+
 ### Strings built by concatenation
 
 `a + b` of two strings whose joined length is 24 or more makes a `Rope` node and charges 48 bytes. The characters are charged when the rope is first observed (`AsString`, `Rope.Flatten`), which copies once from the end of the result, following the left spine without a stack and keeping a small stack only for right children that are themselves ropes; flattening never recurses on the host stack. A flattened node keeps its string and drops its children. `length` on a string primitive and a `String.prototype` method lookup (`GetStringProp` in the VM) do not flatten. A value that a host function receives is always a flat `string`. While a limit report is being described, memory charges are recorded but do not raise a second limit (describing a frame previews its string locals, which flattens ropes).

@@ -5,7 +5,8 @@ namespace RecursiveAI.OneEcma;
 /// <summary>Object.hasOwn and Object.groupBy, Error.isError, and Promise.try.</summary>
 internal static partial class Builtins
 {
-    private static void SetupCoreExtras(Realm r)
+    /// <summary>Object.hasOwn and Object.groupBy; run with the rest of the Object constructor so its key order is fixed.</summary>
+    private static void SetupObjectExtras(Realm r)
     {
         JsObject objectCtor = r.Intrinsics["%Object%"];
 
@@ -69,10 +70,18 @@ internal static partial class Builtins
 
             return JsValue.FromObject(result);
         });
+    }
 
+    /// <summary>Error.isError.</summary>
+    private static void SetupErrorExtras(Realm r)
+    {
         // ECMA-262 20.5.2.1 Error.isError ( arg ): true for objects with an [[ErrorData]] internal slot.
         r.Method(r.Intrinsics["%Error%"], "isError", 1, (t, a, nt) => Ops.Bool(A(a, 0).Ref is JsError));
+    }
 
+    /// <summary>Promise.try.</summary>
+    private static void SetupPromiseExtras(Realm r)
+    {
         // ECMA-262 27.2.4.8 Promise.try ( callbackfn, ...args )
         r.Method(r.PromiseConstructor, "try", 1, (t, a, nt) =>
         {

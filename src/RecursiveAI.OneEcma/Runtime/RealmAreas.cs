@@ -1,0 +1,289 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace RecursiveAI.OneEcma;
+
+/// <summary>
+/// A group of built-ins that a realm creates together, the first time a script (or the engine on its behalf) reaches any of them.
+/// The members are in the order the realm used to create them all up front, which is also the order that decides the key order of
+/// shared objects: an area never adds to an object another area owns, except through the steps listed in <c>Builtins.FillArea</c>.
+/// </summary>
+internal enum Area : byte
+{
+    Basics,
+    Object,
+    Function,
+    Errors,
+    Symbol,
+    Iterators,
+    Array,
+    String,
+    Number,
+    Promise,
+    Generators,
+    Globals,
+    MathJson,
+    Collections,
+    Weak,
+    Reflect,
+    Date,
+    Proxy,
+    BinaryData,
+    Host,
+    RegExp,
+    Intl,
+}
+
+internal sealed partial class Realm
+{
+    /// <summary>True once the area's creation has started (it may still be running).</summary>
+    internal bool AreaStarted(Area area) => (_areas & (1u << (int)area)) != 0;
+
+    /// <summary>
+    /// Creates the area's built-ins unless that already happened or is happening. The creation runs in this realm with this realm's
+    /// agent current, whatever the caller was doing: the realm a cross-realm call reached, a host reading a property outside any run.
+    /// Creation is the engine's own work and is not charged to the script's limits.
+    /// </summary>
+    internal void EnsureArea(Area area)
+    {
+        uint bit = 1u << (int)area;
+        if ((_areas & bit) != 0)
+        {
+            return;
+        }
+
+        _areas |= bit;
+        Agent? old = Agent.Enter(Agent);
+        Realm saved = Agent.Realm;
+        Agent.Realm = this;
+        try
+        {
+            Builtins.FillArea(this, area);
+        }
+        finally
+        {
+            Agent.Realm = saved;
+            Agent.Leave(old);
+        }
+    }
+
+    /// <summary>Creates every area, in the original order.</summary>
+    internal void EnsureAllAreas()
+    {
+        for (int i = 0; i <= (int)Area.Intl; i++)
+        {
+            EnsureArea((Area)i);
+        }
+    }
+
+    /// <summary>Test hook: marks every area as started without creating it, so a caller can create them one by one in an order of its choosing.</summary>
+    internal void SuppressAreas() => _areas = uint.MaxValue;
+}
+
+/// <summary>
+/// The contents of a built-in prototype that exist from the start but are filled in on first use: <c>Object.prototype</c> and
+/// <c>Function.prototype</c>. The object holds a pending dictionary shape; the first lookup that reaches it (a hit on it is impossible
+/// while it is empty) creates the area it belongs to, so a script that never looks anything up on it never pays for it.
+/// </summary>
+internal sealed class ShellContents : PendingContents
+{
+    private readonly Realm _realm;
+    private JsObject _owner = null!;
+    private readonly Area _area;
+    private bool _begun;
+
+    internal ShellContents(Realm realm, Area area)
+    {
+        _realm = realm;
+        _area = area;
+    }
+
+    /// <summary>The empty pending shape the object is constructed with.</summary>
+    internal Shape NewShape(JsObject? proto) => Shape.NewPending(proto, this);
+
+    /// <summary>Ties this to the object that was constructed with <see cref="NewShape"/>.</summary>
+    internal void Bind(JsObject owner)
+    {
+        _owner = owner;
+        owner.Lazy = true;
+    }
+
+    internal override Shape? Resolve(Shape shape, PropertyKey key)
+    {
+        Complete();
+        return _owner.Shape;
+    }
+
+    internal override void Complete()
+    {
+        if (_begun)
+        {
+            return;
+        }
+
+        _begun = true;
+        JsObject o = _owner;
+        o.Shape = Shape.RootFor(o.Shape.Proto);
+        o.Lazy = false;
+        if (o is FunctionPrototypeObject)
+        {
+            // ECMA-262 20.2.3: Function.prototype is a function with length 0 and name "", before anything else is added to it.
+            o.AddProperty("length", JsValue.FromNumber(0), PropFlags.Configurable);
+            o.AddProperty("name", JsValue.FromString(string.Empty), PropFlags.Configurable);
+        }
+
+        _realm.EnsureArea(_area);
+    }
+}
+
+/// <summary>
+/// The global object: its built-in properties are created area by area, when a lookup misses a name some area defines. The shape stays
+/// in dictionary mode (a global read is a hash probe either way), and <see cref="GlobalObject.OwnKeys"/> lists the built-ins in the
+/// order they were once created in.
+/// </summary>
+internal sealed class GlobalContents : PendingContents
+{
+    private readonly Realm _realm;
+
+    internal GlobalContents(Realm realm)
+    {
+        _realm = realm;
+    }
+
+    internal override Shape? Resolve(Shape shape, PropertyKey key)
+    {
+        if (key.Ref is string name && AreaTables.GlobalArea(name, out Area area) && !_realm.AreaStarted(area))
+        {
+            _realm.EnsureArea(area);
+            return shape;
+        }
+
+        return null;
+    }
+
+    internal override void Complete() => _realm.EnsureAllAreas();
+}
+
+/// <summary>The global object (ECMA-262 9.3.3 / 19.1).</summary>
+internal sealed class GlobalObject : JsObject
+{
+    private HashSet<string>? _removed;
+
+    internal GlobalObject(Realm realm, JsObject objectPrototype)
+        : base(Shape.NewPending(objectPrototype, new GlobalContents(realm)))
+    {
+    }
+
+    internal override bool Delete(PropertyKey key)
+    {
+        bool ok = base.Delete(key);
+        if (ok && key.Ref is string s && AreaTables.GlobalRank(s) >= 0)
+        {
+            // A built-in that is deleted and defined again belongs after the others, as it did when they all existed from the start.
+            (_removed ??= new HashSet<string>(StringComparer.Ordinal)).Add(s);
+        }
+
+        return ok;
+    }
+
+    internal override void OwnKeys(List<PropertyKey> keys)
+    {
+        Shape.Pending?.Complete();
+        var all = new List<PropertyKey>(Shape.LiveCount);
+        Shape.CollectKeys(all);
+
+        // The built-in names in creation order first, then every other name in the order it was added.
+        var builtin = new List<(int Rank, PropertyKey Key)>();
+        var rest = new List<PropertyKey>(all.Count);
+        foreach (PropertyKey k in all)
+        {
+            int rank = k.Ref is string s && (_removed is null || !_removed.Contains(s)) ? AreaTables.GlobalRank(s) : -1;
+            if (rank >= 0)
+            {
+                builtin.Add((rank, k));
+            }
+            else
+            {
+                rest.Add(k);
+            }
+        }
+
+        builtin.Sort(static (a, b) => a.Rank.CompareTo(b.Rank));
+        var ordered = new List<PropertyKey>(all.Count);
+        foreach ((int, PropertyKey Key) b in builtin)
+        {
+            ordered.Add(b.Key);
+        }
+
+        ordered.AddRange(rest);
+        AppendOrdered(ordered, keys);
+    }
+}
+
+/// <summary>The intrinsics of a realm by spec name. A name that belongs to an area not created yet creates the area first.</summary>
+internal sealed class IntrinsicTable
+{
+    private readonly Realm _realm;
+    private readonly Dictionary<string, JsObject> _map = new(StringComparer.Ordinal);
+
+    internal IntrinsicTable(Realm realm)
+    {
+        _realm = realm;
+    }
+
+    internal JsObject this[string name]
+    {
+        get => TryGetValue(name, out JsObject? o) ? o : throw new KeyNotFoundException("No intrinsic named " + name);
+        set => _map[name] = value;
+    }
+
+    internal bool TryGetValue(string name, [NotNullWhen(true)] out JsObject? value)
+    {
+        if (_map.TryGetValue(name, out value))
+        {
+            return true;
+        }
+
+        if (AreaTables.IntrinsicArea(name, out Area area) && !_realm.AreaStarted(area))
+        {
+            _realm.EnsureArea(area);
+            return _map.TryGetValue(name, out value);
+        }
+
+        value = null;
+        return false;
+    }
+
+    internal JsObject? GetValueOrDefault(string name) => TryGetValue(name, out JsObject? o) ? o : null;
+
+    /// <summary>The names created so far (after every area exists, all of them).</summary>
+    internal IEnumerable<string> CreatedNames => _map.Keys;
+
+}
+
+/// <summary>The error prototypes of a realm by constructor name; the Error area creates them.</summary>
+internal sealed class ErrorPrototypeTable
+{
+    private readonly Realm _realm;
+    private readonly Dictionary<string, JsObject> _map = new(StringComparer.Ordinal);
+
+    internal ErrorPrototypeTable(Realm realm)
+    {
+        _realm = realm;
+    }
+
+    internal JsObject this[string name]
+    {
+        get
+        {
+            _realm.EnsureArea(Area.Errors);
+            return _map[name];
+        }
+        set => _map[name] = value;
+    }
+
+    internal bool TryGetValue(string name, [NotNullWhen(true)] out JsObject? value)
+    {
+        _realm.EnsureArea(Area.Errors);
+        return _map.TryGetValue(name, out value);
+    }
+}

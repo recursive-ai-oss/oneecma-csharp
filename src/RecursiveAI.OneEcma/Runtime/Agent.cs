@@ -160,7 +160,9 @@ internal sealed class Agent
     internal Realm Realm = null!;
 
     /// <summary>The root of shapes for objects with a null prototype; per agent so engines on different threads share no mutable shape state.</summary>
-    internal readonly Shape NullProtoRoot = new(null, default, 0, null, false);
+    internal Shape NullProtoRoot => _nullProtoRoot ??= new(null, default, 0, null, false);
+
+    private Shape? _nullProtoRoot;
 
     internal Frame? Frame;
 
@@ -199,7 +201,9 @@ internal sealed class Agent
     internal Func<bool>? IdleHook;
 
     /// <summary>Weak-reference bookkeeping (WeakRef, FinalizationRegistry).</summary>
-    internal readonly WeakTracker Weak = new();
+    internal WeakTracker Weak => _weak ??= new();
+
+    private WeakTracker? _weak;
 
     /// <summary>Promises rejected while nobody was waiting on them, in rejection order; the entry point reports what is left after the jobs ran.</summary>
     internal readonly List<PromiseObject> UnhandledRejections = [];
@@ -210,7 +214,9 @@ internal sealed class Agent
     /// <summary>Estimated bytes one queued job holds: the queue slot, the delegate and the closure it captures.</summary>
     internal const int JobBytes = 128;
 
-    internal readonly Dictionary<string, JsSymbol> SymbolRegistry = new(StringComparer.Ordinal);
+    internal Dictionary<string, JsSymbol> SymbolRegistry => _symbolRegistry ??= new(StringComparer.Ordinal);
+
+    private Dictionary<string, JsSymbol>? _symbolRegistry;
 
     internal long Allocated => _allocated;
 
@@ -483,7 +489,7 @@ internal sealed class Agent
     internal void RunJobs()
     {
         // ClearKeptObjects (9.10.3): the synchronous run that led here has ended, and so has each job below.
-        Weak.ClearKept();
+        _weak?.ClearKept();
         while (true)
         {
             while (Jobs.Count > 0)
@@ -492,7 +498,7 @@ internal sealed class Agent
                 Release(JobBytes); // the queue holds a job only until it runs
                 Tick();
                 job();
-                Weak.ClearKept();
+                _weak?.ClearKept();
             }
 
             if (IdleHook is not null && IdleHook())
@@ -502,7 +508,7 @@ internal sealed class Agent
 
             // A host-defined collection point at the end of the macrotask (9.10.4.1 note): without one a script that only
             // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
-            if (Weak.HasTargets && Host.WantsWeakCollection())
+            if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
             {
                 Weak.Collect(this);
                 if (Jobs.Count > 0)

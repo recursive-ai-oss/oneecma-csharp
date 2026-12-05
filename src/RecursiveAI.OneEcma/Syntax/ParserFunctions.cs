@@ -1193,7 +1193,7 @@ internal sealed partial class Parser
             }
             else if (el is SpreadElement sp)
             {
-                if (i != a.Elements.Count - 1 || _spreadWithTrailingComma.Contains(a))
+                if (i != a.Elements.Count - 1 || (_spreadWithTrailingComma?.Contains(a) ?? false))
                 {
                     Report("rest-not-last", Messages.RestNotLastElement, sp.Start, sp.End);
                 }
@@ -1223,7 +1223,7 @@ internal sealed partial class Parser
             Node p = o.Properties[i];
             if (p is SpreadElement sp)
             {
-                if (i != o.Properties.Count - 1 || _spreadWithTrailingComma.Contains(o))
+                if (i != o.Properties.Count - 1 || (_spreadWithTrailingComma?.Contains(o) ?? false))
                 {
                     Report("rest-not-last", Messages.RestNotLastElement, sp.Start, sp.End);
                 }
@@ -1356,7 +1356,7 @@ internal sealed partial class Parser
         var lit = new ObjectLiteral(start, _prevEnd, props);
         if (spreadTrailing)
         {
-            _spreadWithTrailingComma.Add(lit);
+            (_spreadWithTrailingComma ??= []).Add(lit);
         }
 
         return lit;

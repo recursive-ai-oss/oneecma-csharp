@@ -19,10 +19,10 @@ internal sealed partial class Parser
     }
 
     // Array and object literals whose last element was `...x,` — an error only if reinterpreted as a pattern.
-    private readonly HashSet<Node> _spreadWithTrailingComma = [];
+    private HashSet<Node>? _spreadWithTrailingComma;
 
     // Start of each `||`/`&&`/`??` operator token, by the logical expression it built, for mixing errors.
-    private readonly Dictionary<LogicalExpression, int> _logicalOperatorStart = [];
+    private Dictionary<LogicalExpression, int>? _logicalOperatorStart;
 
     private void CheckExpressionErrors(CoverErrors ce)
     {
@@ -350,7 +350,7 @@ internal sealed partial class Parser
                 LogicalOp lop = t == TokenType.QuestionQuestion ? LogicalOp.Coalesce : t == TokenType.PipePipe ? LogicalOp.Or : LogicalOp.And;
                 CheckLogicalMixing(lop, left, right, opTok);
                 var le = new LogicalExpression(start, right.End, lop, (Expression)left, right);
-                _logicalOperatorStart[le] = opTok.Start;
+                (_logicalOperatorStart ??= [])[le] = opTok.Start;
                 left = le;
             }
             else
@@ -372,7 +372,7 @@ internal sealed partial class Parser
 
         if (right is LogicalExpression { IsParenthesized: false } r && (op == LogicalOp.Coalesce) != (r.Operator == LogicalOp.Coalesce))
         {
-            int pos = _logicalOperatorStart.GetValueOrDefault(r, right.Start);
+            int pos = _logicalOperatorStart is null ? right.Start : _logicalOperatorStart.GetValueOrDefault(r, right.Start);
             string text = r.Operator switch { LogicalOp.Or => "||", LogicalOp.And => "&&", _ => "??" };
             Report("logical-mixing", "Unexpected token '" + text + "'", pos, pos + 2);
         }
@@ -1420,7 +1420,7 @@ internal sealed partial class Parser
         var lit = new ArrayLiteral(start, _prevEnd, elements);
         if (spreadTrailing)
         {
-            _spreadWithTrailingComma.Add(lit);
+            (_spreadWithTrailingComma ??= []).Add(lit);
         }
 
         return lit;

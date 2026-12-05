@@ -49,10 +49,14 @@ internal sealed class Recorder
     }
 
     /// <summary>Promises of replayed host tasks that have not settled, by call id.</summary>
-    internal readonly Dictionary<long, PromiseObject> PendingTasks = [];
+    internal Dictionary<long, PromiseObject> PendingTasks => _pendingTasks ??= [];
+
+    private Dictionary<long, PromiseObject>? _pendingTasks;
 
     /// <summary>The host member and the script frames at the call of each pending replayed task, so a failure of the task is reported at the call, as in the recording.</summary>
-    internal readonly Dictionary<long, (string Member, List<StackFrameInfo> Frames)> PendingSites = [];
+    internal Dictionary<long, (string Member, List<StackFrameInfo> Frames)> PendingSites => _pendingSites ??= [];
+
+    private Dictionary<long, (string Member, List<StackFrameInfo> Frames)>? _pendingSites;
 
     internal string? Divergence;
 
@@ -66,9 +70,13 @@ internal sealed class Recorder
     /// event names its function and any object argument by this number; a recording and its replay number them identically because
     /// both register at the entry of every host function.
     /// </summary>
-    internal readonly List<JsObject> Known = [];
+    internal List<JsObject> Known => _known ??= [];
 
-    private readonly Dictionary<JsObject, int> _knownIds = new(ReferenceEqualityComparer.Instance);
+    private List<JsObject>? _known;
+
+    private Dictionary<JsObject, int> KnownIds => _knownIds ??= new(ReferenceEqualityComparer.Instance);
+
+    private Dictionary<JsObject, int>? _knownIds;
 
     /// <summary>True while a host function body runs and no callback is running: the only place a nested callback event can be written.</summary>
     internal bool InHostFn;
@@ -82,7 +90,7 @@ internal sealed class Recorder
     internal bool TryGetKnown(JsValue v, out int id)
     {
         id = -1;
-        return v.IsObject && _knownIds.TryGetValue((JsObject)v.Ref!, out id);
+        return v.IsObject && KnownIds.TryGetValue((JsObject)v.Ref!, out id);
     }
 
     /// <summary>Numbers the objects a host function receives: its arguments and, one level down, the members of plain objects and arrays.</summary>
@@ -103,7 +111,7 @@ internal sealed class Recorder
         }
 
         var o = (JsObject)v.Ref!;
-        if (!_knownIds.TryAdd(o, Known.Count))
+        if (!KnownIds.TryAdd(o, Known.Count))
         {
             return;
         }

@@ -113,6 +113,9 @@ public sealed partial class ScriptEngine
         options?.Configure?.Invoke(this);
     }
 
+    /// <summary>The engine's realm, for the tests that look at which built-ins exist.</summary>
+    internal Realm RealmForTests => _realm;
+
     /// <summary>The global object of the engine's realm.</summary>
     public JsObject Global => _realm.Global;
 
@@ -127,24 +130,25 @@ public sealed partial class ScriptEngine
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return Entry(LogTag.Eval, source, fileName, () => EvaluateIn(_realm, source, fileName, cancellationToken));
+        return Entry(LogTag.Eval, source, fileName, (Engine: this, Source: source, FileName: fileName, Token: cancellationToken), static s => s.Engine.EvaluateIn(s.Engine._realm, s.Source, s.FileName, s.Token));
     }
 
     internal JsValue EvaluateIn(Realm realm, string source, string fileName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return Guard(() =>
+        return Guard((Engine: this, Realm: realm, Source: source, FileName: fileName), static s =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = fileName });
+            ScriptEngine e = s.Engine;
+            ParseResult pr = JsParser.Parse(s.Source, new ParseOptions { FileName = s.FileName });
             if (pr.HasErrors)
             {
-                throw SyntaxFailure(pr.Diagnostics[0]);
+                throw e.SyntaxFailure(pr.Diagnostics[0]);
             }
 
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.Global) };
-            JsValue v = Vm.RunEntry(_agent, frame);
-            DrainJobs();
+            var frame = new Frame(code, s.Realm) { Env = null, This = JsValue.FromObject(s.Realm.Global) };
+            JsValue v = Vm.RunEntry(e._agent, frame);
+            e.DrainJobs();
             return v;
         }, cancellationToken, realm);
     }
@@ -328,7 +332,7 @@ public sealed partial class ScriptEngine
     /// <param name="value">The value.</param>
     /// <returns>The text.</returns>
     /// <exception cref="JsException">A <c>toString</c> or <c>valueOf</c> threw.</exception>
-    public string ToDisplayString(JsValue value) => Guard(() => JsValue.FromString(value.IsSymbol ? ((JsSymbol)value.Ref!).ToString() : Ops.ToStr(value)), default).AsString;
+    public string ToDisplayString(JsValue value) => Guard(value, static v => JsValue.FromString(v.IsSymbol ? ((JsSymbol)v.Ref!).ToString() : Ops.ToStr(v)), default).AsString;
 
     private JsException SyntaxFailure(Diagnostic d)
     {
@@ -350,12 +354,15 @@ public sealed partial class ScriptEngine
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
     private CancellationToken _entryToken;
 
-    internal T Guard<T>(Func<T> body, CancellationToken token, Realm? realm = null)
+    internal T Guard<T>(Func<T> body, CancellationToken token, Realm? realm = null) => Guard(body, static f => f(), token, realm);
+
+    /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
+    internal T Guard<T, TState>(TState state, Func<TState, T> body, CancellationToken token, Realm? realm = null)
     {
         if (_active > 0)
         {
             // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
-            return body();
+            return body(state);
         }
 
         _active++;
@@ -369,7 +376,7 @@ public sealed partial class ScriptEngine
         _agent.Realm = realm ?? _realm;
         try
         {
-            return body();
+            return body(state);
         }
         catch (JsException e)
         {

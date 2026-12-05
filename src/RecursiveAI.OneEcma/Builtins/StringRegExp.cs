@@ -27,7 +27,7 @@ internal static partial class RegExpBuiltins
         }
     }
 
-    private static void SetupStringMethods(Realm r)
+    internal static void SetupStringMethods(Realm r)
     {
         JsObject proto = r.StringPrototype;
 

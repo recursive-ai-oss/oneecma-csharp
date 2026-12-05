@@ -157,6 +157,11 @@ internal static partial class Vm
     /// <summary>GlobalDeclarationInstantiation (16.1.7).</summary>
     private static void DeclareGlobals(Realm r, GlobalDeclsView d)
     {
+        if (d.IsEmpty)
+        {
+            return;
+        }
+
         JsObject g = r.Global;
         foreach ((string name, bool _) in d.Lexicals)
         {

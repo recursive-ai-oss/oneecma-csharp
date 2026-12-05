@@ -72,7 +72,6 @@ internal static partial class IntlJs
         SetupDateTimeFormat(r, intl);
         SetupDurationFormat(r, intl);
         SetupSegmenter(r, intl);
-        SetupLocaleMethods(r);
     }
 
     private static JsSymbol FallbackSymbol(Realm r)

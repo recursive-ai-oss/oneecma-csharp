@@ -16,7 +16,8 @@ internal static partial class Builtins
 
     private static void SetupArray(Realm r)
     {
-        JsObject proto = r.ArrayPrototype;
+        JsObject proto = new JsArray(r.ObjectPrototype);
+        r.ArrayPrototype = proto;
         NativeFunction ctor = r.Ctor("Array", 1, ArrayProto.Construct, proto);
         r.Method(ctor, "isArray", 1, (t, a, nt) => Ops.Bool(Ops.IsArray(A(a, 0))));
         r.Method(ctor, "of", 0, ArrayProto.Of);

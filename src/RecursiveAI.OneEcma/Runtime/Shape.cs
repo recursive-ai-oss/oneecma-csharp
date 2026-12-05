@@ -31,6 +31,20 @@ internal sealed class AccessorPair
 }
 
 /// <summary>
+/// Contents an object creates on first use instead of at construction (built-in prototypes, namespaces and the global object).
+/// The object starts with an empty dictionary shape carrying this hook; a lookup that misses calls <see cref="Resolve"/>, so every
+/// reader that goes through <see cref="Shape.Lookup"/> sees the complete object without knowing the contents were deferred.
+/// </summary>
+internal abstract class PendingContents
+{
+    /// <summary>Creates whatever <paramref name="key"/> may name. Returns null when nothing changed, the same shape when it grew in place, or the object's new shape.</summary>
+    internal abstract Shape? Resolve(Shape shape, PropertyKey key);
+
+    /// <summary>Creates every deferred property (before the object's keys are listed or its shape is changed).</summary>
+    internal abstract void Complete();
+}
+
+/// <summary>
 /// A hidden class: the prototype plus the ordered keys and attributes of an object. Objects with the same
 /// history share a shape, so a property site can cache "shape S has key K in slot N". The prototype is part of
 /// the shape, so a cached prototype hit needs no walk. A shape in dictionary mode belongs to one object, is
@@ -44,6 +58,9 @@ internal sealed class Shape
 
     // Most shapes have one successor, so the first one is kept inline and the dictionary is only built for a second.
     private Shape? _firstNext;
+
+    /// <summary>Set on a dictionary shape whose contents are still being deferred (see <see cref="PendingContents"/>).</summary>
+    internal PendingContents? Pending;
     private List<DictEntry>? _entries;
     private Dictionary<PropertyKey, int>? _dictIndex;
     private int _live;
@@ -90,16 +107,32 @@ internal sealed class Shape
 
     internal int LiveCount => IsDictionary ? _live : Count;
 
+    /// <summary>An empty dictionary shape whose contents are created on demand by <paramref name="pending"/>.</summary>
+    internal static Shape NewPending(JsObject? proto, PendingContents pending) => new(null, default, 0, proto, true)
+    {
+        Pending = pending,
+    };
+
     internal static Shape RootFor(JsObject? proto) => proto is null ? (Agent.CurrentOrNull?.NullProtoRoot ?? new Shape(null, default, 0, null, false)) : proto.ChildRoot ??= new Shape(null, default, 0, proto, false);
 
     internal int Lookup(PropertyKey key, out PropFlags flags)
     {
         if (IsDictionary)
         {
-            if (_dictIndex!.TryGetValue(key, out int i))
+            if (_dictIndex is not null && _dictIndex.TryGetValue(key, out int i))
             {
                 flags = _entries![i].Flags;
                 return i;
+            }
+
+            if (Pending is not null)
+            {
+                // A miss on an object whose properties are created on demand: let it create what the key names, then look again.
+                Shape? now = Pending.Resolve(this, key);
+                if (now is not null)
+                {
+                    return ReferenceEquals(now, this) ? LookupDictionary(key, out flags) : now.Lookup(key, out flags);
+                }
             }
 
             flags = 0;
@@ -144,6 +177,18 @@ internal sealed class Shape
         return -1;
     }
 
+    private int LookupDictionary(PropertyKey key, out PropFlags flags)
+    {
+        if (_dictIndex is not null && _dictIndex.TryGetValue(key, out int i))
+        {
+            flags = _entries![i].Flags;
+            return i;
+        }
+
+        flags = 0;
+        return -1;
+    }
+
     private PropFlags FlagsAt(int slot)
     {
         Shape s = this;
@@ -160,7 +205,10 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
-            _dictIndex![key] = _entries!.Count;
+            // A shape that starts out empty and pending allocates its table when the first property arrives.
+            _entries ??= [];
+            _dictIndex ??= new Dictionary<PropertyKey, int>(PropertyKeyComparer.Instance);
+            _dictIndex[key] = _entries.Count;
             _entries.Add(new DictEntry { Key = key, Flags = flags });
             Count++;
             _live++;
@@ -207,7 +255,7 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
-            foreach (DictEntry e in _entries!)
+            foreach (DictEntry e in _entries ?? [])
             {
                 if (!e.Deleted)
                 {
@@ -295,7 +343,7 @@ internal sealed class Shape
         }
     }
 
-    internal bool NeedsCompaction => IsDictionary && _entries!.Count > 16 && _live * 2 < _entries.Count;
+    internal bool NeedsCompaction => IsDictionary && _entries is { Count: > 16 } && _live * 2 < _entries.Count;
 
     /// <summary>Drops tombstones; returns the old slot index for each new slot.</summary>
     internal int[] Compact()

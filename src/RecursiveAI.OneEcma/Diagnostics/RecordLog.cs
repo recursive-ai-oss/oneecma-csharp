@@ -16,7 +16,7 @@ public sealed class RecordLog
 
     private static readonly byte[] Magic = "OERL"u8.ToArray();
 
-    private byte[] _buf = new byte[256];
+    private byte[] _buf = new byte[64];
     private int _len;
 
     /// <summary>Creates an empty log.</summary>
