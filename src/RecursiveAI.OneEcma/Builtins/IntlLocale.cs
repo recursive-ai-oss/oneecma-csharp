@@ -105,7 +105,7 @@ internal static partial class IntlJs
         r.Method(proto, "getNumberingSystems", 0, (t, a, nt) =>
         {
             LocaleId id = LocaleOf(This(t, "Locale", "getNumberingSystems"));
-            return StringList([id.GetKeyword("nu") ?? "latn"]);
+            return StringList([id.GetKeyword("nu") ?? DefaultNumberingSystem(id)]);
         });
         r.Method(proto, "getTimeZones", 0, (t, a, nt) =>
         {
@@ -203,6 +203,13 @@ internal static partial class IntlJs
         }
 
         return id.Region ?? id.Clone().Maximize().Region ?? "001";
+    }
+
+    // The numbering system of the locale's data (en-US-u-... resolves to en); latn when no data serves the tag.
+    private static string DefaultNumberingSystem(LocaleId id)
+    {
+        var bare = new LocaleId { Language = id.Language, Script = id.Script, Region = id.Region };
+        return CldrData.TryResolveLocale(bare.ToString(), out string data) ? NumberingSystems.DefaultFor(CldrData.GetLocale(data)) : "latn";
     }
 
     private static string HourCycleOf(LocaleId id)

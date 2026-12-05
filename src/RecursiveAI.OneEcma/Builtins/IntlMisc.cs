@@ -129,7 +129,7 @@ internal static partial class IntlJs
             Put(o, "locale", rtf.Locale);
             Put(o, "style", rtf.Style);
             Put(o, "numeric", rtf.Numeric);
-            Put(o, "numberingSystem", RelativeTimeFormatService.NumberingSystem);
+            Put(o, "numberingSystem", rtf.NumberingSystem);
             return JsValue.FromObject(o);
         });
     }

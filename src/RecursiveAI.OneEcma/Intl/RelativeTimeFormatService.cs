@@ -14,13 +14,14 @@ internal sealed class RelativeTimeFormatService
     private readonly NumberFormatService _numbers;
     private readonly PluralRulesService _plural;
 
-    private RelativeTimeFormatService(string locale, string dataLocale, string style, string numeric)
+    private RelativeTimeFormatService(string locale, string dataLocale, string style, string numeric, string numberingSystem)
     {
         Locale = locale;
+        NumberingSystem = numberingSystem;
         Style = style;
         Numeric = numeric;
         _data = LocaleResolver.DataFor(dataLocale);
-        _numbers = NumberFormatService.Create([locale], new NumberFormatOptions(), dataLocale);
+        _numbers = NumberFormatService.Create([locale], new NumberFormatOptions { NumberingSystem = numberingSystem }, dataLocale);
         _plural = PluralRulesService.Create([locale], new PluralRulesOptions(), dataLocale);
     }
 
@@ -33,8 +34,8 @@ internal sealed class RelativeTimeFormatService
     /// <summary>The resolved numeric option: <c>always</c> or <c>auto</c>.</summary>
     internal string Numeric { get; }
 
-    /// <summary>The resolved numbering system (always <c>latn</c>).</summary>
-    internal static string NumberingSystem => "latn";
+    /// <summary>The resolved numbering system.</summary>
+    internal string NumberingSystem { get; }
 
     /// <summary>Creates the service (17.1.1).</summary>
     /// <param name="locales">Requested locales, already canonicalized.</param>
@@ -60,8 +61,8 @@ internal sealed class RelativeTimeFormatService
             throw IntlException.Range($"Value {numeric} out of range for Intl.RelativeTimeFormat options property numeric");
         }
 
-        ResolvedLocale r = LocaleResolver.Resolve(locales, ["nu"], new Dictionary<string, string?> { ["nu"] = numberingSystem }, (_, _) => ["latn"], defaultLocale);
-        return new RelativeTimeFormatService(r.Locale, r.DataLocale, style, numeric);
+        ResolvedLocale r = LocaleResolver.Resolve(locales, ["nu"], new Dictionary<string, string?> { ["nu"] = numberingSystem }, (loc, _) => NumberingSystems.KeyValues(loc), defaultLocale);
+        return new RelativeTimeFormatService(r.Locale, r.DataLocale, style, numeric, r.Keys["nu"]);
     }
 
     /// <summary>SingularRelativeTimeUnit (17.5.?): accepts <c>day</c> and <c>days</c> alike.</summary>

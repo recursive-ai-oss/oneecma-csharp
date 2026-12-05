@@ -135,6 +135,16 @@ internal sealed class Generator(string json, string common, string ucd, string t
         }
 
         var parents = ParentMap();
+        foreach (string loc in Locales.OrderBy(l => Depth(l, parents)).ThenBy(l => l, StringComparer.Ordinal))
+        {
+            if (!resolved[loc].Members.ContainsKey("numbers"))
+            {
+                resolved[loc].Members["numbers"] = new Obj();
+            }
+
+            AddXmlNumberSystems(loc, resolved[loc], loc == "und" ? null : resolved[parents[loc]]);
+        }
+
         foreach (string loc in Locales)
         {
             Obj delta = loc == "und" ? resolved[loc] : (Obj)(TreeOps.Delta(resolved[loc], resolved[parents[loc]]) ?? new Obj());
@@ -162,6 +172,17 @@ internal sealed class Generator(string json, string common, string ucd, string t
             single.Members[key] = value;
             Console.WriteLine($"    {key,-28} {TreeWriter.Write(single).Length,9}");
         }
+    }
+
+    private static int Depth(string loc, Dictionary<string, string> parents)
+    {
+        int d = 0;
+        for (string l = loc; l != "und"; l = parents[l])
+        {
+            d++;
+        }
+
+        return d;
     }
 
     private void Emit(string name, byte[] bytes)
@@ -236,6 +257,122 @@ internal sealed class Generator(string json, string common, string ucd, string t
         }
 
         return result;
+    }
+
+    // The CLDR JSON packages only carry the numbering systems a locale lists as its default or native one, but a locale's XML may
+    // override single symbols or patterns of any other system (nb: a minus sign for arab; az: a decimal pattern for arab), and the
+    // root defines the symbols of every system. Those are read from common/main/<locale>.xml, as the entries a locale has of its own,
+    // merged over what its parent resolves to so child-over-parent deltas stay correct. Parents must be processed first.
+    private void AddXmlNumberSystems(string loc, Obj data, Obj? parentResolved)
+    {
+        var numbers = (Obj)data.Members["numbers"];
+        string file = Path.Combine(common, "main", (loc == "und" ? "root" : loc.Replace('-', '_')) + ".xml");
+        var sections = new Dictionary<string, Obj>(StringComparer.Ordinal);
+        if (File.Exists(file))
+        {
+            var doc = XDocument.Load(file, LoadOptions.None);
+            foreach (XElement el in doc.Root!.Elements("numbers").Elements())
+            {
+                string kind = el.Name.LocalName;
+                string? system = (string?)el.Attribute("numberSystem");
+                if (system is null || system == "latn" || el.Element("alias") is not null)
+                {
+                    continue;
+                }
+
+                string key = kind + "-numberSystem-" + system;
+                if (numbers.Members.ContainsKey(key))
+                {
+                    continue; // the JSON package has this system's data already (resolved)
+                }
+
+                Obj? o = kind switch
+                {
+                    "symbols" => XmlSymbols(el),
+                    "decimalFormats" => XmlPatterns(el, "decimalFormatLength", "decimalFormat", false),
+                    "percentFormats" => XmlPatterns(el, "percentFormatLength", "percentFormat", false),
+                    "scientificFormats" => XmlPatterns(el, "scientificFormatLength", "scientificFormat", false),
+                    "currencyFormats" => XmlPatterns(el, "currencyFormatLength", "currencyFormat", true),
+                    _ => null,
+                };
+                if (o is not null && o.Members.Count > 0)
+                {
+                    sections[key] = o;
+                }
+            }
+        }
+
+        // Inherit: what the parent resolves for a system this locale does not carry stays reachable through the chain, but a
+        // locale that overrides some keys must hold the merge so the delta against the parent is exact.
+        var parentNumbers = parentResolved is null ? null : (Obj)parentResolved.Members["numbers"];
+        foreach (var (key, own) in sections)
+        {
+            Obj merged = new();
+            if (parentNumbers is not null && parentNumbers.Members.TryGetValue(key, out Node? inherited) && inherited is Obj po)
+            {
+                foreach (var (k, v) in po.Members)
+                {
+                    merged.Members[k] = v;
+                }
+            }
+
+            foreach (var (k, v) in own.Members)
+            {
+                merged.Members[k] = v;
+            }
+
+            numbers.Members[key] = merged;
+        }
+
+        // Systems the parent has from XML and this locale does not override come along unchanged.
+        if (parentNumbers is not null)
+        {
+            foreach (var (key, v) in parentNumbers.Members)
+            {
+                if (key.Contains("-numberSystem-", StringComparison.Ordinal) && !numbers.Members.ContainsKey(key))
+                {
+                    numbers.Members[key] = v;
+                }
+            }
+        }
+    }
+
+    private static bool Usable(XElement e) => (string?)e.Attribute("draft") is not ("unconfirmed" or "provisional") && e.Attribute("alt") is null;
+
+    private static Obj XmlSymbols(XElement symbols)
+    {
+        var o = new Obj();
+        foreach (XElement e in symbols.Elements().Where(Usable))
+        {
+            o.Members[e.Name.LocalName] = new Str(e.Value);
+        }
+
+        return o;
+    }
+
+    // Standard patterns only (no compact or plural variants): decimal/percent/scientific give "standard", currency "standard" and "accounting".
+    private static Obj XmlPatterns(XElement formats, string lengthName, string formatName, bool currency)
+    {
+        var o = new Obj();
+        foreach (XElement len in formats.Elements(lengthName).Where(l => l.Attribute("type") is null))
+        {
+            foreach (XElement f in len.Elements(formatName))
+            {
+                string type = (string?)f.Attribute("type") ?? "standard";
+                if (type is not ("standard" or "accounting") || (type == "accounting" && !currency))
+                {
+                    continue;
+                }
+
+                XElement? p = f.Elements("pattern").FirstOrDefault(x => x.Attribute("type") is null && x.Attribute("count") is null && Usable(x));
+                if (p is not null)
+                {
+                    o.Members[type] = new Str(p.Value);
+                }
+            }
+        }
+
+        return o;
     }
 
     private Obj BuildSupplemental()

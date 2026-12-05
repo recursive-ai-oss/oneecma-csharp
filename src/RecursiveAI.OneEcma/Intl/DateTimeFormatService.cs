@@ -62,8 +62,8 @@ internal sealed partial class DateTimeFormatService
     /// <summary>Always <c>gregory</c>.</summary>
     internal static string Calendar => "gregory";
 
-    /// <summary>Always <c>latn</c>.</summary>
-    internal static string NumberingSystem => "latn";
+    /// <summary>The resolved numbering system; the numeric fields are written with its digits.</summary>
+    internal string NumberingSystem { get; init; } = "latn";
 
     /// <summary>The canonical time zone id (an IANA name, <c>UTC</c> or an offset such as <c>+05:30</c>).</summary>
     internal string TimeZone { get; private set; } = "UTC";
@@ -182,6 +182,11 @@ internal sealed partial class DateTimeFormatService
             }
 
             (string type, string value) = Field(tok, f);
+            if (NumberingSystem != "latn" && IsNumericField(tok, type))
+            {
+                value = NumberingSystems.Map(value, NumberingSystem);
+            }
+
             if (value.Length > 0)
             {
                 parts.Add(new DateTimePart(type, value, source));
@@ -190,6 +195,14 @@ internal sealed partial class DateTimeFormatService
 
         return parts;
     }
+
+    // Fields written as digits: the names of months and weekdays are words and keep their text.
+    private static bool IsNumericField(PatternToken tok, string type) => type switch
+    {
+        "year" or "day" or "hour" or "minute" or "second" or "fractionalSecond" => true,
+        "month" or "weekday" => tok.Count <= 2,
+        _ => false,
+    };
 
     private static string Pad(long n, int width)
     {

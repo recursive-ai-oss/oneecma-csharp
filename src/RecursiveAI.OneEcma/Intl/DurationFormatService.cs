@@ -172,7 +172,7 @@ internal sealed class DurationFormatService
     /// <summary>The resolved locale tag.</summary>
     internal string Locale { get; private set; } = "";
 
-    /// <summary>The resolved numbering system (always <c>latn</c> for the supported locales).</summary>
+    /// <summary>The resolved numbering system.</summary>
     internal string NumberingSystem { get; private set; } = "latn";
 
     /// <summary>The resolved <c>style</c>.</summary>
@@ -200,7 +200,7 @@ internal sealed class DurationFormatService
             locales,
             ["nu"],
             new Dictionary<string, string?> { ["nu"] = options.NumberingSystem },
-            (_, _) => ["latn"],
+            (loc, _) => NumberingSystems.KeyValues(loc),
             defaultLocale);
 
         var svc = new DurationFormatService
