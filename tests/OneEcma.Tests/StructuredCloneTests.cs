@@ -214,6 +214,18 @@ public class StructuredCloneTests
         Assert.Equal("#<WeakRef> could not be cloned.", Message(e, "new Map([['k', new WeakRef({})]])"));
     }
 
+    [Fact]
+    public void ABoundStructuredCloneReportsTheScriptLocation()
+    {
+        ScriptEngine e = Fresh();
+        e.DefineGlobalFunction("structuredClone", 1, (_, a) => e.Clone(a[0]));
+        Assert.Equal("true", e.ToDisplayString(e.Eval("const o = { k: [1, 2] }; const c = structuredClone(o); c !== o && c.k !== o.k && c.k[1] === 2")));
+        JsException ex = Assert.Throws<JsException>(() => e.Eval("const payload = { cb() {} };\nstructuredClone(payload);"));
+        string report = ex.Report!.ToString();
+        Assert.Contains("2:1", report, StringComparison.Ordinal);
+        Assert.Contains("value.cb", report, StringComparison.Ordinal);
+    }
+
     private static string Message(ScriptEngine e, string script)
     {
         JsException ex = Assert.Throws<JsException>(() => e.Clone(e.Eval(script)));

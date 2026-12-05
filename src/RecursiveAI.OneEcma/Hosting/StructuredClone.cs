@@ -232,6 +232,10 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(data);
         IReadOnlyList<JsObject> got = [];
         JsValue v = Run(() => StructuredDeserializer.Run(Engine.AgentInternal, _realm, data, options ?? new StructuredCloneOptions(), arriving, this, out got));
+        if (arriving)
+        {
+            Engine.AgentInternal.Recorder?.NoteMessage(v, data);
+        }
         transferred = got;
         return v;
     }

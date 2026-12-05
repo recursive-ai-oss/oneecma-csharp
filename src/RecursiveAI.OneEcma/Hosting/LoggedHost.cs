@@ -158,7 +158,19 @@ internal sealed class Recorder
         return true;
     }
 
-    private bool Describable(JsValue v) => TryGetKnown(v, out _) || ValueCodec.CanEncode(v);
+    // Values built by structured deserialization (a message delivered to this engine), with the bytes they came from. A callback that
+    // receives one logs those bytes, so a replay rebuilds the same value without the engine that sent it.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, SerializedValue> _messages = new();
+
+    internal void NoteMessage(JsValue value, SerializedValue data)
+    {
+        if (value.Ref is JsObject o && data.IsPersistable && !Replaying)
+        {
+            _messages.AddOrUpdate(o, data);
+        }
+    }
+
+    private bool Describable(JsValue v) => TryGetKnown(v, out _) || (v.Ref is JsObject o && _messages.TryGetValue(o, out _)) || ValueCodec.CanEncode(v);
 
     internal void WriteCallback(JsValue function, JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
@@ -175,7 +187,12 @@ internal sealed class Recorder
 
     private void WriteCallbackValue(JsValue v)
     {
-        if (TryGetKnown(v, out int id))
+        if (v.Ref is JsObject mo && _messages.TryGetValue(mo, out SerializedValue? message))
+        {
+            Log.Byte(2);
+            Log.Blob(message.Bytes.Span);
+        }
+        else if (TryGetKnown(v, out int id))
         {
             Log.Byte(1);
             Log.Varint((ulong)id);
@@ -240,9 +257,15 @@ internal sealed class Recorder
 
     private JsValue ReadCallbackValue(LogReader r, Realm realm)
     {
-        if (r.Next() == 0)
+        byte kind = r.Next();
+        if (kind == 0)
         {
             return ValueCodec.Decode(r, realm);
+        }
+
+        if (kind == 2)
+        {
+            return StructuredDeserializer.Run(realm.Agent, realm, SerializedValue.FromBytes(r.Blob()), new StructuredCloneOptions(), false, null, out _);
         }
 
         int id = checked((int)r.Varint());

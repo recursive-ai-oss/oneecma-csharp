@@ -7,14 +7,14 @@ internal sealed class StructuredDeserializer
 {
     private readonly Agent _agent;
     private readonly Realm _realm;
-    private readonly JsRealm _jsRealm;
+    private readonly JsRealm? _jsRealm;
     private readonly StructuredCloneOptions _opt;
     private readonly SerializedValue _data;
     private readonly List<JsObject> _memory = [];
     private readonly List<JsObject> _transfers = [];
     private int _depth;
 
-    private StructuredDeserializer(Agent agent, Realm realm, JsRealm jsRealm, SerializedValue data, StructuredCloneOptions opt)
+    private StructuredDeserializer(Agent agent, Realm realm, JsRealm? jsRealm, SerializedValue data, StructuredCloneOptions opt)
     {
         _agent = agent;
         _realm = realm;
@@ -23,7 +23,7 @@ internal sealed class StructuredDeserializer
         _opt = opt;
     }
 
-    internal static JsValue Run(Agent agent, Realm realm, SerializedValue data, StructuredCloneOptions opt, bool arriving, JsRealm jsRealm, out IReadOnlyList<JsObject> transferred)
+    internal static JsValue Run(Agent agent, Realm realm, SerializedValue data, StructuredCloneOptions opt, bool arriving, JsRealm? jsRealm, out IReadOnlyList<JsObject> transferred)
     {
         var d = new StructuredDeserializer(agent, realm, jsRealm, data, opt);
         try
@@ -62,7 +62,7 @@ internal sealed class StructuredDeserializer
         for (int i = 0; i < tableCount; i++)
         {
             HostObjectState state = ReadState(ref r);
-            JsObject received = _opt.Host?.ReceiveTransfer(state, _jsRealm)
+            JsObject received = _opt.Host?.ReceiveTransfer(state, _jsRealm!)
                 ?? throw StructuredSerializer.MakeError("A transferred " + state.Tag + " object could not be received.", "while cloning the transfer list", "give StructuredCloneOptions.Host that implements ReceiveTransfer for '" + state.Tag + "'");
             table.Add(received);
         }
@@ -311,7 +311,7 @@ internal sealed class StructuredDeserializer
             case StructuredFormat.HostObject:
                 {
                     HostObjectState state = ReadState(ref r);
-                    JsObject o = _opt.Host?.Deserialize(state, _jsRealm)
+                    JsObject o = _opt.Host?.Deserialize(state, _jsRealm!)
                         ?? throw StructuredSerializer.MakeError("A " + state.Tag + " object could not be cloned.", "while reading the serialized value", "give StructuredCloneOptions.Host that implements Deserialize for '" + state.Tag + "'");
                     Register(o);
                     return o;
