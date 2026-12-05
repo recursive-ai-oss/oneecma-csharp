@@ -87,6 +87,43 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 2 && args[0] == "cmp")
+        {
+            // Every kernel on both engines, alternating, fresh engine per run: fastest and median of N runs and their ratio (ours over Jint).
+            int n = int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture);
+            foreach ((string name, string src, object expected) in BenchWorkloads.All())
+            {
+                if (BenchWorkloads.WhyOneEcmaCannotRun(src, expected) is not null)
+                {
+                    continue;
+                }
+
+                var one = new List<double>();
+                var jint = new List<double>();
+                for (int i = 0; i < n + 20; i++)
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    new ScriptEngine(new ScriptEngineOptions { Mode = mode }).Evaluate(src);
+                    double a = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    new Jint.Engine().Evaluate(src);
+                    double b = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    if (i >= 20)
+                    {
+                        one.Add(a);
+                        jint.Add(b);
+                    }
+                }
+
+                one.Sort();
+                jint.Sort();
+                string F(double v) => v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                Console.WriteLine($"{name,-10} onecma min {F(one[0]),8} med {F(one[n / 2]),8} | jint min {F(jint[0]),8} med {F(jint[n / 2]),8} | ratio min {F(one[0] / jint[0])} med {F(one[n / 2] / jint[n / 2])}");
+            }
+
+            return;
+        }
+
         if (args.Length == 3 && args[0] == "loop")
         {
             // One kernel, many fresh engines: a steady workload for an external sampling profiler.

@@ -238,6 +238,13 @@ internal static class Ops
             return SmallInts[(int)d];
         }
 
+        // Any other integer in int range prints as its digits (negative zero equals zero here and prints "0", as Number::toString says).
+        int whole = (int)d;
+        if (whole == d)
+        {
+            return whole.ToString(Inv);
+        }
+
         return NumberConv.ToString(d);
     }
 
