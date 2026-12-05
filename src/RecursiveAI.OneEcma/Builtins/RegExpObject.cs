@@ -70,7 +70,17 @@ internal sealed class RegExpRealmData
 
 internal sealed partial class Realm
 {
-    internal RegExpRealmData RegExpData = new();
+    private RegExpRealmData? _regExpData;
+
+    /// <summary>The RegExp built-ins' per-realm state; reading it creates the RegExp area, so the prototype and constructor it holds exist.</summary>
+    internal RegExpRealmData RegExpData
+    {
+        get
+        {
+            EnsureArea(Area.RegExp);
+            return _regExpData ??= new();
+        }
+    }
 }
 
 /// <summary>Charges the regular-expression matcher's work against the agent's step budget, so a runaway pattern ends in the same limit report as a runaway loop.</summary>
@@ -331,7 +341,6 @@ internal static partial class RegExpBuiltins
         SetupLegacy(r, ctor);
         SetupPrototype(r, proto);
         SetupIterator(r);
-        SetupStringMethods(r);
     }
 
     // RegExp.escape (22.2.5.1)

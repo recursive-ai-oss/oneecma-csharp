@@ -101,10 +101,10 @@ internal static partial class Explain
                     // Frame locals are previewed whenever a traced run builds a stack, which is every error it creates. Listing and sorting
                     // the keys of an object that has grown into a big map each time made a loop of errors quadratic, so a big object is
                     // shown by its size.
-                    if (o is not JsArray && o.Shape.LiveCount > MaxPreviewKeys)
+                    if (o is not JsArray && o.OwnPropertyCount > MaxPreviewKeys)
                     {
                         Agent.CurrentOrNull?.Trace?.Spend(8);
-                        return (prefix.Length > 0 ? prefix + " " : string.Empty) + "{ " + o.Shape.LiveCount.ToString(NumberFormatInfo.InvariantInfo) + " properties }";
+                        return (prefix.Length > 0 ? prefix + " " : string.Empty) + "{ " + o.OwnPropertyCount.ToString(NumberFormatInfo.InvariantInfo) + " properties }";
                     }
 
                     List<string> keys = OwnKeys(o);

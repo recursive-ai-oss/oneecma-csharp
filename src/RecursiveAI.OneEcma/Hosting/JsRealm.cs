@@ -108,7 +108,10 @@ public sealed partial class JsRealm
 {
     private readonly Realm _realm;
     private readonly Dictionary<Type, JsHostTypeState> _hostTypes = [];
-    private readonly ConditionalWeakTable<object, JsHostObject> _wrappers = new();
+    // A weak table owns a finalizable object, which makes creating it (and every collection that sees it) slow; most realms never wrap a .NET object.
+    private ConditionalWeakTable<object, JsHostObject>? _wrapperTable;
+
+    private ConditionalWeakTable<object, JsHostObject> _wrappers => _wrapperTable ??= new();
 
     internal JsRealm(ScriptEngine engine, Realm realm, int index)
     {

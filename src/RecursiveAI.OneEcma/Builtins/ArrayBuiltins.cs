@@ -16,7 +16,9 @@ internal static partial class Builtins
 
     private static void SetupArray(Realm r)
     {
-        JsObject proto = r.ArrayPrototype;
+        // A host-defined global is made after the array prototype, so the prototype may exist before this area runs (see Realm.Initialize).
+        JsObject proto = r.ArrayPrototypeIfMade ?? new JsArray(r.ObjectPrototype);
+        r.ArrayPrototype = proto;
         NativeFunction ctor = r.Ctor("Array", 1, ArrayProto.Construct, proto);
         r.Method(ctor, "isArray", 1, (t, a, nt) => Ops.Bool(Ops.IsArray(A(a, 0))));
         r.Method(ctor, "of", 0, ArrayProto.Of);
@@ -46,7 +48,7 @@ internal static partial class Builtins
         r.Method(proto, "join", 1, ArrayProto.Join);
         r.Method(proto, "keys", 0, (t, a, nt) => MakeArrayIterator(r, t, IterKeys));
         r.Method(proto, "entries", 0, (t, a, nt) => MakeArrayIterator(r, t, IterEntries));
-        NativeFunction values = r.Method(proto, "values", 0, (t, a, nt) => MakeArrayIterator(r, t, IterValues));
+        NativeFunction values = r.MethodNow(proto, "values", 0, (t, a, nt) => MakeArrayIterator(r, t, IterValues));
         proto.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(values), PropFlags.Hidden);
         r.ArrayProtoValues = JsValue.FromObject(values);
         r.Method(proto, "forEach", 1, (t, a, nt) => ArrayProto.Each(t, a, ArrayProto.EachKind.ForEach));

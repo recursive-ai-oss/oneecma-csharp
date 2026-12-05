@@ -588,8 +588,8 @@ internal static partial class Builtins
             return Ops.Str(new string(chars));
         });
         r.Method(proto, "trim", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trim"), 0)));
-        NativeFunction trimStart = r.Method(proto, "trimStart", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimStart"), 1)));
-        NativeFunction trimEnd = r.Method(proto, "trimEnd", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimEnd"), 2)));
+        NativeFunction trimStart = r.MethodNow(proto, "trimStart", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimStart"), 1)));
+        NativeFunction trimEnd = r.MethodNow(proto, "trimEnd", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimEnd"), 2)));
         // B.2.2.15 and B.2.2.16: the aliases are the same function objects.
         proto.DefineDirect("trimLeft", JsValue.FromObject(trimStart), PropFlags.Hidden);
         proto.DefineDirect("trimRight", JsValue.FromObject(trimEnd), PropFlags.Hidden);

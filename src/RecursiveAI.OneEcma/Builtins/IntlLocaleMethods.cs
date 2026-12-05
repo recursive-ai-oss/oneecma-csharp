@@ -6,14 +6,15 @@ namespace RecursiveAI.OneEcma;
 
 internal static partial class IntlJs
 {
-    /// <summary>
-    /// The locale-sensitive functions of ECMA-262 as ECMA-402 section 20 redefines them (String, Number, BigInt, Date).
-    /// They replace whatever root-locale versions the core installed; the Date ones are installed when a Date constructor exists.
-    /// </summary>
-    private static void SetupLocaleMethods(Realm r)
+    // The locale-sensitive functions of ECMA-262 as ECMA-402 section 20 redefines them (String, Number, BigInt, Date). They replace the
+    // root-locale versions the core installs, so each is installed right after the area that owns the prototype, and a script that
+    // calls (1234.5).toLocaleString() gets the Intl version without ever touching the Intl object.
+
+    /// <summary>String.prototype.localeCompare, toLocaleLowerCase and toLocaleUpperCase.</summary>
+    internal static void SetupStringLocaleMethods(Realm r)
     {
         // 20.1.1 String.prototype.localeCompare ( that [ , locales [ , options ] ] )
-        r.Method(r.StringPrototype, "localeCompare", 1, (t, a, nt) =>
+        r.MethodNow(r.StringPrototype, "localeCompare", 1, (t, a, nt) =>
         {
             if (t.IsNullish)
             {
@@ -30,19 +31,24 @@ internal static partial class IntlJs
         JsValue upper = r.StringPrototype.Get("toUpperCase");
         if (Ops.IsCallable(lower) && Ops.IsCallable(upper))
         {
-            r.Method(r.StringPrototype, "toLocaleLowerCase", 0, (t, a, nt) => TransformCase(t, A(a, 0), lower, "toLocaleLowerCase", true));
-            r.Method(r.StringPrototype, "toLocaleUpperCase", 0, (t, a, nt) => TransformCase(t, A(a, 0), upper, "toLocaleUpperCase", false));
+            r.MethodNow(r.StringPrototype, "toLocaleLowerCase", 0, (t, a, nt) => TransformCase(t, A(a, 0), lower, "toLocaleLowerCase", true));
+            r.MethodNow(r.StringPrototype, "toLocaleUpperCase", 0, (t, a, nt) => TransformCase(t, A(a, 0), upper, "toLocaleUpperCase", false));
         }
 
+    }
+
+    /// <summary>Number.prototype.toLocaleString and BigInt.prototype.toLocaleString.</summary>
+    internal static void SetupNumberLocaleMethods(Realm r)
+    {
         // 20.2 / 20.3: Number.prototype.toLocaleString and BigInt.prototype.toLocaleString format through a NumberFormat.
-        r.Method(r.NumberPrototype, "toLocaleString", 0, (t, a, nt) =>
+        r.MethodNow(r.NumberPrototype, "toLocaleString", 0, (t, a, nt) =>
         {
             double x = t.IsNumber ? t.Num : t.Ref is JsPrimitiveObject { ClassName: "Number" } p ? p.Value.Num
                 : throw Errors.Type("Number.prototype.toLocaleString requires that 'this' be a Number");
             NumberFormatService nf = CreateNumberFormat(Locales(A(a, 0)), A(a, 1), shared: true);
             return Ops.Str(Svc(() => nf.Format(DecimalNumber.FromDouble(x))));
         });
-        r.Method(r.BigIntPrototype, "toLocaleString", 0, (t, a, nt) =>
+        r.MethodNow(r.BigIntPrototype, "toLocaleString", 0, (t, a, nt) =>
         {
             BigInteger x = t.IsBigInt ? (BigInteger)t.Ref! : t.Ref is JsPrimitiveObject { ClassName: "BigInt" } p && p.Value.IsBigInt ? (BigInteger)p.Value.Ref!
                 : throw Errors.Type("BigInt.prototype.toLocaleString requires that 'this' be a BigInt");
@@ -51,6 +57,11 @@ internal static partial class IntlJs
             return Ops.Str(Svc(() => nf.Format(DecimalNumber.FromBigInteger(x))));
         });
 
+    }
+
+    /// <summary>Date.prototype.toLocaleString, toLocaleDateString and toLocaleTimeString.</summary>
+    internal static void SetupDateLocaleMethods(Realm r)
+    {
         // 21.4 Date.prototype.toLocale{,Date,Time}String: the same DateTimeFormat path with different required/defaults.
         if (r.Global.Get("Date").Ref is JsObject dateCtor && dateCtor.Get("prototype").Ref is JsObject dateProto && dateProto.Get("valueOf") is { } valueOf && Ops.IsCallable(valueOf))
         {
@@ -58,7 +69,7 @@ internal static partial class IntlJs
             {
                 string method = name;
                 string req = required, def = defaults;
-                r.Method(dateProto, method, 0, (t, a, nt) =>
+                r.MethodNow(dateProto, method, 0, (t, a, nt) =>
                 {
                     double x = Ops.ToNumber(Ops.Call(valueOf, t));
                     if (double.IsNaN(x))

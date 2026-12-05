@@ -298,7 +298,7 @@ internal static partial class RegExpBuiltins
     private static void SetupPrototype(Realm r, JsObject proto)
     {
         RegExpRealmData d = r.RegExpData;
-        d.ExecFunction = r.Method(proto, "exec", 1, (t, a, nt) =>
+        d.ExecFunction = r.MethodNow(proto, "exec", 1, (t, a, nt) =>
         {
             JsRegExp rx = ThisRegExp(t, "exec");
             return BuiltinExec(rx, Ops.ToStr(Ops.Arg(a, 0)));
@@ -405,6 +405,9 @@ internal static partial class RegExpBuiltins
         CapturePristine(d, proto);
     }
 
+    /// <summary>How many replaces took the direct path; tests use it to prove the path is reachable on a fresh engine.</summary>
+    internal static int PristineReplaces;
+
     private static readonly string[] ObservedMembers = ["exec", "flags", "global", "hasIndices", "ignoreCase", "multiline", "dotAll", "unicode", "unicodeSets", "sticky"];
 
     private static void CapturePristine(RegExpRealmData d, JsObject proto)
@@ -418,7 +421,13 @@ internal static partial class RegExpBuiltins
                 return;
             }
 
+            // The lookup above created a deferred method; a slot that still holds a placeholder would never compare equal.
             object? v = proto.Slots[slot].Ref;
+            if (!(v is JsObject || (v is AccessorPair { Getter: not null })))
+            {
+                return;
+            }
+
             list.Add((slot, v, (v as AccessorPair)?.Getter));
         }
 
@@ -627,6 +636,7 @@ internal static partial class RegExpBuiltins
     /// </summary>
     private static JsValue ReplacePristine(JsRegExp rx, Agent ag, string s, string replaceStr)
     {
+        PristineReplaces++;
         bool global = rx.Global;
         bool fullUnicode = rx.FullUnicode;
         RegExpRealmData data = ag.Realm.RegExpData;

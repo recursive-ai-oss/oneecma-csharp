@@ -280,7 +280,7 @@ public sealed partial class ScriptEngine
         {
             while (!task.IsCompleted)
             {
-                while (_inbox.TryDequeue(out Action? a))
+                while (_inbox is not null && _inbox.TryDequeue(out Action? a))
                 {
                     a();
                 }
@@ -291,7 +291,7 @@ public sealed partial class ScriptEngine
                 }
             }
 
-            while (_inbox.TryDequeue(out Action? a))
+            while (_inbox is not null && _inbox.TryDequeue(out Action? a))
             {
                 a();
             }

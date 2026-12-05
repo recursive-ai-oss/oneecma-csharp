@@ -466,20 +466,20 @@ internal sealed partial class Compiler
             switch (b.Kind)
             {
                 case BindingKind.Var:
-                    d.Vars.Add(b.Name);
+                    d.AddVar(b.Name);
                     break;
                 case BindingKind.Function:
-                    d.Functions.Add(b.Name);
+                    d.AddFunction(b.Name);
                     break;
                 case BindingKind.AnnexBFunctionVar:
-                    d.AnnexB.Add(b.Name);
+                    d.AddAnnexB(b.Name);
                     break;
                 case BindingKind.Let:
                 case BindingKind.Class:
-                    d.Lexicals.Add((b.Name, false));
+                    d.AddLexical(b.Name, false);
                     break;
                 case BindingKind.Const:
-                    d.Lexicals.Add((b.Name, true));
+                    d.AddLexical(b.Name, true);
                     break;
             }
         }
@@ -726,8 +726,22 @@ internal sealed partial class Compiler
 /// <summary>The global declarations of a script or eval body, as the declaration-instantiation ops consume them.</summary>
 internal sealed class GlobalDeclsView
 {
-    internal List<string> Vars = [];
-    internal List<string> AnnexB = [];
-    internal List<string> Functions = [];
-    internal List<(string Name, bool IsConst)> Lexicals = [];
+    // Most scripts declare nothing at the top level, so the lists start as shared empty ones and are replaced by the first Add*.
+    private static readonly List<string> NoNames = [];
+    private static readonly List<(string Name, bool IsConst)> NoLexicals = [];
+
+    internal List<string> Vars = NoNames;
+    internal List<string> AnnexB = NoNames;
+    internal List<string> Functions = NoNames;
+    internal List<(string Name, bool IsConst)> Lexicals = NoLexicals;
+
+    internal void AddVar(string name) => (ReferenceEquals(Vars, NoNames) ? Vars = [] : Vars).Add(name);
+
+    internal void AddFunction(string name) => (ReferenceEquals(Functions, NoNames) ? Functions = [] : Functions).Add(name);
+
+    internal void AddAnnexB(string name) => (ReferenceEquals(AnnexB, NoNames) ? AnnexB = [] : AnnexB).Add(name);
+
+    internal void AddLexical(string name, bool isConst) => (ReferenceEquals(Lexicals, NoLexicals) ? Lexicals = [] : Lexicals).Add((name, isConst));
+
+    internal bool IsEmpty => Vars.Count == 0 && AnnexB.Count == 0 && Functions.Count == 0 && Lexicals.Count == 0;
 }

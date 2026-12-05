@@ -111,8 +111,8 @@ internal static partial class Builtins
         JsObject g = r.Global;
         r.Method(g, "isNaN", 1, (t, a, nt) => Ops.Bool(double.IsNaN(Ops.ToNumber(A(a, 0)))));
         r.Method(g, "isFinite", 1, (t, a, nt) => Ops.Bool(double.IsFinite(Ops.ToNumber(A(a, 0)))));
-        NativeFunction parseFloat = r.Method(g, "parseFloat", 1, (t, a, nt) => Ops.Num(ParseFloat(Ops.ToStr(A(a, 0)))));
-        NativeFunction parseInt = r.Method(g, "parseInt", 2, (t, a, nt) =>
+        NativeFunction parseFloat = r.MethodNow(g, "parseFloat", 1, (t, a, nt) => Ops.Num(ParseFloat(Ops.ToStr(A(a, 0)))));
+        NativeFunction parseInt = r.MethodNow(g, "parseInt", 2, (t, a, nt) =>
         {
             string s = Ops.ToStr(A(a, 0));
             return Ops.Num(ParseInt(s, Ops.ToInt32(A(a, 1))));
