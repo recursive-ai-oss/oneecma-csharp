@@ -469,7 +469,10 @@ internal sealed class DateTimePatternGenerator
         string best = BestRaw(request, -1, out int missing, out int extra, out DateSkeleton specified, out string pattern) ? pattern : "";
         if (missing == 0 && extra == 0)
         {
-            return Adjust(best, request, specified, false);
+            string exact = Adjust(best, request, specified, false);
+            return request.Chars[DateSkeleton.Hour] == 'H' && request.FieldMask == ((1 << DateSkeleton.Hour) | (1 << DateSkeleton.Zone))
+                ? HourWithZone(request, exact)
+                : exact;
         }
 
         int needed = request.FieldMask;
@@ -588,6 +591,54 @@ internal sealed class DateTimePatternGenerator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// A 24-hour time with only a time zone name: the plain hour pattern with the zone joined by the locale's time zone append
+    /// item, not the combined hour-and-zone pattern. Reference output (Node 24 with ICU 78) gives <c>04 GMT-5</c> where the
+    /// combined pattern would add an hour abbreviation (<c>04h GMT-5</c>); the hour width is the one of the locale's hour-and-minute pattern.
+    /// </summary>
+    private string HourWithZone(DateSkeleton request, string combined)
+    {
+        PatternToken? zone = null;
+        int hourWidth = 0;
+        foreach (PatternToken t in PatternToken.Parse(combined))
+        {
+            if (t.IsField && DateSkeleton.FieldOf(t.Letter) == DateSkeleton.Zone)
+            {
+                zone = t;
+            }
+        }
+
+        if (zone is null)
+        {
+            return combined;
+        }
+
+        // The hour width is the one the locale's own hour-and-minute pattern uses.
+        foreach (PatternToken t in PatternToken.Parse(GetBestPattern("Hm")))
+        {
+            if (t.IsField && t.Letter == 'H')
+            {
+                hourWidth = t.Count;
+            }
+        }
+
+        var sb = new StringBuilder();
+        foreach (PatternToken t in PatternToken.Parse(GetBestPattern(new string('H', request.Lengths[DateSkeleton.Hour]))))
+        {
+            if (!t.IsField)
+            {
+                PatternToken.AppendLiteral(sb, t.Literal);
+            }
+            else
+            {
+                sb.Append(t.Letter, t.Letter == 'H' && hourWidth > 0 ? hourWidth : t.Count);
+            }
+        }
+
+        string zoneText = new(zone.Value.Letter, zone.Value.Count);
+        return _appendItems[DateSkeleton.Zone].Replace("{0}", sb.ToString(), StringComparison.Ordinal).Replace("{1}", zoneText, StringComparison.Ordinal);
     }
 
     private static readonly string?[] FieldKeys = ["era", "year", "quarter", "month", "week", "weekOfMonth", "weekday", "dayOfYear", "weekdayOfMonth", "day", "dayperiod", "hour", "minute", "second", null, "zone"];

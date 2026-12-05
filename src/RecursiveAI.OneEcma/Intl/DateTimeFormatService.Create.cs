@@ -242,7 +242,7 @@ internal sealed partial class DateTimeFormatService
         return cycle is "h11" or "h12" ? cycle : "h12";
     }
 
-    private static string HourCycleOfPattern(string pattern)
+    internal static string HourCycleOfPattern(string pattern)
     {
         foreach (PatternToken t in PatternToken.Parse(pattern))
         {

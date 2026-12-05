@@ -214,6 +214,13 @@ internal static partial class IntlJs
 
     private static string HourCycleOf(LocaleId id)
     {
+        // The cycle of the locale's own short time format (as DateTimeFormat defaults it); regions decide only for locales without one.
+        if (CldrData.TryResolveLocale(id.ToString(), out string stored)
+            && CldrData.GetLocale(stored).GetString("gregorian", "timeFormats", "short") is { } shortTime)
+        {
+            return DateTimeFormatService.HourCycleOfPattern(shortTime);
+        }
+
         string region = RegionOf(id);
         DataTree sup = CldrData.Supplemental;
         string? preferred = sup.GetString("timeData", region, "_preferred") ?? sup.GetString("timeData", "001", "_preferred");

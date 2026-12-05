@@ -173,6 +173,13 @@ internal sealed class TextCollator
         }
 
         AddChain(locale);
+
+        // Bokmål and Nynorsk are collated by the Norwegian rules (CLDR keeps them under the macrolanguage).
+        if (ids.Contains("nb") || ids.Contains("nn"))
+        {
+            AddChain("no");
+        }
+
         ids.Add("root");
         return [.. ids];
     }
@@ -262,7 +269,8 @@ internal sealed class TextCollator
         int marker = target.IndexOf("-u-co-", StringComparison.Ordinal);
         if (marker < 0)
         {
-            return null;
+            // A bare locale imports its standard collation.
+            return RulesFor(CandidateIds(target == "und" ? "root" : target), "standard")?.Rules;
         }
 
         string lang = target[..marker];
