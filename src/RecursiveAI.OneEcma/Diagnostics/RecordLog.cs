@@ -433,6 +433,7 @@ internal sealed class LogReader
             case LogTag.AwaitEnd: Next(); break;
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
+            case LogTag.Stop: Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;

@@ -10,9 +10,9 @@ public sealed class InterruptCheckpointTests
 
     private const string Chain = "globalThis.n = 0; Promise.resolve().then(function f() { n++; if (n === 200) { stop(); } Promise.resolve().then(f); });";
 
-    private static ScriptEngine Make(IJsHost? host = null)
+    private static ScriptEngine Make(ExecutionMode mode, IJsHost? host = null)
     {
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = new EngineLimits { Fuel = long.MaxValue / 2, WallClockMs = 0 } });
+        var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode, Host = host, Limits = new EngineLimits { Fuel = long.MaxValue / 2, WallClockMs = 0 } });
         engine.DefineGlobalFunction("stop", 0, (_, _) =>
         {
             engine.Interrupt();
@@ -21,10 +21,12 @@ public sealed class InterruptCheckpointTests
         return engine;
     }
 
-    [Fact]
-    public void SelfRequeuingChainEndsInTerminatedAndTheQueueIsDropped()
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void SelfRequeuingChainEndsInTerminatedAndTheQueueIsDropped(ExecutionMode mode)
     {
-        ScriptEngine engine = Make();
+        ScriptEngine engine = Make(mode);
         engine.Evaluate("var done; Promise.resolve(7).then(v => { done = v; });", "a.js", Ct);
         Assert.Equal("7", engine.ToDisplayString(engine.Evaluate("done", "b.js", Ct)));
 
@@ -42,20 +44,24 @@ public sealed class InterruptCheckpointTests
         Assert.Equal("3", engine.ToDisplayString(engine.Evaluate("1 + 2", "g.js", Ct)));
     }
 
-    [Fact]
-    public void ScriptCannotCatchTheStop()
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void ScriptCannotCatchTheStop(ExecutionMode mode)
     {
-        ScriptEngine engine = Make();
+        ScriptEngine engine = Make(mode);
         JsLimitException ex = Assert.Throws<JsLimitException>(() => engine.Evaluate(
             "Promise.resolve().then(function f() { try { stop(); for (;;) {} } catch (e) { globalThis.caught = true; } });", "c.js", Ct));
         Assert.Equal(LimitKind.Terminated, ex.Kind);
         Assert.Equal("undefined", engine.ToDisplayString(engine.Evaluate("typeof caught", "d.js", Ct)));
     }
 
-    [Fact]
-    public void AnInterruptThatFiresAfterTheRunIsPendingUntilItIsWithdrawn()
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void AnInterruptThatFiresAfterTheRunIsPendingUntilItIsWithdrawn(ExecutionMode mode)
     {
-        ScriptEngine engine = Make();
+        ScriptEngine engine = Make(mode);
         engine.Interrupt();
         Assert.True(engine.IsInterruptPending);
         Assert.True(engine.ClearInterrupt());
@@ -83,11 +89,13 @@ public sealed class InterruptCheckpointTests
         public void EnqueueFinalizationRegistryCleanupJob(HostJob job) => Fifo.Enqueue(() => job.Run());
     }
 
-    [Fact]
-    public void HostOwnedCheckpointStopsAtAJobBoundaryAndTheEngineKeepsWorking()
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void HostOwnedCheckpointStopsAtAJobBoundaryAndTheEngineKeepsWorking(ExecutionMode mode)
     {
         var host = new LoopHost();
-        ScriptEngine engine = Make(host: host);
+        ScriptEngine engine = Make(mode, host);
         engine.Evaluate(Chain, "c.js", Ct);
         int jobs = 0;
         JsLimitException? stopped = null;
@@ -113,20 +121,22 @@ public sealed class InterruptCheckpointTests
         Assert.Equal("3", engine.ToDisplayString(engine.Evaluate("1 + 2", "d.js", Ct)));
     }
 
-    [Fact]
-    public void AnInterruptBetweenJobsEndsTheNextJobBeforeItRuns()
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void AnInterruptBetweenJobsEndsTheNextJobBeforeItRuns(ExecutionMode mode)
     {
         var host = new LoopHost();
-        ScriptEngine engine = Make(host: host);
+        ScriptEngine engine = Make(mode, host);
         engine.Evaluate("globalThis.ran = 0; Promise.resolve().then(() => { ran++; });", "a.js", Ct);
         engine.Interrupt();
         Assert.Equal(LimitKind.Terminated, Assert.Throws<JsLimitException>(() => host.Fifo.Dequeue()()).Kind);
         Assert.Equal("0", engine.ToDisplayString(engine.Evaluate("ran", "b.js", Ct)));
     }
 
-    private static (ScriptEngine Engine, ManualResetEventSlim Started) WithWatchdogHooks()
+    private static (ScriptEngine Engine, ManualResetEventSlim Started) WithWatchdogHooks(ExecutionMode mode)
     {
-        ScriptEngine engine = Make();
+        ScriptEngine engine = Make(mode);
         var started = new ManualResetEventSlim();
         engine.DefineGlobalFunction("started", 0, (_, _) =>
         {
@@ -137,12 +147,15 @@ public sealed class InterruptCheckpointTests
     }
 
     [Theory]
-    [InlineData("started(); while (true) {}")]
-    [InlineData("Promise.resolve().then(() => { started(); while (true) {} });")]
-    [InlineData("started(); Promise.resolve().then(function f() { Promise.resolve().then(f); });")]
-    public void AWatchdogThreadStopsARunawayTaskOrMicrotaskAndTheLogReplaysToTheSameStop(string source)
+    [InlineData(ExecutionMode.Fast, "started(); while (true) {}")]
+    [InlineData(ExecutionMode.Friendly, "started(); while (true) {}")]
+    [InlineData(ExecutionMode.Fast, "Promise.resolve().then(() => { started(); while (true) {} });")]
+    [InlineData(ExecutionMode.Friendly, "Promise.resolve().then(() => { started(); while (true) {} });")]
+    [InlineData(ExecutionMode.Fast, "started(); Promise.resolve().then(function f() { Promise.resolve().then(f); });")]
+    [InlineData(ExecutionMode.Friendly, "started(); Promise.resolve().then(function f() { Promise.resolve().then(f); });")]
+    public void AWatchdogThreadStopsARunawayTaskOrMicrotaskAndTheLogReplaysToTheSameStop(ExecutionMode mode, string source)
     {
-        (ScriptEngine engine, ManualResetEventSlim started) = WithWatchdogHooks();
+        (ScriptEngine engine, ManualResetEventSlim started) = WithWatchdogHooks(mode);
         var sw = Stopwatch.StartNew();
         var watchdog = new Thread(() =>
         {
@@ -164,11 +177,12 @@ public sealed class InterruptCheckpointTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AnInterruptedCheckpointReplaysToTheSameStop(bool trace)
+    [InlineData(false, ExecutionMode.Fast)]
+    [InlineData(true, ExecutionMode.Fast)]
+    [InlineData(false, ExecutionMode.Friendly)]
+    public void AnInterruptedCheckpointReplaysToTheSameStop(bool trace, ExecutionMode mode)
     {
-        ScriptEngine engine = Make();
+        ScriptEngine engine = Make(mode);
         Assert.Throws<JsLimitException>(() => engine.Evaluate(Chain, "c.js", Ct));
         Assert.Equal("3", engine.ToDisplayString(engine.Evaluate("1 + 2", "d.js", Ct)));
 
