@@ -34,7 +34,7 @@ public class DefaultHost : IJsHost
     /// <inheritdoc/>
     public virtual bool TryGetTimeZoneOffset(string zoneId, double epochMs, out int offsetMs, out bool isDaylight)
     {
-        bool known = Intl.BclTimeZoneSource.Shared.TryGetOffset(zoneId, epochMs, out Intl.TimeZoneOffset o);
+        bool known = Intl.TzdbSource.Shared.TryGetOffset(zoneId, epochMs, out Intl.TimeZoneOffset o);
         offsetMs = o.OffsetMs;
         isDaylight = o.IsDaylight;
         return known;

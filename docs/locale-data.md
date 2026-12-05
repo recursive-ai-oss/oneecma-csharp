@@ -97,6 +97,10 @@ The data holds no offsets: the services ask an `ITimeZoneSource` for the UTC off
 
 **Empty markers.** A child locale that blocks a name its parent has (CLDR spells this with the inheritance marker, e.g. en-GB short names that are absent from en-001 although present in en) is stored as an explicit empty string inside `timeZoneNames`, so that the delta against the parent does not make the parent's name reappear. A reader treats an empty string as "no name" and falls back to the localized GMT format.
 
+## Time zone rules
+
+`Intl/Data/Generated/tzdb.bin` is the default source of zone offsets (`TzdbSource`, behind `DefaultHost.TryGetTimeZoneOffset`): the IANA tz database compiled to a compact blob, so no result depends on the operating system's copy. `tools/tzdata-embed/gen.py <tzdata archive> <out>` writes it: it compiles the release's zone and link files (without `backzone`) with `zic -b slim`, merges names with identical rules, and flips the daylight flag of negative-DST periods (Europe/Dublin winter) so the larger offset is daylight time. Layout: `OETZ`, version 1, group count; per group the names (varint length, UTF-8), the POSIX TZ footer, local time types (zigzag seconds, daylight byte) and transitions (zigzag delta seconds, type index). An instant before the first transition has the first type; at or after the last, the footer rule applies. Pinned release: tzdata 2025b (sha256 in THIRD-PARTY-NOTICES.md). Size: 105 KB (about 27 KB deflated in the package), 340 rule sets for 597 names. Time zone identifiers and links as ECMA-402 sees them still come from CLDR (`TimeZoneData`), also when a host supplies other offsets; a CLDR id that tzdata does not carry is looked up through the other ids of its CLDR entry.
+
 ## Adding a locale
 
 Every locale of the pinned CLDR release is stored already. A later CLDR release is a data change: bump the pins in `tools/locale-data/pin.txt`, run `tools/LocaleDataGen`, and rerun the locale sweep (`tools/intl-diff/locale-sweep.js`) against a Node release that ships the same CLDR.

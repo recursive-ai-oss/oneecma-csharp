@@ -197,7 +197,7 @@ public class IntlTest262Tests
     private static DecimalNumber Arg(JsonElement args, int i) =>
         args.ValueKind != JsonValueKind.Array || args.GetArrayLength() <= i ? DecimalNumber.NaN : IntlCorpus.Value(args[i].GetString()!);
 
-    private static readonly BclTimeZoneSource Zones = new();
+    private static readonly TzdbSource Zones = TzdbSource.Shared;
 
     // The reference's format() prints U+0020 where its formatToParts keeps the narrow no-break space of the CLDR patterns, and the
     // expected strings were recorded from format(); the two spellings are compared as equal.
