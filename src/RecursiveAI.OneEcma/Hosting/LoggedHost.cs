@@ -147,6 +147,13 @@ internal sealed class Recorder
 
     private List<JsObject>? _known;
 
+    /// <summary>
+    /// Buffers, typed arrays and DataViews the running host function took writable bytes of (<see cref="JsRealm.GetWritableBytes"/>), in
+    /// the order it did. When the function ends, what it may have written is logged as <see cref="OpKind.WriteBytes"/> operations, or, in a
+    /// host function that runs again in a replay, matched with them.
+    /// </summary>
+    internal List<JsObject>? Dirty;
+
     /// <summary>Host call whose nested operations used an operand the log cannot name: its replay runs the host function again.</summary>
     internal bool ForceOpaque;
 
@@ -355,6 +362,47 @@ internal sealed class Recorder
         }
     }
 
+    /// <summary>
+    /// Ends the host function's writes through spans: each object it took writable bytes of is logged as a nested <see cref="OpKind.WriteBytes"/>
+    /// operation holding the bytes now (before the function's own entry, where a replay performs them). A host function that runs
+    /// again in a replay has written for real; its events are consumed instead. A buffer the host made and script never saw has no
+    /// number and is left out: a replay rebuilds it.
+    /// </summary>
+    internal void FlushDirty()
+    {
+        List<JsObject>? list = Dirty;
+        Dirty = null;
+        if (list is null)
+        {
+            return;
+        }
+
+        foreach (JsObject o in list)
+        {
+            if ((HostBuffers.IsHostMade(o) && !TryGetId(o, out _))
+                || !HostBuffers.TryRange(o, out byte[] data, out int start, out int count, out _))
+            {
+                continue;
+            }
+
+            if (Replaying)
+            {
+                Expect(LogTag.Callback);
+                OpCodec.SkipPayload(Reader!);
+                CheckEnd(false);
+                continue;
+            }
+
+            if (!Log.IsReplayable)
+            {
+                return;
+            }
+
+            OpCodec.Write(this, OpKind.WriteBytes, new OpArgs { Realm = Engine!.IndexOf(Agent.Current.Realm), A = JsValue.FromObject(o), Data = new ReadOnlyMemory<byte>(data, start, count) });
+            WriteCallbackEnd(false);
+        }
+    }
+
     internal void WriteCallbackEnd(bool threw)
     {
         Log.Tag(LogTag.CallbackEnd);
@@ -424,7 +472,7 @@ internal sealed class Recorder
                     case LogTag.HostCall when depth == 0:
                         r.Str();
                         byte outcome = r.Next();
-                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint())) || (live && outcome is 0 or 1 or 2 or 5 or 7);
+                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint())) || (live && outcome is 0 or 1 or 2 or 5 or 7 or 8);
                     default:
                         r.SkipBody(t);
                         break;
@@ -478,6 +526,13 @@ internal sealed class Recorder
         {
             Log.Byte((byte)(ForceOpaque ? 6 : 4));
             Log.Varint((ulong)CurrentCall);
+        }
+        else if (!ForceOpaque && result.Ref is JsObject buffer && HostBuffers.IsBufferSource(buffer) && TryGetId(buffer, out int bufferId))
+        {
+            // The host returned a buffer script already owns (the one it filled in place): the result is that object, by number. Its bytes are
+            // what the nested WriteBytes events made them, so the function need not run again.
+            Log.Byte(8);
+            Log.Varint((ulong)bufferId);
         }
         else if (!ForceOpaque && ValueCodec.CanEncode(result))
         {
@@ -630,7 +685,7 @@ internal sealed class Recorder
     }
 
     /// <summary>Reads the outcome of a host call or task settlement and applies it: returns the value, throws the recorded error, or reports an opaque result.</summary>
-    internal static JsValue ReadOutcome(LogReader r, string member, Realm realm, out bool opaque, out long taskId, IReadOnlyList<StackFrameInfo>? scriptFrames = null, JsException? callbackError = null)
+    internal static JsValue ReadOutcome(LogReader r, string member, Realm realm, out bool opaque, out long taskId, IReadOnlyList<StackFrameInfo>? scriptFrames = null, JsException? callbackError = null, Recorder? rec = null)
     {
         opaque = false;
         taskId = -1;
@@ -666,6 +721,12 @@ internal sealed class Recorder
                 return default;
             case 7:
                 return JsValue.Hole;
+            case 8:
+                {
+                    int id = checked((int)r.Varint());
+                    return rec is null ? throw new FormatException("The record log has a buffer result where none can be.") : JsValue.FromObject(rec.ById(id));
+                }
+
             case 5:
                 throw callbackError is not null ? callbackError : new FormatException("The record log says a callback error escaped, but the replay ran no callback that threw.");
             default:

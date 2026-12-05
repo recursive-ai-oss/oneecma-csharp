@@ -27,6 +27,12 @@ internal enum OpKind : byte
 
     /// <summary>CreateRealm with a host-defined global; the factory is host code, so it is never in the log.</summary>
     CreateHostRealm,
+
+    /// <summary>Copies bytes into a buffer, typed array or DataView the host was given (operands: object, offset and bytes).</summary>
+    WriteBytes,
+
+    /// <summary>DetachArrayBuffer (25.1.3.5): the buffer and the detach key.</summary>
+    Detach,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -40,6 +46,11 @@ internal struct OpArgs
     internal string? S1;
     internal string? S2;
     internal int Flag;
+
+    /// <summary>For <see cref="OpKind.WriteBytes"/>: the offset into the object's bytes and the bytes to copy there.</summary>
+    internal int Offset;
+
+    internal ReadOnlyMemory<byte> Data;
 
     /// <summary>For <see cref="OpKind.CreateHostRealm"/>: the host's factory. Never written to the log; a replay uses its own.</summary>
     internal JsGlobalFactory? Factory;
@@ -65,7 +76,8 @@ internal static class OpCodec
         OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum => "A",
         OpKind.Eval => "12",
         OpKind.CreateRealm or OpKind.CreateHostRealm => string.Empty,
-        OpKind.PromiseResolve or OpKind.PromiseReject => "AB",
+        OpKind.PromiseResolve or OpKind.PromiseReject or OpKind.Detach => "AB",
+        OpKind.WriteBytes => "AY",
         _ => throw new FormatException("Unknown operation " + (byte)k + " in the record log."),
     };
 
@@ -120,6 +132,10 @@ internal static class OpCodec
                 case '1': log.Str(a.S1!); break;
                 case '2': log.Str(a.S2!); break;
                 case 'F': log.Byte((byte)a.Flag); break;
+                case 'Y':
+                    log.Varint((ulong)a.Offset);
+                    log.Blob(a.Data.Span);
+                    break;
             }
         }
     }
@@ -149,6 +165,10 @@ internal static class OpCodec
                 case '1': a.S1 = r.Str(); break;
                 case '2': a.S2 = r.Str(); break;
                 case 'F': a.Flag = r.Next(); break;
+                case 'Y':
+                    a.Offset = checked((int)r.Varint());
+                    a.Data = r.Blob();
+                    break;
             }
         }
 
@@ -174,6 +194,10 @@ internal static class OpCodec
                     break;
                 case '1': case '2': r.Str(); break;
                 case 'F': r.Next(); break;
+                case 'Y':
+                    r.Varint();
+                    r.Blob();
+                    break;
             }
         }
 
@@ -303,6 +327,12 @@ public sealed partial class ScriptEngine
                     }
                 }
 
+            case OpKind.WriteBytes:
+                HostBuffers.Write(Target(a), a.Offset, a.Data.Span);
+                return default;
+            case OpKind.Detach:
+                HostBuffers.Detach(Target(a), a.B);
+                return default;
             case OpKind.PromiseResolve:
                 Promises.ResolveWith((PromiseObject)a.A.Ref!, a.B);
                 return default;
@@ -352,6 +382,11 @@ public sealed partial class ScriptEngine
     {
         Recorder rec = _recorder;
         OpArgs args = a;
+        if (kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get)
+        {
+            RealmAt(args.Realm).RequireReady("Operation " + kind);
+        }
+
         Realm realm = RealmAt(args.Realm).Inner;
         JsValue Raw() => Guard(() => Perform(kind, args, token), token, realm);
 
@@ -364,6 +399,14 @@ public sealed partial class ScriptEngine
         // what the host does to it first needs no event, and a replay has no such object to do it to.
         if (kind is OpKind.Get or OpKind.Set or OpKind.Has or OpKind.Delete or OpKind.DefineData or OpKind.DefineAccessor or OpKind.OwnKeys or OpKind.GetPrototypeOf
             && InAgent(() => args.A.Ref is JsObject target && !Recorder.TryGetId(target, out _) && ValueCodec.IsPlain(target)))
+        {
+            return Raw();
+        }
+
+        // A buffer the host made and script never saw is private to the host in the same way. A replay has no such object: it is rebuilt
+        // by the host code that made it, and it crosses (as a result that makes its host function run again) with its bytes as they are.
+        if (kind is OpKind.WriteBytes or OpKind.Detach
+            && InAgent(() => args.A.Ref is JsObject target && HostBuffers.IsHostMade(target) && !Recorder.TryGetId(target, out _)))
         {
             return Raw();
         }
@@ -469,6 +512,53 @@ public sealed partial class ScriptEngine
         finally
         {
             _inHostContinuation = continuation;
+        }
+    }
+
+    /// <summary>
+    /// The host took writable bytes of a buffer source through a span. What it writes is not seen as it happens, so the running host
+    /// function is remembered to log the bytes when it ends (<see cref="Recorder.FlushDirty"/>). Outside a host function there is no such
+    /// end, and the run stops being replayable: the host should use <see cref="JsRealm.WriteBytes"/>, which is an operation of its own.
+    /// </summary>
+    internal void NoteWritable(JsObject o)
+    {
+        Recorder rec = _recorder;
+        if (_configuring || rec.Suspended > 0 || _agent.Diagnosing || _agent.Observing > 0)
+        {
+            return;
+        }
+
+        if (rec.Replaying)
+        {
+            if (rec.LiveDepth > 0)
+            {
+                AddDirty(rec, o);
+            }
+
+            return;
+        }
+
+        if (!rec.Log.IsReplayable)
+        {
+            return;
+        }
+
+        if (rec.InHostFn)
+        {
+            AddDirty(rec, o);
+        }
+        else if (!(HostBuffers.IsHostMade(o) && !Recorder.TryGetId(o, out _)))
+        {
+            NoteNotReplayable("the host took writable bytes of a script buffer outside a host function, where the engine cannot see what it writes (use JsRealm.WriteBytes)");
+        }
+    }
+
+    private static void AddDirty(Recorder rec, JsObject o)
+    {
+        List<JsObject> list = rec.Dirty ??= [];
+        if (!list.Contains(o))
+        {
+            list.Add(o);
         }
     }
 

@@ -143,7 +143,10 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">The script has a syntax error or threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
-        => Engine.EvaluateFrom(this, source, fileName, cancellationToken);
+    {
+        RequireReady("Evaluate");
+        return Engine.EvaluateFrom(this, source, fileName, cancellationToken);
+    }
 
     // ---- creating values ------------------------------------------------------------------------
 
@@ -177,6 +180,7 @@ public sealed partial class JsRealm
     /// <exception cref="ArgumentException">There is no such well-known symbol.</exception>
     public JsValue WellKnownSymbol(string name)
     {
+        RequireReady("WellKnownSymbol");
         ArgumentNullException.ThrowIfNull(name);
         JsValue symbol = _realm.Global.Get("Symbol") is { Ref: JsObject sym } ? sym.Get(name) : default;
         return symbol.IsSymbol ? symbol : throw new ArgumentException("There is no well-known symbol named '" + name + "'.", nameof(name));
@@ -187,6 +191,7 @@ public sealed partial class JsRealm
     /// <param name="message">The message.</param>
     public JsValue NewError(string kind, string message)
     {
+        RequireReady("NewError");
         ArgumentNullException.ThrowIfNull(kind);
         ArgumentNullException.ThrowIfNull(message);
         return Run(() => JsValue.FromObject(_realm.NewError(kind, message)));
@@ -214,6 +219,7 @@ public sealed partial class JsRealm
     /// <returns>The error object; throw it with <c>throw new JsException(JsValue.FromObject(error))</c>.</returns>
     public JsObject NewErrorObject(JsObject prototype, string? name, string message)
     {
+        RequireReady("NewErrorObject");
         ArgumentNullException.ThrowIfNull(prototype);
         ArgumentNullException.ThrowIfNull(message);
         return Run(() =>
@@ -436,6 +442,13 @@ public sealed partial class JsRealm
     public void DefineData(JsObject target, JsValue key, JsValue value, JsAttributes attributes = JsAttributes.All)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (IsBuilding)
+        {
+            // Inside a global factory: host code that runs again in a replay and is never logged; the realm has no global or built-ins to guard with.
+            target.DefinePropertyOrThrow(Ops.ToPropertyKey(key), PropertyDescriptor.Data(value, ToFlags(attributes)));
+            return;
+        }
+
         if (key.IsString)
         {
             Engine.HostOp(OpKind.DefineData, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = key.AsString, B = value, Flag = (int)attributes });
@@ -459,6 +472,12 @@ public sealed partial class JsRealm
     public void DefineAccessor(JsObject target, JsValue key, JsObject? getter, JsObject? setter, JsAttributes attributes = JsAttributes.Configurable)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (IsBuilding)
+        {
+            target.DefinePropertyOrThrow(Ops.ToPropertyKey(key), PropertyDescriptor.Accessor(getter is null ? default : JsValue.FromObject(getter), setter is null ? default : JsValue.FromObject(setter), ToFlags(attributes) & ~PropFlags.Writable));
+            return;
+        }
+
         if (key.IsString)
         {
             Engine.HostOp(OpKind.DefineAccessor, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = key.AsString, B = getter is null ? default : JsValue.FromObject(getter), C = setter is null ? default : JsValue.FromObject(setter), Flag = (int)attributes });

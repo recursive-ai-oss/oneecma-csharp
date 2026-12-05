@@ -251,13 +251,35 @@ public sealed partial class JsInterface
     {
         ArgumentNullException.ThrowIfNull(target);
         JsObject proto = newTarget is null ? Prototype : PrototypeFor(newTarget);
-        Realm.Engine.ChargeAllocation(64 + (32L * _instanceMembers.Count));
+        // Web IDL 3.7.3: the unforgeable members of every inherited interface are own properties of the instance too, base interfaces first.
+        // A member a derived interface redefines under the same key replaces the inherited one.
+        var chain = new List<JsInterface>();
+        for (JsInterface? i = this; i is not null; i = i.Parent)
+        {
+            chain.Insert(0, i);
+        }
+
+        int members = 0;
+        foreach (JsInterface i in chain)
+        {
+            members += i._instanceMembers.Count;
+        }
+
+        Realm.Engine.ChargeAllocation(64 + (32L * members));
         JsHostObject o = _logged is { } h && !_def.IsGlobal ? new JsLegacyHostObject(proto, target, h, false) : new JsHostObject(proto, target);
         o.Brand = Brand;
         o.Interface = this;
-        foreach (InstanceMember m in _instanceMembers)
+        for (int c = 0; c < chain.Count; c++)
         {
-            Install(o, m);
+            foreach (InstanceMember m in chain[c]._instanceMembers)
+            {
+                if (c < chain.Count - 1 && HasLaterMember(chain, c, m))
+                {
+                    continue;
+                }
+
+                Install(o, m);
+            }
         }
 
         if (_def.IsGlobal)
@@ -267,6 +289,22 @@ public sealed partial class JsInterface
 
         Realm.Remember(target, o);
         return o;
+    }
+
+    private static bool HasLaterMember(List<JsInterface> chain, int level, InstanceMember m)
+    {
+        for (int j = level + 1; j < chain.Count; j++)
+        {
+            foreach (InstanceMember other in chain[j]._instanceMembers)
+            {
+                if (other.Key.Equals(m.Key))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static void Install(JsObject o, InstanceMember m)
@@ -639,10 +677,10 @@ public sealed partial class JsInterface
     }
 
     /// <summary>Creates an empty <c>Map</c> of this realm to use as the backing store of a maplike object.</summary>
-    public JsObject NewBackingMap() => Realm.Run(() => Ops.Construct(Realm.Inner.Intrinsics["%Map%"], []));
+    public JsObject NewBackingMap() => Realm.RunReady("NewBackingMap", () => Ops.Construct(Realm.Inner.Intrinsics["%Map%"], []));
 
     /// <summary>Creates an empty <c>Set</c> of this realm to use as the backing store of a setlike object.</summary>
-    public JsObject NewBackingSet() => Realm.Run(() => Ops.Construct(Realm.Inner.Intrinsics["%Set%"], []));
+    public JsObject NewBackingSet() => Realm.RunReady("NewBackingSet", () => Ops.Construct(Realm.Inner.Intrinsics["%Set%"], []));
 
     /// <summary>
     /// Declares a maplike interface (3.7.11): <c>size</c>, <c>entries</c>, <c>keys</c>, <c>values</c>, <c>forEach</c>, <c>get</c>, <c>has</c>,
