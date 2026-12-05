@@ -107,7 +107,8 @@ public sealed class JsPromise
 public sealed partial class JsRealm
 {
     private readonly Realm _realm;
-    private readonly Dictionary<Type, JsHostTypeState> _hostTypes = [];
+    private Dictionary<Type, JsHostTypeState>? _hostTypesTable;
+    private Dictionary<Type, JsHostTypeState> _hostTypes => _hostTypesTable ??= [];
     // A weak table owns a finalizable object, which makes creating it (and every collection that sees it) slow; most realms never wrap a .NET object.
     private ConditionalWeakTable<object, JsHostObject>? _wrapperTable;
 

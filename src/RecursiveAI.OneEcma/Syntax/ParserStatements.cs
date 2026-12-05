@@ -33,7 +33,7 @@ internal sealed partial class Parser
         internal bool UsesThis;
         internal bool UsesArguments;
         internal bool HasDirectEval;
-        internal List<LabelInfo> Labels = [];
+        internal List<LabelInfo>? Labels;
         internal int LoopDepth;
         internal int BreakDepth;
         internal bool InParameters;
@@ -659,7 +659,12 @@ internal sealed partial class Parser
 
     private void MarkLoopLabels(int statementStart)
     {
-        List<LabelInfo> labels = _fn.Labels;
+        List<LabelInfo>? labels = _fn.Labels;
+        if (labels is null)
+        {
+            return;
+        }
+
         int target = statementStart;
         for (int i = labels.Count - 1; i >= 0; i--)
         {
@@ -900,7 +905,7 @@ internal sealed partial class Parser
         if (label is not null)
         {
             LabelInfo? found = null;
-            foreach (LabelInfo l in _fn.Labels)
+            foreach (LabelInfo l in _fn.Labels ?? [])
             {
                 if (l.Name == label.Name)
                 {
@@ -1111,7 +1116,7 @@ internal sealed partial class Parser
         Advance();
         Advance(); // ':'
         var labelNode = new Identifier(t.Start, t.End, t.Text!);
-        foreach (LabelInfo l in _fn.Labels)
+        foreach (LabelInfo l in _fn.Labels ?? [])
         {
             if (l.Name == t.Text)
             {
@@ -1120,7 +1125,7 @@ internal sealed partial class Parser
         }
 
         var info = new LabelInfo { Name = t.Text!, LabelStart = start, BodyStart = _tok.Start };
-        _fn.Labels.Add(info);
+        (_fn.Labels ??= []).Add(info);
         StmtCtx inner = ctx is StmtCtx.List or StmtCtx.LabelledInList ? StmtCtx.LabelledInList : StmtCtx.LabelledInSingle;
         Node body;
         if (Is(TokenType.Function))
