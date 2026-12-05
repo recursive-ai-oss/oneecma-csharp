@@ -6,9 +6,9 @@ namespace RecursiveAI.OneEcma.Tests;
 /// <summary>An engine with the sample order service installed as <c>api</c>, as the host-boundary tests and golden cases use it.</summary>
 internal sealed class HostFixture
 {
-    internal HostFixture()
+    internal HostFixture(ExecutionMode mode = ExecutionMode.Fast)
     {
-        Engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { Fuel = 50_000_000, MaxAllocatedBytes = 128L << 20 }, Configure = Setup });
+        Engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { Fuel = 50_000_000, MaxAllocatedBytes = 128L << 20 }, Configure = Setup, Mode = mode });
         Realm = Engine.MainRealm;
     }
 

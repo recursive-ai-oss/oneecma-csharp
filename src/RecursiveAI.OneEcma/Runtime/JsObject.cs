@@ -644,6 +644,42 @@ public class JsObject
     /// <summary>True when own properties live only in the shape and slots (no exotic [[GetOwnProperty]]).</summary>
     internal virtual bool IsPlainStorage => true;
 
+    /// <summary>
+    /// True when this is an ordinary object (no exotic keys, nothing deferred) that has no enumerable string-keyed own property, so a
+    /// for-in walk reaching it would find nothing to yield (ECMA-262 14.7.5.9 EnumerateObjectProperties). False when unsure.
+    /// </summary>
+    internal bool HasNoEnumerableStringKeys()
+    {
+        if ((Lazy && Shape.Pending is null) || !IsPlainStorage || (GetType() != typeof(JsObject) && this is not ObjectPrototypeObject))
+        {
+            return false;
+        }
+
+        Shape sh = Shape;
+        if (sh.IsDictionary)
+        {
+            for (int i = 0; i < sh.Count; i++)
+            {
+                if (!sh.IsDeleted(i) && sh.KeyAt(i).Ref is string && (sh.FlagsOfSlot(i) & PropFlags.Enumerable) != 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        for (Shape? c = sh; c is not null && c.Parent is not null; c = c.Parent)
+        {
+            if (c.Key.Ref is string && (c.Flags & PropFlags.Enumerable) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>OrdinaryDelete (10.1.10.1).</summary>
     internal virtual bool Delete(PropertyKey key)
     {
@@ -693,6 +729,35 @@ public class JsObject
     internal virtual void OwnKeys(List<PropertyKey> keys)
     {
         Shape.Pending?.Complete();
+        if (Shape.DigitKeys == 0)
+        {
+            // No integer-like key exists, so creation order is the order; only symbols have to move behind the strings.
+            int start = keys.Count;
+            Shape.CollectKeys(keys);
+            List<PropertyKey>? symbols = null;
+            int w = start;
+            for (int i = start; i < keys.Count; i++)
+            {
+                PropertyKey k = keys[i];
+                if (k.Ref is string)
+                {
+                    keys[w++] = k;
+                }
+                else
+                {
+                    (symbols ??= []).Add(k);
+                }
+            }
+
+            if (symbols is not null)
+            {
+                keys.RemoveRange(w, keys.Count - w);
+                keys.AddRange(symbols);
+            }
+
+            return;
+        }
+
         var all = new List<PropertyKey>(Shape.LiveCount);
         Shape.CollectKeys(all);
         AppendOrdered(all, keys);

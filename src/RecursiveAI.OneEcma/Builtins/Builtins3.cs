@@ -6,8 +6,9 @@ namespace RecursiveAI.OneEcma;
 internal sealed class ForInState
 {
     private JsObject? _current;
-    private readonly HashSet<string> _visited = new(StringComparer.Ordinal);
+    private HashSet<string>? _visited;
     private List<PropertyKey>? _keys;
+    private List<string>? _vanished;
     private int _pos;
 
     internal ForInState(JsValue v)
@@ -29,17 +30,19 @@ internal sealed class ForInState
             while (_pos < _keys.Count)
             {
                 PropertyKey k = _keys[_pos++];
-                if (k.Ref is not string s || _visited.Contains(s))
+                // Until the walk leaves its first object nothing can have been visited before, so the set is not built yet.
+                if (k.Ref is not string s || (_visited is not null && _visited.Contains(s)))
                 {
                     continue;
                 }
 
                 if (!_current.GetOwnProperty(k, out PropertyDescriptor d))
                 {
+                    (_vanished ??= []).Add(s);
                     continue;
                 }
 
-                _visited.Add(s);
+                _visited?.Add(s);
                 if (d.Enumerable)
                 {
                     key = s;
@@ -47,7 +50,39 @@ internal sealed class ForInState
                 }
             }
 
-            _current = _current.GetPrototypeOf();
+            JsObject? next = _current.GetPrototypeOf();
+            if (_visited is null)
+            {
+                // 14.7.5.9: a key of this object hides the same key further up, whether or not it is enumerable. When nothing further up
+                // has an enumerable key (Object.prototype never does) there is nothing to hide, so the set is skipped and the walk ends.
+                bool more = false;
+                for (JsObject? p = next; p is not null; p = p.GetPrototypeOf())
+                {
+                    if (!p.HasNoEnumerableStringKeys())
+                    {
+                        more = true;
+                        break;
+                    }
+                }
+
+                if (!more)
+                {
+                    _current = null;
+                    break;
+                }
+
+                // The keys this object contributed are those that still existed when their turn came.
+                _visited = new HashSet<string>(StringComparer.Ordinal);
+                foreach (PropertyKey pk in _keys)
+                {
+                    if (pk.Ref is string ks && (_vanished is null || !_vanished.Contains(ks)))
+                    {
+                        _visited.Add(ks);
+                    }
+                }
+            }
+
+            _current = next;
             _keys = null;
         }
 

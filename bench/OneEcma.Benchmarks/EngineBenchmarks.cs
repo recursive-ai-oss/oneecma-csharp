@@ -56,11 +56,19 @@ public class EngineBenchmarks
     [Benchmark(Baseline = true)]
     public string JintRun() => new global::Jint.Engine().Evaluate(_source).ToString();
 
-    /// <summary>This engine.</summary>
+    /// <summary>This engine in its default (fast) mode.</summary>
     [Benchmark]
     public string OneEcma()
     {
         var engine = new ScriptEngine();
+        return engine.ToDisplayString(engine.Evaluate(_source));
+    }
+
+    /// <summary>This engine in friendly mode, for comparison with the fast row.</summary>
+    [Benchmark]
+    public string OneEcmaFriendly()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Mode = ExecutionMode.Friendly });
         return engine.ToDisplayString(engine.Evaluate(_source));
     }
 }
