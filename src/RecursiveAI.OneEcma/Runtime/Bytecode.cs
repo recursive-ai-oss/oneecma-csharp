@@ -22,7 +22,7 @@ internal enum Op : byte
 
     // properties
     GetProp, SetProp, GetElem, SetElem, GetMethod, GetElemMethod, DeleteProp, DeleteElem,
-    GetSuper, GetSuperElem, SetSuper, SetSuperElem, ToPropKey,
+    GetSuper, GetSuperElem, SetSuper, SetSuperElem, ToPropKey, SuperRefElem, GlobalUnbound,
     PrivateGet, PrivateSet, PrivateIn,
     In, InstanceOf,
 
@@ -395,6 +395,9 @@ internal sealed class Frame
     internal JsValue Completion;
     internal int Base;
     internal bool AwaitedInStar;
+
+    /// <summary>True while a <c>return</c> resumption of an async <c>yield*</c> is being awaited (27.6.3.7 AsyncGeneratorUnwrapYieldResumption).</summary>
+    internal bool StarUnwrap;
     internal ResumeMode StarMode;
     internal bool RawYield;
 
@@ -485,6 +488,7 @@ internal sealed class Frame
             f.IsConstruct = false;
             f.NativeCallerNew = false;
             f.AwaitedInStar = false;
+            f.StarUnwrap = false;
             f.RawYield = false;
             f.ArgOff = 0;
             f.ArgCount = 0;

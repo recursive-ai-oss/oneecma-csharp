@@ -81,6 +81,29 @@ internal readonly record struct PatternToken(char Letter, int Count, string Lite
             tokens.Add(new PatternToken('\0', 0, lit.ToString()));
         }
 
+        // CLDR 42 and later put a narrow no-break space (U+202F) between the time and the day period. Web content still
+        // splits and compares these strings on a plain space, so the space next to the day period is written as U+0020.
+        for (int t = 0; t < tokens.Count; t++)
+        {
+            if (tokens[t].IsField || tokens[t].Literal.IndexOf('\u202f', StringComparison.Ordinal) < 0)
+            {
+                continue;
+            }
+
+            string text = tokens[t].Literal;
+            if (t > 0 && tokens[t - 1].Letter is 'a' or 'b' or 'B' && text[0] == '\u202f')
+            {
+                text = " " + text[1..];
+            }
+
+            if (t + 1 < tokens.Count && tokens[t + 1].Letter is 'a' or 'b' or 'B' && text[^1] == '\u202f')
+            {
+                text = text[..^1] + " ";
+            }
+
+            tokens[t] = tokens[t] with { Literal = text };
+        }
+
         return tokens;
     }
 

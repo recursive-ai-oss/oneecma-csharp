@@ -368,8 +368,8 @@ internal sealed class Generator(string json, string common, string ucd, string t
 
                 string type = (string?)c.Attribute("type") ?? "standard";
 
-                // Of the root file only the search rules are kept; eor, emoji and the Han tailorings are not supported collations.
-                if (lang == "root" && type != "search")
+                // Of the root file the search and European ordering rules are kept; emoji and the Han tailorings are not supported collations.
+                if (lang == "root" && type is not ("search" or "eor"))
                 {
                     continue;
                 }

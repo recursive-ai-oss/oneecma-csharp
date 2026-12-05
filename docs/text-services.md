@@ -50,7 +50,7 @@ Both are provided. `Compare` is the primary entry point. Sort keys exist because
 ### Known gaps
 
 - **Han** orders by code point (implicit weights), not by radical and stroke as the CLDR root does. The Node differential and the conformance files do not exercise it.
-- Backwards secondary weights (fr-CA), `[reorder]` of scripts, and the draft `eor` and Han-specific collations are not supported. The six locales do not need them.
+- Backwards secondary weights (fr-CA), `[reorder]` other than `[reorder others digit]`, and Han-specific collations are not supported; the `eor` collation is. The six locales do not need them.
 - A tailoring whose reference adds more than 4095 primaries (or 255 secondaries or tertiaries) between two root weights would collide; the stored rules add at most a few.
 - `maxVariable` is fixed at punctuation.
 
