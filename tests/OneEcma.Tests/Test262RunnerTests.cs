@@ -70,8 +70,8 @@ public class Test262RunnerTests
     public void ScopeSkipsLaterEditionFeaturesOnly()
     {
         Scope s = LoadScope();
-        Assert.Equal("Temporal", s.FindOutOfScopeFeature(["Symbol", "Temporal"]));
-        Assert.Null(s.FindOutOfScopeFeature(["upsert", "json-parse-with-source", "iterator-sequencing", "uint8array-base64", "Math.sumPrecise", "Error.isError", "Array.fromAsync", "IsHTMLDDA"]));
+        Assert.Equal("ShadowRealm", s.FindOutOfScopeFeature(["Symbol", "ShadowRealm"]));
+        Assert.Null(s.FindOutOfScopeFeature(["upsert", "json-parse-with-source", "iterator-sequencing", "uint8array-base64", "Math.sumPrecise", "Error.isError", "Array.fromAsync", "IsHTMLDDA", "Temporal", "Intl.Era-monthcode", "explicit-resource-management"]));
     }
 
     [Theory]

@@ -403,6 +403,7 @@ internal sealed partial class Parser
 
         Scope parentScope = _scope;
         Scope scope = PushScope(ScopeKind.Function, start);
+        scope.IsArrowFunction = true;
         // Scopes created while parsing the cover (nested functions in defaults) belong inside the arrow.
         List<Scope> siblings = parentScope.Children;
         for (int i = snap.ChildIndex; i < siblings.Count - 1; i++)

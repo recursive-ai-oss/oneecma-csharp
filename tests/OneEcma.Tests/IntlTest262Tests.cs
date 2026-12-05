@@ -338,7 +338,7 @@ public class IntlTest262Tests
 
                         break;
                     case "resolvedOptions":
-                        return c.GetProperty("prop").GetString() switch { "locale" => r.Locale, "style" => r.Style, "numeric" => r.Numeric, "numberingSystem" => RelativeTimeFormatService.NumberingSystem, _ => null };
+                        return c.GetProperty("prop").GetString() switch { "locale" => r.Locale, "style" => r.Style, "numeric" => r.Numeric, "numberingSystem" => r.NumberingSystem, _ => null };
                 }
 
                 break;
@@ -408,7 +408,7 @@ public class IntlTest262Tests
                         {
                             "locale" => f.Locale,
                             "calendar" => f.Calendar,
-                            "numberingSystem" => DateTimeFormatService.NumberingSystem,
+                            "numberingSystem" => f.NumberingSystem,
                             "timeZone" => f.TimeZone,
                             "hourCycle" => f.HourCycle,
                             "weekday" => f.Weekday,

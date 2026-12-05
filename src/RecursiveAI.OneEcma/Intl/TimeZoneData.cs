@@ -65,6 +65,21 @@ internal static class TimeZoneData
         return s_identifiers!.TryGetValue(id.ToLowerInvariantAscii(), out string? identifier) ? identifier : null;
     }
 
+    /// <summary>
+    /// The primary identifier of the zone <paramref name="id"/> belongs to when every tzdata link is followed, <c>CST6CDT</c> included
+    /// (ECMA-402 time zone identifiers: two ids name the same zone when their primary identifiers are equal); null when unknown.
+    /// </summary>
+    internal static string? PrimaryOf(string id)
+    {
+        IReadOnlyList<string> set = AliasesOf(id);
+        if (set.Count == 0)
+        {
+            return Canonicalize(id);
+        }
+
+        return set[0] is "Etc/UTC" or "Etc/GMT" ? "UTC" : set[0];
+    }
+
     /// <summary>True when the identifier is an offset time zone such as <c>+05:30</c>.</summary>
     internal static bool IsOffsetId(string id) => id.Length > 0 && id[0] is '+' or '-';
 
@@ -108,7 +123,8 @@ internal static class TimeZoneData
                 {
                     identifiers[alias.ToLowerInvariantAscii()] = alias;
                     aliasSets[alias.ToLowerInvariantAscii()] = aliases;
-                    map[alias.ToLowerInvariantAscii()] = canonical;
+                    // The four legacy US rule zones stay zones of their own for Intl, as in ICU-based engines (see PrimaryOf for tzdata's links).
+                    map[alias.ToLowerInvariantAscii()] = alias is "EST5EDT" or "CST6CDT" or "MST7MDT" or "PST8PDT" ? alias : canonical;
                 }
             }
 

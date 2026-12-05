@@ -46,19 +46,20 @@ internal sealed partial class DateTimeFormatService
         ResolvedLocale r = LocaleResolver.Resolve(locales, ["ca", "hc", "nu"], optionKeys, (_, key) => key switch
         {
             "ca" => ["gregory", "iso8601"],
-            "nu" => ["latn"],
+            "nu" => NumberingSystems.ResolveOrder,
             _ => ["", "h11", "h12", "h23", "h24"],
         }, defaultLocale);
         string localeTag = r.Locale;
         if (options.Hour12 is not null)
         {
             // An hour12 option overrides the hc keyword of the locale, which then does not show in the resolved locale.
-            localeTag = LocaleResolver.Resolve(locales, ["ca", "nu"], optionKeys, (_, key) => key == "ca" ? ["gregory", "iso8601"] : ["latn"], defaultLocale).Locale;
+            localeTag = LocaleResolver.Resolve(locales, ["ca", "nu"], optionKeys, (_, key) => key == "ca" ? ["gregory", "iso8601"] : NumberingSystems.ResolveOrder, defaultLocale).Locale;
         }
 
         var svc = new DateTimeFormatService(zones)
         {
             Locale = localeTag,
+            NumberingSystem = r.Keys.TryGetValue("nu", out string? nuKey) && nuKey.Length > 0 ? nuKey : "latn",
             _dataLocale = r.DataLocale,
             _data = CldrData.GetLocale(r.DataLocale),
             _origin = new Origin(locales, options, defaultLocale, defaultTimeZone, zones, zoned),

@@ -10,13 +10,9 @@ root language
 # Features of later editions or unfinished proposals. Tests that list one are skipped by
 # feature, not counted as failures. Everything in the current edition, Annex B and the
 # finished 2026 proposals (upsert, JSON.parse source text access, iterator sequencing,
-# Uint8Array base64, Math.sumPrecise, Error.isError, Array.fromAsync) stays in scope.
-feature-out explicit-resource-management | finished, but part of the next edition
-feature-out iterator-chunking | finished, but part of the next edition
-feature-out iterator-includes | finished, but part of the next edition
-feature-out Iterator.prototype.join | finished, but part of the next edition
-feature-out joint-iteration | finished, but part of the next edition
-feature-out Atomics.pause | finished, but part of the next edition
+# Uint8Array base64, Math.sumPrecise, Error.isError, Array.fromAsync) stays in scope, as do
+# the finished proposals of the next edition, Temporal included: explicit resource management,
+# iterator chunking, includes and join, joint iteration and Atomics.pause.
 feature-out ShadowRealm | proposal below stage 4
 feature-out decorators | proposal below stage 4
 feature-out source-phase-imports | proposal below stage 4

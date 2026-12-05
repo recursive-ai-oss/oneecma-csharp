@@ -38,8 +38,8 @@ public class IntlOptionsTests
         var options = new NumberFormatOptions { NumberingSystem = value };
         if (ok)
         {
-            // Well formed but unsupported systems fall back to Latin digits.
-            Assert.Equal("latn", NumberFormatService.Create(["en"], options, "en-US").NumberingSystem);
+            // Well formed systems are used when supported (arab) and fall back to Latin digits otherwise.
+            Assert.Equal(value == "arab" ? "arab" : "latn", NumberFormatService.Create(["en"], options, "en-US").NumberingSystem);
         }
         else
         {

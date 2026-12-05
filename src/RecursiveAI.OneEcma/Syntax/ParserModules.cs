@@ -210,7 +210,8 @@ internal sealed partial class Parser
     private List<ImportAttribute> ParseImportAttributes()
     {
         var attrs = new List<ImportAttribute>();
-        if (!(Is(TokenType.With) && !_tok.NewlineBefore))
+        // 16.2.2: AttributesKeyword is plain `with`; only the retired `assert` form had [no LineTerminator here].
+        if (!Is(TokenType.With))
         {
             return attrs;
         }

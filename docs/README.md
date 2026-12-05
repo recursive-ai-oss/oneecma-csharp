@@ -16,7 +16,7 @@ These files describe behaviour the specifications leave open, the formats the en
 - [stack-traces.md](stack-traces.md): the `err.stack` format and the frames of a report.
 - [error-help.md](error-help.md): how the `= help:` line of a runtime report is chosen, and the idiom table.
 - [syntax-messages.md](syntax-messages.md): the wording of every syntax and early error, with the script that produces it.
-- [record-log.md](record-log.md): the record log (version 1) that makes runs replayable.
+- [record-log.md](record-log.md): the record log (version 2) that makes runs replayable.
 
 ## Language and built-ins
 
@@ -29,6 +29,7 @@ These files describe behaviour the specifications leave open, the formats the en
 - [collections-proxy.md](collections-proxy.md): `Map`, `Set`, weak references, `Reflect` and `Proxy`.
 - [date.md](date.md): `Date` parsing, formatting and time zones.
 - [temporal.md](temporal.md): `Temporal`: the types, the host seam for zones and the clock, limits, formatting, and the choices the specification leaves open.
+- [resource-management.md](resource-management.md): `using`, `DisposableStack`, `SuppressedError`, iterator chunks, windows, includes, join, zip and `Atomics.pause`.
 - [regexp.md](regexp.md): the RegExp engine, its limits and Unicode data.
 
 ## Intl and Unicode

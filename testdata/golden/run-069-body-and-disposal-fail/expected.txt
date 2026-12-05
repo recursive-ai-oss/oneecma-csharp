@@ -1,0 +1,14 @@
+error[SuppressedError]: An error was suppressed during disposal
+ --> case.js:4:1
+  |
+2 |   using conn = { [Symbol.dispose]() { throw new Error("close failed"); } };
+  |   ------------------------------------------------------------------------ `conn` is disposed when its scope exits
+3 |   conn.x.y;
+4 | }
+  | ^
+  |
+  = help: a SuppressedError holds the later error in `.error` and the earlier ones in `.suppressed`; fix the first error in the list, the later ones may follow from it
+  = note: disposal failed 2 times; the errors, in the order they happened:
+  = note:   1. TypeError: Cannot read properties of undefined (reading 'y') at case.js:3:3
+  = note:   2. Error: close failed (disposing `conn`) at case.js:2:49
+  = stack: f (case.js:4) ← <top-level> (case.js:5)

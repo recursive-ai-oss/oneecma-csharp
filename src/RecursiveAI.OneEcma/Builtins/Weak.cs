@@ -257,7 +257,7 @@ internal sealed class FinalizationRegistryObject : JsObject
         }
 
         _cleanupQueued = true;
-        agent.EnqueueJob(() => RunCleanup(agent));
+        agent.EnqueueJob(() => RunCleanup(agent), cleanup: true);
     }
 
     private void RunCleanup(Agent agent)

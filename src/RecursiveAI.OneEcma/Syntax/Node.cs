@@ -233,6 +233,12 @@ public enum VarKind
 
     /// <summary><c>const</c>.</summary>
     Const,
+
+    /// <summary><c>using</c>: a constant binding whose resource is disposed when the scope exits.</summary>
+    Using,
+
+    /// <summary><c>await using</c>: like <see cref="Using"/>, disposed asynchronously.</summary>
+    AwaitUsing,
 }
 
 /// <summary>Where a <see cref="FunctionNode"/> appears.</summary>

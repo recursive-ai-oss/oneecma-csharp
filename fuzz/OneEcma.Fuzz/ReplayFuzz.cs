@@ -258,6 +258,12 @@ internal static class ReplayFuzz
                 Interlocked.Increment(ref _limits);
             }
 
+            // Showing an object runs its toString, which is an entry call of the log; when it hit a limit the replay's last entry ends in that limit too.
+            if (original.StartsWith("value, display hit ", StringComparison.Ordinal) && replayed.StartsWith("limit " + original["value, display hit ".Length..] + ":", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
             return replayed == original ? null : "replay differs\n--- recorded\n" + original + "\n--- replayed\n" + replayed;
         }
         catch (Exception e) when (e is not OperationCanceledException)

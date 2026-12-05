@@ -128,7 +128,7 @@ internal static partial class Temporal
         if (a == b) return true;
         bool oa = IsOffsetZone(a), ob = IsOffsetZone(b);
         if (oa || ob) return oa && ob && TimeZoneData.OffsetOf(a) == TimeZoneData.OffsetOf(b);
-        string? ca = TimeZoneData.Canonicalize(a), cb = TimeZoneData.Canonicalize(b);
+        string? ca = TimeZoneData.PrimaryOf(a), cb = TimeZoneData.PrimaryOf(b);
         return ca is not null && ca == cb;
     }
 

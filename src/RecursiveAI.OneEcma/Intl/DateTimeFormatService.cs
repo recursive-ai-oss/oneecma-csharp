@@ -62,8 +62,8 @@ internal sealed partial class DateTimeFormatService
     /// <summary>The resolved calendar: <c>gregory</c> or <c>iso8601</c>.</summary>
     internal string Calendar { get; private set; } = "gregory";
 
-    /// <summary>Always <c>latn</c>.</summary>
-    internal static string NumberingSystem => "latn";
+    /// <summary>The resolved numbering system.</summary>
+    internal string NumberingSystem { get; private set; } = "latn";
 
     /// <summary>The canonical time zone id (an IANA name, <c>UTC</c> or an offset such as <c>+05:30</c>).</summary>
     internal string TimeZone { get; private set; } = "UTC";
@@ -173,18 +173,27 @@ internal sealed partial class DateTimeFormatService
     internal List<DateTimePart> FormatWith(List<PatternToken> tokens, double t, LocalFields f, string? source)
     {
         var parts = new List<DateTimePart>(tokens.Count);
-        foreach (PatternToken tok in tokens)
+        bool latin = NumberingSystem == "latn";
+        for (int i = 0; i < tokens.Count; i++)
         {
+            PatternToken tok = tokens[i];
             if (!tok.IsField)
             {
-                parts.Add(new DateTimePart("literal", tok.Literal, source));
+                string literal = tok.Literal;
+                if (!latin && i + 1 < tokens.Count && tokens[i + 1] is { IsField: true, Letter: 'S' } && NumberingSystems.SymbolsOf(NumberingSystem) is { } own && literal == ".")
+                {
+                    // The decimal separator in front of fractional seconds belongs to the numbering system.
+                    literal = own[0];
+                }
+
+                parts.Add(new DateTimePart("literal", literal, source));
                 continue;
             }
 
             (string type, string value) = Field(tok, f);
             if (value.Length > 0)
             {
-                parts.Add(new DateTimePart(type, value, source));
+                parts.Add(new DateTimePart(type, latin ? value : NumberingSystems.MapDigits(value, NumberingSystem), source));
             }
         }
 

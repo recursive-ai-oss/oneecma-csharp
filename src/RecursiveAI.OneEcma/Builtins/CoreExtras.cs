@@ -73,7 +73,8 @@ internal static partial class Builtins
         // ECMA-262 20.5.2.1 Error.isError ( arg ): true for objects with an [[ErrorData]] internal slot.
         r.Method(r.Intrinsics["%Error%"], "isError", 1, (t, a, nt) => Ops.Bool(A(a, 0).Ref is JsError));
 
-        // ECMA-262 27.2.4.8 Promise.try ( callbackfn, ...args )
+        // ECMA-262 27.5.4.8 Promise.try ( callback, ...args ): the callback runs before any capability exists; only a throw makes one,
+        // and a normal result goes through PromiseResolve(C, result), so a promise of the same constructor comes back as is.
         r.Method(r.PromiseConstructor, "try", 1, (t, a, nt) =>
         {
             if (!t.IsObject)
@@ -81,7 +82,6 @@ internal static partial class Builtins
                 throw Errors.Type("Promise.try called on non-object");
             }
 
-            PromiseCapability cap = Promises.NewCapability(t);
             JsValue status;
             try
             {
@@ -90,12 +90,12 @@ internal static partial class Builtins
             }
             catch (JsException e)
             {
+                PromiseCapability cap = Promises.NewCapability(t);
                 Ops.Call(cap.Reject, default, [e.Value]);
                 return JsValue.FromObject(cap.Promise);
             }
 
-            Ops.Call(cap.Resolve, default, [status]);
-            return JsValue.FromObject(cap.Promise);
+            return JsValue.FromObject(Promises.PromiseResolve(t, status));
         });
     }
 }
