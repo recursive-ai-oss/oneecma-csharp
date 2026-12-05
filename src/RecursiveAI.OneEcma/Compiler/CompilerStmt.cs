@@ -15,6 +15,20 @@ internal sealed partial class Compiler
 {
     // ---- statements ---------------------------------------------------------------------------
 
+    /// <summary>Scopes that own using declarations keep their environment: the disposal region unwinds through it.</summary>
+    private static bool HasUsing(IEnumerable<Node> list)
+    {
+        foreach (Node s in list)
+        {
+            if (s is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void Statements(IEnumerable<Node> list, (int Start, int End)? closer = null)
     {
         List<Node> items = list as List<Node> ?? [.. list];
@@ -257,11 +271,11 @@ internal sealed partial class Compiler
 
     private void Block(BlockStatement b, List<string>? labels)
     {
-        CScope? cs = EnterScope(b.Scope);
+        CScope? cs = EnterScope(b.Scope, canElide: !HasUsing(b.Body));
         Control? c = null;
         if (cs is not null)
         {
-            c = new Control { Kind = Control.K.Scope };
+            c = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
             _f.Controls.Add(c);
         }
 
@@ -317,7 +331,7 @@ internal sealed partial class Compiler
         switch (r.Kind)
         {
             case RefKind.Local:
-                Emit(Op.StoreSlot, r.Hops, r.Slot);
+                Emit(r.Var is not null ? Op.StoreLocal : Op.StoreSlot, r.Var is not null ? r.Slot : r.Hops, r.Var is not null ? 0 : r.Slot);
                 break;
             case RefKind.Global:
                 Emit(Op.StoreGlobal, NameConst(name), 0);
@@ -335,6 +349,11 @@ internal sealed partial class Compiler
         {
             if (ReferenceEquals(cs, varScope))
             {
+                if (cs.Elided && cs.Locals!.TryGetValue(name, out FrameVar? fv))
+                {
+                    return new Ref { Kind = RefKind.Local, Slot = fv.Index, BindingKind = fv.Kind, Name = name, Var = fv };
+                }
+
                 if (cs.Info is not null && cs.Slots!.TryGetValue(name, out int slot))
                 {
                     return new Ref { Kind = RefKind.Local, Hops = hops, Slot = slot, BindingKind = cs.Info.Kinds[slot], Name = name };
@@ -458,6 +477,11 @@ internal sealed partial class Compiler
 
     // ---- loops --------------------------------------------------------------------------------
 
+    /// <summary>
+    /// True when the scope contains a direct eval or any scope that makes a function or class (a closure could capture its bindings).
+    /// Answered once per scope: the answer for a scope is the answer for its children plus its own, and asking again for every nested
+    /// scope would walk each subtree once per level of nesting.
+    /// </summary>
     private static bool ScopeHasClosures(Scope? s)
     {
         if (s is null)
@@ -465,37 +489,60 @@ internal sealed partial class Compiler
             return false;
         }
 
-        if (s.ContainsDirectEval)
+        if (s.ClosuresBelow is { } known)
         {
-            return true;
+            return known;
         }
 
-        var stack = new Stack<Scope>(s.Children);
+        // Post-order over the children without recursion: a scope is settled when all its children are.
+        var stack = new Stack<(Scope Scope, int Next)>();
+        stack.Push((s, 0));
         while (stack.Count > 0)
         {
-            Scope c = stack.Pop();
-            if (c.Kind is ScopeKind.Function or ScopeKind.Class or ScopeKind.ClassFieldInitializer or ScopeKind.ClassStaticBlock)
+            (Scope cur, int next) = stack.Pop();
+            if (cur.ClosuresBelow is null && cur.ContainsDirectEval)
             {
-                return true;
+                cur.ClosuresBelow = true;
             }
 
-            foreach (Scope cc in c.Children)
+            bool done = cur.ClosuresBelow is not null;
+            while (!done && next < cur.Children.Count)
             {
-                stack.Push(cc);
+                Scope child = cur.Children[next];
+                if (child.Kind is ScopeKind.Function or ScopeKind.Class or ScopeKind.ClassFieldInitializer or ScopeKind.ClassStaticBlock || child.ClosuresBelow == true)
+                {
+                    cur.ClosuresBelow = true;
+                    done = true;
+                }
+                else if (child.ClosuresBelow is null)
+                {
+                    stack.Push((cur, next));
+                    stack.Push((child, 0));
+                    break;
+                }
+                else
+                {
+                    next++;
+                }
+            }
+
+            if (!done && next >= cur.Children.Count)
+            {
+                cur.ClosuresBelow = false;
             }
         }
 
-        return false;
+        return s.ClosuresBelow == true;
     }
 
     private void ForLoop(ForStatement fs, List<string>? labels)
     {
         ResetCompletion();
-        CScope? cs = EnterScope(fs.Scope);
+        CScope? cs = EnterScope(fs.Scope, canElide: fs.Init is not VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing });
         Control? scopeCtl = null;
         if (cs is not null)
         {
-            scopeCtl = new Control { Kind = Control.K.Scope };
+            scopeCtl = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
             _f.Controls.Add(scopeCtl);
         }
 
@@ -573,7 +620,7 @@ internal sealed partial class Compiler
 
         if (lexical && fi.Scope is not null)
         {
-            CScope? tdz = EnterScope(fi.Scope);
+            CScope? tdz = EnterScope(fi.Scope, canElide: true);
             Expr(fi.Right);
             LeaveScope(tdz);
         }
@@ -605,10 +652,10 @@ internal sealed partial class Compiler
         Control? sc = null;
         if (lexical)
         {
-            cs = EnterScope(scope);
+            cs = EnterScope(scope, canElide: true);
             if (cs is not null)
             {
-                sc = new Control { Kind = Control.K.Scope };
+                sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
                 _f.Controls.Add(sc);
             }
         }
@@ -638,7 +685,7 @@ internal sealed partial class Compiler
         bool lexical = LoopHeadIsLexical(fo.Left, out _);
         if (lexical && fo.Scope is not null)
         {
-            CScope? tdz = EnterScope(fo.Scope);
+            CScope? tdz = EnterScope(fo.Scope, canElide: true);
             Expr(fo.Right);
             LeaveScope(tdz);
         }
@@ -709,10 +756,10 @@ internal sealed partial class Compiler
         Control? sc = null;
         if (lexical)
         {
-            cs = EnterScope(fo.Scope);
+            cs = EnterScope(fo.Scope, canElide: fo.Left is not VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing });
             if (cs is not null)
             {
-                sc = new Control { Kind = Control.K.Scope };
+                sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
                 _f.Controls.Add(sc);
             }
         }
@@ -884,7 +931,11 @@ internal sealed partial class Compiler
                 {
                     // A finally block compiled inline after this point runs outside the popped scope, so name
                     // resolution must not count it (a hop too many reads a missing environment).
-                    Emit(Op.PopScope);
+                    if (!c.NoEnv)
+                    {
+                        Emit(Op.PopScope);
+                    }
+
                     _scope = _scope?.Parent;
                 }
 
@@ -1029,11 +1080,11 @@ internal sealed partial class Compiler
             // 14.15.2 CatchClauseEvaluation: a destructuring parameter gets an environment of its own, and the block's
             // declarations live in a second one, so parameter initializers cannot see them.
             bool splitCatch = h.Param is not null and not Identifier && h.Scope is not null;
-            CScope? cs = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind == BindingKind.CatchParameter) : EnterScope(h.Scope);
+            CScope? cs = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind == BindingKind.CatchParameter, canElide: true) : EnterScope(h.Scope, canElide: true);
             Control? sc = null;
             if (cs is not null)
             {
-                sc = new Control { Kind = Control.K.Scope };
+                sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
                 _f.Controls.Add(sc);
             }
 
@@ -1102,11 +1153,11 @@ internal sealed partial class Compiler
         int t = NewTemp();
         Expr(sw.Discriminant);
         Emit(Op.StoreLocal, t);
-        CScope? cs = EnterScope(sw.Scope);
+        CScope? cs = EnterScope(sw.Scope, canElide: !sw.Cases.Any(c => HasUsing(c.Consequent)));
         Control? sc = null;
         if (cs is not null)
         {
-            sc = new Control { Kind = Control.K.Scope };
+            sc = new Control { Kind = Control.K.Scope, NoEnv = cs.Elided };
             _f.Controls.Add(sc);
         }
 

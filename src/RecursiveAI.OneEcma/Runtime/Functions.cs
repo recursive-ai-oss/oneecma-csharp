@@ -26,6 +26,9 @@ internal abstract class JsFunction : JsObject
 internal sealed class NativeFunction : JsFunction
 {
     private readonly NativeFn _fn;
+
+    /// <summary>The delegate behind the function, so the interpreter can recognise a few hot built-ins by reference.</summary>
+    internal NativeFn Fn => _fn;
     private readonly bool _ctor;
 
     /// <summary>The name the function was created with; Function.prototype.toString shows it even after the "name" property is redefined.</summary>
@@ -46,9 +49,11 @@ internal sealed class NativeFunction : JsFunction
 
     internal override bool IsConstructor => _ctor;
 
-    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
+    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args) => Call(Agent.Current, thisValue, args);
+
+    /// <summary>Call for a caller that already holds the current agent (the interpreter loop), saving a thread-static read per native call.</summary>
+    internal JsValue Call(Agent a, JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
-        Agent a = Agent.Current;
         NativeFunction? prev = a.CurrentNative;
         JsValue prevThis = a.CurrentNativeThis;
         bool prevNew = a.CurrentNativeNew;
