@@ -13,7 +13,7 @@ internal static class ErrorReport
         string headline;
         if (v.Ref is JsError err)
         {
-            kind = ErrorName(err);
+            kind = err.KindName ?? ErrorName(err);
             headline = ErrorMessage(err);
         }
         else

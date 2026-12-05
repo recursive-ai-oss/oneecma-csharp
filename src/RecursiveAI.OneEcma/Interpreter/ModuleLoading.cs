@@ -139,7 +139,7 @@ internal static partial class ModuleLoader
                     return existing;
                 }
 
-                return ParseSource(realm, o.Id, o.Text, info);
+                return ParseSource(realm, o.Id, o.Text, info, !dynamic);
             case LoadKind.Json:
                 if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? known))
                 {
@@ -204,22 +204,30 @@ internal static partial class ModuleLoader
         return slash >= 0 ? path[(slash + 1)..] : path;
     }
 
-    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info)
+    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency)
     {
         ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id });
         if (pr.HasErrors)
         {
             Diagnostic first = pr.Diagnostics[0];
             JsException pe = Errors.Syntax(first.Headline);
-            if (info.Id is not null || info.Kind == ModuleReferrerKind.Script)
+            first.Notes.Add((info.Kind == ModuleReferrerKind.Module ? "imported by module " : "requested by script ") + info.Name);
+            if (dependency)
             {
-                first.Notes.Add((info.Kind == ModuleReferrerKind.Module ? "imported by module " : "requested by script ") + info.Name);
+                // A broken dependency surfaces while the importing module's imports are resolved, not while the importer parses (16.2.1.5.1).
+                var link = new Diagnostic(first.Kind, "link", first.Headline, first.Source, first.PrimarySpan) { PrimaryLabel = first.PrimaryLabel };
+                link.SecondaryLabels.AddRange(first.SecondaryLabels);
+                link.Notes.AddRange(first.Notes);
+                link.Help.AddRange(first.Help);
+                first = link;
             }
 
             ((JsError)pe.Value.Ref!).Preset = first;
             throw pe;
         }
 
+        realm.Agent.Alloc(512 + (8L * source.Length));
+        realm.Agent.Sources[id] = pr.Source;
         var m = new ModuleRecord { Id = id, Realm = realm, Source = pr.Source };
         m.Code = Compiler.CompileModule(pr.Program, pr.Source, id);
         Collect(m, pr.Program);

@@ -325,6 +325,24 @@ public sealed class WebModuleTests
     }
 
     [Fact]
+    public async Task AVeryLongChainOfModulesLoadsWithoutDeepRecursion()
+    {
+        const int n = 4000;
+        var (engine, host) = Make(h =>
+        {
+            for (int i = 0; i < n; i++)
+            {
+                h.Files["m" + i + ".js"] = i == n - 1 ? "export const v = 1;" : "import './m" + (i + 1) + ".js';";
+            }
+
+            h.Async = false;
+        });
+        JsValue ns = await engine.EvaluateModuleAsync("m0.js", Ct);
+        Assert.True(ns.IsObject);
+        Assert.Equal(n, host.Requests.Count);
+    }
+
+    [Fact]
     public async Task AFailedLoadCanBeRetriedAndALaterLoadSucceeds()
     {
         var (engine, host) = Make(h => h.Files["main.js"] = "import './dep.js'; export const ok = true;");

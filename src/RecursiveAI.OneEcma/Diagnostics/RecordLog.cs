@@ -205,6 +205,9 @@ internal enum LogTag : byte
 
     /// <summary>The import attributes the host supports.</summary>
     ImportAttrs = 25,
+
+    /// <summary>The frames of the host work a callback entry call continues (an async context), written just before that callback.</summary>
+    AsyncTail = 26,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -355,6 +358,13 @@ internal sealed class LogReader
 
                 break;
             case LogTag.Import: Str(); break;
+            case LogTag.AsyncTail:
+                for (ulong n = Varint(); n > 0; n--)
+                {
+                    Str(); Str(); Varint(); Varint(); Zigzag(); if ((Next() & 8) != 0) { Str(); }
+                }
+
+                break;
             case LogTag.ImportAttrs:
                 if (Next() == 1)
                 {

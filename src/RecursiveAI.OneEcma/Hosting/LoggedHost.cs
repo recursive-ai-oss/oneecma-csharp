@@ -34,6 +34,58 @@ internal sealed class Recorder
 
     internal long NextLoadId;
 
+    /// <summary>The async context a replayed callback runs in, read from the log just before it.</summary>
+    internal AsyncStackContext? PendingTail;
+
+    /// <summary>Writes the frames of the current async context, if script runs on behalf of host work that was started earlier.</summary>
+    internal void WriteAsyncTail(Agent ag)
+    {
+        if (AsyncStackContext.TailFor(ag) is not { Count: > 0 } tail)
+        {
+            return;
+        }
+
+        Log.Tag(LogTag.AsyncTail);
+        Log.Varint((ulong)tail.Count);
+        foreach (StackFrameInfo f in tail)
+        {
+            Log.Str(f.Function);
+            Log.Str(f.Source.Name);
+            Log.Varint((ulong)f.Span.Start);
+            Log.Varint((ulong)f.Span.End);
+            Log.Zigzag(f.Pos);
+            Log.Byte((byte)((f.IsConstruct ? 1 : 0) | (f.IsTopLevel ? 2 : 0) | (f.IsAsync ? 4 : 0) | (f.TypeName is not null ? 8 : 0)));
+            if (f.TypeName is not null)
+            {
+                Log.Str(f.TypeName);
+            }
+        }
+    }
+
+    /// <summary>Reads what <see cref="WriteAsyncTail"/> wrote and rebuilds the frames from the sources the replay has run; a frame of code the replay cannot find is dropped.</summary>
+    internal AsyncStackContext ReadAsyncTail(Agent ag)
+    {
+        LogReader r = Reader!;
+        r.Tag();
+        var frames = new List<StackFrameInfo>();
+        for (ulong n = r.Varint(); n > 0; n--)
+        {
+            string function = r.Str();
+            string source = r.Str();
+            int start = (int)r.Varint();
+            int end = (int)r.Varint();
+            int pos = (int)r.Zigzag();
+            byte flags = r.Next();
+            string? type = (flags & 8) != 0 ? r.Str() : null;
+            if (ag.Sources.TryGetValue(source, out Text.SourceText? text))
+            {
+                frames.Add(new StackFrameInfo(function, text, new Text.Span(start, end), (flags & 4) != 0, (flags & 1) != 0) { Pos = pos, IsTopLevel = (flags & 2) != 0, TypeName = type });
+            }
+        }
+
+        return new AsyncStackContext(ag, frames);
+    }
+
     /// <summary>Module load requests of a replay that the log says finish later, by number.</summary>
     internal readonly Dictionary<long, ModuleLoadRequest> PendingLoads = [];
 
