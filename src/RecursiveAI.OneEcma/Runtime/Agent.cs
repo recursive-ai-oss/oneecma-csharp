@@ -429,6 +429,9 @@ internal sealed class Agent
     /// <summary>True while a report is being built; allocation is not charged and ropes flatten without caching.</summary>
     internal bool Diagnosing => _describingLimit > 0;
 
+    /// <summary>Above zero while the replay tracer looks at values: reads of host objects then neither call the host nor read the record log.</summary>
+    internal int Observing;
+
     /// <summary>Runs <paramref name="work"/> as diagnostics work (see <see cref="Diagnosing"/>).</summary>
     internal T Diagnose<T>(Func<T> work)
     {

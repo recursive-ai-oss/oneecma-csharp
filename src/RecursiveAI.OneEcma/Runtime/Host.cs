@@ -98,7 +98,7 @@ public interface IJsHost
 
     /// <summary>
     /// HostGetImportMetaProperties (ECMA-262 13.3.12.1): the properties <c>import.meta</c> of the module with this id starts with, such as <c>url</c>
-    /// and, for hosts that have one, a <c>resolve</c> function (make it with <see cref="JsRealm.NewFunction"/> in <see cref="InitializeImportMeta"/>).
+    /// and, for hosts that have one, a <c>resolve</c> function (make it with <see cref="JsRealm.NewFunction(string, int, HostFunction)"/> in <see cref="InitializeImportMeta"/>).
     /// They are created as ordinary data properties in this order, before <see cref="InitializeImportMeta"/> (HostFinalizeImportMeta) runs.
     /// Values that are data are recorded, so a replay sees the same <c>url</c>.
     /// </summary>

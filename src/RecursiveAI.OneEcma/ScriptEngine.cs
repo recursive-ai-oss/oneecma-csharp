@@ -413,6 +413,10 @@ public sealed partial class ScriptEngine
     /// <returns>The text.</returns>
     /// <exception cref="JsException">A <c>toString</c> or <c>valueOf</c> threw.</exception>
     public string ToDisplayString(JsValue value)
+        => value.Ref is string plain ? plain : ToDisplayStringSlow(value);
+
+    // Apart from the caller so that the closure the guarded path needs is not allocated for a string, the common argument of a host call.
+    private string ToDisplayStringSlow(JsValue value)
         => value.IsObject
             ? HostOp(OpKind.ToStr, new OpArgs { A = value }).AsString
             : Guard(value, static v => JsValue.FromString(v.IsSymbol ? ((JsSymbol)v.Ref!).ToString() : Ops.ToStr(v)), default).AsString;

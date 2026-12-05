@@ -74,6 +74,9 @@ public interface ITestBackend
     /// <summary>Whether blocking waits (Atomics.wait) are allowed on the main agent.</summary>
     bool CanBlock { get; }
 
+    /// <summary>The backend runs each test with the [[CanBlock]] its CanBlockIsTrue / CanBlockIsFalse flag asks for, so the flags never skip a test.</summary>
+    bool HonorsCanBlockFlags => false;
+
     /// <summary>Test262 features the host cannot provide; tests needing them are skipped, not failed.</summary>
     IReadOnlySet<string> UnsupportedFeatures { get; }
 

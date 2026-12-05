@@ -27,7 +27,12 @@ internal static class ErrorReport
         {
             try
             {
-                Explain.Apply(d, headline, trace);
+                // Diagnostics work reads host objects without calling their hosts: those calls are not part of the recorded run.
+                Agent.Current.Diagnose(() =>
+                {
+                    Explain.Apply(d, headline, trace);
+                    return 0;
+                });
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not JsLimitException)
             {

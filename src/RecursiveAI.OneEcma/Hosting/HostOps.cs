@@ -24,6 +24,9 @@ internal enum OpKind : byte
     PromiseOnSettled,
     ToStr,
     ToNum,
+
+    /// <summary>CreateRealm with a host-defined global; the factory is host code, so it is never in the log.</summary>
+    CreateHostRealm,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -37,6 +40,9 @@ internal struct OpArgs
     internal string? S1;
     internal string? S2;
     internal int Flag;
+
+    /// <summary>For <see cref="OpKind.CreateHostRealm"/>: the host's factory. Never written to the log; a replay uses its own.</summary>
+    internal JsGlobalFactory? Factory;
 
     /// <summary>For <see cref="OpKind.PromiseOnSettled"/>: the host's reaction. Never written to the log.</summary>
     internal Action<JsPromiseState, JsValue>? OnSettled;
@@ -58,7 +64,7 @@ internal static class OpCodec
         OpKind.OwnKeys => "AF",
         OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum => "A",
         OpKind.Eval => "12",
-        OpKind.CreateRealm => string.Empty,
+        OpKind.CreateRealm or OpKind.CreateHostRealm => string.Empty,
         OpKind.PromiseResolve or OpKind.PromiseReject => "AB",
         _ => throw new FormatException("Unknown operation " + (byte)k + " in the record log."),
     };
@@ -271,6 +277,32 @@ public sealed partial class ScriptEngine
                     return JsValue.FromObject(r.Global);
                 }
 
+            case OpKind.CreateHostRealm:
+                {
+                    // A recording and a host function that runs again pass the factory the host gave; a replay of an entry call has only the
+                    // factory it was given for the main realm.
+                    JsGlobalFactory factory = a.Factory ?? _options?.CreateGlobal
+                        ?? throw _recorder.Diverged("a global factory for the realm (ReplayOptions.CreateGlobal)", LogTag.Callback);
+                    JsRealm? host = null;
+                    _recorder.Suspended++;
+                    try
+                    {
+                        Realm r = Realm.Create(_agent, rr =>
+                        {
+                            host = HostRealmFor(rr);
+                            host.BeginHostDefined();
+                            return factory(host);
+                        });
+                        host!.MarkReady();
+                        _recorder.Number(r.Global);
+                        return JsValue.FromObject(r.Global);
+                    }
+                    finally
+                    {
+                        _recorder.Suspended--;
+                    }
+                }
+
             case OpKind.PromiseResolve:
                 Promises.ResolveWith((PromiseObject)a.A.Ref!, a.B);
                 return default;
@@ -331,7 +363,7 @@ public sealed partial class ScriptEngine
         // An object the host made and script never saw is private to the host until it crosses, and crosses as a snapshot of its data:
         // what the host does to it first needs no event, and a replay has no such object to do it to.
         if (kind is OpKind.Get or OpKind.Set or OpKind.Has or OpKind.Delete or OpKind.DefineData or OpKind.DefineAccessor or OpKind.OwnKeys or OpKind.GetPrototypeOf
-            && InAgent(() => args.A.Ref is JsObject target && !rec.TryGetId(target, out _) && ValueCodec.IsPlain(target)))
+            && InAgent(() => args.A.Ref is JsObject target && !Recorder.TryGetId(target, out _) && ValueCodec.IsPlain(target)))
         {
             return Raw();
         }
@@ -374,6 +406,12 @@ public sealed partial class ScriptEngine
 
         if (!alone)
         {
+            if (kind == OpKind.CreateHostRealm)
+            {
+                // The factory is host code the log cannot hold: the host function that asked for the realm runs again in a replay.
+                rec.ForceOpaque = true;
+            }
+
             OpCodec.Write(rec, kind, args);
             rec.InHostFn = false;
             try
