@@ -1017,14 +1017,15 @@ internal static partial class ModuleLoader
         module.Error = error;
         module.Status = ModuleStatus.Evaluated;
         module.AsyncOrder = -1;
-        foreach (ModuleRecord m in module.AsyncParents)
-        {
-            AsyncRejected(m, error);
-        }
-
+        // Steps 9-10: the module's own capability settles before its ancestors' do (leaf to root).
         if (module.EvalPromise is not null)
         {
             Promises.Reject(module.EvalPromise, error);
+        }
+
+        foreach (ModuleRecord m in module.AsyncParents)
+        {
+            AsyncRejected(m, error);
         }
     }
 
