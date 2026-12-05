@@ -902,6 +902,10 @@ public static class JsMarshal
         // A host function that runs again in a replay starts its task for real; the log says when it settles.
         bool replayingLive = rec is { Replaying: true };
 
+        // A host function that a replay does not run again: what its task builds for script is charged once, from the settled value
+        // (below), as the replay charges what the log carries. The flag is only set while the function body runs, so it is read now.
+        bool buildNotRerun = rec is { Replaying: false, HostFnNotRerun: true };
+
         JsPromise promise = realm.NewPromise();
         List<StackFrameInfo> callSite = Agent.Current.CaptureFrames(10);
         Task task;
@@ -974,6 +978,12 @@ public static class JsMarshal
                     rec.Suspended++;
                 }
 
+                bool previousNotRerun = rec?.HostFnNotRerun ?? false;
+                if (rec is not null && buildNotRerun)
+                {
+                    rec.HostFnNotRerun = true;
+                }
+
                 try
                 {
                     succeed(task, promise);
@@ -986,6 +996,7 @@ public static class JsMarshal
                 {
                     if (rec is not null)
                     {
+                        rec.HostFnNotRerun = previousNotRerun;
                         rec.Suspended--;
                     }
                 }

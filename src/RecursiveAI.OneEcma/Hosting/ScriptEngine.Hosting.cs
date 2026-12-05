@@ -58,7 +58,15 @@ public sealed partial class ScriptEngine
     /// <param name="type">A generated binding's <c>JsType</c>.</param>
     public void Install(JsHostType type) => MainRealm.Install(type);
 
-    internal void ChargeAllocation(long bytes) => _agent.Alloc(bytes);
+    internal void ChargeAllocation(long bytes)
+    {
+        if (_agent.Recorder is { Replaying: false, HostFnNotRerun: true })
+        {
+            return;
+        }
+
+        _agent.Alloc(bytes);
+    }
 
     /// <summary>
     /// The synchronization context installed while a host method that returns a task runs: <c>await</c> continuations inside it come
