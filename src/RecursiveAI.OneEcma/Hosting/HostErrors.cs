@@ -228,13 +228,18 @@ internal static class HostCalls
         bool previousDirect = rec.InHostFn;
         bool previousOpaque = rec.ForceOpaque;
         JsException? previousError = rec.LastCallbackError;
+        List<JsObject>? previousDirty = rec.Dirty;
+        rec.Dirty = null;
         rec.RegisterKnown(t, a);
         rec.InHostFn = true;
+        bool previousNotRerun = rec.HostFnNotRerun;
+        rec.HostFnNotRerun = !site.Live;
         rec.ForceOpaque = false;
         rec.LastCallbackError = null;
         try
         {
             JsValue result = fn(t, a);
+            rec.FlushDirty();
             rec.WriteHostCallValue(site, result);
             if (!rec.TaskStarted)
             {
@@ -249,11 +254,13 @@ internal static class HostCalls
         }
         catch (JsException je)
         {
+            rec.FlushDirty();
             rec.WriteHostThrow(member, je);
             throw;
         }
         catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
         {
+            rec.FlushDirty();
             if (rec.ForceOpaque)
             {
                 rec.WriteOpaqueCall(member);
@@ -273,8 +280,10 @@ internal static class HostCalls
             rec.Deferred = previousDeferred;
             rec.Deferring = previousDeferring;
             rec.InHostFn = previousDirect;
+            rec.HostFnNotRerun = previousNotRerun;
             rec.ForceOpaque = previousOpaque;
             rec.LastCallbackError = previousError;
+            rec.Dirty = previousDirty;
             if (deferred is not null)
             {
                 foreach (Action write in deferred)
@@ -312,7 +321,11 @@ internal static class HostCalls
             throw new ReplayDivergedException(rec.Divergence);
         }
 
-        JsValue v = Recorder.ReadOutcome(r, member, Agent.Current.Realm, out bool opaque, out long taskId, null, lastThrown);
+        // Building the recorded value is the replay's own work; what the call costs the script is charged below from the value, exactly as
+        // the recording charged what the host function returned.
+        bool opaque = false;
+        long taskId = -1;
+        JsValue v = Agent.Current.Diagnose(() => Recorder.ReadOutcome(r, member, Agent.Current.Realm, out opaque, out taskId, null, lastThrown, rec));
         if (opaque)
         {
             throw rec.Diverged("a host result the log carries", LogTag.HostCall);
@@ -344,6 +357,8 @@ internal static class HostCalls
         rec.CurrentCall = callId;
         rec.TaskStarted = false;
         rec.LiveDepth++;
+        List<JsObject>? previousDirty = rec.Dirty;
+        rec.Dirty = null;
         JsValue v = default;
         Exception? failure = null;
         bool started;
@@ -367,6 +382,10 @@ internal static class HostCalls
             rec.TaskStarted = previousTask;
         }
 
+        // The writes the function made through spans were logged before its entry; match them.
+        rec.FlushDirty();
+        rec.Dirty = previousDirty;
+
         LogReader r = rec.Expect(LogTag.HostCall);
         string recorded = r.Str();
         if (recorded != member)
@@ -380,7 +399,7 @@ internal static class HostCalls
         {
             r.Varint();
         }
-        else if (live && outcome is 0 or 1 or 2 or 5 or 7)
+        else if (live && outcome is 0 or 1 or 2 or 5 or 7 or 8)
         {
             // The recorded answer is not used: the run just made is the answer. Skip its bytes.
             r.SeekTo(r.Pos - 1);

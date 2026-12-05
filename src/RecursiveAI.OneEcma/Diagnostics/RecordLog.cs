@@ -296,6 +296,9 @@ internal enum LogTag : byte
     /// <summary>The wait named by the last <see cref="Await"/> event ended with a value.</summary>
     AwaitEnd = 30,
 
+    /// <summary>A stop request ended the run: the stop check's number shifted left by one, low bit set for a termination.</summary>
+    Stop = 31,
+
     /// <summary>The next or previous time zone transition the host reported.</summary>
     ZoneTransition = 40,
 }
@@ -430,6 +433,7 @@ internal sealed class LogReader
             case LogTag.AwaitEnd: Next(); break;
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
+            case LogTag.Stop: Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;
@@ -528,6 +532,7 @@ internal sealed class LogReader
             case 5: break;
             case 6: Varint(); break;
             case 7: break;
+            case 8: Varint(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }

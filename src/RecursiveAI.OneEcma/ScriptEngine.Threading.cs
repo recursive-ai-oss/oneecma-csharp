@@ -26,9 +26,22 @@ public sealed partial class ScriptEngine
     /// <summary>
     /// Stops the script that is running now, from any thread, like <see cref="Terminate"/> but not permanently: the next entry call
     /// that reaches a fuel check after the request throws <see cref="LimitKind.Terminated"/> and the request is consumed, so the engine is usable afterwards.
-    /// A request made while the engine is idle ends the next run.
+    /// A request made while the engine is idle ends the next run, and one that arrives after the last stop check of a run stays pending for the next, so a host that
+    /// may race calls <see cref="ClearInterrupt"/> before it starts an unrelated task. A run ended this way drops the jobs the engine's own queue still holds
+    /// (a host that owns the queue drops its own). Each job boundary of the engine's queue is a stop check, and so is the start of every entry call, such as
+    /// <see cref="RunJob"/> in a host's microtask checkpoint.
     /// </summary>
     public void Interrupt() => _agent.RequestStop(false);
+
+    /// <summary>
+    /// Withdraws an interrupt that has not fired yet, from any thread. A termination (<see cref="Terminate"/>) cannot be withdrawn.
+    /// </summary>
+    /// <returns><see langword="true"/> when a request was pending.</returns>
+    public bool ClearInterrupt() => _agent.ClearInterrupt();
+
+    /// <summary>Whether an <see cref="Interrupt"/> was requested and has neither fired nor been withdrawn.</summary>
+    public bool IsInterruptPending => _agent.InterruptPending;
+
 
     internal Agent AgentInternal => _agent;
 
