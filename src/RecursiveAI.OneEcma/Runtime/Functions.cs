@@ -26,6 +26,9 @@ internal abstract class JsFunction : JsObject
 internal sealed class NativeFunction : JsFunction
 {
     private readonly NativeFn _fn;
+
+    /// <summary>The delegate behind the function, so the interpreter can recognise a few hot built-ins by reference.</summary>
+    internal NativeFn Fn => _fn;
     private readonly bool _ctor;
 
     /// <summary>The name the function was created with; Function.prototype.toString shows it even after the "name" property is redefined.</summary>

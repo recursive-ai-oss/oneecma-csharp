@@ -728,10 +728,16 @@ internal sealed partial class Compiler
     /// operands are numbers (and otherwise does what the replaced instruction did). Nothing is removed or moved: the instructions after
     /// the first keep their places and remain jump targets, so behaviour, positions and handlers are those of the unfused code.
     /// </summary>
-    private static Instr[] Fuse(Instr[] ops)
+    private static Instr[] Fuse(Instr[] ops, List<string> names)
     {
         for (int i = 0; i + 1 < ops.Length; i++)
         {
+            if (ops[i].Op == Op.GetProp && names[ops[i].A] == "length")
+            {
+                ops[i].Op = Op.FGetLength;
+                continue;
+            }
+
             if (ops[i + 1].Op == Op.JmpIfFalse)
             {
                 Op fused = ops[i].Op switch
@@ -786,7 +792,7 @@ internal sealed partial class Compiler
     {
         var code = new FunctionCode
         {
-            Ops = _fast ? Fuse([.. f.Ops]) : [.. f.Ops],
+            Ops = _fast ? Fuse([.. f.Ops], f.Names) : [.. f.Ops],
             SpanStart = [.. f.SpanS],
             SpanEnd = [.. f.SpanE],
             Pos = [.. f.PosL],

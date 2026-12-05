@@ -791,6 +791,24 @@ internal static partial class Vm
                             break;
 
                         // ---- properties ----
+                        case Op.FGetLength:
+                            {
+                                object? lo = st[sp - 1].Ref;
+                                if (lo is string ls)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(ls.Length);
+                                    break;
+                                }
+
+                                if (lo is Rope lr)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(lr.Length);
+                                    break;
+                                }
+
+                                goto case Op.GetProp;
+                            }
+
                         case Op.GetProp:
                             {
                                 JsValue o = st[sp - 1];
@@ -1628,9 +1646,28 @@ internal static partial class Vm
                                         ag.Tick();
                                     }
 
-                                    JsValue r = fo is NativeFunction nfn
-                                        ? nfn.Call(ag, st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc))
-                                        : fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+                                    JsValue r;
+                                    if (fo is NativeFunction nfn)
+                                    {
+                                        JsValue cv = st[bs + 1];
+                                        JsValue c0 = argc == 1 ? st[bs + 2] : default;
+                                        string? cs;
+                                        if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && (cs = cv.Ref as string ?? (cv.Ref is Rope crp ? crp.Flatten() : null)) is not null && c0.Num >= 0 && c0.Num < cs.Length)
+                                        {
+                                            // A string receiver and an index in range: the answer needs no conversion and cannot throw, so the
+                                            // native-call bookkeeping (which only matters to errors raised inside the function) is skipped.
+                                            r = JsValue.FromNumber(cs[(int)c0.Num]);
+                                        }
+                                        else
+                                        {
+                                            r = nfn.Call(ag, cv, new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+                                        }
+                                    }
+                                    else
+                                    {
+                                        r = fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+                                    }
+
                                     sp = bs;
                                     st[sp++] = r;
                                     break;
