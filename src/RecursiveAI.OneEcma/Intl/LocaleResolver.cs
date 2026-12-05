@@ -83,13 +83,17 @@ internal static class LocaleResolver
         return id is { Region: not null } && id.Script is null && CldrData.IsKnownLocale(id.Maximize().ToString());
     }
 
+    // Collator data exists for the locales that have a CLDR collation file of their own (de, zh-Hant, sr-Latn); the others use the default locale.
+    private static bool CollationAvailable(string candidate) =>
+        candidate != "und" && CldrData.Supplemental.KindOf("collationTailoring", candidate) == TreeKind.Object;
+
     /// <summary>BestAvailableLocale (9.2.2): truncates the tag until an available locale matches.</summary>
-    internal static string? BestAvailableLocale(string locale)
+    internal static string? BestAvailableLocale(string locale, string? service = null)
     {
         string candidate = locale;
         while (true)
         {
-            if (IsAvailable(candidate))
+            if (service == "Collator" ? CollationAvailable(candidate) : IsAvailable(candidate))
             {
                 return candidate;
             }
@@ -113,12 +117,12 @@ internal static class LocaleResolver
     /// LookupMatcher (9.2.3) and BestFitMatcher (9.2.4, equal to lookup here) for one requested list.
     /// </summary>
     /// <returns>The matched available locale and the Unicode extension of the request that matched (or empty); null locale when none.</returns>
-    internal static (string? Locale, string Extension) Match(IReadOnlyList<string> requested)
+    internal static (string? Locale, string Extension) Match(IReadOnlyList<string> requested, string? service = null)
     {
         foreach (string locale in requested)
         {
             (string noExt, string ext) = SplitUnicodeExtension(locale);
-            string? available = BestAvailableLocale(noExt);
+            string? available = BestAvailableLocale(noExt, service);
             if (available is not null)
             {
                 return (available, ext);
@@ -202,6 +206,7 @@ internal static class LocaleResolver
     /// ResolveLocale (9.2.7). <paramref name="keyData"/> returns, for a data locale and key, the supported
     /// values with the default first. <paramref name="options"/> holds option-supplied keyword values.
     /// </summary>
+    /// <param name="service">The constructor name when its data is narrower than the locale set (<c>Collator</c>), else null.</param>
     /// <param name="requested">Canonicalized requested locales (CanonicalizeLocaleList output).</param>
     /// <param name="relevantKeys">The extension keys the service uses (for example <c>nu</c>).</param>
     /// <param name="options">Values for those keys given as options (null entries mean undefined).</param>
@@ -212,10 +217,11 @@ internal static class LocaleResolver
         string[] relevantKeys,
         IReadOnlyDictionary<string, string?> options,
         Func<string, string, string[]> keyData,
-        string defaultLocale)
+        string defaultLocale,
+        string? service = null)
     {
-        (string? found, string extension) = Match(requested);
-        found ??= BestAvailableLocale(defaultLocale) ?? "en-US";
+        (string? found, string extension) = Match(requested, service);
+        found ??= BestAvailableLocale(defaultLocale, service) ?? BestAvailableLocale(defaultLocale) ?? "en-US";
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var supported = new List<KeyValuePair<string, string>>();
         foreach (string key in relevantKeys)
@@ -331,12 +337,12 @@ internal static class LocaleResolver
     /// <summary>
     /// SupportedLocales (9.2.10) with the lookup matcher: the requested locales an available locale serves.
     /// </summary>
-    internal static List<string> SupportedLocales(IReadOnlyList<string> requested)
+    internal static List<string> SupportedLocales(IReadOnlyList<string> requested, string? service = null)
     {
         var result = new List<string>();
         foreach (string locale in requested)
         {
-            if (BestAvailableLocale(SplitUnicodeExtension(locale).WithoutExtension) is not null)
+            if (BestAvailableLocale(SplitUnicodeExtension(locale).WithoutExtension, service) is not null)
             {
                 result.Add(locale);
             }

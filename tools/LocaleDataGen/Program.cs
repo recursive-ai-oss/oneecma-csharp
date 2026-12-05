@@ -568,10 +568,8 @@ internal sealed class Generator(string json, string common, string ucd, string t
                 rules.Members[id] = perType;
             }
 
-            if (perTypeIndex.Members.Count > 0)
-            {
-                index.Members[id] = perTypeIndex;
-            }
+            // A collation file without rules (Indonesian, Italian) still makes the locale one with collation data of its own.
+            index.Members[id] = perTypeIndex;
         }
 
         return (index, rules);

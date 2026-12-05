@@ -89,7 +89,7 @@ internal static partial class IntlJs
             "co" => [string.Empty, .. CollationTypes(locale)],
             "kn" => ["false", "true"],
             _ => ["false", "lower", "upper"],
-        }, DefaultLocale()));
+        }, DefaultLocale(), "Collator"));
 
         string co = rl.Keys["co"];
         string defaultSensitivity = "variant";

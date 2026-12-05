@@ -65,7 +65,7 @@ internal sealed class CollationRules
                         throw Bad($"unexpected '{c}'");
                 }
             }
-            catch (NotSupportedException)
+            catch (Exception e) when (e is NotSupportedException or FormatException)
             {
                 // A construct this collator does not implement (prefix contexts, quaternary relations) drops that rule and the
                 // relations chained to it; the rest of the tailoring still applies.
@@ -107,7 +107,7 @@ internal sealed class CollationRules
         while (_pos < _text.Length)
         {
             char c = _text[_pos];
-            if (char.IsWhiteSpace(c))
+            if (char.IsWhiteSpace(c) || c is '\u200E' or '\u200F')
             {
                 _pos++;
             }
