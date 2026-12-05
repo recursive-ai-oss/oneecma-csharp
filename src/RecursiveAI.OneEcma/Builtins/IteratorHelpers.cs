@@ -541,45 +541,47 @@ internal static class IteratorHelpers
         r.Method(ctor, "zip", 1, (t, a, nt) => Zip(r, A(a, 0), A(a, 1), keyed: false));
         r.Method(ctor, "zipKeyed", 1, (t, a, nt) => Zip(r, A(a, 0), A(a, 1), keyed: true));
 
-        // %WrapForValidIteratorPrototype% (27.1.3.2.2.1)
-        var wrap = new JsObject(proto);
-        r.Intrinsics["%WrapForValidIteratorPrototype%"] = wrap;
-        r.Method(wrap, "next", 0, (t, a, nt) =>
+        // %WrapForValidIteratorPrototype% (27.1.3.2.2.1) and %IteratorHelperPrototype% (27.1.2.1) are only reached through Iterator.from and the
+        // helper methods, so each is made when something first looks at it.
+        r.Intrinsics["%WrapForValidIteratorPrototype%"] = DeferredContents.Create(r, proto, static (rr, wrap) =>
         {
-            if (t.Ref is not WrapIteratorObject w)
+            rr.Method(wrap, "next", 0, (t, a, nt) =>
             {
-                throw Errors.Type("Method %WrapForValidIteratorPrototype%.next called on incompatible receiver " + Ops.DisplayValue(t));
-            }
+                if (t.Ref is not WrapIteratorObject w)
+                {
+                    throw Errors.Type("Method %WrapForValidIteratorPrototype%.next called on incompatible receiver " + Ops.DisplayValue(t));
+                }
 
-            return Ops.Call(w.Iterated.Next, JsValue.FromObject(w.Iterated.Iterator));
+                return Ops.Call(w.Iterated.Next, JsValue.FromObject(w.Iterated.Iterator));
+            });
+            rr.Method(wrap, "return", 0, (t, a, nt) =>
+            {
+                if (t.Ref is not WrapIteratorObject w)
+                {
+                    throw Errors.Type("Method %WrapForValidIteratorPrototype%.return called on incompatible receiver " + Ops.DisplayValue(t));
+                }
+
+                JsObject iterator = w.Iterated.Iterator;
+                JsValue ret = Ops.GetMethod(JsValue.FromObject(iterator), "return");
+                if (ret.IsUndefined)
+                {
+                    return JsValue.FromObject(Ops.CreateIterResult(default, true));
+                }
+
+                return Ops.Call(ret, JsValue.FromObject(iterator));
+            });
         });
-        r.Method(wrap, "return", 0, (t, a, nt) =>
+
+        r.Intrinsics["%IteratorHelperPrototype%"] = DeferredContents.Create(r, proto, static (rr, helperProto) =>
         {
-            if (t.Ref is not WrapIteratorObject w)
-            {
-                throw Errors.Type("Method %WrapForValidIteratorPrototype%.return called on incompatible receiver " + Ops.DisplayValue(t));
-            }
-
-            JsObject iterator = w.Iterated.Iterator;
-            JsValue ret = Ops.GetMethod(JsValue.FromObject(iterator), "return");
-            if (ret.IsUndefined)
-            {
-                return JsValue.FromObject(Ops.CreateIterResult(default, true));
-            }
-
-            return Ops.Call(ret, JsValue.FromObject(iterator));
+            rr.Method(helperProto, "next", 0, (t, a, nt) => t.Ref is IteratorHelperObject h
+                ? h.Next()
+                : throw Errors.Type("Method Iterator Helper.prototype.next called on incompatible receiver " + Ops.DisplayValue(t)));
+            rr.Method(helperProto, "return", 0, (t, a, nt) => t.Ref is IteratorHelperObject h
+                ? h.Return()
+                : throw Errors.Type("Method Iterator Helper.prototype.return called on incompatible receiver " + Ops.DisplayValue(t)));
+            helperProto.DefineDirect(new PropertyKey(WellKnown.ToStringTag), Ops.Str("Iterator Helper"), PropFlags.Configurable);
         });
-
-        // %IteratorHelperPrototype% (27.1.2.1)
-        var helperProto = new JsObject(proto);
-        r.Intrinsics["%IteratorHelperPrototype%"] = helperProto;
-        r.Method(helperProto, "next", 0, (t, a, nt) => t.Ref is IteratorHelperObject h
-            ? h.Next()
-            : throw Errors.Type("Method Iterator Helper.prototype.next called on incompatible receiver " + Ops.DisplayValue(t)));
-        r.Method(helperProto, "return", 0, (t, a, nt) => t.Ref is IteratorHelperObject h
-            ? h.Return()
-            : throw Errors.Type("Method Iterator Helper.prototype.return called on incompatible receiver " + Ops.DisplayValue(t)));
-        helperProto.DefineDirect(tag, Ops.Str("Iterator Helper"), PropFlags.Configurable);
 
         r.Method(proto, "chunks", 1, (t, a, nt) => Chunked(r, t, A(a, 0), default, HelperKind.Chunks));
         r.Method(proto, "drop", 1, (t, a, nt) => TakeDrop(r, t, A(a, 0), HelperKind.Drop));

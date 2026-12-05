@@ -19,7 +19,8 @@ public sealed class RecordLog
     // The log grows in chunks (the first small, later ones up to 64 KiB) so that recording never reallocates and copies a large array;
     // the chunks are joined into one array only when the log is read back.
     private const int MaxChunk = 1 << 16;
-    private byte[] _buf = new byte[256];
+    // Empty until the first write: the first entry reserves room for its own source, so a short run is one right-sized array.
+    private byte[] _buf = [];
     private int _pos;
     private List<(byte[] Data, int Used)>? _done;
     private int _doneLen;
@@ -129,11 +130,24 @@ public sealed class RecordLog
     /// <summary>Makes room for <paramref name="n"/> more bytes in the current chunk, starting a new chunk when it is full.</summary>
     private void Grow(int n)
     {
-        (_done ??= []).Add((_buf, _pos));
-        _doneLen += _pos;
-        int size = Math.Min(MaxChunk, _buf.Length * 4);
+        if (_pos > 0)
+        {
+            (_done ??= []).Add((_buf, _pos));
+            _doneLen += _pos;
+        }
+
+        int size = Math.Clamp(_buf.Length * 4, 256, MaxChunk);
         _buf = new byte[Math.Max(size, n)];
         _pos = 0;
+    }
+
+    /// <summary>Makes room for about <paramref name="n"/> more bytes in the current chunk, so a write whose size is known ahead does not start a second chunk.</summary>
+    internal void Reserve(int n)
+    {
+        if (!_closed && _pos + n > _buf.Length)
+        {
+            Grow(n);
+        }
     }
 
     // ---- writing ---------------------------------------------------------------------------------------

@@ -355,6 +355,7 @@ public sealed partial class ScriptEngine
             return replayed;
         }
 
+        _recorder.Log.Reserve((a?.Length ?? 0) + (b?.Length ?? 0) + 64);
         _recorder.Log.Tag(tag);
         if (a is not null)
         {

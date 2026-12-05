@@ -14,6 +14,8 @@ internal static partial class Builtins
     private const int IterValues = 2;
     private const int IterEntries = 3;
 
+    private static readonly string[] UnscopableNames = ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"];
+
     private static void SetupArray(Realm r)
     {
         // A host-defined global is made after the array prototype, so the prototype may exist before this area runs (see Realm.Initialize).
@@ -68,11 +70,14 @@ internal static partial class Builtins
         r.Method(proto, "toString", 0, ArrayProto.ToString);
 
         // 23.1.3.41 Array.prototype [ %Symbol.unscopables% ]
-        var unscopables = new JsObject((JsObject?)null);
-        foreach (string name in new[] { "at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values" })
+        // Only a `with` statement reads it, so it is made when something first looks.
+        JsObject unscopables = DeferredContents.Create(r, null, static (_, o) =>
         {
-            unscopables.DefineDirect(name, JsValue.True, PropFlags.Default);
-        }
+            foreach (string name in UnscopableNames)
+            {
+                o.DefineDirect(name, JsValue.True, PropFlags.Default);
+            }
+        });
 
         proto.DefineDirect(new PropertyKey(WellKnown.Unscopables), JsValue.FromObject(unscopables), PropFlags.Configurable);
     }

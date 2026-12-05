@@ -49,8 +49,18 @@ internal static partial class Builtins
                 IntlJs.SetupStringLocaleMethods(r);
                 break;
             case Area.Number:
-                SetupNumberBooleanBigInt(r);
+                SetupNumber(r);
                 IntlJs.SetupNumberLocaleMethods(r);
+                break;
+            case Area.Boolean:
+                SetupBoolean(r);
+                break;
+            case Area.BigInt:
+                SetupBigInt(r);
+                IntlJs.SetupBigIntLocaleMethods(r);
+                break;
+            case Area.Uri:
+                SetupUriFunctions(r);
                 break;
             case Area.Promise:
                 SetupPromise(r);
@@ -888,7 +898,7 @@ internal static partial class Builtins
 
     // ---- Boolean, Number, BigInt ----------------------------------------------------------------------------------------
 
-    private static void SetupNumberBooleanBigInt(Realm r)
+    private static void SetupBoolean(Realm r)
     {
         var bproto = new JsPrimitiveObject(r.ObjectPrototype, JsValue.False, "Boolean");
         r.BooleanPrototype = bproto;
@@ -905,7 +915,5 @@ internal static partial class Builtins
         bool ThisBool(JsValue t) => t.IsBoolean ? t.IsTrue : t.Ref is JsPrimitiveObject { ClassName: "Boolean" } p ? p.Value.IsTrue : throw Errors.Type("Boolean.prototype.valueOf requires that 'this' be a Boolean");
         r.Method(bproto, "toString", 0, (t, a, nt) => Ops.Str(ThisBool(t) ? "true" : "false"));
         r.Method(bproto, "valueOf", 0, (t, a, nt) => Ops.Bool(ThisBool(t)));
-        SetupNumber(r);
-        SetupBigInt(r);
     }
 }

@@ -17,7 +17,13 @@ internal enum Area : byte
     Iterators,
     Array,
     String,
+
+    // Boolean, Number, the URI functions and BigInt were one area; they are separate so a script that names only Number does not build the rest.
+    // Creating them in this order gives the global object the key order the single area gave it.
+    Boolean,
     Number,
+    Uri,
+    BigInt,
     Promise,
     Generators,
     Globals,
@@ -82,6 +88,24 @@ internal sealed partial class Realm
                     t.Seal();
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="fill"/> as ordinary script-time code even when a lookup reached it in the middle of an area: the object it fills is not
+    /// part of that area, and must neither take one of the area's shared-layout numbers nor leave deferred methods behind.
+    /// </summary>
+    internal void FillOutsideArea(JsObject target, Action<Realm, JsObject> fill)
+    {
+        int depth = _fillDepth;
+        _fillDepth = 0;
+        try
+        {
+            fill(this, target);
+        }
+        finally
+        {
+            _fillDepth = depth;
         }
     }
 
@@ -193,6 +217,55 @@ internal sealed class ShellContents : PendingContents
         }
 
         _realm.EnsureArea(_area);
+    }
+}
+
+/// <summary>
+/// An object whose properties are created the first time anything looks at it: a built-in object that almost no script reads, such as
+/// <c>Array.prototype[@@unscopables]</c>. The object starts with an empty pending shape; any lookup, key listing or change fills it first,
+/// the same way <see cref="ShellContents"/> does for <c>Object.prototype</c>, so a reader that goes through <see cref="Shape.Lookup"/> sees the whole object.
+/// </summary>
+internal sealed class DeferredContents : PendingContents
+{
+    private readonly Realm _realm;
+    private readonly Action<Realm, JsObject> _fill;
+    private JsObject _owner = null!;
+    private bool _begun;
+
+    private DeferredContents(Realm realm, Action<Realm, JsObject> fill)
+    {
+        _realm = realm;
+        _fill = fill;
+    }
+
+    /// <summary>Makes the object; <paramref name="fill"/> defines its properties in <paramref name="realm"/> and should not capture anything (pass a static lambda).</summary>
+    internal static JsObject Create(Realm realm, JsObject? proto, Action<Realm, JsObject> fill)
+    {
+        var contents = new DeferredContents(realm, fill);
+        var o = new JsObject(Shape.NewPending(proto, contents));
+        contents._owner = o;
+        o.Lazy = true;
+        return o;
+    }
+
+    internal override Shape? Resolve(Shape shape, PropertyKey key)
+    {
+        Complete();
+        return _owner.Shape;
+    }
+
+    internal override void Complete()
+    {
+        if (_begun)
+        {
+            return;
+        }
+
+        _begun = true;
+        JsObject o = _owner;
+        o.Shape = Shape.RootFor(o.Shape.Proto);
+        o.Lazy = false;
+        _realm.FillOutsideArea(o, _fill);
     }
 }
 

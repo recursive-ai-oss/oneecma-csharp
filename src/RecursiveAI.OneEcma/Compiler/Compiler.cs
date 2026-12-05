@@ -156,6 +156,7 @@ internal sealed partial class Compiler
                 ConstIndex = spare.ConstIndex;
                 Names = spare.Names;
                 NameIndex = spare.NameIndex;
+                LazyText = spare.LazyText;
                 Funcs = spare.Funcs;
                 Scopes = spare.Scopes;
                 Tables = spare.Tables;
@@ -194,6 +195,7 @@ internal sealed partial class Compiler
             ConstIndex?.Clear();
             Names.Clear();
             NameIndex?.Clear();
+            LazyText?.Clear();
             Funcs.Clear();
             Scopes.Clear();
             Tables.Clear();
@@ -217,6 +219,9 @@ internal sealed partial class Compiler
         internal Dictionary<object, int>? ConstIndex;
         internal List<string> Names;
         internal Dictionary<string, int>? NameIndex;
+
+        /// <summary>Triples (name index, source start, source end) of the callee texts that are cut from the source on demand; see <see cref="FunctionCode.NameAt"/>.</summary>
+        internal List<int>? LazyText;
         internal List<FunctionCode> Funcs;
         internal List<ScopeInfo> Scopes;
         internal List<object> Tables;
@@ -911,6 +916,7 @@ internal sealed partial class Compiler
             ValueSpans = f.ValSpans.Count == 0 ? null : f.ValSpans.ToArray(),
             Consts = [.. f.Consts],
             Names = [.. f.Names],
+            LazyText = f.LazyText is { Count: > 0 } ? [.. f.LazyText] : null,
             Functions = [.. f.Funcs],
             Scopes = [.. f.Scopes],
             Tables = [.. f.Tables],

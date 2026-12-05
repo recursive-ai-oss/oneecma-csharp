@@ -862,7 +862,55 @@ internal sealed partial class Compiler
         }
     }
 
-    private int TextConst(Node n) => NameConst(CalleeText(n));
+    private int TextConst(Node n)
+    {
+        // A callee such as `orders.map` is its own source text, so the message text is cut from the source if a call ever fails, not built
+        // and interned for every call site that runs fine.
+        if (n is MemberExpression && IsPlainDottedChain(n) && SliceIsDottedName(n.Start, n.End))
+        {
+            _f.Names.Add(string.Empty);
+            int index = _f.Names.Count - 1;
+            List<int> lazy = _f.LazyText ??= [];
+            lazy.Add(index);
+            lazy.Add(n.Start);
+            lazy.Add(n.End);
+            return index;
+        }
+
+        return NameConst(CalleeText(n));
+    }
+
+    /// <summary>True for <c>a.b.c</c> and <c>this.b</c>: non-computed, non-optional member accesses over an identifier or <c>this</c>.</summary>
+    private static bool IsPlainDottedChain(Node n)
+    {
+        while (n is MemberExpression { Computed: false, IsOptional: false, Property: Identifier } m)
+        {
+            n = m.Object;
+        }
+
+        return n is Identifier or ThisExpression;
+    }
+
+    /// <summary>True when the source between the offsets is only ASCII identifier characters and dots: no spaces, comments, parentheses or escapes, so it reads exactly as <see cref="CalleeText"/> would print it.</summary>
+    private bool SliceIsDottedName(int start, int end)
+    {
+        string text = _source.Text;
+        if (start < 0 || end > text.Length || end <= start)
+        {
+            return false;
+        }
+
+        for (int i = start; i < end; i++)
+        {
+            char c = text[i];
+            if (!(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '$' or '.'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     // V8 words a failed iteration of a call's result by the callee, since either the callee or what it returned may be at fault.
     // A leading "\u0003" marks a text that is already the whole message.

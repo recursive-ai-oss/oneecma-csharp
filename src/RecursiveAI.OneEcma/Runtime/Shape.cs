@@ -250,6 +250,20 @@ internal sealed class Shape
         return false;
     }
 
+    /// <summary>Finds a key of a dictionary shape without telling the pending contents about it (a deferred method stays deferred).</summary>
+    internal bool TryFindSlot(PropertyKey key, out int slot, out PropFlags flags)
+    {
+        if (IsDictionary && TryFindEntry(key, out slot))
+        {
+            flags = FlagsOf(slot);
+            return true;
+        }
+
+        slot = -1;
+        flags = 0;
+        return false;
+    }
+
     /// <summary>Finds a key of a dictionary shape. Until the key index exists the first few lookups scan the entries.</summary>
     private bool TryFindEntry(PropertyKey key, out int slot)
     {
