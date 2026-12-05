@@ -78,6 +78,13 @@ internal static partial class Vm
             return cell.Value;
         }
 
+        // A hit on the global object's own data property: the same shape and version mean the same slot, and an unchanged count of lexical
+        // bindings means nothing shadows it. Reads skip both hash lookups.
+        if (c.GlobalObject is { } cg && ReferenceEquals(cg, r.Global) && ReferenceEquals(cg.Shape, c.Shape) && cg.Shape.Version == c.GlobalVersion && r.GlobalLexicalCount == c.GlobalLexicalCount)
+        {
+            return cg.Slots[c.Slot];
+        }
+
         if (r.GlobalLexicals.Count > 0 && r.GlobalLexicals.TryGetValue(name, out Cell? lc))
         {
             c.Cell = lc;
@@ -96,6 +103,15 @@ internal static partial class Vm
         int slot = g.OverridesGet ? -1 : g.Shape.Lookup(key, out fl);
         if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
         {
+            if (!g.OverridesGet && !g.Lazy)
+            {
+                c.GlobalObject = g;
+                c.Shape = g.Shape;
+                c.GlobalVersion = g.Shape.Version;
+                c.GlobalLexicalCount = r.GlobalLexicalCount;
+                c.Slot = slot;
+            }
+
             return g.Slots[slot];
         }
 

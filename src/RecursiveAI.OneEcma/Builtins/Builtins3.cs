@@ -5,6 +5,9 @@ namespace RecursiveAI.OneEcma;
 /// <summary>EnumerateObjectProperties (14.7.5.9): own enumerable string keys of the object, then of each prototype, skipping shadowed and deleted keys.</summary>
 internal sealed class ForInState
 {
+    /// <summary>How many walks ended early because no prototype had an enumerable key; tests use it to prove built-in chains take the shortcut.</summary>
+    internal static int Shortcuts;
+
     private JsObject? _current;
     private HashSet<string>? _visited;
     private List<PropertyKey>? _keys;
@@ -67,6 +70,7 @@ internal sealed class ForInState
 
                 if (!more)
                 {
+                    Shortcuts++;
                     _current = null;
                     break;
                 }

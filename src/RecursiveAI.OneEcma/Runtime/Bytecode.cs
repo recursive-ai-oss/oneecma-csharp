@@ -67,6 +67,8 @@ internal enum Op : byte
     // Fast mode: a statement-level assignment in code that tracks a completion value (Dup, StoreLocal a, StoreLocal c) in one step, and
     // the same for a local that gets an integer added (LoadLocal a, PushInt k, Add, Dup, StoreLocal a, StoreLocal c).
     FStore2, FAddIntLocalC,
+    // Fast mode: LoadLocal or PushConst followed by Add, in one dispatch (the Add itself runs unchanged).
+    FAddLocal, FAddConst,
 
     // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
     DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
@@ -378,6 +380,11 @@ internal sealed class PropCache
     internal Shape? HolderShape;
     internal JsObject? Holder;
     internal Cell? Cell;
+
+    /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
+    internal JsObject? GlobalObject;
+    internal int GlobalVersion;
+    internal int GlobalLexicalCount;
 
     /// <summary>A hit on a prototype more than one step away, or an accessor on any prototype (see <see cref="ChainHit"/>).</summary>
     internal ChainHit? Chain;

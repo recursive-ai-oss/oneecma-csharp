@@ -329,6 +329,14 @@ closures row and the loop sequences for most of the strings row.
 - **Reports.** An error that reaches a report is explained by replaying the record log in friendly mode (provenance, locals, did-you-mean), so a fast run's report is byte-identical to a friendly run's. The scripts in the execution-mode test render in both modes, including JSON, and compare.
 - **Charging.** Environments are billed when first held (see `runtime.md`), which does not depend on whether an environment was materialised, so both modes hit a limit at the same step.
 
+### Block and `for` scopes in script code
+
+A nested block or `for` scope in script (global) code is treated like one in a function: with nothing inside that can capture it, its bindings are frame slots, and the fused loop steps apply. Only the script's own top-level `let`, `const` and `class` declarations are environment-record bindings, because later scripts must see them. A script-level `{ let n = 0; for (let i = 0; i < N; i++) { n += x.y; } n }` and the same text inside a function run in the same time (1,000,000 iterations, same session: 70 ms and 74 ms).
+
+### Global reads
+
+A read of a global name (`Math`, a top-level `var` or function, a host-defined global) used to ask the global lexical table and then hash the name in the global object's shape on every execution. Each read site now remembers the global object, its shape and shape version, the slot, and how many global lexical bindings existed. While all four are unchanged the read is one slot load. Any added, removed or reconfigured property (an ordinary shape is replaced; a dictionary shape bumps its version), a new global `let`/`const`/`class` that could shadow the name, or another realm's global object makes the site take the full lookup and fill again. Globals that override reads (window proxies, module namespaces) and accessors are never cached. A loop that only reads a global dropped from 52 ms to 34 ms per million reads, and `Math.abs(3)` in a loop from 7.4 to 6.4 ms per 100,000 calls.
+
 ## Realm creation
 
 A new realm defines roughly 1,500 built-in functions. Two costs dominated it and are fixed in `Shape`:
