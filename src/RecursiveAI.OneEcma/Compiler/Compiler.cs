@@ -847,6 +847,12 @@ internal sealed partial class Compiler
                 continue;
             }
 
+            if (ops[i + 1].Op == Op.Add && ops[i].Op is Op.PushConst && ops[i].A >= 0)
+            {
+                ops[i].Op = Op.FAddConst;
+                continue;
+            }
+
             if (i + 3 >= ops.Length || ops[i].Op is not (Op.LoadSlot or Op.LoadLocal))
             {
                 continue;
@@ -868,6 +874,10 @@ internal sealed partial class Compiler
             else if (b.Op == Op.PushInt && c.Op == Op.Add && SameStore(a, d))
             {
                 ops[i].Op = local ? Op.FAddIntLocal : Op.FAddIntSlot;
+            }
+            else if (local && b.Op == Op.Add)
+            {
+                ops[i].Op = Op.FAddLocal;
             }
         }
 

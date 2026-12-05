@@ -411,6 +411,14 @@ internal static partial class Vm
                                 goto case Op.LoadSlot;
                             }
 
+                        case Op.FAddLocal:
+                        case Op.FAddConst:
+                            st[sp++] = ins.Op == Op.FAddLocal ? st[ins.A] : fc.Consts[ins.A];
+                            // The Add that follows runs here, so an error it raises is positioned at it.
+                            f.Pc = pc;
+                            pc++;
+                            goto case Op.Add;
+
                         case Op.FStore2:
                             {
                                 JsValue sv = st[--sp];

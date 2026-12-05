@@ -645,12 +645,23 @@ public class JsObject
     internal virtual bool IsPlainStorage => true;
 
     /// <summary>
+    /// True for an ordinary object, and for the built-in exotic kinds that are empty right now (an array with no elements, a String
+    /// object of the empty string), whose only own keys are the ones their shape lists.
+    /// </summary>
+    private bool HasOnlyShapeKeysOrNoElements() => this switch
+    {
+        JsArray a => a.Dense is not null && a.Count == 0,
+        JsStringObject so => so.Value.Length == 0,
+        _ => IsPlainStorage && (GetType() == typeof(JsObject) || this is ObjectPrototypeObject),
+    };
+
+    /// <summary>
     /// True when this is an ordinary object (no exotic keys, nothing deferred) that has no enumerable string-keyed own property, so a
     /// for-in walk reaching it would find nothing to yield (ECMA-262 14.7.5.9 EnumerateObjectProperties). False when unsure.
     /// </summary>
     internal bool HasNoEnumerableStringKeys()
     {
-        if ((Lazy && Shape.Pending is null) || !IsPlainStorage || (GetType() != typeof(JsObject) && this is not ObjectPrototypeObject))
+        if ((Lazy && Shape.Pending is null) || !HasOnlyShapeKeysOrNoElements())
         {
             return false;
         }

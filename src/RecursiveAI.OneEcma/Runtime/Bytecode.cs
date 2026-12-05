@@ -67,6 +67,8 @@ internal enum Op : byte
     // Fast mode: a statement-level assignment in code that tracks a completion value (Dup, StoreLocal a, StoreLocal c) in one step, and
     // the same for a local that gets an integer added (LoadLocal a, PushInt k, Add, Dup, StoreLocal a, StoreLocal c).
     FStore2, FAddIntLocalC,
+    // Fast mode: LoadLocal or PushConst followed by Add, in one dispatch (the Add itself runs unchanged).
+    FAddLocal, FAddConst,
 
     // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
     DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
