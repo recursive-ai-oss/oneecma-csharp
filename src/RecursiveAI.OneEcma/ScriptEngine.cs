@@ -506,6 +506,12 @@ public sealed partial class ScriptEngine
         }
         catch (JsLimitException e)
         {
+            if (e.Kind == LimitKind.Terminated)
+            {
+                // The killed run's pending jobs must not resume the runaway chain at the next checkpoint.
+                _agent.DropJobs();
+            }
+
             e.Report ??= ErrorReport.ForLimit(e);
             throw;
         }
