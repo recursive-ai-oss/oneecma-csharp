@@ -130,22 +130,44 @@ internal static class Errors
         var sb = new StringBuilder(header);
         foreach (StackFrameInfo f in frames)
         {
-            sb.Append("\n    at ");
-            Text.LinePosition p = f.Position;
-            string loc = f.IsNative
-                ? "<anonymous>"
-                : f.Source.Name + ":" + p.Line.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + ":" + p.Column.ToString(System.Globalization.NumberFormatInfo.InvariantInfo);
-            string name = FrameName(f);
-            if (name.Length == 0)
-            {
-                sb.Append(loc);
-            }
-            else
-            {
-                sb.Append(name).Append(" (").Append(loc).Append(')');
-            }
+            sb.Append("\n    at ").Append(FrameText(f));
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>The text after <c>at </c> in one stack line: <c>name (file:line:column)</c>, or just the location for an anonymous frame.</summary>
+    internal static string FrameText(StackFrameInfo f)
+    {
+        if (f.IsHost)
+        {
+            // A .NET frame: the member, then the file and line when the runtime knows them.
+            string file = f.Source.Name;
+            if (f.HostLine > 0)
+            {
+                return f.Function + " (" + file + ":" + f.HostLine.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + ")";
+            }
+
+            return file.Length > 0 && file != f.Function ? f.Function + " (" + file + ")" : f.Function;
+        }
+
+        string loc;
+        if (f.IsNative)
+        {
+            loc = "<anonymous>";
+        }
+        else if (f.Original is { } o)
+        {
+            // The host asked for source maps in stacks: the position in the original source.
+            loc = o.Source + ":" + o.Line.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + ":" + o.Column.ToString(System.Globalization.NumberFormatInfo.InvariantInfo);
+        }
+        else
+        {
+            Text.LinePosition p = f.Position;
+            loc = f.Source.Name + ":" + p.Line.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + ":" + p.Column.ToString(System.Globalization.NumberFormatInfo.InvariantInfo);
+        }
+
+        string name = FrameName(f);
+        return name.Length == 0 ? loc : name + " (" + loc + ")";
     }
 }

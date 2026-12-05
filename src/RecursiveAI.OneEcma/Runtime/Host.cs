@@ -58,10 +58,64 @@ public interface IJsHost
         RecursiveAI.OneEcma.Intl.TimeZoneTransitions.Find(this, zoneId, epochMs, forward, out transitionMs);
 
     /// <summary>
-    /// Resolves a module specifier. <paramref name="referrerId"/> is the Id of the importing module, or null for
-    /// <c>import()</c> from a script. Returns null when the module does not exist.
+    /// Resolves a module specifier synchronously. <paramref name="referrerId"/> is the Id of the importing module, or null for
+    /// <c>import()</c> from a script. Returns null when the module does not exist. This is what the default
+    /// <see cref="HostLoadImportedModule"/> calls; a host that loads modules asynchronously, or makes JSON, CSS or other synthetic
+    /// modules, overrides <see cref="HostLoadImportedModule"/> instead and need not implement this (the default finds no module).
     /// </summary>
-    HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes);
+    HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes) => null;
+
+    /// <summary>
+    /// HostLoadImportedModule (ECMA-262 16.2.1.10): the engine asks the host for the module a static <c>import</c>, <c>export … from</c> or
+    /// <c>import()</c> names. The host finishes <paramref name="request"/> (FinishLoadingImportedModule) with a module, a synthetic module or
+    /// an error, before returning or later from any thread, once its own fetch is done. A graph keeps loading, in the order the host
+    /// finishes requests, and evaluates (top-level <c>await</c> included) when every module has arrived. The default calls
+    /// <see cref="ResolveModule"/> and finishes at once. The host decides what attributes mean: a <c>type</c> of <c>json</c> or <c>css</c> is
+    /// answered with <see cref="ModuleLoadRequest.CompleteJson"/> or <see cref="ModuleLoadRequest.CompleteSynthetic(string, JsValue)"/>, and a module of the
+    /// wrong type with <see cref="ModuleLoadRequest.Fail(string)"/>. Specifiers and identities are the host's: the engine caches by
+    /// <see cref="HostModule.Id"/>, so resolve to the same id every time for the same module.
+    /// </summary>
+    /// <param name="request">The request to finish.</param>
+    void HostLoadImportedModule(ModuleLoadRequest request)
+    {
+        HostModule? module = ResolveModule(request.Specifier, request.ReferrerId, request.Attributes);
+        if (module is null)
+        {
+            request.NotFound();
+        }
+        else
+        {
+            request.Complete(module);
+        }
+    }
+
+    /// <summary>
+    /// HostGetSupportedImportAttributes (ECMA-262 16.2.1.10): the attribute keys the host understands, normally <c>["type"]</c>. A request that uses another key
+    /// is not given to the host: the import fails with a <c>TypeError</c> naming the attribute. Null (the default) accepts every key and passes it
+    /// through, as the engine did before the hook existed.
+    /// </summary>
+    IReadOnlyList<string>? SupportedImportAttributes => null;
+
+    /// <summary>
+    /// HostGetImportMetaProperties (ECMA-262 13.3.12.1): the properties <c>import.meta</c> of the module with this id starts with, such as <c>url</c>
+    /// and, for hosts that have one, a <c>resolve</c> function (make it with <see cref="JsRealm.NewFunction"/> in <see cref="InitializeImportMeta"/>).
+    /// They are created as ordinary data properties in this order, before <see cref="InitializeImportMeta"/> (HostFinalizeImportMeta) runs.
+    /// Values that are data are recorded, so a replay sees the same <c>url</c>.
+    /// </summary>
+    /// <param name="moduleId">The <see cref="HostModule.Id"/> of the module.</param>
+    /// <returns>Property names and values; empty by default.</returns>
+    IReadOnlyList<KeyValuePair<string, JsValue>> GetImportMetaProperties(string moduleId) => [];
+
+    /// <summary>
+    /// HostEnsureCanCompileStrings (ECMA-262 19.2.1.2, 20.2.1.1.1): asked before <c>eval</c>, <c>new Function</c> and the other dynamic function
+    /// constructors compile a string, so a host can enforce a content security policy. Return null to allow. Return a text to refuse: the
+    /// call throws <c>EvalError</c> "Code generation from strings disallowed for this context", and the report names the text as the policy
+    /// that refused it. Throw <see cref="JsException"/> to refuse with a different error (a <c>TypeError</c> from a trusted-types check, say).
+    /// A refusal is recorded; an allowance costs the log nothing.
+    /// </summary>
+    /// <param name="request">What is about to be compiled.</param>
+    /// <returns>Null to allow, or the policy text that refuses.</returns>
+    string? EnsureCanCompileStrings(CompileStringsRequest request) => null;
 
     /// <summary>Receives text printed by the host-provided <c>print</c> function.</summary>
     void Print(string text);

@@ -87,6 +87,7 @@ internal static partial class Builtins
     /// <summary>PerformEval for indirect eval (19.2.1.1): global scope, sloppy unless the code says otherwise.</summary>
     internal static JsValue PerformEval(Realm r, string src)
     {
+        EnsureCanCompile(r, CompileStringsKind.IndirectEval, [], src, src, [JsValue.FromString(src)]);
         Syntax.ParseResult pr = Syntax.JsParser.Parse(src, new Syntax.ParseOptions { Goal = Syntax.ParseGoal.Eval, FileName = r.Agent.Frame?.EvalOrigin() ?? "<eval>" });
         if (pr.HasErrors)
         {
@@ -98,6 +99,27 @@ internal static partial class Builtins
         return Vm.RunEntry(r.Agent, f);
     }
 
+
+    /// <summary>
+    /// HostEnsureCanCompileStrings (19.2.1.2): asks the host whether this string may be compiled. A refusal is the EvalError V8 throws, with a
+    /// report that names the policy; the host may also throw its own error.
+    /// </summary>
+    internal static void EnsureCanCompile(Realm r, CompileStringsKind kind, IReadOnlyList<string> parameters, string body, string code, IReadOnlyList<JsValue> arguments)
+    {
+        string caller = kind switch { CompileStringsKind.IndirectEval or CompileStringsKind.DirectEval => "eval", _ => "Function" };
+        string? policy = r.Agent.Host.EnsureCanCompileStrings(new CompileStringsRequest(kind, parameters, body, code, arguments, caller));
+        if (policy is null)
+        {
+            return;
+        }
+
+        JsException e = Errors.Make("EvalError", "Code generation from strings disallowed for this context");
+        var info = new HostErrorInfo { PrimaryLabel = "`" + caller + "` is not allowed to compile a string here" };
+        info.Notes.Add("refused by the host's code-generation policy: " + policy);
+        info.Help.Add("write the code in the script instead of building it in a string, or ask the host to allow code generation from strings");
+        HostErrors.Attach((JsObject)e.Value.Ref!, info);
+        throw e;
+    }
 
     // ---- host-defined: print and $262 -------------------------------------------------------------------------------------
 

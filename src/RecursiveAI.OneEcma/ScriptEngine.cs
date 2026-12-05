@@ -92,6 +92,7 @@ public sealed partial class ScriptEngine
     {
         _options = options;
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
+        _recorder.Engine = this;
         _agent = new Agent(new LoggedHost(options?.Host ?? new DefaultHost(), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
         if (options?.TraceReplay == true)
         {
@@ -141,6 +142,7 @@ public sealed partial class ScriptEngine
                 throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
+            _agent.Sources[fileName] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
             var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.Global) };
             JsValue v = Vm.RunEntry(_agent, frame);
@@ -182,6 +184,7 @@ public sealed partial class ScriptEngine
                 throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
+            _agent.Sources[fileName] = pr.Source;
             FunctionCode code = Compiler.CompileAsyncBody(pr);
             var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.Global) };
             JsValue fn = Vm.RunEntry(_agent, frame);
@@ -197,7 +200,7 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>Loads, links and evaluates the module the host resolves for <paramref name="specifier"/>, then drains the job queue.</summary>
-    /// <param name="specifier">The module specifier, resolved through <see cref="IJsHost.ResolveModule"/> with no referrer.</param>
+    /// <param name="specifier">The module specifier, loaded through <see cref="IJsHost.HostLoadImportedModule"/> (by default <see cref="IJsHost.ResolveModule"/>) with no referrer.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>The module namespace object.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="specifier"/> is <see langword="null"/>.</exception>
@@ -208,11 +211,7 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(specifier);
         return Entry(LogTag.Module, specifier, null, () => Guard(() =>
         {
-            HostModule hm = _agent.Host.ResolveModule(specifier, null, new Dictionary<string, string>())
-                ?? throw Errors.Make("Error", "Cannot find module '" + specifier + "'");
-            ModuleRecord m = ModuleLoader.Load(_realm, hm);
-            ModuleLoader.Link(m);
-            PromiseObject p = ModuleLoader.Evaluate(m);
+            PromiseObject p = BeginImport(specifier);
             _agent.RunJobs();
             if (p.State == 2)
             {
@@ -222,10 +221,12 @@ public sealed partial class ScriptEngine
 
             if (p.State == 0)
             {
-                throw Errors.Make("Error", "Module evaluation did not finish: it is waiting on a promise that never settles");
+                throw Errors.Make("Error", _pendingHostOps > 0
+                    ? "Module loading did not finish: the host has not finished loading every module, so use ImportModule or EvaluateModuleAsync"
+                    : "Module evaluation did not finish: it is waiting on a promise that never settles");
             }
 
-            return JsValue.FromObject(ModuleLoader.GetNamespace(m));
+            return p.Result;
         }, cancellationToken));
     }
 
