@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Reflection;
 
 namespace RecursiveAI.OneEcma.Intl.Data;
@@ -15,13 +16,8 @@ internal static class CldrData
     /// <summary>The Unicode Character Database version of the break and collation tables.</summary>
     internal const string UnicodeVersion = "17.0.0";
 
-    /// <summary>
-    /// The locales Intl supports, as canonical BCP 47 tags. <c>en-US</c> and <c>pt-BR</c> are CLDR default
-    /// content of <c>en</c> and <c>pt</c>, so their data is that of the language locale.
-    /// </summary>
-    internal static readonly string[] SupportedLocales = ["en-US", "en-GB", "es", "es-US", "fr", "de", "pt-BR"];
-
     private static readonly object Gate = new();
+    private static readonly Dictionary<string, string> Resolved = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, DataTree> Trees = new(StringComparer.Ordinal);
     private static PluralData? s_plurals;
     private static CollationData? s_collation;
@@ -80,36 +76,71 @@ internal static class CldrData
     }
 
     /// <summary>
-    /// Maps a canonical locale tag to the stored locale whose data serves it, by dropping trailing subtags
-    /// (ECMA-402 BestAvailableLocale): <c>en-US</c> gives <c>en</c>, <c>es-US</c> stays <c>es-US</c>.
+    /// Maps a canonical locale tag to the stored locale whose data serves it. Candidates are the tag and its
+    /// likely-subtags expansion (<c>zh-TW</c> is <c>zh-Hant-TW</c>), each cut back one subtag at a time (ECMA-402
+    /// BestAvailableLocale); a stored locale only serves the tag when it has the tag's script, so <c>zh-TW</c>
+    /// reaches <c>zh-Hant</c> and never <c>zh</c> (UTS #35 Locale Inheritance, Likely Subtags).
     /// </summary>
-    /// <param name="tag">A canonical-case tag without extensions, such as <c>pt-BR</c> or <c>zh-Hans-CN</c>.</param>
+    /// <param name="tag">A canonical-case tag without extensions, such as <c>pt-BR</c> or <c>zh-Hant-TW</c>.</param>
     /// <param name="id">The stored locale id when the result is true.</param>
     /// <returns>False when no stored locale other than the root matches the language.</returns>
     internal static bool TryResolveLocale(string tag, out string id)
     {
         ArgumentNullException.ThrowIfNull(tag);
-        DataTree sup = Supplemental;
-        string candidate = tag;
-        while (candidate.Length > 0)
+        lock (Gate)
         {
-            if (candidate != "und" && sup.KindOf("locales", candidate) == TreeKind.String)
+            if (Resolved.TryGetValue(tag, out string? hit))
             {
-                id = candidate;
-                return true;
+                id = hit;
+                return hit.Length > 0;
             }
-
-            int dash = candidate.LastIndexOf('-');
-            if (dash < 0)
-            {
-                break;
-            }
-
-            candidate = candidate[..dash];
         }
 
-        id = "";
-        return false;
+        id = ResolveUncached(tag);
+        lock (Gate)
+        {
+            Resolved[tag] = id;
+        }
+
+        return id.Length > 0;
+    }
+
+    private static string ResolveUncached(string tag)
+    {
+        DataTree sup = Supplemental;
+        LocaleId? parsed = LocaleId.Parse(tag);
+        if (parsed is null || parsed.Language == "und")
+        {
+            return "";
+        }
+
+        string? wanted = parsed.Clone().Maximize().Script;
+        string max = parsed.Clone().Maximize().ToString();
+        foreach (string start in new[] { tag, max })
+        {
+            for (string candidate = start; candidate.Length > 0;)
+            {
+                if (candidate != "und" && sup.KindOf("locales", candidate) == TreeKind.String
+                    && (wanted is null || LocaleId.Parse(candidate)!.Maximize().Script == wanted))
+                {
+                    return candidate;
+                }
+
+                int dash = candidate.LastIndexOf('-');
+                candidate = dash < 0 ? "" : candidate[..dash];
+            }
+        }
+
+        return "";
+    }
+
+    /// <summary>
+    /// Whether a locale is one of CLDR's: stored with data of its own, or default content of a stored locale.
+    /// </summary>
+    internal static bool IsKnownLocale(string tag)
+    {
+        DataTree sup = Supplemental;
+        return tag != "und" && (sup.KindOf("locales", tag) == TreeKind.String || sup.KindOf("defaultContent", tag) == TreeKind.String);
     }
 
     /// <summary>
@@ -162,6 +193,18 @@ internal static class CldrData
             ?? throw new InvalidDataException($"Embedded locale data '{name}' is missing.");
         var bytes = new byte[(int)s.Length];
         s.ReadExactly(bytes);
+        if (bytes.Length >= 8 && bytes[0] == (byte)'O' && bytes[1] == (byte)'E' && bytes[2] == (byte)'D' && bytes[3] == (byte)'Z')
+        {
+            // Compressed container written by the data generator: "OEDZ", u32 length, Brotli stream.
+            var plain = new byte[BitConverter.ToInt32(bytes, 4)];
+            if (!BrotliDecoder.TryDecompress(bytes.AsSpan(8), plain, out int n) || n != plain.Length)
+            {
+                throw new InvalidDataException($"Embedded locale data '{name}' is corrupt.");
+            }
+
+            return plain;
+        }
+
         return bytes;
     }
 }

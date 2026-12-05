@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
 using RecursiveAI.OneEcma.LocaleDataGen;
@@ -37,7 +38,46 @@ internal sealed class Generator(string json, string common, string ucd, string t
     // Stored locales. A region locale needs its CLDR parent chain stored too (en-GB -> en-001 -> en -> und),
     // since each blob holds only what differs from its parent. en-US and pt-BR are CLDR default content
     // of en and pt, so they resolve to those blobs.
-    private static readonly string[] Locales = ["und", "en", "en-001", "en-GB", "es", "es-419", "es-US", "fr", "de", "pt"];
+    private readonly string[] Locales = StoredLocales(json);
+
+    // Every locale CLDR gives at least basic coverage (cldr-core/coverageLevels.json) that has locale data, plus the
+    // intermediate parents their inheritance chains need. Sorted, so the output is deterministic.
+    private static string[] StoredLocales(string json)
+    {
+        Node cov = TreeOps.FromJson(TreeOps.Load(Path.Combine(json, "cldr-core", "coverageLevels.json")));
+        var levels = ((Obj)TreeOps.Dig(cov, "effectiveCoverageLevels")!).Members;
+        var available = new HashSet<string>(Directory.GetDirectories(Path.Combine(json, "cldr-numbers-full", "main")).Select(d => Path.GetFileName(d)!), StringComparer.Ordinal);
+        Node pl = TreeOps.FromJson(TreeOps.Load(Path.Combine(json, "cldr-core", "supplemental", "parentLocales.json")));
+        var explicitParents = ((Obj)TreeOps.Dig(pl, "supplemental", "parentLocales", "parentLocale")!).Members;
+        Node dcn = TreeOps.FromJson(TreeOps.Load(Path.Combine(json, "cldr-core", "defaultContent.json")));
+        var defaults = ((Arr)TreeOps.Dig(dcn, "defaultContent")!).Items.Select(n => ((Str)n).Value).ToHashSet(StringComparer.Ordinal);
+        var set = new SortedSet<string>(StringComparer.Ordinal) { "und" };
+        foreach (string loc in available.Where(l => !defaults.Contains(l)).Order(StringComparer.Ordinal))
+        {
+            for (string? l = loc; l is not null && l != "und"; l = ParentOf(l, explicitParents))
+            {
+                if (!defaults.Contains(l))
+                {
+                    set.Add(l);
+                }
+            }
+        }
+
+        return [.. set];
+    }
+
+    // CLDR parentLocales override truncation (UTS #35 Locale Inheritance); otherwise drop the last subtag. Null at the root.
+    internal static string? ParentOf(string loc, IReadOnlyDictionary<string, Node> explicitParents)
+    {
+        if (explicitParents.TryGetValue(loc, out Node? p))
+        {
+            string v = ((Str)p).Value;
+            return v == "root" ? "und" : v;
+        }
+
+        int dash = loc.LastIndexOf('-');
+        return dash < 0 ? "und" : loc[..dash];
+    }
 
     // Collation tailoring languages (CLDR common/collation/<lang>.xml).
     private static readonly string[] CollationLanguages = ["root", "en", "es", "fr", "de", "pt"];
@@ -126,8 +166,17 @@ internal sealed class Generator(string json, string common, string ucd, string t
 
     private void Emit(string name, byte[] bytes)
     {
-        File.WriteAllBytes(Path.Combine(output, name), bytes);
-        Console.WriteLine($"{name,-24} {bytes.Length,9}");
+        // Stored Brotli-compressed behind a 8-byte header ("OEDZ", uncompressed length); the engine inflates a blob when it opens it.
+        var packed = new byte[BrotliEncoder.GetMaxCompressedLength(bytes.Length) + 8];
+        if (!BrotliEncoder.TryCompress(bytes, packed.AsSpan(8), out int written, 11, 22))
+        {
+            throw new InvalidOperationException("compression failed");
+        }
+
+        "OEDZ"u8.CopyTo(packed);
+        BitConverter.TryWriteBytes(packed.AsSpan(4, 4), bytes.Length);
+        File.WriteAllBytes(Path.Combine(output, name), packed.AsSpan(0, written + 8).ToArray());
+        Console.WriteLine($"{name,-24} {bytes.Length,9} {written + 8,9}");
     }
 
     // CLDR parentLocales override truncation (UTS #35 Locale Inheritance); otherwise drop the last subtag.
@@ -135,28 +184,15 @@ internal sealed class Generator(string json, string common, string ucd, string t
     {
         Node explicitParents = TreeOps.FromJson(TreeOps.Load(Path.Combine(json, "cldr-core", "supplemental", "parentLocales.json")));
         var map = ((Obj)TreeOps.Dig(explicitParents, "supplemental", "parentLocales", "parentLocale")!).Members;
+        var stored = new HashSet<string>(Locales, StringComparer.Ordinal);
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string loc in Locales.Where(l => l != "und"))
         {
-            string parent;
-            if (map.TryGetValue(loc, out Node? p))
+            // Nearest stored ancestor: a default-content locale in between has the data of its own parent.
+            string parent = ParentOf(loc, map)!;
+            while (!stored.Contains(parent))
             {
-                parent = ((Str)p).Value;
-            }
-            else
-            {
-                int dash = loc.LastIndexOf('-');
-                parent = dash < 0 ? "und" : loc[..dash];
-            }
-
-            if (parent == "root")
-            {
-                parent = "und";
-            }
-
-            if (!Locales.Contains(parent))
-            {
-                throw new InvalidOperationException($"parent {parent} of {loc} is not a stored locale");
+                parent = ParentOf(parent, map) ?? "und";
             }
 
             result[loc] = parent;
@@ -184,7 +220,7 @@ internal sealed class Generator(string json, string common, string ucd, string t
                 continue;
             }
 
-            TreeOps.DropNonLatinNumberSystems(sub);
+            // All numbering systems of the locale are kept.
             if (dest == "displayNames")
             {
                 // Subdivision names are not part of ECMA-402; languages etc. are stored separately.
@@ -330,7 +366,7 @@ internal sealed class Generator(string json, string common, string ucd, string t
     }
 
     // Day period rules are keyed by language; keep the languages we have locale data for.
-    private static Obj KeepLanguages(Node n)
+    private Obj KeepLanguages(Node n)
     {
         var keep = new HashSet<string>(Locales.Where(l => !l.Contains('-')).Append("root"), StringComparer.Ordinal);
         var o = new Obj();

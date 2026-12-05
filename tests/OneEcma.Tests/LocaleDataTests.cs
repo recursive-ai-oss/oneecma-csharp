@@ -161,9 +161,20 @@ public class LocaleDataTests
         Assert.True(CldrData.TryResolveLocale("es-US", out id));
         Assert.Equal("es-US", id);
         Assert.True(CldrData.TryResolveLocale("es-MX", out id));
+        Assert.Equal("es-MX", id);
+        Assert.True(CldrData.TryResolveLocale("es-XX", out id));
         Assert.Equal("es", id);
-        Assert.False(CldrData.TryResolveLocale("zh-Hans", out _));
-        foreach (string tag in CldrData.SupportedLocales)
+        // A script-bearing language resolves to the locale with that script, not to the language's default.
+        Assert.True(CldrData.TryResolveLocale("zh-TW", out id));
+        Assert.Equal("zh-Hant", id);
+        Assert.True(CldrData.TryResolveLocale("zh-CN", out id));
+        Assert.Equal("zh", id);
+        Assert.True(CldrData.TryResolveLocale("sr-Latn-RS", out id));
+        Assert.Equal("sr-Latn", id);
+        Assert.True(CldrData.TryResolveLocale("pa-PK", out id));
+        Assert.Equal("pa-Arab", id);
+        Assert.False(CldrData.TryResolveLocale("xx", out _));
+        foreach (string tag in new[] { "en-US", "en-GB", "es", "es-US", "fr", "de", "pt-BR", "ar", "hi", "ja", "zh-Hant" })
         {
             Assert.NotNull(CldrData.GetLocale(tag).GetString("numbers", "symbols" + Latn, "decimal"));
         }

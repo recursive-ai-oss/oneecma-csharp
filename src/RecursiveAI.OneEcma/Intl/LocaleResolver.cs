@@ -42,16 +42,11 @@ internal sealed class ResolvedLocale
 /// <summary>
 /// Locale negotiation (ECMA-402 section 9): CanonicalizeLocaleList, LookupMatcher, BestFitMatcher (the same
 /// algorithm, which the spec allows), ResolveLocale, SupportedLocales and GetOption helpers.
-/// The set of available locales is the six supported ones plus their language parents; there is no ambient
+/// The available locales are those CLDR ships data for (see <see cref="CldrData"/>); there is no ambient
 /// default, the host passes the default locale in.
 /// </summary>
 internal static class LocaleResolver
 {
-    /// <summary>The available locales: a bare language is available when a supported locale has it, a regional tag only when it is supported itself.</summary>
-    internal static readonly string[] AvailableLocales = ["de", "en", "en-GB", "en-US", "es", "es-US", "fr", "pt", "pt-BR"];
-
-    private static readonly HashSet<string> AvailableSet = new(AvailableLocales, StringComparer.Ordinal);
-
     /// <summary>CanonicalizeLocaleList (9.2.1) for a list of tags: validates, canonicalizes and removes duplicates, keeping order.</summary>
     /// <exception cref="IntlException">A tag is not structurally valid (RangeError).</exception>
     internal static List<string> CanonicalizeLocaleList(IEnumerable<string> tags)
@@ -73,13 +68,28 @@ internal static class LocaleResolver
         return id.Canonicalize().ToString();
     }
 
+    /// <summary>
+    /// A locale is available when CLDR has it (stored or default content), or when its likely-subtags
+    /// expansion is one: <c>zh-TW</c> is available because <c>zh-Hant-TW</c> is.
+    /// </summary>
+    private static bool IsAvailable(string candidate)
+    {
+        if (CldrData.IsKnownLocale(candidate))
+        {
+            return true;
+        }
+
+        LocaleId? id = LocaleId.Parse(candidate);
+        return id is { Region: not null } && id.Script is null && CldrData.IsKnownLocale(id.Maximize().ToString());
+    }
+
     /// <summary>BestAvailableLocale (9.2.2): truncates the tag until an available locale matches.</summary>
     internal static string? BestAvailableLocale(string locale)
     {
         string candidate = locale;
         while (true)
         {
-            if (AvailableSet.Contains(candidate))
+            if (IsAvailable(candidate))
             {
                 return candidate;
             }
