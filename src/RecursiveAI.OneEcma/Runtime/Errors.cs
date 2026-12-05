@@ -63,6 +63,9 @@ internal static class Errors
 
     internal static JsException Syntax(string message) => Make("SyntaxError", message);
 
+    /// <summary>An error created in <paramref name="realm"/> rather than in the realm that is running (cross-realm calls, 10.2.1 and 10.2.2).</summary>
+    internal static JsException In(Realm realm, string kind, string message) => new(JsValue.FromObject(realm.NewError(kind, message)));
+
     internal static JsException Make(string kind, string message)
     {
         Realm r = Agent.Current.Realm;

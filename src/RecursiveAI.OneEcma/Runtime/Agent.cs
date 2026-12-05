@@ -159,6 +159,9 @@ internal sealed class Agent
 
     internal Realm Realm = null!;
 
+    /// <summary>The next ticket of [[AsyncEvaluationOrder]] (16.2.1.5.3): modules waiting on top-level await run their dependents in ticket order.</summary>
+    internal long ModuleAsyncCounter;
+
     /// <summary>The root of shapes for objects with a null prototype; per agent so engines on different threads share no mutable shape state.</summary>
     internal readonly Shape NullProtoRoot = new(null, default, 0, null, false);
 

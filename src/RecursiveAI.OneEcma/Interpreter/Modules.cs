@@ -8,8 +8,12 @@ internal enum ModuleStatus : byte
     Loaded,
     Linked,
     Evaluating,
+
+    /// <summary>evaluating-async (16.2.1.5): the module body or a dependency is still waiting on top-level await.</summary>
+    EvaluatingAsync,
+
+    /// <summary>evaluated (16.2.1.5): finished, with <see cref="ModuleRecord.HasError"/> telling whether it threw.</summary>
     Evaluated,
-    Errored,
 }
 
 internal sealed class ImportEntry
@@ -46,11 +50,35 @@ internal sealed class ModuleRecord
     internal readonly List<string> StarExports = [];
     internal ModuleNamespace? Namespace;
     internal JsObject? Meta;
+
+    /// <summary>[[TopLevelCapability]]'s promise: set when this module is the root of an Evaluate call.</summary>
     internal PromiseObject? EvalPromise;
-    internal Action? OnDone;
-    internal Action<JsValue>? OnError;
-    internal readonly List<Action> Waiters = [];
     internal bool Instantiated;
+
+    /// <summary>[[EvaluationError]] is set: <see cref="Error"/> holds the thrown value.</summary>
+    internal bool HasError;
+
+    internal int DfsIndex;
+    internal int DfsAncestorIndex;
+    internal ModuleRecord? CycleRoot;
+
+    /// <summary>[[AsyncEvaluationOrder]]: 0 while [[AsyncEvaluation]] is false, a positive ticket while the module waits, -1 once done.</summary>
+    internal long AsyncOrder;
+    internal readonly List<ModuleRecord> AsyncParents = [];
+    internal int PendingAsync;
+
+    /// <summary>The promise ExecuteAsyncModule settles when the module body finishes.</summary>
+    internal PromiseObject? ExecPromise;
+
+    /// <summary>A synthetic module (a JSON module): one default export, no code.</summary>
+    internal bool Synthetic;
+    internal string[] SyntheticNames = [];
+
+    /// <summary>The import attributes of each requested module, by request key.</summary>
+    internal readonly Dictionary<string, Dictionary<string, string>> RequestAttrs = new(StringComparer.Ordinal);
+
+    /// <summary>16.2.1.6 [[HasTLA]]: the module body contains a top-level await.</summary>
+    internal bool HasTla => !Synthetic && Code.IsAsync;
 }
 
 /// <summary>The module namespace exotic object (10.4.6).</summary>
@@ -182,11 +210,32 @@ internal static class ModuleLoader
     // ---- loading ------------------------------------------------------------------------------------
 
     /// <summary>ParseModule + HostLoadImportedModule for the whole static graph. Throws a SyntaxError for bad source.</summary>
-    internal static ModuleRecord Load(Realm realm, HostModule hm, bool root = true)
+    internal static ModuleRecord Load(Realm realm, HostModule hm, IReadOnlyDictionary<string, string>? attrs = null, bool root = true)
     {
-        if (realm.Modules.TryGetValue(hm.Id, out ModuleRecord? existing))
+        // 16.2.1.7 HostLoadImportedModule: the module type comes from the `type` import attribute. A module is cached by
+        // identity and type, because one file can be imported both as script text and as JSON.
+        bool json = false;
+        if (attrs is not null && attrs.TryGetValue("type", out string? type))
+        {
+            if (type != "json")
+            {
+                JsException te = Errors.Syntax("Import attribute type \"" + type + "\" is not supported");
+                te.Report = ErrorReport.ForException(te, "link");
+                throw te;
+            }
+
+            json = true;
+        }
+
+        string cacheKey = json ? hm.Id + "\u0001json" : hm.Id;
+        if (realm.Modules.TryGetValue(cacheKey, out ModuleRecord? existing))
         {
             return existing;
+        }
+
+        if (json)
+        {
+            return LoadJson(realm, hm, cacheKey);
         }
 
         ParseResult pr = JsParser.Parse(hm.Source, new ParseOptions { Goal = ParseGoal.Module, FileName = hm.Id });
@@ -200,41 +249,105 @@ internal static class ModuleLoader
 
         var m = new ModuleRecord { Id = hm.Id, Realm = realm };
         m.Code = Compiler.CompileModule(pr.Program, pr.Source, hm.Id);
-        realm.Modules[hm.Id] = m;
+        realm.Modules[cacheKey] = m;
         try
         {
             Collect(m, pr.Program);
             foreach (string req in m.RequestOrder.ToArray())
             {
-                string spec = req;
-                HostModule? dep = realm.Agent.Host.ResolveModule(spec, hm.Id, EmptyAttrs);
+                string spec = SpecifierOf(req);
+                HostModule? dep = realm.Agent.Host.ResolveModule(spec, hm.Id, m.RequestAttrs.GetValueOrDefault(req) ?? EmptyAttrs);
                 if (dep is null)
                 {
                     throw Errors.Make("Error", "Cannot find module '" + spec + "' imported from " + hm.Id);
                 }
 
-                m.Requested[req] = Load(realm, dep, false);
+                m.Requested[req] = Load(realm, dep, m.RequestAttrs.GetValueOrDefault(req), false);
             }
         }
         catch
         {
-            realm.Modules.Remove(hm.Id);
+            realm.Modules.Remove(cacheKey);
             throw;
         }
 
         return m;
     }
 
+    /// <summary>ParseJSONModule (16.2.1.8): JSON.parse the source and expose the value as the only export, <c>default</c>.</summary>
+    private static ModuleRecord LoadJson(Realm realm, HostModule hm, string cacheKey)
+    {
+        JsValue value;
+        try
+        {
+            value = new JsonParser(hm.Source, false).Parse(out _);
+        }
+        catch (JsException e)
+        {
+            e.Report = ErrorReport.ForException(e, "link");
+            throw;
+        }
+
+        var info = new ScopeInfo { Names = ["default"], Kinds = [ScopeInfo.KVar], Template = [value] };
+        var m = new ModuleRecord
+        {
+            Id = hm.Id,
+            Realm = realm,
+            Synthetic = true,
+            SyntheticNames = ["default"],
+            Env = Env.Obtain(null, info),
+            Instantiated = true,
+            Status = ModuleStatus.Linked,
+        };
+        m.LocalExports["default"] = "default";
+        realm.Modules[cacheKey] = m;
+        return m;
+    }
+
+    /// <summary>The key of a module request: the specifier, plus its import attributes when it has any (two requests differ by either).</summary>
+    private static string RequestKey(string spec, IReadOnlyList<ImportAttribute> attrs, out Dictionary<string, string> map)
+    {
+        map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ImportAttribute a in attrs)
+        {
+            map[NameOf(a.Key)] = a.Value.Value;
+        }
+
+        if (map.Count == 0)
+        {
+            return spec;
+        }
+
+        var parts = new List<string>();
+        foreach (KeyValuePair<string, string> kv in map)
+        {
+            parts.Add(kv.Key + "=" + kv.Value);
+        }
+
+        parts.Sort(StringComparer.Ordinal);
+        return spec + "\u0001" + string.Join(";", parts);
+    }
+
+    private static string SpecifierOf(string requestKey)
+    {
+        int i = requestKey.IndexOf('\u0001', StringComparison.Ordinal);
+        return i < 0 ? requestKey : requestKey[..i];
+    }
+
     private static readonly Dictionary<string, string> EmptyAttrs = new();
 
     private static string NameOf(Node n) => n is Identifier id ? id.Name : ((StringLiteral)n).Value;
 
-    private static void Request(ModuleRecord m, string spec)
+    private static string Request(ModuleRecord m, string spec, IReadOnlyList<ImportAttribute> attrs)
     {
-        if (!m.Requested.ContainsKey(spec) && !m.RequestOrder.Contains(spec))
+        string key = RequestKey(spec, attrs, out Dictionary<string, string> map);
+        if (!m.Requested.ContainsKey(key) && !m.RequestOrder.Contains(key))
         {
-            m.RequestOrder.Add(spec);
+            m.RequestOrder.Add(key);
+            m.RequestAttrs[key] = map;
         }
+
+        return key;
     }
 
     private static void Collect(ModuleRecord m, Syntax.Program program)
@@ -245,7 +358,7 @@ internal static class ModuleLoader
         {
             if (st is ImportDeclaration imp)
             {
-                string spec = imp.Source.Value;
+                string spec = RequestKey(imp.Source.Value, imp.Attributes, out _);
                 foreach (ImportSpecifier s in imp.Specifiers)
                 {
                     var e = new ImportEntry
@@ -271,27 +384,27 @@ internal static class ModuleLoader
             {
                 case ImportDeclaration imp:
                     // Requested modules are recorded in source order across imports and re-exports (16.2.1.3 ModuleRequests).
-                    Request(m, imp.Source.Value);
+                    Request(m, imp.Source.Value, imp.Attributes);
                     break;
                 case ExportAllDeclaration ea:
-                    Request(m, ea.Source.Value);
+                    string allKey = Request(m, ea.Source.Value, ea.Attributes);
                     if (ea.Exported is null)
                     {
-                        m.StarExports.Add(ea.Source.Value);
+                        m.StarExports.Add(allKey);
                     }
                     else
                     {
-                        m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(ea.Exported), Request = ea.Source.Value, ImportName = null });
+                        m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(ea.Exported), Request = allKey, ImportName = null });
                     }
 
                     break;
                 case ExportNamedDeclaration en:
                     if (en.Source is not null)
                     {
-                        Request(m, en.Source.Value);
+                        string fromKey = Request(m, en.Source.Value, en.Attributes);
                         foreach (ExportSpecifier sp in en.Specifiers)
                         {
-                            m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(sp.Exported), Request = en.Source.Value, ImportName = NameOf(sp.Local) });
+                            m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(sp.Exported), Request = fromKey, ImportName = NameOf(sp.Local) });
                         }
                     }
                     else if (en.Declaration is not null)
@@ -476,7 +589,7 @@ internal static class ModuleLoader
 
     private static int SlotOf(ModuleRecord m, string name)
     {
-        string[] names = m.Code.FuncScope!.Names;
+        string[] names = m.Synthetic ? m.SyntheticNames : m.Code.FuncScope!.Names;
         for (int i = 0; i < names.Length; i++)
         {
             if (names[i] == name)
@@ -496,7 +609,7 @@ internal static class ModuleLoader
             ImportRef? res = ResolveExport(m, ie.ExportName, []);
             if (res is null || ReferenceEquals(res, Ambiguous))
             {
-                throw LinkError("The requested module '" + ie.Request + "' does not provide an export named '" + (ie.ImportName ?? ie.ExportName) + "'");
+                throw LinkError("The requested module '" + SpecifierOf(ie.Request) + "' does not provide an export named '" + (ie.ImportName ?? ie.ExportName) + "'");
             }
         }
 
@@ -513,12 +626,12 @@ internal static class ModuleLoader
                 ImportRef? res = ResolveExport(target, ie.ImportName, []);
                 if (res is null)
                 {
-                    throw LinkError("The requested module '" + ie.Request + "' does not provide an export named '" + ie.ImportName + "'");
+                    throw LinkError("The requested module '" + SpecifierOf(ie.Request) + "' does not provide an export named '" + ie.ImportName + "'");
                 }
 
                 if (ReferenceEquals(res, Ambiguous))
                 {
-                    throw LinkError("The requested module '" + ie.Request + "' contains conflicting star exports for name '" + ie.ImportName + "'");
+                    throw LinkError("The requested module '" + SpecifierOf(ie.Request) + "' contains conflicting star exports for name '" + ie.ImportName + "'");
                 }
 
                 r = res;
@@ -687,134 +800,270 @@ internal static class ModuleLoader
         return v.Ref is ImportRef inner ? ReadRef(inner, name) : v;
     }
 
-    // ---- evaluation -----------------------------------------------------------------------------------
+    // ---- evaluation (16.2.1.5.3) ------------------------------------------------------------------------
 
-    /// <summary>Evaluate (16.2.1.5.3): runs the graph in dependency order, waiting on top-level await; returns a promise.</summary>
+    /// <summary>
+    /// Evaluate (16.2.1.5.3.1): runs the graph, giving each module with a top-level await its own asynchronous execution while
+    /// siblings that do not depend on it keep going. Returns the promise of the module's whole graph.
+    /// </summary>
     internal static PromiseObject Evaluate(ModuleRecord root)
     {
-        if (root.EvalPromise is not null)
+        ModuleRecord module = root;
+        if (module.Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated && module.CycleRoot is not null)
         {
-            return root.EvalPromise;
+            module = module.CycleRoot;
         }
 
-        Realm realm = root.Realm;
-        var promise = Promises.NewPromise(realm);
-        root.EvalPromise = promise;
-        var order = new List<ModuleRecord>();
-        Visit(root, order, new HashSet<ModuleRecord>());
-        RunFrom(order, 0, promise);
+        if (module.EvalPromise is not null)
+        {
+            return module.EvalPromise;
+        }
+
+        var promise = Promises.NewPromise(module.Realm);
+        module.EvalPromise = promise;
+        var stack = new List<ModuleRecord>();
+        try
+        {
+            InnerEvaluate(module, stack, 0);
+        }
+        catch (JsException e)
+        {
+            foreach (ModuleRecord m in stack)
+            {
+                m.Status = ModuleStatus.Evaluated;
+                m.HasError = true;
+                m.Error = e.Value;
+            }
+
+            Promises.Reject(promise, e.Value);
+            return promise;
+        }
+
+        if (module.AsyncOrder == 0)
+        {
+            Promises.ResolveWith(promise, default);
+        }
+
         return promise;
     }
 
-    private static void RunFrom(List<ModuleRecord> order, int i, PromiseObject promise)
+    /// <summary>InnerModuleEvaluation (16.2.1.5.3.2). Recursion follows the import graph, so it is bounded by the stack check.</summary>
+    private static int InnerEvaluate(ModuleRecord module, List<ModuleRecord> stack, int index)
     {
-        Agent ag = Agent.Current;
-        for (; i < order.Count; i++)
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            ModuleRecord m = order[i];
-            if (m.Status == ModuleStatus.Errored)
+            throw Errors.Range("Maximum call stack size exceeded");
+        }
+
+        if (module.Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated)
+        {
+            return module.HasError ? throw new JsException(module.Error) : index;
+        }
+
+        if (module.Status == ModuleStatus.Evaluating)
+        {
+            return index;
+        }
+
+        Agent ag = module.Realm.Agent;
+        module.Status = ModuleStatus.Evaluating;
+        module.DfsIndex = index;
+        module.DfsAncestorIndex = index;
+        module.PendingAsync = 0;
+        index++;
+        stack.Add(module);
+        foreach (string req in module.RequestOrder)
+        {
+            ModuleRecord required = module.Requested[req];
+            index = InnerEvaluate(required, stack, index);
+            if (required.Status == ModuleStatus.Evaluating)
             {
-                Promises.Reject(promise, m.Error);
-                return;
+                module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, required.DfsAncestorIndex);
+            }
+            else
+            {
+                required = required.CycleRoot ?? required;
+                if (required.HasError)
+                {
+                    throw new JsException(required.Error);
+                }
             }
 
+            if (required.AsyncOrder > 0)
+            {
+                module.PendingAsync++;
+                required.AsyncParents.Add(module);
+            }
+        }
+
+        if (module.PendingAsync > 0 || module.HasTla)
+        {
+            module.AsyncOrder = ++ag.ModuleAsyncCounter;
+            if (module.PendingAsync == 0)
+            {
+                ExecuteAsync(module);
+            }
+        }
+        else
+        {
+            ExecuteSync(module);
+        }
+
+        if (module.DfsAncestorIndex == module.DfsIndex)
+        {
+            while (true)
+            {
+                ModuleRecord done = stack[^1];
+                stack.RemoveAt(stack.Count - 1);
+                done.Status = done.AsyncOrder == 0 ? ModuleStatus.Evaluated : ModuleStatus.EvaluatingAsync;
+                done.CycleRoot = module;
+                if (ReferenceEquals(done, module))
+                {
+                    break;
+                }
+            }
+        }
+
+        return index;
+    }
+
+    /// <summary>Module.ExecuteModule without a capability: runs the body to completion; a throw leaves as a <see cref="JsException"/>.</summary>
+    private static void ExecuteSync(ModuleRecord m)
+    {
+        if (m.Synthetic)
+        {
+            return;
+        }
+
+        m.Frame!.State = FrameState.SuspendedStart;
+        m.Frame.Mode = ResumeMode.Next;
+        Vm.RunEntry(m.Realm.Agent, m.Frame);
+    }
+
+    /// <summary>ExecuteAsyncModule (16.2.1.5.3.3): starts the body; its promise settles when the body finishes or throws.</summary>
+    private static void ExecuteAsync(ModuleRecord m)
+    {
+        PromiseObject p = Promises.NewPromise(m.Realm);
+        m.ExecPromise = p;
+        Promises.ThenNative(p, _ => AsyncFulfilled(m), err => AsyncRejected(m, err));
+        m.Frame!.State = FrameState.SuspendedStart;
+        m.Frame.Mode = ResumeMode.Next;
+        RunAsyncStep(m);
+    }
+
+    /// <summary>Runs or resumes an async module body until it awaits again or finishes.</summary>
+    private static void RunAsyncStep(ModuleRecord m)
+    {
+        try
+        {
+            Vm.RunEntry(m.Realm.Agent, m.Frame!);
+        }
+        catch (JsException e)
+        {
+            Promises.Reject(m.ExecPromise!, e.Value);
+            return;
+        }
+
+        if (m.Frame!.State == FrameState.Completed)
+        {
+            Promises.ResolveWith(m.ExecPromise!, default);
+        }
+    }
+
+    /// <summary>Called when an awaiting module frame is resumed by a job.</summary>
+    internal static void ResumeModule(ModuleRecord m) => RunAsyncStep(m);
+
+    /// <summary>AsyncModuleExecutionFulfilled (16.2.1.5.3.4).</summary>
+    private static void AsyncFulfilled(ModuleRecord module)
+    {
+        if (module.Status == ModuleStatus.Evaluated)
+        {
+            return;
+        }
+
+        module.AsyncOrder = -1;
+        module.Status = ModuleStatus.Evaluated;
+        if (module.EvalPromise is not null)
+        {
+            Promises.ResolveWith(module.EvalPromise, default);
+        }
+
+        var execList = new List<ModuleRecord>();
+        GatherAvailableAncestors(module, execList);
+        execList.Sort(static (a, b) => a.AsyncOrder.CompareTo(b.AsyncOrder));
+        foreach (ModuleRecord m in execList)
+        {
             if (m.Status == ModuleStatus.Evaluated)
             {
                 continue;
             }
 
-            if (m.Status == ModuleStatus.Evaluating)
+            if (m.HasTla)
             {
-                // Another evaluation (a cycle member awaiting, or a concurrent import()) is running it: wait for it.
-                int next = i;
-                m.Waiters.Add(() => RunFrom(order, next, promise));
-                return;
+                ExecuteAsync(m);
+                continue;
             }
 
-            m.Status = ModuleStatus.Evaluating;
-            int resume = i + 1;
-            m.OnDone = () => RunFrom(order, resume, promise);
-            int failedAt = i;
-            m.OnError = err =>
+            try
             {
-                // The modules that depend on the failing one (later in dependency order) share its error.
-                for (int k = failedAt + 1; k < order.Count; k++)
+                ExecuteSync(m);
+            }
+            catch (JsException e)
+            {
+                AsyncRejected(m, e.Value);
+                continue;
+            }
+
+            m.AsyncOrder = -1;
+            m.Status = ModuleStatus.Evaluated;
+            if (m.EvalPromise is not null)
+            {
+                Promises.ResolveWith(m.EvalPromise, default);
+            }
+        }
+    }
+
+    /// <summary>GatherAvailableAncestors (16.2.1.5.3.5).</summary>
+    private static void GatherAvailableAncestors(ModuleRecord module, List<ModuleRecord> execList)
+    {
+        foreach (ModuleRecord m in module.AsyncParents)
+        {
+            ModuleRecord cycleRoot = m.CycleRoot ?? m;
+            if (!execList.Contains(m) && !cycleRoot.HasError)
+            {
+                m.PendingAsync--;
+                if (m.PendingAsync == 0)
                 {
-                    if (order[k].Status is ModuleStatus.Loaded or ModuleStatus.Linked)
+                    execList.Add(m);
+                    if (!m.HasTla)
                     {
-                        order[k].Status = ModuleStatus.Errored;
-                        order[k].Error = err;
+                        GatherAvailableAncestors(m, execList);
                     }
                 }
-
-                Promises.Reject(promise, err);
-            };
-            m.Frame!.State = FrameState.SuspendedStart;
-            m.Frame.Mode = ResumeMode.Next;
-            if (!Step(ag, m))
-            {
-                return;
             }
         }
-
-        Promises.ResolveWith(promise, default);
     }
 
-    /// <summary>Runs or resumes the module's frame; true when it finished (so the caller continues), false when it awaits or failed.</summary>
-    private static bool Step(Agent ag, ModuleRecord m)
+    /// <summary>AsyncModuleExecutionRejected (16.2.1.5.3.6).</summary>
+    private static void AsyncRejected(ModuleRecord module, JsValue error)
     {
-        try
+        if (module.Status == ModuleStatus.Evaluated)
         {
-            Vm.RunEntry(ag, m.Frame!);
-        }
-        catch (JsException e)
-        {
-            Fail(m, e.Value);
-            return false;
+            return;
         }
 
-        if (m.Frame!.State == FrameState.Completed)
+        module.HasError = true;
+        module.Error = error;
+        module.Status = ModuleStatus.Evaluated;
+        module.AsyncOrder = -1;
+        foreach (ModuleRecord m in module.AsyncParents)
         {
-            m.Status = ModuleStatus.Evaluated;
-            Action[] ws = [.. m.Waiters];
-            m.Waiters.Clear();
-            m.OnDone = null;
-            foreach (Action w in ws)
-            {
-                ag.EnqueueJob(w);
-            }
-
-            return true;
+            AsyncRejected(m, error);
         }
 
-        return false;
-    }
-
-    private static void Fail(ModuleRecord m, JsValue err)
-    {
-        m.Status = ModuleStatus.Errored;
-        m.Error = err;
-        Action<JsValue>? onError = m.OnError;
-        m.OnDone = null;
-        m.OnError = null;
-        Action[] ws = [.. m.Waiters];
-        m.Waiters.Clear();
-        // Waiters re-run and observe the Errored status.
-        onError?.Invoke(err);
-        foreach (Action w in ws)
+        if (module.EvalPromise is not null)
         {
-            w();
-        }
-    }
-
-    /// <summary>Called when an awaiting module frame is resumed by a job.</summary>
-    internal static void ResumeModule(ModuleRecord m)
-    {
-        Agent ag = Agent.Current;
-        Action? done = m.OnDone;
-        if (Step(ag, m))
-        {
-            done?.Invoke();
+            Promises.Reject(module.EvalPromise, error);
         }
     }
 
@@ -883,7 +1132,7 @@ internal static class ModuleLoader
                 throw Errors.Make("Error", "Cannot find module '" + spec + "'" + (referrer is null ? "" : " imported from " + referrer.Id));
             }
 
-            ModuleRecord m = Load(realm, hm);
+            ModuleRecord m = Load(realm, hm, attrs);
             Link(m);
             PromiseObject ev = Evaluate(m);
             Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), err => Promises.Reject(promise, err));

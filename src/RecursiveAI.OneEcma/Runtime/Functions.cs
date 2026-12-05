@@ -41,6 +41,9 @@ internal sealed class NativeFunction : JsFunction
         Slots[1] = JsValue.FromString(name);
     }
 
+    /// <summary>True for %ThrowTypeError% (10.2.4), the accessor behind the restricted <c>caller</c> and <c>arguments</c> properties.</summary>
+    internal bool IsThrowTypeError;
+
     internal override bool IsConstructor => _ctor;
 
     internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
@@ -123,6 +126,23 @@ internal sealed class ScriptFunction : JsFunction
 
     /// <summary>Estimated bytes of the <c>prototype</c> object made when it is first needed (10.2.5 MakeConstructor).</summary>
     internal const int PrototypeObjectBytes = 160;
+
+    /// <summary>True for a sloppy function declared or expressed with <c>function</c> (not an arrow, method, class, generator or async function), the kind that may report its caller.</summary>
+    internal bool HasLegacyCaller => !Code.Strict && Code.Kind == FunctionKind.Normal && !Code.IsAsync && !Code.IsGenerator && !IsClassConstructor;
+
+    /// <summary>The function that is calling this one right now, or null when it is not running, was called from non-function code, or the caller is strict.</summary>
+    internal JsValue LegacyCaller()
+    {
+        for (Frame? fr = Agent.Current.Frame; fr is not null; fr = fr.Caller)
+        {
+            if (ReferenceEquals(fr.Func, this))
+            {
+                return fr.Caller?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
+            }
+        }
+
+        return JsValue.Null;
+    }
 
     internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false, bool lazyPrototype = false)
         : base(realm.FunctionShape(proto, withPrototype ? (lazyPrototype ? 3 : readOnlyPrototype ? 2 : 1) : 0), realm)

@@ -344,7 +344,18 @@ internal sealed partial class Compiler
                     continue;
                 }
 
-                if (d.Id is Identifier id)
+                if (d.Id is Identifier dynId && Resolve(dynId.Name).Kind == RefKind.Dynamic)
+                {
+                    // 14.3.2.1 step 2: the binding is resolved before the initializer runs (it may delete a with-object property).
+                    int nm = NameConst(dynId.Name);
+                    Emit(Op.ResolveDynRef, nm);
+                    ExprNamed(d.Init, dynId.Name);
+                    _f.ValS = d.Init.Start;
+                    _f.ValE = d.Init.End;
+                    Emit(Op.PutDynRef, nm, _f.Strict ? 1 : 0);
+                    _f.ValS = -1;
+                }
+                else if (d.Id is Identifier id)
                 {
                     ExprNamed(d.Init, id.Name);
                     _f.ValS = d.Init.Start;
@@ -965,7 +976,10 @@ internal sealed partial class Compiler
             Mark(catchL);
             ResetCompletion(); // 14.15.3 step: the catch block's value replaces the try block's (UpdateEmpty(C, undefined))
             CatchClause h = ts.Handler!;
-            CScope? cs = EnterScope(h.Scope);
+            // 14.15.2 CatchClauseEvaluation: a destructuring parameter gets an environment of its own, and the block's
+            // declarations live in a second one, so parameter initializers cannot see them.
+            bool splitCatch = h.Param is not null and not Identifier && h.Scope is not null;
+            CScope? cs = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind == BindingKind.CatchParameter) : EnterScope(h.Scope);
             Control? sc = null;
             if (cs is not null)
             {
@@ -982,7 +996,21 @@ internal sealed partial class Compiler
                 BindTarget(h.Param, BindMode.Init);
             }
 
+            CScope? cs2 = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind != BindingKind.CatchParameter) : null;
+            Control? sc2 = null;
+            if (cs2 is not null)
+            {
+                sc2 = new Control { Kind = Control.K.Scope };
+                _f.Controls.Add(sc2);
+            }
+
             Stmt(h.Body);
+            if (sc2 is not null)
+            {
+                PopControl(sc2);
+            }
+
+            LeaveScope(cs2);
             if (sc is not null)
             {
                 PopControl(sc);

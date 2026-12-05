@@ -644,6 +644,13 @@ internal sealed partial class Parser
                 continue;
             }
 
+            // FunctionDeclarationInstantiation step 22.f appends "arguments" to parameterNames when the function has an
+            // arguments object, so B.3.2.1 does not hoist a block function of that name over it.
+            if (name == "arguments" && varScope is { Kind: ScopeKind.Function, IsArrowFunction: false } && top is null)
+            {
+                continue;
+            }
+
             decl.IsAnnexBHoisted = true;
             if (top is null)
             {
