@@ -16,6 +16,7 @@ internal sealed partial class DateTimeFormatService
     /// <param name="zones">Where offsets come from.</param>
     /// <param name="required"><c>date</c>, <c>time</c> or <c>any</c>: which components make the options non-default.</param>
     /// <param name="defaults"><c>date</c>, <c>time</c> or <c>all</c>: which components are added when none were asked for.</param>
+    /// <param name="zoned">True for <c>Temporal.ZonedDateTime.prototype.toLocaleString</c>: the instant format then shows a time zone name by default.</param>
     /// <exception cref="IntlException">An option is out of range (RangeError) or conflicts with another (TypeError).</exception>
     internal static DateTimeFormatService Create(
         IReadOnlyList<string> locales,
@@ -24,7 +25,8 @@ internal sealed partial class DateTimeFormatService
         string defaultTimeZone,
         ITimeZoneSource zones,
         string required = "any",
-        string defaults = "date")
+        string defaults = "date",
+        bool zoned = false)
     {
         LocaleResolver.ValidateLocaleMatcher(options.LocaleMatcher, "DateTimeFormat");
         if (options.Calendar is { } cal && !IsTypeSequence(cal))
@@ -59,6 +61,7 @@ internal sealed partial class DateTimeFormatService
             Locale = localeTag,
             _dataLocale = r.DataLocale,
             _data = CldrData.GetLocale(r.DataLocale),
+            _origin = new Origin(locales, options, defaultLocale, defaultTimeZone, zones, zoned),
         };
         string? hcKey = r.Keys.TryGetValue("hc", out string? h) && h.Length > 0 ? h : null;
 

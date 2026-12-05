@@ -359,16 +359,5 @@ internal static partial class Temporal
         Method(r, proto, "valueOf", 0, (t, a, nt) => throw Errors.Type("Do not use Temporal.PlainDate.prototype.valueOf; use Temporal.PlainDate.compare to compare dates"));
     }
 
-    internal static JsValue LocaleFormat(JsObject value, JsValue locales, JsValue options)
-    {
-        Realm r = Ops.CurrentRealm;
-        JsValue intl = r.Global.Get("Intl");
-        if (intl.Ref is JsObject io && io.Get("DateTimeFormat").Ref is JsObject dtf)
-        {
-            JsObject fmt = Ops.Construct(dtf, [locales, options]);
-            return Ops.Invoke(Obj(fmt), "format", [Obj(value)]);
-        }
-
-        return Ops.Str(value.ToString() ?? "");
-    }
+    internal static JsValue LocaleFormat(JsObject value, JsValue locales, JsValue options) => IntlJs.TemporalToLocaleString(value, locales, options);
 }

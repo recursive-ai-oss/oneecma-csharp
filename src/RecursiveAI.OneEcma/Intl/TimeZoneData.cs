@@ -277,6 +277,12 @@ internal sealed class BclTimeZoneSource : ITimeZoneSource
         DateTimeOffset at = DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Clamp(Math.Floor(epochMs), Min, Max));
         TimeSpan span = tz.GetUtcOffset(at);
         offset = new TimeZoneOffset((int)span.TotalMilliseconds, tz.IsDaylightSavingTime(at));
+        // The BCL keeps whole minutes; tzdata has seconds for local mean time and a few later periods.
+        if (SubMinuteOffsets.TryGet(zoneId, Math.Floor(epochMs), out int exact) && Math.Abs(exact - offset.OffsetMs) < 60_000)
+        {
+            offset = new TimeZoneOffset(exact, offset.IsDaylight);
+        }
+
         return true;
     }
 }

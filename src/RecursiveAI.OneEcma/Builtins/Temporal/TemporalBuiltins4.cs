@@ -47,7 +47,7 @@ internal static partial class Temporal
             return Num(TotalNs(end - start, TUnit.Hour));
         });
         Getter<JsZonedDateTime>(r, proto, "ZonedDateTime", "offsetNanoseconds", z => Num(ZoneOffsetNs(z.Zone, z.Ns)));
-        Getter<JsZonedDateTime>(r, proto, "ZonedDateTime", "offset", z => Ops.Str(FormatOffsetRounded(ZoneOffsetNs(z.Zone, z.Ns))));
+        Getter<JsZonedDateTime>(r, proto, "ZonedDateTime", "offset", z => Ops.Str(FormatOffsetPrecise(ZoneOffsetNs(z.Zone, z.Ns))));
         Method(r, proto, "with", 1, (t, a, nt) =>
         {
             JsZonedDateTime z = This<JsZonedDateTime>(t, "Temporal.ZonedDateTime.prototype.with");
