@@ -159,17 +159,26 @@ public sealed partial class ScriptEngine
                         break;
                     }
 
+                case LogTag.AsyncTail:
+                    rec.PendingTail = rec.ReadAsyncTail(_agent);
+                    break;
                 case LogTag.Callback:
                     {
                         // A function script gave to the host, called by .NET code outside any host function: an entry call.
                         r.Tag();
-                        Finish(rec, result, () => Guard(() =>
+                        AsyncStackContext? tail = rec.PendingTail;
+                        rec.PendingTail = null;
+                        Finish(rec, result, () =>
                         {
-                            rec.EntryCount++;
-                            (JsValue value, JsException? thrown) = rec.RunRecordedCallback(_realm, nested: false);
-                            TrackEntryPromise(rec.EntryCount - 1, value);
-                            return thrown is null ? value : throw thrown;
-                        }, token), options);
+                            using AsyncStackScope scope = AsyncStackContext.Enter(tail);
+                            return Guard(() =>
+                            {
+                                rec.EntryCount++;
+                                (JsValue value, JsException? thrown) = rec.RunRecordedCallback(_realm, nested: false);
+                                TrackEntryPromise(rec.EntryCount - 1, value);
+                                return thrown is null ? value : throw thrown;
+                            }, token);
+                        }, options);
                         break;
                     }
 
@@ -191,6 +200,23 @@ public sealed partial class ScriptEngine
                         r.Tag();
                         string spec = r.Str();
                         Finish(rec, result, () => EvaluateModule(spec, token), options);
+                        break;
+                    }
+
+                case LogTag.Import:
+                    {
+                        r.Tag();
+                        string spec = r.Str();
+                        Finish(rec, result, () => ImportModule(spec, token), options);
+                        break;
+                    }
+
+                case LogTag.LoadDone:
+                    {
+                        r.Tag();
+                        long loadId = (long)r.Varint();
+                        LoadOutcome outcome = LoadOutcome.Read(r, _realm);
+                        Finish(rec, result, () => ReplayLoadDone(rec, loadId, outcome, token), options);
                         break;
                     }
 
@@ -378,6 +404,7 @@ public sealed partial class ScriptEngine
         int index = rec.EntryCount++;
         InAgent(() =>
         {
+            rec.WriteAsyncTail(_agent);
             rec.WriteCallback(function, thisValue, args);
             return 0;
         });

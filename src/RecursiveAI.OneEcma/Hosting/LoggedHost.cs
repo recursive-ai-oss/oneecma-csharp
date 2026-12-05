@@ -29,6 +29,66 @@ internal sealed class Recorder
 
     internal bool TaskStarted;
 
+    /// <summary>The engine this recorder belongs to, so a module load the host finishes later can be posted back to it.</summary>
+    internal ScriptEngine? Engine { get; set; }
+
+    internal long NextLoadId;
+
+    /// <summary>The async context a replayed callback runs in, read from the log just before it.</summary>
+    internal AsyncStackContext? PendingTail;
+
+    /// <summary>Writes the frames of the current async context, if script runs on behalf of host work that was started earlier.</summary>
+    internal void WriteAsyncTail(Agent ag)
+    {
+        if (AsyncStackContext.TailFor(ag) is not { Count: > 0 } tail)
+        {
+            return;
+        }
+
+        Log.Tag(LogTag.AsyncTail);
+        Log.Varint((ulong)tail.Count);
+        foreach (StackFrameInfo f in tail)
+        {
+            Log.Str(f.Function);
+            Log.Str(f.Source.Name);
+            Log.Varint((ulong)f.Span.Start);
+            Log.Varint((ulong)f.Span.End);
+            Log.Zigzag(f.Pos);
+            Log.Byte((byte)((f.IsConstruct ? 1 : 0) | (f.IsTopLevel ? 2 : 0) | (f.IsAsync ? 4 : 0) | (f.TypeName is not null ? 8 : 0)));
+            if (f.TypeName is not null)
+            {
+                Log.Str(f.TypeName);
+            }
+        }
+    }
+
+    /// <summary>Reads what <see cref="WriteAsyncTail"/> wrote and rebuilds the frames from the sources the replay has run; a frame of code the replay cannot find is dropped.</summary>
+    internal AsyncStackContext ReadAsyncTail(Agent ag)
+    {
+        LogReader r = Reader!;
+        r.Tag();
+        var frames = new List<StackFrameInfo>();
+        for (ulong n = r.Varint(); n > 0; n--)
+        {
+            string function = r.Str();
+            string source = r.Str();
+            int start = (int)r.Varint();
+            int end = (int)r.Varint();
+            int pos = (int)r.Zigzag();
+            byte flags = r.Next();
+            string? type = (flags & 8) != 0 ? r.Str() : null;
+            if (ag.Sources.TryGetValue(source, out Text.SourceText? text))
+            {
+                frames.Add(new StackFrameInfo(function, text, new Text.Span(start, end), (flags & 4) != 0, (flags & 1) != 0) { Pos = pos, IsTopLevel = (flags & 2) != 0, TypeName = type });
+            }
+        }
+
+        return new AsyncStackContext(ag, frames);
+    }
+
+    /// <summary>Module load requests of a replay that the log says finish later, by number.</summary>
+    internal readonly Dictionary<long, ModuleLoadRequest> PendingLoads = [];
+
     /// <summary>
     /// Log writes that belong after the entry of the host call being recorded (the settlement of a task that was already complete);
     /// null outside a recorded host call.
@@ -559,24 +619,188 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         return known;
     }
 
-    public HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes)
+    public HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes) => inner.ResolveModule(specifier, referrerId, attributes);
+
+    public void HostLoadImportedModule(ModuleLoadRequest request)
     {
         if (rec.Replaying)
         {
-            LogReader r = rec.Expect(LogTag.Resolve);
-            return r.Next() == 1 ? new HostModule(r.Str(), r.Str()) : null;
+            // The recording either had the answer before the host call returned (a Resolve event) or said it came later (LoadPending, then a LoadDone entry).
+            LogReader r = rec.Reader!;
+            request.MarkFinishedForReplay();
+            if (r.Peek == LogTag.LoadPending)
+            {
+                r.Tag();
+                long id = (long)r.Varint();
+                request.Id = id;
+                rec.PendingLoads[id] = request;
+                return;
+            }
+
+            rec.Expect(LogTag.Resolve);
+            request.Deliver(LoadOutcome.Read(r, request.Realm));
+            return;
         }
 
-        HostModule? m = inner.ResolveModule(specifier, referrerId, attributes);
-        rec.Log.Tag(LogTag.Resolve);
-        rec.Log.Byte((byte)(m is null ? 0 : 1));
-        if (m is not null)
+        request.Id = rec.NextLoadId++;
+        request.Tap = outcome =>
         {
-            rec.Log.Str(m.Id);
-            rec.Log.Str(m.Source);
+            rec.Log.Tag(LogTag.Resolve);
+            outcome.Write(rec.Log);
+        };
+        request.InCall = true;
+        try
+        {
+            inner.HostLoadImportedModule(request);
+        }
+        catch (JsException e) when (!request.IsFinished)
+        {
+            request.Fail(e.Value);
+        }
+        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException or JsException) && !request.IsFinished)
+        {
+            request.Fail(e);
+        }
+        finally
+        {
+            request.InCall = false;
         }
 
-        return m;
+        if (!request.Delivered)
+        {
+            rec.Log.Tag(LogTag.LoadPending);
+            rec.Log.Varint((ulong)request.Id);
+            rec.Engine?.BeginHostOperation();
+        }
+    }
+
+    public IReadOnlyList<string>? SupportedImportAttributes => _attrsRead ? _attrs : ReadAttributes();
+
+    private bool _attrsRead;
+    private IReadOnlyList<string>? _attrs;
+
+    private IReadOnlyList<string>? ReadAttributes()
+    {
+        if (rec.Replaying)
+        {
+            LogReader r = rec.Expect(LogTag.ImportAttrs);
+            if (r.Next() == 1)
+            {
+                var list = new List<string>();
+                for (ulong n = r.Varint(); n > 0; n--)
+                {
+                    list.Add(r.Str());
+                }
+
+                _attrs = list;
+            }
+        }
+        else
+        {
+            _attrs = inner.SupportedImportAttributes;
+            rec.Log.Tag(LogTag.ImportAttrs);
+            rec.Log.Byte((byte)(_attrs is null ? 0 : 1));
+            if (_attrs is not null)
+            {
+                rec.Log.Varint((ulong)_attrs.Count);
+                foreach (string a in _attrs)
+                {
+                    rec.Log.Str(a);
+                }
+            }
+        }
+
+        _attrsRead = true;
+        return _attrs;
+    }
+
+    public IReadOnlyList<KeyValuePair<string, JsValue>> GetImportMetaProperties(string moduleId)
+    {
+        if (rec.Replaying)
+        {
+            LogReader r = rec.Expect(LogTag.MetaProps);
+            var list = new List<KeyValuePair<string, JsValue>>();
+            for (ulong n = r.Varint(); n > 0; n--)
+            {
+                string key = r.Str();
+                list.Add(new KeyValuePair<string, JsValue>(key, ValueCodec.Decode(r, Agent.Current.Realm)));
+            }
+
+            return list;
+        }
+
+        IReadOnlyList<KeyValuePair<string, JsValue>> props = inner.GetImportMetaProperties(moduleId);
+        bool data = true;
+        foreach (KeyValuePair<string, JsValue> p in props)
+        {
+            data &= ValueCodec.CanEncode(p.Value);
+        }
+
+        if (!data)
+        {
+            rec.Log.MarkNotReplayable("import.meta was given a property that is not data (a function or host object)");
+        }
+
+        rec.Log.Tag(LogTag.MetaProps);
+        rec.Log.Varint(data ? (ulong)props.Count : 0);
+        if (data)
+        {
+            foreach (KeyValuePair<string, JsValue> p in props)
+            {
+                rec.Log.Str(p.Key);
+                ValueCodec.Encode(rec.Log, p.Value);
+            }
+        }
+
+        return props;
+    }
+
+    public string? EnsureCanCompileStrings(CompileStringsRequest request)
+    {
+        if (rec.Replaying)
+        {
+            if (rec.Reader!.Peek != LogTag.Csp)
+            {
+                return null;
+            }
+
+            LogReader r = rec.Expect(LogTag.Csp);
+            if (r.Next() == 0)
+            {
+                return r.Str();
+            }
+
+            throw new JsException(ValueCodec.Decode(r, Agent.Current.Realm));
+        }
+
+        try
+        {
+            string? policy = inner.EnsureCanCompileStrings(request);
+            if (policy is not null)
+            {
+                rec.Log.Tag(LogTag.Csp);
+                rec.Log.Byte(0);
+                rec.Log.Str(policy);
+            }
+
+            return policy;
+        }
+        catch (JsException e)
+        {
+            rec.Log.Tag(LogTag.Csp);
+            rec.Log.Byte(1);
+            if (ValueCodec.CanEncode(e.Value))
+            {
+                ValueCodec.Encode(rec.Log, e.Value);
+            }
+            else
+            {
+                rec.Log.MarkNotReplayable("a code-generation policy threw a value that is not data");
+                ValueCodec.Encode(rec.Log, JsValue.Undefined);
+            }
+
+            throw;
+        }
     }
 
     public void Print(string text)
