@@ -39,6 +39,13 @@ internal static class ValueCodec
             return;
         }
 
+        if (v.Ref is JsObject single && !IsPlain(single))
+        {
+            // A function or host object is one flat charge; the common DOM-style answer needs no walk.
+            ag.Alloc(64);
+            return;
+        }
+
         long bytes = 0;
         var seen = new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
         var pending = new Stack<JsValue>();
@@ -92,6 +99,22 @@ internal static class ValueCodec
     /// <summary>Whether the value can be written as data; with a recorder, objects it has numbered count too (written as handles).</summary>
     internal static bool CanEncode(JsValue v, Recorder? rec = null)
     {
+        if (!v.IsObject)
+        {
+            return !v.IsSymbol;
+        }
+
+        var top = (JsObject)v.Ref!;
+        if (rec is not null && Recorder.TryGetId(top, out _))
+        {
+            return true;
+        }
+
+        if (!IsPlain(top))
+        {
+            return false;
+        }
+
         var seen = new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
         int nodes = 0;
         return Check(v, seen, 0, ref nodes, rec);
@@ -105,7 +128,7 @@ internal static class ValueCodec
         }
 
         var o = (JsObject)v.Ref!;
-        if (seen.Contains(o) || (rec is not null && rec.TryGetId(o, out _)))
+        if (seen.Contains(o) || (rec is not null && Recorder.TryGetId(o, out _)))
         {
             return true;
         }
@@ -150,11 +173,17 @@ internal static class ValueCodec
 
     internal static void Encode(RecordLog log, JsValue v, Recorder? rec = null)
     {
+        if (!v.IsObject)
+        {
+            WriteScalar(log, v);
+            return;
+        }
+
         var ids = new Dictionary<JsObject, int>(ReferenceEqualityComparer.Instance);
         Write(log, v, ids, rec);
     }
 
-    private static void Write(RecordLog log, JsValue v, Dictionary<JsObject, int> ids, Recorder? rec)
+    private static void WriteScalar(RecordLog log, JsValue v)
     {
         if (v.IsUndefined)
         {
@@ -183,6 +212,14 @@ internal static class ValueCodec
             log.Byte((byte)VT.BigInt);
             log.Str(((System.Numerics.BigInteger)v.Ref!).ToString(System.Globalization.NumberFormatInfo.InvariantInfo));
         }
+    }
+
+    private static void Write(RecordLog log, JsValue v, Dictionary<JsObject, int> ids, Recorder? rec)
+    {
+        if (!v.IsObject)
+        {
+            WriteScalar(log, v);
+        }
         else
         {
             var o = (JsObject)v.Ref!;
@@ -193,7 +230,7 @@ internal static class ValueCodec
                 return;
             }
 
-            if (rec is not null && rec.TryGetId(o, out int handle))
+            if (rec is not null && Recorder.TryGetId(o, out int handle))
             {
                 log.Byte((byte)VT.Handle);
                 log.Varint((ulong)handle);

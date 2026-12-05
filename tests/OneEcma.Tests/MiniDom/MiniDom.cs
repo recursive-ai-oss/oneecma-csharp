@@ -632,7 +632,7 @@ public sealed class MiniDomRuntime
             }
 
             return default;
-        })), JsAttributes.Method);
+        }, runAgainInReplay: true)), JsAttributes.Method);
         return _customElements = o;
     }
 

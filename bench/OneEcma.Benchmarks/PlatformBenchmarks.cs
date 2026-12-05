@@ -21,9 +21,29 @@ public class PlatformBenchmarks : IDisposable
 
     private ScriptEngine _one = null!;
     private global::Jint.Engine _jint = null!;
+    private bool _checked;
+
+    /// <summary>
+    /// False: one long-lived engine, as a page runtime has, whose record log fills up and stops growing after the first iterations.
+    /// True: both engines are rebuilt before every iteration (not timed), so each measured run records into an empty log.
+    /// </summary>
+    [Params(false, true)]
+    public bool Fresh { get; set; }
+
+    [IterationSetup]
+    public void Rebuild()
+    {
+        if (Fresh)
+        {
+            _jint.Dispose();
+            Build();
+        }
+    }
 
     [GlobalSetup]
-    public void Setup()
+    public void Setup() => Build();
+
+    private void Build()
     {
         var window = new DomWindow();
         for (int i = 0; i < 1000; i++)
@@ -42,6 +62,12 @@ public class PlatformBenchmarks : IDisposable
         _jint = new global::Jint.Engine();
         _jint.SetValue("el", el);
         _jint.SetValue("list", el.Children);
+        if (_checked)
+        {
+            return;
+        }
+
+        _checked = true;
         foreach ((string a, string b) in new[] { (OneEcmaAccessor, JintAccessor), (OneEcmaMethod, JintMethod), (OneEcmaIndexed, JintIndexed) })
         {
             string x = _one.ToDisplayString(_one.Evaluate(a));

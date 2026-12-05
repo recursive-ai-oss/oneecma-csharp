@@ -47,19 +47,8 @@ public sealed partial class ScriptEngine
     public JsRealm CreateRealm(JsGlobalFactory createGlobal)
     {
         ArgumentNullException.ThrowIfNull(createGlobal);
-        NoteNotReplayable("a second realm was created");
-        return Guard(() =>
-        {
-            JsRealm? host = null;
-            Realm r = Realm.Create(_agent, rr =>
-            {
-                host = HostRealmFor(rr);
-                host.BeginHostDefined();
-                return createGlobal(host);
-            });
-            host!.MarkReady();
-            return host;
-        }, default);
+        HostOp(OpKind.CreateHostRealm, new OpArgs { Factory = createGlobal });
+        return _realms[^1];
     }
 
     /// <summary>Installs an exported .NET type in the main realm; shorthand for <c>MainRealm.Install(type)</c>.</summary>

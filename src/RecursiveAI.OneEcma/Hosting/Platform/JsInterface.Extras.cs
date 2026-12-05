@@ -94,6 +94,8 @@ public sealed partial class JsInterface
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(construct);
         Realm.Engine.ChargeAllocation(256);
+        // Like an interface constructor, a factory function is a recorded host call whose receiver slot carries new.target.
+        NativeFn call = HostCalls.Wrap((nt, a) => construct(a, (JsObject)nt.Ref!), name + " constructor", live: true);
         var f = new NativeFunction(Realm.Inner, name, length, (_, a, nt) =>
         {
             if (nt is null)
@@ -101,14 +103,7 @@ public sealed partial class JsInterface
                 throw JsPlatform.IllegalConstructor(name, true);
             }
 
-            try
-            {
-                return construct(a, nt);
-            }
-            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
-            {
-                throw HostErrors.FromException(e, name + " constructor");
-            }
+            return call(JsValue.FromObject(nt), a, null);
         }, true);
         f.DefineDirect("prototype", JsValue.FromObject(Prototype), PropFlags.None);
         Realm.WhenReady(() => Realm.Inner.Global.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden));

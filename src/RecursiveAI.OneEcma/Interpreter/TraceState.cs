@@ -620,6 +620,28 @@ internal struct RecordingTrace : ITracer
 {
     public readonly void OnOp(Frame frame, Instr ins, int pc, JsValue[] st, int sp)
     {
+        // What the tracer reads from host objects is not part of the run: no host call is made for it (see Agent.Observing).
+        Agent? ag = Agent.CurrentOrNull;
+        if (ag is not null)
+        {
+            ag.Observing++;
+        }
+
+        try
+        {
+            Trace(frame, ins, pc, st, sp);
+        }
+        finally
+        {
+            if (ag is not null)
+            {
+                ag.Observing--;
+            }
+        }
+    }
+
+    private static void Trace(Frame frame, Instr ins, int pc, JsValue[] st, int sp)
+    {
         Agent.CurrentOrNull?.Trace?.Observe(frame, ins, pc, st, sp);
         switch (ins.Op)
         {

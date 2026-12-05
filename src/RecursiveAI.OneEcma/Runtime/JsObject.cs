@@ -72,6 +72,9 @@ public class JsObject
     internal bool Extensible = true;
     internal Shape? ChildRoot;
 
+    /// <summary>One more than the number the record log gave this object when it first crossed to .NET, or 0. The recording engine owns it (an object lives in one agent); it holds no reference, so numbering never keeps an object alive.</summary>
+    internal int RecordId;
+
     /// <summary>True while an own property is still deferred (see <see cref="ScriptFunction"/>). Anything that changes or lists own properties calls <see cref="Realize"/> first.</summary>
     internal bool Lazy;
 
