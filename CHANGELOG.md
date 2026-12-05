@@ -6,8 +6,35 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **Fast mode, the new default.** `ScriptEngineOptions.Mode` selects `ExecutionMode.Fast` (an untraced tier with frame-slot locals and fused loop steps) or `ExecutionMode.Friendly`. Values, exceptions, limits, `err.message`, `err.stack`, the record log and the reports are identical in both: an uncaught error in fast mode is explained by replaying the recorded run in friendly mode. Measured rows against another .NET engine are in `docs/benchmarks.md`.
+- **Faster startup.** Built-ins are created by area the first time a script reaches them, built-in objects share a process-wide key layout, and parse and compile allocate less.
+- **Faster property access and calls.** Prototype-chain read caches for accessors and methods, a global variable read cache, a smaller dispatch loop, and cheaper host-call recording.
+- **Temporal**, with every Temporal type, all ECMA-402 calendars, the time zone transition seam and Intl formatting of Temporal objects.
+- **Next-edition language and library features:** explicit resource management (`using`, `await using`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`), iterator chunks, windows, `includes` and `join`, `Iterator.zip` and `zipKeyed`, and `Atomics.pause`.
+- **Intl for every CLDR 48 locale:** all numbering systems, collation tailorings with script reordering, `DateTimeFormat` in every ECMA-402 calendar, and dictionary word segmentation for Thai, Lao, Khmer, Myanmar, Chinese and Japanese. The engine package is about 11.2 MB with all locales embedded.
+- **Full replay of host interaction.** Every object that crosses to .NET is numbered; host operations on handles, several realms, host-settled tasks, platform constructors, factory functions, legacy handlers and host-defined realms all replay. `JsRealm.NewFunction(..., runAgainInReplay)` marks host functions that run again in replay.
+- **A host-owned job queue** (`IJsJobQueueHost`) and asynchronous module graph loading, with synthetic JSON and CSS modules, `import.meta` hooks, host error objects, stack capture, async stacks through host tasks, and a string-compilation policy.
+- **Platform objects for Web IDL bindings:** brands and receiver checks, interface objects, legacy platform objects, host-defined globals, a window proxy, callback interfaces, namespaces, legacy factory functions, async iterables, inherited unforgeable members, and buffer sources created, read and written in place (including detaching and replay of host writes). `WhenReady` is public.
+- **Engines on several threads:** an idle engine may be entered from any thread (only concurrent entry is refused), cross-thread `Terminate` and `Interrupt`, structured clone with a versioned byte format and host hooks, and shared memory and `Atomics` across engines.
 - **Time zone offsets no longer depend on the operating system.** The default host reads an IANA tzdata 2025b database embedded in the engine (105 KB), so `Date`, `Intl` and `Temporal` give the same answers on Windows, macOS and Linux, including offsets with seconds and the far future (the zone's final rule). A host can still supply other rules through `IJsHost.TryGetTimeZoneOffset`.
 - **A watchdog can stop a runaway microtask chain.** `Interrupt()` now also notices a chain of tiny jobs that queue each other (every job boundary is a stop check), drops the jobs the engine's own queue still holds when it ends a run, and replays to the same stop (record log event `Stop`). New `ScriptEngine.ClearInterrupt()` and `IsInterruptPending` withdraw and inspect a request that arrived too late. See "Stopping runaway script" in `docs/host-api.md`.
+
+### Changed
+
+- **Record log format 2.** Logs written by 1.1.x (format 1) are refused with a clear error; record again with this version.
+- `Intl.DateTimeFormat` puts a plain space (U+0020) before the day period, as test262 expects, where CLDR 48 data has U+202F.
+- Conformance follows the current ECMA-262 and ECMA-402 drafts: Annex B function targets and block functions, eval and catch scopes, cross-realm errors, legacy `caller`, module evaluation order, JSON modules, and `DataView` and `Promise.try` per the draft. The test262 suite at the pinned commit passes with no documented failures.
+
+### Fixed
+
+- A logical assignment statement on a plain binding no longer leaves the stack unbalanced.
+- Host results and settled host tasks are charged against the allocation limit once, in recording and replay alike.
+
+## [1.1.4] - 2026-12-05
+
+### Fixed
+
+- **The `Function` constructor checks that its body text is one function body.** The parameter text and the body text are each required to parse on their own (ECMA-262 20.2.1.1.1, CreateDynamicFunction), but body text that closed the function early, such as `new Function('a', '}); f(); (function(){')`, was accepted, and its trailing statements ran when the constructor was called. Such text now throws `SyntaxError` and runs nothing. The same applies to the generator, async and async generator function constructors. Upgrade if you build functions from text you do not fully control.
 
 ## [1.1.3] - 2026-12-04
 
