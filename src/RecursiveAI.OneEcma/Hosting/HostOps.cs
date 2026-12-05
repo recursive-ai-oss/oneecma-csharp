@@ -323,7 +323,7 @@ public sealed partial class ScriptEngine
         Realm realm = RealmAt(args.Realm).Inner;
         JsValue Raw() => Guard(() => Perform(kind, args, token), token, realm);
 
-        if (_configuring)
+        if (_configuring || rec.Suspended > 0)
         {
             return Raw();
         }

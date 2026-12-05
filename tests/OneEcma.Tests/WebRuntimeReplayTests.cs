@@ -211,6 +211,42 @@ public sealed class WebRuntimeReplayTests
     }
 
     [Fact]
+    public async Task ATaskThatSettlesWithAFunctionOrAPromiseReplays()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        void Configure(ScriptEngine engine)
+        {
+            JsRealm realm = engine.MainRealm;
+            engine.DefineGlobalFunction("makeFn", 0, (_, _) => JsMarshal.FromTask(realm, "makeFn", async () =>
+            {
+                await Task.Delay(2);
+                return 1;
+            }, (r, _) => JsValue.FromObject(r.NewFunction("answer", 0, (_, _) => JsValue.FromNumber(42)))));
+            engine.DefineGlobalFunction("makePromise", 0, (_, _) => JsMarshal.FromTask(realm, "makePromise", async () =>
+            {
+                await Task.Delay(2);
+                return 1;
+            }, (r, _) =>
+            {
+                JsPromise inner = r.NewPromise();
+                inner.Resolve(JsValue.FromString("inner done"));
+                return inner.Value;
+            }));
+        }
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure });
+        engine.Evaluate("globalThis.log = []; makeFn().then((f) => log.push('fn:' + f())); makePromise().then((v) => log.push('promise:' + v));", "t.js", ct);
+        await engine.RunUntilIdleAsync(ct);
+        string recorded = Show(engine, engine.Evaluate("log.join()", "end.js", ct));
+        Assert.Contains("fn:42", recorded, StringComparison.Ordinal);
+        Assert.Contains("promise:inner done", recorded, StringComparison.Ordinal);
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+        ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Trace = false, Configure = Configure }, ct);
+        Assert.Null(r.Divergence);
+        Assert.Equal(recorded, Show(r.Engine, r.Value));
+    }
+
+    [Fact]
     public async Task AnUncaughtErrorInAHandlerFiredByTheHostIsExplainedIdenticallyByAFreshReplay()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;

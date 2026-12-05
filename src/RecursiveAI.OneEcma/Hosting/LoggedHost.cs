@@ -87,6 +87,9 @@ internal sealed class Recorder
     /// <summary>Depth of host functions that run again in a replay; while above zero the host's calls into the engine are matched with the log.</summary>
     internal int LiveDepth;
 
+    /// <summary>Above zero while the engine converts a finished task's result into script values: what the host's converter does to the engine there belongs to the settlement, not to the log's operations.</summary>
+    internal int Suspended;
+
     /// <summary>True while the continuation of a task that runs again in a replay is being pumped; the engine calls it makes are already log entries.</summary>
     internal bool Detached;
 

@@ -952,6 +952,11 @@ public static class JsMarshal
         {
             if (task.IsCompletedSuccessfully)
             {
+                if (rec is not null)
+                {
+                    rec.Suspended++;
+                }
+
                 try
                 {
                     succeed(task, promise);
@@ -959,6 +964,13 @@ public static class JsMarshal
                 catch (JsException je)
                 {
                     promise.RejectRaw(je.Value);
+                }
+                finally
+                {
+                    if (rec is not null)
+                    {
+                        rec.Suspended--;
+                    }
                 }
 
                 Log(inCall, () => rec!.LogSettlement(callId, promise));
