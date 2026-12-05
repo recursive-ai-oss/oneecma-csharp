@@ -337,6 +337,23 @@ A nested block or `for` scope in script (global) code is treated like one in a f
 
 A read of a global name (`Math`, a top-level `var` or function, a host-defined global) used to ask the global lexical table and then hash the name in the global object's shape on every execution. Each read site now remembers the global object, its shape and shape version, the slot, and how many global lexical bindings existed. While all four are unchanged the read is one slot load. Any added, removed or reconfigured property (an ordinary shape is replaced; a dictionary shape bumps its version), a new global `let`/`const`/`class` that could shadow the name, or another realm's global object makes the site take the full lookup and fill again. Globals that override reads (window proxies, module namespaces) and accessors are never cached. A loop that only reads a global dropped from 52 ms to 34 ms per million reads, and `Math.abs(3)` in a loop from 7.4 to 6.4 ms per 100,000 calls.
 
+### The dispatch loop must stay small enough to compile well
+
+`Vm.Run` is one method with a `switch` over every opcode. The .NET JIT gives up on a method with too many locals: it stops tracking variables for the register allocator (past 1,024 locals, so the program counter, stack pointer and code array of the loop lived in memory, and every dispatch loaded and stored them) and it stops inlining (so `JsValue.IsNumber` and `FromNumber` became real calls). A profile of the compiled loop, with samples attributed to instructions, showed this directly: 25 memory operations around each dispatch. Raising the tracking limit with an environment variable made a loop of calls and property reads 28% faster, which confirmed the cause; a library cannot set that variable, so the loop was made smaller instead.
+
+The rules the code now follows:
+
+- `Run` keeps the opcodes that are common in hot code or that change the running frame (calls, returns, construction, generators, await): locals and slots, arithmetic and comparison, jumps, property access, calls.
+- Every other opcode lives in `RunCold` (`VmCold.cs`), a separate method that receives the dispatch loop's registers (frame, stack, function code, stack pointer, program counter) and returns the new stack pointer and program counter. It never changes the running frame. An opcode moves only when its body has no `return`, `goto`, `continue` or frame assignment, so the move is mechanical; a cold call costs a few nanoseconds, small beside what those opcodes do.
+- New opcodes go to `RunCold` unless they are hot or change the frame. Before adding to `Run`, check the speed of the loop in the benchmark project (`cmp`, `platform-min`): a few hundred bytes of IL decide whether the loop compiles to registers.
+- The dispatch registers are never passed by `ref` (that would put them in memory); calls that update them use copies.
+
+Effect, same machine and session, against the build before the change (fastest of 25 fresh-engine runs, ours over Jint, indicative): fib25 0.60 to 0.47, loops 0.76 to 0.62, props 0.85 to 0.64, closures 0.92 to 0.68, strings 1.02 to 0.76, vectors 0.52 to 0.44, calc 0.49 to 0.39, qsort 0.54 to 0.40, lodash 0.55 to 0.45; platform method 1.07 to 0.75, indexed 0.57 to 0.46.
+
+### Native calls
+
+A call from script into a built-in no longer saves and restores the previous "current native" record when none is set (the usual case): it stores the three fields and puts constants back. The call opcode tests for a native function before the general callable path. An integer-valued number converts to text without the general shortest-digits routine.
+
 ## Realm creation
 
 A new realm defines roughly 1,500 built-in functions. Two costs dominated it and are fixed in `Shape`:

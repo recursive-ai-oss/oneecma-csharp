@@ -55,6 +55,19 @@ internal sealed class NativeFunction : JsFunction
     internal JsValue Call(Agent a, JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
         NativeFunction? prev = a.CurrentNative;
+        if (prev is null && ReferenceEquals(a.Realm, Realm))
+        {
+            // The common call, made from script: nothing to save, and what is put back is a constant, which needs no write barrier.
+            a.CurrentNative = this;
+            a.CurrentNativeThis = thisValue;
+            a.CurrentNativeNew = false;
+            JsValue fast = _fn(thisValue, args, null);
+            // Not restored when _fn throws: the interpreter clears it where it catches, and entry points reset it.
+            a.CurrentNative = null;
+            a.CurrentNativeThis = default;
+            return fast;
+        }
+
         JsValue prevThis = a.CurrentNativeThis;
         bool prevNew = a.CurrentNativeNew;
         a.CurrentNative = this;
@@ -79,7 +92,6 @@ internal sealed class NativeFunction : JsFunction
             }
         }
 
-        // Not restored when _fn throws: the interpreter clears it where it catches, and entry points reset it.
         a.CurrentNative = prev;
         a.CurrentNativeThis = prevThis;
         a.CurrentNativeNew = prevNew;

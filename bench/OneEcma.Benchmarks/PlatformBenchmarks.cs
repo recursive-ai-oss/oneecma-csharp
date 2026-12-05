@@ -131,7 +131,10 @@ public class PlatformBenchmarks : IDisposable
 
     internal static void RunLoop(string row, int seconds)
     {
-        var b = new PlatformBenchmarks();
+        // A row name ending in "-fresh" rebuilds the engine before every run, so each run records into an empty log.
+        bool fresh = row.EndsWith("-fresh", StringComparison.Ordinal);
+        row = row.Replace("-fresh", string.Empty, StringComparison.Ordinal);
+        var b = new PlatformBenchmarks { Fresh = fresh };
         b.Setup();
         Func<string> run = row switch
         {
@@ -142,6 +145,7 @@ public class PlatformBenchmarks : IDisposable
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (clock.Elapsed.TotalSeconds < seconds)
         {
+            b.Rebuild();
             _ = run();
         }
     }
