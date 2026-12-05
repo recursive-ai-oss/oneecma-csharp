@@ -216,6 +216,33 @@ catch (JsException e)
     return 1;
 }
 
+// Platform objects: a host-defined global, brands with inheritance, a subclass through new.target and a legacy indexed object.
+JsBrand baseBrand = new("Thing");
+JsBrand derivedBrand = new("SubThing", baseBrand);
+JsInterface? thing = null;
+JsInterface? sub = null;
+var platform = new ScriptEngine(new ScriptEngineOptions
+{
+    CreateGlobal = realm =>
+    {
+        thing = realm.DefineInterface(new JsInterfaceDefinition("Thing", baseBrand) { Constructor = (_, nt) => JsValue.FromObject(thing!.NewObject(new object(), nt)) });
+        thing.Operation("name", 0, (self, _) => JsValue.FromString(self.Brand!.Name));
+        sub = realm.DefineInterface(new JsInterfaceDefinition("SubThing", derivedBrand) { Parent = thing, LegacyHandler = new SmokeList() });
+        sub.Attribute("length", _ => JsValue.FromNumber(3));
+        return thing.NewObject(new object());
+    },
+});
+platform.MainRealm.DefineData(platform.Global, "made", JsValue.FromObject(sub!.NewObject(new object())));
+string platformText = platform.ToDisplayString(platform.Evaluate(
+    "class Mine extends Thing {} const m = new Mine();\n" +
+    "let message = ''; try { Thing.prototype.name.call({}); } catch (e) { message = e.message; }\n" +
+    "[m instanceof Thing, Thing.prototype.name.call(made), made[2], made[3], made.length, message, Object.getPrototypeOf(globalThis) === Thing.prototype].join()", "platform.js"));
+if (platformText != "true,SubThing,20,,3,Illegal invocation,true")
+{
+    Console.Error.WriteLine("smoke: platform objects gave " + platformText);
+    return 1;
+}
+
 // An explained runtime report: the traced replay says where the value came from and what the object holds.
 try
 {
@@ -247,5 +274,19 @@ internal sealed class FixedZone(int offsetMs, bool daylight) : ITimeZoneSource
     {
         offset = new TimeZoneOffset(offsetMs, daylight);
         return true;
+    }
+}
+
+/// <summary>A legacy platform object handler: three indexed properties.</summary>
+internal sealed class SmokeList : JsLegacyPlatformHandler
+{
+    public override bool SupportsIndexed => true;
+
+    public override uint IndexedLength(JsHostObject self) => 3;
+
+    public override bool TryGetIndexed(JsHostObject self, uint index, out JsValue value)
+    {
+        value = JsValue.FromNumber(index * 10);
+        return index < 3;
     }
 }
