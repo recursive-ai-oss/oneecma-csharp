@@ -54,6 +54,9 @@ internal sealed class RegExpRealmData
     internal readonly Dictionary<(string, string), RegExpProgram> Cache = new();
     internal AgentFuel? Fuel;
 
+    /// <summary>The prototype slots (exec, flags and the flag getters) as they were when the realm was built; see RegExpBuiltins.IsPristine.</summary>
+    internal (int Slot, object? Value, JsObject? Getter)[]? Pristine;
+
     // Annex B legacy static properties (legacy RegExp features): all of them read as "empty" (TypeError) until a match by a
     // legacy-enabled instance of this realm fills them in.
     internal bool MatchValid;
