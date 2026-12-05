@@ -21,9 +21,29 @@ public class PlatformBenchmarks : IDisposable
 
     private ScriptEngine _one = null!;
     private global::Jint.Engine _jint = null!;
+    private bool _checked;
+
+    /// <summary>
+    /// False: one long-lived engine, as a page runtime has, whose record log fills up and stops growing after the first iterations.
+    /// True: both engines are rebuilt before every iteration (not timed), so each measured run records into an empty log.
+    /// </summary>
+    [Params(false, true)]
+    public bool Fresh { get; set; }
+
+    [IterationSetup]
+    public void Rebuild()
+    {
+        if (Fresh)
+        {
+            _jint.Dispose();
+            Build();
+        }
+    }
 
     [GlobalSetup]
-    public void Setup()
+    public void Setup() => Build();
+
+    private void Build()
     {
         var window = new DomWindow();
         for (int i = 0; i < 1000; i++)
@@ -42,6 +62,12 @@ public class PlatformBenchmarks : IDisposable
         _jint = new global::Jint.Engine();
         _jint.SetValue("el", el);
         _jint.SetValue("list", el.Children);
+        if (_checked)
+        {
+            return;
+        }
+
+        _checked = true;
         foreach ((string a, string b) in new[] { (OneEcmaAccessor, JintAccessor), (OneEcmaMethod, JintMethod), (OneEcmaIndexed, JintIndexed) })
         {
             string x = _one.ToDisplayString(_one.Evaluate(a));
@@ -49,6 +75,114 @@ public class PlatformBenchmarks : IDisposable
             if (x != y)
             {
                 throw new InvalidOperationException("The engines disagree: " + x + " vs " + y);
+            }
+        }
+    }
+
+    /// <summary>Runs every row N times per engine and prints the fastest and the median time and the bytes allocated, for both log modes.</summary>
+    internal static void RunMin(int runs)
+    {
+        foreach (bool fresh in new[] { false, true })
+        {
+            var b = new PlatformBenchmarks { Fresh = fresh };
+            b.Setup();
+            (string Name, Func<string> One, Func<string> Jint)[] rows =
+            [
+                ("accessor", b.OneEcmaAccessorRead, b.JintAccessorRead),
+                ("method", b.OneEcmaMethodCall, b.JintMethodCall),
+                ("indexed", b.OneEcmaIndexedRead, b.JintIndexedRead),
+            ];
+            foreach ((string name, Func<string> one, Func<string> jint) in rows)
+            {
+                var oneMs = new List<double>();
+                var jintMs = new List<double>();
+                long oneBytes = 0;
+                long jintBytes = 0;
+                for (int i = 0; i < runs; i++)
+                {
+                    foreach (bool useOne in new[] { true, false })
+                    {
+                        b.Rebuild();
+                        GC.Collect();
+                        long a0 = GC.GetAllocatedBytesForCurrentThread();
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        _ = useOne ? one() : jint();
+                        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                        long bytes = GC.GetAllocatedBytesForCurrentThread() - a0;
+                        (useOne ? oneMs : jintMs).Add(ms);
+                        if (useOne)
+                        {
+                            oneBytes = bytes;
+                        }
+                        else
+                        {
+                            jintBytes = bytes;
+                        }
+                    }
+                }
+
+                oneMs.Sort();
+                jintMs.Sort();
+                string F(double v) => v.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                Console.WriteLine($"fresh={fresh,-5} {name,-9} onecma min {F(oneMs[0]),7} med {F(oneMs[runs / 2]),7} ms {oneBytes / 1024,7} KB | jint min {F(jintMs[0]),7} med {F(jintMs[runs / 2]),7} ms {jintBytes / 1024,7} KB | ratio min {F(oneMs[0] / jintMs[0])} med {F(oneMs[runs / 2] / jintMs[runs / 2])}");
+            }
+        }
+    }
+
+    internal static void RunLoop(string row, int seconds)
+    {
+        var b = new PlatformBenchmarks();
+        b.Setup();
+        Func<string> run = row switch
+        {
+            "accessor" => b.OneEcmaAccessorRead,
+            "method" => b.OneEcmaMethodCall,
+            _ => b.OneEcmaIndexedRead,
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            _ = run();
+        }
+    }
+
+    internal static void RunParts(int runs)
+    {
+        var window = new DomWindow();
+        window.Document.Body.Attributes["k"] = "v";
+        var one = new ScriptEngine(new ScriptEngineOptions
+        {
+            Limits = new EngineLimits { Fuel = long.MaxValue / 4, MaxAllocatedBytes = long.MaxValue / 4 },
+            CreateGlobal = r => MiniDomRuntime.Create(r, window).WindowObject,
+        });
+        one.DefineGlobalFunction("hostNum", 1, (_, _) => JsValue.FromNumber(3));
+        one.Evaluate("var el = document.body; var plain = { get x() { return 3; }, y: 3 }; class C { get z() { return 3; } m() { return 3; } } var inst = new C();");
+        // Fill the log so the rows below measure the closed-log path, then again with an open one by making a new engine per row set.
+        (string, string)[] rows =
+        [
+            ("empty loop", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += 3; } n }"),
+            ("Math.abs", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += Math.abs(3); } n }"),
+            ("script getter", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += plain.x; } n }"),
+            ("script method", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += inst.m(); } n }"),
+            ("host function", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += hostNum(i); } n }"),
+            ("platform accessor", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += el.nodeType; } n }"),
+            ("platform method", "{ let n = 0; for (let i = 0; i < 100000; i++) { if (el.getAttribute('k') === 'v') n++; } n }"),
+        ];
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Console.WriteLine(pass == 0 ? "-- log open at first, closes within the first runs" : "-- log closed");
+            foreach ((string name, string src) in rows)
+            {
+                var times = new List<double>();
+                for (int i = 0; i < runs; i++)
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    one.Evaluate(src);
+                    times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                }
+
+                times.Sort();
+                Console.WriteLine($"{name,-18} min {times[0].ToString("F2", System.Globalization.CultureInfo.InvariantCulture),7} ms  med {times[runs / 2].ToString("F2", System.Globalization.CultureInfo.InvariantCulture),7} ms  (replayable={one.RecordLog.IsReplayable})");
             }
         }
     }

@@ -62,4 +62,135 @@ public class JsHostObject : JsObject
 
     /// <summary>The interface (in this object's realm) it was created from, or <see langword="null"/>.</summary>
     public JsInterface? Interface { get; internal set; }
+
+    /// <summary>
+    /// OrdinaryGet (10.1.8.1) with a cache for what a platform object is read for all day: an attribute or an operation that lives on one of its
+    /// interface prototypes, up to five objects away. The ordinary walk hashes the name once per prototype; the cache is valid while the shapes of
+    /// the receiver and of every prototype up to the holder are the ones it saw (a shape changes when a property is added, removed or
+    /// reconfigured, or when a prototype changes), and it reads the slot again each time, so a redefined getter or a new method value is seen.
+    /// </summary>
+    internal override JsValue Get(PropertyKey key, JsValue receiver)
+    {
+        if (Interface is { } iface && key.Ref is string name && !OverridesGet)
+        {
+            MemberCache cache = iface.Members;
+            for (int i = 0; i < cache.Count; i++)
+            {
+                MemberCache.Entry e = cache.Entries[i];
+                if (e.Holder is not null && string.Equals(e.Name, name, StringComparison.Ordinal) && e.Matches(this))
+                {
+                    JsValue v = e.Holder!.Slots[e.Slot];
+                    if (!e.IsAccessor)
+                    {
+                        return v;
+                    }
+
+                    JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+                    return getter is null ? default : getter.Call(receiver, default);
+                }
+            }
+
+            if (cache.TryFill(this, iface, name, key) is { } filled)
+            {
+                JsValue v = filled.Holder!.Slots[filled.Slot];
+                if (!filled.IsAccessor)
+                {
+                    return v;
+                }
+
+                JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+                return getter is null ? default : getter.Call(receiver, default);
+            }
+        }
+
+        return base.Get(key, receiver);
+    }
+}
+
+/// <summary>The members found on the interface prototypes of one interface, by name, with the shapes they were found under.</summary>
+internal sealed class MemberCache
+{
+    private const int Capacity = 8;
+
+    internal readonly Entry[] Entries = new Entry[Capacity];
+    internal int Count;
+    private int _next;
+
+    internal sealed class Entry
+    {
+        internal string Name = string.Empty;
+        internal Shape[] Chain = [];
+        internal JsObject? Holder;
+        internal int Slot;
+        internal bool IsAccessor;
+
+        /// <summary>Whether the receiver and the prototypes behind it still have the shapes this entry was made under.</summary>
+        internal bool Matches(JsObject receiver)
+        {
+            JsObject? o = receiver;
+            Shape[] chain = Chain;
+            for (int i = 0; i < chain.Length; i++)
+            {
+                if (o is null || !ReferenceEquals(o.Shape, chain[i]))
+                {
+                    return false;
+                }
+
+                o = o.Shape.Proto;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Looks the name up along the prototype chain and, when it is found on an interface prototype of <paramref name="iface"/> with only
+    /// ordinary, settled objects before it, remembers where. Returns null when the name is not cacheable (found elsewhere, an exotic or deferred
+    /// object on the way, a dictionary-mode shape).
+    /// </summary>
+    internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key)
+    {
+        var shapes = new List<Shape>(6);
+        JsObject? o = receiver;
+        while (o is not null && shapes.Count < 8)
+        {
+            if (o.OverridesGet || o.Lazy || o.Shape.IsDictionary)
+            {
+                return null;
+            }
+
+            shapes.Add(o.Shape);
+            int slot = o.Shape.Lookup(key, out PropFlags flags);
+            if (slot >= 0)
+            {
+                if (ReferenceEquals(o, receiver) || !IsInterfacePrototype(iface, o))
+                {
+                    return null;
+                }
+
+                var e = new Entry { Name = name, Chain = shapes.ToArray(), Holder = o, Slot = slot, IsAccessor = (flags & PropFlags.Accessor) != 0 };
+                Entries[_next] = e;
+                _next = (_next + 1) % Capacity;
+                Count = Math.Min(Count + 1, Capacity);
+                return e;
+            }
+
+            o = o.Shape.Proto;
+        }
+
+        return null;
+    }
+
+    private static bool IsInterfacePrototype(JsInterface iface, JsObject o)
+    {
+        for (JsInterface? i = iface; i is not null; i = i.Parent)
+        {
+            if (ReferenceEquals(i.Prototype, o))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

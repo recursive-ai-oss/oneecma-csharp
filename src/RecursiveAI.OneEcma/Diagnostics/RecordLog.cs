@@ -19,6 +19,9 @@ public sealed class RecordLog
     private byte[] _buf = new byte[64];
     private int _len;
 
+    // Set once the log outgrew its limit: nothing more is written, so a long run that can no longer be replayed stops paying for its log.
+    private bool _closed;
+
     /// <summary>Creates an empty log.</summary>
     /// <param name="maxBytes">The most the log may grow to; past it recording stops and <see cref="IsReplayable"/> turns false. Default 8 MiB.</param>
     public RecordLog(int maxBytes = 8 << 20) => MaxBytes = maxBytes;
@@ -92,9 +95,15 @@ public sealed class RecordLog
 
     internal void Tag(LogTag tag)
     {
+        if (_closed)
+        {
+            return;
+        }
+
         if (_len > MaxBytes)
         {
             MarkNotReplayable("the log grew past its limit of " + MaxBytes + " bytes");
+            _closed = true;
             return;
         }
 
@@ -104,6 +113,11 @@ public sealed class RecordLog
 
     internal void Byte(byte b)
     {
+        if (_closed)
+        {
+            return;
+        }
+
         if (_len == _buf.Length)
         {
             Array.Resize(ref _buf, _buf.Length * 2);
@@ -115,6 +129,11 @@ public sealed class RecordLog
     /// <summary>A length-prefixed run of bytes (a structured-clone message delivered to script).</summary>
     internal void Blob(ReadOnlySpan<byte> bytes)
     {
+        if (_closed)
+        {
+            return;
+        }
+
         Varint((ulong)bytes.Length);
         foreach (byte b in bytes)
         {
@@ -133,20 +152,67 @@ public sealed class RecordLog
         Byte((byte)v);
     }
 
+    /// <summary>Writes bytes that were encoded ahead of time (the member name of a host call is encoded once, not per call).</summary>
+    internal void Raw(byte[] bytes)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        while (_len + bytes.Length > _buf.Length)
+        {
+            Array.Resize(ref _buf, _buf.Length * 2);
+        }
+
+        bytes.CopyTo(_buf, _len);
+        _len += bytes.Length;
+    }
+
+    /// <summary>The encoding <see cref="Str"/> writes for a string, for <see cref="Raw"/>.</summary>
+    internal static byte[] EncodeStr(string s)
+    {
+        byte[] body = Wtf8.IsWellFormed(s) ? Encoding.UTF8.GetBytes(s) : Wtf8.Encode(s);
+        ulong prefix = ((ulong)body.Length << 1) | (Wtf8.IsWellFormed(s) ? 0UL : 1UL);
+        var head = new List<byte>(10);
+        while (prefix >= 0x80)
+        {
+            head.Add((byte)(prefix | 0x80));
+            prefix >>= 7;
+        }
+
+        head.Add((byte)prefix);
+        var all = new byte[head.Count + body.Length];
+        head.CopyTo(all);
+        body.CopyTo(all, head.Count);
+        return all;
+    }
+
     internal void Zigzag(long v) => Varint((ulong)((v << 1) ^ (v >> 63)));
 
     internal void Double(double d)
     {
-        Span<byte> tmp = stackalloc byte[8];
-        BinaryPrimitives.WriteInt64LittleEndian(tmp, BitConverter.DoubleToInt64Bits(d));
-        foreach (byte b in tmp)
+        if (_closed)
         {
-            Byte(b);
+            return;
         }
+
+        while (_len + 8 > _buf.Length)
+        {
+            Array.Resize(ref _buf, _buf.Length * 2);
+        }
+
+        BinaryPrimitives.WriteInt64LittleEndian(_buf.AsSpan(_len), BitConverter.DoubleToInt64Bits(d));
+        _len += 8;
     }
 
     internal void Str(string s)
     {
+        if (_closed)
+        {
+            return;
+        }
+
         // A JavaScript string may hold lone surrogates, which UTF-8 cannot carry: those strings are written as WTF-8
         // (each lone surrogate as its own three bytes) and flagged in the low bit of the length.
         if (!Wtf8.IsWellFormed(s))
@@ -461,6 +527,7 @@ internal sealed class LogReader
             case 4: Varint(); break;
             case 5: break;
             case 6: Varint(); break;
+            case 7: break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }

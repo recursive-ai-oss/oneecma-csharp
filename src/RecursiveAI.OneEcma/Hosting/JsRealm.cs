@@ -261,6 +261,23 @@ public sealed partial class JsRealm
     }
 
     /// <summary>
+    /// Creates a function backed by a delegate that keeps state in the host, such as a registry the page fills in. With
+    /// <paramref name="runAgainInReplay"/> true a replay of the record log runs the delegate again (its calls into the engine are matched with the
+    /// log) instead of using the recorded answer, so the state it keeps is rebuilt for the host functions that read it later. The delegate must
+    /// depend only on its arguments, the engine and the host interfaces that are recorded (clock, randomness, tasks).
+    /// </summary>
+    /// <param name="name">The function's <c>name</c>.</param>
+    /// <param name="length">The function's <c>length</c>.</param>
+    /// <param name="function">The implementation.</param>
+    /// <param name="runAgainInReplay">Whether a replay runs the delegate again.</param>
+    public JsObject NewFunction(string name, int length, HostFunction function, bool runAgainInReplay)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(function);
+        return _realm.Fn(name, length, HostCalls.Wrap(function, name, runAgainInReplay));
+    }
+
+    /// <summary>
     /// Creates a constructor function with a fresh prototype object (not installed anywhere; use <see cref="DefineData(JsObject, string, JsValue, JsAttributes)"/>
     /// to publish it). Calling it without <c>new</c> throws a TypeError. A script class can extend it.
     /// </summary>
@@ -340,7 +357,10 @@ public sealed partial class JsRealm
 
     /// <summary>Converts a value to a number the way <c>Number(value)</c> does.</summary>
     /// <exception cref="JsException">A <c>valueOf</c> threw, or the value is a symbol or BigInt.</exception>
-    public double ToNumber(JsValue value)
+    public double ToNumber(JsValue value) => value.IsNumber ? value.AsNumber : ToNumberSlow(value);
+
+    // Apart from the caller so that the closure the guarded path needs is not allocated for a number.
+    private double ToNumberSlow(JsValue value)
         => value.IsObject ? Engine.HostOp(OpKind.ToNum, new OpArgs { Realm = Index, A = value }).AsNumber : Run(() => Ops.ToNumber(value));
 
     /// <summary>Converts a value to a boolean (JavaScript truthiness).</summary>
@@ -432,7 +452,7 @@ public sealed partial class JsRealm
     /// <summary>Defines an own accessor property.</summary>
     /// <param name="target">The object.</param>
     /// <param name="key">The property key: a string or symbol value.</param>
-    /// <param name="getter">The getter function (from <see cref="NewFunction"/>), or <see langword="null"/>.</param>
+    /// <param name="getter">The getter function (from <see cref="NewFunction(string, int, HostFunction)"/>), or <see langword="null"/>.</param>
     /// <param name="setter">The setter function, or <see langword="null"/>.</param>
     /// <param name="attributes">Only <see cref="JsAttributes.Enumerable"/> and <see cref="JsAttributes.Configurable"/> apply. Default: configurable.</param>
     public void DefineAccessor(JsObject target, JsValue key, JsObject? getter, JsObject? setter, JsAttributes attributes = JsAttributes.Configurable)

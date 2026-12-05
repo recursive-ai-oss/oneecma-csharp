@@ -492,8 +492,11 @@ legacy handler that supports named properties gets the **named properties object
 object, whose [[DefineOwnProperty]], [[Delete]] and [[PreventExtensions]] fail and whose prototype is immutable. A free identifier then resolves to
 a named property after the global object's own properties, as in a browser.
 
-The record log and replay need the same factory: it is part of the world the host rebuilds, like `Configure`. Creating a second realm still marks the
-log as not replayable.
+The record log and replay need the same factory: it is part of the world the host rebuilds, like `Configure`. Creating a realm with a factory is a
+recorded operation: made inside a host function, the replay runs that function again and calls the factory it passes; made between entry calls, the
+replay calls `ReplayOptions.CreateGlobal`. Constructors, `[LegacyFactoryFunction]` functions, operations, attributes and the questions the engine asks a
+legacy handler are recorded host calls that a replay runs again (see `record-log.md`, "Platform members"), so a run over a page's DOM replays with the
+same values and the same report.
 
 ### Several realms
 

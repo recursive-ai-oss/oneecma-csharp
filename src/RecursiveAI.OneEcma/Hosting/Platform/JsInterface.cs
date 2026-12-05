@@ -109,6 +109,11 @@ public sealed class JsInterfaceDefinition
 public sealed partial class JsInterface
 {
     private readonly JsInterfaceDefinition _def;
+    private readonly LoggedHandler? _logged;
+
+    /// <summary>The members of this interface's prototypes that instances were read for, with the shapes they were found under (see <see cref="JsHostObject"/>).</summary>
+    internal MemberCache Members { get; } = new();
+    private NativeFn? _construct;
     private readonly List<InstanceMember> _instanceMembers = [];
     private readonly HashSet<string> _unforgeableNames = [];
     private JsObject? _unscopables;
@@ -128,6 +133,7 @@ public sealed partial class JsInterface
     {
         Realm = realm;
         _def = def;
+        _logged = def.LegacyHandler is { } legacy ? new LoggedHandler(legacy, def.Name) : null;
         Parent = def.Parent;
         if (def.Parent is not null && !ReferenceEquals(def.Parent.Realm, realm))
         {
@@ -136,7 +142,7 @@ public sealed partial class JsInterface
 
         Realm engineRealm = realm.Inner;
         JsObject protoParent = def.PrototypeParent ?? def.Parent?.Prototype ?? engineRealm.ObjectPrototype;
-        if (def.IsGlobal && def.LegacyHandler is { SupportsNamed: true } named)
+        if (def.IsGlobal && _logged is { SupportsNamed: true } named)
         {
             NamedPropertiesObject = new JsNamedPropertiesObject(protoParent, named, realm, def.Name);
             protoParent = NamedPropertiesObject;
@@ -209,14 +215,10 @@ public sealed partial class JsInterface
             throw JsPlatform.IllegalConstructor(Name, true);
         }
 
-        try
-        {
-            return _def.Constructor(args, newTarget);
-        }
-        catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
-        {
-            throw HostErrors.FromException(e, Name + " constructor");
-        }
+        // A constructor is a recorded host call (its receiver slot carries new.target): it can read the host's state and call back into script,
+        // and a replay runs it again, matched with the log, because what it returns is a platform object.
+        _construct ??= HostCalls.Wrap((nt, a) => _def.Constructor!(a, (JsObject)nt.Ref!), Name + " constructor", live: true);
+        return _construct(JsValue.FromObject(newTarget), args, null);
     }
 
     /// <summary>
@@ -250,7 +252,7 @@ public sealed partial class JsInterface
         ArgumentNullException.ThrowIfNull(target);
         JsObject proto = newTarget is null ? Prototype : PrototypeFor(newTarget);
         Realm.Engine.ChargeAllocation(64 + (32L * _instanceMembers.Count));
-        JsHostObject o = _def.LegacyHandler is { } h && !_def.IsGlobal ? new JsLegacyHostObject(proto, target, h, false) : new JsHostObject(proto, target);
+        JsHostObject o = _logged is { } h && !_def.IsGlobal ? new JsLegacyHostObject(proto, target, h, false) : new JsHostObject(proto, target);
         o.Brand = Brand;
         o.Interface = this;
         foreach (InstanceMember m in _instanceMembers)
@@ -382,7 +384,7 @@ public sealed partial class JsInterface
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
         string member = Name + "." + name;
-        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member));
+        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member, live: true));
         Place(new PropertyKey(name), JsValue.FromObject(f), null, null, false, flags);
         return f;
     }
@@ -403,7 +405,7 @@ public sealed partial class JsInterface
         bool lenient = (flags & JsExtendedAttributes.LenientThis) != 0;
         NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(
             (t, _) => lenient ? (ReceiveOrNull(t) is { } s ? getter(s) : default) : getter(Receive(t, name)),
-            member));
+            member, live: true));
         NativeFunction? s = null;
         if ((flags & JsExtendedAttributes.Replaceable) != 0)
         {
@@ -436,7 +438,7 @@ public sealed partial class JsInterface
                 JsHostObject self = lenient ? ReceiveOrNull(t)! : Receive(t, name);
                 setter(self, a.Length > 0 ? a[0] : default);
                 return default;
-            }, member));
+            }, member, live: true));
         }
         else if ((flags & JsExtendedAttributes.LenientSetter) != 0)
         {
@@ -475,7 +477,7 @@ public sealed partial class JsInterface
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
-        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name));
+        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name, live: true));
         Constructor.DefineDirect(name, JsValue.FromObject(f), PropFlags.Default);
         return f;
     }
@@ -489,8 +491,8 @@ public sealed partial class JsInterface
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(getter);
         string member = Name + "." + name;
-        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, member));
-        NativeFunction? s = setter is null ? null : Realm.Inner.Fn("set " + name, 1, HostCalls.Wrap(setter, member));
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, member, live: true));
+        NativeFunction? s = setter is null ? null : Realm.Inner.Fn("set " + name, 1, HostCalls.Wrap(setter, member, live: true));
         Constructor.DefineAccessorDirect(name, g, s, PropFlags.Enumerable | PropFlags.Configurable);
     }
 

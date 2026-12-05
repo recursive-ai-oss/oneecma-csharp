@@ -150,7 +150,10 @@ internal static class ReplayFuzz
     internal static string? CheckMode(string source, bool body)
     {
         EngineLimits limits = NewLimits();
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = new ClockHost(), Limits = limits, InstallTest262Host = true, ThrowOnUnhandledRejection = false });
+
+        // A script that names the document gets the mini DOM as its global object, in the recording and in the replay alike.
+        JsGlobalFactory? dom = source.Contains("document", StringComparison.Ordinal) ? (r => RecursiveAI.OneEcma.Tests.MiniDom.MiniDomRuntime.Create(r).WindowObject) : null;
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = new ClockHost(), Limits = limits, InstallTest262Host = dom is null, ThrowOnUnhandledRejection = false, CreateGlobal = dom });
         int calls = 0;
         engine.DefineGlobalFunction("hostNum", 1, (_, a) => JsValue.FromNumber(++calls * 3 + (a.Length > 0 && a[0].IsNumber ? a[0].AsNumber : 0)));
         engine.DefineGlobalFunction("hostObj", 0, (_, _) =>
@@ -227,7 +230,7 @@ internal static class ReplayFuzz
 
         try
         {
-            ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = limits, ThrowOnUnhandledRejection = false, InstallTest262Host = true });
+            ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = limits, ThrowOnUnhandledRejection = false, InstallTest262Host = dom is null, CreateGlobal = dom });
             if (r.Divergence is not null)
             {
                 return "replay diverged: " + r.Divergence;
@@ -299,6 +302,9 @@ internal static class ReplayFuzz
             "const a = await hostTask(0);\nconst b = await hostTask(7);\nreturn a.itms.length + b.id;",
             "try { await hostTask(2); } catch (e) { return e.message; }\ntry { await hostTask(3); } catch (e) { return e.message; }\nawait hostTask(4);",
             "async function f(n) { const o = await hostTask(n); return o.items.map(x => x * o.idd); }\nreturn await Promise.all([f(0), f(6), f(1)]);",
+            "var d = document.createElement('div'); document.body.appendChild(d); d.dataset.fooBar = 'x'; var l = document.body.childNodes; l[0].dataset.missing.length",
+            "class XA extends HTMLElement { constructor() { super(); this.made = 1; } } customElements.define('x-a', XA); var a = new XA(); document.body.appendChild(a); document.body.childNodes[0].made.deep.x",
+            "var i = new Image(3); document.body.appendChild(i); var h = new Headers(); h.append('a', '1'); [i.getAttribute('width'), document.getElementsByTagName('img').length, window.nothing.x]",
             "const r = await Promise.allSettled([hostTask(0), hostTask(2), hostTask(5), hostTask(6)]);\nreturn r.map(x => x.status).join() + r[0].value.missing.deep;",
         };
         foreach (string d in seedDirs)
