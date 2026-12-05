@@ -195,7 +195,7 @@ public class ThreadingTests
     public async Task ACallerResumedOnAnotherThreadAfterAnAsyncApiCanUseTheEngine()
     {
         var engine = new ScriptEngine();
-        var done = new TaskCompletionSource<(int Before, int After, string Value)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<(Thread Before, Thread After, string Value)>(TaskCreationOptions.RunContinuationsAsynchronously);
         new HoppingContext().Post(async _ =>
         {
             try
@@ -206,12 +206,13 @@ public class ThreadingTests
                     await Task.Delay(50);
                     op.Complete();
                 });
-                int before = Environment.CurrentManagedThreadId;
+                // Thread objects, not ids: an exited thread's managed id can be handed to the next thread.
+                Thread before = Thread.CurrentThread;
                 await engine.RunUntilIdleAsync();
 
                 // The pump may finish without suspending; Yield makes the hop to another thread certain.
                 await Task.Yield();
-                int after = Environment.CurrentManagedThreadId;
+                Thread after = Thread.CurrentThread;
 
                 // A synchronous call on whatever thread the caller resumed on.
                 JsValue v = engine.Evaluate("6 * 7", cancellationToken: CancellationToken.None);
@@ -222,8 +223,8 @@ public class ThreadingTests
                 done.SetException(e);
             }
         }, null);
-        (int before, int after, string value) = await done.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
-        Assert.NotEqual(before, after);
+        (Thread before, Thread after, string value) = await done.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        Assert.NotSame(before, after);
         Assert.Equal("42", value);
     }
 
