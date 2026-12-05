@@ -32,6 +32,12 @@ internal sealed partial class DateTimeFormatService
             throw IntlException.Range($"Invalid calendar : {cal}");
         }
 
+        // The option is a type sequence in any case, and may use an alias (islamicc is islamic-civil, ECMA-402 11.1.2 step on canonicalization).
+        if (options.Calendar is { } given && Calendars.CalendarSystem.Find(given) is { } known)
+        {
+            options = options with { Calendar = known.Id };
+        }
+
         LocaleResolver.ValidateNumberingSystem(options.NumberingSystem, "DateTimeFormat");
         Check("hourCycle", options.HourCycle, "h11", "h12", "h23", "h24");
 

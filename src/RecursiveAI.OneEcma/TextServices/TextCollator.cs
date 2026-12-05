@@ -217,6 +217,7 @@ internal sealed class TextCollator
         null or "" => null,
         "phonebk" => "phonebook",
         "trad" => "traditional",
+        "dict" => "dictionary",
         _ => bcp47,
     };
 

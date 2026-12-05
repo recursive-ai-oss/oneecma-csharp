@@ -131,7 +131,12 @@ internal static partial class IntlJs
             var list = new SortedSet<string>(StringComparer.Ordinal);
             foreach (string type in TextCollator.TypesFor(locale))
             {
-                list.Add(type switch { "phonebook" => "phonebk", "traditional" => "trad", _ => type });
+                string bcp = type switch { "phonebook" => "phonebk", "traditional" => "trad", "dictionary" => "dict", _ => type };
+                // Only registered BCP 47 collation types can be asked for (CLDR also has private tailorings such as private-kana).
+                if (Array.IndexOf(CldrData.Supplemental.GetKeys("bcp47", "collation", "co"), bcp) >= 0)
+                {
+                    list.Add(bcp);
+                }
             }
 
             CollationCache[locale] = list;

@@ -31,7 +31,7 @@ internal static class IntlEnumeration
                     foreach (string type in sup.GetKeys("collationTailoring", language))
                     {
                         string bcp = KeywordAliases.CanonicalType("co", type);
-                        if (bcp is not ("standard" or "search"))
+                        if (bcp is not ("standard" or "search") && Array.IndexOf(sup.GetKeys("bcp47", "collation", "co"), bcp) >= 0)
                         {
                             types.Add(bcp);
                         }
