@@ -20,7 +20,7 @@ internal sealed partial class Compiler
         List<Node> items = list as List<Node> ?? [.. list];
         bool any = false;
         bool async = false;
-        foreach (Node s in items)
+        foreach (Node s in items.Iter())
         {
             if (s is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing } vd)
             {
@@ -31,7 +31,7 @@ internal sealed partial class Compiler
 
         // 14.2.2 Block, 15.2.4 function bodies: the resources the list's using declarations collect are disposed when it ends.
         DisposeRegion? region = any ? BeginDispose(async) : null;
-        foreach (Node s in items)
+        foreach (Node s in items.Iter())
         {
             Stmt(s);
         }
@@ -354,7 +354,7 @@ internal sealed partial class Compiler
 
     private void VarDecl(VariableDeclaration vd)
     {
-        foreach (VariableDeclarator d in vd.Declarations)
+        foreach (VariableDeclarator d in vd.Declarations.Iter())
         {
             if (vd.DeclarationKind is VarKind.Using or VarKind.AwaitUsing)
             {
@@ -1111,7 +1111,7 @@ internal sealed partial class Compiler
         }
 
         var all = new List<Node>();
-        foreach (SwitchCase k in sw.Cases)
+        foreach (SwitchCase k in sw.Cases.Iter())
         {
             all.AddRange(k.Consequent);
         }

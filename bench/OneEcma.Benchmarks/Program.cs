@@ -33,6 +33,20 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 1 && args[0] == "alloc")
+        {
+            // Bytes allocated by parse, parse + compile and a whole fresh-engine evaluation, per row, after a warm-up.
+            ParseCompileBenchmarks.PrintAllocations();
+            return;
+        }
+
+        if (args.Length == 4 && args[0] == "allocprof")
+        {
+            // Sampled allocation events by type: allocprof <row> parse|compile <rounds>.
+            ParseCompileBenchmarks.ProfileAllocations(args[1], args[2], int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+
         if (args.Length == 1 && args[0] == "logsize")
         {
             // Size of the record log of each row: what recording keeps for a run that finishes.

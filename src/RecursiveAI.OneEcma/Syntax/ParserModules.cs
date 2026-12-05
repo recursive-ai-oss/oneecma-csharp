@@ -6,8 +6,8 @@ namespace RecursiveAI.OneEcma.Syntax;
 
 internal sealed partial class Parser
 {
-    private readonly Dictionary<string, Span> _exportedNames = new(StringComparer.Ordinal);
-    private readonly List<(string Name, Span Span)> _exportedLocals = [];
+    private Dictionary<string, Span>? _exportedNames;
+    private List<(string Name, Span Span)>? _exportedLocals;
 
     private bool AtModuleTopLevel(StmtCtx ctx) => _module && ctx == StmtCtx.List && _scope.Kind == ScopeKind.Module;
 
@@ -269,10 +269,10 @@ internal sealed partial class Parser
 
     private void AddExportedName(string name, Span span)
     {
-        if (!_exportedNames.TryAdd(name, span))
+        if (!(_exportedNames ??= new(StringComparer.Ordinal)).TryAdd(name, span))
         {
             Diagnostic? d = ReportSpan("duplicate-export", Messages.Format(Messages.DuplicateExport, name), span);
-            d?.SecondaryLabels.Add(new Label(_exportedNames[name], "first exported here"));
+            d?.SecondaryLabels.Add(new Label(_exportedNames![name], "first exported here"));
         }
     }
 
@@ -453,7 +453,7 @@ internal sealed partial class Parser
                 else if (lt.Type == TokenType.Identifier)
                 {
                     CheckIdentifierReference(lt);
-                    _exportedLocals.Add((lt.Text!, new Span(lt.Start, lt.End)));
+                    (_exportedLocals ??= []).Add((lt.Text!, new Span(lt.Start, lt.End)));
                 }
             }
         }
@@ -504,7 +504,7 @@ internal sealed partial class Parser
 
     private void CheckExports()
     {
-        foreach (var (name, span) in _exportedLocals)
+        foreach (var (name, span) in _exportedLocals ?? [])
         {
             if (_scope.Lookup(name) is null)
             {

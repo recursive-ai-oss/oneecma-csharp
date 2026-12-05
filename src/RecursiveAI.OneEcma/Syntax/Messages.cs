@@ -136,6 +136,21 @@ internal static class Keywords
         ["void"] = TokenType.Void, ["while"] = TokenType.While, ["with"] = TokenType.With,
     };
 
+    private static readonly Dictionary<string, TokenType>.AlternateLookup<ReadOnlySpan<char>> BySpan = Table.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    /// <summary>Finds a reserved word in the source without making a string; <paramref name="word"/> is the table's own string for it.</summary>
+    internal static bool TryLookup(ReadOnlySpan<char> text, out string word, out TokenType type)
+    {
+        if (text.Length is >= 2 and <= 10 && BySpan.TryGetValue(text, out word!, out type))
+        {
+            return true;
+        }
+
+        word = string.Empty;
+        type = TokenType.EndOfInput;
+        return false;
+    }
+
     /// <summary>The token type of a reserved word, or <see cref="TokenType.EndOfInput"/> when <paramref name="name"/> is not one.</summary>
     internal static TokenType Lookup(string name) => name.Length is >= 2 and <= 10 && Table.TryGetValue(name, out TokenType t) ? t : TokenType.EndOfInput;
 
