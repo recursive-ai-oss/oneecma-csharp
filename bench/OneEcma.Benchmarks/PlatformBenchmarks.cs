@@ -129,6 +129,64 @@ public class PlatformBenchmarks : IDisposable
         }
     }
 
+    internal static void RunLoop(string row, int seconds)
+    {
+        var b = new PlatformBenchmarks();
+        b.Setup();
+        Func<string> run = row switch
+        {
+            "accessor" => b.OneEcmaAccessorRead,
+            "method" => b.OneEcmaMethodCall,
+            _ => b.OneEcmaIndexedRead,
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            _ = run();
+        }
+    }
+
+    internal static void RunParts(int runs)
+    {
+        var window = new DomWindow();
+        window.Document.Body.Attributes["k"] = "v";
+        var one = new ScriptEngine(new ScriptEngineOptions
+        {
+            Limits = new EngineLimits { Fuel = long.MaxValue / 4, MaxAllocatedBytes = long.MaxValue / 4 },
+            CreateGlobal = r => MiniDomRuntime.Create(r, window).WindowObject,
+        });
+        one.DefineGlobalFunction("hostNum", 1, (_, _) => JsValue.FromNumber(3));
+        one.Evaluate("var el = document.body; var plain = { get x() { return 3; }, y: 3 }; class C { get z() { return 3; } m() { return 3; } } var inst = new C();");
+        // Fill the log so the rows below measure the closed-log path, then again with an open one by making a new engine per row set.
+        (string, string)[] rows =
+        [
+            ("empty loop", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += 3; } n }"),
+            ("Math.abs", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += Math.abs(3); } n }"),
+            ("script getter", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += plain.x; } n }"),
+            ("script method", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += inst.m(); } n }"),
+            ("host function", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += hostNum(i); } n }"),
+            ("platform accessor", "{ let n = 0; for (let i = 0; i < 100000; i++) { n += el.nodeType; } n }"),
+            ("platform method", "{ let n = 0; for (let i = 0; i < 100000; i++) { if (el.getAttribute('k') === 'v') n++; } n }"),
+        ];
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Console.WriteLine(pass == 0 ? "-- log open at first, closes within the first runs" : "-- log closed");
+            foreach ((string name, string src) in rows)
+            {
+                var times = new List<double>();
+                for (int i = 0; i < runs; i++)
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    one.Evaluate(src);
+                    times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                }
+
+                times.Sort();
+                Console.WriteLine($"{name,-18} min {times[0].ToString("F2", System.Globalization.CultureInfo.InvariantCulture),7} ms  med {times[runs / 2].ToString("F2", System.Globalization.CultureInfo.InvariantCulture),7} ms  (replayable={one.RecordLog.IsReplayable})");
+            }
+        }
+    }
+
     [GlobalCleanup]
     public void Dispose()
     {
