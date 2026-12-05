@@ -30,7 +30,44 @@ Why a minified-bundle row on preact: jQuery needs a DOM to load, and preact is o
 
 Machine: AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux x64, .NET SDK 10.0.402 / runtime 10.0.13, Node v24.22.1.
 
-## Results
+## Release 1.2.0 (fast mode, the default)
+
+Two runs on a benchmark lease (the machine runs nothing else), Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) sampled every 20 s: 1.2-3.0 in the first run, 2.2-3.7 in the second. Every row passed the byte-for-byte check against Node v24.22.1 first. Ratio is this engine / Jint; lower is better.
+
+Kernels and bundles, the release candidate before the platform warm-up change, which touched only the platform harness and one host-call recording path these rows don't use. Fresh engine per run, 8 iterations after 2 warm-ups:
+
+| Row | Jint mean | Fast mode mean | Ratio | Friendly mode ratio | Jint alloc | Fast alloc |
+|---|---:|---:|---:|---:|---:|---:|
+| startup | 1.61 us | 1.02 us | **0.63** | 0.64 | 9.7 KB | 5.3 KB |
+| fib25 | 31.3 ms | 14.7 ms | **0.47** | 0.63 | 42 KB | 25 KB |
+| loops | 63.7 ms | 39.8 ms | **0.63** | 0.89 | 89.4 MB | 16 KB |
+| props | 55.7 ms | 36.1 ms | **0.65** | 0.78 | 41.7 MB | 23 KB |
+| closures | 38.9 ms | 28.1 ms | **0.72** | 0.93 | 5.3 MB | 4.9 MB |
+| strings | 2.93 ms | 2.47 ms | **0.84** | 1.07 | 4.5 MB | 2.7 MB |
+| vectors | 91.5 ms | 45.2 ms | **0.49** | 0.60 | 68.2 MB | 27.5 MB |
+| calc | 115.3 ms | 51.2 ms | **0.44** | 0.49 | 7.0 MB | 0.5 MB |
+| qsort | 109.1 ms | 44.6 ms | **0.41** | 0.48 | 27.9 MB | 2.1 MB |
+| throws | 32.3 ms | 6.1 ms | **0.19** | 0.25 | 14.3 MB | 22.7 MB |
+| lodash | 195.1 ms | 93.0 ms | **0.48** | 0.52 | 39.4 MB | 29.1 MB |
+| preact | 21.6 ms | 15.0 ms | **0.70** | 0.70 | 12.7 MB | 19.3 MB |
+| react-ssr | 55.7 ms | 29.3 ms | **0.53** | 0.58 | 17.8 MB | 13.5 MB |
+| engine creation | 0.90 us | 0.20 us | **0.22** | - | 7.7 KB | 2.4 KB |
+
+Platform rows and `realistic`, the release commit itself (second run). Both engines are built from the same benchmark project in the same process and get the same 2.5 s warm-up in `PlatformBenchmarks.Setup` before 15 warm-up and 30 measured iterations (see "Why the platform rows need a long warm-up"):
+
+| Row | Engine | Jint mean | Fast mode mean | +/- error | Ratio | Jint alloc | Fast alloc |
+|---|---|---:|---:|---:|---:|---:|---:|
+| accessor read | long-lived | 7.48 ms | 5.23 ms | 0.03 ms | **0.70** | 2.75 MB | 8 KB |
+| method call | long-lived | 12.45 ms | 8.23 ms | 0.07 ms | **0.66** | 2.75 MB | 9 KB |
+| indexed read | long-lived | 28.76 ms | 11.60 ms | 0.07 ms | **0.40** | 35.6 MB | 12 KB |
+| accessor read | fresh | 7.33 ms | 7.00 ms | 0.49 ms | **0.96** | 2.75 MB | 542 KB |
+| method call | fresh | 11.49 ms | 9.85 ms | 0.08 ms | **0.86** | 2.75 MB | 607 KB |
+| indexed read | fresh | 32.60 ms | 15.46 ms | 0.15 ms | **0.47** | 35.6 MB | 1.7 MB |
+| `realistic` | fresh, 8 iterations | 28.86 us | 28.05 us | 0.39 us | **0.97** | 71.2 KB | 71.4 KB |
+
+Every row is faster than Jint in fast mode. The narrowest are the fresh-engine accessor read (0.96, within its error of 0.49 ms) and `realistic` (0.97); friendly mode's `realistic` is 1.01 and its `strings` 1.07. The platform rows measure steady state. In the first quarter second of a process, before the runtime has tiered up the host-call path, this engine's platform calls are slower than Jint's.
+
+## Results at 1.0.0
 
 One run on the current engine. Load average 4.1 before, 3.4 after, 3.2-3.5 during (sampled every 20 s); the only other work on the machine was single-core background jobs (a compiler server, a compressor and a few `dotnet` processes at about one core each), so the run was not overlapped by a heavy job. Time per fresh-engine run; ratio is this engine / Jint.
 
