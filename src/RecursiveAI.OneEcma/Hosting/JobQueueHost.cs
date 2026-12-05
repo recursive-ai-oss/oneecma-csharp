@@ -1,0 +1,266 @@
+using RecursiveAI.OneEcma.Diagnostics;
+
+namespace RecursiveAI.OneEcma;
+
+/// <summary>What a <see cref="HostJob"/> is for.</summary>
+public enum HostJobKind
+{
+    /// <summary>A promise reaction, a thenable resolution or another job ECMA-262 queues with HostEnqueuePromiseJob (a microtask).</summary>
+    Promise,
+
+    /// <summary>The clean-up of a <c>FinalizationRegistry</c> whose targets were collected (HostEnqueueFinalizationRegistryCleanupJob); a host may run it later than microtasks.</summary>
+    FinalizationCleanup,
+}
+
+/// <summary>
+/// A job the engine handed to a host that owns the job queue (<see cref="IJsJobQueueHost"/>). The host decides when it runs; call
+/// <see cref="Run"/> on the engine's thread, outside any script. Running a job is an entry call of the record log, so a replay
+/// runs the same jobs in the same order.
+/// </summary>
+public sealed class HostJob
+{
+    private readonly ScriptEngine _engine;
+    private readonly Action _action;
+
+    internal HostJob(ScriptEngine engine, int id, JsRealm? realm, HostJobKind kind, Action action)
+    {
+        _engine = engine;
+        Id = id;
+        Realm = realm;
+        Kind = kind;
+        _action = action;
+    }
+
+    /// <summary>The job's number: jobs are numbered in the order the engine queues them, from 0.</summary>
+    public int Id { get; }
+
+    /// <summary>The realm the job runs in (ECMA-262 HostEnqueuePromiseJob's <i>realm</i>): the realm that was running when the job was queued.</summary>
+    public JsRealm? Realm { get; }
+
+    /// <summary>What the job is for.</summary>
+    public HostJobKind Kind { get; }
+
+    /// <summary>True once the job has run; a job runs once.</summary>
+    public bool HasRun { get; internal set; }
+
+    /// <summary>Runs the job, as an entry call of the engine (see <see cref="ScriptEngine.RunJob"/>).</summary>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <exception cref="JsException">The job threw (a clean-up callback that threw).</exception>
+    /// <exception cref="InvalidOperationException">The job already ran, or the engine is running script.</exception>
+    public void Run(CancellationToken cancellationToken = default) => _engine.RunJob(this, cancellationToken);
+
+    internal void Execute() => _action();
+
+    internal bool BelongsTo(ScriptEngine engine) => ReferenceEquals(_engine, engine);
+}
+
+/// <summary>
+/// A script function a promise reaction will call, with whatever the host stored when the engine made it (ECMA-262 JobCallback Record,
+/// HostMakeJobCallback). A host that tracks the incumbent realm keeps it in <see cref="HostDefined"/> and restores it around
+/// <see cref="Invoke"/> in <see cref="IJsJobQueueHost.CallJobCallback"/>.
+/// </summary>
+public sealed class HostJobCallback
+{
+    internal HostJobCallback(JsObject callback, object? hostDefined)
+    {
+        Callback = callback;
+        HostDefined = hostDefined;
+    }
+
+    /// <summary>The function.</summary>
+    public JsObject Callback { get; }
+
+    /// <summary>What <see cref="IJsJobQueueHost.MakeJobCallback"/> returned.</summary>
+    public object? HostDefined { get; }
+
+    /// <summary>Calls the function (ECMA-262 Call).</summary>
+    /// <param name="thisValue">The <c>this</c> value.</param>
+    /// <param name="args">The arguments.</param>
+    /// <exception cref="JsException">The function threw.</exception>
+    public JsValue Invoke(JsValue thisValue, ReadOnlySpan<JsValue> args) => Ops.Call(JsValue.FromObject(Callback), thisValue, args.ToArray());
+}
+
+/// <summary>
+/// Implemented by an <see cref="IJsHost"/> that owns the event loop. The engine then hands every promise job to the host instead of
+/// draining its own queue, so promise jobs, <c>queueMicrotask</c> callbacks and the host's own microtasks can share one FIFO
+/// (HTML "perform a microtask checkpoint"). A host that does not implement this interface keeps the engine's own queue, which runs
+/// every job at the end of each entry call.
+/// </summary>
+/// <remarks>
+/// Every method here is called on the engine's thread while script runs; none of them may call back into the engine except
+/// <see cref="HostJobCallback.Invoke"/>. Jobs run through <see cref="HostJob.Run"/> and are recorded in the order the host runs them.
+/// After a microtask checkpoint the host calls <see cref="ScriptEngine.ClearKeptObjects"/> (ECMA-262 9.10.3).
+/// </remarks>
+public interface IJsJobQueueHost
+{
+    /// <summary>HostEnqueuePromiseJob (ECMA-262 9.5): the engine has a job for the host to run later, in FIFO order with its own microtasks.</summary>
+    /// <param name="job">The job.</param>
+    void EnqueuePromiseJob(HostJob job);
+
+    /// <summary>HostEnqueueFinalizationRegistryCleanupJob (ECMA-262 9.13): a registry has dead targets whose clean-up callbacks are due.</summary>
+    /// <param name="job">The job.</param>
+    void EnqueueFinalizationRegistryCleanupJob(HostJob job);
+
+    /// <summary>HostMakeJobCallback (ECMA-262 9.5): called when a promise reaction (or a thenable resolution) captures a function. Returns what to keep with it, such as the incumbent realm. The default keeps nothing.</summary>
+    /// <param name="callback">The function.</param>
+    /// <param name="realm">The realm the engine was running in.</param>
+    object? MakeJobCallback(JsObject callback, JsRealm realm) => null;
+
+    /// <summary>HostCallJobCallback (ECMA-262 9.5): runs a captured function inside a job. The default calls it. An override calls <see cref="HostJobCallback.Invoke"/> exactly once.</summary>
+    /// <param name="callback">What <see cref="MakeJobCallback"/> was made for.</param>
+    /// <param name="thisValue">The <c>this</c> value.</param>
+    /// <param name="args">The arguments.</param>
+    JsValue CallJobCallback(HostJobCallback callback, JsValue thisValue, ReadOnlySpan<JsValue> args) => callback.Invoke(thisValue, args);
+
+    /// <summary>
+    /// True when the host decides what an unhandled rejection means (HostPromiseRejectionTracker through
+    /// <see cref="IJsHost.PromiseRejectionTracker"/>, for <c>unhandledrejection</c> and <c>rejectionhandled</c>): the engine then never
+    /// throws one at the end of an entry call, as <see cref="ScriptEngineOptions.ThrowOnUnhandledRejection"/> would. The default is false.
+    /// </summary>
+    bool TracksRejections => false;
+}
+
+/// <summary>Stands between the engine and the job-queue host: numbers jobs, and in a replay (which has no host) keeps them for the log to run.</summary>
+internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueHost? inner)
+{
+    private int _nextId;
+
+    internal bool Tracks => rec.Replaying ? rec.TracksRejections : inner!.TracksRejections;
+
+    internal void Enqueue(Realm realm, HostJobKind kind, Action action)
+    {
+        var job = new HostJob(engine, _nextId++, engine.JsRealmOf(realm), kind, action);
+        if (rec.Replaying)
+        {
+            rec.PendingJobs[job.Id] = job;
+        }
+        else if (kind == HostJobKind.Promise)
+        {
+            inner!.EnqueuePromiseJob(job);
+        }
+        else
+        {
+            inner!.EnqueueFinalizationRegistryCleanupJob(job);
+        }
+    }
+
+    internal HostJobCallback Make(JsObject callback, Realm realm)
+    {
+        // The function reaches the host here, so it is numbered whether or not a host is present.
+        rec.Register(JsValue.FromObject(callback));
+        object? data = rec.Replaying ? null : inner!.MakeJobCallback(callback, engine.JsRealmOf(realm)!);
+        return new HostJobCallback(callback, data);
+    }
+
+    internal JsValue Call(HostJobCallback callback, JsValue thisValue, ReadOnlySpan<JsValue> args)
+        => rec.Replaying ? callback.Invoke(thisValue, args) : inner!.CallJobCallback(callback, thisValue, args);
+}
+
+public sealed partial class ScriptEngine
+{
+    internal JsRealm? JsRealmOf(Realm realm)
+    {
+        foreach (JsRealm r in _realms)
+        {
+            if (ReferenceEquals(r.Inner, realm))
+            {
+                return r;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Runs a job a host that owns the job queue (<see cref="IJsJobQueueHost"/>) was handed. It is an entry call like
+    /// <see cref="Evaluate"/>: logged, run with limits, and explained when it throws.
+    /// </summary>
+    /// <param name="job">A job this engine queued, not yet run.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The job belongs to another engine, already ran, or script is running.</exception>
+    /// <exception cref="JsException">The job threw.</exception>
+    /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    public void RunJob(HostJob job, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        if (!job.BelongsTo(this))
+        {
+            throw new InvalidOperationException("The job was queued by another engine.");
+        }
+
+        if (job.HasRun)
+        {
+            throw new InvalidOperationException("The job already ran.");
+        }
+
+        if (_active > 0)
+        {
+            throw new InvalidOperationException("A job can only run from the host's event loop, not while script is running.");
+        }
+
+        job.HasRun = true;
+        _recorder.PendingJobs.Remove(job.Id);
+        Entry(LogTag.HostJob, null, null, () => Guard(() =>
+        {
+            _agent.Release(Agent.JobBytes);
+            _agent.Tick();
+            job.Execute();
+            DrainJobs();
+            return default(JsValue);
+        }, cancellationToken), job.Id);
+    }
+
+    /// <summary>
+    /// ClearKeptObjects (ECMA-262 9.10.3): the host calls this when a microtask checkpoint ends, so objects a <c>WeakRef</c> was
+    /// created for or dereferenced during it can be collected. An engine that owns its job queue calls it by itself after every job.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Script is running.</exception>
+    public void ClearKeptObjects()
+    {
+        if (_active > 0)
+        {
+            throw new InvalidOperationException("ClearKeptObjects can only be called from the host's event loop, not while script is running.");
+        }
+
+        Entry(LogTag.ClearKept, null, null, () =>
+        {
+            _agent.Weak.ClearKept();
+            return default(JsValue);
+        });
+    }
+
+    /// <summary>Waits for the task of a host function that runs again in a replay, running its continuations on the engine's thread.</summary>
+    internal void AwaitLiveTask(Task task)
+    {
+        _recorder.Detached = true;
+        try
+        {
+            while (!task.IsCompleted)
+            {
+                while (_inbox.TryDequeue(out Action? a))
+                {
+                    a();
+                }
+
+                if (!task.IsCompleted)
+                {
+                    task.Wait(5);
+                }
+            }
+
+            while (_inbox.TryDequeue(out Action? a))
+            {
+                a();
+            }
+        }
+        catch (AggregateException)
+        {
+            // The task failed; the settlement reads its exception.
+        }
+        finally
+        {
+            _recorder.Detached = false;
+        }
+    }
+}

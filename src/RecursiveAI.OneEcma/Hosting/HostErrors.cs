@@ -189,9 +189,11 @@ internal static class HostCalls
         rec.TaskStarted = false;
         rec.Deferred = deferred;
         bool previousDirect = rec.InHostFn;
+        bool previousOpaque = rec.ForceOpaque;
         JsException? previousError = rec.LastCallbackError;
         rec.RegisterKnown(t, a);
         rec.InHostFn = true;
+        rec.ForceOpaque = false;
         rec.LastCallbackError = null;
         try
         {
@@ -204,6 +206,8 @@ internal static class HostCalls
                 ValueCodec.Charge(Agent.Current, result);
             }
 
+            // What the host hands back to script is something it may hand to a callback later: it gets a number now.
+            rec.Register(result);
             return result;
         }
         catch (JsException je)
@@ -213,7 +217,15 @@ internal static class HostCalls
         }
         catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
         {
-            rec.WriteDotNet("host", member, e);
+            if (rec.ForceOpaque)
+            {
+                rec.WriteOpaqueCall(member);
+            }
+            else
+            {
+                rec.WriteDotNet("host", member, e);
+            }
+
             throw HostErrors.FromException(e, member);
         }
         finally
@@ -222,6 +234,7 @@ internal static class HostCalls
             rec.TaskStarted = previousTask;
             rec.Deferred = previousDeferred;
             rec.InHostFn = previousDirect;
+            rec.ForceOpaque = previousOpaque;
             rec.LastCallbackError = previousError;
             foreach (Action write in deferred)
             {
@@ -233,17 +246,19 @@ internal static class HostCalls
     private static JsValue Replay(Recorder rec, HostFunction fn, string member, JsValue t, ReadOnlySpan<JsValue> a)
     {
         rec.RegisterKnown(t, a);
+        long callId = rec.NextCallId++;
+        if (rec.HostCallRunsAgain())
+        {
+            return RunAgain(rec, fn, member, t, a, callId);
+        }
 
-        // Callbacks the host made into script come before the host call's own entry. They run here, in order, because the host
+        // Operations the host made on script objects come before the host call's own entry. They run here, in order, because the host
         // function itself is not executed; each may call further host functions, which read their own events.
-        Queue<(JsValue Value, JsException? Thrown)>? ran = null;
         JsException? lastThrown = null;
         while (rec.Reader!.Peek == LogTag.Callback)
         {
             rec.Reader.Tag();
-            (JsValue Value, JsException? Thrown) outcome = rec.RunRecordedCallback(Agent.Current.Realm);
-            (ran ??= new()).Enqueue(outcome);
-            lastThrown = outcome.Thrown;
+            lastThrown = rec.RunNestedOp();
         }
 
         LogReader r = rec.Expect(LogTag.HostCall);
@@ -257,20 +272,7 @@ internal static class HostCalls
         JsValue v = Recorder.ReadOutcome(r, member, Agent.Current.Realm, out bool opaque, out long taskId, null, lastThrown);
         if (opaque)
         {
-            // The recorded result was not data (a function, a host object): only the live host function can make it again.
-            // Its callbacks already ran above, so it is handed their results instead of calling script a second time.
-            Queue<(JsValue Value, JsException? Thrown)>? outer = rec.Queued;
-            rec.Queued = ran;
-            try
-            {
-                JsValue again = fn(t, a);
-                ValueCodec.Charge(Agent.Current, again);
-                return again;
-            }
-            finally
-            {
-                rec.Queued = outer;
-            }
+            throw rec.Diverged("a host result the log carries", LogTag.HostCall);
         }
 
         if (taskId >= 0)
@@ -278,11 +280,84 @@ internal static class HostCalls
             PromiseObject p = Promises.NewPromise(Agent.Current.Realm);
             rec.PendingTasks[taskId] = p;
             rec.PendingSites[taskId] = (member, Agent.Current.CaptureFrames(10));
+            rec.Register(JsValue.FromObject(p));
             rec.SettleReady();
             return JsValue.FromObject(p);
         }
 
         ValueCodec.Charge(Agent.Current, v);
+        rec.Register(v);
+        return v;
+    }
+
+    /// <summary>
+    /// The recorded call returned something the log cannot carry (a function, a host object) or used objects it cannot name, so the host
+    /// function runs again. Its own calls into the engine are matched with the events the recording wrote for them and done for real.
+    /// </summary>
+    private static JsValue RunAgain(Recorder rec, HostFunction fn, string member, JsValue t, ReadOnlySpan<JsValue> a, long callId)
+    {
+        long previous = rec.CurrentCall;
+        bool previousTask = rec.TaskStarted;
+        rec.CurrentCall = callId;
+        rec.TaskStarted = false;
+        rec.LiveDepth++;
+        JsValue v = default;
+        Exception? failure = null;
+        bool started;
+        try
+        {
+            v = fn(t, a);
+        }
+        catch (JsException je)
+        {
+            failure = je;
+        }
+        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException or ReplayDivergedException))
+        {
+            failure = HostErrors.FromException(e, member);
+        }
+        finally
+        {
+            rec.LiveDepth--;
+            started = rec.TaskStarted;
+            rec.CurrentCall = previous;
+            rec.TaskStarted = previousTask;
+        }
+
+        LogReader r = rec.Expect(LogTag.HostCall);
+        string recorded = r.Str();
+        if (recorded != member)
+        {
+            rec.Divergence ??= "the script called host function '" + member + "' where the recorded run called '" + recorded + "'";
+            throw new ReplayDivergedException(rec.Divergence);
+        }
+
+        byte outcome = r.Next();
+        if (outcome is 4 or 6)
+        {
+            r.Varint();
+        }
+        else if (outcome != 3)
+        {
+            throw rec.Diverged("a host function that runs again", LogTag.HostCall);
+        }
+
+        if (failure is not null)
+        {
+            throw failure;
+        }
+
+        if (!started)
+        {
+            ValueCodec.Charge(Agent.Current, v);
+        }
+
+        rec.Register(v);
+        if (started)
+        {
+            rec.SettleReady();
+        }
+
         return v;
     }
 }

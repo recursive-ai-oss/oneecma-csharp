@@ -171,12 +171,27 @@ public sealed class CallbackReplayTests
     }
 
     [Fact]
-    public void AFunctionScriptNeverGaveTheHostMakesTheLogNotReplayable()
+    public void AFunctionTheHostMadeItselfAndCallsFromOutsideMakesTheLogNotReplayable()
     {
         var engine = new ScriptEngine();
-        JsValue fn = engine.Evaluate("(x) => x + 1", cancellationToken: TestContext.Current.CancellationToken);
-        engine.MainRealm.Call(fn, default, JsValue.FromNumber(1));
+        JsObject fn = engine.MainRealm.NewFunction("add", 1, (_, a) => JsValue.FromNumber(a[0].AsNumber + 1));
+        engine.MainRealm.Call(JsValue.FromObject(fn), default, JsValue.FromNumber(1));
         Assert.False(engine.RecordLog.IsReplayable);
-        Assert.Contains("never passed to a host function", engine.RecordLog.NotReplayableReason, StringComparison.Ordinal);
+        Assert.Contains("made itself", engine.RecordLog.NotReplayableReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFunctionAnEntryCallReturnedCanBeCalledLaterAndReplays()
+    {
+        var engine = new ScriptEngine();
+        JsValue fn = engine.Evaluate("globalThis.n = 0; (x) => { n += x; return n; }", cancellationToken: TestContext.Current.CancellationToken);
+        engine.MainRealm.Call(fn, default, JsValue.FromNumber(1));
+        engine.MainRealm.Call(fn, default, JsValue.FromNumber(2));
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+        string recorded = Show(engine, engine.Evaluate("n", cancellationToken: TestContext.Current.CancellationToken));
+        ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Trace = false }, TestContext.Current.CancellationToken);
+        Assert.Null(r.Divergence);
+        Assert.Equal("3", recorded);
+        Assert.Equal(recorded, Show(r.Engine, r.Value));
     }
 }

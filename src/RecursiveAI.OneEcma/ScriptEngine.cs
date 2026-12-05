@@ -92,6 +92,7 @@ public sealed partial class ScriptEngine
     {
         _options = options;
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
+        _recorder.Engine = this;
         _agent = new Agent(new LoggedHost(options?.Host ?? new DefaultHost(), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
         if (options?.TraceReplay == true)
         {
@@ -99,6 +100,20 @@ public sealed partial class ScriptEngine
         }
 
         _throwOnUnhandled = options?.ThrowOnUnhandledRejection ?? true;
+        var jobHost = options?.Host as IJsJobQueueHost;
+        if (_recorder.Replaying ? _recorder.OwnsJobs : jobHost is not null)
+        {
+            // The host owns the event loop: it is told through the log, so a replay has no host and still holds jobs for the log to run.
+            var jobs = new LoggedJobs(this, _recorder, jobHost);
+            _agent.JobHost = jobs;
+            _tracksRejections = jobs.Tracks;
+            if (!_recorder.Replaying)
+            {
+                _recorder.Log.Tag(LogTag.Config);
+                _recorder.Log.Byte((byte)(1 | (_tracksRejections ? 2 : 0)));
+            }
+        }
+
         Agent? old = Agent.Enter(_agent);
         try
         {
@@ -110,8 +125,23 @@ public sealed partial class ScriptEngine
             Agent.Leave(old);
         }
 
-        options?.Configure?.Invoke(this);
+        _mainRealm = new JsRealm(this, _realm, 0);
+        _realms.Add(_mainRealm);
+
+        // The global object is reachable from .NET without any call, so it has the first number.
+        _recorder.Number(_realm.Global);
+        _configuring = true;
+        try
+        {
+            options?.Configure?.Invoke(this);
+        }
+        finally
+        {
+            _configuring = false;
+        }
     }
+
+    private readonly bool _tracksRejections;
 
     /// <summary>The global object of the engine's realm.</summary>
     public JsObject Global => _realm.Global;
@@ -127,6 +157,12 @@ public sealed partial class ScriptEngine
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
+        if (_active > 0 && !_configuring)
+        {
+            // Called from a host function, or from host code the engine resumed: an operation of the log, not an entry of its own.
+            return HostOp(OpKind.Eval, new OpArgs { S1 = source, S2 = fileName }, cancellationToken);
+        }
+
         return Entry(LogTag.Eval, source, fileName, () => EvaluateIn(_realm, source, fileName, cancellationToken));
     }
 
@@ -245,7 +281,7 @@ public sealed partial class ScriptEngine
         List<PromiseObject> pending = _agent.UnhandledRejections;
         PromiseObject? first = pending.Find(static p => !p.IsHandled);
         pending.Clear();
-        if (first is not null && _throwOnUnhandled)
+        if (first is not null && _throwOnUnhandled && !_tracksRejections)
         {
             first.IsHandled = true;
             throw new JsException(first.Result);
@@ -275,7 +311,7 @@ public sealed partial class ScriptEngine
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(name);
-        return Guard(() => target.Get(name), default);
+        return HostOp(OpKind.Get, new OpArgs { A = JsValue.FromObject(target), S1 = name });
     }
 
     /// <summary>Writes a property of an object (a property set, sloppy semantics: a refused write is ignored).</summary>
@@ -287,12 +323,7 @@ public sealed partial class ScriptEngine
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(name);
-        NoteNotReplayable("ScriptEngine.SetProperty was used");
-        Guard(() =>
-        {
-            target.Set(name, value, JsValue.FromObject(target));
-            return default(JsValue);
-        }, default);
+        HostOp(OpKind.Set, new OpArgs { A = JsValue.FromObject(target), S1 = name, B = value });
     }
 
     /// <summary>Defines a global function backed by a host callback. A .NET exception thrown by the callback reaches script as an <c>Error</c> naming the .NET type.</summary>
@@ -328,7 +359,10 @@ public sealed partial class ScriptEngine
     /// <param name="value">The value.</param>
     /// <returns>The text.</returns>
     /// <exception cref="JsException">A <c>toString</c> or <c>valueOf</c> threw.</exception>
-    public string ToDisplayString(JsValue value) => Guard(() => JsValue.FromString(value.IsSymbol ? ((JsSymbol)value.Ref!).ToString() : Ops.ToStr(value)), default).AsString;
+    public string ToDisplayString(JsValue value)
+        => value.IsObject
+            ? HostOp(OpKind.ToStr, new OpArgs { A = value }).AsString
+            : Guard(() => JsValue.FromString(value.IsSymbol ? ((JsSymbol)value.Ref!).ToString() : Ops.ToStr(value)), default).AsString;
 
     private JsException SyntaxFailure(Diagnostic d)
     {

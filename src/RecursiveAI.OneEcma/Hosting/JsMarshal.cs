@@ -867,14 +867,14 @@ public static class JsMarshal
         return Bridge(realm, member, start, (t, p) =>
         {
             T value = ((Task<T>)t).Result;
-            p.Resolve(toJs(realm, value));
+            p.ResolveRaw(toJs(realm, value));
         });
     }
 
     /// <summary>Starts a task-returning host method with no result; the promise fulfils with undefined.</summary>
     public static JsValue FromTask(JsRealm realm, string member, Func<Task> start)
     {
-        return Bridge(realm, member, start, (_, p) => p.Resolve(default));
+        return Bridge(realm, member, start, (_, p) => p.ResolveRaw(default));
     }
 
     private static JsValue Bridge(JsRealm realm, string member, Func<Task> start, Action<Task, JsPromise> succeed)
@@ -882,10 +882,13 @@ public static class JsMarshal
         ScriptEngine engine = realm.Engine;
         Recorder? rec = Agent.Current.Recorder;
         long callId = rec?.CurrentCall ?? -1;
-        if (rec is not null && !rec.Replaying)
+        if (rec is not null)
         {
             rec.TaskStarted = true;
         }
+
+        // A host function that runs again in a replay starts its task for real; the log says when it settles.
+        bool replayingLive = rec is { Replaying: true };
 
         JsPromise promise = realm.NewPromise();
         List<StackFrameInfo> callSite = Agent.Current.CaptureFrames(10);
@@ -897,7 +900,7 @@ public static class JsMarshal
         // log entry is written. The log must read "call, then settlement", as a replay consumes it, so such entries wait for the call.
         void Log(bool inCall, Action write)
         {
-            if (rec is null)
+            if (rec is null || replayingLive)
             {
                 return;
             }
@@ -930,8 +933,14 @@ public static class JsMarshal
         }
         catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
         {
-            promise.Reject(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
+            promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
             LogFailure(true, e);
+            if (replayingLive)
+            {
+                // The recording logged the failure as a settlement that follows the call; the replay has nothing left to do for it.
+                rec!.LiveTasks[callId] = static () => { };
+            }
+
             return promise.Value;
         }
         finally
@@ -949,7 +958,7 @@ public static class JsMarshal
                 }
                 catch (JsException je)
                 {
-                    promise.Reject(je.Value);
+                    promise.RejectRaw(je.Value);
                 }
 
                 Log(inCall, () => rec!.LogSettlement(callId, promise));
@@ -958,18 +967,26 @@ public static class JsMarshal
                 // replay, which reads the settlement and then charges, stops at the same place.
                 if (promise.State == JsPromiseState.Fulfilled)
                 {
-                    ValueCodec.Charge(Agent.Current, promise.Result);
+                    ValueCodec.Charge(Agent.Current, promise.ResultRaw);
                 }
             }
             else
             {
                 Exception e = task.Exception is { InnerExceptions.Count: > 0 } agg ? agg.InnerExceptions[0] : new TaskCanceledException(task);
-                promise.Reject(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
+                promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
                 LogFailure(inCall, e);
             }
         }
 
-        if (task.IsCompleted)
+        if (replayingLive)
+        {
+            rec!.LiveTasks[callId] = () =>
+            {
+                engine.AwaitLiveTask(task);
+                Settle(false);
+            };
+        }
+        else if (task.IsCompleted)
         {
             Settle(true);
         }

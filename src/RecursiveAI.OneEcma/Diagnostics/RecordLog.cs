@@ -12,7 +12,7 @@ namespace RecursiveAI.OneEcma;
 public sealed class RecordLog
 {
     /// <summary>The version of the byte format this build writes and reads.</summary>
-    public const int FormatVersion = 1;
+    public const int FormatVersion = 2;
 
     private static readonly byte[] Magic = "OERL"u8.ToArray();
 
@@ -187,6 +187,10 @@ internal enum LogTag : byte
     Await = 17,
     Callback = 18,
     CallbackEnd = 19,
+    HostJob = 20,
+    ClearKept = 21,
+    Config = 22,
+    AwaitEnd = 23,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -203,6 +207,8 @@ internal sealed class LogReader
     }
 
     internal int Pos { get; private set; }
+
+    internal void SeekTo(int pos) => Pos = pos;
 
     internal bool HasMore => Pos < _end;
 
@@ -290,24 +296,22 @@ internal sealed class LogReader
         return _lastClock;
     }
 
-    internal void SkipEvent()
+    internal void SkipEvent() => SkipBody(Tag());
+
+    /// <summary>Skips the payload of an event whose tag has been read.</summary>
+    internal void SkipBody(LogTag t)
     {
-        LogTag t = Tag();
         switch (t)
         {
             case LogTag.Eval: case LogTag.AsyncBody: Str(); Str(); break;
             case LogTag.Module: Str(); break;
             case LogTag.Jobs: break;
             case LogTag.Await: Varint(); break;
-            case LogTag.Callback:
-                Varint();
-                SkipCallbackValue();
-                for (ulong n = Varint(); n > 0; n--)
-                {
-                    SkipCallbackValue();
-                }
-
-                break;
+            case LogTag.AwaitEnd: Next(); break;
+            case LogTag.HostJob: Varint(); break;
+            case LogTag.ClearKept: break;
+            case LogTag.Config: Next(); break;
+            case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;
             case LogTag.Clock: if (Next() == 0) { Clock(); } else { Double(); } break;
             case LogTag.Mono: Double(); break;
@@ -337,17 +341,19 @@ internal sealed class LogReader
         }
     }
 
-    private void SkipCallbackValue()
+    /// <summary>Skips one callback value: a flag byte, then data, an object number or nothing.</summary>
+    internal void SkipCallbackValue()
     {
-        if (Next() == 0)
+        switch (Next())
         {
-            ValueCodec.Skip(this);
-        }
-        else
-        {
-            Varint();
+            case 0: ValueCodec.Skip(this); break;
+            case 1: Varint(); break;
+            case 2: break;
+            default: throw new FormatException("Bad callback value in the record log.");
         }
     }
+
+    internal void SkipOutcomeBytes() => SkipOutcome();
 
     private void SkipOutcome()
     {
@@ -366,6 +372,7 @@ internal sealed class LogReader
             case 3: break;
             case 4: Varint(); break;
             case 5: break;
+            case 6: Varint(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }

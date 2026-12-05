@@ -159,17 +159,58 @@ public sealed partial class ScriptEngine
                         break;
                     }
 
+                case LogTag.Config:
+                    r.Tag();
+                    r.Next();
+                    break;
                 case LogTag.Callback:
                     {
-                        // A function script gave to the host, called by .NET code outside any host function: an entry call.
+                        // An operation .NET code asked of the engine outside any host function (an event handler the host fired): an entry call.
                         r.Tag();
                         Finish(rec, result, () => Guard(() =>
                         {
-                            rec.EntryCount++;
-                            (JsValue value, JsException? thrown) = rec.RunRecordedCallback(_realm, nested: false);
-                            TrackEntryPromise(rec.EntryCount - 1, value);
-                            return thrown is null ? value : throw thrown;
+                            int index = rec.EntryCount++;
+                            JsValue value = ReplayEntryOp(token);
+                            TrackEntryPromise(index, value);
+                            return value;
                         }, token), options);
+                        break;
+                    }
+
+                case LogTag.HostJob:
+                    {
+                        r.Tag();
+                        int jobId = checked((int)r.Varint());
+                        if (!rec.PendingJobs.TryGetValue(jobId, out HostJob? job))
+                        {
+                            throw rec.Diverged("a job the engine queued", LogTag.HostJob);
+                        }
+
+                        Finish(rec, result, () =>
+                        {
+                            RunJob(job, token);
+                            return default;
+                        }, options);
+                        break;
+                    }
+
+                case LogTag.ClearKept:
+                    r.Tag();
+                    Finish(rec, result, () =>
+                    {
+                        ClearKeptObjects();
+                        return default;
+                    }, options);
+                    break;
+                case LogTag.AwaitEnd:
+                    {
+                        r.Tag();
+                        if (r.Next() == 1 && rec.PendingAwait is { State: 1 } fulfilled)
+                        {
+                            rec.Register(fulfilled.Result);
+                        }
+
+                        rec.PendingAwait = null;
                         break;
                     }
 
@@ -181,6 +222,7 @@ public sealed partial class ScriptEngine
                         if (EntryPromise(awaited) is { } awaitedPromise)
                         {
                             awaitedPromise.IsHandled = true;
+                            rec.PendingAwait = awaitedPromise;
                         }
 
                         break;
@@ -254,10 +296,15 @@ public sealed partial class ScriptEngine
     // ---- recording the entry calls -------------------------------------------------------------------
 
     /// <summary>Runs an entry call: logs it when it is the outermost call of a recording engine, and explains an uncaught error by replay.</summary>
-    private T Entry<T>(LogTag tag, string? a, string? b, Func<T> body)
+    private T Entry<T>(LogTag tag, string? a, string? b, Func<T> body, long number = -1)
     {
         if (_active > 0)
         {
+            if (!_recorder.Replaying && !_configuring)
+            {
+                NoteNotReplayable("a host function ran an entry call (a module, an async body, a job drain or a wait) inside script, where a replay cannot repeat it");
+            }
+
             return body();
         }
 
@@ -265,6 +312,7 @@ public sealed partial class ScriptEngine
         if (_recorder.Replaying)
         {
             T replayed = body();
+            CrossResult(replayed);
             TrackEntryPromise(index, replayed);
             return replayed;
         }
@@ -280,10 +328,16 @@ public sealed partial class ScriptEngine
             _recorder.Log.Str(b);
         }
 
+        if (number >= 0)
+        {
+            _recorder.Log.Varint((ulong)number);
+        }
+
         try
         {
             T value = body();
             EndEntry(null);
+            CrossResult(value);
             TrackEntryPromise(index, value);
             return value;
         }
@@ -305,109 +359,12 @@ public sealed partial class ScriptEngine
         }
     }
 
-    /// <summary>
-    /// Calls a script function on behalf of .NET code and logs the call so a replay re-enters the script at the same point. Inside a
-    /// host function the call is written as a nested Callback event; made by itself (an event handler fired by the host, a
-    /// continuation of an async host method) it is an entry call of its own. A function script never passed to a host function, or
-    /// arguments that are not data, make the log not replayable.
-    /// </summary>
-    internal JsValue CallFromHost(Realm? realm, JsValue function, JsValue thisValue, JsValue[] args, CancellationToken token)
+    /// <summary>A value an entry call hands to .NET: an object in it is numbered, in the recording and the replay alike.</summary>
+    private void CrossResult<T>(T value)
     {
-        Recorder rec = _recorder;
-        JsValue Body() => Ops.Call(function, thisValue, args);
-        if (rec.Replaying)
+        if (value is JsValue v)
         {
-            // A live host function recomputed after a replay was handed the results of the callbacks it made.
-            if (rec.Queued is { Count: > 0 } queue)
-            {
-                (JsValue value, JsException? thrown) = queue.Dequeue();
-                return thrown is null ? value : throw thrown;
-            }
-
-            return Guard(Body, token, realm);
-        }
-
-        if (realm is not null && !ReferenceEquals(realm, _realm))
-        {
-            NoteNotReplayable("a script function was called in a second realm");
-            return Guard(Body, token, realm);
-        }
-
-        if (!rec.Log.IsReplayable)
-        {
-            return Guard(Body, token, realm);
-        }
-
-        string reason = string.Empty;
-        if (!InAgent(() => rec.CanDescribeCallback(function, thisValue, args, out reason)))
-        {
-            NoteNotReplayable(reason);
-            return Guard(Body, token, realm);
-        }
-
-        bool alone = _active == 0 || (_inHostContinuation && !rec.InHostFn);
-        if (!alone)
-        {
-            if (!rec.InHostFn)
-            {
-                NoteNotReplayable("a script function was called from .NET while script was running, outside the host function that received it");
-                return Guard(Body, token, realm);
-            }
-
-            rec.WriteCallback(function, thisValue, args);
-            rec.InHostFn = false;
-            try
-            {
-                JsValue v = Body();
-                rec.WriteCallbackEnd(false);
-                return v;
-            }
-            catch (JsException e)
-            {
-                rec.WriteCallbackEnd(true);
-                rec.LastCallbackError = e;
-                throw;
-            }
-            finally
-            {
-                rec.InHostFn = true;
-            }
-        }
-
-        int index = rec.EntryCount++;
-        InAgent(() =>
-        {
-            rec.WriteCallback(function, thisValue, args);
-            return 0;
-        });
-        bool continuation = _inHostContinuation;
-        _inHostContinuation = false;
-        try
-        {
-            JsValue value = Guard(Body, token, realm);
-            EndEntry(null);
-            TrackEntryPromise(index, value);
-            return value;
-        }
-        catch (JsException e)
-        {
-            EndEntry(e.Report?.Headline ?? e.Message);
-            Explain(e, index);
-            throw;
-        }
-        catch (JsLimitException e)
-        {
-            EndEntry(e.Message);
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            EndEntry("cancelled");
-            throw;
-        }
-        finally
-        {
-            _inHostContinuation = continuation;
+            _recorder.Register(v);
         }
     }
 
@@ -459,11 +416,11 @@ public sealed partial class ScriptEngine
     /// Called when the host starts waiting for a promise (<see cref="Await"/>): the wait marks the promise as handled, which changes
     /// what the job queue reports, so a recording notes it for the replay.
     /// </summary>
-    private void NoteAwaited(PromiseObject promise)
+    private bool NoteAwaited(PromiseObject promise)
     {
         if (_recorder.Replaying)
         {
-            return;
+            return false;
         }
 
         foreach ((int i, PromiseObject p) in _entryPromises)
@@ -472,8 +429,30 @@ public sealed partial class ScriptEngine
             {
                 _recorder.Log.Tag(LogTag.Await);
                 _recorder.Log.Varint((ulong)i);
-                return;
+                return true;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>The wait for a promise ended with this value: it reaches .NET, so an object in it is numbered (and the replay does the same at the same point of the log).</summary>
+    private void EndAwait(bool logged, JsValue value)
+    {
+        if (_recorder.Replaying)
+        {
+            return;
+        }
+
+        if (logged)
+        {
+            _recorder.Log.Tag(LogTag.AwaitEnd);
+            _recorder.Log.Byte((byte)(value.IsObject ? 1 : 0));
+            _recorder.Register(value);
+        }
+        else if (value.IsObject)
+        {
+            NoteNotReplayable("the host waited for a promise that no entry call returned and got an object, which the log cannot number");
         }
     }
 
@@ -593,16 +572,10 @@ public sealed partial class ScriptEngine
         plain.Notes.Add("explanation unavailable: " + lost);
     }
 
-    internal JsValue EvaluateFrom(Realm realm, string source, string fileName, CancellationToken token)
-    {
-        if (ReferenceEquals(realm, _realm))
-        {
-            return Evaluate(source, fileName, token);
-        }
-
-        NoteNotReplayable("a script was evaluated in a second realm");
-        return EvaluateIn(realm, source, fileName, token);
-    }
+    internal JsValue EvaluateFrom(JsRealm realm, string source, string fileName, CancellationToken token)
+        => realm.Index == 0
+            ? Evaluate(source, fileName, token)
+            : HostOp(OpKind.Eval, new OpArgs { Realm = realm.Index, S1 = source, S2 = fileName }, token);
 
     internal void NoteNotReplayable(string reason)
     {
