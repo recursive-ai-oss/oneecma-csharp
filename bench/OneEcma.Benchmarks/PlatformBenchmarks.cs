@@ -12,12 +12,12 @@ namespace RecursiveAI.OneEcma.Benchmarks;
 [SimpleJob(warmupCount: 2, iterationCount: 10)]
 public class PlatformBenchmarks : IDisposable
 {
-    private const string OneEcmaAccessor = "let n = 0; for (let i = 0; i < 100000; i++) { n += el.nodeType; } n";
-    private const string JintAccessor = "let n = 0; for (let i = 0; i < 100000; i++) { n += el.NodeType; } n";
-    private const string OneEcmaMethod = "let n = 0; for (let i = 0; i < 100000; i++) { if (el.getAttribute('k') === 'v') n++; } n";
-    private const string JintMethod = "let n = 0; for (let i = 0; i < 100000; i++) { if (el.GetAttribute('k') === 'v') n++; } n";
-    private const string OneEcmaIndexed = "let n = 0; for (let p = 0; p < 100; p++) { for (let i = 0; i < list.length; i++) { n += list[i].nodeType; } } n";
-    private const string JintIndexed = "let n = 0; for (let p = 0; p < 100; p++) { for (let i = 0; i < list.Count; i++) { n += list[i].NodeType; } } n";
+    private const string OneEcmaAccessor = "{ let n = 0; for (let i = 0; i < 100000; i++) { n += el.nodeType; } n }";
+    private const string JintAccessor = "{ let n = 0; for (let i = 0; i < 100000; i++) { n += el.NodeType; } n }";
+    private const string OneEcmaMethod = "{ let n = 0; for (let i = 0; i < 100000; i++) { if (el.getAttribute('k') === 'v') n++; } n }";
+    private const string JintMethod = "{ let n = 0; for (let i = 0; i < 100000; i++) { if (el.GetAttribute('k') === 'v') n++; } n }";
+    private const string OneEcmaIndexed = "{ let n = 0; for (let p = 0; p < 100; p++) { for (let i = 0; i < list.length; i++) { n += list[i].nodeType; } } n }";
+    private const string JintIndexed = "{ let n = 0; for (let p = 0; p < 100; p++) { for (let i = 0; i < list.Count; i++) { n += list[i].NodeType; } } n }";
 
     private ScriptEngine _one = null!;
     private global::Jint.Engine _jint = null!;

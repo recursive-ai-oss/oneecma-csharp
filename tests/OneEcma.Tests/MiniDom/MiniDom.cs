@@ -501,7 +501,7 @@ public sealed class MiniDomRuntime
             Constructor = (a, nt) =>
             {
                 var chunks = new List<JsValue>();
-                if (A(a, 0).Ref is JsObject arr)
+                if (A(a, 0).AsObject is { } arr)
                 {
                     int n = (int)r.ToNumber(r.Get(arr, "length"));
                     for (int i = 0; i < n; i++)
@@ -517,12 +517,12 @@ public sealed class MiniDomRuntime
         {
             Initialize = (self, a) =>
             {
-                if (a.Length > 0 && !a[0].IsNullish && a[0].Ref is not JsObject)
+                if (a.Length > 0 && !a[0].IsNullish && a[0].AsObject is null)
                 {
                     throw JsPlatform.ArgumentType(r, "ReadableStream.values", "values(optional ReadableStreamIteratorOptions options)", "options", "an object", a[0]);
                 }
 
-                return new StreamCursor { PreventCancel = a.Length > 0 && a[0].Ref is JsObject o && JsRealm.ToBoolean(r.Get(o, "preventCancel")) };
+                return new StreamCursor { PreventCancel = a.Length > 0 && a[0].AsObject is { } o && JsRealm.ToBoolean(r.Get(o, "preventCancel")) };
             },
             Return = (self, state, _) =>
             {
