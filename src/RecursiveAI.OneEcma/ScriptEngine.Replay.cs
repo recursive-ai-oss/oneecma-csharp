@@ -330,7 +330,10 @@ public sealed partial class ScriptEngine
     // ---- recording the entry calls -------------------------------------------------------------------
 
     /// <summary>Runs an entry call: logs it when it is the outermost call of a recording engine, and explains an uncaught error by replay.</summary>
-    private T Entry<T>(LogTag tag, string? a, string? b, Func<T> body, long number = -1)
+    private T Entry<T>(LogTag tag, string? a, string? b, Func<T> body, long number = -1) => Entry(tag, a, b, body, static f => f(), number);
+
+    /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
+    private T Entry<T, TState>(LogTag tag, string? a, string? b, TState state, Func<TState, T> body, long number = -1)
     {
         CheckThread();
         if (_active > 0)
@@ -340,13 +343,13 @@ public sealed partial class ScriptEngine
                 NoteNotReplayable("a host function ran an entry call (a module, an async body, a job drain or a wait) inside script, where a replay cannot repeat it");
             }
 
-            return body();
+            return body(state);
         }
 
         int index = _recorder.EntryCount++;
         if (_recorder.Replaying)
         {
-            T replayed = body();
+            T replayed = body(state);
             CrossResult(replayed);
             TrackEntryPromise(index, replayed);
             return replayed;
@@ -370,7 +373,7 @@ public sealed partial class ScriptEngine
 
         try
         {
-            T value = body();
+            T value = body(state);
             EndEntry(null);
             CrossResult(value);
             TrackEntryPromise(index, value);

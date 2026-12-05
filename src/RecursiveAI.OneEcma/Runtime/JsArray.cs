@@ -11,6 +11,13 @@ internal sealed class JsArray : JsObject
     internal uint Length;
     internal bool LengthWritable = true;
 
+    /// <summary>An empty array with a ready-made shape (the array prototype of a host-defined realm, whose properties are created on demand).</summary>
+    internal JsArray(Shape shape)
+        : base(shape)
+    {
+        Dense = [];
+    }
+
     internal JsArray(JsObject? proto, int capacity = 0)
         : base(proto)
     {

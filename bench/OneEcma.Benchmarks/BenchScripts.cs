@@ -15,7 +15,20 @@ public static class BenchScripts
         ("calc", Calc, CalcExpected),
         ("qsort", QSort, QSortExpected),
         ("throws", Throws, ThrowsExpected),
+        ("realistic", Realistic, 47.0),
     ];
+
+    /// <summary>
+    /// A few lines of the kind a tool script is made of: build records, map, filter and reduce them, format a string, round-trip JSON, take a
+    /// maximum. It touches Array, Object, Math, JSON, String and Number built-ins once each, so it measures what an engine costs to set up
+    /// for real use, not for an empty script. Expected value: totals 25 and 30, the text "#1:25.00,#2:30.00" has 17 characters, 30 + 17.
+    /// </summary>
+    public const string Realistic = """
+        const orders = [{ id: 1, items: [{ p: 10, q: 2 }, { p: 5, q: 1 }] }, { id: 2, items: [{ p: 7.5, q: 4 }] }];
+        const totals = orders.map(o => ({ id: o.id, total: o.items.reduce((s, i) => s + i.p * i.q, 0) }));
+        const best = totals.filter(t => t.total > 20).map(t => `#${t.id}:${t.total.toFixed(2)}`).join(',');
+        JSON.parse(JSON.stringify({ best, n: Math.max(...totals.map(t => t.total)) })).n + best.length;
+        """;
 
     public const string Fib = """
         function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }

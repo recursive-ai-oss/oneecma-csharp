@@ -21,7 +21,7 @@ internal sealed partial class Parser
     private readonly CancellationToken _ct;
     private readonly Lexer _lex;
     private readonly List<Diagnostic> _diags = [];
-    private readonly HashSet<int> _errorStarts = [];
+    private HashSet<int>? _errorStarts;
     private readonly bool _module;
 
     private Token _tok;
@@ -178,7 +178,7 @@ internal sealed partial class Parser
         }
 
         // All end-of-input errors are one error however the parser words its position.
-        if (!_errorStarts.Add(code == "unexpected-end" ? -1 : start))
+        if (!(_errorStarts ??= []).Add(code == "unexpected-end" ? -1 : start))
         {
             return null;
         }

@@ -100,3 +100,19 @@ internal static class BenchWorkloads
         }
     }
 }
+
+/// <summary>Creating an engine and nothing else: what a host pays for each short-lived engine before it runs any script.</summary>
+[MemoryDiagnoser]
+[SimpleJob(warmupCount: 2, iterationCount: 8)]
+public class EngineCreationBenchmarks
+{
+    private object? _last;
+
+    /// <summary>Jint 4.17.0, the reference.</summary>
+    [Benchmark(Baseline = true)]
+    public object JintCreate() => _last = new global::Jint.Engine();
+
+    /// <summary>This engine.</summary>
+    [Benchmark]
+    public object OneEcmaCreate() => _last = new ScriptEngine();
+}

@@ -79,7 +79,13 @@ public sealed partial class JsRealm
     public bool TryGetWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return _wrappers.TryGetValue(target, out wrapper);
+        if (_wrapperTable is null)
+        {
+            wrapper = null;
+            return false;
+        }
+
+        return _wrapperTable.TryGetValue(target, out wrapper);
     }
 
     /// <summary>
@@ -93,7 +99,7 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(create);
-        return _wrappers.TryGetValue(target, out JsHostObject? w) ? w : create();
+        return _wrapperTable is not null && _wrapperTable.TryGetValue(target, out JsHostObject? w) ? w : create();
     }
 
     /// <summary>Whether the value is a constructor (has [[Construct]]), as <c>customElements.define</c> and similar checks need.</summary>

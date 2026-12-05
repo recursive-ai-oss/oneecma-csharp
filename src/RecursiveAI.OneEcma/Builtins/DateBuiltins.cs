@@ -262,7 +262,7 @@ internal static partial class Builtins
             double tv = ThisDate(t).Tv;
             return Ops.Str(double.IsNaN(tv) ? "Invalid Date" : TimeString(DateMath.Decompose(DateMath.LocalTime(Host(), tv))) + TimeZoneString(Host(), tv));
         });
-        NativeFunction utcString = r.Method(proto, "toUTCString", 0, (t, a, nt) =>
+        NativeFunction utcString = r.MethodNow(proto, "toUTCString", 0, (t, a, nt) =>
         {
             double tv = ThisDate(t).Tv;
             return Ops.Str(double.IsNaN(tv) ? "Invalid Date" : UtcString(tv));
