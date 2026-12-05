@@ -116,6 +116,9 @@ public sealed record StackFrameInfo(string Function, SourceText Source, Span Spa
     /// <summary>The realm of the frame.</summary>
     internal Realm? ScopeRealm { get; init; }
 
+    /// <summary>The position in the original source when the host asked for source maps in stack traces and the generated position has a mapping; null otherwise. <see cref="Source"/> and <see cref="Span"/> stay the generated code's.</summary>
+    public MappedLocation? Original { get; init; }
+
     /// <summary>The 1-based line and column V8 reports: <see cref="Pos"/> when known, else the span start.</summary>
     public LinePosition Position => Source.GetPosition(Pos >= 0 ? Pos : Span.Start);
 }
@@ -388,7 +391,7 @@ internal sealed class Agent
     }
 
     /// <summary>Walks the frame chain, innermost first.</summary>
-    internal List<StackFrameInfo> CaptureFrames(int max, JsObject? skipUntil = null)
+    internal List<StackFrameInfo> CaptureFrames(int max, JsObject? skipUntil = null, bool map = true)
     {
         int room = skipUntil is null ? max : max + 16;
         int cut = -1;
@@ -430,6 +433,20 @@ internal sealed class Agent
             }
         }
 
+        // Work a host task started: the frames that were running when it began, after the real ones, as async frames.
+        if (AsyncStackContext.TailFor(this) is { } tail)
+        {
+            foreach (StackFrameInfo t in tail)
+            {
+                if (list.Count >= room)
+                {
+                    break;
+                }
+
+                list.Add(t.IsAsync ? t : t with { IsAsync = true });
+            }
+        }
+
         if (cut >= 0)
         {
             list.RemoveRange(0, cut + 1);
@@ -440,7 +457,53 @@ internal sealed class Agent
             list.RemoveRange(max, list.Count - max);
         }
 
+        if (StackMaps is not null && map)
+        {
+            ApplySourceMaps(list);
+        }
+
         return list;
+    }
+
+    /// <summary>Finds the source map of a script by its name; null when the host has none. Set by <see cref="ScriptEngine.UseStackSourceMaps"/>.</summary>
+    internal Func<string, SourceMaps.SourceMap?>? StackMaps;
+
+    /// <summary>Texts of the scripts and modules run so far by name, so a replay can rebuild the frames of an async context it reads from the log.</summary>
+    internal readonly Dictionary<string, SourceText> Sources = new(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, SourceMaps.SourceMap?> _stackMapCache = new(StringComparer.Ordinal);
+
+    internal void ClearStackMapCache() => _stackMapCache.Clear();
+
+    /// <summary>Adds the original position (ECMA-426 12.1) to every script frame whose source has a map with a mapping there.</summary>
+    private void ApplySourceMaps(List<StackFrameInfo> list)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            StackFrameInfo f = list[i];
+            if (f.IsNative || f.IsHost || f.Original is not null)
+            {
+                continue;
+            }
+
+            string name = f.Source.Name;
+            if (!_stackMapCache.TryGetValue(name, out SourceMaps.SourceMap? map))
+            {
+                map = StackMaps!(name);
+                _stackMapCache[name] = map;
+            }
+
+            if (map is null)
+            {
+                continue;
+            }
+
+            LinePosition p = f.Position;
+            if (map.TryGetOriginalPosition(p.Line - 1, p.Column - 1, out SourceMaps.OriginalPosition op))
+            {
+                list[i] = f with { Original = new MappedLocation(op.Source.Url ?? "<unknown>", op.Line + 1, op.Column + 1, op.Line + 1, op.Column + 1, op.Name) };
+            }
+        }
     }
 
     // V8 leaves these constructors out of the trace of the error they raise or create.
