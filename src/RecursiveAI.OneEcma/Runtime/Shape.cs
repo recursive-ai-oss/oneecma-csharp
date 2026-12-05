@@ -95,6 +95,13 @@ internal sealed class Shape
         internal bool Deferred;
     }
 
+    /// <summary>
+    /// Counts in-place changes of a dictionary shape that can alter what a lookup finds (a key added, removed or reconfigured, slots
+    /// compacted, the prototype replaced). A cache that remembers a prototype-chain hit compares it along with the shape reference, since an
+    /// ordinary shape is replaced by a new one on every such change and so stays at zero.
+    /// </summary>
+    internal int Version;
+
     internal Shape? Parent { get; }
 
     internal PropertyKey Key { get; }
@@ -273,6 +280,7 @@ internal sealed class Shape
         {
             // A shape that starts out empty and pending allocates its table when the first property arrives.
             _entries ??= [];
+            Version++;
             EnsureIndex()[key] = _entries.Count;
             _entries.Add(new DictEntry { Key = key, Flags = flags });
             Count++;
@@ -440,6 +448,7 @@ internal sealed class Shape
 
     internal void SetFlags(int slot, PropFlags flags)
     {
+        Version++;
         DictEntry e = _entries![slot];
         e.Flags = flags;
         _entries[slot] = e;
@@ -447,6 +456,7 @@ internal sealed class Shape
 
     internal void Remove(int slot)
     {
+        Version++;
         DictEntry e = _entries![slot];
         e.Deleted = true;
         _entries[slot] = e;
@@ -463,6 +473,7 @@ internal sealed class Shape
     /// <summary>Drops tombstones; returns the old slot index for each new slot.</summary>
     internal int[] Compact()
     {
+        Version++;
         var map = new List<int>(_live);
         var ne = new List<DictEntry>(_live);
         EnsureIndex().Clear();
@@ -486,6 +497,7 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
+            Version++;
             Proto = proto;
             return this;
         }
