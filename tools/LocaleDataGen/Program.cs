@@ -9,6 +9,7 @@ string? cldr = null;
 string? ucd = null;
 string? output = null;
 string? tzdata = null;
+string? icu = null;
 for (int i = 0; i + 1 < args.Length; i += 2)
 {
     switch (args[i])
@@ -17,23 +18,24 @@ for (int i = 0; i + 1 < args.Length; i += 2)
         case "--ucd": ucd = args[i + 1]; break;
         case "--tzdata": tzdata = args[i + 1]; break;
         case "--out": output = args[i + 1]; break;
+        case "--icu": icu = args[i + 1]; break;
         default: Console.Error.WriteLine($"unknown option {args[i]}"); return 2;
     }
 }
 
-if (cldr is null || ucd is null || output is null || tzdata is null)
+if (cldr is null || ucd is null || output is null || tzdata is null || icu is null)
 {
-    Console.Error.WriteLine("usage: --cldr <dir> --ucd <dir> --tzdata <dir> --out <dir>");
+    Console.Error.WriteLine("usage: --cldr <dir> --ucd <dir> --tzdata <dir> --icu <dir with the brkitr dictionary word lists> --out <dir>");
     return 2;
 }
 
 Directory.CreateDirectory(output);
-var gen = new Generator(Path.Combine(cldr, "json"), Path.Combine(cldr, "common", "common"), ucd, tzdata, output);
+var gen = new Generator(Path.Combine(cldr, "json"), Path.Combine(cldr, "common", "common"), ucd, tzdata, output, icu);
 gen.Run();
 return 0;
 
 /// <summary>Builds every blob. The locale list here is the only place a locale is added.</summary>
-internal sealed class Generator(string json, string common, string ucd, string tzdata, string output)
+internal sealed class Generator(string json, string common, string ucd, string tzdata, string output, string icu)
 {
     // Stored locales. A region locale needs its CLDR parent chain stored too (en-GB -> en-001 -> en -> und),
     // since each blob holds only what differs from its parent. en-US and pt-BR are CLDR default content
@@ -162,6 +164,10 @@ internal sealed class Generator(string json, string common, string ucd, string t
         Emit("collation.bin", Collation.Write(Path.Combine(common, "uca", "allkeys_CLDR.txt"), ucd));
         Emit("breaks.bin", Breaks.Write(ucd));
         Emit("normalization.bin", Normalization.Write(ucd));
+        foreach (var (file, name, costs) in Dictionaries.Lists)
+        {
+            Emit(name, Dictionaries.Write(Path.Combine(icu, file), costs));
+        }
     }
 
     // Informational: what each top-level section costs when stored on its own (shared strings counted in full).
