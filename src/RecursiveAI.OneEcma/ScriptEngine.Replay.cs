@@ -163,17 +163,26 @@ public sealed partial class ScriptEngine
                     r.Tag();
                     r.Next();
                     break;
+                case LogTag.AsyncTail:
+                    rec.PendingTail = rec.ReadAsyncTail(_agent);
+                    break;
                 case LogTag.Callback:
                     {
                         // An operation .NET code asked of the engine outside any host function (an event handler the host fired): an entry call.
                         r.Tag();
-                        Finish(rec, result, () => Guard(() =>
+                        AsyncStackContext? tail = rec.PendingTail;
+                        rec.PendingTail = null;
+                        Finish(rec, result, () =>
                         {
-                            int index = rec.EntryCount++;
-                            JsValue value = ReplayEntryOp(token);
-                            TrackEntryPromise(index, value);
-                            return value;
-                        }, token), options);
+                            using AsyncStackScope scope = AsyncStackContext.Enter(tail);
+                            return Guard(() =>
+                            {
+                                int index = rec.EntryCount++;
+                                JsValue value = ReplayEntryOp(token);
+                                TrackEntryPromise(index, value);
+                                return value;
+                            }, token);
+                        }, options);
                         break;
                     }
 
@@ -233,6 +242,23 @@ public sealed partial class ScriptEngine
                         r.Tag();
                         string spec = r.Str();
                         Finish(rec, result, () => EvaluateModule(spec, token), options);
+                        break;
+                    }
+
+                case LogTag.Import:
+                    {
+                        r.Tag();
+                        string spec = r.Str();
+                        Finish(rec, result, () => ImportModule(spec, token), options);
+                        break;
+                    }
+
+                case LogTag.LoadDone:
+                    {
+                        r.Tag();
+                        long loadId = (long)r.Varint();
+                        LoadOutcome outcome = LoadOutcome.Read(r, _realm);
+                        Finish(rec, result, () => ReplayLoadDone(rec, loadId, outcome, token), options);
                         break;
                     }
 

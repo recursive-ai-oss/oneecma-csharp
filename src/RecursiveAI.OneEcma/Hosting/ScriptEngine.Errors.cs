@@ -1,0 +1,57 @@
+using RecursiveAI.OneEcma.SourceMaps;
+
+namespace RecursiveAI.OneEcma;
+
+public sealed partial class ScriptEngine
+{
+    /// <summary>
+    /// Captures the script stack that is running now, as <c>Error.captureStackTrace</c> and <c>new Error().stack</c> would: innermost frame
+    /// first, async frames stitched across awaits and host tasks. Call it from a host function to know which script called it; the host function's own
+    /// frame is left out. Outside any script call the result is empty (plus the frames of the current <see cref="AsyncStackContext"/>, if any).
+    /// </summary>
+    /// <param name="maxFrames">The most frames to keep; V8's default is 10.</param>
+    /// <param name="applySourceMaps">When the engine has source maps (<see cref="UseStackSourceMaps"/>), whether frames carry their original position (<see cref="StackFrameInfo.Original"/> and the text). Ignored when it has none.</param>
+    /// <returns>The frames and their V8 text.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxFrames"/> is negative.</exception>
+    public CapturedTrace CaptureStack(int maxFrames = 10, bool applySourceMaps = true)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxFrames);
+        List<StackFrameInfo> frames = Guard(() => _agent.CaptureFrames(maxFrames + 1, null, applySourceMaps), default);
+        if (frames.Count > 0 && frames[0].IsNative)
+        {
+            frames.RemoveAt(0);
+        }
+
+        if (frames.Count > maxFrames)
+        {
+            frames.RemoveRange(maxFrames, frames.Count - maxFrames);
+        }
+
+        return new CapturedTrace(frames);
+    }
+
+    /// <summary>
+    /// Captures what a stack shows of the script that is running now, for a host that carries work across its own queue: capture when the work is
+    /// queued, and wrap the callback into script in <see cref="AsyncStackContext.Enter"/> when it runs, so an error there lists the queuing code as <c>at async</c> frames.
+    /// A host function that returns a <see cref="Task"/> needs none of this.
+    /// </summary>
+    /// <param name="maxFrames">The most frames to keep.</param>
+    /// <returns>The context to enter later.</returns>
+    public AsyncStackContext CaptureAsyncContext(int maxFrames = 10)
+    {
+        CapturedTrace stack = CaptureStack(maxFrames, applySourceMaps: false);
+        return new AsyncStackContext(_agent, stack.Frames);
+    }
+
+    /// <summary>
+    /// Applies source maps (ECMA-426) to stack traces: <c>err.stack</c> and <see cref="CaptureStack"/> then name the original file, line and
+    /// column where the script's source has a map with a mapping there. Off until called, so <c>err.stack</c> is V8's own text by default; reports are
+    /// mapped separately with <see cref="SourceMaps.SourceMapReports"/>. A replay does not carry the maps: call this again in <see cref="ScriptEngineOptions.Configure"/>.
+    /// </summary>
+    /// <param name="resolver">Finds the map for a script by the name it was run under (the <c>fileName</c> given to <see cref="Evaluate"/>, a module id), or null for none. Results are cached per name.</param>
+    public void UseStackSourceMaps(Func<string, SourceMap?>? resolver)
+    {
+        _agent.StackMaps = resolver;
+        _agent.ClearStackMapCache();
+    }
+}

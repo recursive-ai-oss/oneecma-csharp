@@ -200,6 +200,64 @@ public sealed class JsRealm
         return Run(() => JsValue.FromObject(_realm.NewError(kind, message)));
     }
 
+    /// <summary>
+    /// Makes the exception that throws an error of a built-in type into script. In a host function: <c>throw realm.NewException("RangeError", "index out of range")</c>;
+    /// the script catches a <c>RangeError</c> with V8's <c>stack</c>, and the report names the host member and the script call. Shorthand for
+    /// <c>new JsException(NewError(kind, message))</c>.
+    /// </summary>
+    /// <param name="kind">The constructor name, as for <see cref="NewError"/>.</param>
+    /// <param name="message">The message.</param>
+    /// <returns>The exception to throw.</returns>
+    public JsException NewException(string kind, string message) => new(NewError(kind, message));
+
+    /// <summary>
+    /// Creates an error object for a platform error type such as <c>DOMException</c>: an object with the given prototype that carries error data, an own
+    /// non-enumerable <c>message</c>, and a <c>stack</c> captured now, as a native error's is (the script frames that are running, without the
+    /// host function that creates it). The prototype supplies everything else a platform error has: put <c>name</c> and <c>code</c> there as accessors,
+    /// or define them on the result with <see cref="DefineData(JsObject, string, JsValue, JsAttributes)"/> and <c>DefineAccessor</c>.
+    /// </summary>
+    /// <param name="prototype">The prototype, for example <c>DOMException.prototype</c>; it should inherit from <c>Error.prototype</c> so <c>instanceof Error</c> holds.</param>
+    /// <param name="name">The name shown in the first line of <c>stack</c> and as the kind of a report (<c>AbortError</c>): the stack then starts <c>AbortError: message</c>. Null uses the <c>name</c> data property found on the prototype chain, as <c>Error</c> does, else <c>Error</c>.</param>
+    /// <param name="message">The message, possibly empty.</param>
+    /// <returns>The error object; throw it with <c>throw new JsException(JsValue.FromObject(error))</c>.</returns>
+    public JsObject NewErrorObject(JsObject prototype, string? name, string message)
+    {
+        ArgumentNullException.ThrowIfNull(prototype);
+        ArgumentNullException.ThrowIfNull(message);
+        return Run(() =>
+        {
+            var e = new JsError(prototype) { KindName = name };
+            if (message.Length > 0)
+            {
+                e.DefineDirect("message", JsValue.FromString(message), PropFlags.Hidden);
+            }
+
+            List<StackFrameInfo> frames = _realm.Agent.CaptureFrames(11);
+            if (frames.Count > 0 && frames[0].IsNative)
+            {
+                frames.RemoveAt(0);
+            }
+
+            if (frames.Count > 10)
+            {
+                frames.RemoveRange(10, frames.Count - 10);
+            }
+
+            e.Frames = frames;
+            string header = name is null ? Errors.Header(e) : message.Length == 0 ? name : name + ": " + message;
+            string text = Errors.FormatStack(header, frames);
+            _realm.Agent.Alloc(256 + (96L * frames.Count) + (4L * text.Length));
+            e.DefineDirect("stack", JsValue.FromString(text), PropFlags.Hidden);
+            return e;
+        });
+    }
+
+    /// <summary>Captures the running script stack in V8's format; see <see cref="ScriptEngine.CaptureStack"/>.</summary>
+    /// <param name="maxFrames">The most frames to keep.</param>
+    /// <param name="applySourceMaps">Whether to apply the engine's stack source maps.</param>
+    /// <returns>The frames and their text.</returns>
+    public CapturedTrace CaptureStack(int maxFrames = 10, bool applySourceMaps = true) => Engine.CaptureStack(maxFrames, applySourceMaps);
+
     /// <summary>Creates a function backed by a delegate. A .NET exception it throws reaches script as an <c>Error</c> naming the .NET type.</summary>
     /// <param name="name">The function's <c>name</c>.</param>
     /// <param name="length">The function's <c>length</c>.</param>

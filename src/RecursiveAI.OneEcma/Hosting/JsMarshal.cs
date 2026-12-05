@@ -877,6 +877,18 @@ public static class JsMarshal
         return Bridge(realm, member, start, (_, p) => p.ResolveRaw(default));
     }
 
+    /// <summary>The frames of a host call site without the leading built-in or host function frames: what script was doing when it called.</summary>
+    private static List<StackFrameInfo> StitchableFrames(List<StackFrameInfo> callSite)
+    {
+        int skip = 0;
+        while (skip < callSite.Count && (callSite[skip].IsNative || callSite[skip].IsHost))
+        {
+            skip++;
+        }
+
+        return skip == 0 ? callSite : callSite.GetRange(skip, callSite.Count - skip);
+    }
+
     private static JsValue Bridge(JsRealm realm, string member, Func<Task> start, Action<Task, JsPromise> succeed)
     {
         ScriptEngine engine = realm.Engine;
@@ -927,6 +939,9 @@ public static class JsMarshal
             }
         }
 
+        // The host method's continuations carry the frames that called it, so a callback it makes after an await is stitched to this call.
+        var stitched = new AsyncStackContext(Agent.Current, StitchableFrames(callSite)) { InSyncCall = true };
+        AsyncStackScope scope = AsyncStackContext.Enter(stitched);
         try
         {
             task = start();
@@ -945,6 +960,8 @@ public static class JsMarshal
         }
         finally
         {
+            stitched.InSyncCall = false;
+            scope.Dispose();
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 

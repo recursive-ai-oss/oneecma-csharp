@@ -61,20 +61,29 @@ internal static class HostErrors
         string text = typeName + ": " + message;
         JsException je = Errors.Make("Error", text);
         var err = (JsError)je.Value.Ref!;
-        if (scriptFrames is not null)
-        {
-            // The failure surfaced later than the call (an async host method): report the script frames of the call, not of now.
-            err.Frames = [.. scriptFrames];
-            err.DefineDirect("stack", JsValue.FromString(Errors.FormatStack("Error: " + text, err.Frames)), PropFlags.Hidden);
-        }
-
-        err.DefineDirect("dotnetType", JsValue.FromString(fullName), PropFlags.Hidden);
         var info = new HostErrorInfo { Cause = cause };
         info.HostFrames.AddRange(frames);
         if (info.HostFrames.Count == 0 && member.Length > 0)
         {
             info.HostFrames.Add(new StackFrameInfo(member, new SourceText(string.Empty, member), new Span(0, 0)) { IsHost = true });
         }
+
+        // The .NET frames come first in `stack`, as the frames of the exception came first where it was thrown; they stand for the
+        // host function's own built-in frame, which is dropped.
+        err.LeadingHostFrames = info.HostFrames;
+        if (err.Frames is { Count: > 0 } own && own[0].IsNative && own[0].Function == member)
+        {
+            own.RemoveAt(0);
+        }
+
+        if (scriptFrames is not null)
+        {
+            // The failure surfaced later than the call (an async host method): report the script frames of the call, not of now.
+            err.Frames = [.. scriptFrames];
+            err.DefineDirect("stack", JsValue.FromString(Errors.FormatStack("Error: " + text, err.AllFrames())), PropFlags.Hidden);
+        }
+
+        err.DefineDirect("dotnetType", JsValue.FromString(fullName), PropFlags.Hidden);
 
         string where = info.HostFrames.Count > 0 ? info.HostFrames[0].Function : member;
         info.Notes.Add("thrown by .NET code: " + fullName + (where.Length > 0 ? " in " + where : string.Empty));

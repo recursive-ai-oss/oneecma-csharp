@@ -143,6 +143,7 @@ sealed class Loop : DefaultHost, IJsJobQueueHost
 - `PromiseRejectionTracker(promise, handled)` is HostPromiseRejectionTracker: `false` for "reject" (no handler yet), `true` for "handle" (a handler was
   added later). With `TracksRejections` the engine never throws an unhandled rejection at the end of an entry call; without it (and for hosts that
   do not implement the interface) `ThrowOnUnhandledRejection` works as before.
+- A module load the host finishes later (or from another thread) is handed over on the engine's thread when the host pumps (`RunHostCompletions`) as a `HostJob` of kind `ModuleLoad`, through `EnqueueModuleLoadJob` (default: the promise-job FIFO); `HostJob.Run()` delivers the module, which is then parsed, linked and evaluated as an entry call. Its `Id` is the load request's number.
 - `engine.ClearKeptObjects()` is ClearKeptObjects (9.10.3): call it when the checkpoint ends, so a `WeakRef`'s target can be collected. An engine
   that runs its own queue calls it after every job. The cleanup of a `FinalizationRegistry` is the host's to schedule
   (`EnqueueFinalizationRegistryCleanupJob`), a macrotask rather than a microtask if it likes. Which targets died is still named at a collection
@@ -183,9 +184,7 @@ JsValue n = await engine.AwaitAsync(p);           // throws JsException with the
 
 ## Modules
 
-Modules come from `IJsHost.ResolveModule(specifier, referrerId, attributes)`. `engine.EvaluateModule("main.js")` resolves the entry,
-loads its imports through the same call and returns the namespace object. `InMemoryModuleHost` resolves `./` and `../` specifiers against
-the importer's slash-separated id:
+Modules come from the host. The simplest host implements `IJsHost.ResolveModule(specifier, referrerId, attributes)`; `engine.EvaluateModule("main.js")` loads the entry and everything it imports through it and returns the namespace object. `InMemoryModuleHost` resolves `./` and `../` specifiers against the importer's slash-separated id:
 
 ```csharp
 var host = new InMemoryModuleHost().Add("lib/util.js", "export const twice = x => x * 2;")
@@ -193,6 +192,84 @@ var host = new InMemoryModuleHost().Add("lib/util.js", "export const twice = x =
 var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
 JsValue ns = engine.EvaluateModule("main.js");
 ```
+
+### Asynchronous loading: `HostLoadImportedModule`
+
+A web host fetches modules over a network or from a cache, so it answers later. `IJsHost.HostLoadImportedModule(ModuleLoadRequest request)` is ECMA-262 16.2.1.10 (HostLoadImportedModule): the engine calls it for each module a static `import`, `export … from` or `import()` names, and the host finishes the request (FinishLoadingImportedModule) with exactly one call: before it returns, or later from any thread (a task, the event loop).
+
+```csharp
+public override void HostLoadImportedModule(ModuleLoadRequest request)
+{
+    string url = Resolve(request.Specifier, request.ReferrerId);
+    _ = Task.Run(async () =>
+    {
+        try
+        {
+            (string type, string body) = await Fetch(url);
+            switch (request.Attributes.GetValueOrDefault("type"))
+            {
+                case "json": request.CompleteJson(url, body); break;
+                case "css":  request.CompleteSynthetic(url, realm => MakeStyleSheet(realm, body)); break;
+                default:     request.Complete(new HostModule(url, body)); break;
+            }
+        }
+        catch (HttpRequestException e) { request.Fail(e); }
+    });
+}
+```
+
+- **Request.** `Specifier`, `Attributes`, `ReferrerKind` (`Script` or `Module`), `ReferrerId` (the importing module's id, null for a script: the `referrerId` of `ResolveModule`), `ReferrerName` (module id, or the script's or async body's file name), `ReferrerSpan` (the specifier literal of a static import, the `import(…)` call otherwise, as offsets into the referrer's source) and `IsDynamic`.
+- **Finishing.** `Complete(HostModule)` (source text, parsed by the engine), `CompleteJson(id, json)`, `CompleteSynthetic(id, value)`, `CompleteSynthetic(id, exports)`, `CompleteSynthetic(id, realm => value)` and `CompleteSyntheticExports(id, realm => exports)`, `NotFound()`, `Fail(kind, message)`, `Fail(message)` (a `TypeError`), `Fail(JsValue)` and `Fail(Exception)` (an `Error` naming the .NET type). A second finish throws `InvalidOperationException`. The factory overloads run on the engine's thread when the request is delivered: build script objects there, never on the thread that fetched.
+- **Cache.** The engine caches records by `HostModule.Id` (and the id given to a synthetic module) per realm, so every request that resolves to one id shares one module; give the same id for the same module every time. A request that failed is not cached: asking again asks the host again.
+- **Delivery.** A request finished before `HostLoadImportedModule` returns continues at once. Otherwise the engine continues on its own thread the next time it is pumped: `RunUntilIdle(Async)`, `Await(Async)`, `EvaluateModuleAsync`, or `RunHostCompletions()` (one non-blocking turn, for a host with its own event loop). A pending request counts as a running host operation, so `RunUntilIdle` waits for it.
+- **Entry points.** `EvaluateModule(specifier)` keeps its contract and needs a host that finishes before returning (the default does); with a pending load it throws an `Error` that names `ImportModule`. `ImportModule(specifier)` starts the load and returns the promise of the namespace. `EvaluateModuleAsync(specifier)` is `ImportModule` plus `AwaitAsync`.
+- **Order.** The graph loads as the host finishes requests (LoadRequestedModules, 16.2.1.5.1; a long chain of modules is walked from a queue, not by recursion). Evaluation starts when every module has arrived, in the order ECMA-262 gives, and top-level `await` in any module waits across the graph, including for host tasks.
+- **Record and replay.** A load the host finished before returning is a `Resolve` event; one it finished later is `LoadPending` and, when delivered, a `LoadDone` entry call (which counts as an entry in the numbering of `StopAfterEntry`). A replay delivers them at the same points without asking the host. Values given to a synthetic module must be data (primitives, arrays, plain objects) for the log to stay replayable; any other value marks the log not replayable, with the reason.
+
+### Import attributes
+
+The attributes of `import x from "m" with { type: "json" }`, `export … from … with {…}` and `import("m", { with: {…} })` reach the host in `request.Attributes`; two requests for one specifier with different attributes are different module requests with different records (ECMA-262 16.2.1.3). `IJsHost.SupportedImportAttributes` is HostGetSupportedImportAttributes: a web host returns `["type"]`. A request that uses another key is not given to the host; the import fails with a `TypeError` `Import attribute "k" with value "v" is not supported in '<specifier>'` (Node's wording) and a report that points at the import. The default (null) accepts every key and passes it through. What a value means is the host's: `type: "json"` is answered with `CompleteJson` and a module of another type with `Fail` (Node says `Module "x" is not of type "json"`; a browser throws a `TypeError` too). The engine does not check that a source text module was not asked for as JSON.
+
+### Synthetic modules
+
+`CompleteJson` is CreateDefaultExportSyntheticModule over `JSON.parse(text)` (the only export is `default`; invalid JSON fails the import with the `SyntaxError` of `JSON.parse`). `CompleteSynthetic` makes a Synthetic Module Record with the exports you give (a CSS module's `default` is the style sheet object the host makes). A synthetic module is evaluated when created: its bindings are fixed values, it imports nothing, and a namespace object lists its names sorted.
+
+### `import.meta`
+
+`IJsHost.GetImportMetaProperties(moduleId)` (HostGetImportMetaProperties) returns the properties `import.meta` starts with, usually `url`; they are created as data properties in that order. Then `InitializeImportMeta(moduleId, meta)` (HostFinalizeImportMeta) runs, where a host adds what needs a function, such as `resolve` (`realm.NewFunction`). The properties from `GetImportMetaProperties` are recorded and replay; what `InitializeImportMeta` adds is not (a replay runs without the host), so a script that calls `import.meta.resolve` is explained by a replay only if the host defines it in `Configure`.
+
+### `import()` and its referrer
+
+`import()` works in classic scripts, modules, async bodies and in `eval`/`new Function` code. The request's `ReferrerKind` and `ReferrerName` say which, and `ReferrerSpan` is the call. A module's relative specifier is resolved by the host from `ReferrerId`.
+
+### Errors in the module graph
+
+A failing import is reported over the importing code, in the form of the other reports:
+
+```
+error[Error]: Cannot find module './util.js' imported from main.js
+ --> main.js:1:19
+  |
+1 | import { x } from './util.js';
+  |                   ^^^^^^^^^^^ the host found no module `./util.js`
+  |
+  = note: imported by module main.js
+```
+
+```
+error[SyntaxError]: The requested module './lib.js' does not provide an export named 'totl'
+ --> main.js:1:10
+  |
+1 | import { totl, other } from './lib.js';
+  |          ^^^^ `totl` is not exported by `./lib.js`
+  |                             ---------- this module exports: default, other, total
+  |
+  = help: did you mean `total`?
+```
+
+- `err.message` is V8's (`The requested module … does not provide an export named …`, `… contains conflicting star exports for name …`) or, for a module the host does not have, `Cannot find module '<specifier>' imported from <module id>` (`Cannot find module '<specifier>'` from a script). The suggestions come only from the exports the module has (and, for a missing module, from the modules already loaded).
+- A syntax error in a dependency is reported over the dependency's own source, with the note `imported by module <id>`.
+- A `ModuleLoadRequest` failed with `Fail(…)` keeps the host's error.
 
 ## .NET objects in script
 
@@ -205,7 +282,8 @@ members the type exports on its prototype. Only exported members exist in script
 
 | Direction | What happens |
 |---|---|
-| .NET exception in a host function | Script sees `Error` with message `<TypeName>: <message>` and a non-enumerable `dotnetType` (the full type name). It is catchable. If it reaches C# uncaught it is `JsException` whose `InnerException` is the original and whose `Report` lists the .NET frames. Exception: an `OutOfMemoryException` ends the run instead, as `JsLimitException` (`LimitKind.Memory`) with a report, and script cannot catch it (see [runtime.md](runtime.md), "Out of memory"). |
+| .NET exception in a host function | Script sees `Error` with message `<TypeName>: <message>`, a non-enumerable `dotnetType` (the full type name) and a `stack` that lists the .NET frames first (`at Ns.Type.Member (File.cs:38)`), then the script frames. It is catchable. If it reaches C# uncaught it is `JsException` whose `InnerException` is the original and whose `Report` lists the .NET frames. Exception: an `OutOfMemoryException` ends the run instead, as `JsLimitException` (`LimitKind.Memory`) with a report, and script cannot catch it (see [runtime.md](runtime.md), "Out of memory"). |
+| Host code throws a specific type | `throw realm.NewException("RangeError", "…")` (or `new JsException(realm.NewError(kind, message))`): script catches an error of that type with V8's `stack`, and an uncaught one reports under that kind. All seven built-in error types are supported (`Error`, `TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError`, `URIError`). |
 | Script throw reaching C# | `JsException` with `Value`, `Report`, `Frames`. |
 | Argument conversion failure | `TypeError`, message `<Member>: argument '<path>' must be <expected>, got <actual>` (see `js-export.md`). |
 | A `JsException` thrown by a host function | Passes through unchanged (`throw new JsException(realm.NewError("RangeError", "…"))`). |
@@ -220,7 +298,22 @@ Script that calls a host function spends fuel for the call like any other call; 
 `NewObject(prototype)`, `NewArray` and host-object creation are charged to the memory limit. A script callback invoked from .NET runs
 under the same limits and can end the run with `JsLimitException`. The time and cost of the .NET code itself is the host's to bound.
 
+## Errors made by host code
+
+- **Specific types.** `realm.NewError(kind, message)` makes the error object, `realm.NewException(kind, message)` the exception to throw from a host function.
+- **Platform errors (`DOMException`).** `realm.NewErrorObject(prototype, name, message)` makes an error object whose prototype is yours (it should inherit `Error.prototype`), with an own non-enumerable `message` and a `stack` captured now as a native error's is: the script frames that are running, without the host function. `name` is the first word of the stack (`AbortError: message`) and the kind of a report; put `name` and `code` on the prototype as accessors, or define them on the result. Throw it with `throw new JsException(JsValue.FromObject(error))`.
+- **`CaptureStack`.** `engine.CaptureStack(maxFrames = 10, applySourceMaps = true)` (also on `JsRealm`) returns a `CapturedTrace`: `Frames` (`StackFrameInfo`, innermost first, async frames flagged) and `Text` in V8's format. `Format(header)` gives the whole `stack` text. Called inside a host function it shows who called it; the host function's own frame is left out.
+- **Across host tasks.** A host function that returns a `Task` carries an `AsyncStackContext` through the host method's `await`s, so a callback into script made after an `await` shows `at async caller (file:line:col)` frames in `err.stack` and in the report. A host that uses its own queue calls `engine.CaptureAsyncContext()` when it queues work and wraps the callback: `using (AsyncStackContext.Enter(ctx)) engine.Call(fn, …);`. The reverse direction (.NET awaiting a script promise with `AwaitAsync`, then calling script again) uses the same context. See `stack-traces.md`.
+- **Source maps.** `engine.UseStackSourceMaps(name => map)` makes `err.stack` and `CaptureStack` print original positions; the default stack is V8's text for the generated code.
+- **Boundary errors** keep their form: `<Member>: argument '<path>' must be <expected>, got <actual>`, naming the member, the argument path (`options.items[2].price`) and the types, with the script location in the report.
+
+## Compiling strings: `EnsureCanCompileStrings`
+
+`IJsHost.EnsureCanCompileStrings(CompileStringsRequest)` is HostEnsureCanCompileStrings (ECMA-262 19.2.1.2, 20.2.1.1.1) for a content security policy. It is asked before direct and indirect `eval` and before `Function`, `GeneratorFunction`, `AsyncFunction` and `AsyncGeneratorFunction` compile a string, with the kind, the parameter strings, the body, the whole code text and the arguments as the script passed them (for trusted-types checks). Return null to allow. Return a text to refuse: the call throws `EvalError: Code generation from strings disallowed for this context` (V8's text), and the report adds the label "`eval` is not allowed to compile a string here", the note `refused by the host's code-generation policy: <your text>` and a help line. Throw a `JsException` instead to refuse with another error. The refusal is recorded (`Csp`); allowances cost nothing in the log.
+
 ## What changed in other types
 
 `JsValue` gained `AsBoolean`, `AsBigInt`, `AsSymbol`, and `AsString`/`FromSymbol` became public. `JsException` has a public constructor.
 `StackFrameInfo` gained `IsHost` and `HostLine`. `ScriptEngine` is `partial`; its new members live in `Hosting/`.
+
+Added for web hosts (all additive): `ModuleLoadRequest`, `ModuleReferrerKind`, `IJsHost.HostLoadImportedModule`, `SupportedImportAttributes`, `GetImportMetaProperties`, `EnsureCanCompileStrings` (default members, also virtual on `DefaultHost`; `ResolveModule` now has a default that finds nothing), `CompileStringsRequest`, `CompileStringsKind`, `ScriptEngine.ImportModule`, `EvaluateModuleAsync`, `RunHostCompletions`, `CaptureStack`, `CaptureAsyncContext`, `UseStackSourceMaps`, `JsRealm.NewException`, `NewErrorObject`, `CaptureStack`, `CapturedTrace`, `AsyncStackContext`, `AsyncStackScope` and `StackFrameInfo.Original`.

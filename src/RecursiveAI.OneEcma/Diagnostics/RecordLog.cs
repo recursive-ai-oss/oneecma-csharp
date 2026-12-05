@@ -187,10 +187,38 @@ internal enum LogTag : byte
     Await = 17,
     Callback = 18,
     CallbackEnd = 19,
-    HostJob = 20,
-    ClearKept = 21,
-    Config = 22,
-    AwaitEnd = 23,
+    /// <summary>A module load request the host did not finish before returning: its number.</summary>
+    LoadPending = 20,
+
+    /// <summary>The host finished a pending module load request (an entry call): its number and the outcome.</summary>
+    LoadDone = 21,
+
+    /// <summary>The properties the host gave <c>import.meta</c>.</summary>
+    MetaProps = 22,
+
+    /// <summary>The host refused to compile a string (HostEnsureCanCompileStrings).</summary>
+    Csp = 23,
+
+    /// <summary>An entry call: <see cref="ScriptEngine.ImportModule"/>.</summary>
+    Import = 24,
+
+    /// <summary>The import attributes the host supports.</summary>
+    ImportAttrs = 25,
+
+    /// <summary>The frames of the host work a callback entry call continues (an async context), written just before that callback.</summary>
+    AsyncTail = 26,
+
+    /// <summary>The host that owns the job queue ran a job: its number.</summary>
+    HostJob = 27,
+
+    /// <summary>The host ended a microtask checkpoint (<see cref="ScriptEngine.ClearKeptObjects"/>).</summary>
+    ClearKept = 28,
+
+    /// <summary>First event of an engine whose host owns the job queue: flags.</summary>
+    Config = 29,
+
+    /// <summary>The wait named by the last <see cref="Await"/> event ended with a value.</summary>
+    AwaitEnd = 30,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -318,11 +346,43 @@ internal sealed class LogReader
             case LogTag.Random: Double(); break;
             case LogTag.ZoneId: case LogTag.Locale: Str(); break;
             case LogTag.ZoneOffset: Zigzag(); Next(); break;
-            case LogTag.Resolve:
-                if (Next() == 1)
+            case LogTag.Resolve: LoadOutcome.Skip(this); break;
+            case LogTag.LoadPending: Varint(); break;
+            case LogTag.LoadDone: Varint(); LoadOutcome.Skip(this); break;
+            case LogTag.MetaProps:
+                for (ulong n = Varint(); n > 0; n--)
                 {
                     Str();
+                    ValueCodec.Skip(this);
+                }
+
+                break;
+            case LogTag.Csp:
+                if (Next() == 0)
+                {
                     Str();
+                }
+                else
+                {
+                    ValueCodec.Skip(this);
+                }
+
+                break;
+            case LogTag.Import: Str(); break;
+            case LogTag.AsyncTail:
+                for (ulong n = Varint(); n > 0; n--)
+                {
+                    Str(); Str(); Varint(); Varint(); Zigzag(); if ((Next() & 8) != 0) { Str(); }
+                }
+
+                break;
+            case LogTag.ImportAttrs:
+                if (Next() == 1)
+                {
+                    for (ulong n = Varint(); n > 0; n--)
+                    {
+                        Str();
+                    }
                 }
 
                 break;

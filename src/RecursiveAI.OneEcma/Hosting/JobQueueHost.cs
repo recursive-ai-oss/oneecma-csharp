@@ -10,6 +10,9 @@ public enum HostJobKind
 
     /// <summary>The clean-up of a <c>FinalizationRegistry</c> whose targets were collected (HostEnqueueFinalizationRegistryCleanupJob); a host may run it later than microtasks.</summary>
     FinalizationCleanup,
+
+    /// <summary>A module load the host finished (<see cref="ModuleLoadRequest"/>): running it hands the module to the engine, which parses, links and evaluates it. A macrotask in an event loop. Its <see cref="HostJob.Id"/> is the load request's number, not a job number.</summary>
+    ModuleLoad,
 }
 
 /// <summary>
@@ -101,6 +104,14 @@ public interface IJsJobQueueHost
     /// <param name="job">The job.</param>
     void EnqueueFinalizationRegistryCleanupJob(HostJob job);
 
+    /// <summary>
+    /// A module load the host finished is ready to be delivered to the engine (the host answered <see cref="IJsHost.HostLoadImportedModule"/> later, or from another
+    /// thread). The engine hands it over when the host pumps (<see cref="ScriptEngine.RunHostCompletions"/>); the host runs it as a task of its own with
+    /// <see cref="HostJob.Run"/>. The default queues it with the promise jobs.
+    /// </summary>
+    /// <param name="job">The job, of kind <see cref="HostJobKind.ModuleLoad"/>.</param>
+    void EnqueueModuleLoadJob(HostJob job) => EnqueuePromiseJob(job);
+
     /// <summary>HostMakeJobCallback (ECMA-262 9.5): called when a promise reaction (or a thenable resolution) captures a function. Returns what to keep with it, such as the incumbent realm. The default keeps nothing.</summary>
     /// <param name="callback">The function.</param>
     /// <param name="realm">The realm the engine was running in.</param>
@@ -141,6 +152,16 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
         else
         {
             inner!.EnqueueFinalizationRegistryCleanupJob(job);
+        }
+    }
+
+    internal void EnqueueModuleLoad(Realm realm, long requestId, Action action)
+    {
+        // Loads are numbered by their request, which a replay's log carries as LoadDone; they take no number from the promise jobs.
+        var job = new HostJob(engine, checked((int)requestId), engine.JsRealmOf(realm), HostJobKind.ModuleLoad, action);
+        if (!rec.Replaying)
+        {
+            inner!.EnqueueModuleLoadJob(job);
         }
     }
 
@@ -200,6 +221,27 @@ public sealed partial class ScriptEngine
         }
 
         job.HasRun = true;
+        if (job.Kind == HostJobKind.ModuleLoad)
+        {
+            // The delivery writes its own LoadDone entry, as when the engine's own pump delivers it.
+            Guard(() =>
+            {
+                bool before = _inHostContinuation;
+                _inHostContinuation = true;
+                try
+                {
+                    job.Execute();
+                }
+                finally
+                {
+                    _inHostContinuation = before;
+                }
+
+                return 0;
+            }, cancellationToken);
+            return;
+        }
+
         _recorder.PendingJobs.Remove(job.Id);
         Entry(LogTag.HostJob, null, null, () => Guard(() =>
         {

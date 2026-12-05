@@ -16,7 +16,14 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Random` (6) | `IJsHost.NextRandom` | double |
 | `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale` | string |
 | `ZoneOffset` (9) | `TryGetTimeZoneOffset` | zigzag varint offset in ms, flags byte (1 known, 2 daylight) |
-| `Resolve` (10) | `ResolveModule` | byte 0 none, or 1 then module id and source |
+| `Resolve` (10) | a module load request finished before `HostLoadImportedModule` returned (the default host's `ResolveModule` is one) | the load outcome: a kind byte, then its fields. 0 not found; 1 source (id, source text); 2 JSON module (id, JSON text); 3 synthetic module (id, count, then name and value per export); 4 failed (error kind, message); 5 failed with a value; 6 not data (the log is marked not replayable). Kinds 0 and 1 are the original `ResolveModule` payload |
+| `LoadPending` (20) | `HostLoadImportedModule` returned without finishing the request | the request number |
+| `LoadDone` (21) | the host finished a pending request: an entry call that continues loading, links and evaluates | the request number, then the load outcome |
+| `MetaProps` (22) | `GetImportMetaProperties` | count, then key and value per property |
+| `ImportAttrs` (25) | the first read of `SupportedImportAttributes` | byte 0 for "all", or 1, a count and the keys |
+| `Csp` (23) | `EnsureCanCompileStrings` refused | byte 0 and the policy text, or byte 1 and the thrown value; an allowance writes nothing |
+| `Import` (24) | `ScriptEngine.ImportModule` (an entry call) | the specifier |
+| `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name, span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
 | `HostCall` (11) | a host function returned or threw | member name, outcome |
 | `Settle` (12) | a host task settled | call id, outcome |
 | `Weak` (13) | a weak-reference collection point | count, ids |
@@ -26,10 +33,10 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Await` (17) | `ScriptEngine.Await(Async)` on the promise an earlier entry call returned | index of that entry call (the first is 0) |
 | `Callback` (18) | .NET code asks the engine to do something that can run script: an *operation* (below) | kind byte, realm number, operands |
 | `CallbackEnd` (19) | the operation written as `Callback` inside a host function returned or threw | byte: 0 returned, 1 threw |
-| `HostJob` (20) | the host that owns the job queue ran a job (`HostJob.Run`, `ScriptEngine.RunJob`) | job number |
-| `ClearKept` (21) | `ScriptEngine.ClearKeptObjects` | none |
-| `Config` (22) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
-| `AwaitEnd` (23) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
+| `HostJob` (27) | the host that owns the job queue ran a job (`HostJob.Run`, `ScriptEngine.RunJob`) | job number |
+| `ClearKept` (28) | `ScriptEngine.ClearKeptObjects` | none |
+| `Config` (29) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
+| `AwaitEnd` (30) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
 
 Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only).
 
@@ -83,11 +90,11 @@ A task that settles with something that is not data (a wrapper, a function, anot
 
 ### Jobs
 
-A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `HostJob`; the engine numbers them in the order it queues them. Running one is an entry call: `HostJob`, the job number, the events of its run, `EntryEnd`. A replay's engine has no host: it keeps each job it queues and runs the one the log names, so the host's own order (its FIFO of promise jobs and microtasks) is the log's order. The first event of such a log is `Config`. `ClearKeptObjects` is an entry call as well. The weak-collection point after each job is the usual `Weak` event.
+A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `HostJob`; the engine numbers them in the order it queues them. Running one is an entry call: `HostJob`, the job number, the events of its run, `EntryEnd`. A replay's engine has no host: it keeps each job it queues and runs the one the log names, so the host's own order (its FIFO of promise jobs and microtasks) is the log's order. The first event of such a log is `Config`. A module load the host finished later is handed to the host as a job of kind `ModuleLoad` (`IJsJobQueueHost.EnqueueModuleLoadJob`) when the host pumps; running it is the `LoadDone` entry of the log, not a `HostJob` event, so a web host's loop drives loads like any other task. `ClearKeptObjects` is an entry call as well. The weak-collection point after each job is the usual `Weak` event.
 
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags, truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30 and outcomes 5 and 6 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 

@@ -398,6 +398,7 @@ public sealed partial class ScriptEngine
         int index = rec.EntryCount++;
         InAgent(() =>
         {
+            rec.WriteAsyncTail(_agent);
             OpCodec.Write(rec, kind, args);
             return 0;
         });
