@@ -91,7 +91,9 @@ internal static partial class Vm
 
         JsObject g = r.Global;
         var key = new PropertyKey(name);
-        int slot = g.Shape.Lookup(key, out PropFlags fl);
+        // A global object with exotic [[GetOwnProperty]] (named properties that override built-ins) is asked through its internal methods.
+        PropFlags fl = default;
+        int slot = g.OverridesGet ? -1 : g.Shape.Lookup(key, out fl);
         if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
         {
             return g.Slots[slot];
@@ -772,6 +774,15 @@ internal static partial class Vm
                 // Every Number key is a canonical numeric index: out of range reads give undefined without touching the prototype chain.
                 return ta.GetByNumber(d);
             }
+            else if (o.Ref is JsLegacyHostObject lh)
+            {
+                // Web IDL 3.9.1: a supported index is answered by the host's indexed getter without building a key string.
+                uint i = (uint)d;
+                if (i == d && i != uint.MaxValue && lh.TryGetIndexedFast(i, out JsValue iv))
+                {
+                    return iv;
+                }
+            }
             else if (o.Ref is string s)
             {
                 uint i = (uint)d;
@@ -842,6 +853,16 @@ internal static partial class Vm
         {
             tarr.SetByNumber(k.Num, v);
             return;
+        }
+
+        if (o.Ref is JsLegacyHostObject lh && k.IsNumber)
+        {
+            double d = k.Num;
+            uint i = (uint)d;
+            if (i == d && i != uint.MaxValue && lh.TrySetIndexedFast(i, v))
+            {
+                return;
+            }
         }
 
         if (o.IsNullish)

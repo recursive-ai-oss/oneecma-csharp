@@ -909,7 +909,7 @@ internal static class ScriptRunner
         }
 
         FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-        var f = new Frame(code, r) { Env = null, This = JsValue.FromObject(r.Global) };
+        var f = new Frame(code, r) { Env = null, This = JsValue.FromObject(r.GlobalThis) };
         return Vm.RunEntry(r.Agent, f);
     }
 }

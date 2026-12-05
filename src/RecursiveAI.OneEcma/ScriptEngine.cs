@@ -50,6 +50,12 @@ public sealed class ScriptEngineOptions
     /// </summary>
     public Action<ScriptEngine>? Configure { get; set; }
 
+    /// <summary>
+    /// Makes the global object of the engine's main realm (ECMA-262 9.6 InitializeHostDefinedRealm), for a host whose global is a platform object
+    /// such as a Window. Default null: an ordinary object. Like <see cref="Configure"/> it runs again for a replay, so it belongs in the world the host rebuilds.
+    /// </summary>
+    public JsGlobalFactory? CreateGlobal { get; set; }
+
     internal Recorder? ReplayRecorder { get; set; }
 
     internal bool TraceReplay { get; set; }
@@ -102,8 +108,15 @@ public sealed partial class ScriptEngine
         Agent? old = Agent.Enter(_agent);
         try
         {
-            _realm = Realm.Create(_agent);
+            JsGlobalFactory? createGlobal = options?.CreateGlobal;
+            _realm = Realm.Create(_agent, createGlobal is null ? null : rr =>
+            {
+                JsRealm host = HostRealmFor(rr);
+                host.BeginHostDefined();
+                return createGlobal(host);
+            });
             _agent.Realm = _realm;
+            _realm.HostRealm?.MarkReady();
         }
         finally
         {
@@ -142,7 +155,7 @@ public sealed partial class ScriptEngine
             }
 
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.Global) };
+            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
             JsValue v = Vm.RunEntry(_agent, frame);
             DrainJobs();
             return v;
@@ -183,14 +196,14 @@ public sealed partial class ScriptEngine
             }
 
             FunctionCode code = Compiler.CompileAsyncBody(pr);
-            var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.Global) };
+            var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.GlobalThis) };
             JsValue fn = Vm.RunEntry(_agent, frame);
             if (fn.Ref is ScriptFunction sf)
             {
                 sf.Code.IsBody = true;
             }
 
-            JsValue promise = Ops.Call(fn, JsValue.FromObject(_realm.Global), []);
+            JsValue promise = Ops.Call(fn, JsValue.FromObject(_realm.GlobalThis), []);
             DrainJobs();
             return promise;
         }, cancellationToken));

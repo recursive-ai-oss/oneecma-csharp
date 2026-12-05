@@ -15,7 +15,10 @@ public sealed partial class ScriptEngine
     private int _pendingHostOps;
 
     /// <summary>The engine's realm, as the low-level host API sees it: create values, define properties, call functions.</summary>
-    public JsRealm MainRealm => _mainRealm ??= new JsRealm(this, _realm);
+    public JsRealm MainRealm => _mainRealm ??= HostRealmFor(_realm);
+
+    /// <summary>The host-side view of an engine realm, created on first use for realms made by script (<c>$262.createRealm</c>, <c>ShadowRealm</c>).</summary>
+    internal JsRealm HostRealmFor(Realm r) => r.HostRealm ??= new JsRealm(this, r);
 
     /// <summary>Creates another realm in this engine: its own global object and its own copy of every built-in. Values pass between realms freely.</summary>
     /// <returns>The new realm.</returns>
@@ -24,6 +27,30 @@ public sealed partial class ScriptEngine
         NoteNotReplayable("a second realm was created");
         Realm r = Guard(() => Realm.Create(_agent), default);
         return new JsRealm(this, r);
+    }
+
+    /// <summary>
+    /// Creates another realm whose global object the host makes (ECMA-262 9.6 InitializeHostDefinedRealm): a Window, a worker global scope, any platform
+    /// object with its own prototype chain. The realm's other built-ins are installed on that object after <paramref name="createGlobal"/> returns.
+    /// </summary>
+    /// <param name="createGlobal">Makes the global object; see <see cref="JsGlobalFactory"/> for what exists while it runs.</param>
+    /// <returns>The new realm.</returns>
+    public JsRealm CreateRealm(JsGlobalFactory createGlobal)
+    {
+        ArgumentNullException.ThrowIfNull(createGlobal);
+        NoteNotReplayable("a second realm was created");
+        return Guard(() =>
+        {
+            JsRealm? host = null;
+            Realm r = Realm.Create(_agent, rr =>
+            {
+                host = HostRealmFor(rr);
+                host.BeginHostDefined();
+                return createGlobal(host);
+            });
+            host!.MarkReady();
+            return host;
+        }, default);
     }
 
     /// <summary>Installs an exported .NET type in the main realm; shorthand for <c>MainRealm.Install(type)</c>.</summary>
