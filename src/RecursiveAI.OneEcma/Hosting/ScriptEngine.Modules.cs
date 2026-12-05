@@ -49,7 +49,7 @@ public sealed partial class ScriptEngine
     public bool RunHostCompletions(CancellationToken cancellationToken = default) => PumpStep(null, cancellationToken, out _);
 
     /// <summary>The <see cref="JsRealm"/> wrapper of an inner realm: the main realm's own wrapper, so host objects installed on it are shared.</summary>
-    internal JsRealm RealmFor(Realm realm) => ReferenceEquals(realm, _realm) ? MainRealm : new JsRealm(this, realm);
+    internal JsRealm RealmFor(Realm realm) => JsRealmOf(realm) ?? MainRealm;
 
     private PromiseObject BeginImport(string specifier)
     {
@@ -60,7 +60,19 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>Called by a module load request the host finished off the engine's thread, or after <see cref="IJsHost.HostLoadImportedModule"/> returned.</summary>
-    internal void PostLoadCompletion(ModuleLoadRequest request, LoadOutcome outcome) => Post(() => DeliverPostedLoad(request, outcome));
+    internal void PostLoadCompletion(ModuleLoadRequest request, LoadOutcome outcome) => Post(() =>
+    {
+        // A host that owns the event loop runs the completion as a task of its own: it is handed over here, on the engine's thread, when the
+        // host pumps (RunHostCompletions), and delivered when the host runs it (HostJob.Run). Otherwise the pump delivers it at once.
+        if (_agent.JobHost is { } jobs && !_recorder.Replaying)
+        {
+            jobs.EnqueueModuleLoad(request.Realm, request.Id, () => DeliverPostedLoad(request, outcome));
+        }
+        else
+        {
+            DeliverPostedLoad(request, outcome);
+        }
+    });
 
     /// <summary>
     /// Continues a module load the host finished later. It runs script (parsing, linking and evaluating the module that arrived), so it is
