@@ -110,6 +110,9 @@ public sealed partial class JsInterface
 {
     private readonly JsInterfaceDefinition _def;
     private readonly LoggedHandler? _logged;
+
+    /// <summary>The members of this interface's prototypes that instances were read for, with the shapes they were found under (see <see cref="JsHostObject"/>).</summary>
+    internal MemberCache Members { get; } = new();
     private NativeFn? _construct;
     private readonly List<InstanceMember> _instanceMembers = [];
     private readonly HashSet<string> _unforgeableNames = [];
