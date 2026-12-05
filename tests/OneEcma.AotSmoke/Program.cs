@@ -153,6 +153,34 @@ if (runner.ToDisplayString(binary) != "4,1,0,SGk=")
     return 1;
 }
 
+// Structured clone between two engines, shared memory, and a terminate from another thread.
+var peer = new ScriptEngine();
+SerializedValue sent = runner.Serialize(runner.Evaluate("({ n: 1n, d: new Date(5), m: new Map([[1, [2]]]), t: new Uint8Array([1, 2]), e: new RangeError('x') })"));
+JsValue received = peer.Deserialize(SerializedValue.FromBytes(sent.ToArray()));
+peer.SetProperty(peer.Global, "msg", received);
+if (peer.ToDisplayString(peer.Evaluate("[msg.n, msg.d.getTime(), msg.m.get(1), msg.t, msg.e.name].join()")) != "1,5,2,1,2,RangeError")
+{
+    Console.Error.WriteLine("smoke: structured clone gave something else");
+    return 1;
+}
+
+var stopper = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { Fuel = long.MaxValue / 2 } });
+stopper.DefineGlobalFunction("go", 0, (_, _) =>
+{
+    var killer = new Thread(stopper.Terminate);
+    killer.Start();
+    return default;
+});
+try
+{
+    stopper.Evaluate("go(); for (;;) {}");
+    Console.Error.WriteLine("smoke: terminate did not stop the loop");
+    return 1;
+}
+catch (JsLimitException e) when (e.Kind == LimitKind.Terminated)
+{
+}
+
 // The Intl objects of the JavaScript layer: option reading, services and locale data under NativeAOT.
 JsValue intlJs = runner.Evaluate(
     "new Intl.NumberFormat('de', { style: 'currency', currency: 'EUR' }).format(1234.5) + '|'" +

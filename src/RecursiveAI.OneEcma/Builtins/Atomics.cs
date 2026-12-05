@@ -450,6 +450,7 @@ internal static class AtomicsBuiltin
         }
 
         int n = 0;
+        List<SharedWaiter>? settle = null;
         lock (block.Gate)
         {
             for (int i = 0; i < block.Waiters.Count && n < count;)
@@ -464,15 +465,24 @@ internal static class AtomicsBuiltin
                 block.Waiters.RemoveAt(i);
                 w.Notified = true;
                 n++;
-                if (w.Promise is { } p)
+                if (w.Promise is not null)
                 {
-                    Settle(self, w, p, "ok");
+                    (settle ??= []).Add(w);
                 }
             }
 
             if (n > 0)
             {
                 Monitor.PulseAll(block.Gate);
+            }
+        }
+
+        // Queuing the resolutions can run host code (the job-queue hook), so it happens outside the block's monitor.
+        if (settle is not null)
+        {
+            foreach (SharedWaiter w in settle)
+            {
+                Settle(self, w, w.Promise!, "ok");
             }
         }
 
