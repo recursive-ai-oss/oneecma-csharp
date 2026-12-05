@@ -42,16 +42,11 @@ internal sealed class ResolvedLocale
 /// <summary>
 /// Locale negotiation (ECMA-402 section 9): CanonicalizeLocaleList, LookupMatcher, BestFitMatcher (the same
 /// algorithm, which the spec allows), ResolveLocale, SupportedLocales and GetOption helpers.
-/// The set of available locales is the six supported ones plus their language parents; there is no ambient
+/// The available locales are those CLDR ships data for (see <see cref="CldrData"/>); there is no ambient
 /// default, the host passes the default locale in.
 /// </summary>
 internal static class LocaleResolver
 {
-    /// <summary>The available locales: a bare language is available when a supported locale has it, a regional tag only when it is supported itself.</summary>
-    internal static readonly string[] AvailableLocales = ["de", "en", "en-GB", "en-US", "es", "es-US", "fr", "pt", "pt-BR"];
-
-    private static readonly HashSet<string> AvailableSet = new(AvailableLocales, StringComparer.Ordinal);
-
     /// <summary>CanonicalizeLocaleList (9.2.1) for a list of tags: validates, canonicalizes and removes duplicates, keeping order.</summary>
     /// <exception cref="IntlException">A tag is not structurally valid (RangeError).</exception>
     internal static List<string> CanonicalizeLocaleList(IEnumerable<string> tags)
@@ -73,13 +68,32 @@ internal static class LocaleResolver
         return id.Canonicalize().ToString();
     }
 
+    /// <summary>
+    /// A locale is available when CLDR has it (stored or default content), or when its likely-subtags
+    /// expansion is one: <c>zh-TW</c> is available because <c>zh-Hant-TW</c> is.
+    /// </summary>
+    private static bool IsAvailable(string candidate)
+    {
+        if (CldrData.IsKnownLocale(candidate))
+        {
+            return true;
+        }
+
+        LocaleId? id = LocaleId.Parse(candidate);
+        return id is { Region: not null } && id.Script is null && CldrData.IsKnownLocale(id.Maximize().ToString());
+    }
+
+    // Collator data exists for the locales that have a CLDR collation file of their own (de, zh-Hant, sr-Latn); the others use the default locale.
+    private static bool CollationAvailable(string candidate) =>
+        candidate != "und" && CldrData.Supplemental.KindOf("collationTailoring", candidate) == TreeKind.Object;
+
     /// <summary>BestAvailableLocale (9.2.2): truncates the tag until an available locale matches.</summary>
-    internal static string? BestAvailableLocale(string locale)
+    internal static string? BestAvailableLocale(string locale, string? service = null)
     {
         string candidate = locale;
         while (true)
         {
-            if (AvailableSet.Contains(candidate))
+            if (service == "Collator" ? CollationAvailable(candidate) : IsAvailable(candidate))
             {
                 return candidate;
             }
@@ -103,12 +117,12 @@ internal static class LocaleResolver
     /// LookupMatcher (9.2.3) and BestFitMatcher (9.2.4, equal to lookup here) for one requested list.
     /// </summary>
     /// <returns>The matched available locale and the Unicode extension of the request that matched (or empty); null locale when none.</returns>
-    internal static (string? Locale, string Extension) Match(IReadOnlyList<string> requested)
+    internal static (string? Locale, string Extension) Match(IReadOnlyList<string> requested, string? service = null)
     {
         foreach (string locale in requested)
         {
             (string noExt, string ext) = SplitUnicodeExtension(locale);
-            string? available = BestAvailableLocale(noExt);
+            string? available = BestAvailableLocale(noExt, service);
             if (available is not null)
             {
                 return (available, ext);
@@ -192,6 +206,7 @@ internal static class LocaleResolver
     /// ResolveLocale (9.2.7). <paramref name="keyData"/> returns, for a data locale and key, the supported
     /// values with the default first. <paramref name="options"/> holds option-supplied keyword values.
     /// </summary>
+    /// <param name="service">The constructor name when its data is narrower than the locale set (<c>Collator</c>), else null.</param>
     /// <param name="requested">Canonicalized requested locales (CanonicalizeLocaleList output).</param>
     /// <param name="relevantKeys">The extension keys the service uses (for example <c>nu</c>).</param>
     /// <param name="options">Values for those keys given as options (null entries mean undefined).</param>
@@ -202,10 +217,11 @@ internal static class LocaleResolver
         string[] relevantKeys,
         IReadOnlyDictionary<string, string?> options,
         Func<string, string, string[]> keyData,
-        string defaultLocale)
+        string defaultLocale,
+        string? service = null)
     {
-        (string? found, string extension) = Match(requested);
-        found ??= BestAvailableLocale(defaultLocale) ?? "en-US";
+        (string? found, string extension) = Match(requested, service);
+        found ??= BestAvailableLocale(defaultLocale, service) ?? BestAvailableLocale(defaultLocale) ?? "en-US";
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var supported = new List<KeyValuePair<string, string>>();
         foreach (string key in relevantKeys)
@@ -321,12 +337,12 @@ internal static class LocaleResolver
     /// <summary>
     /// SupportedLocales (9.2.10) with the lookup matcher: the requested locales an available locale serves.
     /// </summary>
-    internal static List<string> SupportedLocales(IReadOnlyList<string> requested)
+    internal static List<string> SupportedLocales(IReadOnlyList<string> requested, string? service = null)
     {
         var result = new List<string>();
         foreach (string locale in requested)
         {
-            if (BestAvailableLocale(SplitUnicodeExtension(locale).WithoutExtension) is not null)
+            if (BestAvailableLocale(SplitUnicodeExtension(locale).WithoutExtension, service) is not null)
             {
                 result.Add(locale);
             }

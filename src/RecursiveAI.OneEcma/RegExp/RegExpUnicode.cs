@@ -215,6 +215,9 @@ internal static class RegExpUnicode
         return false;
     }
 
+    /// <summary>The script names (short and long) with the table index each resolves to.</summary>
+    internal static IReadOnlyDictionary<string, int> ScriptNames => Data.ScriptByName;
+
     /// <summary>True if <paramref name="name"/> names a property of strings (so the caller can word the error).</summary>
     internal static bool IsStringsPropertyName(string name) => Data.StringsByName.ContainsKey(name);
 

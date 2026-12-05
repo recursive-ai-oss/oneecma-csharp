@@ -123,14 +123,3 @@ built-ins/Atomics/waitAsync/value-not-equal-agent.js | host-limited: uses $262.a
 built-ins/Atomics/waitAsync/waiterlist-block-indexedposition-wake.js | host-limited: uses $262.agent (several agents), and the engine runs one agent
 built-ins/Atomics/waitAsync/was-woken-before-timeout.js | host-limited: uses $262.agent (several agents), and the engine runs one agent
 
-# intl
-# Intl (ECMA-402) failures that follow from the data the engine carries: Gregorian calendar and six locales.
-intl402/DateTimeFormat/canonicalize-calendar.js | needs the islamic-civil calendar (Gregorian only)
-intl402/DateTimeFormat/prototype/formatToParts/chinese-calendar-dates.js | needs the chinese calendar and relatedYear (Gregorian only)
-intl402/DateTimeFormat/prototype/formatToParts/related-year.js | needs the chinese calendar and relatedYear (Gregorian only)
-intl402/DateTimeFormat/prototype/formatToParts/pattern-on-calendar.js | needs non-Gregorian calendars
-intl402/DateTimeFormat/prototype/formatRangeToParts/chinese-calendar-dates.js | needs the chinese calendar and relatedYear (Gregorian only)
-intl402/DateTimeFormat/prototype/formatRangeToParts/dangi-calendar-dates.js | needs the dangi calendar and relatedYear (Gregorian only)
-intl402/DateTimeFormat/prototype/formatRangeToParts/pattern-on-calendar.js | needs non-Gregorian calendars
-intl402/DateTimeFormat/prototype/resolvedOptions/resolved-calendar-unicode-extensions-and-options.js | needs the iso8601 calendar (Gregorian only)
-intl402/Segmenter/constructor/constructor/locales-valid.js | asks for the sr locale, which is outside the six supported locales

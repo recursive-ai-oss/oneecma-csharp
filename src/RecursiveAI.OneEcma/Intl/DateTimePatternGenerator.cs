@@ -344,10 +344,12 @@ internal sealed class DateTimePatternGenerator
     private readonly string[] _appendItems = new string[DateSkeleton.FieldCount];
     private readonly string[] _dateTimeGlue = new string[4];   // full, long, medium, short
     private readonly string[] _rangeGlue = new string[4];      // the same without the "at" wording, used between a date and a time interval
-    private readonly string _decimal;
+    /// <summary>Stands for the decimal separator in a generated pattern; the formatter writes the symbol of its numbering system.</summary>
+    internal const char DecimalPlaceholder = '\uE000';
+
     private readonly string[] _fieldNames = new string[DateSkeleton.FieldCount];
 
-    private DateTimePatternGenerator(DataTree data)
+    private DateTimePatternGenerator(DataTree data, CalendarData cal)
     {
         var byKey = new Dictionary<string, int>(StringComparer.Ordinal);
         void Add(string skeletonText, string pattern, bool overwrite)
@@ -379,14 +381,14 @@ internal sealed class DateTimePatternGenerator
         {
             foreach (string kind in new[] { "dateFormats", "timeFormats" })
             {
-                if (data.GetString("gregorian", kind, style) is { } p)
+                if (cal.GetString(kind, style) is { } p)
                 {
                     Add(DateSkeleton.FromTokens(PatternToken.Parse(p)).Key(), p, false);
                 }
             }
         }
 
-        foreach (string key in data.GetKeys("gregorian", "dateTimeFormats", "availableFormats"))
+        foreach (string key in cal.GetOwnKeys("dateTimeFormats", "availableFormats"))
         {
             // "-alt-*" variants are alternative spellings and "-count-*" entries belong to week-based patterns, none of which an option set asks for.
             if (key.Contains("-alt-", StringComparison.Ordinal) || key.Contains("-count-", StringComparison.Ordinal))
@@ -394,7 +396,7 @@ internal sealed class DateTimePatternGenerator
                 continue;
             }
 
-            if (data.GetString("gregorian", "dateTimeFormats", "availableFormats", key) is { } p)
+            if (cal.GetString("dateTimeFormats", "availableFormats", key) is { } p)
             {
                 Add(key, p, true);
             }
@@ -412,15 +414,15 @@ internal sealed class DateTimePatternGenerator
         for (int i = 0; i < 4; i++)
         {
             // The "at time" patterns join a date and a time into one phrase ("July 4, 2024 at 3:00 PM").
-            _dateTimeGlue[i] = data.GetString("gregorian", "dateTimeFormats-atTime", "standard", styles[i]) ?? data.GetString("gregorian", "dateTimeFormats", styles[i]) ?? "{1} {0}";
-            _rangeGlue[i] = data.GetString("gregorian", "dateTimeFormats", styles[i]) ?? "{1} {0}";
+            _dateTimeGlue[i] = cal.GetString("dateTimeFormats-atTime", "standard", styles[i]) ?? cal.GetString("dateTimeFormats", styles[i]) ?? "{1} {0}";
+            _rangeGlue[i] = cal.GetString("dateTimeFormats", styles[i]) ?? "{1} {0}";
         }
 
         // Fields CLDR has no append pattern for (day period, fractional seconds, ...) use the root pattern.
         string?[] names = ["Era", "Year", "Quarter", "Month", "Week", null, "Day-Of-Week", null, null, "Day", null, "Hour", "Minute", "Second", null, "Timezone"];
         for (int i = 0; i < _appendItems.Length; i++)
         {
-            _appendItems[i] = (names[i] is { } n ? data.GetString("gregorian", "dateTimeFormats", "appendItems", n) : null) ?? "{0} ├{2}: {1}┤";
+            _appendItems[i] = (names[i] is { } n ? cal.GetString("dateTimeFormats", "appendItems", n) : null) ?? "{0} ├{2}: {1}┤";
         }
 
         for (int i = 0; i < _fieldNames.Length; i++)
@@ -428,7 +430,6 @@ internal sealed class DateTimePatternGenerator
             _fieldNames[i] = (FieldKeys[i] is { } key ? data.GetString("dateFields", key, "displayName") : null) ?? "F" + (i).ToString(NumberFormatInfo.InvariantInfo);
         }
 
-        _decimal = data.GetString("numbers", "symbols-numberSystem-latn", "decimal") ?? ".";
     }
 
     private static char FirstChar(DateSkeleton s)
@@ -444,8 +445,13 @@ internal sealed class DateTimePatternGenerator
         return '\0';
     }
 
-    internal static DateTimePatternGenerator For(string dataLocale) =>
-        Cache.GetOrAdd(dataLocale, static l => new DateTimePatternGenerator(CldrData.GetLocale(l)));
+    internal static DateTimePatternGenerator For(string dataLocale, string calendarId = "gregory") =>
+        Cache.GetOrAdd(dataLocale + "|" + calendarId, static key =>
+        {
+            int bar = key.IndexOf('|', StringComparison.Ordinal);
+            DataTree data = CldrData.GetLocale(key[..bar]);
+            return new DateTimePatternGenerator(data, CalendarData.For(data, key[(bar + 1)..]));
+        });
 
     /// <summary>
     /// The best pattern for a skeleton (for example <c>yMMMdhm</c>). Hour widths follow the request.
@@ -463,7 +469,10 @@ internal sealed class DateTimePatternGenerator
         string best = BestRaw(request, -1, out int missing, out int extra, out DateSkeleton specified, out string pattern) ? pattern : "";
         if (missing == 0 && extra == 0)
         {
-            return Adjust(best, request, specified, false);
+            string exact = Adjust(best, request, specified, false);
+            return request.Chars[DateSkeleton.Hour] == 'H' && request.FieldMask == ((1 << DateSkeleton.Hour) | (1 << DateSkeleton.Zone))
+                ? HourWithZone(request, exact)
+                : exact;
         }
 
         int needed = request.FieldMask;
@@ -584,6 +593,54 @@ internal sealed class DateTimePatternGenerator
         return result;
     }
 
+    /// <summary>
+    /// A 24-hour time with only a time zone name: the plain hour pattern with the zone joined by the locale's time zone append
+    /// item, not the combined hour-and-zone pattern. Reference output (Node 24 with ICU 78) gives <c>04 GMT-5</c> where the
+    /// combined pattern would add an hour abbreviation (<c>04h GMT-5</c>); the hour width is the one of the locale's hour-and-minute pattern.
+    /// </summary>
+    private string HourWithZone(DateSkeleton request, string combined)
+    {
+        PatternToken? zone = null;
+        int hourWidth = 0;
+        foreach (PatternToken t in PatternToken.Parse(combined))
+        {
+            if (t.IsField && DateSkeleton.FieldOf(t.Letter) == DateSkeleton.Zone)
+            {
+                zone = t;
+            }
+        }
+
+        if (zone is null)
+        {
+            return combined;
+        }
+
+        // The hour width is the one the locale's own hour-and-minute pattern uses.
+        foreach (PatternToken t in PatternToken.Parse(GetBestPattern("Hm")))
+        {
+            if (t.IsField && t.Letter == 'H')
+            {
+                hourWidth = t.Count;
+            }
+        }
+
+        var sb = new StringBuilder();
+        foreach (PatternToken t in PatternToken.Parse(GetBestPattern(new string('H', request.Lengths[DateSkeleton.Hour]))))
+        {
+            if (!t.IsField)
+            {
+                PatternToken.AppendLiteral(sb, t.Literal);
+            }
+            else
+            {
+                sb.Append(t.Letter, t.Letter == 'H' && hourWidth > 0 ? hourWidth : t.Count);
+            }
+        }
+
+        string zoneText = new(zone.Value.Letter, zone.Value.Count);
+        return _appendItems[DateSkeleton.Zone].Replace("{0}", sb.ToString(), StringComparison.Ordinal).Replace("{1}", zoneText, StringComparison.Ordinal);
+    }
+
     private static readonly string?[] FieldKeys = ["era", "year", "quarter", "month", "week", "weekOfMonth", "weekday", "dayOfYear", "weekdayOfMonth", "day", "dayperiod", "hour", "minute", "second", null, "zone"];
 
     /// <summary>The localized field name from <c>dateFields</c> as a quoted literal for use inside a pattern.</summary>
@@ -599,7 +656,7 @@ internal sealed class DateTimePatternGenerator
     /// A field keeps the width the CLDR pattern chose when the candidate's own skeleton already had the requested width, or
     /// when exactly one of the two is numeric; the hour field takes the requested width.
     /// </summary>
-    private string Adjust(string pattern, DateSkeleton request, DateSkeleton specified, bool fixFraction)
+    private static string Adjust(string pattern, DateSkeleton request, DateSkeleton specified, bool fixFraction)
     {
         var sb = new StringBuilder();
         foreach (PatternToken t in PatternToken.Parse(pattern))
@@ -622,7 +679,7 @@ internal sealed class DateTimePatternGenerator
             if (fixFraction && f == DateSkeleton.Second)
             {
                 sb.Append(t.Letter, t.Count);
-                PatternToken.AppendLiteral(sb, _decimal);
+                PatternToken.AppendLiteral(sb, DecimalPlaceholder.ToString());
                 sb.Append(request.Chars[DateSkeleton.Fraction], request.Lengths[DateSkeleton.Fraction]);
                 continue;
             }

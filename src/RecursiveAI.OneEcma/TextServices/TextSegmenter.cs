@@ -22,8 +22,8 @@ internal enum SegmentGranularity
 /// once. Nothing allocates. Lone surrogates are treated as code points of class Other.
 /// </summary>
 /// <remarks>
-/// Deliberate limits: boundaries are the default rules of UAX #29, without locale tailoring and without
-/// the dictionary segmentation ICU applies to Han, Thai, Lao, Khmer and Burmese, so such text breaks the
+/// Deliberate limits: boundaries are the default rules of UAX #29, without locale tailoring; the dictionary
+/// segmentation of Han, Thai, Lao, Khmer and Burmese is opt-in (DictionarySegmenter), and without it such text breaks the
 /// way the plain rules say. No sentence-break suppression lists are applied (see docs/text-services.md).
 /// </remarks>
 internal static class TextSegmenter
@@ -36,9 +36,10 @@ internal static class TextSegmenter
     /// <param name="text">The text.</param>
     /// <param name="start">A boundary of the same granularity (0, or a value returned earlier).</param>
     /// <param name="granularity">The boundary type.</param>
+    /// <param name="dictionary">True to split Thai, Lao, Khmer, Burmese and Han/kana text with the word lists (the Intl.Segmenter behaviour); false for the plain UAX #29 rules.</param>
     /// <param name="isWordLike">For words: true when the segment contains a letter, number, kana or ideograph (ECMA-402 <c>isWordLike</c>); false otherwise.</param>
     /// <returns>The end offset, greater than <paramref name="start"/> unless it is at the end of the text.</returns>
-    internal static int NextBoundary(ReadOnlySpan<char> text, int start, SegmentGranularity granularity, out bool isWordLike)
+    internal static int NextBoundary(ReadOnlySpan<char> text, int start, SegmentGranularity granularity, out bool isWordLike, bool dictionary = false)
     {
         isWordLike = false;
         if (start >= text.Length)
@@ -49,19 +50,19 @@ internal static class TextSegmenter
         return granularity switch
         {
             SegmentGranularity.Grapheme => NextGrapheme(text, start),
-            SegmentGranularity.Word => NextWord(text, start, out isWordLike),
+            SegmentGranularity.Word => NextWord(text, start, dictionary, out isWordLike),
             _ => NextSentence(text, start),
         };
     }
 
     /// <summary>An enumerator over the segments of a text.</summary>
-    internal static SegmentEnumerator Enumerate(ReadOnlySpan<char> text, SegmentGranularity granularity) => new(text, granularity);
+    internal static SegmentEnumerator Enumerate(ReadOnlySpan<char> text, SegmentGranularity granularity, bool dictionary = false) => new(text, granularity, dictionary);
 
     /// <summary>
     /// Finds the segment that contains a UTF-16 index (ECMA-402 <c>Segments.prototype.containing</c>), scanning from the start of the text.
     /// </summary>
     /// <returns>False when <paramref name="index"/> is outside the text.</returns>
-    internal static bool TryFindSegment(ReadOnlySpan<char> text, int index, SegmentGranularity granularity, out int start, out int end, out bool isWordLike)
+    internal static bool TryFindSegment(ReadOnlySpan<char> text, int index, SegmentGranularity granularity, out int start, out int end, out bool isWordLike, bool dictionary = false)
     {
         start = 0;
         end = 0;
@@ -73,7 +74,7 @@ internal static class TextSegmenter
 
         while (start < text.Length)
         {
-            end = NextBoundary(text, start, granularity, out isWordLike);
+            end = NextBoundary(text, start, granularity, out isWordLike, dictionary);
             if (index < end)
             {
                 return true;
@@ -205,12 +206,30 @@ internal static class TextSegmenter
 
     private static bool IsIgnorable(WordBreak w) => w is WordBreak.Extend or WordBreak.Format or WordBreak.ZWJ;
 
-    private static int NextWord(ReadOnlySpan<char> text, int start, out bool isWordLike)
+    private static int NextWord(ReadOnlySpan<char> text, int start, bool dictionary, out bool isWordLike)
     {
         BreakData data = Data;
         int cp = Utf16.CodePointAt(text, start, out int len);
         int pos = start + len;
         WordBreak raw = data.WordBreakOf(cp);
+
+        // Dictionary scripts: the word comes from the word list (our matcher, see DictionarySegmenter); text of
+        // any other script stops where a dictionary script begins.
+        int dictClass = dictionary ? DictionarySegmenter.ClassOf(cp) : 0;
+        if (dictClass != 0 && raw != WordBreak.Numeric)
+        {
+            int wordEnd = DictionarySegmenter.NextWordEnd(text, start, dictClass);
+            isWordLike = false;
+            for (int q = start; q < wordEnd;)
+            {
+                int c = Utf16.CodePointAt(text, q, out int l);
+                WordBreak w = data.WordBreakOf(c);
+                isWordLike |= IsWordLikeChar(w, c) || DictionarySegmenter.IsLetter(w, c);
+                q += l;
+            }
+
+            return wordEnd;
+        }
 
         // p1 and p2 are the classes of the last two characters once Extend, Format and ZWJ are folded into
         // their base (WB4); a run that starts the text or follows a line break stands for itself.
@@ -223,7 +242,8 @@ internal static class TextSegmenter
         {
             int next = Utf16.CodePointAt(text, pos, out int nlen);
             WordBreak n = data.WordBreakOf(next);
-            if (WordBreakBetween(data, text, raw, n, next, pos + nlen, p1, p2, ri))
+            if ((dictionary && n != WordBreak.Numeric && DictionarySegmenter.ClassOf(next) != 0 && !IsIgnorable(n))
+                || WordBreakBetween(data, text, raw, n, next, pos + nlen, p1, p2, ri))
             {
                 return pos;
             }
@@ -559,10 +579,12 @@ internal ref struct SegmentEnumerator
 {
     private readonly ReadOnlySpan<char> _text;
     private readonly SegmentGranularity _granularity;
+    private readonly bool _dictionary;
     private int _end;
 
-    internal SegmentEnumerator(ReadOnlySpan<char> text, SegmentGranularity granularity)
+    internal SegmentEnumerator(ReadOnlySpan<char> text, SegmentGranularity granularity, bool dictionary)
     {
+        _dictionary = dictionary;
         _text = text;
         _granularity = granularity;
         _end = 0;
@@ -581,7 +603,7 @@ internal ref struct SegmentEnumerator
             return false;
         }
 
-        _end = TextSegmenter.NextBoundary(_text, start, _granularity, out bool wordLike);
+        _end = TextSegmenter.NextBoundary(_text, start, _granularity, out bool wordLike, _dictionary);
         Current = new TextSegment(start, _end, wordLike);
         return true;
     }

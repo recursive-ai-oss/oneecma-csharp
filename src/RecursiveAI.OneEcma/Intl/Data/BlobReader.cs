@@ -14,6 +14,7 @@ internal struct BlobReader
     internal const byte KindCollation = 3;
     internal const byte KindBreaks = 4;
     internal const byte KindNormalization = 5;
+    internal const byte KindDictionary = 6;
 
     private readonly byte[] _data;
 

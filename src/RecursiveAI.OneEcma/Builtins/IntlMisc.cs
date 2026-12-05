@@ -254,7 +254,7 @@ internal static partial class IntlJs
                 return default;
             }
 
-            if (!TextSegmenter.TryFindSegment(st.Input, (int)n, st.Granularity, out int start, out int end, out bool wordLike))
+            if (!TextSegmenter.TryFindSegment(st.Input, (int)n, st.Granularity, out int start, out int end, out bool wordLike, dictionary: true))
             {
                 return default;
             }
@@ -278,7 +278,7 @@ internal static partial class IntlJs
 
             Agent.Current.Tick();
             int start = st.Position;
-            int end = TextSegmenter.NextBoundary(st.Input, start, st.Granularity, out bool wordLike);
+            int end = TextSegmenter.NextBoundary(st.Input, start, st.Granularity, out bool wordLike, dictionary: true);
             st.Position = end;
             return JsValue.FromObject(Ops.CreateIterResult(SegmentData(r, st.Input, st.Granularity, start, end, wordLike), false));
         });
