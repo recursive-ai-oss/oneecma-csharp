@@ -52,7 +52,7 @@ internal sealed partial class Compiler
                     StoreIdent(id.Name);
                     if (discard)
                     {
-                        Jump(Op.Jmp, end);
+                        // The short-circuit path reaches `end` holding the value, so the storing path must hold one too: both then drop it.
                         Emit(Op.PushUndef);
                     }
 
