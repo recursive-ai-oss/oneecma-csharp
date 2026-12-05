@@ -99,6 +99,13 @@ internal sealed class Shape
 
     }
 
+    /// <summary>
+    /// Counts in-place changes of a dictionary shape that can alter what a lookup finds (a key added, removed or reconfigured, slots
+    /// compacted, the prototype replaced). A cache that remembers a prototype-chain hit compares it along with the shape reference, since an
+    /// ordinary shape is replaced by a new one on every such change and so stays at zero.
+    /// </summary>
+    internal int Version;
+
     internal Shape? Parent { get; }
 
     internal PropertyKey Key { get; }
@@ -202,6 +209,7 @@ internal sealed class Shape
             return;
         }
 
+        Version++;
         _shared = null;
         var list = new List<DictEntry>(Math.Max(16, s.Keys.Length));
         for (int i = 0; i < Count; i++)
@@ -227,6 +235,7 @@ internal sealed class Shape
         int i = Count;
         if (i < s.Keys.Length && s.Flags[i] == flags && s.Keys[i].Equals(key))
         {
+            Version++;
             Count++;
             _live++;
             if (StartsWithDigit(key))
@@ -349,6 +358,7 @@ internal sealed class Shape
 
             // A shape that starts out empty and pending allocates its table when the first property arrives.
             _entries ??= [];
+            Version++;
             if (_dictIndex is not null)
             {
                 _dictIndex[key] = _entries.Count;
@@ -408,6 +418,7 @@ internal sealed class Shape
         }
 
         // The key index is built when a lookup needs it: an object that is only ever asked for one method never pays for a hash table.
+        Version++;
         _entries ??= new List<DictEntry>(16);
         int slot = _entries.Count;
         if (_dictIndex is not null)
@@ -584,6 +595,7 @@ internal sealed class Shape
     internal void SetFlags(int slot, PropFlags flags)
     {
         Unshare();
+        Version++;
         DictEntry e = _entries![slot];
         e.Flags = flags;
         _entries[slot] = e;
@@ -592,6 +604,7 @@ internal sealed class Shape
     internal void Remove(int slot)
     {
         Unshare();
+        Version++;
         DictEntry e = _entries![slot];
         e.Deleted = true;
         _entries[slot] = e;
@@ -609,6 +622,7 @@ internal sealed class Shape
     internal int[] Compact()
     {
         Unshare();
+        Version++;
         var map = new List<int>(_live);
         var ne = new List<DictEntry>(_live);
         EnsureIndex().Clear();
@@ -632,6 +646,7 @@ internal sealed class Shape
     {
         if (IsDictionary)
         {
+            Version++;
             Proto = proto;
             return this;
         }
