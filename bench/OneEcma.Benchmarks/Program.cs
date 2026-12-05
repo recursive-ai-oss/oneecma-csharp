@@ -14,6 +14,13 @@ internal static class Program
             return;
         }
 
+        // An optional trailing "friendly" selects friendly mode for the `once` and `loop` commands.
+        ExecutionMode mode = args.Length > 0 && args[^1] == "friendly" ? ExecutionMode.Friendly : ExecutionMode.Fast;
+        if (mode == ExecutionMode.Friendly)
+        {
+            args = args[..^1];
+        }
+
         if (args.Length == 3 && args[0] == "once")
         {
             // One fresh-engine run of one row in this process, so an outer `time -v` reports its peak resident memory.
@@ -25,7 +32,7 @@ internal static class Program
             }
             else
             {
-                var engine = new ScriptEngine();
+                var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
                 result = engine.ToDisplayString(engine.Evaluate(src));
             }
 
@@ -55,7 +62,7 @@ internal static class Program
             int count = int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture);
             for (int i = 0; i < count; i++)
             {
-                new ScriptEngine().Evaluate(source);
+                new ScriptEngine(new ScriptEngineOptions { Mode = mode }).Evaluate(source);
             }
 
             Console.WriteLine((clock.Elapsed.TotalMilliseconds / count).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " ms/run");
