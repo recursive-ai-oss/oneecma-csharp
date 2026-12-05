@@ -272,9 +272,35 @@ internal sealed class Agent
 
     internal bool StopRequested => Volatile.Read(ref _stopRequest) != 0;
 
+    internal bool InterruptPending => Volatile.Read(ref _stopRequest) == 1;
+
+    /// <summary>Withdraws a pending interrupt (not a termination); true when there was one.</summary>
+    internal bool ClearInterrupt() => Interlocked.CompareExchange(ref _stopRequest, 0, 1) == 1;
+
+    // How many stop checks this engine has made. A stop is logged with its number, and a replay stops at the same check.
+    private long _stopChecks;
+
     /// <summary>Throws the termination limit when a stop was requested; an interrupt is consumed by the throw.</summary>
     internal void CheckStop()
     {
+        long n = ++_stopChecks;
+        if (Recorder is { Reader: { } reader })
+        {
+            // A replay is never asked to stop by a thread; it stops where the recording did.
+            if (reader.Peek == LogTag.Stop)
+            {
+                long at = reader.PeekVarintAfterTag();
+                if (n >= (at >> 1))
+                {
+                    reader.Tag();
+                    reader.Varint();
+                    throw Limit(LimitKind.Terminated, (at & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+                }
+            }
+
+            return;
+        }
+
         int s = Volatile.Read(ref _stopRequest);
         if (s == 0)
         {
@@ -286,7 +312,28 @@ internal sealed class Agent
             Interlocked.CompareExchange(ref _stopRequest, 0, 1);
         }
 
+        if (Recorder is { } rec)
+        {
+            if (rec.Deferring)
+            {
+                rec.Log.MarkNotReplayable("a stop request ended script inside a host call");
+            }
+            else
+            {
+                rec.Log.Tag(LogTag.Stop);
+                rec.Log.Varint((ulong)((n << 1) | (s == 2 ? 1L : 0L)));
+            }
+        }
+
         throw Limit(LimitKind.Terminated, s == 2 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+    }
+
+    /// <summary>Drops the jobs the engine's own queue still holds, as a browser does when it kills a runaway script; a host-owned queue is the host's to clear.</summary>
+    internal void DropJobs()
+    {
+        Release((long)Jobs.Count * JobBytes);
+        Jobs.Clear();
+        UnhandledRejections.Clear();
     }
 
     /// <summary>Spends one unit; at the end of a chunk polls the clock and cancellation.</summary>
@@ -630,6 +677,8 @@ internal sealed class Agent
         {
             while (Jobs.Count > 0)
             {
+                // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
+                CheckStop();
                 Action job = Jobs.Dequeue();
                 Release(JobBytes); // the queue holds a job only until it runs
                 Tick();

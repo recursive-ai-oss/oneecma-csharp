@@ -296,6 +296,9 @@ internal enum LogTag : byte
     /// <summary>The wait named by the last <see cref="Await"/> event ended with a value.</summary>
     AwaitEnd = 30,
 
+    /// <summary>A stop request ended the run: the stop check's number shifted left by one, low bit set for a termination.</summary>
+    Stop = 31,
+
     /// <summary>The next or previous time zone transition the host reported.</summary>
     ZoneTransition = 40,
 }
