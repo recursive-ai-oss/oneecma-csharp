@@ -20,6 +20,15 @@ public sealed class HostAllocationReplayTests
             realm.DefineData(o, "items", JsValue.FromObject(realm.NewArray([JsValue.FromNumber(1), JsValue.FromNumber(2)])));
             return JsValue.FromObject(o);
         });
+
+        // A task that is already complete: the objects its result builds are charged once, when it settles, in the recording and the replay.
+        e.DefineGlobalFunction("hostTask", 1, (_, _) => JsMarshal.FromTask(e.MainRealm, "hostTask", () => Task.FromResult(1), (realm, n) =>
+        {
+            JsObject o = realm.NewObject();
+            realm.DefineData(o, "id", JsValue.FromNumber(n));
+            realm.DefineData(o, "items", JsValue.FromObject(realm.NewArray([JsValue.FromNumber(1), JsValue.FromNumber(2)])));
+            return JsValue.FromObject(o);
+        }));
     }
 
     private static EngineLimits Limits() => new() { Fuel = 300_000, MaxAllocatedBytes = 1 << 20, MaxCallDepth = 2000 };
@@ -45,6 +54,7 @@ public sealed class HostAllocationReplayTests
     [Theory]
     [InlineData("async function g() { const a = await Promise.resolve(hostObj()); g(); return a.idd.toString(); } g();")]
     [InlineData("async function g() { const a = await Promise.resolve(hostObj()); return a.idd.toStrin = g(); } g();")]
+    [InlineData("async function f(n) { const o = await hostTask(n); return o.nope([f(0), f(1)]); } return await Promise.all([f(0), f(1)]);")]
     public void ARecursiveAsyncFunctionThatReadsHostObjectsReplaysToTheSameOutcome(string source)
     {
         var engine = new ScriptEngine(new ScriptEngineOptions { Limits = Limits(), Configure = Configure, ThrowOnUnhandledRejection = false });

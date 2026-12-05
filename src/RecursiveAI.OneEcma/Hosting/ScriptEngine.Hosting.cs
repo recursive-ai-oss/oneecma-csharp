@@ -60,7 +60,7 @@ public sealed partial class ScriptEngine
 
     internal void ChargeAllocation(long bytes)
     {
-        if (_agent.Recorder is { Replaying: false, InHostFn: true, HostFnNotRerun: true })
+        if (_agent.Recorder is { Replaying: false, HostFnNotRerun: true })
         {
             return;
         }

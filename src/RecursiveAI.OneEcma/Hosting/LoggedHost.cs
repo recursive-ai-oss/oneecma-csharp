@@ -607,7 +607,9 @@ internal sealed class Recorder
             PendingSites.Remove(id, out (string Member, List<StackFrameInfo> Frames) site);
             try
             {
-                JsValue v = ReadOutcome(r, site.Member ?? "task", Agent.Current.Realm, out bool opaque, out _, site.Frames);
+                // Building the recorded value is the replay's own work; the script is charged once, from the value, below.
+                bool opaque = false;
+                JsValue v = Agent.Current.Diagnose(() => ReadOutcome(r, site.Member ?? "task", Agent.Current.Realm, out opaque, out _, site.Frames));
                 if (opaque)
                 {
                     throw Diverged("a settled task value", LogTag.Settle);
