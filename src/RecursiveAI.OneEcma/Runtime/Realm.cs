@@ -5,35 +5,103 @@ namespace RecursiveAI.OneEcma;
 /// <summary>A realm (ECMA-262 9.3): the intrinsics, the global object and the global lexical declarations.</summary>
 internal sealed partial class Realm
 {
-    private readonly Dictionary<(JsObject, int), Shape> _fnShapes = new();
-    private readonly Dictionary<(FunctionCode, int), JsArray> _templates = new();
-    internal readonly Dictionary<string, Cell> GlobalLexicals = new(StringComparer.Ordinal);
-    internal readonly Dictionary<string, JsObject> Intrinsics = new(StringComparer.Ordinal);
-    internal readonly Dictionary<string, JsObject> ErrorPrototypes = new(StringComparer.Ordinal);
-    internal readonly Dictionary<string, ModuleRecord> Modules = new(StringComparer.Ordinal);
+    private Dictionary<(JsObject, int), Shape>? _fnShapes;
+    private Dictionary<(FunctionCode, int), JsArray>? _templates;
+    private Dictionary<string, Cell>? _globalLexicals;
+    private Dictionary<string, ModuleRecord>? _modules;
+    private IntrinsicTable? _intrinsics;
+    private ErrorPrototypeTable? _errorPrototypes;
+
+    /// <summary>Which areas of built-ins have been created (a bit per <see cref="Area"/>; set when creation starts, so a nested request returns at once).</summary>
+    private uint _areas;
+
+    internal Dictionary<string, Cell> GlobalLexicals => _globalLexicals ??= new(StringComparer.Ordinal);
+
+    /// <summary>True when any global lexical declaration exists (lets the common global read skip the dictionary).</summary>
+    internal bool HasGlobalLexicals => _globalLexicals is { Count: > 0 };
+
+    /// <summary>The intrinsic objects by their spec names (<c>%Array.prototype%</c>); a name whose area is not created yet creates it.</summary>
+    internal IntrinsicTable Intrinsics => _intrinsics ??= new IntrinsicTable(this);
+
+    internal ErrorPrototypeTable ErrorPrototypes => _errorPrototypes ??= new ErrorPrototypeTable(this);
+
+    internal Dictionary<string, ModuleRecord> Modules => _modules ??= new(StringComparer.Ordinal);
+
+    // The named intrinsics. Those of an area that is not created yet read through the area gate; ObjectPrototype, FunctionPrototype and
+    // Global exist from the start and fill themselves in on first use (see ShellContents and GlobalContents).
+    private JsObject? _arrayPrototype;
+    private JsObject? _stringPrototype;
+    private JsObject? _numberPrototype;
+    private JsObject? _booleanPrototype;
+    private JsObject? _symbolPrototype;
+    private JsObject? _bigIntPrototype;
+    private JsObject? _errorPrototype;
+    private JsObject? _iteratorPrototype;
+    private JsObject? _arrayIteratorPrototype;
+    private JsObject? _generatorPrototype;
+    private JsObject? _generatorFunctionPrototype;
+    private JsObject? _asyncFunctionPrototype;
+    private JsObject? _asyncGeneratorPrototype;
+    private JsObject? _asyncGeneratorFunctionPrototype;
+    private JsObject? _asyncIteratorPrototype;
+    private JsObject? _asyncFromSyncIteratorPrototype;
+    private JsObject? _promisePrototype;
+    private JsObject? _promiseConstructor;
+    private JsObject? _throwTypeError;
+    private JsObject? _evalFunction;
+    private JsValue _arrayProtoValues;
+    private Shape? _iterResultShape;
 
     internal JsObject ObjectPrototype = null!;
     internal JsObject FunctionPrototype = null!;
-    internal JsObject ArrayPrototype = null!;
-    internal JsObject StringPrototype = null!;
-    internal JsObject NumberPrototype = null!;
-    internal JsObject BooleanPrototype = null!;
-    internal JsObject SymbolPrototype = null!;
-    internal JsObject BigIntPrototype = null!;
-    internal JsObject ErrorPrototype = null!;
-    internal JsObject IteratorPrototype = null!;
-    internal JsObject ArrayIteratorPrototype = null!;
-    internal JsObject GeneratorPrototype = null!;
-    internal JsObject GeneratorFunctionPrototype = null!;
-    internal JsObject AsyncFunctionPrototype = null!;
-    internal JsObject AsyncGeneratorPrototype = null!;
-    internal JsObject AsyncGeneratorFunctionPrototype = null!;
-    internal JsObject AsyncIteratorPrototype = null!;
-    internal JsObject AsyncFromSyncIteratorPrototype = null!;
-    internal JsObject PromisePrototype = null!;
-    internal JsObject PromiseConstructor = null!;
     internal JsObject Global = null!;
 
+    internal JsObject ArrayPrototype { get => _arrayPrototype ?? Need(Area.Array, ref _arrayPrototype); set => _arrayPrototype = value; }
+    internal JsObject StringPrototype { get => _stringPrototype ?? Need(Area.String, ref _stringPrototype); set => _stringPrototype = value; }
+    internal JsObject NumberPrototype { get => _numberPrototype ?? Need(Area.Number, ref _numberPrototype); set => _numberPrototype = value; }
+    internal JsObject BooleanPrototype { get => _booleanPrototype ?? Need(Area.Number, ref _booleanPrototype); set => _booleanPrototype = value; }
+    internal JsObject SymbolPrototype { get => _symbolPrototype ?? Need(Area.Symbol, ref _symbolPrototype); set => _symbolPrototype = value; }
+    internal JsObject BigIntPrototype { get => _bigIntPrototype ?? Need(Area.Number, ref _bigIntPrototype); set => _bigIntPrototype = value; }
+    internal JsObject ErrorPrototype { get => _errorPrototype ?? Need(Area.Errors, ref _errorPrototype); set => _errorPrototype = value; }
+    internal JsObject IteratorPrototype { get => _iteratorPrototype ?? Need(Area.Iterators, ref _iteratorPrototype); set => _iteratorPrototype = value; }
+    internal JsObject ArrayIteratorPrototype { get => _arrayIteratorPrototype ?? Need(Area.Iterators, ref _arrayIteratorPrototype); set => _arrayIteratorPrototype = value; }
+    internal JsObject AsyncIteratorPrototype { get => _asyncIteratorPrototype ?? Need(Area.Iterators, ref _asyncIteratorPrototype); set => _asyncIteratorPrototype = value; }
+    internal JsObject GeneratorPrototype { get => _generatorPrototype ?? Need(Area.Generators, ref _generatorPrototype); set => _generatorPrototype = value; }
+    internal JsObject GeneratorFunctionPrototype { get => _generatorFunctionPrototype ?? Need(Area.Generators, ref _generatorFunctionPrototype); set => _generatorFunctionPrototype = value; }
+    internal JsObject AsyncFunctionPrototype { get => _asyncFunctionPrototype ?? Need(Area.Generators, ref _asyncFunctionPrototype); set => _asyncFunctionPrototype = value; }
+    internal JsObject AsyncGeneratorPrototype { get => _asyncGeneratorPrototype ?? Need(Area.Generators, ref _asyncGeneratorPrototype); set => _asyncGeneratorPrototype = value; }
+    internal JsObject AsyncGeneratorFunctionPrototype { get => _asyncGeneratorFunctionPrototype ?? Need(Area.Generators, ref _asyncGeneratorFunctionPrototype); set => _asyncGeneratorFunctionPrototype = value; }
+    internal JsObject AsyncFromSyncIteratorPrototype { get => _asyncFromSyncIteratorPrototype ?? Need(Area.Generators, ref _asyncFromSyncIteratorPrototype); set => _asyncFromSyncIteratorPrototype = value; }
+    internal JsObject PromisePrototype { get => _promisePrototype ?? Need(Area.Promise, ref _promisePrototype); set => _promisePrototype = value; }
+    internal JsObject PromiseConstructor { get => _promiseConstructor ?? Need(Area.Promise, ref _promiseConstructor); set => _promiseConstructor = value; }
+    internal JsObject ThrowTypeError { get => _throwTypeError ?? Need(Area.Function, ref _throwTypeError); set => _throwTypeError = value; }
+    internal JsObject EvalFunction { get => _evalFunction ?? Need(Area.Globals, ref _evalFunction); set => _evalFunction = value; }
+
+    internal JsValue ArrayProtoValues
+    {
+        get
+        {
+            if (_arrayProtoValues.Ref is null)
+            {
+                EnsureArea(Area.Array);
+            }
+
+            return _arrayProtoValues;
+        }
+        set => _arrayProtoValues = value;
+    }
+
+    /// <summary>The shape of <c>{ value, done }</c> iterator results, created on first use.</summary>
+    internal Shape IterResultShape => _iterResultShape ??= Shape.RootFor(ObjectPrototype).Add("value", PropFlags.Default).Add("done", PropFlags.Default);
+
+    /// <summary>The array prototype when it exists already (a host-defined realm makes it before the global object), without creating the Array area.</summary>
+    internal JsObject? ArrayPrototypeIfMade => _arrayPrototype;
+
+    private JsObject Need(Area area, ref JsObject? field)
+    {
+        EnsureArea(area);
+        return field ?? throw new InvalidOperationException("The built-ins of area " + area + " did not create the requested intrinsic.");
+    }
     /// <summary>The host-side view of this realm (created on first use for realms made by script).</summary>
     internal JsRealm? HostRealm;
 
@@ -45,10 +113,6 @@ internal sealed partial class Realm
         get => _globalThis ?? Global;
         set => _globalThis = value;
     }
-    internal JsObject ThrowTypeError = null!;
-    internal JsObject EvalFunction = null!;
-    internal JsValue ArrayProtoValues;
-    internal Shape IterResultShape = null!;
 
     internal Realm(Agent agent)
     {
@@ -60,7 +124,7 @@ internal sealed partial class Realm
     /// <summary>The shape of a new function object: length, name and (variant 1 or 2) prototype, cached per prototype.</summary>
     internal Shape FunctionShape(JsObject proto, int variant)
     {
-        if (_fnShapes.TryGetValue((proto, variant), out Shape? s))
+        if (_fnShapes is not null && _fnShapes.TryGetValue((proto, variant), out Shape? s))
         {
             return s;
         }
@@ -81,13 +145,13 @@ internal sealed partial class Realm
             s = s.Add("prototype", PropFlags.Writable | PropFlags.Accessor);
         }
 
-        _fnShapes[(proto, variant)] = s;
+        (_fnShapes ??= new())[(proto, variant)] = s;
         return s;
     }
 
     internal JsArray GetTemplateObject(FunctionCode code, int site, TemplateSite t)
     {
-        if (_templates.TryGetValue((code, site), out JsArray? a))
+        if (_templates is not null && _templates.TryGetValue((code, site), out JsArray? a))
         {
             return a;
         }
@@ -103,7 +167,7 @@ internal sealed partial class Realm
         FreezeArray(raw);
         cooked.DefineDirect("raw", JsValue.FromObject(raw), PropFlags.None);
         FreezeArray(cooked);
-        _templates[(code, site)] = cooked;
+        (_templates ??= new())[(code, site)] = cooked;
         return cooked;
     }
 
@@ -174,14 +238,34 @@ internal sealed partial class Realm
         return new(this, name, length, fn);
     }
 
-    internal NativeFunction Method(JsObject target, string name, int length, NativeFn fn)
+    /// <summary>
+    /// Defines a built-in method. While an area is being built the function object is not made: it is created when the key is first found
+    /// (see <see cref="MethodTable"/>). A caller that needs the function object itself uses <c>MethodNow</c>.
+    /// </summary>
+    internal void Method(JsObject target, string name, int length, NativeFn fn)
+    {
+        if (!MethodTable.TryAdd(this, target, new PropertyKey(name), name, length, fn, PropFlags.Hidden))
+        {
+            MethodNow(target, name, length, fn);
+        }
+    }
+
+    internal NativeFunction MethodNow(JsObject target, string name, int length, NativeFn fn)
     {
         var f = new NativeFunction(this, name, length, fn);
         target.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden);
         return f;
     }
 
-    internal NativeFunction Method(JsObject target, JsSymbol sym, string name, int length, NativeFn fn, PropFlags flags = PropFlags.Hidden)
+    internal void Method(JsObject target, JsSymbol sym, string name, int length, NativeFn fn, PropFlags flags = PropFlags.Hidden)
+    {
+        if (!MethodTable.TryAdd(this, target, new PropertyKey(sym), name, length, fn, flags))
+        {
+            MethodNow(target, sym, name, length, fn, flags);
+        }
+    }
+
+    internal NativeFunction MethodNow(JsObject target, JsSymbol sym, string name, int length, NativeFn fn, PropFlags flags = PropFlags.Hidden)
     {
         var f = new NativeFunction(this, name, length, fn);
         target.DefineDirect(new PropertyKey(sym), JsValue.FromObject(f), flags);
@@ -233,22 +317,34 @@ internal sealed partial class Realm
 
     private void Initialize(Func<Realm, JsObject>? globalFactory)
     {
-        ObjectPrototype = new ObjectPrototypeObject();
-        FunctionPrototype = new FunctionPrototypeObject(this, ObjectPrototype);
-        IterResultShape = Shape.RootFor(ObjectPrototype).Add("value", PropFlags.Default).Add("done", PropFlags.Default);
-        ArrayPrototype = new JsArray(ObjectPrototype);
+        var objectContents = new ShellContents(this, Area.Object);
+        ObjectPrototype = new ObjectPrototypeObject(objectContents.NewShape(null));
+        objectContents.Bind(ObjectPrototype);
+        var functionContents = new ShellContents(this, Area.Function);
+        FunctionPrototype = new FunctionPrototypeObject(this, functionContents.NewShape(ObjectPrototype));
+        functionContents.Bind(FunctionPrototype);
+        if (globalFactory is null)
+        {
+            Global = new GlobalObject(this, ObjectPrototype);
+            return;
+        }
 
-        // InitializeHostDefinedRealm (9.6): the host makes the global object once the object, function and array prototypes exist
-        // and before the other built-ins are installed on it.
-        Global = globalFactory is null ? new JsObject(ObjectPrototype) : globalFactory(this);
-        Builtins.Setup(this);
+        // InitializeHostDefinedRealm (9.6): the host makes the global object once the object, function and array prototypes exist and before the
+        // other built-ins are installed on it. The array prototype is made now, so the factory can hand it out; the Array area fills it in later.
+        var arrayContents = new ShellContents(this, Area.Array);
+        var arrayPrototype = new JsArray(arrayContents.NewShape(ObjectPrototype));
+        arrayContents.Bind(arrayPrototype);
+        _arrayPrototype = arrayPrototype;
+        JsObject host = globalFactory(this);
+        Global = host;
+        GlobalContents.Attach(this, host);
     }
 }
 
 internal sealed class ObjectPrototypeObject : JsObject
 {
-    internal ObjectPrototypeObject()
-        : base((JsObject?)null)
+    internal ObjectPrototypeObject(Shape shape)
+        : base(shape)
     {
     }
 
@@ -257,11 +353,9 @@ internal sealed class ObjectPrototypeObject : JsObject
 
 internal sealed class FunctionPrototypeObject : JsFunction
 {
-    internal FunctionPrototypeObject(Realm realm, JsObject objectProto)
-        : base(Shape.RootFor(objectProto), realm)
+    internal FunctionPrototypeObject(Realm realm, Shape shape)
+        : base(shape, realm)
     {
-        AddProperty("length", JsValue.FromNumber(0), PropFlags.Configurable);
-        AddProperty("name", JsValue.FromString(""), PropFlags.Configurable);
     }
 
     internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args) => default;

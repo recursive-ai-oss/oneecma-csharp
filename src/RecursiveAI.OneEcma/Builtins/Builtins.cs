@@ -3,39 +3,104 @@ using System.Text;
 
 namespace RecursiveAI.OneEcma;
 
-/// <summary>Built-in objects needed by the core and by the conformance harness. Each family has a Setup method called from <see cref="Setup"/>.</summary>
+/// <summary>Built-in objects needed by the core and by the conformance harness. Each family has a Setup method called from <see cref="FillArea"/>.</summary>
 internal static partial class Builtins
 {
-    internal static void Setup(Realm r)
+    /// <summary>
+    /// Creates one area of the realm's built-ins (see <see cref="Area"/>). The steps inside an area keep the order the whole realm used to be
+    /// built in, so the key order of every object is the same however the areas are reached. A step that adds to an object another area
+    /// owns runs with the owner (hasOwn and groupBy with Object, isError with Error, try with Promise, the RegExp-based string methods with String).
+    /// </summary>
+    internal static void FillArea(Realm r, Area area)
     {
-        JsObject g = r.Global;
-        Realm.Value(g, "globalThis", JsValue.FromObject(g));
-        Realm.Value(g, "undefined", default, PropFlags.None);
-        Realm.Value(g, "NaN", JsValue.FromNumber(double.NaN), PropFlags.None);
-        Realm.Value(g, "Infinity", JsValue.FromNumber(double.PositiveInfinity), PropFlags.None);
-        SetupObject(r);
-        SetupFunction(r);
-        SetupErrors(r);
-        SetupSymbol(r);
-        SetupIterators(r);
-        SetupArray(r);
-        SetupString(r);
-        SetupNumberBooleanBigInt(r);
-        SetupPromise(r);
-        SetupGenerators(r);
-        SetupGlobals(r);
-        SetupMathJson(r);
-        SetupCoreExtras(r);
-        SetupCollections(r);
-        SetupWeak(r);
-        SetupDisposal(r);
-        SetupReflect(r);
-        SetupDate(r);
-        SetupProxy(r);
-        BinaryData.Setup(r);
-        SetupHost(r);
-        RegExpBuiltins.Setup(r);
-        IntlJs.Setup(r);
+        switch (area)
+        {
+            case Area.Basics:
+                JsObject g = r.Global;
+                Realm.Value(g, "globalThis", JsValue.FromObject(g));
+                Realm.Value(g, "undefined", default, PropFlags.None);
+                Realm.Value(g, "NaN", JsValue.FromNumber(double.NaN), PropFlags.None);
+                Realm.Value(g, "Infinity", JsValue.FromNumber(double.PositiveInfinity), PropFlags.None);
+                break;
+            case Area.Object:
+                SetupObject(r);
+                SetupObjectExtras(r);
+                break;
+            case Area.Function:
+                SetupFunction(r);
+                break;
+            case Area.Errors:
+                SetupErrors(r);
+                SetupErrorExtras(r);
+                break;
+            case Area.Symbol:
+                SetupSymbol(r);
+                break;
+            case Area.Iterators:
+                SetupIterators(r);
+                SetupIteratorDisposal(r);
+                break;
+            case Area.Array:
+                SetupArray(r);
+                break;
+            case Area.String:
+                SetupString(r);
+                RegExpBuiltins.SetupStringMethods(r);
+                IntlJs.SetupStringLocaleMethods(r);
+                break;
+            case Area.Number:
+                SetupNumberBooleanBigInt(r);
+                IntlJs.SetupNumberLocaleMethods(r);
+                break;
+            case Area.Promise:
+                SetupPromise(r);
+                SetupPromiseExtras(r);
+                break;
+            case Area.Generators:
+                SetupGenerators(r);
+                break;
+            case Area.Globals:
+                SetupGlobals(r);
+                break;
+            case Area.MathJson:
+                SetupMathJson(r);
+                break;
+            case Area.Collections:
+                SetupCollections(r);
+                break;
+            case Area.Weak:
+                SetupWeak(r);
+                break;
+            case Area.Disposal:
+                SetupDisposal(r);
+                break;
+            case Area.Reflect:
+                SetupReflect(r);
+                break;
+            case Area.Date:
+                SetupDate(r);
+                IntlJs.SetupDateLocaleMethods(r);
+                Temporal.SetupDateExtras(r);
+                break;
+            case Area.Temporal:
+                Temporal.Setup(r);
+                break;
+            case Area.Proxy:
+                SetupProxy(r);
+                break;
+            case Area.BinaryData:
+                BinaryData.Setup(r);
+                break;
+            case Area.Host:
+                SetupHost(r);
+                break;
+            case Area.RegExp:
+                RegExpBuiltins.Setup(r);
+                break;
+            case Area.Intl:
+                IntlJs.Setup(r);
+                break;
+        }
     }
 
     private static JsValue A(ReadOnlySpan<JsValue> a, int i) => i < a.Length ? a[i] : default;

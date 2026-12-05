@@ -8,11 +8,13 @@ namespace RecursiveAI.OneEcma;
 /// </summary>
 public class DefaultHost : IJsHost
 {
-    private readonly Random _random;
+    // Seeding an unseeded generator reads system entropy, so it is made on the first Math.random.
+    private Random? _random;
+    private readonly int? _seed;
     private readonly long _t0 = Stopwatch.GetTimestamp();
 
     /// <summary>Creates a host. A seed makes Math.random reproducible.</summary>
-    public DefaultHost(int? seed = null) => _random = seed is int s ? new Random(s) : new Random();
+    public DefaultHost(int? seed = null) => _seed = seed;
 
     /// <inheritdoc/>
     public virtual double CurrentTimeMs() => Math.Floor((DateTime.UtcNow - DateTime.UnixEpoch).TotalMilliseconds);
@@ -21,7 +23,7 @@ public class DefaultHost : IJsHost
     public virtual double MonotonicMs() => Stopwatch.GetElapsedTime(_t0).TotalMilliseconds;
 
     /// <inheritdoc/>
-    public virtual double NextRandom() => _random.NextDouble();
+    public virtual double NextRandom() => (_random ??= _seed is int s ? new Random(s) : new Random()).NextDouble();
 
     /// <inheritdoc/>
     public virtual string DefaultLocale => "en-US";

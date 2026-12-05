@@ -1,0 +1,7 @@
+error[RangeError]: Invalid date 2024-2-30: the month or day is out of range
+ --> case.js:3:15
+  |
+3 | const d = new Temporal.PlainDate(year, month, lastDay);
+  |               ^^^^^^^^^^^^^^^^^^
+  |
+  = stack: <top-level> (case.js:3)

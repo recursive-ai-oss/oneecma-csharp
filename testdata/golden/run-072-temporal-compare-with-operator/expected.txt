@@ -1,0 +1,7 @@
+error[TypeError]: Do not use Temporal.PlainDate.prototype.valueOf; use Temporal.PlainDate.compare to compare dates
+ --> case.js:3:19
+  |
+3 | const isEarlier = a < b;
+  |                   ^^^^^
+  |
+  = stack: <top-level> (case.js:3)

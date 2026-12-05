@@ -72,7 +72,7 @@ internal static partial class Builtins
     private static void SetupGlobals(Realm r)
     {
         JsObject g = r.Global;
-        r.EvalFunction = r.Method(g, "eval", 1, (t, a, nt) =>
+        r.EvalFunction = r.MethodNow(g, "eval", 1, (t, a, nt) =>
         {
             if (!A(a, 0).IsString)
             {

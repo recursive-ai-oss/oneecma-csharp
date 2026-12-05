@@ -5,7 +5,10 @@ namespace RecursiveAI.OneEcma;
 public sealed partial class ScriptEngine
 {
     private JsRealm _mainRealm = null!;
-    private readonly ConcurrentQueue<Action> _inbox = new();
+    // Other threads post work here; most engines never get any, so the queue is made on first use.
+    private ConcurrentQueue<Action>? _inbox;
+
+    private ConcurrentQueue<Action> Inbox => _inbox ?? Interlocked.CompareExchange(ref _inbox, new ConcurrentQueue<Action>(), null) ?? _inbox!;
 
     /// <summary>True while a host continuation from the inbox runs and no script it called is on the stack.</summary>
     private bool _inHostContinuation;
@@ -65,7 +68,7 @@ public sealed partial class ScriptEngine
 
     internal void Post(Action action)
     {
-        _inbox.Enqueue(action);
+        Inbox.Enqueue(action);
         lock (_gate)
         {
             _waiter?.TrySetResult();
@@ -130,7 +133,6 @@ public sealed partial class ScriptEngine
         bool logged = NoteAwaited(p);
         p.IsHandled = true;
         await PumpAsync(() => p.State != 0, cancellationToken).ConfigureAwait(false);
-        AdoptThread();
         JsValue v = Settled(p);
         EndAwait(logged, v);
         return v;
@@ -150,7 +152,6 @@ public sealed partial class ScriptEngine
         }
 
         await RunUntilIdleAsync(cancellationToken).ConfigureAwait(false);
-        AdoptThread();
         return v;
     }
 
@@ -196,7 +197,7 @@ public sealed partial class ScriptEngine
             }, token);
         }
 
-        while (_inbox.TryDequeue(out Action? a))
+        while (_inbox is not null && _inbox.TryDequeue(out Action? a))
         {
             // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
             // callback it makes is an entry call of its own in the record log.
@@ -219,7 +220,7 @@ public sealed partial class ScriptEngine
 
         RunJobs(token);
         finished = done is not null && done();
-        return finished || (_pendingHostOps == 0 && _inbox.IsEmpty);
+        return finished || (_pendingHostOps == 0 && (_inbox is null || _inbox.IsEmpty));
     }
 
     private void Pump(Func<bool>? done, bool block, CancellationToken token)
@@ -247,7 +248,7 @@ public sealed partial class ScriptEngine
 
         lock (_gate)
         {
-            if (_inbox.IsEmpty)
+            if (_inbox is null || _inbox.IsEmpty)
             {
                 Monitor.Wait(_gate, ms);
             }
@@ -268,7 +269,7 @@ public sealed partial class ScriptEngine
         TaskCompletionSource tcs;
         lock (_gate)
         {
-            if (!_inbox.IsEmpty)
+            if (_inbox is { IsEmpty: false })
             {
                 return Task.CompletedTask;
             }
@@ -300,8 +301,7 @@ public sealed partial class ScriptEngine
         while (!PumpStep(done, token, out _))
         {
             await WaitForPostAsync(token).ConfigureAwait(false);
-            AdoptThread();
-        }
+            }
     }
 
     private sealed class HostSynchronizationContext(ScriptEngine engine) : SynchronizationContext

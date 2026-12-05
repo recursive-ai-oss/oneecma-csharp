@@ -107,7 +107,6 @@ public sealed partial class ScriptEngine
     {
         _options = options;
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
-        _ownerThread = Environment.CurrentManagedThreadId;
         _recorder.Engine = this;
         _agent = new Agent(new LoggedHost(options?.Host ?? new DefaultHost(), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
         if (options?.TraceReplay == true)
@@ -164,6 +163,9 @@ public sealed partial class ScriptEngine
         }
     }
 
+    /// <summary>The engine's realm, for the tests that look at which built-ins exist.</summary>
+    internal Realm RealmForTests => _realm;
+
     private readonly bool _tracksRejections;
 
     /// <summary>The global object of the engine's realm.</summary>
@@ -186,25 +188,26 @@ public sealed partial class ScriptEngine
             return HostOp(OpKind.Eval, new OpArgs { S1 = source, S2 = fileName }, cancellationToken);
         }
 
-        return Entry(LogTag.Eval, source, fileName, () => EvaluateIn(_realm, source, fileName, cancellationToken));
+        return Entry(LogTag.Eval, source, fileName, (Engine: this, Source: source, FileName: fileName, Token: cancellationToken), static s => s.Engine.EvaluateIn(s.Engine._realm, s.Source, s.FileName, s.Token));
     }
 
     internal JsValue EvaluateIn(Realm realm, string source, string fileName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return Guard(() =>
+        return Guard((Engine: this, Realm: realm, Source: source, FileName: fileName), static s =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = fileName });
+            ScriptEngine e = s.Engine;
+            ParseResult pr = JsParser.Parse(s.Source, new ParseOptions { FileName = s.FileName });
             if (pr.HasErrors)
             {
-                throw SyntaxFailure(pr.Diagnostics[0]);
+                throw e.SyntaxFailure(pr.Diagnostics[0]);
             }
 
-            _agent.Sources[fileName] = pr.Source;
+            e._agent.Sources[s.FileName] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
-            JsValue v = Vm.RunEntry(_agent, frame);
-            DrainJobs();
+            var frame = new Frame(code, s.Realm) { Env = null, This = JsValue.FromObject(s.Realm.GlobalThis) };
+            JsValue v = Vm.RunEntry(e._agent, frame);
+            e.DrainJobs();
             return v;
         }, cancellationToken, realm);
     }
@@ -389,7 +392,7 @@ public sealed partial class ScriptEngine
     private string ToDisplayStringSlow(JsValue value)
         => value.IsObject
             ? HostOp(OpKind.ToStr, new OpArgs { A = value }).AsString
-            : Guard(() => JsValue.FromString(value.IsSymbol ? ((JsSymbol)value.Ref!).ToString() : Ops.ToStr(value)), default).AsString;
+            : Guard(value, static v => JsValue.FromString(v.IsSymbol ? ((JsSymbol)v.Ref!).ToString() : Ops.ToStr(v)), default).AsString;
 
     private JsException SyntaxFailure(Diagnostic d)
     {
@@ -408,27 +411,41 @@ public sealed partial class ScriptEngine
 
     private int _active;
 
+    // The managed thread that is inside the engine now, or 0 while it is idle. An idle engine may be entered from any thread;
+    // entering claims it with one compare-exchange until the outermost call ends, so only true concurrent use is refused.
     private int _ownerThread;
 
-    /// <summary>Throws when the calling thread is not the engine's thread: an engine is single-threaded and bound to the thread that created it.</summary>
+    private InvalidOperationException Concurrent() => new("This ScriptEngine is in use on another thread (managed thread " + Volatile.Read(ref _ownerThread).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + "). An engine runs one call at a time; wait for that call to finish, or use one engine per thread.");
+
+    /// <summary>Throws when another thread is inside the engine now. An idle engine passes from any thread.</summary>
     internal void CheckThread()
     {
-        if (Environment.CurrentManagedThreadId != Volatile.Read(ref _ownerThread))
+        int owner = Volatile.Read(ref _ownerThread);
+        if (owner != 0 && owner != Environment.CurrentManagedThreadId)
         {
-            throw new InvalidOperationException("This ScriptEngine belongs to another thread (managed thread " + Volatile.Read(ref _ownerThread).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + "). An engine runs on one thread at a time; call Rebind() on the new thread while the engine is idle, or use one engine per thread.");
+            throw Concurrent();
         }
     }
 
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
     private CancellationToken _entryToken;
 
-    internal T Guard<T>(Func<T> body, CancellationToken token, Realm? realm = null)
+    internal T Guard<T>(Func<T> body, CancellationToken token, Realm? realm = null) => Guard(body, static f => f(), token, realm);
+
+    /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
+    internal T Guard<T, TState>(TState state, Func<TState, T> body, CancellationToken token, Realm? realm = null)
     {
-        CheckThread();
-        if (_active > 0)
+        int me = Environment.CurrentManagedThreadId;
+        int owner = Interlocked.CompareExchange(ref _ownerThread, me, 0);
+        if (owner != 0)
         {
+            if (owner != me)
+            {
+                throw Concurrent();
+            }
+
             // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
-            return body();
+            return body(state);
         }
 
         _active++;
@@ -443,7 +460,7 @@ public sealed partial class ScriptEngine
         try
         {
             _agent.CheckStop();
-            return body();
+            return body(state);
         }
         catch (JsException e)
         {
@@ -481,6 +498,7 @@ public sealed partial class ScriptEngine
             _active--;
             _agent.SetCancellation(default);
             Agent.Leave(old);
+            Volatile.Write(ref _ownerThread, 0);
         }
     }
 

@@ -101,10 +101,10 @@ internal static partial class Explain
                     // Frame locals are previewed whenever a traced run builds a stack, which is every error it creates. Listing and sorting
                     // the keys of an object that has grown into a big map each time made a loop of errors quadratic, so a big object is
                     // shown by its size.
-                    if (o is not JsArray && o.Shape.LiveCount > MaxPreviewKeys)
+                    if (o is not JsArray && o.OwnPropertyCount > MaxPreviewKeys)
                     {
                         Agent.CurrentOrNull?.Trace?.Spend(8);
-                        return (prefix.Length > 0 ? prefix + " " : string.Empty) + "{ " + o.Shape.LiveCount.ToString(NumberFormatInfo.InvariantInfo) + " properties }";
+                        return (prefix.Length > 0 ? prefix + " " : string.Empty) + "{ " + o.OwnPropertyCount.ToString(NumberFormatInfo.InvariantInfo) + " properties }";
                     }
 
                     List<string> keys = OwnKeys(o);
@@ -1137,6 +1137,7 @@ internal static partial class Explain
 
     private static bool BlamesArgument(string h) =>
         h == "Cannot convert undefined or null to object" || h == "Invalid array length"
+        || h.StartsWith("Invalid Temporal.", StringComparison.Ordinal) || h.StartsWith("Missing required property ", StringComparison.Ordinal)
         || h.StartsWith("The number NaN cannot be converted to a BigInt", StringComparison.Ordinal) || h.EndsWith(" in JSON", StringComparison.Ordinal)
         || h.Contains(" in JSON at position", StringComparison.Ordinal) || h.EndsWith(" is not valid JSON", StringComparison.Ordinal);
 
@@ -1196,7 +1197,7 @@ internal static partial class Explain
             return;
         }
 
-        d.PrimaryLabel = "`" + Pretty(p, p.Keys.Count) + "` is " + (ev.Value.IsNullish || ev.Value.IsNumber || ev.Value.IsBoolean ? Preview(ev.Value) : TypeWord(ev.Value));
+        d.PrimaryLabel = "`" + Pretty(p, p.Keys.Count) + "` is " + (ev.Value.IsNullish || ev.Value.IsNumber || ev.Value.IsBoolean || (ev.Value.IsString && d.Headline.StartsWith("Invalid Temporal.", StringComparison.Ordinal)) ? Preview(ev.Value) : TypeWord(ev.Value));
         if (p.Keys.Count == 0)
         {
             AddOrigin(d, p.Root, ev.RootOrigin, ev.Root, true);
