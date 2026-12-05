@@ -9,6 +9,7 @@ Normative description of the data the Intl implementation reads: where it comes 
 | CLDR JSON (`cldr-48.0.0-json-full.zip`) | 48.0 | SHA-256 in `tools/locale-data/pin.txt` |
 | CLDR common (`cldr-common-48.zip`: `uca/allkeys_CLDR.txt`, `collation/*.xml`) | 48 | SHA-256 and the official SHA-512 in `pin.txt` |
 | tzdata (`tzdata2025b.tar.gz`, only `zone.tab`) | 2025b | SHA-256 in `pin.txt` |
+| ICU data files (`icu4c-78.1-data.zip`, only `data/brkitr/dictionaries/*.txt`: Thai, Lao, Khmer, Burmese, Chinese/Japanese word lists) | 78.1 | SHA-256 in `pin.txt`; terms of each list in THIRD-PARTY-NOTICES |
 | UCD files (grapheme, word, sentence break properties, `emoji-data.txt`, `DerivedCoreProperties.txt`, `PropList.txt`, `Blocks.txt`, `DerivedGeneralCategory.txt`) | 17.0.0 | SHA-256 in `pin.txt` |
 
 CLDR 48.0 and Unicode 17.0 are what the reference Node releases (v22.22.1 and v24.22.1) report as `process.versions.cldr` / `process.versions.unicode`, so Intl output compared against them carries no data-version noise. Raw inputs are fetched by `tools/locale-data/fetch.sh` (checksum-verified, never committed). The licence for all of it is the Unicode License v3 (see `THIRD-PARTY-NOTICES.md`).
@@ -29,17 +30,18 @@ The output is a pure function of the pinned inputs: two runs give identical byte
 | File | Content | Bytes |
 |---|---|---:|
 | `supplemental.bin` | tree (collation tailoring rule text also covers the root `search` and `eor` collations): likely subtags, aliases, parent locales, default content, currency data (digits, regions), week data, time data, calendar preferences, numbering systems, metazone mapping, plural ranges, day period rules, territory containment, right-to-left scripts, BCP 47 keyword data (calendar, collation, currency, measure, number, timezone including IANA aliases), collation tailoring rule text, list of stored locales | 373,342 |
-| `locale-<id>.bin` | tree per stored locale, delta against its parent | und 31,520; en 148,874; en-001 15,736; en-GB 4,192; es 125,352; es-419 17,439; es-US 13,955; fr 133,642; de 130,050; pt 125,568 |
+| `locale-<id>.bin` | tree per stored locale (all 766 locales of CLDR 48 that have data of their own), delta against its parent: names, number symbols and patterns for every numbering system, units, currencies, dates for every calendar (`cal-<name>` sections), lists, relative times | 8141534 bytes in total |
+| `dict-thai.bin`, `dict-lao.bin`, `dict-khmer.bin`, `dict-myanmar.bin`, `dict-cj.bin` | word lists for dictionary word segmentation (kind 6) | cj 1,144,622; khmer 258,108; lao 93,433; myanmar 136,597; thai 75,003 |
 | `plurals.bin` | cardinal and ordinal plural rule ASTs for every CLDR language | 6,968 |
 | `collation.bin` | CLDR root collation table, contractions, implicit-weight ranges, decimal digit zeros | 282,838 |
 | `breaks.bin` | UAX #29 property ranges | 17,607 |
 | `normalization.bin` | UAX #15 combining classes, one-step decomposition mappings, composition exclusions | 35,464 |
 
-Total 1,445,121 bytes. The largest parts are likely subtags (222 KB of the supplemental tree), the root collation table (283 KB), and per language the units (about 35 KB) and currency names (about 31 KB). `en-US` is CLDR default content of `en` and `pt-BR` of `pt`, so they have no blob of their own; `en-GB`, `es-US` store only their differences.
+Total 10,436,401 bytes before the Brotli compression of the embedded resources (a locale blob is about 11 KB on average and a script loads only the blobs of the locales it uses). Default-content locales (`en-US` of `en`, `pt-BR` of `pt`) have no blob of their own; regional locales store only their differences.
 
 ## Container
 
-All integers are little endian. A varint is unsigned LEB128, at most 5 bytes. Every blob starts with 8 bytes: `OEDT`, format version (1), kind (1 tree, 2 plurals, 3 collation, 4 breaks, 5 normalization), two zero bytes. A reader rejects any other version.
+All integers are little endian. A varint is unsigned LEB128, at most 5 bytes. Every blob starts with 8 bytes: `OEDT`, format version (1), kind (1 tree, 2 plurals, 3 collation, 4 breaks, 5 normalization, 6 dictionary), two zero bytes. A reader rejects any other version.
 
 ### Tree blobs (kind 1)
 
@@ -51,7 +53,7 @@ After the 8 byte header, five u32: `stringCount`, `tableOffset`, `dataOffset`, `
 
 **Inheritance.** A locale blob holds only members whose value differs from its parent's resolved data (CLDR JSON `full` packages are already resolved against the locale's own parents, so the generator diffs resolved against resolved). Each locale blob has a member `@parent` naming its parent locale (empty for `und`). Parents follow CLDR `parentLocales`, else drop the last subtag: en-GB → en-001 → en → und; es-US → es-419 → es → und. A lookup walks the chain from the most specific blob until some blob has the path. Arrays and strings are replaced whole, never merged. The value `∅∅∅` is CLDR's explicit "nothing" marker and is stored as is.
 
-**Paths.** Locale trees have the members `numbers` (symbols, decimal/percent/scientific/currency/rational formats, compact patterns; Latin digits only), `currencies`, `gregorian` (months, days, quarters, day periods, eras, date/time/date-time formats, availableFormats, appendItems, intervalFormats), `dateFields` (fields and relative-time patterns), `timeZoneNames` (zone, metazone and region formats and names), `languages`, `scripts`, `territories`, `variants`, `displayNames` (keys, types such as calendars, code patterns, locale display pattern), `listPatterns`, `layout`, `units` (all CLDR units in long/short/narrow plus duration unit patterns, which also serve DurationFormat). The members below each keep their CLDR JSON names and structure.
+**Paths.** Locale trees have the members `numbers` (symbols, decimal/percent/scientific/currency/rational formats, compact patterns, per numbering system), `currencies`, `gregorian` (months, days, quarters, day periods, eras, date/time/date-time formats, availableFormats, appendItems, intervalFormats), `dateFields` (fields and relative-time patterns), `timeZoneNames` (zone, metazone and region formats and names), `languages`, `scripts`, `territories`, `variants`, `displayNames` (keys, types such as calendars, code patterns, locale display pattern), `listPatterns`, `layout`, `units` (all CLDR units in long/short/narrow plus duration unit patterns, which also serve DurationFormat). The members below each keep their CLDR JSON names and structure.
 
 ### Plurals (kind 2)
 
@@ -73,6 +75,10 @@ The reader's `MatchLongest` expects NFD text and matches contiguous contractions
 
 After the header: varint range count and per range varint gap since the previous end, varint length-1, byte canonical combining class (only non-zero classes; code points not listed have class 0); varint mapping count and per mapping: varint code point delta, byte flags (bit 0: compatibility mapping, bit 1: Full_Composition_Exclusion), byte length, varint code points. Mappings are the single-step values of `UnicodeData.txt` field 5 with the `<tag>` removed; Hangul syllables are left to the algorithm of Unicode section 3.12. The reader expands every mapping recursively, once, when it loads, and derives the primary composites: canonical mappings of two code points that are not composition-excluded.
 
+### Dictionary (kind 6)
+
+After the header: byte 1 when the words carry a cost (the Chinese/Japanese list), varint word count, then per word in UTF-16 code unit order: varint number of code points shared with the previous word, UTF-8 string of the rest (varint length prefix), and for lists with costs a varint cost (lower is more frequent). A word listed twice keeps its lowest cost. The generator reads the word lists from the ICU data files (`--icu <dir>`); only the words and costs are used.
+
 ### Breaks (kind 4)
 
 Varint property count; per property: UTF-8 name (`Grapheme_Cluster_Break`, `Word_Break`, `Sentence_Break`, `Extended_Pictographic`, `Indic_Conjunct_Break`), varint value count and the value names (index 0 is the default for unlisted code points), varint range count and per range: varint gap since the previous end, varint length-1, byte value index. Adjacent ranges with the same value are merged.
@@ -93,17 +99,14 @@ The data holds no offsets: the services ask an `ITimeZoneSource` for the UTC off
 
 ## Adding a locale
 
-1. Add its id (and any intermediate parent the CLDR chain needs) to `Locales` in `tools/LocaleDataGen/Program.cs`. The id must exist in the CLDR JSON `full` packages; region locales whose data is the language's default content need no entry.
-2. For a Latin-script locale with a different collation, add its language to `CollationLanguages`; for plural data nothing is needed (all languages ship).
-3. Add the tag to `CldrData.SupportedLocales`, run the generator, and add probes to `tests/OneEcma.Tests/LocaleDataTests.cs` with expected values from the reference Node.
+Every locale of the pinned CLDR release is stored already. A later CLDR release is a data change: bump the pins in `tools/locale-data/pin.txt`, run `tools/LocaleDataGen`, and rerun the locale sweep (`tools/intl-diff/locale-sweep.js`) against a Node release that ships the same CLDR.
 
-Another numbering system or calendar is a generator change: `DropNonLatinNumberSystems` and the `ca-*` sources.
 
 ## What is not in the data
 
 - Territory-to-time-zone lists (`Intl.Locale.prototype.getTimeZones`) need the tz database, which CLDR does not carry; the IANA zone names and aliases come from the BCP 47 timezone data (`_iana`, `_alias`), not from a tz release.
-- Language matching data (`languageMatching`), unit conversion and preference data, person names, transforms, annotations and non-Gregorian calendars.
+- Language matching data (`languageMatching`), unit conversion and preference data, person names, transforms, annotations and calendar data for locales outside CLDR's `full` package.
 
 ## Reader
 
-`RecursiveAI.OneEcma.Intl.Data` (internal): `CldrData` (entry point; `GetLocale`, `TryResolveLocale`, `Supplemental`, `Plurals`, `Collation`, `Breaks`), `DataTree` (path lookups across the inheritance chain), `TreeBlob`, `PluralData` / `PluralOperands`, `CollationData`, `BreakData`, `NormalizationData`. Loading is lazy and cached; every object is immutable and thread-safe. No reflection other than reading the manifest resource.
+`RecursiveAI.OneEcma.Intl.Data` (internal): `CldrData` (entry point; `GetLocale`, `TryResolveLocale`, `Supplemental`, `Plurals`, `Collation`, `Breaks`), `DataTree` (path lookups across the inheritance chain), `TreeBlob`, `PluralData` / `PluralOperands`, `CollationData`, `BreakData`, `NormalizationData`, `WordDictionary`. Loading is lazy and cached; every object is immutable and thread-safe. No reflection other than reading the manifest resource.

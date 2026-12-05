@@ -14,27 +14,37 @@ internal sealed class DateNames
     private static readonly string[] DayKeys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
     private static readonly string[] Widths = ["abbreviated", "wide", "narrow", "short"];
 
-    private readonly string[][] _months = new string[2 * 3][];     // [standalone * 3 + width], width: abbreviated, wide, narrow
+    private readonly Dictionary<string, string>[] _months = new Dictionary<string, string>[2 * 3];     // [standalone * 3 + width] -> month key -> name; width: abbreviated, wide, narrow
+    private readonly Dictionary<string, string> _leapPatterns = new(StringComparer.Ordinal);       // "format|abbreviated" ... "numeric" -> pattern with {0}
     private readonly string[][] _days = new string[2 * 4][];       // [standalone * 4 + width], width: abbreviated, wide, narrow, short
-    private readonly string[][] _eras = new string[3][];           // abbreviated, wide, narrow; index 0 = BC, 1 = AD
+    private readonly Dictionary<string, string>[] _eras = new Dictionary<string, string>[3];   // abbreviated, wide, narrow: era key -> name
+    private readonly string[][] _gregorianEras = new string[3][];
+    private readonly Dictionary<string, string>[] _cyclicYears = new Dictionary<string, string>[3];   // abbreviated, wide, narrow: cycle index (1..60) -> name
     private readonly Dictionary<string, string>[] _periods = new Dictionary<string, string>[3];   // format: abbreviated, wide, narrow
     private readonly List<(string Name, int From, int Before)> _rules = [];
     private readonly bool _hasNoon;
 
-    private DateNames(DataTree d)
+    private DateNames(DataTree d, CalendarData cal)
     {
         for (int s = 0; s < 2; s++)
         {
             string ctx = s == 0 ? "format" : "stand-alone";
             for (int w = 0; w < 3; w++)
             {
-                var months = new string[12];
-                for (int m = 0; m < 12; m++)
+                var months = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (string key in cal.GetKeys("months", ctx, Widths[w]))
                 {
-                    months[m] = d.GetString("gregorian", "months", ctx, Widths[w], (m + 1).ToString(NumberFormatInfo.InvariantInfo)) ?? "";
+                    if (cal.GetString("months", ctx, Widths[w], key) is { } name)
+                    {
+                        months[key] = name;
+                    }
                 }
 
                 _months[(s * 3) + w] = months;
+                if (cal.GetString("monthPatterns", ctx, Widths[w], "leap") is { } leap)
+                {
+                    _leapPatterns[ctx + "|" + Widths[w]] = leap;
+                }
             }
 
             for (int w = 0; w < 4; w++)
@@ -52,7 +62,41 @@ internal sealed class DateNames
         string[] eraKeys = ["eraAbbr", "eraNames", "eraNarrow"];
         for (int i = 0; i < 3; i++)
         {
-            _eras[i] = [d.GetString("gregorian", "eras", eraKeys[i], "0") ?? "", d.GetString("gregorian", "eras", eraKeys[i], "1") ?? ""];
+            var eras = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string key in cal.GetKeys("eras", eraKeys[i]))
+            {
+                if (cal.GetString("eras", eraKeys[i], key) is { } name)
+                {
+                    eras[key] = name;
+                }
+            }
+
+            _eras[i] = eras;
+        }
+
+        for (int i = 0; i < 3; i++)
+        {
+            _gregorianEras[i] = [d.GetString("gregorian", "eras", eraKeys[i], "0") ?? "", d.GetString("gregorian", "eras", eraKeys[i], "1") ?? ""];
+        }
+
+        if (cal.GetString("monthPatterns", "numeric", "all", "leap") is { } numericLeap)
+        {
+            _leapPatterns["numeric"] = numericLeap;
+        }
+
+        // Cyclic year names (Chinese and Dangi calendars), the sexagenary cycle.
+        for (int w = 0; w < 3; w++)
+        {
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string key in cal.GetKeys("cyclicNameSets", "years", "format", Widths[w]))
+            {
+                if (cal.GetString("cyclicNameSets", "years", "format", Widths[w], key) is { } name)
+                {
+                    names[key] = name;
+                }
+            }
+
+            _cyclicYears[w] = names;
         }
 
         for (int w = 0; w < 3; w++)
@@ -67,6 +111,18 @@ internal sealed class DateNames
             }
 
             _periods[w] = map;
+        }
+
+        // A locale that has wide AM/PM names of its own but no abbreviated ones would show the root's "AM"/"PM" through inheritance;
+        // the reference formatter shows its wide names instead (ko: "오전"/"오후"), so an abbreviated name equal to the root's is replaced.
+        DataTree rootData = CldrData.GetLocale("und");
+        foreach (string key in new[] { "am", "pm" })
+        {
+            if (d.Id != "und" && _periods[0].TryGetValue(key, out string? abbr) && abbr == rootData.GetString("gregorian", "dayPeriods", "format", Widths[0], key)
+                && _periods[1].TryGetValue(key, out string? wide))
+            {
+                _periods[0][key] = wide;
+            }
         }
 
         // Flexible day period rules: by language, e.g. "en" or "es" (the regional data locale falls back to its language).
@@ -91,13 +147,43 @@ internal sealed class DateNames
 
     private static int Minutes(string hhmm) => (int.Parse(hhmm[..2], NumberFormatInfo.InvariantInfo) * 60) + int.Parse(hhmm[3..5], NumberFormatInfo.InvariantInfo);
 
-    internal static DateNames For(string dataLocale, DataTree data) => Cache.GetOrAdd(dataLocale, _ => new DateNames(data));
+    internal static DateNames For(string dataLocale, DataTree data, CalendarData calendar) =>
+        Cache.GetOrAdd(dataLocale + "|" + calendar.CalendarId, _ => new DateNames(data, calendar));
 
     private static int WidthIndex(int count) => count switch { <= 3 => 0, 4 => 1, _ => 2 };
 
-    internal string Era(int count, bool ad) => _eras[WidthIndex(count)][ad ? 1 : 0];
+    /// <summary>The era name for a CLDR era key (<c>0</c>, <c>1</c>, a Japanese era number); empty when the calendar has none.</summary>
+    internal string Era(int count, string eraKey)
+    {
+        // Before the first Japanese era the calendar counts Gregorian years and uses the Gregorian era names.
+        if (eraKey is "ce" or "bce")
+        {
+            return _gregorianEras[WidthIndex(count)][eraKey == "ce" ? 1 : 0];
+        }
 
-    internal string Month(int month, int count, bool standalone) => _months[((standalone ? 1 : 0) * 3) + WidthIndex(count)][month - 1];
+        return _eras[WidthIndex(count)].TryGetValue(eraKey, out string? name) ? name : "";
+    }
+
+    /// <summary>The month name for a CLDR month key (<c>5</c>, <c>7-yeartype-leap</c>); a leap month is the name inside the locale's leap pattern.</summary>
+    internal string Month(string monthKey, int count, bool standalone, bool leap)
+    {
+        int w = WidthIndex(count);
+        string name = _months[((standalone ? 1 : 0) * 3) + w].TryGetValue(monthKey, out string? n) ? n : "";
+        if (leap && _leapPatterns.TryGetValue((standalone ? "stand-alone" : "format") + "|" + Widths[w], out string? pattern))
+        {
+            return pattern.Replace("{0}", name, StringComparison.Ordinal);
+        }
+
+        return name;
+    }
+
+    /// <summary>A numeric month written for a leap month of a lunisolar calendar (<c>5bis</c>).</summary>
+    internal string NumericLeapMonth(string digits) =>
+        _leapPatterns.TryGetValue("numeric", out string? pattern) ? pattern.Replace("{0}", digits, StringComparison.Ordinal) : digits;
+
+    /// <summary>The name of year <paramref name="cycleIndex"/> (1..60) of the sexagenary cycle; empty when the calendar has none.</summary>
+    internal string CyclicYear(int count, int cycleIndex) =>
+        _cyclicYears[WidthIndex(count)].TryGetValue(cycleIndex.ToString(NumberFormatInfo.InvariantInfo), out string? name) ? name : "";
 
     internal string Weekday(int weekday, int count, bool standalone) =>
         _days[((standalone ? 1 : 0) * 4) + (count == 6 ? 3 : WidthIndex(count))][weekday];

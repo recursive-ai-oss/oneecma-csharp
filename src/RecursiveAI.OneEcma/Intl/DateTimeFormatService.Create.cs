@@ -34,6 +34,12 @@ internal sealed partial class DateTimeFormatService
             throw IntlException.Range($"Invalid calendar : {cal}");
         }
 
+        // The option is a type sequence in any case, and may use an alias (islamicc is islamic-civil, ECMA-402 11.1.2 step on canonicalization).
+        if (options.Calendar is { } given && Calendars.CalendarSystem.Find(given) is { } known)
+        {
+            options = options with { Calendar = known.Id };
+        }
+
         LocaleResolver.ValidateNumberingSystem(options.NumberingSystem, "DateTimeFormat");
         Check("hourCycle", options.HourCycle, "h11", "h12", "h23", "h24");
 
@@ -43,28 +49,29 @@ internal sealed partial class DateTimeFormatService
             ["nu"] = options.NumberingSystem,
             ["hc"] = options.Hour12 is null ? options.HourCycle : null,
         };
-        ResolvedLocale r = LocaleResolver.Resolve(locales, ["ca", "hc", "nu"], optionKeys, (_, key) => key switch
+        ResolvedLocale r = LocaleResolver.Resolve(locales, ["ca", "hc", "nu"], optionKeys, (loc, key) => key switch
         {
-            "ca" => ["gregory", "iso8601"],
-            "nu" => NumberingSystems.ResolveOrder,
+            "ca" => CalendarPreference.ValuesFor(loc),
+            "nu" => NumberingSystems.KeyValues(loc),
             _ => ["", "h11", "h12", "h23", "h24"],
         }, defaultLocale);
         string localeTag = r.Locale;
         if (options.Hour12 is not null)
         {
             // An hour12 option overrides the hc keyword of the locale, which then does not show in the resolved locale.
-            localeTag = LocaleResolver.Resolve(locales, ["ca", "nu"], optionKeys, (_, key) => key == "ca" ? ["gregory", "iso8601"] : NumberingSystems.ResolveOrder, defaultLocale).Locale;
+            localeTag = LocaleResolver.Resolve(locales, ["ca", "nu"], optionKeys, (loc, key) => key == "ca" ? CalendarPreference.ValuesFor(loc) : NumberingSystems.KeyValues(loc), defaultLocale).Locale;
         }
 
         var svc = new DateTimeFormatService(zones)
         {
             Locale = localeTag,
-            NumberingSystem = r.Keys.TryGetValue("nu", out string? nuKey) && nuKey.Length > 0 ? nuKey : "latn",
             _dataLocale = r.DataLocale,
             _data = CldrData.GetLocale(r.DataLocale),
             _origin = new Origin(locales, options, defaultLocale, defaultTimeZone, zones, zoned),
+            NumberingSystem = r.Keys["nu"],
         };
-        svc.Calendar = r.Keys.TryGetValue("ca", out string? caKey) && caKey.Length > 0 ? caKey : "gregory";
+        svc._cal = Calendars.CalendarSystem.Find(r.Keys["ca"])!;
+        svc._calData = CalendarData.For(svc._data, svc._cal.Id);
         string? hcKey = r.Keys.TryGetValue("hc", out string? h) && h.Length > 0 ? h : null;
 
         // The resolved time zone keeps the spelling of the identifier asked for (a link name stays a link name); offsets and names
@@ -106,7 +113,7 @@ internal sealed partial class DateTimeFormatService
         string hcDefault = HourCycleOfPattern(svc._data.GetString("gregorian", "timeFormats", "short") ?? "HH:mm");
         string? hc = options.Hour12 switch
         {
-            true => hcKey is "h11" or "h12" ? hcKey : "h12",
+            true => hcKey is "h11" or "h12" ? hcKey : TwelveHourCycle(svc._data),
             false => hcKey is "h23" or "h24" ? hcKey : "h23",
             null => hcKey ?? hcDefault,
         };
@@ -177,11 +184,11 @@ internal sealed partial class DateTimeFormatService
         sk.Append(fraction is { } fd ? new string('S', fd) : "");
         sk.Append(options.TimeZoneName switch { "short" => "z", "long" => "zzzz", "shortOffset" => "O", "longOffset" => "OOOO", "shortGeneric" => "v", "longGeneric" => "vvvv", _ => "" });
 
-        string pattern = DateTimePatternGenerator.For(r.DataLocale).GetBestPattern(sk.ToString());
+        string pattern = DateTimePatternGenerator.For(r.DataLocale, svc.Calendar).GetBestPattern(sk.ToString());
         svc.SetPattern(ReplaceHourLetter(pattern, hourLetter, hour is not null));
         svc._skeleton = sk.ToString();
         svc._hourLetter = hourLetter;
-        svc.ResolveFromPattern();
+        svc.ResolveFromPattern(options.Era is not null);
 
         // A range whose dates differ in a field the format does not show gets that field added (year, then month).
         svc._widen = (addYear, addMonth, addDay) => Create(locales, options with
@@ -231,7 +238,14 @@ internal sealed partial class DateTimeFormatService
         return true;
     }
 
-    private static string HourCycleOfPattern(string pattern)
+    // The 12-hour cycle of a locale (ECMA-402 [[hourCycle12]]): the hour letter of its "hm" format, so Japanese counts 0 to 11 (h11).
+    private static string TwelveHourCycle(DataTree data)
+    {
+        string cycle = HourCycleOfPattern(data.GetString("gregorian", "dateTimeFormats", "availableFormats", "hm") ?? "h:mm a");
+        return cycle is "h11" or "h12" ? cycle : "h12";
+    }
+
+    internal static string HourCycleOfPattern(string pattern)
     {
         foreach (PatternToken t in PatternToken.Parse(pattern))
         {
@@ -281,8 +295,8 @@ internal sealed partial class DateTimeFormatService
 
     private void BuildStyled(string? dateStyle, string? timeStyle, string hc, bool hcRequested)
     {
-        string? datePattern = dateStyle is null ? null : _data.GetString("gregorian", "dateFormats", dateStyle);
-        string? timePattern = timeStyle is null ? null : _data.GetString("gregorian", "timeFormats", timeStyle);
+        string? datePattern = dateStyle is null ? null : _calData.GetString("dateFormats", dateStyle);
+        string? timePattern = timeStyle is null ? null : _calData.GetString("timeFormats", timeStyle);
         char hourLetter = hc switch { "h11" => 'K', "h12" => 'h', "h24" => 'k', _ => 'H' };
         if (timePattern is not null)
         {
@@ -302,7 +316,7 @@ internal sealed partial class DateTimeFormatService
                     sk.Append(t.Letter is 'h' or 'H' or 'K' or 'k' ? hourLetter : t.Letter, t.Count);
                 }
 
-                timePattern = ReplaceHourLetter(DateTimePatternGenerator.For(_dataLocale).GetBestPattern(sk.ToString()), hourLetter, true);
+                timePattern = ReplaceHourLetter(DateTimePatternGenerator.For(_dataLocale, Calendar).GetBestPattern(sk.ToString()), hourLetter, true);
             }
             else
             {
@@ -315,11 +329,11 @@ internal sealed partial class DateTimeFormatService
         if (datePattern is not null && timePattern is not null)
         {
             int style = dateStyle switch { "full" => 0, "long" => 1, "medium" => 2, _ => 3 };
-            string glue = DateTimePatternGenerator.For(_dataLocale).GlueFor(style);
+            string glue = DateTimePatternGenerator.For(_dataLocale, Calendar).GlueFor(style);
             SetPattern(DateTimePatternGenerator.Glue(glue, timePattern, datePattern));
             _datePart = datePattern;
             _timePart = timePattern;
-            _glue = DateTimePatternGenerator.For(_dataLocale).RangeGlueFor(style);
+            _glue = DateTimePatternGenerator.For(_dataLocale, Calendar).RangeGlueFor(style);
         }
         else
         {
@@ -374,10 +388,11 @@ internal sealed partial class DateTimeFormatService
     }
 
     /// <summary>Reads the resolved component options back from the chosen pattern (ECMA-402 11.1.2: the pattern, not the request, decides).</summary>
-    private void ResolveFromPattern()
+    private void ResolveFromPattern(bool eraRequested)
     {
         Weekday = Scan(Pattern, WeekdayItems);
-        Era = Scan(Pattern, EraItems);
+        // A pattern that carries an era on its own (a calendar whose date patterns write one) does not make era a resolved option.
+        Era = eraRequested ? Scan(Pattern, EraItems) : null;
         Year = Scan(Pattern, YearItems);
         Month = Scan(Pattern, MonthItems);
         Day = Scan(Pattern, DayItems);

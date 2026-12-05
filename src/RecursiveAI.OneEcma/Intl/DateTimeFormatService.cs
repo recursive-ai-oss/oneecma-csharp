@@ -53,17 +53,19 @@ internal sealed partial class DateTimeFormatService
     private char _hourLetter = 'H';
     private Func<bool, bool, bool, DateTimeFormatService>? _widen;
     private string _zoneKey = "UTC";
+    private Calendars.CalendarSystem _cal = null!;
+    private CalendarData _calData = null!;
 
     private DateTimeFormatService(ITimeZoneSource zones) => _zones = zones;
 
     /// <summary>The resolved locale tag.</summary>
     internal string Locale { get; private set; } = "";
 
-    /// <summary>The resolved calendar: <c>gregory</c> or <c>iso8601</c>.</summary>
-    internal string Calendar { get; private set; } = "gregory";
+    /// <summary>The resolved calendar type, such as <c>gregory</c> or <c>islamic-umalqura</c>.</summary>
+    internal string Calendar => _calData.CalendarId;
 
-    /// <summary>The resolved numbering system.</summary>
-    internal string NumberingSystem { get; private set; } = "latn";
+    /// <summary>The resolved numbering system; the numeric fields are written with its digits.</summary>
+    internal string NumberingSystem { get; init; } = "latn";
 
     /// <summary>The canonical time zone id (an IANA name, <c>UTC</c> or an offset such as <c>+05:30</c>).</summary>
     internal string TimeZone { get; private set; } = "UTC";
@@ -129,10 +131,20 @@ internal sealed partial class DateTimeFormatService
     /// <summary>The calendar fields of an instant in the format's time zone.</summary>
     internal readonly record struct LocalFields(long Year, int Month, int Day, int Weekday, int Hour, int Minute, int Second, int Millisecond, TimeZoneOffset Offset, double Instant)
     {
-        /// <summary>Year of era: 1 BC is year 0 of the proleptic Gregorian calendar.</summary>
-        internal long YearOfEra => Year > 0 ? Year : 1 - Year;
+        /// <summary>The CLDR era key of the date (<c>0</c>, <c>1</c>, a Japanese era number); null when the calendar has no eras.</summary>
+        internal string? EraKey { get; init; }
 
-        internal bool IsAd => Year > 0;
+        /// <summary>The year within its era, as the pattern letter <c>y</c> writes it.</summary>
+        internal long EraYear { get; init; }
+
+        /// <summary>The CLDR month key naming the month (<c>5</c>, <c>7-yeartype-leap</c>); null means the ordinal <see cref="Month"/>.</summary>
+        internal string? MonthKey { get; init; }
+
+        /// <summary>True in a leap month of a lunisolar calendar, which has its own name pattern.</summary>
+        internal bool LeapMonth { get; init; }
+
+        /// <summary>The month number a numeric month shows (the month code's number for lunisolar calendars, the ordinal month otherwise).</summary>
+        internal int MonthNumber { get; init; }
     }
 
     internal LocalFields Fields(double t)
@@ -151,6 +163,11 @@ internal sealed partial class DateTimeFormatService
         double dayD = Math.Floor(local / 86400000.0);
         int msInDay = (int)(local - (dayD * 86400000.0));
         long days = (long)dayD;
+        if (!_calData.IsGregorian)
+        {
+            return CalendarFields(t, off, days, msInDay);
+        }
+
         // Days to civil date in the proleptic Gregorian calendar.
         long z = days + 719468;
         long era = (z >= 0 ? z : z - 146096) / 146097;
@@ -167,38 +184,94 @@ internal sealed partial class DateTimeFormatService
         }
 
         int weekday = (int)(((days % 7) + 11) % 7);   // 1970-01-01 was a Thursday (4)
-        return new LocalFields(y, m, d, weekday, msInDay / 3600000, msInDay / 60000 % 60, msInDay / 1000 % 60, msInDay % 1000, off, t);
+        return new LocalFields(y, m, d, weekday, msInDay / 3600000, msInDay / 60000 % 60, msInDay / 1000 % 60, msInDay % 1000, off, t)
+        {
+            EraKey = y > 0 ? "1" : "0",
+            EraYear = y > 0 ? y : 1 - y,
+            MonthNumber = m,
+        };
     }
+
+    // The fields of a date in a non-Gregorian calendar, from the calendar core.
+    private LocalFields CalendarFields(double t, TimeZoneOffset off, long days, int msInDay)
+    {
+        Calendars.CalendarDate cd = _cal.FromEpochDays(days);
+        int weekday = (int)(((days % 7) + 11) % 7);
+        string id = _calData.CalendarId;
+        string? eraKey = cd.Era is null ? null : EraKeyOf(id, cd.Era);
+        long eraYear = cd.EraYear is { } ey ? ey : (id == "iso8601" && cd.Year <= 0 ? 1 - cd.Year : cd.Year);
+        string? monthKey = null;
+        bool leap = false;
+        int number = cd.Month;
+        if (Calendars.MonthCodes.TryParse(cd.MonthCode, out int codeNumber, out bool codeLeap))
+        {
+            switch (id)
+            {
+                case "chinese" or "dangi":
+                    monthKey = codeNumber.ToString(NumberFormatInfo.InvariantInfo);
+                    leap = codeLeap;
+                    number = codeNumber;
+                    break;
+                case "hebrew":
+                    // CLDR numbers the Hebrew months of a leap year 1 to 13 with Adar I as 6; Adar is 7, and Adar II 7 of a leap year.
+                    monthKey = codeLeap ? "6" : codeNumber == 6 ? (_cal.IsLeapYear(cd.Year) ? "7-yeartype-leap" : "7") : (codeNumber > 6 ? codeNumber + 1 : codeNumber).ToString(NumberFormatInfo.InvariantInfo);
+                    break;
+            }
+        }
+
+        return new LocalFields(cd.Year, cd.Month, cd.Day, weekday, msInDay / 3600000, msInDay / 60000 % 60, msInDay / 1000 % 60, msInDay % 1000, off, t)
+        {
+            EraKey = eraKey,
+            EraYear = eraYear,
+            MonthKey = monthKey,
+            LeapMonth = leap,
+            MonthNumber = number,
+        };
+    }
+
+    // CLDR numbers eras by position in the calendar's era list (ca-*.json, eras): Gregorian 0 = BC, 1 = AD; Japanese 232 = Meiji ... 236 = Reiwa.
+    private static string EraKeyOf(string calendar, string era) => era switch
+    {
+        "ce" => calendar == "japanese" ? "ce" : "1",
+        "bce" => calendar == "japanese" ? "bce" : "0",
+        "roc" or "bh" => "1",
+        "am" => calendar == "hebrew" ? "0" : "1",
+        "meiji" => "232",
+        "taisho" => "233",
+        "showa" => "234",
+        "heisei" => "235",
+        "reiwa" => "236",
+        _ => "0",
+    };
 
     internal List<DateTimePart> FormatWith(List<PatternToken> tokens, double t, LocalFields f, string? source)
     {
         var parts = new List<DateTimePart>(tokens.Count);
-        bool latin = NumberingSystem == "latn";
-        for (int i = 0; i < tokens.Count; i++)
+        foreach (PatternToken tok in tokens)
         {
-            PatternToken tok = tokens[i];
             if (!tok.IsField)
             {
-                string literal = tok.Literal;
-                if (!latin && i + 1 < tokens.Count && tokens[i + 1] is { IsField: true, Letter: 'S' } && NumberingSystems.SymbolsOf(NumberingSystem) is { } own && literal == ".")
-                {
-                    // The decimal separator in front of fractional seconds belongs to the numbering system.
-                    literal = own[0];
-                }
-
-                parts.Add(new DateTimePart("literal", literal, source));
+                parts.Add(new DateTimePart("literal", LiteralText(tok.Literal), source));
                 continue;
             }
 
             (string type, string value) = Field(tok, f);
             if (value.Length > 0)
             {
-                parts.Add(new DateTimePart(type, latin ? value : NumberingSystems.MapDigits(value, NumberingSystem), source));
+                parts.Add(new DateTimePart(type, value, source));
             }
         }
 
         return parts;
     }
+
+    // Fields written as digits: the names of months and weekdays are words and keep their text.
+    private static bool IsNumericField(PatternToken tok, string type) => type switch
+    {
+        "year" or "day" or "hour" or "minute" or "second" or "fractionalSecond" or "timeZoneName" => true,
+        "month" or "weekday" => tok.Count <= 2,
+        _ => false,
+    };
 
     private static string Pad(long n, int width)
     {
@@ -206,27 +279,58 @@ internal sealed partial class DateTimeFormatService
         return s.Length >= width ? s : new string('0', width - s.Length) + s;
     }
 
+    // The text of one field with the digits of the numbering system.
     private (string Type, string Value) Field(PatternToken tok, LocalFields f)
     {
+        (string type, string value) = RawField(tok, f);
+        if (NumberingSystem != "latn" && IsNumericField(tok, type))
+        {
+            value = NumberingSystems.Map(value, NumberingSystem);
+        }
+
+        return (type, value);
+    }
+
+    // Literal pattern text: the placeholder the pattern generator leaves for the decimal separator becomes the numbering system's.
+    internal string LiteralText(string literal)
+    {
+        if (literal.IndexOf(DateTimePatternGenerator.DecimalPlaceholder) < 0)
+        {
+            return literal;
+        }
+
+        string sym = NumberingSystems.DataSuffix(_data, "symbols", NumberingSystem);
+        string dec = _data.GetString("numbers", "symbols" + sym, "decimal") ?? ".";
+        return literal.Replace(DateTimePatternGenerator.DecimalPlaceholder.ToString(), dec, StringComparison.Ordinal);
+    }
+
+    private (string Type, string Value) RawField(PatternToken tok, LocalFields f)
+    {
         int n = tok.Count;
-        DateNames names = DateNames.For(_dataLocale, _data);
+        DateNames names = DateNames.For(_dataLocale, _data, _calData);
         switch (tok.Letter)
         {
             case 'G':
-                return ("era", names.Era(n, f.IsAd));
+                return ("era", f.EraKey is null ? "" : names.Era(n, f.EraKey));
             case 'y':
             case 'Y':
+                return ("year", n == 2 ? Pad(f.EraYear % 100, 2) : Pad(f.EraYear, n));
             case 'u':
+                return ("year", Pad(f.Year, n));
             case 'r':
-                if (tok.Letter == 'u')
-                {
-                    return ("year", Pad(f.Year, n));
-                }
-
-                return ("year", n == 2 ? Pad(f.YearOfEra % 100, 2) : Pad(f.YearOfEra, n));
+                // The Gregorian year in which the year of a lunisolar calendar begins; for the calendars without a cycle it is the year itself.
+                return (_calData.CalendarId is "chinese" or "dangi" ? "relatedYear" : "year", Pad(f.Year, n));
+            case 'U':
+                return ("yearName", names.CyclicYear(n, (int)(Calendars.Floor.Mod(f.Year - 4, 60) + 1)));
             case 'M':
             case 'L':
-                return ("month", n <= 2 ? Pad(f.Month, n) : names.Month(f.Month, n, tok.Letter == 'L'));
+                if (n <= 2)
+                {
+                    string digits = Pad(f.MonthNumber, n);
+                    return ("month", f.LeapMonth ? names.NumericLeapMonth(digits) : digits);
+                }
+
+                return ("month", names.Month(f.MonthKey ?? f.Month.ToString(NumberFormatInfo.InvariantInfo), n, tok.Letter == 'L', f.LeapMonth));
             case 'd':
                 return ("day", Pad(f.Day, n));
             case 'E':

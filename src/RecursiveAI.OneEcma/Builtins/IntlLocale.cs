@@ -105,7 +105,7 @@ internal static partial class IntlJs
         r.Method(proto, "getNumberingSystems", 0, (t, a, nt) =>
         {
             LocaleId id = LocaleOf(This(t, "Locale", "getNumberingSystems"));
-            return StringList([id.GetKeyword("nu") ?? "latn"]);
+            return StringList([id.GetKeyword("nu") ?? DefaultNumberingSystem(id)]);
         });
         r.Method(proto, "getTimeZones", 0, (t, a, nt) =>
         {
@@ -205,8 +205,22 @@ internal static partial class IntlJs
         return id.Region ?? id.Clone().Maximize().Region ?? "001";
     }
 
+    // The numbering system of the locale's data (en-US-u-... resolves to en); latn when no data serves the tag.
+    private static string DefaultNumberingSystem(LocaleId id)
+    {
+        var bare = new LocaleId { Language = id.Language, Script = id.Script, Region = id.Region };
+        return CldrData.TryResolveLocale(bare.ToString(), out string data) ? NumberingSystems.DefaultFor(CldrData.GetLocale(data)) : "latn";
+    }
+
     private static string HourCycleOf(LocaleId id)
     {
+        // The cycle of the locale's own short time format (as DateTimeFormat defaults it); regions decide only for locales without one.
+        if (CldrData.TryResolveLocale(id.ToString(), out string stored)
+            && CldrData.GetLocale(stored).GetString("gregorian", "timeFormats", "short") is { } shortTime)
+        {
+            return DateTimeFormatService.HourCycleOfPattern(shortTime);
+        }
+
         string region = RegionOf(id);
         DataTree sup = CldrData.Supplemental;
         string? preferred = sup.GetString("timeData", region, "_preferred") ?? sup.GetString("timeData", "001", "_preferred");
@@ -227,7 +241,7 @@ internal static partial class IntlJs
             return new SortedSet<string>(StringComparer.Ordinal) { "emoji", "eor" };
         }
 
-        return CollationTypes(id.Language);
+        return CollationTypes(id.ToString());
     }
 
     private static JsValue Derived(Realm r, JsIntl source, bool maximize)

@@ -1,0 +1,56 @@
+# Known differences between the engine and the recorded Node v24.22.1 locale sweep (locale-sweep.node24.txt.gz): <row id> | <reason>.
+# Where ECMA-402 and the reference disagree the specification is followed; where CLDR 48 data and the reference disagree the data is followed.
+col.ro.ar-SA | the reference reports the requested regional locale as the collator locale although collation data exists only for the language
+dtf.sk3.am | the reference puts the day period after the time for the default 12-hour skeleton (h:mm a); CLDR 48 availableFormats hm for am has it first
+nf.nu.arab.az | the reference prints a descriptive string (standart onluq kəsr) as the Arabic-digit symbol of az, an ICU data artefact
+dtf.nu.arab.az | as nf.nu.arab.az
+dtf.tz.bg | hour-only with time zone: the reference drops the full stop of the CLDR H pattern HH 'ч'.; ours keeps it
+dtf.sk2.cs | the reference separates the fields of yMMdd with the spaces of the cs yMd pattern
+dtf.sk3.cy | abbreviated day period: the reference prints PM where ours prints the wide name, because CLDR 48 gives the abbreviated names of cy only through inheritance from root and we substitute the wide names then (as for ko)
+seg.sentence.el | el: sentence break suppressions (ICU "e.g. " rule) are locale data of the reference that UAX #29 itself does not contain
+nf.dec.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.fixed.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.cur.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.curname.fr-CH | fr-CH: group separator as above; my: CLDR unitPattern-count-other is "{1} {0}" (name first), the reference prints the number first
+nf.parts.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.nu.deva.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.nu.beng.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.nu.thai.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+nf.nu.hanidec.fr-CH | fr-CH: CLDR 48 data has U+202F as the group separator; the reference prints an apostrophe
+dtf.tz.he | bidirectional marks: the reference prints one U+200E after a short GMT offset where CLDR 48 has two
+dtf.range.lo | the reference prints the month of a date range as a number, ours uses the month abbreviation the CLDR yMd pattern of lo contains
+dtf.tz.mn | hour-only with time zone: the reference uses the combined hour-and-zone pattern (HH'ц' v), ours the append item with parentheses
+nf.curname.my | fr-CH: group separator as above; my: CLDR unitPattern-count-other is "{1} {0}" (name first), the reference prints the number first
+dtf.tz.si | hour-only with time zone: the reference uses the combined pattern (v HH), which puts the zone first
+dtf.sk3.th | abbreviated day period: as dtf.sk3.cy
+dtf.tz.vi | hour-only with time zone: the reference widens the hour to two digits
+dtf.tz.zh | hour-only with time zone: the reference keeps a one-digit hour (H时)
+dtf.dt.zh-Hant | CLDR 48 zh-Hant and zh-Hant-HK dateTimeFormats are "{1}{0}"; the reference prints a space between date and time
+dtf.parts.zh-Hant | same as dtf.dt: no space between date and time in zh-Hant data
+dtf.nu.arab.zh-Hant | same as dtf.dt for zh-Hant; for az the reference prints a descriptive string as the Arabic-digit decimal symbol (an ICU data artefact)
+dtf.nu.deva.zh-Hant | same as dtf.dt for zh-Hant; for az the reference prints a descriptive string as the Arabic-digit decimal symbol (an ICU data artefact)
+dtf.nu.beng.zh-Hant | same as dtf.dt for zh-Hant; for az the reference prints a descriptive string as the Arabic-digit decimal symbol (an ICU data artefact)
+dtf.dt.zh-Hant-HK | CLDR 48 zh-Hant and zh-Hant-HK dateTimeFormats are "{1}{0}"; the reference prints a space between date and time
+dtf.parts.zh-Hant-HK | same as dtf.dt: no space between date and time in zh-Hant data
+dtf.nu.arab.zh-Hant-HK | same as dtf.dt for zh-Hant; for az the reference prints a descriptive string as the Arabic-digit decimal symbol (an ICU data artefact)
+dtf.nu.deva.zh-Hant-HK | same as dtf.dt for zh-Hant; for az the reference prints a descriptive string as the Arabic-digit decimal symbol (an ICU data artefact)
+dtf.nu.beng.zh-Hant-HK | same as dtf.dt for zh-Hant; for az the reference prints a descriptive string as the Arabic-digit decimal symbol (an ICU data artefact)
+col.ro.zh-Hant-HK | the reference reports the requested regional locale as the collator locale although collation data exists only for the language
+nf.compact.ps | compact notation for ps: CLDR 48 has no compact patterns of its own; the reference mixes plain and short forms
+lf.conjunction.ckb | locales whose CLDR data has no list patterns: the reference falls back to English patterns, ours to the root patterns
+lf.unit.ckb | locales whose CLDR data has no list patterns: the reference falls back to English patterns, ours to the root patterns
+dn.cal.ckb | ECMA-402 DisplayNames fallback code returns the BCP 47 calendar type (gregory); the reference prints the CLDR type name (gregorian) for locales without data
+sup.ckb | availability of ckb and rw in the reference differs from the locale list of CLDR 48 data (it omits the Collator, PluralRules or ListFormat service for them)
+dtf.sk3.dz | dz has no hm availableFormat of its own; the reference assembles hour and minute with the appendItems and field names, ours uses the root hm pattern
+dtf.range.dz | the reference pads the month of a date range to two digits
+dtf.sk3.as | the reference uses a dot between hour and minute (CLDR timeFormats short h.mm) where the availableFormats hm of as has a colon
+pr.card.rw | rw: the reference has a plural rule for rw that CLDR 48 plurals.xml does not list
+pr.ord.rw | rw: the reference has a plural rule for rw that CLDR 48 plurals.xml does not list
+pr.cats.rw | rw: the reference has a plural rule for rw that CLDR 48 plurals.xml does not list
+lf.conjunction.rw | locales whose CLDR data has no list patterns: the reference falls back to English patterns, ours to the root patterns
+lf.unit.rw | locales whose CLDR data has no list patterns: the reference falls back to English patterns, ours to the root patterns
+dn.cal.rw | ECMA-402 DisplayNames fallback code returns the BCP 47 calendar type (gregory); the reference prints the CLDR type name (gregorian) for locales without data
+sup.rw | availability of ckb and rw in the reference differs from the locale list of CLDR 48 data (it omits the Collator, PluralRules or ListFormat service for them)
+dtf.tz.lb | hour-only with time zone: the reference drops the Auer literal of the CLDR H pattern
+dtf.tz.br | hour-only with time zone: the reference keeps the hour literal of the combined pattern (HH'e' v)
+enum.ca | the reference lists the legacy calendar types islamic and islamic-rgsa, which ECMA-402 does not require

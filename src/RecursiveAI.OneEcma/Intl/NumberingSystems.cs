@@ -1,75 +1,112 @@
 using System.Text;
+using RecursiveAI.OneEcma.Intl.Data;
 
 namespace RecursiveAI.OneEcma.Intl;
 
 /// <summary>
-/// The numbering systems that map the digits 0-9 one to one (ECMA-402 table "Numbering systems with simple digit mappings"),
-/// from CLDR. Other symbols and all patterns come from the Latin set, except where CLDR gives a system symbols of its own.
+/// The numbering systems of CLDR (supplemental numberingSystems) and the per-locale defaults. Only numeric
+/// systems (a fixed ten-digit run, ECMA-402 8.2.4 "numeric") are supported; algorithmic ones such as
+/// <c>roman</c> have no digit string and are left out, as ECMA-402 lets an implementation do.
 /// </summary>
 internal static class NumberingSystems
 {
-    private static readonly Dictionary<string, string[]> DigitsByName = BuildDigits();
+    private static string[]? s_numeric;
 
-    private static readonly Dictionary<string, string[]> SymbolsByName = NumberingSystemData.Symbols.ToDictionary(s => s.Name, s => s.Symbols, StringComparer.Ordinal);
-
-    /// <summary>Every supported numbering system identifier, in ascending code unit order.</summary>
-    internal static readonly string[] Names = [.. NumberingSystemData.Systems.Select(s => s.Name)];
-
-    /// <summary>The identifiers with the default, <c>latn</c>, first: the order a locale resolver takes the default from.</summary>
-    internal static readonly string[] ResolveOrder = ["latn", .. Names.Where(n => n != "latn")];
-
-    private static Dictionary<string, string[]> BuildDigits()
+    /// <summary>The supported numbering systems, ascending by code unit.</summary>
+    internal static string[] Supported
     {
-        var map = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        foreach ((string name, string digits) in NumberingSystemData.Systems)
+        get
         {
-            var list = new string[10];
-            int at = 0;
-            for (int i = 0; i < 10; i++)
+            if (s_numeric is not null)
             {
-                int len = char.IsHighSurrogate(digits[at]) ? 2 : 1;
-                list[i] = digits.Substring(at, len);
-                at += len;
+                return s_numeric;
             }
 
-            map[name] = list;
-        }
+            DataTree sup = CldrData.Supplemental;
+            var list = new List<string>();
+            foreach (string id in sup.GetKeys("numberingSystems"))
+            {
+                if (sup.GetString("numberingSystems", id, "_type") == "numeric" && sup.GetString("numberingSystems", id, "_digits") is { Length: > 0 })
+                {
+                    list.Add(id);
+                }
+            }
 
-        return map;
+            list.Sort(StringComparer.Ordinal);
+            return s_numeric = [.. list];
+        }
     }
 
-    /// <summary>True when <paramref name="name"/> is a supported numbering system.</summary>
-    internal static bool IsSupported(string name) => DigitsByName.ContainsKey(name);
-
-    /// <summary>Rewrites the ASCII digits of <paramref name="text"/> in the digits of <paramref name="system"/>.</summary>
-    internal static string MapDigits(string text, string system)
+    /// <summary>The ten digits of a numeric numbering system as code points, or null when the system is unknown or algorithmic.</summary>
+    internal static int[]? DigitsOf(string nu)
     {
-        if (system == "latn" || !DigitsByName.TryGetValue(system, out string[]? digits))
+        string? digits = CldrData.Supplemental.GetString("numberingSystems", nu, "_digits");
+        if (digits is null || CldrData.Supplemental.GetString("numberingSystems", nu, "_type") != "numeric")
+        {
+            return null;
+        }
+
+        var result = new List<int>(10);
+        foreach (Rune r in digits.EnumerateRunes())
+        {
+            result.Add(r.Value);
+        }
+
+        return result.Count == 10 ? [.. result] : null;
+    }
+
+    /// <summary>The numbering system a locale uses unless asked otherwise (<c>numbers.defaultNumberingSystem</c>), <c>latn</c> when the data has none.</summary>
+    internal static string DefaultFor(DataTree data)
+    {
+        string? def = data.GetString("numbers", "defaultNumberingSystem");
+        return def is not null && DigitsOf(def) is not null ? def : "latn";
+    }
+
+    /// <summary>ECMA-402 [[LocaleData]].[[nu]]: the locale's default first, then every other supported system.</summary>
+    internal static string[] KeyValues(string dataLocale)
+    {
+        string def = DefaultFor(CldrData.GetLocale(dataLocale));
+        var list = new List<string>(Supported.Length) { def };
+        list.AddRange(Supported.Where(s => s != def));
+        return [.. list];
+    }
+
+    /// <summary>
+    /// The suffix of the CLDR number data keys (<c>-numberSystem-arab</c>) to read for one section (<c>symbols</c>,
+    /// <c>decimalFormats</c>, ...) and numbering system: the system's own when the locale or one of its parents has that section
+    /// for it, otherwise <c>latn</c>'s. So a locale without data for a system formats with its own Latin patterns and the root's
+    /// symbols for the system (UTS #35 Numbering Systems), only the digits change.
+    /// </summary>
+    internal static string DataSuffix(DataTree data, string section, string nu) =>
+        data.KindOf("numbers", section + "-numberSystem-" + nu) == TreeKind.Object ? "-numberSystem-" + nu : "-numberSystem-latn";
+
+    /// <summary>Replaces the ASCII digits of <paramref name="text"/> with the digits of <paramref name="nu"/>; other characters stay.</summary>
+    internal static string Map(string text, string nu)
+    {
+        if (nu == "latn")
         {
             return text;
         }
 
-        StringBuilder? sb = null;
-        for (int i = 0; i < text.Length; i++)
+        int[]? digits = DigitsOf(nu);
+        if (digits is null)
         {
-            char c = text[i];
+            return text;
+        }
+
+        var sb = new System.Text.StringBuilder(text.Length);
+        foreach (char c in text)
+        {
             if (c is >= '0' and <= '9')
             {
-                sb ??= new StringBuilder(text.Length + 4).Append(text, 0, i);
-                sb.Append(digits[c - '0']);
+                sb.Append(char.ConvertFromUtf32(digits[c - '0']));
             }
             else
             {
-                sb?.Append(c);
+                sb.Append(c);
             }
         }
 
-        return sb?.ToString() ?? text;
+        return sb.ToString();
     }
-
-    /// <summary>
-    /// The symbols CLDR defines for <paramref name="system"/> when they differ from the Latin ones, in the order decimal, group,
-    /// percent sign, plus sign, minus sign, approximately sign, exponent separator, per mille, infinity, NaN; otherwise null.
-    /// </summary>
-    internal static string[]? SymbolsOf(string system) => SymbolsByName.GetValueOrDefault(system);
 }
