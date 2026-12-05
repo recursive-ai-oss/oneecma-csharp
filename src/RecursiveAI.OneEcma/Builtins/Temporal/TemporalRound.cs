@@ -67,7 +67,8 @@ internal static partial class Temporal
         }
 
         Int128 startNs;
-        if (r1 == 0) startNs = originNs;
+        // The window starts at the origin only when nothing is added to it; with years or months already in the duration the start is later.
+        if (startDur.Years == 0 && startDur.Months == 0 && startDur.Weeks == 0 && startDur.Days == 0) startNs = originNs;
         else
         {
             IsoDate start = DateAdd(calendar, dt.Date, startDur.Years, startDur.Months, startDur.Weeks, startDur.Days, Overflow.Constrain);
@@ -94,7 +95,8 @@ internal static partial class Temporal
         Int128 span = w.EndNs - w.StartNs;
         if (span == 0) throw Errors.Range("Cannot round: the calendar unit has zero length at this point");
         double progress = Ratio(destNs - w.StartNs, span);
-        double total = w.R1 + progress * increment * sign;
+        // The total is r1 + progress * increment * sign, taken as one exact fraction so it rounds only once.
+        double total = Ratio((System.Numerics.BigInteger)w.R1 * span + (System.Numerics.BigInteger)(increment * sign) * (destNs - w.StartNs), span);
         // Round progress (0..1) within the window: decide between r1 and r2 by comparing destNs's position.
         Int128 distFromStart = destNs - w.StartNs;
         bool isNegativeRoundingMode = false;

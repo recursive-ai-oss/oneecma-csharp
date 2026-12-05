@@ -197,7 +197,7 @@ internal static partial class Temporal
         if (roundTo.IsUndefined) throw Errors.Type("round() requires an options object or a unit string");
         if (roundTo.IsString)
         {
-            JsObject o = Ops.CurrentRealm.NewObject();
+            JsObject o = new JsObject((JsObject?)null);
             o.CreateDataPropertyOrThrow("smallestUnit", roundTo);
             return o;
         }

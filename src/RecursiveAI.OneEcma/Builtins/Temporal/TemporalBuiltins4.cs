@@ -167,7 +167,7 @@ internal static partial class Temporal
             ValidateUnit(smallest, "time");
             if (smallest == TUnit.Hour) throw Errors.Range("smallestUnit must be minute or smaller");
             var (precision, unit, increment) = SecondsPrecision(smallest, digits);
-            Int128 rounded = RoundToIncrement(z.Ns, (Int128)UnitNs[(int)unit] * increment, mode);
+            Int128 rounded = RoundInstant(z.Ns, (Int128)UnitNs[(int)unit] * increment, mode);
             if (!IsValidEpochNs(rounded)) throw Errors.Range("The rounded instant is outside the range of valid instants");
             return Ops.Str(ZonedToString(rounded, z.Zone, z.Calendar, precision, show, offsetOpt != "never", zoneName));
         });
@@ -190,7 +190,7 @@ internal static partial class Temporal
             JsObject o;
             if (A(a, 0).IsString)
             {
-                o = r.NewObject();
+                o = new JsObject((JsObject?)null);
                 o.CreateDataPropertyOrThrow("direction", a[0]);
             }
             else o = GetOptionsObject(a[0])!;

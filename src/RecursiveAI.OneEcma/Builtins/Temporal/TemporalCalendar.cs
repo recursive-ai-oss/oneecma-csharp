@@ -108,7 +108,6 @@ internal static partial class Temporal
     {
         int y0 = (int)(parts.Year + years);
         if (CompareSurpassesMonthCode(sign, y0, parts.MonthCode, parts.Day, target)) return true;
-        if (iso && months == 0) return false;
         int m0;
         if (iso) m0 = parts.Month;
         else if (!cal.TryMonthOfCode(y0, parts.MonthCode, out m0)) cal.TryMonthOfCode(y0, cal.ConstrainMonthCode(parts.MonthCode), out m0);

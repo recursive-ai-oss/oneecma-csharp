@@ -48,7 +48,7 @@ internal static partial class Temporal
     {
         int save = c.I;
         int year;
-        if (c.Peek is '+' or '-' or '\u2212')
+        if (c.Peek is '+' or '-')
         {
             bool neg = c.Peek != '+';
             c.I++;
@@ -110,7 +110,7 @@ internal static partial class Temporal
     {
         subMinute = false; ns = 0;
         int save = c.I;
-        if (c.Peek is not ('+' or '-' or '\u2212')) return null;
+        if (c.Peek is not ('+' or '-')) return null;
         bool neg = c.Peek != '+';
         c.I++;
         if (!c.Digits(2, out int h)) { c.I = save; return null; }
@@ -200,22 +200,23 @@ internal static partial class Temporal
     private static bool IsAnnotationValue(string v)
     {
         if (v.Length == 0) return false;
+        // ECMA-262 proposal 13.31: AnnotationValue is one or more alphanumeric components joined by hyphens.
         int run = 0;
         foreach (char ch in v)
         {
-            if (ch == '-') { if (run < 3 || run > 8) return false; run = 0; }
+            if (ch == '-') { if (run < 1) return false; run = 0; }
             else if (ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9') run++;
             else return false;
         }
 
-        return run is >= 3 and <= 8;
+        return run >= 1;
     }
 
     /// <summary>Whether text is shaped like a time zone identifier: an offset, or IANA-style name parts.</summary>
     private static bool IsTimeZoneIdentifierText(string s)
     {
         if (s.Length == 0) return false;
-        if (s[0] is '+' or '-' or '\u2212')
+        if (s[0] is '+' or '-')
         {
             var c = new Cursor(s);
             if (ParseOffset(c, out bool sub, out _) is null || !c.End || sub) return false;
@@ -224,10 +225,11 @@ internal static partial class Temporal
 
         foreach (string part in s.Split('/'))
         {
-            if (part.Length == 0 || part == "." || part == ".." || part.Length > 14 && false) return false;
+            // TimeZoneIANANameComponent: a leading letter, '.' or '_', then those or digits, '-' and '+'.
+            if (part.Length == 0 || part == "." || part == "..") return false;
             foreach (char ch in part)
                 if (!(ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '_' or '-' or '+')) return false;
-            if (part[0] is '-' or '+' || IsDigit(part[0]) && false) return false;
+            if (part[0] is '-' or '+' || IsDigit(part[0])) return false;
         }
 
         return true;
@@ -261,11 +263,22 @@ internal static partial class Temporal
         var c = new Cursor(s);
         var p = new ParsedIso { Source = s };
         bool t = c.EatAny("Tt");
+        int timeStart = c.I;
         if (!ParseTimePart(c, p)) return null;
         if (!ParseZoneSuffix(c, p)) return null;
+        // Without a T prefix, text that is also a valid year-month or month-day is ambiguous (proposal 13.31.3, early errors on
+        // AnnotatedTime); only the time and offset are considered, not the annotations after them.
+        if (!t && IsAmbiguousWithDate(s[timeStart..c.I])) return null;
         if (!ParseAnnotations(c, p, true) || !c.End) return null;
-        if (!t && (ParseYearMonthCore(s) is not null || ParseMonthDayCore(s) is not null)) return null; // ambiguous without T
         return p;
+    }
+
+    private static bool IsAmbiguousWithDate(string text)
+    {
+        if (ParseYearMonthCore(text) is { Month: >= 1 and <= 12 }) return true;
+        if (ParseMonthDayCore(text) is { Month: >= 1 and <= 12, Day: >= 1 } md)
+            return md.Day <= DaysInMonth(2000, md.Month.Value); // a leap year, so 02-29 counts
+        return false;
     }
 
     private static ParsedIso? ParseYearMonthCore(string s)
@@ -273,7 +286,7 @@ internal static partial class Temporal
         var c = new Cursor(s);
         var p = new ParsedIso { Source = s };
         int year;
-        if (c.Peek is '+' or '-' or '\u2212')
+        if (c.Peek is '+' or '-')
         {
             bool neg = c.Peek != '+'; c.I++;
             if (!c.Digits(6, out year) || (neg && year == 0)) return null;
@@ -324,7 +337,7 @@ internal static partial class Temporal
 
         if (p.Time is { } t && !IsValidTime(t.Hour, t.Minute, t.Second, t.Millisecond, t.Microsecond, t.Nanosecond))
             throw Errors.Range($"Invalid {what} string \"{Truncate(s)}\": the time is out of range");
-        if (p.Calendar is { } cal && CanonicalCalendar(cal) is null) throw Errors.Range($"Invalid calendar \"{cal}\" in {what} string");
+        if (what != "Temporal.Instant" && p.Calendar is { } cal && CanonicalCalendar(cal) is null) throw Errors.Range($"Invalid calendar \"{cal}\" in {what} string");
     }
 
     internal static ParsedIso ParseTimeString(string s)
@@ -358,7 +371,7 @@ internal static partial class Temporal
     {
         var c = new Cursor(s);
         int sign = 1;
-        if (c.Peek is '+' or '-' or '\u2212') { if (c.Peek != '+') sign = -1; c.I++; }
+        if (c.Peek is '+' or '-') { if (c.Peek != '+') sign = -1; c.I++; }
         if (!c.EatAny("Pp")) throw BadString("Temporal.Duration", s);
         double[] f = new double[10];
         bool any = false;

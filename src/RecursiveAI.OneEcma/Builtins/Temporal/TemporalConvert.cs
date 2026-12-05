@@ -31,7 +31,7 @@ internal static partial class Temporal
 
     internal static JsPlainYearMonth NewPlainYearMonth(IsoDate d, string cal, JsObject? nt = null)
     {
-        if (!DateWithinLimits(d)) throw Errors.Range($"Invalid year-month {PadYear(d.Year)}-{d.Month:00}: outside the range of valid dates");
+        if (!YearMonthWithinLimits(d.Year, d.Month)) throw Errors.Range($"Invalid year-month {PadYear(d.Year)}-{d.Month:00}: outside the range of valid dates");
         return new JsPlainYearMonth(ProtoFor(nt, "PlainYearMonth"), d, cal);
     }
 
@@ -182,7 +182,9 @@ internal static partial class Temporal
         if (p.Z) throw Errors.Range($"Invalid Temporal.PlainDate string \"{Truncate(item.AsString)}\": a UTC designator is not allowed");
         string c = p.Calendar is { } pc ? CanonicalCalendar(pc)! : "iso8601";
         GetOverflow(GetOptionsObject(options));
-        return (new IsoDate(p.Year!.Value, p.Month!.Value, p.Day!.Value), c);
+        var parsed = new IsoDate(p.Year!.Value, p.Month!.Value, p.Day!.Value);
+        if (!DateWithinLimits(parsed)) throw Errors.Range($"Invalid Temporal.PlainDate string \"{Truncate(item.AsString)}\": outside the range of valid dates");
+        return (parsed, c);
     }
 
     internal static (IsoDateTime Dt, string Calendar) ToDateTime(JsValue item, JsValue options)
@@ -204,7 +206,9 @@ internal static partial class Temporal
         if (p.Z) throw Errors.Range($"Invalid Temporal.PlainDateTime string \"{Truncate(item.AsString)}\": a UTC designator is not allowed");
         string c = p.Calendar is { } pc ? CanonicalCalendar(pc)! : "iso8601";
         GetOverflow(GetOptionsObject(options));
-        return (new IsoDateTime(new IsoDate(p.Year!.Value, p.Month!.Value, p.Day!.Value), p.Time ?? IsoTime.Midnight), c);
+        var parsedDt = new IsoDateTime(new IsoDate(p.Year!.Value, p.Month!.Value, p.Day!.Value), p.Time ?? IsoTime.Midnight);
+        if (!DateTimeWithinLimits(parsedDt)) throw Errors.Range($"Invalid Temporal.PlainDateTime string \"{Truncate(item.AsString)}\": outside the range of valid dates");
+        return (parsedDt, c);
     }
 
     internal static IsoDate ReferenceDateFor(string calendar, CalFields f, Overflow ov, bool monthDay)
@@ -254,7 +258,7 @@ internal static partial class Temporal
     {
         f.Day = 1;
         IsoDate d = FieldsToIsoDate(calendar, f, ov);
-        if (!YearMonthWithinLimits(d.Year, d.Month) || !DateWithinLimits(d)) throw Errors.Range("Invalid year-month: outside the range of valid dates");
+        if (!YearMonthWithinLimits(d.Year, d.Month)) throw Errors.Range("Invalid year-month: outside the range of valid dates");
         return d;
     }
 
@@ -362,6 +366,12 @@ internal static partial class Temporal
         return ns;
     }
 
+    /// <summary>CheckISODaysRange: more than 10^8 days from the epoch is outside what Temporal can represent.</summary>
+    internal static void CheckDaysRange(Int128 days)
+    {
+        if (Int128.Abs(days) > 100_000_000) throw Errors.Range("Date-time out of range: more than 100,000,000 days from the epoch");
+    }
+
     /// <summary>InterpretISODateTimeOffset.</summary>
     internal static Int128 InterpretOffset(IsoDate date, IsoTime? time, int behaviour /*0 wall, 1 exact, 2 option*/, long offsetNs, string zone,
         Disambiguation dis, OffsetOption offsetOption, bool matchMinutes)
@@ -371,13 +381,13 @@ internal static partial class Temporal
         if (behaviour == 0 || (behaviour == 2 && offsetOption == OffsetOption.Ignore)) return GetEpochNsFor(zone, dt, dis);
         if (behaviour == 1 || (behaviour == 2 && offsetOption == OffsetOption.Use))
         {
-            if (!DateTimeWithinLimits(dt)) throw Errors.Range("Date-time out of range");
             Int128 ns = LocalEpochNs(dt) - offsetNs;
+            CheckDaysRange(Floor128(ns, NsPerDay));
             if (!IsValidEpochNs(ns)) throw Errors.Range("The resulting instant is outside the range of valid instants");
             return ns;
         }
 
-        if (!DateTimeWithinLimits(dt)) throw Errors.Range("Date-time out of range");
+        CheckDaysRange(EpochDays(date));
         Int128 utc = LocalEpochNs(dt);
         List<Int128> possible = PossibleEpochNs(zone, dt);
         foreach (Int128 c in possible)

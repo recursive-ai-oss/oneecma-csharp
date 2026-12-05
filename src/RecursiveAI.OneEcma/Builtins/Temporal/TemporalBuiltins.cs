@@ -140,7 +140,7 @@ internal static partial class Temporal
             }
             else { days1 = one.Days; days2 = two.Days; }
 
-            Int128 t1 = TimeNs(one) + ToInt128(days1) * NsPerDay, t2 = TimeNs(two) + ToInt128(days2) * NsPerDay;
+            Int128 t1 = Add24HourDays(TimeNs(one), days1), t2 = Add24HourDays(TimeNs(two), days2);
             return Num(t1.CompareTo(t2));
         });
 
@@ -244,7 +244,7 @@ internal static partial class Temporal
             JsObject o;
             if (A(a, 0).IsString)
             {
-                o = r.NewObject();
+                o = new JsObject((JsObject?)null);
                 o.CreateDataPropertyOrThrow("unit", a[0]);
             }
             else o = GetOptionsObject(a[0])!;
@@ -306,6 +306,14 @@ internal static partial class Temporal
         }
 
         return Ops.Str(DurationToString(d, -1));
+    }
+
+    /// <summary>Add24HourDaysToTimeDuration: the sum, or a RangeError past the maximum time duration.</summary>
+    internal static Int128 Add24HourDays(Int128 time, double days)
+    {
+        Int128 result = time + ToInt128(days) * NsPerDay;
+        if (Int128.Abs(result) > MaxTimeDuration) throw Errors.Range("Duration out of range: the days and time add up to more than 2^53 seconds");
+        return result;
     }
 
     internal static double DateDurationDays(Dur d, JsPlainDate relativeTo)
@@ -379,7 +387,7 @@ internal static partial class Temporal
             ValidateUnit(smallest, "time");
             double max = NsPerDay / (double)UnitNs[(int)smallest!.Value];
             ValidateIncrement(increment, max, true);
-            Int128 rounded = RoundToIncrement(i.Ns, (Int128)UnitNs[(int)smallest.Value] * (Int128)increment, mode);
+            Int128 rounded = RoundInstant(i.Ns, (Int128)UnitNs[(int)smallest.Value] * (Int128)increment, mode);
             return InstantValue(rounded);
         });
         Method(r, proto, "equals", 1, (t, a, nt) => JsValue.FromBoolean(This<JsInstant>(t, "Temporal.Instant.prototype.equals").Ns == ToInstantNs(A(a, 0))));
@@ -395,7 +403,7 @@ internal static partial class Temporal
             if (smallest == TUnit.Hour) throw Errors.Range("smallestUnit must be minute or smaller");
             string? zone = tzv.IsUndefined ? null : ToTimeZoneIdentifier(tzv);
             var (precision, unit, increment) = SecondsPrecision(smallest, digits);
-            Int128 rounded = RoundToIncrement(i.Ns, (Int128)UnitNs[(int)unit] * increment, mode);
+            Int128 rounded = RoundInstant(i.Ns, (Int128)UnitNs[(int)unit] * increment, mode);
             if (!IsValidEpochNs(rounded)) throw Errors.Range("The rounded instant is outside the range of valid instants");
             return Ops.Str(InstantToString(rounded, zone, precision));
         });

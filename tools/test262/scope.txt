@@ -11,7 +11,6 @@ root language
 # feature, not counted as failures. Everything in the current edition, Annex B and the
 # finished 2026 proposals (upsert, JSON.parse source text access, iterator sequencing,
 # Uint8Array base64, Math.sumPrecise, Error.isError, Array.fromAsync) stays in scope.
-feature-out Temporal | finished, but part of the next edition
 feature-out explicit-resource-management | finished, but part of the next edition
 feature-out iterator-chunking | finished, but part of the next edition
 feature-out iterator-includes | finished, but part of the next edition
@@ -31,7 +30,6 @@ feature-out await-dictionary | proposal below stage 4
 feature-out error-stack-accessor | proposal below stage 4
 feature-out legacy-regexp | proposal below stage 4
 feature-out nonextensible-applies-to-private | proposal below stage 4
-feature-out Intl.Era-monthcode | tied to Temporal calendars
 feature-out Intl.Locale-info | proposal below stage 4
 
 # Locales the Intl implementation supports. A test whose locale: metadata names any other

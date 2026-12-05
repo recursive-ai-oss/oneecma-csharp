@@ -1,3 +1,4 @@
+using System.Numerics;
 using RecursiveAI.OneEcma.Intl.Calendars;
 
 namespace RecursiveAI.OneEcma;
@@ -186,6 +187,9 @@ internal static partial class Temporal
             }
         }
 
+        // Time fields beyond this cannot be inside the 2^53-second limit; checking first keeps the exact sum from overflowing.
+        for (int i = 3; i < 10; i++)
+            if (Math.Abs(d[i]) > 1e26) return false;
         const double Limit = 4294967296.0;
         if (Math.Abs(d.Years) >= Limit || Math.Abs(d.Months) >= Limit || Math.Abs(d.Weeks) >= Limit) return false;
         Int128 total = ToInt128(d.Days) * NsPerDay + TimeNs(d);
@@ -231,9 +235,15 @@ internal static partial class Temporal
                 break;
         }
 
-        return new Dur(d.Years, d.Months, d.Weeks, d.Days + sign * (double)days, sign * (double)h, sign * (double)mi, sign * (double)s,
-            sign * (double)ms, sign * (double)us, sign * (double)ns) with { };
+        var result = new Dur(d.Years, d.Months, d.Weeks, d.Days + sign * (double)days, NoNegZero(sign * (double)h), NoNegZero(sign * (double)mi), NoNegZero(sign * (double)s),
+            NoNegZero(sign * (double)ms), NoNegZero(sign * (double)us), NoNegZero(sign * (double)ns));
+        // TemporalDurationFromInternal ends in CreateTemporalDuration, which rejects a duration past the 2^53-second limit.
+        if (!IsValidDuration(result)) throw Errors.Range("Duration out of range: the result is too large");
+        return result;
     }
+
+    /// <summary>Duration fields are mathematical integers, so a computed -0 must read back as +0.</summary>
+    internal static double NoNegZero(double v) => v + 0.0;
 
     // ---- rounding --------------------------------------------------------------------------------------
 
@@ -268,6 +278,29 @@ internal static partial class Temporal
         };
     }
 
+    /// <summary>
+    /// RoundNumberToIncrementAsIfPositive for exact times: "down" always means toward the beginning of time, so floor and trunc agree
+    /// and ceil and expand agree, whatever the sign of the epoch offset.
+    /// </summary>
+    internal static Int128 RoundInstant(Int128 x, Int128 increment, RoundingMode mode)
+    {
+        Int128 q = x / increment;
+        if (x % increment < 0) q--;
+        Int128 lower = q * increment, upper = lower + increment;
+        Int128 rem = x - lower;
+        if (rem == 0) return x;
+        int cmp = (rem * 2).CompareTo(increment);
+        bool up = mode switch
+        {
+            RoundingMode.Ceil or RoundingMode.Expand => true,
+            RoundingMode.Floor or RoundingMode.Trunc => false,
+            RoundingMode.HalfCeil or RoundingMode.HalfExpand => cmp >= 0,
+            RoundingMode.HalfFloor or RoundingMode.HalfTrunc => cmp > 0,
+            _ => cmp > 0 || (cmp == 0 && !(q % 2 == 0)),
+        };
+        return up ? upper : lower;
+    }
+
     /// <summary>Rounding of a mathematical value x / divisor to an integer multiple of increment, for the unsigned-quotient helper.</summary>
     internal static RoundingMode Negate(RoundingMode m) => m switch
     {
@@ -293,11 +326,25 @@ internal static partial class Temporal
         return BalanceTime(r);
     }
 
-    /// <summary>The ratio a / b as a double, computed so large integers keep their precision.</summary>
-    internal static double Ratio(Int128 a, Int128 b)
+    /// <summary>The ratio a / b as the nearest double (ties to even), computed exactly so no intermediate rounding shows.</summary>
+    internal static double Ratio(Int128 a, Int128 b) => Ratio((BigInteger)a, (BigInteger)b);
+
+    internal static double Ratio(BigInteger a, BigInteger b)
     {
-        if (b < 0) { a = -a; b = -b; }
-        Int128 whole = a / b, rem = a % b;
-        return (double)whole + (double)rem / (double)b;
+        if (a.IsZero) return 0;
+        bool negative = (a.Sign < 0) != (b.Sign < 0);
+        BigInteger n = BigInteger.Abs(a), d = BigInteger.Abs(b);
+        // Scale so the integer quotient has 65 to 67 significant bits, then keep a sticky bit for the remainder.
+        long shift = 66 - ((long)n.GetBitLength() - (long)d.GetBitLength());
+        BigInteger q = shift >= 0 ? BigInteger.DivRem(n << (int)shift, d, out BigInteger rem) : BigInteger.DivRem(n, d << (int)-shift, out rem);
+        q = (q << 1) | (rem.IsZero ? BigInteger.Zero : BigInteger.One);
+        int extra = (int)q.GetBitLength() - 53;
+        BigInteger mant = q >> extra;
+        BigInteger rest = q - (mant << extra);
+        BigInteger half = BigInteger.One << (extra - 1);
+        int cmp = rest.CompareTo(half);
+        if (cmp > 0 || (cmp == 0 && !mant.IsEven)) mant += 1;
+        double result = Math.ScaleB((double)mant, extra - (int)shift - 1);
+        return negative ? -result : result;
     }
 }
