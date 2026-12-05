@@ -304,6 +304,15 @@ internal sealed class JsError : JsObject
 {
     internal List<StackFrameInfo>? Frames;
 
+    /// <summary>A report the engine built for this error where it was raised (a module that cannot be found, an import that names a missing export); used instead of one rebuilt from the frames.</summary>
+    internal Diagnostics.Diagnostic? Preset;
+
+    /// <summary>.NET frames of the exception this error stands for, shown before the script frames in <c>stack</c>.</summary>
+    internal List<StackFrameInfo>? LeadingHostFrames;
+
+    /// <summary>The name a platform error (a <c>DOMException</c>) reports under when its <c>name</c> is an accessor the report cannot read without running script.</summary>
+    internal string? KindName;
+
     /// <summary>True until <c>stack</c> is first read: V8 formats the header ("Name: message") then, so a name or message set after construction shows.</summary>
     internal bool StackPending;
 
@@ -315,13 +324,27 @@ internal sealed class JsError : JsObject
 
     private static bool IsStack(PropertyKey key) => key.String == "stack";
 
+    /// <summary>The frames <c>stack</c> lists: the .NET frames of the exception this error stands for, then the script frames.</summary>
+    internal IReadOnlyList<StackFrameInfo> AllFrames()
+    {
+        if (LeadingHostFrames is not { Count: > 0 } lead || Frames is null)
+        {
+            return Frames ?? [];
+        }
+
+        var all = new List<StackFrameInfo>(lead.Count + Frames.Count);
+        all.AddRange(lead);
+        all.AddRange(Frames);
+        return all;
+    }
+
     private void FormatStackNow()
     {
         StackPending = false;
         int s = Shape.Lookup("stack", out PropFlags f);
         if (s >= 0 && (f & PropFlags.Accessor) == 0 && Frames is not null)
         {
-            Slots[s] = JsValue.FromString(Errors.FormatStack(Errors.Header(this), Frames));
+            Slots[s] = JsValue.FromString(Errors.FormatStack(Errors.Header(this), AllFrames()));
         }
     }
 

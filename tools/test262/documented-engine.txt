@@ -2,8 +2,6 @@
 # Directory prefixes end in '/', '*' is a glob.
 
 # Language and core built-ins
-built-ins/Promise/try/avoids-wrap-for-subclass.js | test-bug: the pinned test expects Promise.try to return the callback result unchanged; ECMA-262 17th edition 27.2.4.8 Promise.try, step 6.a, resolves a new promise capability (NewPromiseCapability(C), step 3) with the result by Call(promiseCapability.[[Resolve]]), which never returns the same promise object
-built-ins/Promise/try/avoids-wrap.js | test-bug: the pinned test expects Promise.try to return the callback result unchanged; ECMA-262 17th edition 27.2.4.8 Promise.try, step 6.a, resolves a new promise capability (NewPromiseCapability(C), step 3) with the result by Call(promiseCapability.[[Resolve]]), which never returns the same promise object
 
 # Language and core built-ins (continued)
 
@@ -124,12 +122,6 @@ built-ins/Atomics/waitAsync/undefined-index-defaults-to-zero-agent.js | host-lim
 built-ins/Atomics/waitAsync/value-not-equal-agent.js | host-limited: uses $262.agent (several agents), and the engine runs one agent
 built-ins/Atomics/waitAsync/waiterlist-block-indexedposition-wake.js | host-limited: uses $262.agent (several agents), and the engine runs one agent
 built-ins/Atomics/waitAsync/was-woken-before-timeout.js | host-limited: uses $262.agent (several agents), and the engine runs one agent
-built-ins/DataView/prototype/byteLength/detached-buffer.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
-built-ins/DataView/prototype/byteLength/resizable-array-buffer-auto.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
-built-ins/DataView/prototype/byteLength/resizable-array-buffer-fixed.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
-built-ins/DataView/prototype/byteOffset/detached-buffer.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
-built-ins/DataView/prototype/byteOffset/resizable-array-buffer-auto.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
-built-ins/DataView/prototype/byteOffset/resizable-array-buffer-fixed.js | test-bug: the pinned test expects +0 from an out-of-bounds (detached or shrunk) view; ECMA-262 17th edition 25.3.4.2 get DataView.prototype.byteLength and 25.3.4.3 get DataView.prototype.byteOffset, step 5, "If IsViewOutOfBounds(viewRecord) is true, throw a TypeError exception"
 
 # intl
 # Intl (ECMA-402) failures that follow from the data the engine carries: Gregorian calendar and six locales.

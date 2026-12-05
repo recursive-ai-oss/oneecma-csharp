@@ -174,8 +174,8 @@ public class IntlDateTimeDifferentialTests
                 {
                     DateTimeFormatService s = Make(row);
                     double t = row.GetProperty("v").GetDouble();
-                    string actual = IntlCorpus.PartsText(s.FormatToParts(t).Select(p => (p.Type, p.Value)));
-                    string expected = IntlCorpus.PartsText(row.GetProperty("p"));
+                    string actual = Plain(IntlCorpus.PartsText(s.FormatToParts(t).Select(p => (p.Type, p.Value))));
+                    string expected = Plain(IntlCorpus.PartsText(row.GetProperty("p")));
                     if (actual != expected)
                     {
                         return $"[{s.Pattern}] expected {expected} got {actual}";
@@ -197,9 +197,12 @@ public class IntlDateTimeDifferentialTests
             JsonElement v = row.GetProperty("v");
             string actual = string.Join("|", s.FormatRangeToParts(v[0].GetDouble(), v[1].GetDouble()).Select(p => p.Type + ":" + p.Value + ":" + p.Source));
             string expected = string.Join("|", row.GetProperty("p").EnumerateArray().Select(p => p[0].GetString() + ":" + p[1].GetString() + ":" + p[2].GetString()));
-            return actual == expected ? null : $"[{s.Pattern}] expected {expected} got {actual}";
+            return Plain(actual) == Plain(expected) ? null : $"[{s.Pattern}] expected {expected} got {actual}";
         }));
     }
+
+    /// <summary>The reference keeps U+202F before the day period in its parts; the engine prints U+0020 there (ECMA-402 test262 expects it), so the two are compared as equal.</summary>
+    private static string Plain(string s) => s.Replace('\u202f', ' ');
 
     internal static DurationFormatOptions DurationOptions(JsonElement o)
     {

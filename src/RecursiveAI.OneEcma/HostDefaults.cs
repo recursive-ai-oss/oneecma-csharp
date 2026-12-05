@@ -42,6 +42,30 @@ public class DefaultHost : IJsHost
     public virtual HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes) => null;
 
     /// <inheritdoc/>
+    public virtual void HostLoadImportedModule(ModuleLoadRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        HostModule? module = ResolveModule(request.Specifier, request.ReferrerId, request.Attributes);
+        if (module is null)
+        {
+            request.NotFound();
+        }
+        else
+        {
+            request.Complete(module);
+        }
+    }
+
+    /// <inheritdoc/>
+    public virtual IReadOnlyList<string>? SupportedImportAttributes => null;
+
+    /// <inheritdoc/>
+    public virtual IReadOnlyList<KeyValuePair<string, JsValue>> GetImportMetaProperties(string moduleId) => [];
+
+    /// <inheritdoc/>
+    public virtual string? EnsureCanCompileStrings(CompileStringsRequest request) => null;
+
+    /// <inheritdoc/>
     public virtual void Print(string text)
     {
     }

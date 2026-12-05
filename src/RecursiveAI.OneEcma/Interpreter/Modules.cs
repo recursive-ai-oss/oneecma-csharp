@@ -1,5 +1,6 @@
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
+using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma;
 
@@ -22,6 +23,9 @@ internal sealed class ImportEntry
     /// <summary>The exported name imported, or null for a namespace import.</summary>
     internal string? ImportName;
     internal string Local = "";
+
+    /// <summary>Where the imported name is written (the whole specifier for a namespace import), for reports.</summary>
+    internal Span NameSpan;
 }
 
 internal sealed class IndirectExport
@@ -30,6 +34,15 @@ internal sealed class IndirectExport
     internal string Request = "";
     /// <summary>The imported name, or null for <c>export * as ns</c>.</summary>
     internal string? ImportName;
+    internal Span NameSpan;
+}
+
+/// <summary>One entry of ModuleRequests (16.2.1.3): a specifier with its import attributes, and where it was written.</summary>
+internal sealed class ModuleRequest
+{
+    internal string Specifier = "";
+    internal Dictionary<string, string> Attributes = new(StringComparer.Ordinal);
+    internal Span Span;
 }
 
 /// <summary>A Source Text Module Record (16.2.1.6).</summary>
@@ -50,7 +63,6 @@ internal sealed class ModuleRecord
     internal readonly List<string> StarExports = [];
     internal ModuleNamespace? Namespace;
     internal JsObject? Meta;
-
     /// <summary>[[TopLevelCapability]]'s promise: set when this module is the root of an Evaluate call.</summary>
     internal PromiseObject? EvalPromise;
     internal bool Instantiated;
@@ -70,15 +82,23 @@ internal sealed class ModuleRecord
     /// <summary>The promise ExecuteAsyncModule settles when the module body finishes.</summary>
     internal PromiseObject? ExecPromise;
 
-    /// <summary>A synthetic module (a JSON module): one default export, no code.</summary>
-    internal bool Synthetic;
-    internal string[] SyntheticNames = [];
-
-    /// <summary>The import attributes of each requested module, by request key.</summary>
-    internal readonly Dictionary<string, Dictionary<string, string>> RequestAttrs = new(StringComparer.Ordinal);
-
     /// <summary>16.2.1.6 [[HasTLA]]: the module body contains a top-level await.</summary>
-    internal bool HasTla => !Synthetic && Code.IsAsync;
+    internal bool HasTla => !IsSynthetic && Code.IsAsync;
+
+    /// <summary>The module's source, null for a synthetic module; reports about its imports point into it.</summary>
+    internal Text.SourceText? Source;
+
+    /// <summary>True for a Synthetic Module Record (JSON, CSS, host-made): no code, its exports are fixed values.</summary>
+    internal bool IsSynthetic;
+
+    /// <summary>The binding names of a synthetic module, in slot order.</summary>
+    internal string[]? SyntheticNames;
+
+    /// <summary>The module requests by key (<see cref="ModuleLoader.RequestKey"/>), in the order <see cref="RequestOrder"/> lists them.</summary>
+    internal readonly Dictionary<string, ModuleRequest> Requests = new(StringComparer.Ordinal);
+
+    /// <summary>Requests to the host that have not finished, with what to do when they do (so two graphs asking for one import ask the host once).</summary>
+    internal Dictionary<string, List<Action<ModuleRecord?, JsValue>>>? Inflight;
 }
 
 /// <summary>The module namespace exotic object (10.4.6).</summary>
@@ -205,146 +225,56 @@ internal sealed class ModuleNamespace : JsObject
 }
 
 /// <summary>Loading, linking and evaluating modules (16.2.1.5).</summary>
-internal static class ModuleLoader
+internal static partial class ModuleLoader
 {
     // ---- loading ------------------------------------------------------------------------------------
 
-    /// <summary>ParseModule + HostLoadImportedModule for the whole static graph. Throws a SyntaxError for bad source.</summary>
-    internal static ModuleRecord Load(Realm realm, HostModule hm, IReadOnlyDictionary<string, string>? attrs = null, bool root = true)
-    {
-        // 16.2.1.7 HostLoadImportedModule: the module type comes from the `type` import attribute. A module is cached by
-        // identity and type, because one file can be imported both as script text and as JSON.
-        bool json = false;
-        if (attrs is not null && attrs.TryGetValue("type", out string? type))
-        {
-            if (type != "json")
-            {
-                JsException te = Errors.Syntax("Import attribute type \"" + type + "\" is not supported");
-                te.Report = ErrorReport.ForException(te, "link");
-                throw te;
-            }
-
-            json = true;
-        }
-
-        string cacheKey = json ? hm.Id + "\u0001json" : hm.Id;
-        if (realm.Modules.TryGetValue(cacheKey, out ModuleRecord? existing))
-        {
-            return existing;
-        }
-
-        if (json)
-        {
-            return LoadJson(realm, hm, cacheKey);
-        }
-
-        ParseResult pr = JsParser.Parse(hm.Source, new ParseOptions { Goal = ParseGoal.Module, FileName = hm.Id });
-        if (pr.HasErrors)
-        {
-            JsException pe = Errors.Syntax(pr.Diagnostics[0].Headline);
-            // A broken dependency surfaces while resolving the importing module's imports, not while parsing it.
-            pe.Report = root ? pr.Diagnostics[0] : ErrorReport.ForException(pe, "link");
-            throw pe;
-        }
-
-        var m = new ModuleRecord { Id = hm.Id, Realm = realm };
-        m.Code = Compiler.CompileModule(pr.Program, pr.Source, hm.Id);
-        realm.Modules[cacheKey] = m;
-        try
-        {
-            Collect(m, pr.Program);
-            foreach (string req in m.RequestOrder.ToArray())
-            {
-                string spec = SpecifierOf(req);
-                HostModule? dep = realm.Agent.Host.ResolveModule(spec, hm.Id, m.RequestAttrs.GetValueOrDefault(req) ?? EmptyAttrs);
-                if (dep is null)
-                {
-                    throw Errors.Make("Error", "Cannot find module '" + spec + "' imported from " + hm.Id);
-                }
-
-                m.Requested[req] = Load(realm, dep, m.RequestAttrs.GetValueOrDefault(req), false);
-            }
-        }
-        catch
-        {
-            realm.Modules.Remove(cacheKey);
-            throw;
-        }
-
-        return m;
-    }
-
-    /// <summary>ParseJSONModule (16.2.1.8): JSON.parse the source and expose the value as the only export, <c>default</c>.</summary>
-    private static ModuleRecord LoadJson(Realm realm, HostModule hm, string cacheKey)
-    {
-        JsValue value;
-        try
-        {
-            value = new JsonParser(hm.Source, false).Parse(out _);
-        }
-        catch (JsException e)
-        {
-            e.Report = ErrorReport.ForException(e, "link");
-            throw;
-        }
-
-        var info = new ScopeInfo { Names = ["default"], Kinds = [ScopeInfo.KVar], Template = [value] };
-        var m = new ModuleRecord
-        {
-            Id = hm.Id,
-            Realm = realm,
-            Synthetic = true,
-            SyntheticNames = ["default"],
-            Env = Env.Obtain(null, info),
-            Instantiated = true,
-            Status = ModuleStatus.Linked,
-        };
-        m.LocalExports["default"] = "default";
-        realm.Modules[cacheKey] = m;
-        return m;
-    }
-
-    /// <summary>The key of a module request: the specifier, plus its import attributes when it has any (two requests differ by either).</summary>
-    private static string RequestKey(string spec, IReadOnlyList<ImportAttribute> attrs, out Dictionary<string, string> map)
-    {
-        map = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (ImportAttribute a in attrs)
-        {
-            map[NameOf(a.Key)] = a.Value.Value;
-        }
-
-        if (map.Count == 0)
-        {
-            return spec;
-        }
-
-        var parts = new List<string>();
-        foreach (KeyValuePair<string, string> kv in map)
-        {
-            parts.Add(kv.Key + "=" + kv.Value);
-        }
-
-        parts.Sort(StringComparer.Ordinal);
-        return spec + "\u0001" + string.Join(";", parts);
-    }
-
-    private static string SpecifierOf(string requestKey)
-    {
-        int i = requestKey.IndexOf('\u0001', StringComparison.Ordinal);
-        return i < 0 ? requestKey : requestKey[..i];
-    }
-
-    private static readonly Dictionary<string, string> EmptyAttrs = new();
-
     private static string NameOf(Node n) => n is Identifier id ? id.Name : ((StringLiteral)n).Value;
 
-    private static string Request(ModuleRecord m, string spec, IReadOnlyList<ImportAttribute> attrs)
+    /// <summary>The key of a module request: the specifier, then the attributes sorted by name. Two requests are the same module request when their keys are equal (16.2.1.3 ModuleRequest Record equality).</summary>
+    internal static string RequestKey(string specifier, Dictionary<string, string> attributes)
     {
-        string key = RequestKey(spec, attrs, out Dictionary<string, string> map);
-        if (!m.Requested.ContainsKey(key) && !m.RequestOrder.Contains(key))
+        if (attributes.Count == 0)
         {
+            return specifier;
+        }
+
+        var keys = new List<string>(attributes.Keys);
+        keys.Sort(StringComparer.Ordinal);
+        var sb = new System.Text.StringBuilder(specifier);
+        foreach (string k in keys)
+        {
+            sb.Append('\0').Append(k).Append('\0').Append(attributes[k]);
+        }
+
+        return sb.ToString();
+    }
+
+    private static string KeyOf(StringLiteral source, IReadOnlyList<ImportAttribute> attributes)
+    {
+        var attrs = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ImportAttribute a in attributes)
+        {
+            attrs[NameOf(a.Key)] = a.Value.Value;
+        }
+
+        return RequestKey(source.Value, attrs);
+    }
+
+    /// <summary>Adds the request of an import or re-export to the module's ModuleRequests and returns its key.</summary>
+    private static string Register(ModuleRecord m, StringLiteral source, IReadOnlyList<ImportAttribute> attributes)
+    {
+        var attrs = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (ImportAttribute a in attributes)
+        {
+            attrs[NameOf(a.Key)] = a.Value.Value;
+        }
+
+        string key = RequestKey(source.Value, attrs);
+        if (!m.Requests.ContainsKey(key))
+        {
+            m.Requests[key] = new ModuleRequest { Specifier = source.Value, Attributes = attrs, Span = source.Span };
             m.RequestOrder.Add(key);
-            m.RequestAttrs[key] = map;
         }
 
         return key;
@@ -358,12 +288,13 @@ internal static class ModuleLoader
         {
             if (st is ImportDeclaration imp)
             {
-                string spec = RequestKey(imp.Source.Value, imp.Attributes, out _);
+                string spec = KeyOf(imp.Source, imp.Attributes);
                 foreach (ImportSpecifier s in imp.Specifiers)
                 {
                     var e = new ImportEntry
                     {
                         Request = spec,
+                        NameSpan = (s.Imported ?? (Node)s).Span,
                         Local = s.Local.Name,
                         ImportName = s.SpecifierKind switch
                         {
@@ -384,27 +315,27 @@ internal static class ModuleLoader
             {
                 case ImportDeclaration imp:
                     // Requested modules are recorded in source order across imports and re-exports (16.2.1.3 ModuleRequests).
-                    Request(m, imp.Source.Value, imp.Attributes);
+                    Register(m, imp.Source, imp.Attributes);
                     break;
                 case ExportAllDeclaration ea:
-                    string allKey = Request(m, ea.Source.Value, ea.Attributes);
+                    string eaKey = Register(m, ea.Source, ea.Attributes);
                     if (ea.Exported is null)
                     {
-                        m.StarExports.Add(allKey);
+                        m.StarExports.Add(eaKey);
                     }
                     else
                     {
-                        m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(ea.Exported), Request = allKey, ImportName = null });
+                        m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(ea.Exported), Request = eaKey, ImportName = null, NameSpan = ea.Exported.Span });
                     }
 
                     break;
                 case ExportNamedDeclaration en:
                     if (en.Source is not null)
                     {
-                        string fromKey = Request(m, en.Source.Value, en.Attributes);
+                        string enKey = Register(m, en.Source, en.Attributes);
                         foreach (ExportSpecifier sp in en.Specifiers)
                         {
-                            m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(sp.Exported), Request = fromKey, ImportName = NameOf(sp.Local) });
+                            m.IndirectExports.Add(new IndirectExport { ExportName = NameOf(sp.Exported), Request = enKey, ImportName = NameOf(sp.Local), NameSpan = sp.Local.Span });
                         }
                     }
                     else if (en.Declaration is not null)
@@ -422,7 +353,7 @@ internal static class ModuleLoader
                             string exported = NameOf(sp.Exported);
                             if (importLocals.TryGetValue(local, out ImportEntry? ie))
                             {
-                                m.IndirectExports.Add(new IndirectExport { ExportName = exported, Request = ie.Request, ImportName = ie.ImportName });
+                                m.IndirectExports.Add(new IndirectExport { ExportName = exported, Request = ie.Request, ImportName = ie.ImportName, NameSpan = sp.Local.Span });
                             }
                             else
                             {
@@ -589,7 +520,7 @@ internal static class ModuleLoader
 
     private static int SlotOf(ModuleRecord m, string name)
     {
-        string[] names = m.Synthetic ? m.SyntheticNames : m.Code.FuncScope!.Names;
+        string[] names = m.SyntheticNames ?? m.Code.FuncScope!.Names;
         for (int i = 0; i < names.Length; i++)
         {
             if (names[i] == name)
@@ -609,7 +540,7 @@ internal static class ModuleLoader
             ImportRef? res = ResolveExport(m, ie.ExportName, []);
             if (res is null || ReferenceEquals(res, Ambiguous))
             {
-                throw LinkError("The requested module '" + SpecifierOf(ie.Request) + "' does not provide an export named '" + (ie.ImportName ?? ie.ExportName) + "'");
+                throw MissingExport(m, ie.Request, ie.ImportName ?? ie.ExportName, ie.NameSpan, res is not null);
             }
         }
 
@@ -624,14 +555,9 @@ internal static class ModuleLoader
             else
             {
                 ImportRef? res = ResolveExport(target, ie.ImportName, []);
-                if (res is null)
+                if (res is null || ReferenceEquals(res, Ambiguous))
                 {
-                    throw LinkError("The requested module '" + SpecifierOf(ie.Request) + "' does not provide an export named '" + ie.ImportName + "'");
-                }
-
-                if (ReferenceEquals(res, Ambiguous))
-                {
-                    throw LinkError("The requested module '" + SpecifierOf(ie.Request) + "' contains conflicting star exports for name '" + ie.ImportName + "'");
+                    throw MissingExport(m, ie.Request, ie.ImportName, ie.NameSpan, res is not null);
                 }
 
                 r = res;
@@ -642,14 +568,49 @@ internal static class ModuleLoader
         }
     }
 
-    private static readonly ImportRef Ambiguous = new();
-
-    private static JsException LinkError(string message)
+    /// <summary>The SyntaxError of an import that names an export the module does not have (or has twice through star exports), with the exports that do exist.</summary>
+    private static JsException MissingExport(ModuleRecord m, string requestKey, string name, Span nameSpan, bool ambiguous)
     {
+        ModuleRequest rq = m.Requests[requestKey];
+        string message = ambiguous
+            ? "The requested module '" + rq.Specifier + "' contains conflicting star exports for name '" + name + "'"
+            : "The requested module '" + rq.Specifier + "' does not provide an export named '" + name + "'";
         JsException e = Errors.Syntax(message);
-        e.Report = ErrorReport.ForException(e, "link");
+        if (m.Source is not { } src)
+        {
+            return e;
+        }
+
+        var d = new Diagnostic("SyntaxError", "link", message, src, nameSpan);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        GetExportedNames(m.Requested[requestKey], names, []);
+        var sorted = new List<string>(names);
+        sorted.Sort(StringComparer.Ordinal);
+        d.PrimaryLabel = ambiguous ? "`" + name + "` is exported more than once by `" + rq.Specifier + "`" : "`" + name + "` is not exported by `" + rq.Specifier + "`";
+        d.SecondaryLabels.Add(new Label(rq.Span, "this module exports: " + (sorted.Count == 0 ? "nothing" : string.Join(", ", sorted))));
+        if (!ambiguous)
+        {
+            sorted.Remove("default");
+            if (JsMarshal.Nearest(name, sorted) is { } near)
+            {
+                d.Help.Add("did you mean `" + near + "`?");
+            }
+            else if (names.Contains("default") && name != "default")
+            {
+                d.Help.Add("the module has a default export: `import " + name + " from '" + rq.Specifier + "'`");
+            }
+            else if (name == "default" && sorted.Count > 0)
+            {
+                d.Help.Add("the module has no default export; import a name instead: `import { " + sorted[0] + " } from '" + rq.Specifier + "'`");
+            }
+        }
+
+        ((JsError)e.Value.Ref!).Preset = d;
+        e.Report = d;
         return e;
     }
+
+    private static readonly ImportRef Ambiguous = new();
 
     /// <summary>ResolveExport (16.2.1.6.3). Returns null when not found and <see cref="Ambiguous"/> when conflicting.</summary>
     internal static ImportRef? ResolveExport(ModuleRecord m, string name, List<(ModuleRecord, string)> resolveSet)
@@ -930,7 +891,7 @@ internal static class ModuleLoader
     /// <summary>Module.ExecuteModule without a capability: runs the body to completion; a throw leaves as a <see cref="JsException"/>.</summary>
     private static void ExecuteSync(ModuleRecord m)
     {
-        if (m.Synthetic)
+        if (m.IsSynthetic)
         {
             return;
         }
@@ -1074,8 +1035,15 @@ internal static class ModuleLoader
         ModuleRecord m = f.Func?.Module ?? (ModuleRecord)f.Owner!;
         if (m.Meta is null)
         {
+            // 13.3.12.1: the host's properties first (HostGetImportMetaProperties), then HostFinalizeImportMeta.
             m.Meta = new JsObject((JsObject?)null);
-            m.Realm.Agent.Host.InitializeImportMeta(m.Id, m.Meta);
+            IJsHost host = m.Realm.Agent.Host;
+            foreach (KeyValuePair<string, JsValue> p in host.GetImportMetaProperties(m.Id))
+            {
+                m.Meta.CreateDataPropertyOrThrow(p.Key, p.Value);
+            }
+
+            host.InitializeImportMeta(m.Id, m.Meta);
         }
 
         return m.Meta;
@@ -1126,16 +1094,11 @@ internal static class ModuleLoader
             }
 
             ModuleRecord? referrer = f.Func?.Module ?? f.Owner as ModuleRecord;
-            HostModule? hm = realm.Agent.Host.ResolveModule(spec, referrer?.Id, attrs);
-            if (hm is null)
-            {
-                throw Errors.Make("Error", "Cannot find module '" + spec + "'" + (referrer is null ? "" : " imported from " + referrer.Id));
-            }
-
-            ModuleRecord m = Load(realm, hm, attrs);
-            Link(m);
-            PromiseObject ev = Evaluate(m);
-            Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), err => Promises.Reject(promise, err));
+            StackFrameInfo here = f.ToInfo();
+            var info = referrer is null
+                ? new ReferrerInfo(ModuleReferrerKind.Script, null, here.Source.Name, here.Source, here.Span)
+                : new ReferrerInfo(ModuleReferrerKind.Module, referrer.Id, referrer.Id, here.Source, here.Span);
+            StartImport(realm, referrer, info, new ModuleRequest { Specifier = spec, Attributes = attrs, Span = here.Span }, promise);
         }
         catch (JsException e)
         {

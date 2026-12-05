@@ -14,7 +14,14 @@ A record log holds everything a run took from outside the engine, in order, so t
 | `Random` (6) | `IJsHost.NextRandom` | double |
 | `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale` | string |
 | `ZoneOffset` (9) | `TryGetTimeZoneOffset` | zigzag varint offset in ms, flags byte (1 known, 2 daylight) |
-| `Resolve` (10) | `ResolveModule` | byte 0 none, or 1 then module id and source |
+| `Resolve` (10) | a module load request finished before `HostLoadImportedModule` returned (the default host's `ResolveModule` is one) | the load outcome: a kind byte, then its fields. 0 not found; 1 source (id, source text); 2 JSON module (id, JSON text); 3 synthetic module (id, count, then name and value per export); 4 failed (error kind, message); 5 failed with a value; 6 not data (the log is marked not replayable). Kinds 0 and 1 are the original `ResolveModule` payload |
+| `LoadPending` (20) | `HostLoadImportedModule` returned without finishing the request | the request number |
+| `LoadDone` (21) | the host finished a pending request: an entry call that continues loading, links and evaluates | the request number, then the load outcome |
+| `MetaProps` (22) | `GetImportMetaProperties` | count, then key and value per property |
+| `ImportAttrs` (25) | the first read of `SupportedImportAttributes` | byte 0 for "all", or 1, a count and the keys |
+| `Csp` (23) | `EnsureCanCompileStrings` refused | byte 0 and the policy text, or byte 1 and the thrown value; an allowance writes nothing |
+| `Import` (24) | `ScriptEngine.ImportModule` (an entry call) | the specifier |
+| `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name, span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
 | `HostCall` (11) | a host function returned or threw | member name, outcome |
 | `Settle` (12) | a host task settled | call id, outcome |
 | `Weak` (13) | a weak-reference collection point | count, ids |
@@ -37,7 +44,7 @@ Values are copied by structure: undefined, null, booleans, numbers (double), str
 
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. A reader refuses another version, unknown tags (tags 16 to 19 and outcome 5 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian, strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. A reader refuses another version, unknown tags (tags 16 to 26 and outcome 5 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 

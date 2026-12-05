@@ -129,9 +129,10 @@ internal static class DataViews
         r.Getter(proto, "byteLength", "byteLength", (t, a, nt) =>
         {
             JsDataView v = This(t, "get DataView.prototype.byteLength");
+            // ECMA-262 25.3.4.2: an out-of-bounds (detached or shrunk) view reads as +0.
             if (v.IsOutOfBounds)
             {
-                throw ArrayBuffers.Detached("get DataView.prototype.byteLength");
+                return JsValue.FromNumber(0);
             }
 
             return JsValue.FromNumber(v.ViewByteLength);
@@ -139,9 +140,10 @@ internal static class DataViews
         r.Getter(proto, "byteOffset", "byteOffset", (t, a, nt) =>
         {
             JsDataView v = This(t, "get DataView.prototype.byteOffset");
+            // ECMA-262 25.3.4.3: an out-of-bounds (detached or shrunk) view reads as +0.
             if (v.IsOutOfBounds)
             {
-                throw ArrayBuffers.Detached("get DataView.prototype.byteOffset");
+                return JsValue.FromNumber(0);
             }
 
             return JsValue.FromNumber(v.ByteOffset);
