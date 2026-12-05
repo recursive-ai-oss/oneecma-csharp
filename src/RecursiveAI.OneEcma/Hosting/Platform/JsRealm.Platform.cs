@@ -30,6 +30,24 @@ public sealed partial class JsRealm
         }
     }
 
+    /// <summary>True while the <see cref="JsGlobalFactory"/> of a host-defined realm runs: the global object and most built-ins do not exist yet.</summary>
+    internal bool IsBuilding => _pending is not null;
+
+    /// <summary>Refuses an operation that needs the finished realm, with a message that says what to do instead of failing deep inside.</summary>
+    internal void RequireReady(string what)
+    {
+        if (_pending is not null)
+        {
+            throw new InvalidOperationException(what + " needs the realm's built-ins, which do not exist while the global factory runs. Do it after the factory returns, or in JsRealm.WhenReady.");
+        }
+    }
+
+    internal T RunReady<T>(string what, Func<T> body)
+    {
+        RequireReady(what);
+        return Run(body);
+    }
+
     internal void BeginHostDefined() => _pending = [];
 
     internal void MarkReady()

@@ -137,6 +137,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>RangeError</c> when the maximum is below the length or a length is more than the engine can hold; <see cref="JsLimitException"/> when the memory limit is reached.</exception>
     public JsObject NewArrayBuffer(int byteLength, int? maxByteLength = null)
     {
+        RequireReady("NewArrayBuffer");
         CheckLengths(byteLength, maxByteLength);
         return Run(() => Made(JsArrayBuffer.Allocate(ArrayBufferPrototype(false), byteLength, maxByteLength ?? -1)));
     }
@@ -151,6 +152,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>RangeError</c> when the array is longer than the engine can hold.</exception>
     public JsObject NewArrayBuffer(byte[] bytes)
     {
+        RequireReady("NewArrayBuffer");
         ArgumentNullException.ThrowIfNull(bytes);
         return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes));
     }
@@ -180,6 +182,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">As for <see cref="NewArrayBuffer(int, int?)"/>.</exception>
     public JsObject NewSharedArrayBuffer(int byteLength, int? maxByteLength = null)
     {
+        RequireReady("NewSharedArrayBuffer");
         CheckLengths(byteLength, maxByteLength);
         return Run(() => Made(JsArrayBuffer.Allocate(ArrayBufferPrototype(true), byteLength, maxByteLength ?? -1, shared: true)));
     }
@@ -207,6 +210,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>RangeError</c> or <c>TypeError</c> with the message the script constructor gives (misaligned offset, out of range, detached buffer).</exception>
     public JsObject NewTypedArray(JsTypedArrayKind kind, JsObject buffer, int byteOffset = 0, int? length = null)
     {
+        RequireReady("NewTypedArray");
         ArgumentNullException.ThrowIfNull(buffer);
         if (buffer is not JsArrayBuffer)
         {
@@ -230,6 +234,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>RangeError</c> when the length is more than the engine can hold; <see cref="JsLimitException"/> at the memory limit.</exception>
     public JsObject NewTypedArray(JsTypedArrayKind kind, int length)
     {
+        RequireReady("NewTypedArray");
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         return Run(() =>
         {
@@ -267,6 +272,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>RangeError</c> or <c>TypeError</c> with the script constructor's message.</exception>
     public JsObject NewDataView(JsObject buffer, int byteOffset = 0, int? byteLength = null)
     {
+        RequireReady("NewDataView");
         ArgumentNullException.ThrowIfNull(buffer);
         if (buffer is not JsArrayBuffer)
         {
@@ -355,7 +361,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>TypeError</c> when the buffer is detached or the view is out of bounds, naming which.</exception>
     public ReadOnlySpan<byte> GetBytes(JsObject value)
     {
-        ArgumentNullException.ThrowIfNull(value);
+        _ = BufferOfSource(value, nameof(value));
         return Run(() => HostBuffers.Memory(value)).Span;
     }
 
@@ -381,7 +387,7 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">A <c>TypeError</c> when the buffer is detached or the view is out of bounds.</exception>
     public Memory<byte> GetWritableMemory(JsObject value)
     {
-        ArgumentNullException.ThrowIfNull(value);
+        _ = BufferOfSource(value, nameof(value));
         Memory<byte> memory = Run(() => HostBuffers.Memory(value));
         Engine.NoteWritable(value);
         return memory;

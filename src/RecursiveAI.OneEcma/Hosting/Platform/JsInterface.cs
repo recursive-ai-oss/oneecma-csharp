@@ -677,10 +677,10 @@ public sealed partial class JsInterface
     }
 
     /// <summary>Creates an empty <c>Map</c> of this realm to use as the backing store of a maplike object.</summary>
-    public JsObject NewBackingMap() => Realm.Run(() => Ops.Construct(Realm.Inner.Intrinsics["%Map%"], []));
+    public JsObject NewBackingMap() => Realm.RunReady("NewBackingMap", () => Ops.Construct(Realm.Inner.Intrinsics["%Map%"], []));
 
     /// <summary>Creates an empty <c>Set</c> of this realm to use as the backing store of a setlike object.</summary>
-    public JsObject NewBackingSet() => Realm.Run(() => Ops.Construct(Realm.Inner.Intrinsics["%Set%"], []));
+    public JsObject NewBackingSet() => Realm.RunReady("NewBackingSet", () => Ops.Construct(Realm.Inner.Intrinsics["%Set%"], []));
 
     /// <summary>
     /// Declares a maplike interface (3.7.11): <c>size</c>, <c>entries</c>, <c>keys</c>, <c>values</c>, <c>forEach</c>, <c>get</c>, <c>has</c>,

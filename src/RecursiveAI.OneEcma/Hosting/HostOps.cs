@@ -382,6 +382,11 @@ public sealed partial class ScriptEngine
     {
         Recorder rec = _recorder;
         OpArgs args = a;
+        if (kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get)
+        {
+            RealmAt(args.Realm).RequireReady("Operation " + kind);
+        }
+
         Realm realm = RealmAt(args.Realm).Inner;
         JsValue Raw() => Guard(() => Perform(kind, args, token), token, realm);
 

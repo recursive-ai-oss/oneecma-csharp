@@ -529,6 +529,35 @@ replay calls `ReplayOptions.CreateGlobal`. Constructors, `[LegacyFactoryFunction
 legacy handler are recorded host calls that a replay runs again (see `record-log.md`, "Platform members"), so a run over a page's DOM replays with the
 same values and the same report.
 
+#### Order of work around the global
+
+The contract a Window-like host can rely on:
+
+1. **The factory runs first**, while the realm has only `Object.prototype`, `Function.prototype` and `Array.prototype`. It may make plain objects, functions
+   (`NewFunction`, `NewConstructor`), interfaces (`DefineInterface`, with their members and prototype chains: `Window.prototype` -> `EventTarget.prototype`
+   -> `Object.prototype`), and may define properties (`DefineData`, `DefineAccessor`); these are host code and are never logged. It returns the global object.
+   Defining the interfaces inside the factory works: their global properties appear when the realm is complete.
+2. **Work that needs the global or a built-in goes in `JsRealm.WhenReady(action)`.** The actions run in order once the realm is complete, before the
+   first script. Called after that, `WhenReady` runs the action at once.
+3. **Built-ins are created lazily afterwards**, the first time a script (or the host) reaches `Map`, `Promise`, `Reflect`, and so on; the host's own
+   properties win over a built-in of the same name.
+
+Inside the factory, `Get`, `Evaluate`, `Call`, `Construct`, `NewError`, `NewErrorObject`, `WellKnownSymbol`, the buffer constructors (`NewArrayBuffer`, `NewTypedArray`,
+`NewDataView`, ...) and `NewBackingMap`/`NewBackingSet` throw `InvalidOperationException` saying to wait for `WhenReady`; they do not fail inside the engine.
+
+```csharp
+var engine = new ScriptEngine(new ScriptEngineOptions
+{
+    CreateGlobal = realm =>
+    {
+        JsInterface eventTarget = realm.DefineInterface(new JsInterfaceDefinition("EventTarget", EventTargetBrand) { Constructor = ... });
+        JsInterface window = realm.DefineInterface(new JsInterfaceDefinition("Window", WindowBrand) { Parent = eventTarget, IsGlobal = true });
+        realm.WhenReady(() => realm.DefineData(realm.Global, "crypto", JsValue.FromObject(MakeCrypto(realm))));   // uses Map, errors, buffers
+        return window.NewObject(new BrowserWindow());
+    },
+});
+```
+
 ### Unforgeable members
 
 `[LegacyUnforgeable]` members (`JsExtendedAttributes.Unforgeable`) are own, non-configurable properties of each instance, and the instance of a derived

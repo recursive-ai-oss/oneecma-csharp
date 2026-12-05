@@ -82,14 +82,14 @@ public sealed class HostBufferTests
             {
                 Span<byte> bytes = e.MainRealm.GetWritableBytes(a[0].AsObject!);
                 bytes.Fill(start);
-                throw e.MainRealm.NewException("RangeError", "no more entropy");
+                throw new InvalidOperationException("no more entropy");
             });
         var engine = new ScriptEngine(new ScriptEngineOptions { Configure = e => Define(e, 7) });
         string recorded = Show(engine, engine.Evaluate("const u = new Uint8Array(3); let m; try { fillThrow(u); } catch (e) { m = e.message; } m + Array.from(u)", "t.js", Ct));
         ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Trace = false, Configure = e => Define(e, 99) }, Ct);
         Assert.Null(r.Divergence);
         Assert.Equal(recorded, Show(r.Engine, r.Value));
-        Assert.Equal("no more entropy7,7,7", recorded);
+        Assert.Equal("InvalidOperationException: no more entropy7,7,7", recorded);
     }
 
     [Fact]
