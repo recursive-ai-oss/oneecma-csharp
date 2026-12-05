@@ -298,9 +298,10 @@ namespace RecursiveAI.OneEcma.Tests
         public void AnUnreplayableRunNamesTheReason()
         {
             var engine = new ScriptEngine();
-            engine.SetProperty(engine.Global, "z", JsValue.FromNumber(1));
+            JsObject made = engine.MainRealm.NewFunction("made", 0, (_, _) => JsValue.Undefined);
+            engine.MainRealm.Call(JsValue.FromObject(made), default);
             JsException e = Assert.Throws<JsException>(() => engine.Evaluate("null.x", "n.js", Ct));
-            Assert.Contains("= note: explanation unavailable: the run cannot be replayed: ScriptEngine.SetProperty was used", DiagnosticRenderer.Render(e.Report!));
+            Assert.Contains("= note: explanation unavailable: the run cannot be replayed: the host called into the engine with an object it made itself", DiagnosticRenderer.Render(e.Report!));
         }
 
         [Fact]
@@ -316,8 +317,13 @@ namespace RecursiveAI.OneEcma.Tests
         public async Task ARejectionNotFromAnEntryNamesWhyItIsNotExplained()
         {
             var engine = new ScriptEngine(new ScriptEngineOptions { ThrowOnUnhandledRejection = false });
-            JsValue holder = engine.Evaluate("({ p: Promise.reject(new TypeError('late')) })", cancellationToken: Ct);
-            JsValue p = engine.GetProperty(holder.AsObject!, "p");
+            JsValue p = default;
+            engine.DefineGlobalFunction("take", 1, (_, a) =>
+            {
+                p = a[0];
+                return JsValue.Undefined;
+            });
+            engine.Evaluate("take(Promise.reject(new TypeError('late')))", cancellationToken: Ct);
             JsException e = await Assert.ThrowsAsync<JsException>(() => engine.AwaitAsync(p, Ct));
             Assert.Contains("= note: explanation unavailable: the rejected promise was not the result of an entry call", DiagnosticRenderer.Render(e.Report!));
         }

@@ -15,6 +15,9 @@ internal static class ValueCodec
     private enum VT : byte
     {
         Undefined, Null, False, True, Number, String, BigInt, Array, Object, Ref,
+
+        /// <summary>An object a host function or a callback already named by number (see <see cref="Recorder"/>); only written when a recorder is given.</summary>
+        Handle,
     }
 
     /// <summary>
@@ -86,14 +89,15 @@ internal static class ValueCodec
         ag.Alloc(bytes);
     }
 
-    internal static bool CanEncode(JsValue v)
+    /// <summary>Whether the value can be written as data; with a recorder, objects it has numbered count too (written as handles).</summary>
+    internal static bool CanEncode(JsValue v, Recorder? rec = null)
     {
         var seen = new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
         int nodes = 0;
-        return Check(v, seen, 0, ref nodes);
+        return Check(v, seen, 0, ref nodes, rec);
     }
 
-    private static bool Check(JsValue v, HashSet<JsObject> seen, int depth, ref int nodes)
+    private static bool Check(JsValue v, HashSet<JsObject> seen, int depth, ref int nodes, Recorder? rec)
     {
         if (!v.IsObject)
         {
@@ -101,7 +105,7 @@ internal static class ValueCodec
         }
 
         var o = (JsObject)v.Ref!;
-        if (seen.Contains(o))
+        if (seen.Contains(o) || (rec is not null && rec.TryGetId(o, out _)))
         {
             return true;
         }
@@ -131,7 +135,7 @@ internal static class ValueCodec
                 continue;
             }
 
-            if (!Check(d.Value, seen, depth + 1, ref nodes))
+            if (!Check(d.Value, seen, depth + 1, ref nodes, rec))
             {
                 return false;
             }
@@ -140,17 +144,17 @@ internal static class ValueCodec
         return true;
     }
 
-    private static bool IsPlain(JsObject o) =>
+    internal static bool IsPlain(JsObject o) =>
         (o.GetType() == typeof(JsObject) && o.Proto is { } p && ReferenceEquals(p, Agent.Current.Realm.ObjectPrototype))
         || (o is JsArray && o.GetType() == typeof(JsArray) && ReferenceEquals(o.Proto, Agent.Current.Realm.ArrayPrototype));
 
-    internal static void Encode(RecordLog log, JsValue v)
+    internal static void Encode(RecordLog log, JsValue v, Recorder? rec = null)
     {
         var ids = new Dictionary<JsObject, int>(ReferenceEqualityComparer.Instance);
-        Write(log, v, ids);
+        Write(log, v, ids, rec);
     }
 
-    private static void Write(RecordLog log, JsValue v, Dictionary<JsObject, int> ids)
+    private static void Write(RecordLog log, JsValue v, Dictionary<JsObject, int> ids, Recorder? rec)
     {
         if (v.IsUndefined)
         {
@@ -189,6 +193,13 @@ internal static class ValueCodec
                 return;
             }
 
+            if (rec is not null && rec.TryGetId(o, out int handle))
+            {
+                log.Byte((byte)VT.Handle);
+                log.Varint((ulong)handle);
+                return;
+            }
+
             ids[o] = ids.Count;
             var keys = new List<PropertyKey>();
             o.OwnKeys(keys);
@@ -213,7 +224,7 @@ internal static class ValueCodec
                 foreach ((string key, JsValue val) in entries)
                 {
                     log.Varint(uint.Parse(key, System.Globalization.NumberFormatInfo.InvariantInfo));
-                    Write(log, val, ids);
+                    Write(log, val, ids, rec);
                 }
             }
             else
@@ -223,19 +234,19 @@ internal static class ValueCodec
                 foreach ((string key, JsValue val) in entries)
                 {
                     log.Str(key);
-                    Write(log, val, ids);
+                    Write(log, val, ids, rec);
                 }
             }
         }
     }
 
-    internal static JsValue Decode(LogReader r, Realm realm)
+    internal static JsValue Decode(LogReader r, Realm realm, Recorder? rec = null)
     {
         var made = new List<JsObject>();
-        return Read(r, realm, made);
+        return Read(r, realm, made, rec);
     }
 
-    private static JsValue Read(LogReader r, Realm realm, List<JsObject> made)
+    private static JsValue Read(LogReader r, Realm realm, List<JsObject> made, Recorder? rec)
     {
         switch ((VT)r.Next())
         {
@@ -247,6 +258,8 @@ internal static class ValueCodec
             case VT.String: return JsValue.FromString(r.Str());
             case VT.BigInt: return JsValue.FromBigInt(System.Numerics.BigInteger.Parse(r.Str(), System.Globalization.NumberFormatInfo.InvariantInfo));
             case VT.Ref: return JsValue.FromObject(made[checked((int)r.Varint())]);
+            case VT.Handle:
+                return rec is not null ? JsValue.FromObject(rec.ById(checked((int)r.Varint()))) : throw new FormatException("The record log names an object by number where none is allowed.");
             case VT.Array:
                 {
                     uint len = (uint)r.Varint();
@@ -256,7 +269,7 @@ internal static class ValueCodec
                     for (ulong n = r.Varint(); n > 0; n--)
                     {
                         string key = r.Varint().ToString(System.Globalization.NumberFormatInfo.InvariantInfo);
-                        arr.CreateDataPropertyOrThrow(key, Read(r, realm, made));
+                        arr.CreateDataPropertyOrThrow(key, Read(r, realm, made, rec));
                     }
 
                     return JsValue.FromObject(arr);
@@ -269,7 +282,7 @@ internal static class ValueCodec
                     for (ulong n = r.Varint(); n > 0; n--)
                     {
                         string key = r.Str();
-                        o.CreateDataPropertyOrThrow(key, Read(r, realm, made));
+                        o.CreateDataPropertyOrThrow(key, Read(r, realm, made, rec));
                     }
 
                     return JsValue.FromObject(o);
@@ -291,7 +304,7 @@ internal static class ValueCodec
         {
             case VT.Number: r.Double(); break;
             case VT.String: case VT.BigInt: r.Str(); break;
-            case VT.Ref: r.Varint(); break;
+            case VT.Ref: case VT.Handle: r.Varint(); break;
             case VT.Array:
                 r.Varint();
                 for (ulong n = r.Varint(); n > 0; n--)

@@ -8,8 +8,9 @@ explanations go in the label, `help` and `note` lines of the report.
 
 By running Node as a black box. Each snippet in `testdata/syntax-messages/snippets.json` is compiled with
 `new vm.Script` (`tools/node/record-syntax-messages.js`) and the message and line of the thrown
-`SyntaxError` are recorded in `cases.json`. Node v22.22.1 and v24.22.1 print the same text for all 176
-snippets. The test `SyntaxMessageTests` checks that our first error has the same headline and line, and that
+`SyntaxError` are recorded in `cases.json`. Node v22.22.1 and v24.22.1 print the same text for the first 176
+snippets; the 107 snippets about `using` and `await using` were recorded on v24.22.1 only (v22 has no explicit
+resource management). The test `SyntaxMessageTests` checks that our first error has the same headline and line, and that
 snippets Node accepts produce no error.
 
 ## Rules the wording follows
@@ -20,6 +21,12 @@ snippets Node accepts produce no error.
   `Unexpected strict mode reserved word`.
 - A malformed token (bad number, escape, character, unterminated comment): `Invalid or unexpected token`;
   the more specific literal messages in the table below apply to numeric separators, escapes and octal forms.
+- `using` is a contextual keyword with a token of its own in V8, so a misplaced one is `Unexpected token 'using'`
+  (`{ using x = null using y = null }`). Where a `using` declaration is not allowed (the top level of a script or eval
+  code, a `switch` case, a single-statement body) V8 reads `using` as an identifier, and the headline blames the next
+  name: `Unexpected identifier 'x'`. Our report keeps that headline and adds a label and a help line that say the
+  declaration needs a block. An escaped `us\u0069ng` is an identifier here, as ECMA-262 5.1.5 requires; V8 accepts it as
+  the keyword (a deviation of V8 that we do not copy).
 - `@` is not a token in ES2026 (decorators are a later edition), so it is `Invalid or unexpected token`.
 - A call missing its closing parenthesis: `missing ) after argument list`, positioned at the previous token.
 - An unterminated template literal reports `Unexpected end of input`.
@@ -90,6 +97,9 @@ One row per distinct headline, with a snippet that produces it (all verified aga
 | `Label 'label' has already been declared` | `label: label: 1` |
 | `Lexical declaration cannot appear in a single-statement context` | `if (1) let x` |
 | `Missing initializer in const declaration` | `const a;` |
+| `Missing initializer in using declaration` | `{ using x; }` |
+| `Missing initializer in await using declaration` | `async function f() { { await using x; } }` |
+| `Invalid 'using' in for-in loop` | `for (using x in []) ;` |
 | `Missing initializer in destructuring declaration` | `var [a];` |
 | `Numeric separator can not be used after leading 0.` | `0_1` |
 | `Numeric separators are not allowed at the end of numeric literals` | `1_` |
@@ -120,6 +130,7 @@ One row per distinct headline, with a snippet that produces it (all verified aga
 | `Unexpected reserved word` | `var enum` |
 | `Unexpected strict mode reserved word` | `'use strict'; var let` |
 | `Unexpected string` | `'a' 'b'` |
+| `Unexpected token 'using'` | `{ using x = null using y = null }` |
 | `Unexpected token '('` | `(a,b)=>{} ()` |
 | `Unexpected token ')'` | `)` |
 | `Unexpected token '*'` | `function* g(){ yield\n* 1 }` |

@@ -150,13 +150,13 @@ public sealed class RecordReplayTests
     }
 
     [Fact]
-    public void ARunThatCallsScriptDirectlyIsMarkedNotReplayable()
+    public void ARunThatCallsAFunctionTheHostMadeIsMarkedNotReplayable()
     {
         var engine = new ScriptEngine();
-        JsValue fn = engine.Evaluate("(x) => x + 1", cancellationToken: TestContext.Current.CancellationToken);
-        engine.Call(fn, default, [JsValue.FromNumber(1)], TestContext.Current.CancellationToken);
+        JsObject fn = engine.MainRealm.NewFunction("inc", 1, (_, a) => JsValue.FromNumber(a[0].AsNumber + 1));
+        engine.Call(JsValue.FromObject(fn), default, [JsValue.FromNumber(1)], TestContext.Current.CancellationToken);
         Assert.False(engine.RecordLog.IsReplayable);
-        Assert.Contains("never passed to a host function", engine.RecordLog.NotReplayableReason, StringComparison.Ordinal);
+        Assert.Contains("made itself", engine.RecordLog.NotReplayableReason, StringComparison.Ordinal);
         Assert.Throws<InvalidOperationException>(() => ScriptEngine.Replay(engine.RecordLog, null, TestContext.Current.CancellationToken));
     }
 

@@ -26,6 +26,10 @@ internal sealed class Reaction
     internal Action<JsValue>? NativeFulfilled;
     internal Action<JsValue>? NativeRejected;
 
+    /// <summary>The handlers as the host that owns the job queue captured them (HostMakeJobCallback); null when the engine runs its own queue.</summary>
+    internal HostJobCallback? FulfilledJob;
+    internal HostJobCallback? RejectedJob;
+
     /// <summary>Bytes billed when this reaction was made; given back when it fires.</summary>
     internal int Charged;
 }
@@ -120,13 +124,22 @@ internal static class Promises
         }
 
         Realm realm = Agent.Current.Realm;
+        HostJobCallback? thenJob = Agent.Current.JobHost?.Make((JsObject)then.Ref!, realm);
         Agent.Current.EnqueueJob(() =>
         {
-            // NewPromiseResolveThenableJob (27.2.2.2)
+            // NewPromiseResolveThenableJob (27.2.2.2): the call goes through HostCallJobCallback (9.5)
             (JsObject res, JsObject rej) = ResolvingFunctions(realm, p);
             try
             {
-                ((JsObject)then.Ref!).Call(resolution, [JsValue.FromObject(res), JsValue.FromObject(rej)]);
+                JsValue[] resolvers = [JsValue.FromObject(res), JsValue.FromObject(rej)];
+                if (thenJob is not null)
+                {
+                    Agent.Current.JobHost!.Call(thenJob, resolution, resolvers);
+                }
+                else
+                {
+                    ((JsObject)then.Ref!).Call(resolution, resolvers);
+                }
             }
             catch (JsException e)
             {
@@ -204,7 +217,11 @@ internal static class Promises
         {
             try
             {
-                result = ((JsObject)handler.Ref!).Call(default, [arg]);
+                // 27.2.2.1 step: HostCallJobCallback (9.5) when the host captured the handler
+                HostJobCallback? captured = fulfilled ? r.FulfilledJob : r.RejectedJob;
+                result = captured is not null
+                    ? Agent.Current.JobHost!.Call(captured, default, [arg])
+                    : ((JsObject)handler.Ref!).Call(default, [arg]);
             }
             catch (JsException e)
             {
@@ -233,6 +250,14 @@ internal static class Promises
             OnFulfilled = Ops.IsCallable(onFulfilled) ? onFulfilled : default,
             OnRejected = Ops.IsCallable(onRejected) ? onRejected : default,
         };
+        if (Agent.CurrentOrNull?.JobHost is { } jobs)
+        {
+            // 27.2.5.4.1 PerformPromiseThen: HostMakeJobCallback (9.5) for each handler
+            Realm realm = Agent.Current.Realm;
+            r.FulfilledJob = r.OnFulfilled.Ref is JsObject f ? jobs.Make(f, realm) : null;
+            r.RejectedJob = r.OnRejected.Ref is JsObject j ? jobs.Make(j, realm) : null;
+        }
+
         AddReaction(p, r);
     }
 

@@ -1,0 +1,16 @@
+{
+  "id": "run-069-body-and-disposal-fail",
+  "category": "rt:disposal",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "SuppressedError",
+    "message": "An error was suppressed during disposal",
+    "line": 4,
+    "column": 10,
+    "stack_head": [
+      "  conn.x.y;",
+      "         ^"
+    ]
+  }
+}

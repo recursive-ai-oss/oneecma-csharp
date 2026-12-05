@@ -254,4 +254,26 @@ public sealed class PlatformConstructsTests
             })()
             """));
     }
+
+    // ---- replay -------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ARunWithCallbacksNamespacesAndAsyncIterationReplays()
+    {
+        string v = await JsAsync("""
+            (async () => {
+              var n = 0; var t = new EventTarget();
+              t.addEventListener('e', () => { n++; }); t.addEventListener('e', { handleEvent() { n += 10; } });
+              t.dispatchEvent('e'); console.log('n', n); new Image(3);
+              var out = [];
+              for await (const c of new ReadableStream(['a', 'b'])) out.push(c);
+              return out.join() + n + CSS.supports('display', 'x');
+            })()
+            """);
+        Assert.Equal("a,b11true", v);
+        MiniDomRuntime? dom = null;
+        ReplayResult r = ScriptEngine.Replay(_engine.RecordLog, new ReplayOptions { CreateGlobal = realm => (dom = MiniDomRuntime.Create(realm)).WindowObject }, Ct);
+        Assert.Null(r.Divergence);
+        Assert.NotNull(dom);
+    }
 }
