@@ -44,6 +44,12 @@ internal static class TimeZoneNames
         bool isLong = style is ZoneNameStyle.Long or ZoneNameStyle.LongGeneric;
         if (TimeZoneData.IsOffsetId(zoneId))
         {
+            // A zero offset is the Greenwich Mean Time metazone, not a GMT+0 spelling, in the short and long styles.
+            if (offset.OffsetMs == 0 && MetaLevel(data, "GMT", isLong ? "long" : "short", "standard") is { } gmtName)
+            {
+                return gmtName;
+            }
+
             return LocalizedGmt(data, offset.OffsetMs, isLong);
         }
 

@@ -96,9 +96,9 @@ One behavior the specification text does not state but the reference shows, and 
 - Locales outside the six (the lookup falls back to the default locale).
 - `Intl.Locale` `getCalendars`, `getHourCycles` and `getNumberingSystems` list one entry, the keyword if given and otherwise the region's preference: CLDR carries one for each region and Node gives the same lists. `getCollations` lists only the collation types the Collator can use (the tailorings of the language: `trad` for `es`, `phonebk` for `de`); Node also lists the root types `emoji` and `eor`, which the Collator does not implement (see the text services notes). A locale without a collation tailoring lists only the root types.
 - `best fit` is the lookup matcher.
+- DateTimeFormat formats the Gregorian calendar (and `iso8601`, which prints as Gregorian) with eras BC/AD only; other calendars are not formatted yet. `Temporal` objects are formatted by the JS layer through per-type derived formats; see [temporal.md](temporal.md).
 - Hour-only 24-hour patterns with a time zone name (`hour: "numeric", hourCycle: "h23", timeZoneName`): the plain hour pattern of the locale is joined with the zone by the locale's time zone append item, and the hour takes the width of the locale's hour-and-minute pattern. This reproduces the reference for 90 of 101 sampled locales; CLDR's combined hour-and-zone patterns (`Hv`) are not used for this skeleton.
 - `Intl.Locale.prototype.getHourCycles` reports the cycle of the locale's own short time format (as `DateTimeFormat` defaults it), falling back to the region's preference.
-- `Temporal` objects are not accepted by the services themselves (the JS layer converts `Date`s to time values).
 - The JS-facing constructors and `Date` arithmetic are not part of these services.
 - ICU's quirks above are not reproduced.
 

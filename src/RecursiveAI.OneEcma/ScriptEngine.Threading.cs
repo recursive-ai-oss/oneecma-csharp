@@ -3,29 +3,11 @@ namespace RecursiveAI.OneEcma;
 public sealed partial class ScriptEngine
 {
     /// <summary>
-    /// Binds an idle engine to the calling thread. An engine belongs to the thread that created it; any other thread that
-    /// calls it gets an <see cref="InvalidOperationException"/> instead of corrupting its state. A host that moves an engine
-    /// between threads (a worker started on the pool, a window whose UI thread changes) calls this on the new thread first.
+    /// Kept for compatibility; it does nothing useful now. An idle engine may be entered from any thread, so a host that moves an engine
+    /// between threads, or whose <c>await</c> resumes on another pool thread, needs no call. Only concurrent use is refused.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The engine is running a script or a host callback.</exception>
-    public void Rebind()
-    {
-        if (Volatile.Read(ref _active) > 0)
-        {
-            throw new InvalidOperationException("The engine is running; it can be rebound to another thread only while idle.");
-        }
-
-        Volatile.Write(ref _ownerThread, Environment.CurrentManagedThreadId);
-    }
-
-    /// <summary>An <c>await</c> in one of the async pumping methods may resume on any thread; the engine follows the awaiting flow while it is idle.</summary>
-    private void AdoptThread()
-    {
-        if (Volatile.Read(ref _active) == 0)
-        {
-            Volatile.Write(ref _ownerThread, Environment.CurrentManagedThreadId);
-        }
-    }
+    /// <exception cref="InvalidOperationException">Another thread is inside the engine now.</exception>
+    public void Rebind() => CheckThread();
 
     /// <summary>
     /// Ends the engine's run from any thread, for <c>worker.terminate()</c> or closing a window. The running script stops at its next

@@ -189,6 +189,8 @@ A host runs one engine per agent on its own thread, all in parallel, so nothing 
 
 Two statics are test knobs and not engine state: `BigMath.BlockBytes` (read-only for engines) and the never-assigned `RegExpHook.Factory`. `SourceText` computes its line table on first use; two threads can both compute it and store equal arrays, which is harmless. A stress test (`ThreadingTests`) runs many engines on many threads doing Intl, RegExp, collections, BigInt, Date, classes and promises and compares every result with the serial run; the test262 runner also runs every test on its own engine in parallel.
 
+An engine is not bound to a thread. `ScriptEngine._ownerThread` is the managed thread inside the engine now, or 0 while idle: the outermost entry call claims it with one compare-exchange and clears it on exit, so an idle engine can be entered from any thread (a caller resumed on another pool thread after an `await` needs nothing special), and a second thread entering while the first is inside is refused with `InvalidOperationException`. The agent and the thread-static guards are installed on entry and removed on exit, so nothing outlives a call on the thread that made it. `Terminate` and `Interrupt` take no claim.
+
 The things that cross engines are exactly: `SerializedValue` bytes, `SharedBlock` (a shared buffer's bytes, length and wait lists, all under one monitor), and what a host puts in `HostObjectState`. A new feature that lets a value or object reach another engine must go through one of these.
 
 ## No host recursion that follows script depth

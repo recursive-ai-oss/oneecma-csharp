@@ -229,6 +229,9 @@ internal enum LogTag : byte
 
     /// <summary>The wait named by the last <see cref="Await"/> event ended with a value.</summary>
     AwaitEnd = 30,
+
+    /// <summary>The next or previous time zone transition the host reported.</summary>
+    ZoneTransition = 40,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -369,6 +372,7 @@ internal sealed class LogReader
             case LogTag.Random: Double(); break;
             case LogTag.ZoneId: case LogTag.Locale: Str(); break;
             case LogTag.ZoneOffset: Zigzag(); Next(); break;
+            case LogTag.ZoneTransition: if ((Next() & 2) != 0) { Double(); } break;
             case LogTag.Resolve: LoadOutcome.Skip(this); break;
             case LogTag.LoadPending: Varint(); break;
             case LogTag.LoadDone: Varint(); LoadOutcome.Skip(this); break;

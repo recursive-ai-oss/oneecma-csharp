@@ -80,6 +80,10 @@ internal static partial class Builtins
             case Area.Date:
                 SetupDate(r);
                 IntlJs.SetupDateLocaleMethods(r);
+                Temporal.SetupDateExtras(r);
+                break;
+            case Area.Temporal:
+                Temporal.Setup(r);
                 break;
             case Area.Proxy:
                 SetupProxy(r);

@@ -11,9 +11,8 @@ root language
 # feature, not counted as failures. Everything in the current edition, Annex B and the
 # finished 2026 proposals (upsert, JSON.parse source text access, iterator sequencing,
 # Uint8Array base64, Math.sumPrecise, Error.isError, Array.fromAsync) stays in scope, as do
-# the finished proposals of the next edition other than Temporal: explicit resource management,
+# the finished proposals of the next edition, Temporal included: explicit resource management,
 # iterator chunking, includes and join, joint iteration and Atomics.pause.
-feature-out Temporal | finished, but part of the next edition
 feature-out ShadowRealm | proposal below stage 4
 feature-out decorators | proposal below stage 4
 feature-out source-phase-imports | proposal below stage 4
@@ -27,7 +26,6 @@ feature-out await-dictionary | proposal below stage 4
 feature-out error-stack-accessor | proposal below stage 4
 feature-out legacy-regexp | proposal below stage 4
 feature-out nonextensible-applies-to-private | proposal below stage 4
-feature-out Intl.Era-monthcode | tied to Temporal calendars
 feature-out Intl.Locale-info | proposal below stage 4
 
 # Locales the Intl implementation supports: every locale CLDR ships data for, so no test is skipped for its locale.

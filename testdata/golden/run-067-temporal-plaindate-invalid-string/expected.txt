@@ -1,0 +1,7 @@
+error[RangeError]: Invalid Temporal.PlainDate string "2024-13-45": the date does not exist
+ --> case.js:2:37
+  |
+2 | const due = Temporal.PlainDate.from(input.due);
+  |                                     ^^^^^^^^^ `input.due` is "2024-13-45"
+  |
+  = stack: <top-level> (case.js:2)

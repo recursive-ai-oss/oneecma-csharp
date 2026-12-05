@@ -1,0 +1,11 @@
+{
+  "id": "run-072-temporal-compare-with-operator",
+  "category": "rt:type",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "TypeError",
+    "message": "Do not use Temporal.PlainDate.prototype.valueOf; use Temporal.PlainDate.compare to compare dates",
+    "note": "Node prints a generic message with an internal source location for this Temporal error, so only the error name is compared with Node; the message is this engine's"
+  }
+}

@@ -107,7 +107,6 @@ public sealed partial class ScriptEngine
     {
         _options = options;
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
-        _ownerThread = Environment.CurrentManagedThreadId;
         _recorder.Engine = this;
         _agent = new Agent(new LoggedHost(options?.Host ?? new DefaultHost(), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
         if (options?.TraceReplay == true)
@@ -408,14 +407,19 @@ public sealed partial class ScriptEngine
 
     private int _active;
 
+    // The managed thread that is inside the engine now, or 0 while it is idle. An idle engine may be entered from any thread;
+    // entering claims it with one compare-exchange until the outermost call ends, so only true concurrent use is refused.
     private int _ownerThread;
 
-    /// <summary>Throws when the calling thread is not the engine's thread: an engine is single-threaded and bound to the thread that created it.</summary>
+    private InvalidOperationException Concurrent() => new("This ScriptEngine is in use on another thread (managed thread " + Volatile.Read(ref _ownerThread).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + "). An engine runs one call at a time; wait for that call to finish, or use one engine per thread.");
+
+    /// <summary>Throws when another thread is inside the engine now. An idle engine passes from any thread.</summary>
     internal void CheckThread()
     {
-        if (Environment.CurrentManagedThreadId != Volatile.Read(ref _ownerThread))
+        int owner = Volatile.Read(ref _ownerThread);
+        if (owner != 0 && owner != Environment.CurrentManagedThreadId)
         {
-            throw new InvalidOperationException("This ScriptEngine belongs to another thread (managed thread " + Volatile.Read(ref _ownerThread).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + "). An engine runs on one thread at a time; call Rebind() on the new thread while the engine is idle, or use one engine per thread.");
+            throw Concurrent();
         }
     }
 
@@ -427,9 +431,15 @@ public sealed partial class ScriptEngine
     /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
     internal T Guard<T, TState>(TState state, Func<TState, T> body, CancellationToken token, Realm? realm = null)
     {
-        CheckThread();
-        if (_active > 0)
+        int me = Environment.CurrentManagedThreadId;
+        int owner = Interlocked.CompareExchange(ref _ownerThread, me, 0);
+        if (owner != 0)
         {
+            if (owner != me)
+            {
+                throw Concurrent();
+            }
+
             // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
             return body(state);
         }
@@ -484,6 +494,7 @@ public sealed partial class ScriptEngine
             _active--;
             _agent.SetCancellation(default);
             Agent.Leave(old);
+            Volatile.Write(ref _ownerThread, 0);
         }
     }
 

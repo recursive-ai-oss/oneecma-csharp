@@ -369,6 +369,9 @@ public class RealmAreaTests
     [InlineData("const s = new DisposableStack(); let n = 0; s.defer(() => n++); s.dispose(); new SuppressedError(1, 2, 'm').suppressed + ',' + n + ',' + typeof Symbol.dispose + ',' + typeof Iterator.prototype[Symbol.dispose] + ',' + typeof Atomics.pause")]
     [InlineData("Reflect.ownKeys(Iterator.prototype).map(String).join() + Reflect.ownKeys(Object.getPrototypeOf(Object.getPrototypeOf(async function* () {}.prototype))).map(String).join()")]
     [InlineData("Object.getOwnPropertyNames(globalThis).filter(n => /Dispos|Suppress/.test(n)).join() + Object.getPrototypeOf(SuppressedError) .name")]
+    [InlineData("typeof Temporal + ',' + Object.getOwnPropertyNames(Temporal).join() + ',' + Temporal.PlainDate.from('2024-02-29').add({ months: 12 }) + ',' + typeof new Date(0).toTemporalInstant")]
+    [InlineData("Reflect.ownKeys(Date.prototype).map(String).join() + Reflect.ownKeys(Temporal.Duration.prototype).map(String).join()")]
+    [InlineData("new Intl.DateTimeFormat('en', { timeZone: 'UTC' }).format(Temporal.PlainDate.from('2024-05-06')) + Object.getOwnPropertyNames(globalThis).slice(-4)")]
     public void LazyAndEagerRealmsBehaveTheSame(string script)
     {
         (string lazy, string eager) = Both(script);

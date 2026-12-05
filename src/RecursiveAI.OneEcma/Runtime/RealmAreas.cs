@@ -27,6 +27,7 @@ internal enum Area : byte
     Disposal,
     Reflect,
     Date,
+    Temporal,
     Proxy,
     BinaryData,
     Host,

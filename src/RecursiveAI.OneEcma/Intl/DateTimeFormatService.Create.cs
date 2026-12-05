@@ -16,6 +16,7 @@ internal sealed partial class DateTimeFormatService
     /// <param name="zones">Where offsets come from.</param>
     /// <param name="required"><c>date</c>, <c>time</c> or <c>any</c>: which components make the options non-default.</param>
     /// <param name="defaults"><c>date</c>, <c>time</c> or <c>all</c>: which components are added when none were asked for.</param>
+    /// <param name="zoned">True for <c>Temporal.ZonedDateTime.prototype.toLocaleString</c>: the instant format then shows a time zone name by default.</param>
     /// <exception cref="IntlException">An option is out of range (RangeError) or conflicts with another (TypeError).</exception>
     internal static DateTimeFormatService Create(
         IReadOnlyList<string> locales,
@@ -24,7 +25,8 @@ internal sealed partial class DateTimeFormatService
         string defaultTimeZone,
         ITimeZoneSource zones,
         string required = "any",
-        string defaults = "date")
+        string defaults = "date",
+        bool zoned = false)
     {
         LocaleResolver.ValidateLocaleMatcher(options.LocaleMatcher, "DateTimeFormat");
         if (options.Calendar is { } cal && !IsTypeSequence(cal))
@@ -65,6 +67,7 @@ internal sealed partial class DateTimeFormatService
             Locale = localeTag,
             _dataLocale = r.DataLocale,
             _data = CldrData.GetLocale(r.DataLocale),
+            _origin = new Origin(locales, options, defaultLocale, defaultTimeZone, zones, zoned),
             NumberingSystem = r.Keys["nu"],
         };
         svc._cal = Calendars.CalendarSystem.Find(r.Keys["ca"])!;
@@ -362,6 +365,26 @@ internal sealed partial class DateTimeFormatService
         }
 
         return null;
+    }
+
+    /// <summary>The component fields a pattern shows, for deciding how a style's format applies to a Temporal type; unlike the resolved options, a styled format has them.</summary>
+    private DateTimeFormatOptions FieldsOfPattern()
+    {
+        int fraction = 0;
+        foreach (PatternToken t in _tokens)
+        {
+            if (t.Letter == 'S')
+            {
+                fraction = t.Count;
+            }
+        }
+
+        return new DateTimeFormatOptions
+        {
+            Weekday = Scan(Pattern, WeekdayItems), Era = Scan(Pattern, EraItems), Year = Scan(Pattern, YearItems), Month = Scan(Pattern, MonthItems),
+            Day = Scan(Pattern, DayItems), DayPeriod = Scan(Pattern, DayPeriodItems), Hour = Scan(Pattern, HourItems), Minute = Scan(Pattern, MinuteItems),
+            Second = Scan(Pattern, SecondItems), TimeZoneName = Scan(Pattern, ZoneItems), FractionalSecondDigits = fraction > 0 ? fraction : null,
+        };
     }
 
     /// <summary>Reads the resolved component options back from the chosen pattern (ECMA-402 11.1.2: the pattern, not the request, decides).</summary>
