@@ -15,6 +15,8 @@ public sealed class EngineBackend : ITestBackend
 
     public bool CanBlock => true;
 
+    public bool HonorsCanBlockFlags => true;
+
     public IReadOnlySet<string> UnsupportedFeatures { get; } = new HashSet<string>(StringComparer.Ordinal);
 
     public Task<BackendResult> RunAsync(PreparedTest test, TimeSpan timeout, CancellationToken cancellationToken)
@@ -156,8 +158,11 @@ public sealed class EngineBackend : ITestBackend
     }
 
     /// <summary>Collects <c>print</c> output (for async tests) and serves module files next to the test.</summary>
-    private sealed class TestHost(PreparedTest test) : DefaultHost(1)
+    private sealed class TestHost(PreparedTest test) : DefaultHost(1), IJsHost
     {
+        // The CanBlockIsFalse and CanBlockIsTrue flags say which [[CanBlock]] the main agent has; the host answers as the test asks.
+        bool IJsHost.CanBlock => !test.Meta.HasFlag("CanBlockIsFalse");
+
         public string? AsyncVerdict { get; private set; }
 
         public override void Print(string text)

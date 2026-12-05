@@ -102,12 +102,15 @@ internal sealed class Recorder
     /// </summary>
     internal List<Action>? Deferred;
 
+    /// <summary>True while a recorded host call runs; <see cref="Deferred"/> is made when the first write needs it (most calls have none).</summary>
+    internal bool Deferring;
+
     /// <summary>Runs <paramref name="write"/> now, or after the current host call's entry when one is being recorded.</summary>
     internal void Emit(Action write)
     {
-        if (Deferred is not null)
+        if (Deferring)
         {
-            Deferred.Add(write);
+            (Deferred ??= []).Add(write);
         }
         else
         {
@@ -131,9 +134,6 @@ internal sealed class Recorder
 
     private const int MaxChildren = 64;
 
-    private ConditionalWeakTable<JsObject, StrongBox<int>>? _idTable;
-
-    private ConditionalWeakTable<JsObject, StrongBox<int>> _ids => _idTable ??= new();
     private int _nextId;
 
     /// <summary>
@@ -211,19 +211,13 @@ internal sealed class Recorder
         }
     }
 
-    internal bool TryGetId(JsObject o, out int id)
+    internal static bool TryGetId(JsObject o, out int id)
     {
-        if (_ids.TryGetValue(o, out StrongBox<int>? box))
-        {
-            id = box.Value;
-            return true;
-        }
-
-        id = -1;
-        return false;
+        id = o.RecordId - 1;
+        return id >= 0;
     }
 
-    internal bool TryGetKnown(JsValue v, out int id)
+    internal static bool TryGetKnown(JsValue v, out int id)
     {
         id = -1;
         return v.IsObject && TryGetId((JsObject)v.Ref!, out id);
@@ -238,7 +232,7 @@ internal sealed class Recorder
         }
 
         id = _nextId++;
-        _ids.Add(o, new StrongBox<int>(id));
+        o.RecordId = id + 1;
         if (Replaying)
         {
             Known.Add(o);
@@ -403,7 +397,7 @@ internal sealed class Recorder
     /// operations it made) and says whether the function runs again in the replay: its result was not data, or it started a task
     /// that settles with something that is not data.
     /// </summary>
-    internal bool HostCallRunsAgain()
+    internal bool HostCallRunsAgain(bool live)
     {
         LogReader r = Reader!;
         int save = r.Pos;
@@ -426,7 +420,7 @@ internal sealed class Recorder
                     case LogTag.HostCall when depth == 0:
                         r.Str();
                         byte outcome = r.Next();
-                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint()));
+                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint())) || (live && outcome is 0 or 1 or 2 or 5 or 7);
                     default:
                         r.SkipBody(t);
                         break;
@@ -467,11 +461,16 @@ internal sealed class Recorder
         }
     }
 
-    internal void WriteHostCallValue(string member, JsValue result)
+    internal void WriteHostCallValue(HostCalls.Site site, JsValue result)
     {
         Log.Tag(LogTag.HostCall);
-        Log.Str(member);
-        if (TaskStarted)
+        Log.Raw(site.Encoded);
+        if (result.IsHole)
+        {
+            // A platform object's property handler found nothing (the value, not an error); outcome 7 carries no data.
+            Log.Byte(7);
+        }
+        else if (TaskStarted)
         {
             Log.Byte((byte)(ForceOpaque ? 6 : 4));
             Log.Varint((ulong)CurrentCall);
@@ -661,6 +660,8 @@ internal sealed class Recorder
             case 6:
                 taskId = (long)r.Varint();
                 return default;
+            case 7:
+                return JsValue.Hole;
             case 5:
                 throw callbackError is not null ? callbackError : new FormatException("The record log says a callback error escaped, but the replay ran no callback that threw.");
             default:

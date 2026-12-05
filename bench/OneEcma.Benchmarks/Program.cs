@@ -62,6 +62,27 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 1 && args[0] == "platform-min")
+        {
+            // The platform rows without BenchmarkDotNet: each row alternates the two engines and reports the fastest and the median of N runs, which a busy host disturbs far less than a mean.
+            PlatformBenchmarks.RunMin(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 25);
+            return;
+        }
+
+        if (args.Length >= 1 && args[0] == "host-parts")
+        {
+            // Where a host call spends its time: the same 100,000-iteration loop around calls of different kinds. Fastest of N runs, in ms.
+            PlatformBenchmarks.RunParts(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 25);
+            return;
+        }
+
+        if (args.Length == 3 && args[0] == "platform-loop")
+        {
+            // One platform row on this engine for N seconds, a steady workload for an external sampling profiler.
+            PlatformBenchmarks.RunLoop(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+
         if (args.Length >= 1 && args[0] == "longrun")
         {
             LongRun(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 12);

@@ -168,15 +168,41 @@ internal static class HostErrors
 /// <summary>Wraps host callbacks so a .NET exception becomes a script error.</summary>
 internal static class HostCalls
 {
-    internal static NativeFn Wrap(HostFunction fn, string member) => (t, a, nt) =>
+    /// <param name="fn">The host's implementation.</param>
+    /// <param name="member">The name the log and error reports use.</param>
+    /// <param name="live">True for a platform member (an operation, attribute or constructor of a platform object). Its host state lives in the host, which a replay rebuilds by running the same members, so a replay runs it again and matches its calls into the engine with the log; an ordinary host function's recorded answer is used instead.</param>
+    internal static NativeFn Wrap(HostFunction fn, string member, bool live = false)
     {
-        Recorder? rec = Agent.Current.Recorder;
-        if (rec is null)
+        var site = new Site(member) { Live = live };
+        return (t, a, nt) => Invoke(fn, site, t, a);
+    }
+
+    /// <summary>A wrapped host function's name, encoded for the log the first time it is written.</summary>
+    internal sealed class Site(string member)
+    {
+        internal readonly string Member = member;
+
+        /// <summary>A replay runs the member again (see <see cref="Wrap"/>).</summary>
+        internal bool Live { get; init; }
+        private byte[]? _encoded;
+
+        internal byte[] Encoded => _encoded ??= RecordLog.EncodeStr(Member);
+    }
+
+    internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
+    {
+        string member = site.Member;
+        Agent ag = Agent.Current;
+        Recorder? rec = ag.Recorder;
+
+        // Nothing is recorded for a log no replay can use (it outgrew its limit, or the run did something it cannot hold), nor for what
+        // diagnostics read; the host function just runs. The recording of a replayable log is the cost the rest of this class keeps small.
+        if (rec is null || ag.Diagnosing || ag.Observing > 0 || (rec.Log.NotReplayableReason is not null && rec.Reader is null))
         {
             try
             {
                 JsValue unrecorded = fn(t, a);
-                ValueCodec.Charge(Agent.Current, unrecorded);
+                ValueCodec.Charge(ag, unrecorded);
                 return unrecorded;
             }
             catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
@@ -185,18 +211,20 @@ internal static class HostCalls
             }
         }
 
-        return rec.Replaying ? Replay(rec, fn, member, t, a) : Record(rec, fn, member, t, a);
-    };
+        return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(ag, rec, fn, site, t, a);
+    }
 
-    private static JsValue Record(Recorder rec, HostFunction fn, string member, JsValue t, ReadOnlySpan<JsValue> a)
+    private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
+        string member = site.Member;
         long previous = rec.CurrentCall;
         bool previousTask = rec.TaskStarted;
         List<Action>? previousDeferred = rec.Deferred;
-        var deferred = new List<Action>();
+        bool previousDeferring = rec.Deferring;
         rec.CurrentCall = rec.NextCallId++;
         rec.TaskStarted = false;
-        rec.Deferred = deferred;
+        rec.Deferred = null;
+        rec.Deferring = true;
         bool previousDirect = rec.InHostFn;
         bool previousOpaque = rec.ForceOpaque;
         JsException? previousError = rec.LastCallbackError;
@@ -207,12 +235,12 @@ internal static class HostCalls
         try
         {
             JsValue result = fn(t, a);
-            rec.WriteHostCallValue(member, result);
+            rec.WriteHostCallValue(site, result);
             if (!rec.TaskStarted)
             {
                 // The host's answer has entered the engine and the log holds a copy (the log is size-capped): both count. The entry is
                 // written first so that a replay, which reads the entry and then charges, stops at the same call.
-                ValueCodec.Charge(Agent.Current, result);
+                ValueCodec.Charge(ag, result);
             }
 
             // What the host hands back to script is something it may hand to a callback later: it gets a number now.
@@ -241,24 +269,30 @@ internal static class HostCalls
         {
             rec.CurrentCall = previous;
             rec.TaskStarted = previousTask;
+            List<Action>? deferred = rec.Deferred;
             rec.Deferred = previousDeferred;
+            rec.Deferring = previousDeferring;
             rec.InHostFn = previousDirect;
             rec.ForceOpaque = previousOpaque;
             rec.LastCallbackError = previousError;
-            foreach (Action write in deferred)
+            if (deferred is not null)
             {
-                rec.Emit(write);
+                foreach (Action write in deferred)
+                {
+                    rec.Emit(write);
+                }
             }
         }
     }
 
-    private static JsValue Replay(Recorder rec, HostFunction fn, string member, JsValue t, ReadOnlySpan<JsValue> a)
+    private static JsValue Replay(Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
+        string member = site.Member;
         rec.RegisterKnown(t, a);
         long callId = rec.NextCallId++;
-        if (rec.HostCallRunsAgain())
+        if (rec.HostCallRunsAgain(site.Live))
         {
-            return RunAgain(rec, fn, member, t, a, callId);
+            return RunAgain(rec, fn, member, t, a, callId, site.Live);
         }
 
         // Operations the host made on script objects come before the host call's own entry. They run here, in order, because the host
@@ -303,7 +337,7 @@ internal static class HostCalls
     /// The recorded call returned something the log cannot carry (a function, a host object) or used objects it cannot name, so the host
     /// function runs again. Its own calls into the engine are matched with the events the recording wrote for them and done for real.
     /// </summary>
-    private static JsValue RunAgain(Recorder rec, HostFunction fn, string member, JsValue t, ReadOnlySpan<JsValue> a, long callId)
+    private static JsValue RunAgain(Recorder rec, HostFunction fn, string member, JsValue t, ReadOnlySpan<JsValue> a, long callId, bool live)
     {
         long previous = rec.CurrentCall;
         bool previousTask = rec.TaskStarted;
@@ -345,6 +379,12 @@ internal static class HostCalls
         if (outcome is 4 or 6)
         {
             r.Varint();
+        }
+        else if (live && outcome is 0 or 1 or 2 or 5 or 7)
+        {
+            // The recorded answer is not used: the run just made is the answer. Skip its bytes.
+            r.SeekTo(r.Pos - 1);
+            r.SkipOutcomeBytes();
         }
         else if (outcome != 3)
         {

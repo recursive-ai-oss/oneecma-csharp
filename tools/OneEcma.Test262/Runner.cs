@@ -170,7 +170,7 @@ public sealed class Runner
             return new TestResult(rel, TestStatus.SkippedLocale, locale);
         }
 
-        if ((meta.HasFlag("CanBlockIsTrue") && !_backend.CanBlock) || (meta.HasFlag("CanBlockIsFalse") && _backend.CanBlock))
+        if (!_backend.HonorsCanBlockFlags && ((meta.HasFlag("CanBlockIsTrue") && !_backend.CanBlock) || (meta.HasFlag("CanBlockIsFalse") && _backend.CanBlock)))
         {
             return new TestResult(rel, TestStatus.SkippedHost, "CanBlock");
         }

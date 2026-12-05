@@ -35,7 +35,7 @@ public sealed class JsNamespace
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
-        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name));
+        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name, live: true));
         ScriptObject.DefineDirect(name, JsValue.FromObject(f), PropFlags.Default);
         return f;
     }
@@ -47,7 +47,7 @@ public sealed class JsNamespace
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(getter);
-        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, Name + "." + name));
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, Name + "." + name, live: true));
         ScriptObject.DefineAccessorDirect(name, g, null, PropFlags.Enumerable | PropFlags.Configurable);
     }
 
