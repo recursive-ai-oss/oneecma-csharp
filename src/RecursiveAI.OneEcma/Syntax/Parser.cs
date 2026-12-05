@@ -20,7 +20,8 @@ internal sealed partial class Parser
     private readonly ParseOptions _opt;
     private readonly CancellationToken _ct;
     private readonly Lexer _lex;
-    private readonly List<Diagnostic> _diags = [];
+    // Most scripts have no errors, so the diagnostic containers are made on the first one.
+    private List<Diagnostic>? _diags;
     private HashSet<int>? _errorStarts;
     private readonly bool _module;
 
@@ -59,6 +60,11 @@ internal sealed partial class Parser
         catch (ParseAbortException)
         {
             program = new Program(0, _s.Length, [], _module, _strict, _scope ?? new Scope(ScopeKind.Global, null, 0));
+        }
+
+        if (_diags is null)
+        {
+            return new ParseResult(program, _src, Array.Empty<Diagnostic>(), _asyncBody);
         }
 
         SyntaxHints.Apply(_diags);
@@ -184,7 +190,7 @@ internal sealed partial class Parser
         }
 
         var d = new Diagnostic("SyntaxError", code, message, _src, new Span(start, end));
-        _diags.Add(d);
+        (_diags ??= []).Add(d);
         if (syntactic)
         {
             _sinceSyntaxError = 0;

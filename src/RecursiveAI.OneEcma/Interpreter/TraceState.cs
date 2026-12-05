@@ -508,7 +508,7 @@ internal sealed class TraceState
     /// <summary>Notes the value a store instruction writes, by the instruction at <paramref name="pc"/> when the compiler recorded the value's span.</summary>
     internal void OnStore(Frame f, Instr ins, int pc, JsValue[] st, int sp)
     {
-        if (f.Code.ValueSpans is not { } spans || !spans.TryGetValue(pc, out (int Start, int End) span) || sp < 1)
+        if (!f.Code.TryGetValueSpan(pc, out int valueStart, out int valueEnd) || sp < 1)
         {
             // A write whose source is not tracked (compound assignment, destructuring) replaces the value, so an older origin would mislead.
             if (ins.Op == Op.SetProp && sp >= 2 && st[sp - 2].Ref is JsObject stale && _props.TryGetValue(stale, out Dictionary<string, Origin>? staleProps))
@@ -521,7 +521,7 @@ internal sealed class TraceState
 
         JsValue value = st[sp - 1];
         Origin? prior = value.Ref is JsObject vo && _objects.TryGetValue(vo, out Origin? po) ? po : null;
-        var origin = new Origin(f.Code.Source, span.Start, span.End, Trim(prior));
+        var origin = new Origin(f.Code.Source, valueStart, valueEnd, Trim(prior));
         if (value.Ref is JsObject o)
         {
             if (prior is null)

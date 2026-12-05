@@ -762,7 +762,7 @@ internal sealed partial class Compiler
         // (13.15.5.5 step 6 / IteratorClose with a return completion).
         var tc = new Control { Kind = Control.K.Try, DoneTemp = done, StackItems = depth };
         _f.Controls.Add(tc);
-        foreach (Node? el in arr.Elements)
+        foreach (Node? el in arr.Elements.Iter())
         {
             if (el is null)
             {
@@ -812,7 +812,7 @@ internal sealed partial class Compiler
         _iterText = "\u0002";
         string? first = null;
         bool hasRest = false;
-        foreach (Node p in obj.Properties)
+        foreach (Node p in obj.Properties.Iter())
         {
             if (p is RestElement)
             {
@@ -843,7 +843,7 @@ internal sealed partial class Compiler
             Emit(Op.StoreLocal, keys);
         }
 
-        foreach (Node p in obj.Properties)
+        foreach (Node p in obj.Properties.Iter())
         {
             if (p is RestElement re)
             {

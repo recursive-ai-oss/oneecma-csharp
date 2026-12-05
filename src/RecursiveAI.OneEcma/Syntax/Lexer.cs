@@ -490,7 +490,18 @@ internal sealed class Lexer
             first = false;
         }
 
-        string name = sb?.ToString() ?? _s.Substring(nameStart, _pos - nameStart);
+        if (sb is null && !privateName)
+        {
+            // The usual case: no escapes, so the name is a slice of the source, shared when the same name was seen before.
+            if (Keywords.TryLookup(_s.AsSpan(nameStart, _pos - nameStart), out string word, out TokenType kw))
+            {
+                return new Token(kw, tokenStart, _pos, flags, word);
+            }
+
+            return new Token(TokenType.Identifier, tokenStart, _pos, flags, InternedName(nameStart, _pos - nameStart));
+        }
+
+        string name = sb?.ToString() ?? InternedName(nameStart, _pos - nameStart);
         if (privateName)
         {
             return new Token(TokenType.PrivateName, tokenStart, _pos, flags | (escaped ? TokenFlags.Escaped : 0), name);
@@ -502,6 +513,28 @@ internal sealed class Lexer
         }
 
         return MakeWord(name, tokenStart, flags);
+    }
+
+    // A direct-mapped cache of names by source slice: scripts repeat the same few names, and each repeat would otherwise be a new string.
+    private string?[]? _names;
+
+    private string InternedName(int start, int length)
+    {
+        ReadOnlySpan<char> slice = _s.AsSpan(start, length);
+        uint h = 17;
+        foreach (char c in slice)
+        {
+            h = (h * 31) + c;
+        }
+
+        string?[] names = _names ??= new string?[(int)Math.Clamp(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)_s.Length / 16), 16u, 1024u)];
+        ref string? slot = ref names[(int)(h & (uint)(names.Length - 1))];
+        if (slot is { } hit && slice.SequenceEqual(hit))
+        {
+            return hit;
+        }
+
+        return slot = slice.ToString();
     }
 
     private Token MakeWord(string name, int start, TokenFlags flags)
@@ -711,6 +744,23 @@ internal sealed class Lexer
         }
 
         _ = isInteger;
+        if (isInteger && (f & TokenFlags.HasSeparator) == 0 && _pos - start <= 15)
+        {
+            // Up to 15 digits are exact in a double, so the text needs no parser (and no substring).
+            double whole = 0;
+            int i = start;
+            while (i < _pos && _s[i] is >= '0' and <= '9')
+            {
+                whole = (whole * 10) + (_s[i] - '0');
+                i++;
+            }
+
+            if (i == _pos)
+            {
+                return FinishNumeric(TokenType.Number, start, f, null, whole);
+            }
+        }
+
         string text = _s.Substring(start, _pos - start);
         if ((f & TokenFlags.HasSeparator) != 0)
         {
@@ -1036,6 +1086,27 @@ internal sealed class Lexer
     // ECMA-262 12.9.6 Template Literal Lexical Components. Position is after the opening ` or }.
     private Token ScanTemplatePart(int start, TokenFlags flags)
     {
+        // A part with no escape and no carriage return has the same cooked and raw text, which is one substring.
+        int end = _pos;
+        while (end < _s.Length)
+        {
+            char ch = _s[end];
+            if (ch is '`' or '\\' or '\r' || (ch == '$' && end + 1 < _s.Length && _s[end + 1] == '{'))
+            {
+                break;
+            }
+
+            end++;
+        }
+
+        if (end < _s.Length && _s[end] is '`' or '$')
+        {
+            string text = _s.Substring(_pos, end - _pos);
+            bool tail = _s[end] == '`';
+            _pos = end + (tail ? 1 : 2);
+            return new Token(TokenType.Template, start, _pos, tail ? flags | TokenFlags.TemplateTail : flags, text, text, 0, null, -1);
+        }
+
         var cooked = new StringBuilder();
         var raw = new StringBuilder();
         TokenFlags f = flags;

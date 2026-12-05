@@ -286,6 +286,9 @@ internal enum FunctionKind : byte
     StaticBlock,
 }
 
+/// <summary>Where the value stored by one instruction was written in the source.</summary>
+internal readonly record struct ValueSpan(int Pc, int Start, int End);
+
 /// <summary>Compiled code of one function, script, module or eval body.</summary>
 internal sealed class FunctionCode
 {
@@ -296,8 +299,39 @@ internal sealed class FunctionCode
     internal int[] Pos = [];
     internal int[] SpanEnd = [];
 
-    /// <summary>For a store into a binding or an object-literal property: the span of the value written (instruction index to start and end).</summary>
-    internal Dictionary<int, (int Start, int End)>? ValueSpans;
+    /// <summary>For a store into a binding or an object-literal property: the span of the value written, in instruction order.</summary>
+    internal ValueSpan[]? ValueSpans;
+
+    /// <summary>The span of the value written by the store at <paramref name="pc"/>, when the compiler recorded one.</summary>
+    internal bool TryGetValueSpan(int pc, out int start, out int end)
+    {
+        ValueSpan[]? spans = ValueSpans;
+        int lo = 0;
+        int hi = (spans?.Length ?? 0) - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            ValueSpan s = spans![mid];
+            if (s.Pc == pc)
+            {
+                start = s.Start;
+                end = s.End;
+                return true;
+            }
+
+            if (s.Pc < pc)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        start = end = 0;
+        return false;
+    }
     internal JsValue[] Consts = [];
     internal string[] Names = [];
     internal FunctionCode[] Functions = [];

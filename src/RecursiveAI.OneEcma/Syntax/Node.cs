@@ -294,3 +294,24 @@ public enum ImportSpecifierKind
     /// <summary><c>import * as a</c>.</summary>
     Namespace,
 }
+
+/// <summary>Allocation-free <c>foreach</c> over a read-only list (the interface's own enumerator is a boxed object per loop).</summary>
+internal static class ListIteration
+{
+    internal static ListIter<T> Iter<T>(this IReadOnlyList<T> list) => new(list);
+}
+
+/// <summary>The struct enumerable behind <see cref="ListIteration.Iter{T}"/>.</summary>
+internal readonly struct ListIter<T>(IReadOnlyList<T> list)
+{
+    public Enumerator GetEnumerator() => new(list);
+
+    public struct Enumerator(IReadOnlyList<T> list)
+    {
+        private int _i = -1;
+
+        public readonly T Current => list[_i];
+
+        public bool MoveNext() => ++_i < list.Count;
+    }
+}

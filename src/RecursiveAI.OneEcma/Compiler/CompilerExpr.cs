@@ -64,7 +64,7 @@ internal sealed partial class Compiler
                 Update(u, true);
                 break;
             case SequenceExpression sq:
-                foreach (Expression x in sq.Expressions)
+                foreach (Expression x in sq.Expressions.Iter())
                 {
                     ExprDiscard(x);
                 }
@@ -940,7 +940,7 @@ internal sealed partial class Compiler
             }
             else
             {
-                foreach (Node a in call.Arguments)
+                foreach (Node a in call.Arguments.Iter())
                 {
                     Expr(a);
                 }
@@ -1071,7 +1071,7 @@ internal sealed partial class Compiler
         }
         else
         {
-            foreach (Node a in call.Arguments)
+            foreach (Node a in call.Arguments.Iter())
             {
                 Expr(a);
             }
@@ -1126,7 +1126,7 @@ internal sealed partial class Compiler
 
     private static bool HasSpread(IReadOnlyList<Node> args)
     {
-        foreach (Node a in args)
+        foreach (Node a in args.Iter())
         {
             if (a is SpreadElement)
             {
@@ -1140,7 +1140,7 @@ internal sealed partial class Compiler
     private void ArgsArray(IReadOnlyList<Node> args, int pos = -1)
     {
         Emit(Op.NewArray);
-        foreach (Node a in args)
+        foreach (Node a in args.Iter())
         {
             if (a is SpreadElement sp)
             {
@@ -1182,7 +1182,7 @@ internal sealed partial class Compiler
         }
         else
         {
-            foreach (Node a in ne.Arguments)
+            foreach (Node a in ne.Arguments.Iter())
             {
                 Expr(a);
             }
@@ -1240,14 +1240,14 @@ internal sealed partial class Compiler
 
         var cooked = new List<string?>();
         var raw = new List<string>();
-        foreach (TemplateElement q in tt.Quasi.Quasis)
+        foreach (TemplateElement q in tt.Quasi.Quasis.Iter())
         {
             cooked.Add(q.Cooked);
             raw.Add(q.Raw);
         }
 
         Emit(Op.TemplateObject, AddTable(new TemplateSite(cooked, raw)));
-        foreach (Expression x in tt.Quasi.Expressions)
+        foreach (Expression x in tt.Quasi.Expressions.Iter())
         {
             Expr(x);
         }
@@ -1260,7 +1260,7 @@ internal sealed partial class Compiler
     private void ArrayLit(ArrayLiteral al)
     {
         Emit(Op.NewArray);
-        foreach (Node? el in al.Elements)
+        foreach (Node? el in al.Elements.Iter())
         {
             if (el is null)
             {
@@ -1301,7 +1301,7 @@ internal sealed partial class Compiler
     private void ObjectLit(ObjectLiteral ol)
     {
         Emit(Op.NewObject);
-        foreach (Node p in ol.Properties)
+        foreach (Node p in ol.Properties.Iter())
         {
             if (p is SpreadElement sp)
             {
