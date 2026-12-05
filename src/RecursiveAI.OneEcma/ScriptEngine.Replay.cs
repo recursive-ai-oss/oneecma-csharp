@@ -25,6 +25,9 @@ public sealed class ReplayOptions
     /// <summary>The recorded run's <see cref="ScriptEngineOptions.CreateGlobal"/>.</summary>
     public JsGlobalFactory? CreateGlobal { get; set; }
 
+    /// <summary>The recorded run's <see cref="ScriptEngineOptions.DetailedIllegalInvocation"/>.</summary>
+    public bool DetailedIllegalInvocation { get; set; }
+
     /// <summary>When true (the default) the replay runs with full tracing, so the reports it produces carry provenance, suggestions and locals.</summary>
     public bool Trace { get; set; } = true;
 
@@ -93,6 +96,7 @@ public sealed partial class ScriptEngine
                 InstallTest262Host = options.InstallTest262Host,
                 Configure = options.Configure,
                 CreateGlobal = options.CreateGlobal,
+                DetailedIllegalInvocation = options.DetailedIllegalInvocation,
                 ReplayRecorder = rec,
                 TraceReplay = options.Trace,
                 TraceWorkBudget = options.TraceWorkBudget,
@@ -568,6 +572,7 @@ public sealed partial class ScriptEngine
                     InstallTest262Host = _agent.InstallTest262Host,
                     Configure = _options?.Configure,
                     CreateGlobal = _options?.CreateGlobal,
+                    DetailedIllegalInvocation = DetailedIllegalInvocation,
                     StopAfterEntry = stopAfter,
                     TraceWorkBudget = _options?.TraceWorkBudget ?? 0,
                 }, _entryToken);

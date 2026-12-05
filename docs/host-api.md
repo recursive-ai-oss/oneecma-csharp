@@ -376,6 +376,10 @@ Operations and accessors are host functions: they run through the same wrapper a
 type, a `JsException` passes through, and the call and its result are recorded and replayed like any host call (the member name in the log is
 `Interface.member`). Hosts convert arguments to IDL types themselves (the engine cannot know the types); `JsPlatform` supplies the errors.
 
+The message of the wrong-receiver error is exactly `Illegal invocation` by default, as in Chrome; the interface and member are in the report. A host that wants them in `err.message` sets
+`ScriptEngineOptions.DetailedIllegalInvocation` (and `ReplayOptions.DetailedIllegalInvocation` for a replay): `Illegal invocation: Node.prototype.appendChild called on an object that is not a Node`
+(a primitive receiver reads `called on 5, which is not a Node`). `JsPlatform.IllegalInvocation(interface, member, this, detailed)` makes the same error for hand-written bindings.
+
 ### Constructors, `new.target` and HTMLConstructor
 
 `JsInterfaceDefinition.Constructor` is a `HostConstructor`: it receives the arguments and `new.target` and returns the object. Without one the

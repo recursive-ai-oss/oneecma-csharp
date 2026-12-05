@@ -276,4 +276,29 @@ public sealed class PlatformConstructsTests
         Assert.Null(r.Divergence);
         Assert.NotNull(dom);
     }
+
+    [Fact]
+    public void TheDetailedWrongReceiverMessageIsOptIn()
+    {
+        Assert.Equal("Illegal invocation", Js("try { Node.prototype.appendChild.call({}, 1) } catch (e) { e.message }"));
+
+        MiniDomRuntime? dom = null;
+        var engine = new ScriptEngine(new ScriptEngineOptions
+        {
+            DetailedIllegalInvocation = true,
+            CreateGlobal = r => (dom = MiniDomRuntime.Create(r)).WindowObject,
+        });
+        string Run(string src) => engine.ToDisplayString(engine.Evaluate(src, "t.js", Ct));
+        Assert.Equal("Illegal invocation: Node.prototype.appendChild called on an object that is not a Node", Run("try { Node.prototype.appendChild.call({}, 1) } catch (e) { e.message }"));
+        string primitive = Run("try { Element.prototype.getAttribute.call(5, 'a') } catch (e) { e.message }");
+        Assert.StartsWith("Illegal invocation: Element.prototype.getAttribute called on ", primitive, StringComparison.Ordinal);
+        Assert.EndsWith(", which is not an Element", primitive, StringComparison.Ordinal);
+        Assert.NotNull(dom);
+
+        // The members a custom-elements implementation needs are public.
+        Assert.True(JsRealm.IsConstructor(engine.MainRealm.Get(engine.MainRealm.Global, "Node")));
+        Assert.False(JsRealm.IsConstructor(engine.MainRealm.Get(engine.MainRealm.Global, "console")));
+        JsObject target = engine.MainRealm.NewObject();
+        Assert.True(engine.MainRealm.SetPrototypeOf(target, null));
+    }
 }

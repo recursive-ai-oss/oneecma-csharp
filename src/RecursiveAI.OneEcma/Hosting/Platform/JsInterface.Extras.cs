@@ -137,7 +137,7 @@ public sealed partial class JsInterface
             {
                 // 3.7.10.2: a receiver that is not the iterator gives a rejected promise, not a throw.
                 JsPromise p = Realm.NewPromise();
-                p.Reject(JsPlatform.IllegalInvocation(iterName, member, t).Value);
+                p.Reject(JsPlatform.IllegalInvocation(iterName, member, t, Realm.Engine.DetailedIllegalInvocation).Value);
                 return p.Value;
             }
 

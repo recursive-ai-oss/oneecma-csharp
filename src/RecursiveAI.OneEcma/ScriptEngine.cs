@@ -56,6 +56,13 @@ public sealed class ScriptEngineOptions
     /// </summary>
     public JsGlobalFactory? CreateGlobal { get; set; }
 
+    /// <summary>
+    /// Makes the <c>err.message</c> of a platform object's wrong-receiver error say which member was called on what, as in
+    /// <c>Illegal invocation: Node.prototype.appendChild called on an object that is not a Node</c>. Default false: the message is exactly
+    /// <c>Illegal invocation</c>, as in Chrome, and only the report names the interface and member. A replay needs the same setting.
+    /// </summary>
+    public bool DetailedIllegalInvocation { get; set; }
+
     internal Recorder? ReplayRecorder { get; set; }
 
     internal bool TraceReplay { get; set; }
@@ -81,6 +88,8 @@ public sealed partial class ScriptEngine
     private readonly bool _throwOnUnhandled;
     private readonly Realm _realm;
     private readonly ScriptEngineOptions? _options;
+
+    internal bool DetailedIllegalInvocation => _options?.DetailedIllegalInvocation ?? false;
     private readonly Recorder _recorder;
 
     /// <summary>The record of this engine's run so far (see <see cref="ScriptEngineOptions.Log"/>).</summary>

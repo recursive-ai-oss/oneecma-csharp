@@ -347,7 +347,7 @@ public sealed partial class JsInterface
             return h;
         }
 
-        return ReceiveSlow(t) ?? throw JsPlatform.IllegalInvocation(Name, name, t);
+        return ReceiveSlow(t) ?? throw JsPlatform.IllegalInvocation(Name, name, t, Realm.Engine.DetailedIllegalInvocation);
     }
 
     private JsHostObject? ReceiveSlow(JsValue t)
@@ -412,7 +412,7 @@ public sealed partial class JsInterface
             {
                 if (t.Ref is not JsObject target)
                 {
-                    throw JsPlatform.IllegalInvocation(Name, name, t);
+                    throw JsPlatform.IllegalInvocation(Name, name, t, Realm.Engine.DetailedIllegalInvocation);
                 }
 
                 if (!lenient)
@@ -571,7 +571,7 @@ public sealed partial class JsInterface
             {
                 if (t.Ref is not PlatformIteratorObject it || !ReferenceEquals(it.Owner, this))
                 {
-                    throw JsPlatform.IllegalInvocation(iterName, "next", t);
+                    throw JsPlatform.IllegalInvocation(iterName, "next", t, Realm.Engine.DetailedIllegalInvocation);
                 }
 
                 bool has;

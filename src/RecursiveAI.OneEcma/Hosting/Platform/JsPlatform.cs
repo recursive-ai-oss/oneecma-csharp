@@ -18,13 +18,31 @@ public static class JsPlatform
     /// <param name="member">The member, such as <c>getAttribute</c> (shown as <c>Element.getAttribute</c>).</param>
     /// <param name="thisValue">The receiver that failed the brand check.</param>
     /// <returns>The exception to throw.</returns>
-    public static JsException IllegalInvocation(string interfaceName, string member, JsValue thisValue)
+    public static JsException IllegalInvocation(string interfaceName, string member, JsValue thisValue) => IllegalInvocation(interfaceName, member, thisValue, false);
+
+    /// <summary>
+    /// <see cref="IllegalInvocation(string, string, JsValue)"/> with the choice of message. With <paramref name="detailed"/> the message reads
+    /// <c>Illegal invocation: Element.prototype.getAttribute called on an object that is not an Element</c> (see <see cref="ScriptEngineOptions.DetailedIllegalInvocation"/>).
+    /// </summary>
+    /// <param name="interfaceName">The interface.</param>
+    /// <param name="member">The member.</param>
+    /// <param name="thisValue">The receiver that failed the brand check.</param>
+    /// <param name="detailed">Whether to put the member and receiver in the message.</param>
+    /// <returns>The exception to throw.</returns>
+    public static JsException IllegalInvocation(string interfaceName, string member, JsValue thisValue, bool detailed)
     {
         ArgumentNullException.ThrowIfNull(interfaceName);
         ArgumentNullException.ThrowIfNull(member);
         string full = interfaceName + "." + member;
         string actual = JsMarshal.Describe(thisValue);
-        JsException ex = Errors.Make("TypeError", "Illegal invocation");
+        string message = "Illegal invocation";
+        if (detailed)
+        {
+            string receiver = thisValue.Ref is JsObject ? "an object" : actual;
+            message += ": " + interfaceName + ".prototype." + member + " called on " + receiver + (thisValue.Ref is JsObject ? " that is not " : ", which is not ") + JsMarshal.An(interfaceName);
+        }
+
+        JsException ex = Errors.Make("TypeError", message);
         var info = new HostErrorInfo { PrimaryLabel = "`this` is " + actual + " here, but " + full + " needs " + JsMarshal.An(interfaceName) + " object" };
         info.Help.Add("call it on the object, as in obj." + member + "(...), or bind it first: obj." + member + ".bind(obj)");
         info.Notes.Add("interface member: " + full);
