@@ -494,6 +494,13 @@ internal sealed partial class Compiler
             return known;
         }
 
+        if (s.Children.Count == 0)
+        {
+            // A leaf is settled at once: no function or class below it, unless it holds a direct eval.
+            s.ClosuresBelow = s.ContainsDirectEval;
+            return s.ContainsDirectEval;
+        }
+
         // Post-order over the children without recursion: a scope is settled when all its children are.
         var stack = new Stack<(Scope Scope, int Next)>();
         stack.Push((s, 0));

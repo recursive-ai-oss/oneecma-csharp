@@ -70,4 +70,19 @@ public sealed class FreshEngineCostTests
         Assert.True(engine.RecordLog.IsReplayable);
         Assert.True(engine.RecordLog.Length > 20);
     }
+
+    [Theory]
+    [InlineData("[...[1, 2, 3]].join()", "1,2,3")]
+    [InlineData("Math.max(...[1, 5, 3])", "5")]
+    [InlineData("[...new Array(3)].map(x => typeof x).join()", "undefined,undefined,undefined")]
+    [InlineData("var log = []; Object.defineProperty(Array.prototype, 1, { get() { log.push('g'); return 'x'; }, configurable: true }); var r = [...[1, , 3]].join() + log.join(); delete Array.prototype[1]; r", "1,x,3g")]
+    [InlineData("var a = [1, , 3]; Object.defineProperty(Array.prototype, 1, { get() { a.length = 0; return 'h'; }, configurable: true }); var r = [...a].join(); delete Array.prototype[1]; r", "1,h")]
+    [InlineData("var proto = Object.getPrototypeOf([][Symbol.iterator]()); var orig = proto.next; var n = 0; proto.next = function () { n++; return orig.call(this); }; var r = [...[1, 2]].join() + n; proto.next = orig; r", "1,23")]
+    [InlineData("var a = [1, 2]; a[Symbol.iterator] = function* () { yield 9; }; [...a].join()", "9")]
+    [InlineData("var saved = Array.prototype[Symbol.iterator]; Array.prototype[Symbol.iterator] = function* () { yield 7; }; var r = [...[1, 2]].join(); Array.prototype[Symbol.iterator] = saved; r", "7")]
+    [InlineData("class A extends Array {} var a = A.from([4, 5]); [...a].join() + (Math.min(...a))", "4,54")]
+    public void SpreadOfAnArrayBehavesLikeIteratingIt(string script, string expected)
+    {
+        Assert.Equal(expected, Run(script));
+    }
 }

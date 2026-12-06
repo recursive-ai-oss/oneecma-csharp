@@ -154,6 +154,8 @@ internal sealed partial class Compiler
                 ValSpans = spare.ValSpans;
                 Consts = spare.Consts;
                 ConstIndex = spare.ConstIndex;
+                NumberIndex = spare.NumberIndex;
+                StringIndex = spare.StringIndex;
                 Names = spare.Names;
                 NameIndex = spare.NameIndex;
                 LazyText = spare.LazyText;
@@ -183,7 +185,7 @@ internal sealed partial class Compiler
         internal void Recycle(Stack<FnState> pool)
         {
             // Buffers that grew for a huge function, or a deep nesting, are dropped rather than kept for the life of the thread.
-            if (pool.Count >= 8 || Ops.Capacity > 1 << 13 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex?.Count > 1 << 11)
+            if (pool.Count >= 8 || Ops.Capacity > 1 << 13 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex?.Count > 1 << 11 || NumberIndex?.Count > 1 << 11 || StringIndex?.Count > 1 << 11)
             {
                 return;
             }
@@ -193,6 +195,8 @@ internal sealed partial class Compiler
             ValSpans.Clear();
             Consts.Clear();
             ConstIndex?.Clear();
+            NumberIndex?.Clear();
+            StringIndex?.Clear();
             Names.Clear();
             NameIndex?.Clear();
             LazyText?.Clear();
@@ -217,6 +221,8 @@ internal sealed partial class Compiler
         internal int StmtStart = -1;
         internal List<JsValue> Consts;
         internal Dictionary<object, int>? ConstIndex;
+        internal Dictionary<long, int>? NumberIndex;
+        internal Dictionary<string, int>? StringIndex;
         internal List<string> Names;
         internal Dictionary<string, int>? NameIndex;
 
@@ -402,13 +408,38 @@ internal sealed partial class Compiler
 
     private int AddConst(JsValue v)
     {
-        object key = v.IsNumber ? v.Num : v.Ref is string s ? "s:" + s : v.IsBigInt ? v.Ref! : new object();
-        if (v.IsNumber && v.Num == 0 && double.IsNegative(v.Num))
+        // Numbers are keyed by their bits (so 0 and -0 stay apart) and strings by themselves, in dictionaries of their own, so a constant
+        // costs no boxed key or concatenated string.
+        int idx;
+        if (v.IsNumber)
         {
-            key = "negzero";
+            long bits = BitConverter.DoubleToInt64Bits(v.Num);
+            if (_f.NumberIndex is not null && _f.NumberIndex.TryGetValue(bits, out idx))
+            {
+                return idx;
+            }
+
+            _f.Consts.Add(v);
+            idx = _f.Consts.Count - 1;
+            (_f.NumberIndex ??= new())[bits] = idx;
+            return idx;
         }
 
-        if (_f.ConstIndex is not null && _f.ConstIndex.TryGetValue(key, out int idx))
+        if (v.Ref is string s)
+        {
+            if (_f.StringIndex is not null && _f.StringIndex.TryGetValue(s, out idx))
+            {
+                return idx;
+            }
+
+            _f.Consts.Add(v);
+            idx = _f.Consts.Count - 1;
+            (_f.StringIndex ??= new(StringComparer.Ordinal))[s] = idx;
+            return idx;
+        }
+
+        object key = v.IsBigInt ? v.Ref! : new object();
+        if (_f.ConstIndex is not null && _f.ConstIndex.TryGetValue(key, out idx))
         {
             return idx;
         }
