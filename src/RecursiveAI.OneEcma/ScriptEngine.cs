@@ -105,7 +105,7 @@ public sealed class ScriptEngineOptions
 public sealed partial class ScriptEngine
 {
     /// <summary>The library version, as a constant so reading it needs no reflection.</summary>
-    public const string Version = "1.2.0";
+    public const string Version = "1.3.0";
 
     private readonly Agent _agent;
     private readonly bool _throwOnUnhandled;

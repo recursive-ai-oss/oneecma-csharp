@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-06
+
 ### Added
 
 - **`JsRealm.TryGetData(target, name, out value)`** reads a data property, own or inherited, without running script and without allocating or logging; it declines accessors, proxies and platform objects with legacy handlers.
@@ -13,6 +15,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Cheaper host operations.** `JsRealm.Get`, `Call`, `Construct` and the matching `ScriptEngine` members no longer allocate a closure, delegates or a copy of the arguments per operation, and build the "not ready" message only when it is thrown; `JsInterface.NewObject` keeps the interface chain per interface, starts every instance from one shared layout of its unforgeable properties and allocates no closure for `new.target`. Record log format and replay are unchanged.
 
 - **Faster fresh engines.** `Boolean`, `BigInt` and the URI functions are created apart from `Number`, rarely read built-in objects (`Array.prototype[Symbol.unscopables]`, the iterator helper prototypes) and the text of a failed call's callee are made only when needed, and parse and compile allocate less.
+
+### Fixed
+
+- Under heavy multi-threaded use on .NET 10.0.15, the runtime's compiler could crash the process while tiering up the array sort routine; that routine is now compiled fully optimized from its first call.
+- The README and the Intl guide now describe 1.2 (Temporal, every CLDR 48 locale and calendar, the current test262 result), and the benchmark notes state which rows are at parity within the measurement error.
 
 ## [1.2.0] - 2026-12-05
 
@@ -124,7 +131,8 @@ First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMASc
 - **Command line:** `oneecma run`, `check` (every syntax and early error, optional `--repair`) and `repl`, with `--format json`, `--compact` and `--locals`.
 - **Packages:** `RecursiveAI.OneEcma` (the engine, Intl included, no dependencies beyond the .NET base class library), `RecursiveAI.OneEcma.Generators` (analyzer-only) and `RecursiveAI.OneEcma.Cli` (the `oneecma` dotnet tool). NativeAOT binaries of `oneecma` for win-x64, linux-x64, linux-arm64 and osx-arm64 are attached to the GitHub release.
 
-[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.2...v1.1.3
