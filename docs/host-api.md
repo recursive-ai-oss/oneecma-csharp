@@ -44,6 +44,14 @@ JsObject math = realm.Get(realm.Global, "Math").AsObject!;
 JsValue max = realm.Call(realm.Get(math, "max"), JsValue.Undefined, JsValue.FromNumber(1), JsValue.FromNumber(9));
 ```
 
+- **Cost per operation.** `Get`, `Call` and `Construct` take their arguments as a `ReadOnlySpan<JsValue>` (`params`, so `Call(f, thisValue, a, b)` and a
+  caller's stack or array slice both work) and the engine does not copy them into a new array: an array per argument count is reused between calls.
+  When nothing is recorded or replayed (the log is not replayable, or the engine is being configured) an operation allocates nothing of its own, and the
+  text of an error is built only when there is one. With recording on, each operation also writes its event to the log.
+- `TryGetData(target, name, out value)` reads an own or inherited data property without running script and without an event. It is
+  for plain fields of objects the host created or knows. It returns `false` for an accessor, a proxy, a platform object with legacy handlers or any other
+  exotic object on the prototype chain (use `Get`), and, while the run is recorded, for a value that is an object the log has not numbered yet, so the
+  log never misses an object that crossed. A missing property is `true` with `undefined`.
 - `NewFunction(name, length, fn)` makes a function; a .NET exception thrown inside it reaches script as an `Error` (below), except an `OutOfMemoryException`, which ends the run with `LimitKind.Memory`.
 - `NewConstructor(name, length, construct, out prototype, basePrototype)` makes a class: calling without `new` is a TypeError, a script
   `class X extends Host` works, and `PrototypeFor(newTarget, fallback)` gives subclasses their prototype.

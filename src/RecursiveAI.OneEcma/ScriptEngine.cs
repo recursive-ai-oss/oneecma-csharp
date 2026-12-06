@@ -351,8 +351,15 @@ public sealed partial class ScriptEngine
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
     public JsValue Call(JsValue function, JsValue thisValue, ReadOnlySpan<JsValue> args = default, CancellationToken cancellationToken = default)
     {
-        JsValue[] copy = args.ToArray();
-        return CallFromHost(null, function, thisValue, copy, cancellationToken);
+        JsValue[] copy = RentArgs(args);
+        try
+        {
+            return CallFromHost(null, function, thisValue, copy, cancellationToken);
+        }
+        finally
+        {
+            ReturnArgs(copy);
+        }
     }
 
     /// <summary>Reads a property of an object (a property get, so getters run).</summary>

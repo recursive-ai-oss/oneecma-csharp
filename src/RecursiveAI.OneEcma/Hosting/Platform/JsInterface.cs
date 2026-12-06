@@ -229,7 +229,7 @@ public sealed partial class JsInterface
     public JsObject PrototypeFor(JsObject newTarget)
     {
         ArgumentNullException.ThrowIfNull(newTarget);
-        return Ops.GetPrototypeFromConstructor(newTarget, r => Realm.Engine.HostRealmFor(r).GetInterface(Brand)?.Prototype ?? Prototype);
+        return Ops.GetPrototypeFromConstructor(newTarget, this, static (r, self) => self.Realm.Engine.HostRealmFor(r).GetInterface(self.Brand)?.Prototype ?? self.Prototype);
     }
 
     /// <summary>Whether <paramref name="newTarget"/> is this interface's own interface object, not a script subclass (HTML 3.2.3 HTMLConstructor step 2).</summary>
@@ -253,11 +253,7 @@ public sealed partial class JsInterface
         JsObject proto = newTarget is null ? Prototype : PrototypeFor(newTarget);
         // Web IDL 3.7.3: the unforgeable members of every inherited interface are own properties of the instance too, base interfaces first.
         // A member a derived interface redefines under the same key replaces the inherited one.
-        var chain = new List<JsInterface>();
-        for (JsInterface? i = this; i is not null; i = i.Parent)
-        {
-            chain.Insert(0, i);
-        }
+        JsInterface[] chain = _chain ??= BuildChain();
 
         int members = 0;
         foreach (JsInterface i in chain)
@@ -269,16 +265,34 @@ public sealed partial class JsInterface
         JsHostObject o = _logged is { } h && !_def.IsGlobal ? new JsLegacyHostObject(proto, target, h, false) : new JsHostObject(proto, target);
         o.Brand = Brand;
         o.Interface = this;
-        for (int c = 0; c < chain.Count; c++)
-        {
-            foreach (InstanceMember m in chain[c]._instanceMembers)
-            {
-                if (c < chain.Count - 1 && HasLaterMember(chain, c, m))
-                {
-                    continue;
-                }
 
-                Install(o, m);
+        // Every instance gets the same unforgeable properties in the same order, so the shape they end up with is the same too: the first
+        // instance is built member by member and its shape and slots become the layout later instances start from. A different prototype
+        // (a script subclass), a member added since, or a shape that is not a plain transition chain builds member by member again.
+        InstanceLayout? layout = _layout;
+        if (layout is not null && layout.Members == members && ReferenceEquals(layout.Proto, proto))
+        {
+            o.Shape = layout.Shape;
+            o.Slots = (JsValue[])layout.Slots.Clone();
+        }
+        else
+        {
+            for (int c = 0; c < chain.Length; c++)
+            {
+                foreach (InstanceMember m in chain[c]._instanceMembers)
+                {
+                    if (c < chain.Length - 1 && HasLaterMember(chain, c, m))
+                    {
+                        continue;
+                    }
+
+                    Install(o, m);
+                }
+            }
+
+            if (members > 0 && !_def.IsGlobal && !o.Shape.IsDictionary && o.Shape.Count > 0 && o.Shape.Count < SharedLayoutLimit)
+            {
+                _layout = new InstanceLayout(proto, members, o.Shape, (JsValue[])o.Slots.Clone());
             }
         }
 
@@ -291,9 +305,29 @@ public sealed partial class JsInterface
         return o;
     }
 
-    private static bool HasLaterMember(List<JsInterface> chain, int level, InstanceMember m)
+    // The interfaces from the root of the inheritance chain down to this one. The parent is fixed when the interface is created.
+    private JsInterface[]? _chain;
+    private InstanceLayout? _layout;
+
+    // An object with this many own properties or more bills each further property (see JsObject.ChargeNewProperty), so it is never shared.
+    private const int SharedLayoutLimit = 32;
+
+    private sealed record InstanceLayout(JsObject Proto, int Members, Shape Shape, JsValue[] Slots);
+
+    private JsInterface[] BuildChain()
     {
-        for (int j = level + 1; j < chain.Count; j++)
+        var chain = new List<JsInterface>();
+        for (JsInterface? i = this; i is not null; i = i.Parent)
+        {
+            chain.Insert(0, i);
+        }
+
+        return [.. chain];
+    }
+
+    private static bool HasLaterMember(JsInterface[] chain, int level, InstanceMember m)
+    {
+        for (int j = level + 1; j < chain.Length; j++)
         {
             foreach (InstanceMember other in chain[j]._instanceMembers)
             {

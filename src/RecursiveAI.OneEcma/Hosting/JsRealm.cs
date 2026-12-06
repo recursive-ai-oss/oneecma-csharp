@@ -388,6 +388,28 @@ public sealed partial class JsRealm
         return Engine.HostOp(OpKind.Get, new OpArgs { Realm = Index, A = JsValue.FromObject(target), S1 = name });
     }
 
+    /// <summary>
+    /// Reads a data property of an ordinary object, own or inherited, without running any script: no getter, no proxy trap, no host handler.
+    /// Nothing is allocated and nothing is logged, so it is the cheap way to read plain fields of objects the host created or knows well.
+    /// </summary>
+    /// <param name="target">The object.</param>
+    /// <param name="name">The property name.</param>
+    /// <param name="value">The value; <c>undefined</c> when the property exists nowhere on the prototype chain.</param>
+    /// <returns>
+    /// <see langword="true"/> when the answer is the one <see cref="Get(JsObject, string)"/> would give. <see langword="false"/> when finding it
+    /// would run script or host code (an accessor, a proxy, a platform object with legacy handlers or any other exotic object on the chain),
+    /// and also, while the run is recorded, when the value is an object the record log has not numbered yet: use <see cref="Get(JsObject, string)"/>
+    /// for that, so the log stays complete.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">Called from a thread that is not running this engine.</exception>
+    public bool TryGetData(JsObject target, string name, out JsValue value)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(name);
+        return Engine.TryReadData(_realm, target, name, out value);
+    }
+
     /// <summary>Reads a property by key (a string or symbol value).</summary>
     public JsValue Get(JsObject target, JsValue key)
     {
@@ -538,8 +560,15 @@ public sealed partial class JsRealm
     /// <exception cref="InvalidOperationException">Called from a thread that is not running this engine.</exception>
     public JsValue Call(JsValue function, JsValue thisValue, params ReadOnlySpan<JsValue> args)
     {
-        JsValue[] copy = args.ToArray();
-        return Engine.CallFromHost(_realm, function, thisValue, copy, default);
+        JsValue[] copy = Engine.RentArgs(args);
+        try
+        {
+            return Engine.CallFromHost(_realm, function, thisValue, copy, default);
+        }
+        finally
+        {
+            Engine.ReturnArgs(copy);
+        }
     }
 
     /// <summary>Calls a constructor with <c>new</c>.</summary>
@@ -548,8 +577,15 @@ public sealed partial class JsRealm
     /// <exception cref="JsException">Not a constructor, or it threw.</exception>
     public JsValue Construct(JsValue constructor, params ReadOnlySpan<JsValue> args)
     {
-        JsValue[] copy = args.ToArray();
-        return Engine.HostOp(OpKind.Construct, new OpArgs { Realm = Index, A = constructor, List = copy });
+        JsValue[] copy = Engine.RentArgs(args);
+        try
+        {
+            return Engine.HostOp(OpKind.Construct, new OpArgs { Realm = Index, A = constructor, List = copy });
+        }
+        finally
+        {
+            Engine.ReturnArgs(copy);
+        }
     }
 
     // ---- .NET objects in script ---------------------------------------------------------------------
