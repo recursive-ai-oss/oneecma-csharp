@@ -28,6 +28,48 @@ Why a minified-bundle row on preact: jQuery needs a DOM to load, and preact is o
 - Inputs are fetched by `tools/bench-inputs/fetch.sh` at pinned versions with their SHA-256 and never committed. `tools/bench-inputs/run-suite.sh` runs the whole suite and the memory pass and samples the load average and the busiest processes every 20 s into a log.
 - The machine is shared. A timing run takes an exclusive benchmark lock on it, checked atomically at the start of the job, and is repeated if the load log shows an overlapping heavy job. The lock stops other benchmarks, not other people's small jobs, so the load log is part of the record.
 
+## Release 1.3.0 against 1.2.0
+
+Both releases were measured in one benchmark lease, one after the other, on the same machine: Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403 / runtime 10.0.14, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) was 1.4-6.1, sampled every 20 s. Each build ran its own benchmark project. The host API rows come from `HostApiBenchmarks`, which first shipped with 1.3.0. For the 1.2.0 column the same file was compiled against 1.2.0, without the `TryGetData` row, because that API is new. Ratios are against Jint, measured in the same run; lower is better.
+
+**Fresh engines** (CHANGELOG 1.3.0 "Faster fresh engines"; 8 iterations, fast mode):
+
+| Row | 1.2.0 | 1.3.0 | Change | 1.2.0 / Jint | 1.3.0 / Jint | 1.2.0 alloc | 1.3.0 alloc |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `realistic` | 29.10 us | 25.64 us | -12% | 0.96 | **0.87** | 71.4 KB | 60.3 KB |
+| `startup` | 1.06 us | 1.05 us | no change | 0.66 | 0.66 | 5.3 KB | 5.4 KB |
+| engine creation | 195 ns | 194 ns | no change | 0.23 | 0.22 | 2.45 KB | 2.19 KB |
+
+The claim holds: a small script in a new engine runs about 12% faster and allocates about 15% less. Engine creation alone is the same speed, with 11% less allocation.
+
+**Host operations** (CHANGELOG 1.3.0 "Cheaper host operations"; per operation, 100,000 per invocation, 5 warm-up and 30 measured iterations, fresh engine per iteration). "Unrecorded" means the record log is no longer replayable, so nothing is logged; "recording" is the default.
+
+| Row | Mode | 1.2.0 mean | 1.3.0 mean | 1.2.0 alloc | 1.3.0 alloc |
+|---|---|---:|---:|---:|---:|
+| `JsRealm.Get` | unrecorded | 79 ns | 82 ns (median 48 ns) | 416 B | **0 B** |
+| `JsRealm.Get` | recording | 145 ns | 138 ns | 554 B | **10 B** |
+| `JsRealm.Call` | unrecorded | 181 ns | 149 ns | 944 B | 528 B |
+| `JsRealm.Call` | recording | 262 ns | 265 ns | 1,089 B | 545 B |
+| `JsRealm.Construct` | unrecorded | 230 ns | 209 ns | 1,096 B | 672 B |
+| `JsRealm.Construct` | recording | 378 ns | 376 ns | 1,327 B | 775 B |
+| `JsInterface.NewObject` | either | 164-172 ns | 172-174 ns | 364 B | 244 B |
+| `JsRealm.TryGetData` | either | - | 69 ns | - | 0 B |
+
+The allocation claim holds: every row allocates less, and a property read allocates nothing. Time is a different story. `Call` and `Construct` are 9-17% faster when unrecorded, and every other row is unchanged within its error; the unrecorded `Get` and `NewObject` rows have wide errors (bimodal), so read their medians. `Call` and `Construct` still allocate about 0.5 KB, which is the interpreter's own frame and argument setup, not the host API.
+
+**Platform rows** (2.5 s warm-up for both engines, 15 warm-up and 30 measured iterations):
+
+| Row | Engine | 1.2.0 | 1.3.0 | Change | 1.3.0 / Jint |
+|---|---|---:|---:|---:|---:|
+| accessor read | long-lived | 5.07 ms | 5.34 ms | +5% | 0.71 |
+| method call | long-lived | 8.17 ms | 8.71 ms | +7% | 0.71 |
+| indexed read | long-lived | 11.71 ms | 11.75 ms | no change | 0.41 |
+| accessor read | fresh | 6.20 ms | 6.08 ms | -2% | 0.82 |
+| method call | fresh | 10.29 ms | 10.57 ms | +3% | 0.88 |
+| indexed read | fresh | 15.85 ms | 15.93 ms | no change | 0.51 |
+
+In this run the long-lived accessor and method rows are 5-7% slower in 1.3.0 than in 1.2.0, beyond their errors (about 0.1-0.2 ms). 1.3.0 is still clearly ahead of Jint on every platform row. Allocation on the fresh indexed row dropped from 1.76 MB to 1.59 MB.
+
 ## Release 1.2.0 (fast mode, the default)
 
 Two runs on a benchmark lease (the machine runs nothing else), Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403 / runtime 10.0.14, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) sampled every 20 s: 1.2-3.0 in the first run, 2.2-3.7 in the second. Every row passed the byte-for-byte check against Node v24.22.1 first. Ratio is this engine / Jint; lower is better.
@@ -63,7 +105,7 @@ Platform rows and `realistic`, the release commit itself (second run). Both engi
 | indexed read | fresh | 32.60 ms | 15.46 ms | 0.15 ms | **0.47** | 35.6 MB | 1.7 MB |
 | `realistic` | fresh, 8 iterations | 28.86 us | 28.05 us | 0.39 us | **0.97** | 71.2 KB | 71.4 KB |
 
-In fast mode this engine is ahead of Jint on every row, or level with it within the measurement error on two: the fresh-engine accessor read (0.96, with an error of 0.49 ms on a 7.0 ms mean) and `realistic` (0.97, with an error of 0.39 us on a 28 us mean). Every other row is clearly ahead. friendly mode's `realistic` is 1.01 and its `strings` 1.07. The platform rows measure steady state. In the first quarter second of a process, before the runtime has tiered up the host-call path, this engine's platform calls are slower than Jint's.
+In fast mode this engine is ahead of Jint on every row, or level with it within the measurement error on two: the fresh-engine accessor read (0.96, with an error of 0.49 ms on a 7.0 ms mean) and `realistic` (0.97, with an error of 0.39 us on a 28 us mean). Every other row is clearly ahead. In friendly mode, `realistic` is 1.01 and its `strings` 1.07. The platform rows measure steady state. In the first quarter second of a process, before the runtime has tiered up the host-call path, this engine's platform calls are slower than Jint's.
 
 ## Results at 1.0.0
 

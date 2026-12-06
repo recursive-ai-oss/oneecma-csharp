@@ -156,6 +156,8 @@ to a flat basic-block form, which is a bytecode compiler plus the interpreter fo
 
 ## Measured
 
+*These tables are from the executor design spike, before 1.0, comparing two prototype executors; they are not release numbers. Measured rows for each release, including 1.3.0, are in [benchmarks.md](benchmarks.md).*
+
 Sources: `SpikeScripts` (fib(25); 1,000x1,000 nested loops; property get/set; closures, `map`/`filter` written in script
 and a counter factory; string building with `charCodeAt`; a vector class with `new` and prototype methods; a
 recursive-descent calculator over a string; quicksort on 40,000 numbers; 10,000 throw/catch). Each iteration creates a fresh
