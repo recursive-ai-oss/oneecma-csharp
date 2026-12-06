@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster fresh engines.** `Boolean`, `BigInt` and the URI functions are created apart from `Number`, rarely read built-in objects (`Array.prototype[Symbol.unscopables]`, the iterator helper prototypes) and the text of a failed call's callee are made only when needed, and parse and compile allocate less.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

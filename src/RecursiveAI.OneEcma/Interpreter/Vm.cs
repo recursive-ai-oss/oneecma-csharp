@@ -1250,7 +1250,7 @@ internal static partial class Vm
                                     break;
                                 }
 
-                                throw Errors.Type(fc.Names[ins.B] + " is not a function");
+                                throw Errors.Type(fc.NameAt(ins.B) + " is not a function");
                             }
 
                         case Op.TailCall:
@@ -1330,7 +1330,7 @@ internal static partial class Vm
                                     break;
                                 }
 
-                                throw Errors.Type(fc.Names[ins.B] + " is not a constructor");
+                                throw Errors.Type(fc.NameAt(ins.B) + " is not a constructor");
                             }
 
                         case Op.SuperCall:
@@ -1394,7 +1394,7 @@ internal static partial class Vm
                                     break;
                                 }
 
-                                JsValue r = CallValue(fv, st[bs + 1], args, ins.Op != Op.CallEvalSpread ? "eval" : fc.Names[ins.B]);
+                                JsValue r = CallValue(fv, st[bs + 1], args, ins.Op != Op.CallEvalSpread ? "eval" : fc.NameAt(ins.B));
                                 sp = bs;
                                 st[sp++] = r;
                                 break;

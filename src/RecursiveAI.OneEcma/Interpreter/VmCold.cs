@@ -301,7 +301,7 @@ internal static partial class Vm
                 case Op.ArraySpread:
                     {
                         JsValue it = st[--sp];
-                        SpreadInto((JsArray)st[sp - 1].Ref!, it, ins.A == 1, fc.Names[ins.B]);
+                        SpreadInto((JsArray)st[sp - 1].Ref!, it, ins.A == 1, fc.NameAt(ins.B));
                         break;
                     }
 
@@ -489,7 +489,7 @@ internal static partial class Vm
                         JsValue[] args = ArgsFromArray(st[--sp]);
                         int bs = sp - 2;
                         JsValue fv = st[bs];
-                        JsValue r = CallValue(fv, st[bs + 1], args, fc.Names[ins.B]);
+                        JsValue r = CallValue(fv, st[bs + 1], args, fc.NameAt(ins.B));
                         sp = bs;
                         st[sp++] = r;
                         break;
@@ -502,7 +502,7 @@ internal static partial class Vm
                         JsValue cv = st[bs];
                         if (cv.Ref is not JsObject co || !co.IsConstructor)
                         {
-                            throw Errors.Type(fc.Names[ins.B] + " is not a constructor");
+                            throw Errors.Type(fc.NameAt(ins.B) + " is not a constructor");
                         }
 
                         JsValue r = co.Construct(args, co);
@@ -530,7 +530,7 @@ internal static partial class Vm
                         IteratorRecord rec;
                         if (ins.A == 1)
                         {
-                            string asyncText = fc.Names[ins.B];
+                            string asyncText = fc.NameAt(ins.B);
                             if (asyncText.Length > 0 && asyncText[0] == '\u0003'
                                 && (iterable.IsNullish || !(Ops.IsCallable(Ops.GetV(iterable, new PropertyKey(WellKnown.AsyncIterator))) || Ops.IsCallable(Ops.GetV(iterable, new PropertyKey(WellKnown.Iterator))))))
                             {
@@ -544,7 +544,7 @@ internal static partial class Vm
                             JsValue m = iterable.IsNullish ? default : Ops.GetV(iterable, new PropertyKey(WellKnown.Iterator));
                             if (!Ops.IsCallable(m))
                             {
-                                throw Errors.Type(IterErrorText(iterable, fc.Names[ins.B]));
+                                throw Errors.Type(IterErrorText(iterable, fc.NameAt(ins.B)));
                             }
 
                             rec = Ops.GetIteratorFromMethod(iterable, m);

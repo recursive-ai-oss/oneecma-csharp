@@ -22,10 +22,30 @@ internal static partial class Builtins
         r.AsyncIteratorPrototype = r.NewObject();
         r.Method(r.AsyncIteratorPrototype, WellKnown.AsyncIterator, "[Symbol.asyncIterator]", 0, (t, a, nt) => t);
         r.ArrayIteratorPrototype = new JsObject(r.IteratorPrototype);
-        r.Method(r.ArrayIteratorPrototype, "next", 0, ArrayIteratorNext);
+        r.Method(r.ArrayIteratorPrototype, "next", 0, ArrayIteratorNextFn);
         r.ArrayIteratorPrototype.DefineDirect(new PropertyKey(WellKnown.ToStringTag), Ops.Str("Array Iterator"), PropFlags.Configurable);
         r.Intrinsics["%ArrayIteratorPrototype%"] = r.ArrayIteratorPrototype;
         IteratorHelpers.Setup(r);
+    }
+
+    // One delegate object, so the engine can tell that %ArrayIteratorPrototype%.next is still the built-in one.
+    private static readonly NativeFn ArrayIteratorNextFn = ArrayIteratorNext;
+
+    /// <summary>
+    /// True when iterating an array with <paramref name="iteratorMethod"/> (the value of its @@iterator) can have no effect a script could see
+    /// besides producing the elements: the method is the original <c>Array.prototype.values</c> and <c>%ArrayIteratorPrototype%.next</c> is still
+    /// the original data property. Then a caller that has the array in hand may read its elements directly instead of stepping an iterator
+    /// (ECMA-262 23.1.5.2.1 reads the length and an element per step and makes the result objects itself).
+    /// </summary>
+    internal static bool ArrayIterationIsUnchanged(Realm r, JsValue iteratorMethod)
+    {
+        if (!ReferenceEquals(iteratorMethod.Ref, r.ArrayProtoValues.Ref))
+        {
+            return false;
+        }
+
+        return r.ArrayIteratorPrototype.GetOwnProperty(new PropertyKey("next"), out PropertyDescriptor d)
+            && !d.IsAccessor && d.Value.Ref is NativeFunction nf && ReferenceEquals(nf.Fn, ArrayIteratorNextFn);
     }
 
     /// <summary>%ArrayIteratorPrototype%.next (23.1.5.2.1), the body of the CreateArrayIterator closure (23.1.5.1).</summary>

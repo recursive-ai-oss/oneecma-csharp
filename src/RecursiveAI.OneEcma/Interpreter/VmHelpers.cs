@@ -1168,8 +1168,22 @@ internal static partial class Vm
             throw Errors.Type(inCall ? "Spread syntax requires ...iterable[Symbol.iterator] to be a function" : text.Length > 0 && text[0] == '\u0003' ? text[1..] : text + " is not iterable");
         }
 
-        IteratorRecord rec = Ops.GetIteratorFromMethod(iterable, m);
         Agent ag = Agent.Current;
+        if (iterable.Ref is JsArray source && Builtins.ArrayIterationIsUnchanged(ag.Realm, m))
+        {
+            // The array's own iterator, unchanged: the steps of 23.1.5.2.1 without the iterator and its result objects. Nothing runs between
+            // steps except a getter on a hole, so the length is read again each time just as the iterator reads it.
+            for (long i = 0; i < source.Length; i++)
+            {
+                JsValue element = source.TryGetDense((uint)i, out JsValue dense) ? dense : ArrayAlgo.Get(source, i);
+                ag.Tick();
+                target.Push(element);
+            }
+
+            return;
+        }
+
+        IteratorRecord rec = Ops.GetIteratorFromMethod(iterable, m);
         while (Ops.IteratorStepValue(rec, out JsValue v))
         {
             ag.Tick();

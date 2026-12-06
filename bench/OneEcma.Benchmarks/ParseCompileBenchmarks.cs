@@ -180,7 +180,7 @@ public class ParseCompileBenchmarks
         {
             lock (_bytes)
             {
-                foreach ((string t, long n) in _bytes.OrderByDescending(x => x.Value).Take(25))
+                foreach ((string t, long n) in _bytes.OrderByDescending(x => x.Value).Take(80))
                 {
                     Console.WriteLine($"{n,6}  {t}");
                 }

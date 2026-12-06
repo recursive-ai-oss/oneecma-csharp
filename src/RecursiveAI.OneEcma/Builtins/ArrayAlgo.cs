@@ -342,6 +342,9 @@ internal static class ArrayAlgo
     /// comparator, others are ordered by <paramref name="comparefn"/> or, when it is undefined, by the UTF-16 code units of their
     /// string forms.
     /// </summary>
+    // Compiled fully optimized at its first call, skipping the tiered on-stack-replacement path: with several threads sorting
+    // while the runtime tiers this method up, the .NET 10.0.15 JIT crashed the process (SIGSEGV inside the compiler).
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
     internal static void SortValues(List<JsValue> values, JsValue comparefn)
     {
         int count = values.Count;

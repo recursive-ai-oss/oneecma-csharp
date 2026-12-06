@@ -447,7 +447,8 @@ internal sealed partial class Compiler
         }
 
         // Left-nested chains (a+b+c+...) can be 100,000 deep: walk the spine with a loop.
-        var spine = new Stack<BinaryExpression>();
+        Stack<BinaryExpression> spine = _binarySpine ??= new();
+        int floor = spine.Count;
         Node cur = b;
         while (cur is BinaryExpression bx && !(bx.Operator == BinaryOp.In && bx.Left is PrivateIdentifier))
         {
@@ -456,7 +457,7 @@ internal sealed partial class Compiler
         }
 
         Expr(cur);
-        while (spine.Count > 0)
+        while (spine.Count > floor)
         {
             BinaryExpression x = spine.Pop();
             Expr(x.Right);
@@ -472,7 +473,8 @@ internal sealed partial class Compiler
     private void Logical(LogicalExpression l, bool tail = false)
     {
         // Left-nested chains (a || b || c ...) can be 100,000 deep: walk the spine with a loop.
-        var spine = new Stack<LogicalExpression>();
+        Stack<LogicalExpression> spine = _logicalSpine ??= new();
+        int floor = spine.Count;
         Node cur = l;
         while (cur is LogicalExpression lx)
         {
@@ -481,7 +483,7 @@ internal sealed partial class Compiler
         }
 
         Expr(cur);
-        while (spine.Count > 0)
+        while (spine.Count > floor)
         {
             LogicalExpression x = spine.Pop();
             JumpLabel end = NewLabel();
@@ -498,7 +500,7 @@ internal sealed partial class Compiler
                     break;
             }
 
-            if (tail && spine.Count == 0)
+            if (tail && spine.Count == floor)
             {
                 ExprTail(x.Right);
             }
@@ -728,6 +730,12 @@ internal sealed partial class Compiler
 
     // ---- members and calls -------------------------------------------------------------------
 
+    // The spines of the three loops below, shared by every expression of one compile: each use leaves the stack as deep as it found it,
+    // so a nested expression compiled in the middle of a loop works above the entries the outer loop still has to visit.
+    private Stack<BinaryExpression>? _binarySpine;
+    private Stack<LogicalExpression>? _logicalSpine;
+    private Stack<MemberExpression>? _memberSpine;
+
     private void Member(MemberExpression m)
     {
         if (m.Object is SuperExpression)
@@ -746,7 +754,8 @@ internal sealed partial class Compiler
         }
 
         // A chain like a.b.c.d... can be 100,000 links long: walk its spine with a loop instead of recursing.
-        var spine = new Stack<MemberExpression>();
+        Stack<MemberExpression> spine = _memberSpine ??= new();
+        int floor = spine.Count;
         Node cur = m;
         while (cur is MemberExpression mx && mx.Object is not SuperExpression)
         {
@@ -755,7 +764,7 @@ internal sealed partial class Compiler
         }
 
         Expr(cur);
-        while (spine.Count > 0)
+        while (spine.Count > floor)
         {
             MemberExpression x = spine.Pop();
             if (x.IsOptional)
@@ -862,7 +871,55 @@ internal sealed partial class Compiler
         }
     }
 
-    private int TextConst(Node n) => NameConst(CalleeText(n));
+    private int TextConst(Node n)
+    {
+        // A callee such as `orders.map` is its own source text, so the message text is cut from the source if a call ever fails, not built
+        // and interned for every call site that runs fine.
+        if (n is MemberExpression && IsPlainDottedChain(n) && SliceIsDottedName(n.Start, n.End))
+        {
+            _f.Names.Add(string.Empty);
+            int index = _f.Names.Count - 1;
+            List<int> lazy = _f.LazyText ??= [];
+            lazy.Add(index);
+            lazy.Add(n.Start);
+            lazy.Add(n.End);
+            return index;
+        }
+
+        return NameConst(CalleeText(n));
+    }
+
+    /// <summary>True for <c>a.b.c</c> and <c>this.b</c>: non-computed, non-optional member accesses over an identifier or <c>this</c>.</summary>
+    private static bool IsPlainDottedChain(Node n)
+    {
+        while (n is MemberExpression { Computed: false, IsOptional: false, Property: Identifier } m)
+        {
+            n = m.Object;
+        }
+
+        return n is Identifier or ThisExpression;
+    }
+
+    /// <summary>True when the source between the offsets is only ASCII identifier characters and dots: no spaces, comments, parentheses or escapes, so it reads exactly as <see cref="CalleeText"/> would print it.</summary>
+    private bool SliceIsDottedName(int start, int end)
+    {
+        string text = _source.Text;
+        if (start < 0 || end > text.Length || end <= start)
+        {
+            return false;
+        }
+
+        for (int i = start; i < end; i++)
+        {
+            char c = text[i];
+            if (!(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '$' or '.'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     // V8 words a failed iteration of a call's result by the callee, since either the callee or what it returned may be at fault.
     // A leading "\u0003" marks a text that is already the whole message.

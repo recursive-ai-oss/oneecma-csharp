@@ -370,6 +370,27 @@ internal sealed class FunctionCode
     internal int VirtualFree;
 
     internal string SourceText => Source.Text.Substring(SrcStart, SrcEnd - SrcStart);
+
+    /// <summary>Triples (name index, source start, source end) of the names in <see cref="Names"/> that are still empty until <see cref="NameAt"/> cuts them from the source.</summary>
+    internal int[]? LazyText;
+
+    /// <summary>The name at <paramref name="index"/>; a callee text that was left to the source is cut from it now (it is only read to word an error).</summary>
+    internal string NameAt(int index)
+    {
+        string name = Names[index];
+        if (name.Length == 0 && LazyText is { } lazy)
+        {
+            for (int i = 0; i + 2 < lazy.Length; i += 3)
+            {
+                if (lazy[i] == index)
+                {
+                    return Names[index] = Source.Text.Substring(lazy[i + 1], lazy[i + 2] - lazy[i + 1]);
+                }
+            }
+        }
+
+        return name;
+    }
 }
 
 /// <summary>An inline cache for a named property site.</summary>

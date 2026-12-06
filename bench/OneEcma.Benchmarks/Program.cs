@@ -87,12 +87,18 @@ internal static class Program
             return;
         }
 
-        if (args.Length == 2 && args[0] == "cmp")
+        if (args.Length >= 2 && args[0] == "cmp")
         {
             // Every kernel on both engines, alternating, fresh engine per run: fastest and median of N runs and their ratio (ours over Jint).
             int n = int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture);
             foreach ((string name, string src, object expected) in BenchWorkloads.All())
             {
+                // An optional third argument limits the run to those rows (comma separated).
+                if (args.Length > 2 && !args[2].Split(',').Contains(name))
+                {
+                    continue;
+                }
+
                 if (BenchWorkloads.WhyOneEcmaCannotRun(src, expected) is not null)
                 {
                     continue;
@@ -184,6 +190,39 @@ internal static class Program
         if (args.Length == 4 && args[0] == "phases")
         {
             ParseCompileBenchmarks.PrintPhases(args[1], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture), int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+
+        if (args.Length == 2 && args[0] == "areas")
+        {
+            // Which built-in areas one run of a row creates, and the median microseconds each area costs to create in a fresh engine.
+            (_, string areaSource, _) = BenchWorkloads.All().First(x => x.Name == args[1]);
+            var probe = new ScriptEngine();
+            probe.Evaluate(areaSource);
+            Console.WriteLine("started: " + string.Join(" ", Enum.GetValues<Area>().Where(a => probe.RealmForTests.AreaStarted(a))));
+            var costs = new List<double>[Enum.GetValues<Area>().Length];
+            for (int i = 0; i < costs.Length; i++)
+            {
+                costs[i] = new List<double>();
+            }
+
+            for (int n = 0; n < 2000; n++)
+            {
+                var e = new ScriptEngine();
+                foreach (Area a in Enum.GetValues<Area>().Where(a => probe.RealmForTests.AreaStarted(a)))
+                {
+                    long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    e.RealmForTests.EnsureArea(a);
+                    costs[(int)a].Add(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMicroseconds);
+                }
+            }
+
+            foreach (Area a in Enum.GetValues<Area>().Where(a => probe.RealmForTests.AreaStarted(a)))
+            {
+                costs[(int)a].Sort();
+                Console.WriteLine($"{a,-12} {costs[(int)a][costs[(int)a].Count / 2]:F2} us");
+            }
+
             return;
         }
 

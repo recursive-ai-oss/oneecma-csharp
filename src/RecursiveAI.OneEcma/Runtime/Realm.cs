@@ -61,9 +61,9 @@ internal sealed partial class Realm
     internal JsObject ArrayPrototype { get => _arrayPrototype ?? Need(Area.Array, ref _arrayPrototype); set => _arrayPrototype = value; }
     internal JsObject StringPrototype { get => _stringPrototype ?? Need(Area.String, ref _stringPrototype); set => _stringPrototype = value; }
     internal JsObject NumberPrototype { get => _numberPrototype ?? Need(Area.Number, ref _numberPrototype); set => _numberPrototype = value; }
-    internal JsObject BooleanPrototype { get => _booleanPrototype ?? Need(Area.Number, ref _booleanPrototype); set => _booleanPrototype = value; }
+    internal JsObject BooleanPrototype { get => _booleanPrototype ?? Need(Area.Boolean, ref _booleanPrototype); set => _booleanPrototype = value; }
     internal JsObject SymbolPrototype { get => _symbolPrototype ?? Need(Area.Symbol, ref _symbolPrototype); set => _symbolPrototype = value; }
-    internal JsObject BigIntPrototype { get => _bigIntPrototype ?? Need(Area.Number, ref _bigIntPrototype); set => _bigIntPrototype = value; }
+    internal JsObject BigIntPrototype { get => _bigIntPrototype ?? Need(Area.BigInt, ref _bigIntPrototype); set => _bigIntPrototype = value; }
     internal JsObject ErrorPrototype { get => _errorPrototype ?? Need(Area.Errors, ref _errorPrototype); set => _errorPrototype = value; }
     internal JsObject IteratorPrototype { get => _iteratorPrototype ?? Need(Area.Iterators, ref _iteratorPrototype); set => _iteratorPrototype = value; }
     internal JsObject ArrayIteratorPrototype { get => _arrayIteratorPrototype ?? Need(Area.Iterators, ref _arrayIteratorPrototype); set => _arrayIteratorPrototype = value; }
@@ -247,6 +247,15 @@ internal sealed partial class Realm
     internal void Method(JsObject target, string name, int length, NativeFn fn)
     {
         if (!MethodTable.TryAdd(this, target, new PropertyKey(name), name, length, fn, PropFlags.Hidden))
+        {
+            MethodNow(target, name, length, fn);
+        }
+    }
+
+    /// <summary>Like <see cref="Method(JsObject, string, int, NativeFn)"/> for a name the area may already have defined: the new code takes the place of the old, and neither function object is created until a script finds it.</summary>
+    internal void MethodReplacing(JsObject target, string name, int length, NativeFn fn)
+    {
+        if (!MethodTable.TryDefineOrReplace(this, target, name, length, fn))
         {
             MethodNow(target, name, length, fn);
         }

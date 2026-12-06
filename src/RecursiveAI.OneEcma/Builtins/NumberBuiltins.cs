@@ -119,7 +119,6 @@ internal static partial class Builtins
         });
         Realm.Value(nctor, "parseFloat", JsValue.FromObject(parseFloat));
         Realm.Value(nctor, "parseInt", JsValue.FromObject(parseInt));
-        SetupUriFunctions(r);
     }
 
     /// <summary>parseFloat (19.2.4): the longest prefix that is a StrDecimalLiteral, after leading white space.</summary>

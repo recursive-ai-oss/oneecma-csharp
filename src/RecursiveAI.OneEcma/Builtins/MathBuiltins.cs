@@ -5,6 +5,44 @@ namespace RecursiveAI.OneEcma;
 /// <summary>The Math object (ECMA-262 21.3).</summary>
 internal static partial class Builtins
 {
+    /// <summary>
+    /// The one-argument Math functions, built once per process: they hold no realm state, so every realm shares the same delegates
+    /// instead of allocating a closure and a delegate for each of them.
+    /// </summary>
+    private static readonly (string Name, NativeFn Fn)[] UnaryMath =
+    [
+        ("abs", Unary(Math.Abs)),
+        ("acos", Unary(Math.Acos)),
+        ("acosh", Unary(Math.Acosh)),
+        ("asin", Unary(Math.Asin)),
+        ("asinh", Unary(d => d == 0 ? d : Math.Asinh(d))),
+        ("atan", Unary(Math.Atan)),
+        ("atanh", Unary(d => d == 0 ? d : Math.Atanh(d))),
+        ("cbrt", Unary(Cbrt)),
+        ("ceil", Unary(Math.Ceiling)),
+        ("cos", Unary(Math.Cos)),
+        ("cosh", Unary(Math.Cosh)),
+        ("exp", Unary(Math.Exp)),
+        ("expm1", Unary(Expm1)),
+        ("floor", Unary(Math.Floor)),
+        ("fround", Unary(d => (double)(float)d)),
+        ("f16round", Unary(Float16Round)),
+        ("log", Unary(Math.Log)),
+        ("log1p", Unary(Log1p)),
+        ("log10", Unary(Math.Log10)),
+        ("log2", Unary(Math.Log2)),
+        ("round", Unary(MathRound)),
+        ("sign", Unary(d => double.IsNaN(d) || d == 0 ? d : Math.Sign(d))),
+        ("sin", Unary(Math.Sin)),
+        ("sinh", Unary(Math.Sinh)),
+        ("sqrt", Unary(Math.Sqrt)),
+        ("tan", Unary(Math.Tan)),
+        ("tanh", Unary(Math.Tanh)),
+        ("trunc", Unary(Math.Truncate)),
+    ];
+
+    private static NativeFn Unary(Func<double, double> f) => (t, a, nt) => Ops.Num(f(Ops.ToNumber(A(a, 0))));
+
     private static void SetupMath(Realm r)
     {
         var math = r.NewObject();
@@ -19,35 +57,11 @@ internal static partial class Builtins
         Realm.Value(math, "SQRT1_2", Ops.Num(0.7071067811865476), PropFlags.None);
         Realm.Value(math, "SQRT2", Ops.Num(1.4142135623730951), PropFlags.None);
 
-        void M1(string n, Func<double, double> f) => r.Method(math, n, 1, (t, a, nt) => Ops.Num(f(Ops.ToNumber(A(a, 0)))));
-        M1("abs", Math.Abs);
-        M1("acos", Math.Acos);
-        M1("acosh", Math.Acosh);
-        M1("asin", Math.Asin);
-        M1("asinh", d => d == 0 ? d : Math.Asinh(d));
-        M1("atan", Math.Atan);
-        M1("atanh", d => d == 0 ? d : Math.Atanh(d));
-        M1("cbrt", Cbrt);
-        M1("ceil", Math.Ceiling);
-        M1("cos", Math.Cos);
-        M1("cosh", Math.Cosh);
-        M1("exp", Math.Exp);
-        M1("expm1", Expm1);
-        M1("floor", Math.Floor);
-        M1("fround", d => (double)(float)d);
-        M1("f16round", Float16Round);
-        M1("log", Math.Log);
-        M1("log1p", Log1p);
-        M1("log10", Math.Log10);
-        M1("log2", Math.Log2);
-        M1("round", MathRound);
-        M1("sign", d => double.IsNaN(d) || d == 0 ? d : Math.Sign(d));
-        M1("sin", Math.Sin);
-        M1("sinh", Math.Sinh);
-        M1("sqrt", Math.Sqrt);
-        M1("tan", Math.Tan);
-        M1("tanh", Math.Tanh);
-        M1("trunc", Math.Truncate);
+        foreach ((string name, NativeFn fn) in UnaryMath)
+        {
+            r.Method(math, name, 1, fn);
+        }
+
         r.Method(math, "clz32", 1, (t, a, nt) => Ops.Num(BitOperations.LeadingZeroCount(Ops.ToUint32(A(a, 0)))));
         r.Method(math, "atan2", 2, (t, a, nt) =>
         {

@@ -76,6 +76,33 @@ internal sealed class MethodTable : PendingContents
     }
 
     /// <summary>
+    /// Defines the built-in method <paramref name="name"/> on <paramref name="target"/>, or swaps the code of the one the area already gave it
+    /// (as ECMA-402 does for <c>toLocaleString</c>), in both cases without creating any function object. Returns false when the object
+    /// cannot hold deferred methods or the existing property is not a deferred method with the same attributes.
+    /// </summary>
+    internal static bool TryDefineOrReplace(Realm realm, JsObject target, string name, int length, NativeFn fn)
+    {
+        if (!realm.Filling || target.Shape.Pending is not MethodTable table || !ReferenceEquals(table._owner, target))
+        {
+            return false;
+        }
+
+        var key = new PropertyKey(name);
+        if (target.Shape.TryFindSlot(key, out int slot, out PropFlags flags))
+        {
+            if (flags != PropFlags.Hidden || target.Slots[slot].Ref is not NativeFn)
+            {
+                return false;
+            }
+
+            target.Slots[slot] = new JsValue(fn, length);
+            return true;
+        }
+
+        return TryAdd(realm, target, key, name, length, fn, PropFlags.Hidden);
+    }
+
+    /// <summary>
     /// Called before a property is defined directly on an object that has an ordinary shape. While an area is being built, the object starts
     /// following (or recording) a <see cref="SharedLayout"/> now, so its constants and links cost no shape each.
     /// </summary>
