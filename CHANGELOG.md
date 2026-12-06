@@ -4,12 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster fresh engines.** `Boolean`, `BigInt` and the URI functions are created apart from `Number`, rarely read built-in objects (`Array.prototype[Symbol.unscopables]`, the iterator helper prototypes) and the text of a failed call's callee are made only when needed, and parse and compile allocate less.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added
 
 - **Fast mode, the new default.** `ScriptEngineOptions.Mode` selects `ExecutionMode.Fast` (an untraced tier with frame-slot locals and fused loop steps) or `ExecutionMode.Friendly`. Values, exceptions, limits, `err.message`, `err.stack`, the record log and the reports are identical in both: an uncaught error in fast mode is explained by replaying the recorded run in friendly mode. Measured rows against another .NET engine are in `docs/benchmarks.md`.
-- **Faster startup.** Built-ins are created by area the first time a script reaches them (`Boolean`, `BigInt` and the URI functions apart from `Number`), built-in objects share a process-wide key layout, rarely read built-in objects (`Array.prototype[Symbol.unscopables]`, the iterator helper prototypes) and the text of a failed call's callee are made only when needed, and parse, compile and the record log allocate less.
+- **Faster startup.** Built-ins are created by area the first time a script reaches them, built-in objects share a process-wide key layout, and parse and compile allocate less.
 - **Faster property access and calls.** Prototype-chain read caches for accessors and methods, a global variable read cache, a smaller dispatch loop, and cheaper host-call recording.
 - **Temporal**, with every Temporal type, all ECMA-402 calendars, the time zone transition seam and Intl formatting of Temporal objects.
 - **Next-edition language and library features:** explicit resource management (`using`, `await using`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`), iterator chunks, windows, `includes` and `join`, `Iterator.zip` and `zipKeyed`, and `Atomics.pause`.
