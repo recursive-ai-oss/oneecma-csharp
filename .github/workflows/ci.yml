@@ -4,6 +4,7 @@ name: ci
 # (Windows and macOS, the NativeAOT smoke app and CLI, and packing) run on self-hosted test machines and report as commit statuses (`matrix/*`).
 #
 # Pushes to main and to ci-check/** (where a release commit is checked before it is tagged), and every pull request.
+# The linux-arm64 jobs run on main, pull requests and manual runs; ci-check/** pushes skip them.
 on:
   push:
     branches: [main, 'ci-check/**']
@@ -40,6 +41,7 @@ jobs:
 
   linux-arm64:
     runs-on: ubuntu-24.04-arm
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
