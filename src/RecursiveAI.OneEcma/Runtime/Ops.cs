@@ -1181,6 +1181,18 @@ internal static class Ops
         return fallback(GetFunctionRealm(ctor));
     }
 
+    /// <summary>GetPrototypeFromConstructor (10.1.14) with the fallback's input passed as state, so a caller needs no closure.</summary>
+    internal static JsObject GetPrototypeFromConstructor<TState>(JsObject ctor, TState state, Func<Realm, TState, JsObject> fallback)
+    {
+        JsValue p = ctor.Get("prototype");
+        if (p.Ref is JsObject po)
+        {
+            return po;
+        }
+
+        return fallback(GetFunctionRealm(ctor), state);
+    }
+
     internal static Realm GetFunctionRealm(JsObject f)
     {
         while (true)

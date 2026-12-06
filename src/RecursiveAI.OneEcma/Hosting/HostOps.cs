@@ -302,30 +302,7 @@ public sealed partial class ScriptEngine
                 }
 
             case OpKind.CreateHostRealm:
-                {
-                    // A recording and a host function that runs again pass the factory the host gave; a replay of an entry call has only the
-                    // factory it was given for the main realm.
-                    JsGlobalFactory factory = a.Factory ?? _options?.CreateGlobal
-                        ?? throw _recorder.Diverged("a global factory for the realm (ReplayOptions.CreateGlobal)", LogTag.Callback);
-                    JsRealm? host = null;
-                    _recorder.Suspended++;
-                    try
-                    {
-                        Realm r = Realm.Create(_agent, rr =>
-                        {
-                            host = HostRealmFor(rr);
-                            host.BeginHostDefined();
-                            return factory(host);
-                        });
-                        host!.MarkReady();
-                        _recorder.Number(r.Global);
-                        return JsValue.FromObject(r.Global);
-                    }
-                    finally
-                    {
-                        _recorder.Suspended--;
-                    }
-                }
+                return CreateHostRealm(a);
 
             case OpKind.WriteBytes:
                 HostBuffers.Write(Target(a), a.Offset, a.Data.Span);
@@ -342,24 +319,7 @@ public sealed partial class ScriptEngine
             case OpKind.PromiseResult:
                 return ((PromiseObject)a.A.Ref!).Result;
             case OpKind.PromiseOnSettled:
-                {
-                    Action<JsPromiseState, JsValue>? react = a.OnSettled;
-                    Recorder rec = _recorder;
-                    Promises.ThenNative(
-                        (PromiseObject)a.A.Ref!,
-                        v =>
-                        {
-                            // The value reaches .NET here: it gets its number whether or not the host is running (a replay has no host reaction).
-                            rec.Register(v);
-                            react?.Invoke(JsPromiseState.Fulfilled, v);
-                        },
-                        v =>
-                        {
-                            rec.Register(v);
-                            react?.Invoke(JsPromiseState.Rejected, v);
-                        });
-                    return default;
-                }
+                return ObservePromise(a);
 
             case OpKind.ToStr:
                 return JsValue.FromString(a.A.IsSymbol ? ((JsSymbol)a.A.Ref!).ToString() : Ops.ToStr(a.A));
@@ -368,6 +328,53 @@ public sealed partial class ScriptEngine
             default:
                 throw new FormatException("Unknown operation in the record log.");
         }
+    }
+
+    // Kept out of Perform: a lambda in a method makes the compiler allocate its closure when the method is entered, which every operation would pay for.
+    private JsValue CreateHostRealm(in OpArgs a)
+    {
+        // A recording and a host function that runs again pass the factory the host gave; a replay of an entry call has only the
+        // factory it was given for the main realm.
+        JsGlobalFactory factory = a.Factory ?? _options?.CreateGlobal
+            ?? throw _recorder.Diverged("a global factory for the realm (ReplayOptions.CreateGlobal)", LogTag.Callback);
+        JsRealm? host = null;
+        _recorder.Suspended++;
+        try
+        {
+            Realm r = Realm.Create(_agent, rr =>
+            {
+                host = HostRealmFor(rr);
+                host.BeginHostDefined();
+                return factory(host);
+            });
+            host!.MarkReady();
+            _recorder.Number(r.Global);
+            return JsValue.FromObject(r.Global);
+        }
+        finally
+        {
+            _recorder.Suspended--;
+        }
+    }
+
+    private JsValue ObservePromise(in OpArgs a)
+    {
+        Action<JsPromiseState, JsValue>? react = a.OnSettled;
+        Recorder rec = _recorder;
+        Promises.ThenNative(
+            (PromiseObject)a.A.Ref!,
+            v =>
+            {
+                // The value reaches .NET here: it gets its number whether or not the host is running (a replay has no host reaction).
+                rec.Register(v);
+                react?.Invoke(JsPromiseState.Fulfilled, v);
+            },
+            v =>
+            {
+                rec.Register(v);
+                react?.Invoke(JsPromiseState.Rejected, v);
+            });
+        return default;
     }
 
     private static JsObject Target(in OpArgs a) => a.A.Ref as JsObject ?? throw Errors.Type("The operation needs an object");
@@ -380,71 +387,82 @@ public sealed partial class ScriptEngine
     /// </summary>
     internal JsValue HostOp(OpKind kind, in OpArgs a, CancellationToken token = default)
     {
-        Recorder rec = _recorder;
-        OpArgs args = a;
         if (kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get)
         {
-            RealmAt(args.Realm).RequireReady("Operation " + kind);
+            // The message is built only on the error path: concatenating with the enum here would box it on every call.
+            JsRealm ready = RealmAt(a.Realm);
+            if (ready.IsBuilding)
+            {
+                ready.RequireReady("Operation " + kind.ToString());
+            }
         }
 
-        Realm realm = RealmAt(args.Realm).Inner;
-        JsValue Raw() => Guard(() => Perform(kind, args, token), token, realm);
-
-        if (_configuring || rec.Suspended > 0)
+        Recorder rec = _recorder;
+        if (_configuring || rec.Suspended > 0 || (!rec.Replaying && !rec.Log.IsReplayable))
         {
-            return Raw();
+            // Nothing is recorded and nothing is replayed: perform it. No closure, no delegate.
+            return Raw(kind, a, token);
         }
 
-        // An object the host made and script never saw is private to the host until it crosses, and crosses as a snapshot of its data:
-        // what the host does to it first needs no event, and a replay has no such object to do it to.
-        if (kind is OpKind.Get or OpKind.Set or OpKind.Has or OpKind.Delete or OpKind.DefineData or OpKind.DefineAccessor or OpKind.OwnKeys or OpKind.GetPrototypeOf
-            && InAgent(() => args.A.Ref is JsObject target && !Recorder.TryGetId(target, out _) && ValueCodec.IsPlain(target)))
+        if (IsHostPrivate(kind, a, rec))
         {
-            return Raw();
+            return Raw(kind, a, token);
         }
 
-        // A buffer the host made and script never saw is private to the host in the same way. A replay has no such object: it is rebuilt
-        // by the host code that made it, and it crosses (as a result that makes its host function run again) with its bytes as they are.
-        if (kind is OpKind.WriteBytes or OpKind.Detach
-            && InAgent(() => args.A.Ref is JsObject target && HostBuffers.IsHostMade(target) && !Recorder.TryGetId(target, out _)))
+        return HostOpLogged(kind, a, token);
+    }
+
+    /// <summary>Performs an operation inside a guarded call, with its inputs passed as state so the call allocates nothing.</summary>
+    private JsValue Raw(OpKind kind, in OpArgs a, CancellationToken token)
+        => Guard((this, kind, a, token), static s => s.Item1.Perform(s.kind, s.a, s.token), token, RealmAt(a.Realm).Inner);
+
+    /// <summary>
+    /// Whether the operation needs no event: an object the host made and script never saw is private to the host until it crosses, and
+    /// crosses as a snapshot of its data, so what the host does to it first needs no event and a replay has no such object to do it to.
+    /// A buffer the host made is private in the same way (a replay rebuilds it by running the host code that made it). Converting an object
+    /// that script never handed over and the log cannot name is not worth making the run unreplayable.
+    /// </summary>
+    private bool IsHostPrivate(OpKind kind, in OpArgs a, Recorder rec)
+    {
+        switch (kind)
         {
-            return Raw();
+            case OpKind.Get or OpKind.Set or OpKind.Has or OpKind.Delete or OpKind.DefineData or OpKind.DefineAccessor or OpKind.OwnKeys or OpKind.GetPrototypeOf:
+                return a.A.Ref is JsObject t && !Recorder.TryGetId(t, out _) && InAgent(t, static o => ValueCodec.IsPlain(o));
+            case OpKind.WriteBytes or OpKind.Detach:
+                return a.A.Ref is JsObject b && !Recorder.TryGetId(b, out _) && InAgent(b, static o => HostBuffers.IsHostMade(o));
+            case OpKind.ToStr or OpKind.ToNum:
+                return !InAgent((rec, a.A), static s => s.rec.Describable(s.A));
+            default:
+                return false;
         }
+    }
 
-        // Converting an object that script never handed over and the log cannot name is not worth making the run unreplayable.
-        if (kind is OpKind.ToStr or OpKind.ToNum && !InAgent(() => rec.Describable(args.A)))
-        {
-            return Raw();
-        }
-
+    private JsValue HostOpLogged(OpKind kind, in OpArgs a, CancellationToken token)
+    {
+        Recorder rec = _recorder;
         if (rec.Replaying)
         {
             if (rec.LiveDepth > 0)
             {
-                return LiveOp(kind, Raw);
+                return LiveOp(kind, a, token);
             }
 
             // Host code of a task that runs again in a replay, resumed outside any host function: the log's own entries make its calls.
-            return rec.Detached ? default : Raw();
-        }
-
-        if (!rec.Log.IsReplayable)
-        {
-            return Raw();
+            return rec.Detached ? default : Raw(kind, a, token);
         }
 
         bool alone = _active == 0 || (_inHostContinuation && !rec.InHostFn);
         if (!alone && !rec.InHostFn)
         {
             NoteNotReplayable("the host called into the engine from code the engine ran outside a host function (a job callback or a promise reaction), where a replay cannot repeat the call");
-            return Raw();
+            return Raw(kind, a, token);
         }
 
-        bool describable = InAgent(() => OpCodec.Describable(rec, kind, args));
+        bool describable = InAgent((rec, kind, a), static s => OpCodec.Describable(s.rec, s.kind, s.a));
         if (alone && !describable)
         {
             NoteNotReplayable("the host called into the engine with an object it made itself that script never received, so the log cannot name it");
-            return Raw();
+            return Raw(kind, a, token);
         }
 
         if (!alone)
@@ -455,11 +473,11 @@ public sealed partial class ScriptEngine
                 rec.ForceOpaque = true;
             }
 
-            OpCodec.Write(rec, kind, args);
+            OpCodec.Write(rec, kind, a);
             rec.InHostFn = false;
             try
             {
-                JsValue v = Raw();
+                JsValue v = Raw(kind, a, token);
                 rec.WriteCallbackEnd(false);
                 Cross(kind, v);
                 return v;
@@ -477,17 +495,17 @@ public sealed partial class ScriptEngine
         }
 
         int index = rec.EntryCount++;
-        InAgent(() =>
+        InAgent((this, rec, kind, a), static s =>
         {
-            rec.WriteAsyncTail(_agent);
-            OpCodec.Write(rec, kind, args);
+            s.rec.WriteAsyncTail(s.Item1._agent);
+            OpCodec.Write(s.rec, s.kind, s.a);
             return 0;
         });
         bool continuation = _inHostContinuation;
         _inHostContinuation = false;
         try
         {
-            JsValue value = Raw();
+            JsValue value = Raw(kind, a, token);
             EndEntry(null);
             Cross(kind, value);
             TrackEntryPromise(index, value);
@@ -571,7 +589,7 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>A host function that runs again in a replay makes its own calls; each one is matched with the next event of the log, done for real, and its end checked.</summary>
-    private JsValue LiveOp(OpKind kind, Func<JsValue> raw)
+    private JsValue LiveOp(OpKind kind, in OpArgs a, CancellationToken token)
     {
         Recorder rec = _recorder;
         rec.Expect(LogTag.Callback);
@@ -587,7 +605,7 @@ public sealed partial class ScriptEngine
         rec.LiveDepth--;
         try
         {
-            v = raw();
+            v = Raw(kind, a, token);
         }
         catch (JsException e)
         {
@@ -621,4 +639,93 @@ public sealed partial class ScriptEngine
     /// <summary>The engine's call into script on behalf of .NET code (<see cref="Call"/>, <see cref="JsRealm.Call"/>, the callbacks of exported methods).</summary>
     internal JsValue CallFromHost(Realm? realm, JsValue function, JsValue thisValue, JsValue[] args, CancellationToken token)
         => HostOp(OpKind.Call, new OpArgs { Realm = IndexOf(realm), A = function, B = thisValue, List = args }, token);
+
+    // Argument arrays of the public Call and Construct, by length. The array lives only for the call (the log writes it, the callee copies it),
+    // so one per length is kept and cleared after use instead of copying the caller's span into a new array each time.
+    private const int PooledArgs = 8;
+    private JsValue[]?[]? _argPool;
+
+    internal JsValue[] RentArgs(ReadOnlySpan<JsValue> args)
+    {
+        CheckThread();
+        int n = args.Length;
+        if (n == 0)
+        {
+            return [];
+        }
+
+        if (n > PooledArgs)
+        {
+            return args.ToArray();
+        }
+
+        JsValue[]? pooled = _argPool?[n];
+        JsValue[] array;
+        if (pooled is null)
+        {
+            array = new JsValue[n];
+        }
+        else
+        {
+            array = pooled;
+            _argPool![n] = null;
+        }
+
+        args.CopyTo(array);
+        return array;
+    }
+
+    internal void ReturnArgs(JsValue[] array)
+    {
+        int n = array.Length;
+        if (n is 0 or > PooledArgs)
+        {
+            return;
+        }
+
+        Array.Clear(array);
+        (_argPool ??= new JsValue[]?[PooledArgs + 1])[n] = array;
+    }
+
+    /// <summary>See <see cref="JsRealm.TryGetData"/>.</summary>
+    internal bool TryReadData(Realm realm, JsObject target, string name, out JsValue value)
+    {
+        (bool found, JsValue v) = Guard((target, name), static s => ReadOrdinaryData(s.target, s.name), default, realm);
+        value = v;
+        if (!found)
+        {
+            return false;
+        }
+
+        Recorder rec = _recorder;
+        // A value that crosses to .NET gets its number at the event that carried it; with no event, an unnumbered object could not be named later.
+        if (v.Ref is JsObject o && o.RecordId == 0 && !_configuring && rec.Suspended == 0 && (rec.Replaying || rec.Log.IsReplayable))
+        {
+            value = default;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static (bool Found, JsValue Value) ReadOrdinaryData(JsObject target, string name)
+    {
+        PropertyKey key = name;
+        for (JsObject? o = target; o is not null; o = o.Shape.Proto)
+        {
+            // Only types whose own-property lookup is the ordinary one and runs nothing.
+            Type t = o.GetType();
+            if (t != typeof(JsObject) && t != typeof(JsHostObject) && t != typeof(JsArray) && t != typeof(ObjectPrototypeObject))
+            {
+                return (false, default);
+            }
+
+            if (o.GetOwnProperty(key, out PropertyDescriptor d))
+            {
+                return d.IsAccessor ? (false, default) : (true, d.Value);
+            }
+        }
+
+        return (true, default);
+    }
 }

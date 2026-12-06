@@ -4,7 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **`JsRealm.TryGetData(target, name, out value)`** reads a data property, own or inherited, without running script and without allocating or logging; it declines accessors, proxies and platform objects with legacy handlers.
+
 ### Changed
+
+- **Cheaper host operations.** `JsRealm.Get`, `Call`, `Construct` and the matching `ScriptEngine` members no longer allocate a closure, delegates or a copy of the arguments per operation, and build the "not ready" message only when it is thrown; `JsInterface.NewObject` keeps the interface chain per interface, starts every instance from one shared layout of its unforgeable properties and allocates no closure for `new.target`. Record log format and replay are unchanged.
 
 - **Faster fresh engines.** `Boolean`, `BigInt` and the URI functions are created apart from `Number`, rarely read built-in objects (`Array.prototype[Symbol.unscopables]`, the iterator helper prototypes) and the text of a failed call's callee are made only when needed, and parse and compile allocate less.
 
