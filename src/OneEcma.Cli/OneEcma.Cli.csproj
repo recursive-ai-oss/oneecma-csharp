@@ -5,7 +5,7 @@
     <AssemblyName>oneecma</AssemblyName>
     <RootNamespace>$(PackagePrefix).OneEcma.Cli</RootNamespace>
     <PackageId>$(PackagePrefix).OneEcma.Cli</PackageId>
-    <Description>The oneecma command-line tool: run, repl and check.</Description>
+    <Description>The oneecma command for the OneEcma JavaScript engine: run, check and repl, with error reports that say where a failing value came from and how to fix it.</Description>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>oneecma</ToolCommandName>
     <IsAotCompatible>true</IsAotCompatible>
@@ -23,7 +23,7 @@
     <InternalsVisibleTo Include="OneEcma.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../PACKAGE.md" Pack="true" PackagePath="/README.md" />   <!-- nuget.org shows PACKAGE.md (absolute links) as the package readme -->
     <None Include="../../LICENSE-MIT" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />

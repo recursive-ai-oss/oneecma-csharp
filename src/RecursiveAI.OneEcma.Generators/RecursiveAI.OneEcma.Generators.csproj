@@ -4,7 +4,7 @@
     <AssemblyName>$(PackagePrefix).OneEcma.Generators</AssemblyName>
     <RootNamespace>$(PackagePrefix).OneEcma.Generators</RootNamespace>
     <PackageId>$(PackagePrefix).OneEcma.Generators</PackageId>
-    <Description>Source generator that writes .NET host bindings for the OneEcma interpreter.</Description>
+    <Description>Source generator for the OneEcma JavaScript engine: [JsExport] writes .NET host bindings at build time, with no reflection at run time, and boundary errors that name the .NET member, argument path and types.</Description>
     <ImplicitUsings>disable</ImplicitUsings>
     <IsRoslynComponent>true</IsRoslynComponent>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
@@ -29,7 +29,7 @@
   <ItemGroup>
     <None Include="$(OutputPath)$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="build/$(AssemblyName).props" Pack="true" PackagePath="build" />
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../PACKAGE.md" Pack="true" PackagePath="/README.md" />   <!-- nuget.org shows PACKAGE.md (absolute links) as the package readme -->
     <None Include="../../LICENSE-MIT" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />

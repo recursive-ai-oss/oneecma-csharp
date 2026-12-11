@@ -4,7 +4,7 @@
     <AssemblyName>$(PackagePrefix).OneEcma</AssemblyName>
     <RootNamespace>$(PackagePrefix).OneEcma</RootNamespace>
     <PackageId>$(PackagePrefix).OneEcma</PackageId>
-    <Description>An interpreter for .NET implementing ECMA-262 / ECMAScript®, with error reports that say what went wrong, where the value came from and how to fix it. Not affiliated with or endorsed by Ecma International; ECMAScript® is a registered trademark of Ecma International.</Description>
+    <Description>A JavaScript engine for .NET in pure C#, an implementation of ECMA-262 / ECMAScript®, whose error reports say where a failing value came from and how to fix it, compact enough for an LLM. Passes test262, runs faster than Jint, keeps V8's err.message and err.stack. Not affiliated with or endorsed by Ecma International; ECMAScript® is a registered trademark of Ecma International.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -22,7 +22,7 @@
     <EmbeddedResource Include="RegExp/Data/*.bin" LogicalName="oneecma-regexp/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../PACKAGE.md" Pack="true" PackagePath="/README.md" />   <!-- nuget.org shows PACKAGE.md (absolute links) as the package readme -->
     <None Include="../../LICENSE-MIT" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
