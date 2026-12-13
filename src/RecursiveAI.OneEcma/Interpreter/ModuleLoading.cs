@@ -141,6 +141,13 @@ internal static partial class ModuleLoader
                 }
 
                 return ParseSource(realm, o.Id, o.Text, info, !dynamic);
+            case LoadKind.Tree:
+                if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? built))
+                {
+                    return built;
+                }
+
+                return ParseTree(realm, o.Id, o.Unit!, info, !dynamic);
             case LoadKind.Json:
                 if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? known))
                 {
@@ -217,8 +224,13 @@ internal static partial class ModuleLoader
     }
 
     private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency)
+        => Link(realm, id, JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id }), info, dependency);
+
+    private static ModuleRecord ParseTree(Realm realm, string id, Syntax.BuiltUnit unit, ReferrerInfo info, bool dependency)
+        => Link(realm, id, Syntax.TreeBinder.Bind(unit.Tree, unit.Source, ParseGoal.Module, default), info, dependency);
+
+    private static ModuleRecord Link(Realm realm, string id, ParseResult pr, ReferrerInfo info, bool dependency)
     {
-        ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id });
         if (pr.HasErrors)
         {
             Diagnostic first = pr.Diagnostics[0];
@@ -238,7 +250,7 @@ internal static partial class ModuleLoader
             throw pe;
         }
 
-        realm.Agent.Alloc(512 + (8L * source.Length));
+        realm.Agent.Alloc(512 + (8L * pr.Source.Text.Length));
         realm.Agent.Sources[id] = pr.Source;
         var m = new ModuleRecord { Id = id, Realm = realm, Source = pr.Source };
         m.Code = Compiler.CompileModule(pr.Program, pr.Source, id);

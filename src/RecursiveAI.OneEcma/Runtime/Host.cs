@@ -1,9 +1,34 @@
 namespace RecursiveAI.OneEcma;
 
-/// <summary>A module the host resolved: a stable identity (used as the cache key and as the file name in reports) and its source text.</summary>
+/// <summary>
+/// A module the host resolved: a stable identity (used as the cache key and as the file name in reports) and its source text, or a syntax tree
+/// the host built in memory together with the original text its spans point into (see <see cref="HostModule(string, Syntax.Program, Text.SourceText)"/>).
+/// </summary>
 /// <param name="Id">The resolved identity. Two specifiers resolving to the same Id share one module record.</param>
-/// <param name="Source">The module source text.</param>
-public sealed record HostModule(string Id, string Source);
+/// <param name="Source">The module source text. For a built tree, the original text its spans refer to.</param>
+public sealed record HostModule(string Id, string Source)
+{
+    /// <summary>
+    /// Creates a module from a syntax tree built with <see cref="Syntax.SyntaxFactory"/>. The engine validates the tree as it would parse text
+    /// (scope analysis and every early error), and reports use <paramref name="original"/> for snippets, file names and positions.
+    /// </summary>
+    /// <param name="id">The resolved identity, as for the text form. Reports name the file by <paramref name="original"/>'s <see cref="Text.SourceText.Name"/>.</param>
+    /// <param name="tree">A module tree: <see cref="Syntax.Program.IsModule"/> is true.</param>
+    /// <param name="original">The text the tree's spans are offsets into, such as the TypeScript file the tree came from.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public HostModule(string id, Syntax.Program tree, Text.SourceText original)
+        : this(id, (original ?? throw new ArgumentNullException(nameof(original))).Text)
+    {
+        Tree = tree ?? throw new ArgumentNullException(nameof(tree));
+        OriginalSource = original;
+    }
+
+    /// <summary>The syntax tree the host built, or <see langword="null"/> for a module given as text.</summary>
+    public Syntax.Program? Tree { get; init; }
+
+    /// <summary>For a built tree, the text its spans point into; <see langword="null"/> for a module given as text.</summary>
+    public Text.SourceText? OriginalSource { get; init; }
+}
 
 /// <summary>
 /// The only way the engine reaches the outside world. Everything nondeterministic or environmental crosses this

@@ -1,4 +1,5 @@
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Syntax;
 
 namespace RecursiveAI.OneEcma;
 
@@ -164,6 +165,39 @@ public sealed partial class ScriptEngine
                         string source = r.Str();
                         string file = r.Str();
                         Finish(rec, result, () => EvaluateAsyncBody(source, file, token), options);
+                        break;
+                    }
+
+                case LogTag.TreeEval:
+                    {
+                        r.Tag();
+                        BuiltUnit unit = r.Tree(checked((int)r.Varint()));
+                        Finish(rec, result, () => EvaluateTree(unit, token), options);
+                        break;
+                    }
+
+                case LogTag.TreeAsyncBody:
+                    {
+                        r.Tag();
+                        BuiltUnit unit = r.Tree(checked((int)r.Varint()));
+                        Finish(rec, result, () => EvaluateTreeAsyncBody(unit, token), options);
+                        break;
+                    }
+
+                case LogTag.TreeCell:
+                    {
+                        r.Tag();
+                        BuiltUnit unit = r.Tree(checked((int)r.Varint()));
+                        Finish(rec, result, () => EvaluateTreeCell(unit, token), options);
+                        break;
+                    }
+
+                case LogTag.Cell:
+                    {
+                        r.Tag();
+                        string source = r.Str();
+                        string file = r.Str();
+                        Finish(rec, result, () => EvaluateCell(source, file, token), options);
                         break;
                     }
 

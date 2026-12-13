@@ -9,6 +9,7 @@ namespace RecursiveAI.OneEcma;
 public class InMemoryModuleHost : DefaultHost
 {
     private readonly Dictionary<string, string> _modules = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HostModule> _trees = new(StringComparer.Ordinal);
 
     /// <summary>Creates a host. A seed makes Math.random reproducible.</summary>
     /// <param name="seed">The seed, or <see langword="null"/> for a random one.</param>
@@ -26,6 +27,21 @@ public class InMemoryModuleHost : DefaultHost
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(source);
         _modules[id] = source;
+        _trees.Remove(id);
+        return this;
+    }
+
+    /// <summary>Adds (or replaces) a module the host built as a syntax tree, so an <c>import</c> of <paramref name="id"/> loads the tree.</summary>
+    /// <param name="id">The module id; it is also the file name in reports.</param>
+    /// <param name="tree">A module tree built with <see cref="Syntax.SyntaxFactory"/>.</param>
+    /// <param name="original">The text the tree's spans point into; reports show its snippets.</param>
+    /// <returns>This host, for chaining.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public InMemoryModuleHost Add(string id, Syntax.Program tree, Text.SourceText original)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        _trees[id] = new HostModule(id, tree, original);
+        _modules.Remove(id);
         return this;
     }
 
@@ -53,6 +69,11 @@ public class InMemoryModuleHost : DefaultHost
             }
 
             id = new StringBuilder().AppendJoin('/', parts).ToString();
+        }
+
+        if (_trees.TryGetValue(id, out HostModule? built))
+        {
+            return built;
         }
 
         return _modules.TryGetValue(id, out string? source) ? new HostModule(id, source) : null;

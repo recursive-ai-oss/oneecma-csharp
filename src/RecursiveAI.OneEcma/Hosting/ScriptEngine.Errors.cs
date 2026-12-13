@@ -48,7 +48,7 @@ public sealed partial class ScriptEngine
     /// column where the script's source has a map with a mapping there. Off until called, so <c>err.stack</c> is V8's own text by default; reports are
     /// mapped separately with <see cref="SourceMaps.SourceMapReports"/>. A replay does not carry the maps: call this again in <see cref="ScriptEngineOptions.Configure"/>.
     /// </summary>
-    /// <param name="resolver">Finds the map for a script by the name it was run under (the <c>fileName</c> given to <see cref="Evaluate"/>, a module id), or null for none. Results are cached per name.</param>
+    /// <param name="resolver">Finds the map for a script by the name it was run under (the <c>fileName</c> given to <see cref="Evaluate(string, string, CancellationToken)"/>, a module id), or null for none. Results are cached per name.</param>
     public void UseStackSourceMaps(Func<string, SourceMap?>? resolver)
     {
         _agent.StackMaps = resolver;

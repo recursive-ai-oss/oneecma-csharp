@@ -194,7 +194,7 @@ public sealed partial class ScriptEngine
 
     /// <summary>
     /// Runs a job a host that owns the job queue (<see cref="IJsJobQueueHost"/>) was handed. It is an entry call like
-    /// <see cref="Evaluate"/>: logged, run with limits, and explained when it throws.
+    /// <see cref="Evaluate(string, string, CancellationToken)"/>: logged, run with limits, and explained when it throws.
     /// </summary>
     /// <param name="job">A job this engine queued, not yet run.</param>
     /// <param name="cancellationToken">Cancels the run.</param>

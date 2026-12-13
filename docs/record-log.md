@@ -17,7 +17,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale` | string |
 | `ZoneTransition` (40) | `TryGetTimeZoneTransition` | flags byte (1 known, 2 has a transition), then the transition instant as a double when flagged |
 | `ZoneOffset` (9) | `TryGetTimeZoneOffset` | zigzag varint offset in ms, flags byte (1 known, 2 daylight) |
-| `Resolve` (10) | a module load request finished before `HostLoadImportedModule` returned (the default host's `ResolveModule` is one) | the load outcome: a kind byte, then its fields. 0 not found; 1 source (id, source text); 2 JSON module (id, JSON text); 3 synthetic module (id, count, then name and value per export); 4 failed (error kind, message); 5 failed with a value; 6 not data (the log is marked not replayable). Kinds 0 and 1 are the original `ResolveModule` payload |
+| `Resolve` (10) | a module load request finished before `HostLoadImportedModule` returned (the default host's `ResolveModule` is one) | the load outcome: a kind byte, then its fields. 0 not found; 1 source (id, source text); 2 JSON module (id, JSON text); 3 synthetic module (id, count, then name and value per export); 4 failed (error kind, message); 5 failed with a value; 6 not data (the log is marked not replayable); 7 a module built as a syntax tree (id, the tree's number in the log's tree list). Kinds 0 and 1 are the original `ResolveModule` payload |
 | `LoadPending` (20) | `HostLoadImportedModule` returned without finishing the request | the request number |
 | `LoadDone` (21) | the host finished a pending request: an entry call that continues loading, links and evaluates | the request number, then the load outcome |
 | `MetaProps` (22) | `GetImportMetaProperties` | count, then key and value per property |
@@ -38,6 +38,10 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `ClearKept` (28) | `ScriptEngine.ClearKeptObjects` | none |
 | `Config` (29) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
 | `AwaitEnd` (30) | the wait named by the last `Await` ended with a value | 1 when the value is an object |
+| `TreeEval` (32) | `ScriptEngine.Evaluate(Program, SourceText)` (outermost call) | the tree's number in the log's `Trees` list, the source name |
+| `TreeAsyncBody` (33) | `EvaluateAsyncBody(Program, SourceText)` | tree number, source name |
+| `Cell` (34) | `ScriptEngine.EvaluateCell(string, fileName)` | source, file name |
+| `TreeCell` (35) | `EvaluateCell(Program, SourceText)` | tree number, source name |
 
 Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
 
@@ -129,7 +133,7 @@ When `Interrupt()` or `Terminate()` ends a run, the recording writes a `Stop` ev
 
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian (a number that is a whole 32-bit integer and not negative zero is written as value kind 11, `Int`, and a zigzag varint instead, so counts and codes take one or two bytes), strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 30, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian (a number that is a whole 32-bit integer and not negative zero is written as value kind 11, `Int`, and a zigzag varint instead, so counts and codes take one or two bytes), strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 35, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 
@@ -165,3 +169,7 @@ The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason
 ## Size
 
 A run with no host interaction logs its script source plus about 20 bytes. `Date.now()` in a loop costs 2 to 3 bytes a reading, `Math.random()` 9 bytes, a host call 3 to 12 bytes plus its data, an operation 6 to 12 bytes plus its data.
+
+## Trees
+
+The events `TreeEval`, `TreeAsyncBody`, `TreeCell` and load kind 7 name a syntax tree by its number in the in-memory `RecordLog.Trees` list; the tree itself is not part of the byte encoding. Replaying a log in the same process uses that list. A log read from bytes has no trees, so its replay stops with a divergence that names the syntax tree.

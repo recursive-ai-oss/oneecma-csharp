@@ -15,7 +15,7 @@ namespace RecursiveAI.OneEcma.Fuzz;
 /// </summary>
 internal static class Program
 {
-    private static readonly string[] Tokens =
+    internal static readonly string[] Tokens =
     [
         "(", ")", "[", "]", "{", "}", "`", "${", "'", "\"", "/", "/*", "*/", "//", "\\", "\\u{", "=>", "...", "?.", "??", "**",
         "async ", "await ", "yield ", "function ", "class ", "extends ", "static ", "get ", "set ", "let ", "const ", "var ",
@@ -86,6 +86,20 @@ internal static class Program
         if (args.Length == 2 && args[0] == "replay-file")
         {
             string? failure = ReplayFuzz.RunOne(args[1].EndsWith(".json", StringComparison.Ordinal) ? System.Text.Json.JsonSerializer.Deserialize<string>(File.ReadAllText(args[1]))! : File.ReadAllText(args[1]), 60);
+            Console.WriteLine(failure ?? "ok");
+            return failure is null ? 0 : 1;
+        }
+
+        // tree <seconds> <outdir> [seed] [seeddir...]: seeded mutation fuzzing of syntax trees built through the factory.
+        // tree-file <path>: check one input.
+        if (args.Length >= 3 && args[0] == "tree")
+        {
+            return TreeFuzz.RunRandom(int.Parse(args[1], CultureInfo.InvariantCulture), args[2], args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 1, args.Skip(4));
+        }
+
+        if (args.Length == 2 && args[0] == "tree-file")
+        {
+            string? failure = TreeFuzz.Check(File.ReadAllText(args[1]), 1);
             Console.WriteLine(failure ?? "ok");
             return failure is null ? 0 : 1;
         }

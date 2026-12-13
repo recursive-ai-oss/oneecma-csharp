@@ -86,12 +86,18 @@ public sealed class ModuleLoadRequest
     /// <summary>True once one of the <c>Complete…</c> or <c>Fail…</c> methods has been called.</summary>
     public bool IsFinished => Volatile.Read(ref _finished) != 0;
 
-    /// <summary>Finishes the request with a source text module. The engine parses it; a syntax error fails the request with a <c>SyntaxError</c> report over the module's own source.</summary>
+    /// <summary>Finishes the request with a source text module, or with a module tree the host built (see <see cref="HostModule.Tree"/>). The engine parses the text, or validates the tree as it would parse text; a syntax error fails the request with a <c>SyntaxError</c> report over the module's own source.</summary>
     /// <param name="module">The module: its identity and its source text.</param>
     /// <exception cref="InvalidOperationException">The request was already finished.</exception>
     public void Complete(HostModule module)
     {
         ArgumentNullException.ThrowIfNull(module);
+        if (module.Tree is { } tree)
+        {
+            Finish(new LoadOutcome { Kind = LoadKind.Tree, Id = module.Id, Unit = new Syntax.BuiltUnit(tree, module.OriginalSource ?? new Text.SourceText(module.Source, module.Id)) });
+            return;
+        }
+
         Finish(new LoadOutcome { Kind = LoadKind.Source, Id = module.Id, Text = module.Source });
     }
 

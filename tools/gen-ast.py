@@ -85,6 +85,12 @@ n('ExportDefaultDeclaration', S, 'An <c>export default</c>.', ('Node','Declarati
 n('ExportAllDeclaration', S, 'An <c>export * from</c>.', ('Node?','Exported','The namespace name for <c>export * as x</c>; otherwise null.'), ('StringLiteral','Source','The module.'), ('IReadOnlyList<ImportAttribute>','Attributes','The <c>with</c> attributes.'))
 n('Program', 'Node', 'A parsed script, module or eval body.', ('IReadOnlyList<Node>','Body','The statements, including directives as <see cref="ExpressionStatement"/>.'), ('bool','IsModule','True for module code.'), ('bool','IsStrict','True when the code is strict mode code.'), ('Scope','Scope','The global, module or eval scope.'))
 
+HOSTDATA = {
+    'FunctionNode': 'An opaque value the host attached when it built the function (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the function values this node creates. A class constructor reports the value of its class instead.',
+    'ClassNode': 'An opaque value the host attached when it built the class (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the class constructor.',
+    'PropertyDefinition': 'An opaque value the host attached when it built the field (null for parsed code); <c>JsRealm.TryGetClassMembers</c> reports it with the field.',
+}
+
 # Node (statement) is a Node too; Statement/Expression are abstract bases.
 out = []
 w = out.append
@@ -106,5 +112,254 @@ for name, base, doc, fields in N:
     w(f'    /// <inheritdoc/>\n    public override NodeKind Kind => NodeKind.{name};')
     for t, f, d in fields:
         w(f'\n    /// <summary>{d}</summary>\n    public {t} {f} {{ get; {"internal set; " if f == "IsAnnexBHoisted" else ""}}}')
+    if name in HOSTDATA:
+        w('\n    /// <summary>' + HOSTDATA[name] + '</summary>\n    public object? HostData { get; internal set; }')
     w('}\n')
 open(root, 'w').write('\n'.join(out))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Second output: the public factory, the shape helpers the validator uses, and the test-side copier.
+# ---------------------------------------------------------------------------------------------------------------------
+root_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+node_names = {x[0] for x in N}
+NODE_T = node_names | {'Node', 'Expression', 'Statement'}
+ENUMS = {'PropertyKind', 'UnaryOp', 'BinaryOp', 'LogicalOp', 'AssignOp', 'VarKind', 'ClassMemberKind', 'ImportSpecifierKind', 'FunctionFlavor'}
+VALUE_T = {'bool', 'double', 'System.Numerics.BigInteger'} | ENUMS
+NO_FACTORY = {'ErrorExpression', 'ErrorStatement'}
+# Fields the analysis fills in; a factory never takes them (the engine derives them when it validates a tree).
+ANALYSIS = {('FunctionNode', x) for x in ['Flavor', 'IsStrict', 'HasSimpleParameterList', 'Scope', 'UsesArguments', 'UsesThis', 'HasDirectEval']}
+ANALYSIS |= {(k, 'Scope') for k in ['ClassNode', 'PropertyDefinition', 'StaticBlock', 'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'CatchClause', 'SwitchStatement', 'Program']}
+ANALYSIS |= {('Program', 'IsStrict'), ('CallExpression', 'IsDirectEvalCandidate'), ('FunctionDeclaration', 'IsAnnexBHoisted')}
+DEFAULTS = {
+    ('FunctionNode', 'Flavor'): '@isArrow ? FunctionFlavor.Arrow : FunctionFlavor.Normal',
+    ('FunctionNode', 'IsStrict'): 'false',
+    ('FunctionNode', 'HasSimpleParameterList'): 'AllIdentifiers(paramsFrozen)',
+    ('FunctionNode', 'Scope'): 'new Scope(ScopeKind.Function, null, span.Start)',
+    ('FunctionNode', 'UsesArguments'): 'false',
+    ('FunctionNode', 'UsesThis'): 'false',
+    ('FunctionNode', 'HasDirectEval'): 'false',
+    ('ClassNode', 'Scope'): 'new Scope(ScopeKind.Class, null, span.Start)',
+    ('PropertyDefinition', 'Scope'): 'null',
+    ('StaticBlock', 'Scope'): 'new Scope(ScopeKind.ClassStaticBlock, null, span.Start)',
+    ('BlockStatement', 'Scope'): 'null',
+    ('ForStatement', 'Scope'): 'null',
+    ('ForInStatement', 'Scope'): 'null',
+    ('ForOfStatement', 'Scope'): 'null',
+    ('CatchClause', 'Scope'): 'new Scope(ScopeKind.Catch, null, span.Start)',
+    ('SwitchStatement', 'Scope'): 'new Scope(ScopeKind.Switch, null, span.Start)',
+    ('Program', 'Scope'): 'new Scope(@isModule ? ScopeKind.Module : ScopeKind.Global, null, span.Start)',
+    ('Program', 'IsStrict'): '@isModule',
+    ('CallExpression', 'IsDirectEvalCandidate'): '@callee is global::RecursiveAI.OneEcma.Syntax.Identifier { Name: "eval" }',
+    ('FunctionDeclaration', 'IsAnnexBHoisted'): 'false',
+}
+
+
+def elem(t):
+    t = t.strip()
+    if t.startswith('IReadOnlyList<'):
+        return t[len('IReadOnlyList<'):-1], True
+    return t, False
+
+
+def is_node_t(t):
+    e, _ = elem(t)
+    return e.rstrip('?') in NODE_T
+
+
+def cam(f):
+    return f[0].lower() + f[1:]
+
+
+def fname(name):
+    return {'FunctionNode': 'Function', 'ClassNode': 'Class'}.get(name, name)
+
+
+def keep(name, f):
+    return (name, f[1]) not in ANALYSIS and f[0] not in ('Scope', 'Scope?')
+
+
+import re
+
+
+def paramdoc(d):
+    return re.sub(r'<see cref="(\w+)"/>', lambda m: m.group(0) if m.group(1) in NODE_T or m.group(1) in ENUMS else '<c>' + m.group(1) + '</c>', d)
+
+
+def lower_first(s):
+    return s[0].lower() + s[1:]
+
+
+fac = []
+fw = fac.append
+fw('// <auto-generated>Generated by tools/gen-ast.py. Edit the table there and regenerate.</auto-generated>')
+fw('#nullable enable\nusing System.Collections.ObjectModel;\nusing RecursiveAI.OneEcma.Text;\n\nnamespace RecursiveAI.OneEcma.Syntax;\n')
+fw('''/// <summary>
+/// Builds syntax trees in memory, for a host with its own front end that has no JavaScript text to parse. Every method takes syntactic inputs only:
+/// the node's parts, its literal values and its <see cref="Span"/> (UTF-16 offsets into the original text the host names when it compiles the tree).
+/// What a parser would work out (scopes, strictness, whether a function uses <c>arguments</c> or <c>this</c>, where a function appears) is never an
+/// input: the engine derives it when it validates the tree. Strict mode is written the way source writes it, as a <c>"use strict"</c> directive
+/// (an <see cref="ExpressionStatement"/> with a <c>directive</c> text) at the start of a program or function body.
+/// Built nodes are immutable. A node may appear once in one tree; build it again to use it twice. Nodes a parser produces only to recover from an
+/// error (<c>ErrorExpression</c>, <c>ErrorStatement</c>) cannot be built.
+/// </summary>
+public static class SyntaxFactory
+{
+    private static IReadOnlyList<T> Freeze<T>(IEnumerable<T> items, string name, bool allowNull)
+    {
+        ArgumentNullException.ThrowIfNull(items, name);
+        T[] array = items.ToArray();
+        if (!allowNull)
+        {
+            foreach (T item in array)
+            {
+                if (item is null)
+                {
+                    throw new ArgumentException("A list element is null.", name);
+                }
+            }
+        }
+
+        return new ReadOnlyCollection<T>(array);
+    }
+
+    private static bool AllIdentifiers(IReadOnlyList<Node> parameters)
+    {
+        foreach (Node p in parameters)
+        {
+            if (p is not global::RecursiveAI.OneEcma.Syntax.Identifier)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+''')
+for name, base, doc, fields in N:
+    if name in NO_FACTORY:
+        continue
+    ps = []
+    docs = []
+    for f in fields:
+        if not keep(name, f):
+            continue
+        t, fn, d = f
+        e, islist = elem(t)
+        pt = f'IEnumerable<{e}>' if islist else t
+        ps.append(f'{pt} @{cam(fn)}')
+        docs.append(f'    /// <param name="{cam(fn)}">{paramdoc(d)}</param>')
+    ps.append('Span span')
+    docs.append("    /// <param name=\"span\">The node's range in the original text: UTF-16 offsets, start at most end.</param>")
+    if base == E:
+        ps.append('bool parenthesized = false')
+        docs.append('    /// <param name="parenthesized">True when the source wrote the expression inside parentheses (this matters for <c>(a) = 1</c>, <c>(eval)(x)</c> and <c>(a, b) =&gt; x</c>).</param>')
+    if name in HOSTDATA:
+        ps.append('object? hostData = null')
+        docs.append('    /// <param name="hostData">An opaque value the host can read back at run time from the values this node creates.</param>')
+    fw('    /// <summary>Creates a node of kind <see cref="NodeKind.' + name + '"/>: ' + doc[0].lower() + doc[1:] + '</summary>')
+    for dl in docs:
+        fw(dl)
+    fw('    /// <returns>The new node.</returns>')
+    fw('    /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>')
+    fw(f'    public static {name} {fname(name)}({", ".join(ps)})\n    {{')
+    args = ['span.Start', 'span.End']
+    for t, fn, d in fields:
+        key = (name, fn)
+        if key in DEFAULTS:
+            args.append(DEFAULTS[key])
+            continue
+        e, islist = elem(t)
+        v = f'@{cam(fn)}'
+        if islist:
+            fw(f'        IReadOnlyList<{e}> {cam(fn)}Frozen = Freeze({v}, nameof({v}), {"true" if e.endswith("?") else "false"});')
+            args.append(f'{cam(fn)}Frozen')
+        else:
+            if not t.endswith('?') and t not in VALUE_T:
+                fw(f'        ArgumentNullException.ThrowIfNull({v});')
+            args.append(v)
+    ctor = f'new {name}({", ".join(args)})'
+    props = []
+    if base == E:
+        props.append('IsParenthesized = parenthesized')
+    if name in HOSTDATA:
+        props.append('HostData = hostData')
+    if props:
+        fw(f'        return {ctor} {{ {", ".join(props)} }};')
+    else:
+        fw(f'        return {ctor};')
+    fw('    }\n')
+fw('}')
+open(os.path.join(root_dir, 'src', 'RecursiveAI.OneEcma', 'Syntax', 'SyntaxFactory.g.cs'), 'w').write('\n'.join(fac) + '\n')
+
+# NodeShape: child enumeration and scalar comparison, shared by the validator.
+sh = []
+sw = sh.append
+sw('// <auto-generated>Generated by tools/gen-ast.py. Edit the table there and regenerate.</auto-generated>')
+sw('#nullable enable\nnamespace RecursiveAI.OneEcma.Syntax;\n')
+sw('internal static class NodeShape\n{')
+sw('    /// <summary>Appends the child nodes in field order; absent optional children and array holes are null.</summary>')
+sw('    internal static void Children(Node node, List<Node?> sink)\n    {\n        switch (node)\n        {')
+for name, base, doc, fields in N:
+    cs = []
+    for t, fn, d in fields:
+        if not is_node_t(t):
+            continue
+        e, islist = elem(t)
+        if islist:
+            cs.append(f'                foreach ({e} c in n.{fn}.Iter())\n                {{\n                    sink.Add(c);\n                }}\n\n')
+        else:
+            cs.append(f'                sink.Add(n.{fn});\n')
+    if cs:
+        sw(f'            case {name} n:\n' + ''.join(cs) + '                break;\n')
+sw('        }\n    }\n')
+sw('    /// <summary>True when two nodes of the same kind agree in every literal and flag a caller writes (not in what analysis derives).</summary>')
+sw('    internal static bool SameScalars(Node a, Node b)\n    {\n        switch (a)\n        {')
+for name, base, doc, fields in N:
+    cmps = []
+    for t, fn, d in fields:
+        if is_node_t(t) or t.startswith('Scope') or (name, fn) in ANALYSIS:
+            continue
+        if t == 'double':
+            cmps.append(f'x.{fn}.Equals(y.{fn})')
+        else:
+            cmps.append(f'x.{fn} == y.{fn}')
+    if cmps:
+        sw(f'            case {name} x:\n            {{\n                var y = ({name})b;\n                return {" && ".join(cmps)};\n            }}\n')
+sw('        }\n\n        return true;\n    }\n}')
+open(os.path.join(root_dir, 'src', 'RecursiveAI.OneEcma', 'Syntax', 'NodeShape.g.cs'), 'w').write('\n'.join(sh) + '\n')
+
+# TreeCopier: rebuilds a parsed tree through the public factory only (used by the tests and the test262 runner's --via-factory mode).
+cp = []
+cw = cp.append
+cw('// <auto-generated>Generated by tools/gen-ast.py. Edit the table there and regenerate.</auto-generated>')
+cw('#nullable enable\nusing RecursiveAI.OneEcma.Syntax;\nusing RecursiveAI.OneEcma.Text;\n\nnamespace RecursiveAI.OneEcma.Test262;\n')
+cw('/// <summary>Rebuilds a tree through <see cref="SyntaxFactory"/>, using only public members of the parsed nodes.</summary>')
+cw('public static class TreeCopier\n{')
+cw('    /// <summary>Gives a function, class or field a host data value while copying (a test hook); the parsed node has none of its own.</summary>\n    [ThreadStatic]\n    public static Func<Node, object?>? HostDataFor;\n\n    /// <summary>Changes the span of each node while copying (a fuzzing hook); null copies the spans as they are.</summary>\n    [ThreadStatic]\n    public static Func<Node, Span>? SpanFor;\n\n    private static Span SpanOf(Node n) => SpanFor?.Invoke(n) ?? n.Span;\n\n    private static T C<T>(Node n) where T : Node => (T)Copy(n);\n\n    private static T? N<T>(Node? n) where T : Node => n is null ? null : (T)Copy(n);\n\n    private static List<T> L<T>(IEnumerable<Node> xs) where T : Node => xs.Select(x => (T)Copy(x)).ToList();\n\n    private static List<T?> LN<T>(IEnumerable<Node?> xs) where T : Node => xs.Select(x => x is null ? null : (T)Copy(x)).ToList();\n')
+cw('    /// <summary>Copies a node and everything below it.</summary>\n    public static Node Copy(Node node)\n    {\n        switch (node)\n        {')
+for name, base, doc, fields in N:
+    if name in NO_FACTORY:
+        cw(f'            case {name}:\n                throw new NotSupportedException("{name} cannot be built");')
+        continue
+    args = []
+    for t, fn, d in fields:
+        if (name, fn) in ANALYSIS or t.startswith('Scope'):
+            continue
+        e, islist = elem(t)
+        if islist:
+            ee = e.rstrip('?')
+            args.append(f'{"LN" if e.endswith("?") else "L"}<{ee}>(n.{fn})')
+        elif is_node_t(t):
+            tt = t.rstrip('?')
+            args.append(f'{"N" if t.endswith("?") else "C"}<{tt}>(n.{fn})')
+        else:
+            args.append(f'n.{fn}')
+    args.append('SpanOf(n)')
+    if base == E:
+        args.append('parenthesized: n.IsParenthesized')
+    if name in HOSTDATA:
+        args.append('hostData: HostDataFor?.Invoke(n) ?? n.HostData')
+    cw(f'            case {"RecursiveAI.OneEcma.Syntax." + name if name == "Program" else name} n:\n                return SyntaxFactory.{fname(name)}({", ".join(args)});')
+cw('            default:\n                throw new NotSupportedException(node.GetType().Name);\n        }\n    }\n}')
+open(os.path.join(root_dir, 'tools', 'OneEcma.Test262', 'TreeCopier.g.cs'), 'w').write('\n'.join(cp) + '\n')

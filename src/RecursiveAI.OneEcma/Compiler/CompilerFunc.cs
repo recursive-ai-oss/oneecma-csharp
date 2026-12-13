@@ -53,8 +53,13 @@ internal sealed partial class Compiler
         return n;
     }
 
+    /// <summary>Set by <see cref="RunCell"/> for the one function it compiles next: the body of an async script cell, whose top-level declarations live in the global environment.</summary>
+    private bool _cellBody;
+
     private FunctionCode CompileFunctionBody(FunctionNode fn, string name, int srcStart = -1, int srcEnd = -1)
     {
+        bool cell = _cellBody;
+        _cellBody = false;
         FnState outerF = _f;
         CScope? outerScope = _scope;
         var f = new FnState(_fnPool)
@@ -73,8 +78,20 @@ internal sealed partial class Compiler
                 _ => FunctionKind.Normal,
             },
         };
+        if (cell)
+        {
+            // Like a script, a cell's value is its completion value, kept in the first local.
+            f.CompletionTemp = 0;
+            f.NumLocals = 1;
+        }
+
         _f = f;
         SetSpan(fn.Start, fn.End);
+        if (cell)
+        {
+            Emit(Op.PushUndef);
+            Emit(Op.StoreLocal, 0);
+        }
 
         bool paramsTdz = fn.Scope.HasParameterExpressions;
         bool needsArguments = !fn.IsArrow && (fn.UsesArguments || fn.HasDirectEval);
@@ -94,7 +111,7 @@ internal sealed partial class Compiler
         bool splitBody = paramsTdz && fn.Body is BlockStatement;
         // A mapped arguments object holds the parameters' environment, so such a function keeps it.
         bool mappedArguments = needsArguments && !fn.IsStrict && fn.HasSimpleParameterList;
-        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: !paramsTdz && !mappedArguments && !(fn.Body is BlockStatement fb && HasUsing(fb.Body)));
+        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, cell ? static _ => false : splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: !paramsTdz && !mappedArguments && !(fn.Body is BlockStatement fb && HasUsing(fb.Body)));
         _f.FunctionTopScope = top;
         if (splitBody && top?.Info is not null)
         {
@@ -168,14 +185,26 @@ internal sealed partial class Compiler
                 }
             }
 
-            HoistFunctions(body.Body);
+            if (!cell)
+            {
+                HoistFunctions(body.Body);
+            }
+
             if (fn.IsGenerator)
             {
                 Emit(Op.GenStart);
             }
 
             Statements(body.Body, (body.End - 1, body.End));
-            Emit(Op.ReturnUndef);
+            if (cell)
+            {
+                Emit(Op.LoadLocal, 0);
+                Emit(Op.Return);
+            }
+            else
+            {
+                Emit(Op.ReturnUndef);
+            }
         }
         else
         {
@@ -190,6 +219,11 @@ internal sealed partial class Compiler
 
         FunctionCode code = Finish(f, name, ExpectedArgs(fn.Params), srcStart >= 0 ? srcStart : fn.Start, srcEnd >= 0 ? srcEnd : fn.End);
         code.HasParamExpressions = paramsTdz;
+        if (fn.HostData is not null)
+        {
+            code.Host = new HostInfo { Data = fn.HostData };
+        }
+
         _f = outerF;
         _scope = outerScope;
         return code;
@@ -247,6 +281,13 @@ internal sealed partial class Compiler
         }
 
         ctorCode.IsClassMember = true;
+        ClassMemberInfo[]? memberInfo = HostMembers(cn);
+        if (cn.HostData is not null || memberInfo is not null)
+        {
+            // The class's own data stands for the constructor; the explicit constructor's function node does not report separately.
+            ctorCode.Host = new HostInfo { Data = cn.HostData, Members = memberInfo };
+        }
+
         _f.Funcs.Add(ctorCode);
         SetSpan(cn);
         if (cn.SuperClass is not null and not (NumberLiteral or StringLiteral or BooleanLiteral or BigIntLiteral or NullLiteral))
@@ -395,6 +436,28 @@ internal sealed partial class Compiler
         LeaveScope(cs);
     }
 
+    /// <summary>The host data of a built class's methods and fields (those that carry any), for <c>JsRealm.TryGetClassMembers</c>; null when none does.</summary>
+    private static ClassMemberInfo[]? HostMembers(ClassNode cn)
+    {
+        List<ClassMemberInfo>? list = null;
+        foreach (Node m in cn.Members.Iter())
+        {
+            switch (m)
+            {
+                case MethodDefinition { MemberKind: not ClassMemberKind.Constructor, Value.HostData: { } data } md:
+                    (list ??= []).Add(new ClassMemberInfo(MemberName(md.Key, md.Computed), md.Key is PrivateIdentifier, md.IsStatic, md.MemberKind == ClassMemberKind.Get ? ClassMemberInfoKind.Getter : md.MemberKind == ClassMemberKind.Set ? ClassMemberInfoKind.Setter : ClassMemberInfoKind.Method, data));
+                    break;
+                case PropertyDefinition { HostData: { } fieldData } pd:
+                    (list ??= []).Add(new ClassMemberInfo(MemberName(pd.Key, pd.Computed), pd.Key is PrivateIdentifier, pd.IsStatic, ClassMemberInfoKind.Field, fieldData));
+                    break;
+            }
+        }
+
+        return list?.ToArray();
+    }
+
+    private static string? MemberName(Node key, bool computed) => key is PrivateIdentifier pi ? "#" + pi.Name : StaticKeyName(key, computed);
+
     private FunctionCode SyntheticConstructor(string name, bool derived, ClassNode cn)
     {
         FnState outerF = _f;
@@ -525,6 +588,31 @@ internal sealed partial class Compiler
         Emit(Op.Return);
         FunctionCode code = Finish(f, "", 0, program.Start, program.End);
         return code;
+    }
+
+    /// <summary>
+    /// An async script cell (a REPL cell): the statements run as the body of an async function, but their top-level declarations are the global
+    /// environment's, as a script's are. The script part declares them (16.1.7 GlobalDeclarationInstantiation, with its redeclaration errors)
+    /// and defines the top-level functions, then returns the async body, which the caller runs; its promise settles with the completion value.
+    /// </summary>
+    private FunctionCode RunCell(Syntax.Program program, FunctionNode body)
+    {
+        var f = new FnState(_fnPool) { Strict = body.IsStrict, Kind = FunctionKind.Script };
+        _f = f;
+        _scope = null;
+        SetSpan(program.Start, program.Start);
+        GlobalDeclsView d = CollectDecls(body.Scope);
+        Emit(Op.DeclareGlobals, AddTable(d));
+        foreach (FunctionDeclaration fd in TopLevelFunctions(((BlockStatement)body.Body).Body))
+        {
+            CompileClosure(fd.Function);
+            Emit(Op.DefineGlobalFunction, NameConst(fd.Function.Id!.Name));
+        }
+
+        _cellBody = true;
+        CompileClosure(body);
+        Emit(Op.Return);
+        return Finish(f, "", 0, program.Start, program.End);
     }
 
     private FunctionCode RunEval(Syntax.Program program, bool direct)

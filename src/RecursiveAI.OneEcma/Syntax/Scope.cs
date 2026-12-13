@@ -91,7 +91,7 @@ public sealed class Binding
     public BindingKind Kind { get; internal set; }
 
     /// <summary>The span of the first declaring identifier.</summary>
-    public Span Span { get; }
+    public Span Span { get; internal set; }
 
     /// <summary>The scope holding the binding.</summary>
     public Scope Scope { get; }
@@ -133,7 +133,7 @@ public sealed class Scope
     public List<Scope> Children { get; } = [];
 
     /// <summary>Offset where the scope's construct starts.</summary>
-    public int Start { get; }
+    public int Start { get; internal set; }
 
     /// <summary>True when the code in this scope is strict mode code.</summary>
     public bool IsStrict { get; internal set; }

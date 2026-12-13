@@ -7,7 +7,7 @@ namespace RecursiveAI.OneEcma.Test262;
 /// Runs tests through the library's public entry points. Until the engine can run scripts with
 /// host functions, anything it cannot do is reported as not implemented rather than failed.
 /// </summary>
-public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITestBackend
+public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool viaFactory = false) : ITestBackend
 {
     public string Name => "engine";
 
@@ -24,10 +24,10 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
         ArgumentNullException.ThrowIfNull(test);
         if (test.ParseOnly)
         {
-            return Task.Run(() => Run(test, timeout, mode, cancellationToken), cancellationToken);
+            return Task.Run(() => Run(test, timeout, mode, viaFactory, cancellationToken), cancellationToken);
         }
 
-        return RunOnWatchedThread(test, timeout, mode, cancellationToken);
+        return RunOnWatchedThread(test, timeout, mode, viaFactory, cancellationToken);
     }
 
     /// <summary>Number of runs abandoned because they ignored the wall-clock limit (a native loop that never charges fuel).</summary>
@@ -41,14 +41,14 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
     /// limit plus a grace period and reports a timeout. The abandoned thread is a background thread and dies with the process.
     /// Any exception that escapes the engine becomes a failed result instead of ending the run.
     /// </summary>
-    private static Task<BackendResult> RunOnWatchedThread(PreparedTest test, TimeSpan timeout, ExecutionMode mode, CancellationToken cancellationToken)
+    private static Task<BackendResult> RunOnWatchedThread(PreparedTest test, TimeSpan timeout, ExecutionMode mode, bool viaFactory, CancellationToken cancellationToken)
     {
         var tcs = new TaskCompletionSource<BackendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try
             {
-                tcs.TrySetResult(Run(test, timeout, mode, cancellationToken));
+                tcs.TrySetResult(Run(test, timeout, mode, viaFactory, cancellationToken));
             }
             catch (Exception e)
             {
@@ -75,12 +75,21 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
         return new BackendResult(true, "runtime", "Limit", "native code ignored the wall-clock limit") with { TimedOut = true };
     }
 
-    private static BackendResult Run(PreparedTest test, TimeSpan timeout, ExecutionMode mode, CancellationToken cancellationToken)
+    private static BackendResult Run(PreparedTest test, TimeSpan timeout, ExecutionMode mode, bool viaFactory, CancellationToken cancellationToken)
     {
         if (test.ParseOnly)
         {
             var options = new ParseOptions { Goal = test.Mode == SourceMode.Module ? ParseGoal.Module : ParseGoal.Script };
             var result = JsParser.Parse(test.EffectiveSource, options, cancellationToken);
+            if (viaFactory)
+            {
+                IReadOnlyList<Diagnostic>? viaDiagnostics = FactoryRoute.Check(test.EffectiveSource, "<anonymous>", options.Goal, cancellationToken);
+                if (viaDiagnostics is not null)
+                {
+                    return viaDiagnostics.Count == 0 ? BackendResult.Passed : new BackendResult(true, "parse", viaDiagnostics[0].Kind, viaDiagnostics[0].Headline + " at " + viaDiagnostics[0].Position.Line + ":" + viaDiagnostics[0].Position.Column);
+                }
+            }
+
             if (!result.HasErrors)
             {
                 return BackendResult.Passed;
@@ -90,7 +99,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
             return new BackendResult(true, "parse", d.Kind, d.Headline + " at " + d.Position.Line + ":" + d.Position.Column);
         }
 
-        var host = new TestHost(test);
+        var host = new TestHost(test, viaFactory);
         var limits = new EngineLimits { WallClockMs = timeout.TotalMilliseconds, MaxAllocatedBytes = 768L << 20, Fuel = 20_000_000_000L };
         var cluster = new AgentCluster(timeout);
         var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false, Configure = cluster.InstallMain, Mode = mode });
@@ -100,7 +109,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
             foreach (HarnessScript h in test.Harness)
             {
                 phase = "harness";
-                engine.Evaluate(h.Source, h.Name, cancellationToken);
+                FactoryRoute.Evaluate(engine, h.Source, h.Name, viaFactory, cancellationToken);
             }
 
             phase = "parse";
@@ -111,7 +120,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
             }
             else
             {
-                engine.Evaluate(test.EffectiveSource, Path.GetFileName(test.FullPath), cancellationToken);
+                FactoryRoute.Evaluate(engine, test.EffectiveSource, Path.GetFileName(test.FullPath), viaFactory, cancellationToken);
             }
 
             if (test.IsAsync)
@@ -158,7 +167,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
     }
 
     /// <summary>Collects <c>print</c> output (for async tests) and serves module files next to the test.</summary>
-    private sealed class TestHost(PreparedTest test) : DefaultHost(1), IJsHost
+    private sealed class TestHost(PreparedTest test, bool viaFactory) : DefaultHost(1), IJsHost
     {
         // The CanBlockIsFalse and CanBlockIsTrue flags say which [[CanBlock]] the main agent has; the host answers as the test asks.
         bool IJsHost.CanBlock => !test.Meta.HasFlag("CanBlockIsFalse");
@@ -198,7 +207,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
             }
             else
             {
-                request.Complete(new HostModule(full, File.ReadAllText(full)));
+                request.Complete(FactoryRoute.Module(full, File.ReadAllText(full), viaFactory));
             }
         }
 
@@ -206,7 +215,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast) : ITe
         {
             string baseDir = Path.GetDirectoryName(referrerId ?? test.FullPath)!;
             string full = Path.GetFullPath(Path.IsPathRooted(specifier) ? specifier : Path.Combine(baseDir, specifier));
-            return File.Exists(full) ? new HostModule(full, File.ReadAllText(full)) : null;
+            return File.Exists(full) ? FactoryRoute.Module(full, File.ReadAllText(full), viaFactory) : null;
         }
     }
 }
