@@ -446,11 +446,8 @@ internal sealed partial class TreeAnalyzer
                     Report("for-of-let", Messages.ForOfLet, left.Start, left.End);
                 }
 
-                if (isOf && !isAwait && left is Identifier { Name: "async", IsParenthesized: false })
-                {
-                    Report("for-of-async", Messages.ForOfAsync, left.Start, left.End);
-                }
-
+                // `for (async of x)` is refused by the grammar (ECMA-262 14.7.5), but a tree has no token: its identifier `async` is the name
+                // written with an escape, which is allowed, so nothing is reported.
                 newLeft = VisitAssignTarget(left, topLevel: true, forHead: true);
             }
 

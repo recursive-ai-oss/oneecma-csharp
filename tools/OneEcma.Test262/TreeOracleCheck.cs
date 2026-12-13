@@ -37,6 +37,31 @@ public static class TreeOracleCheck
         return new OracleOutcome(diff is null, diff, false, 0);
     }
 
+    /// <summary>Median milliseconds to check a tree by the direct analysis and by the reference route over <paramref name="rounds"/> runs (one warm-up run each), for the bind-time measurement.</summary>
+    public static (double Direct, double Reference) TimeBind(Syntax.Program tree, SourceText source, ParseGoal goal, int rounds, CancellationToken ct)
+    {
+        static double Median(Func<ParseResult> run, int n)
+        {
+            _ = run();
+            var times = new List<double>();
+            for (int i = 0; i < n; i++)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                ParseResult r = run();
+                times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                if (r.HasErrors)
+                {
+                    throw new InvalidOperationException("the tree was refused: " + r.Diagnostics[0].Headline);
+                }
+            }
+
+            times.Sort();
+            return times[times.Count / 2];
+        }
+
+        return (Median(() => TreeBinder.Bind(tree, source, goal, ct), rounds), Median(() => PrintReparse.Bind(tree, source, goal, ct), rounds));
+    }
+
     private static OracleOutcome CompareErrors(ParseResult direct, ParseResult reference)
     {
         var a = direct.Diagnostics.Where(d => d.Severity == Severity.Error).OrderBy(d => d.Code, StringComparer.Ordinal).ThenBy(d => d.Headline, StringComparer.Ordinal).ThenBy(d => d.PrimarySpan.Start).ToList();

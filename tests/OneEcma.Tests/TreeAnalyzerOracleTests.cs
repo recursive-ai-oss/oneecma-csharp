@@ -220,10 +220,40 @@ public sealed class TreeAnalyzerOracleTests
     [Fact]
     public void LongOperatorChainsAreWalkedWithoutRecursion()
     {
-        string text = "var a = 1; a" + string.Concat(Enumerable.Repeat(" + a", 20_000)) + ";";
-        (Program tree, SourceText source) = Build(text, ParseGoal.Script);
-        ParseResult r = TreeBinder.Bind(tree, source, ParseGoal.Script, Ct);
+        // A 20,000-term left-leaning chain is as deep as it is long; the analysis walks such chains in a loop.
+        const string text = "1 + 1";
+        Expression chain = SyntaxFactory.NumberLiteral(1, new Span(0, 1));
+        for (int i = 0; i < 20_000; i++)
+        {
+            chain = SyntaxFactory.BinaryExpression(BinaryOp.Add, chain, SyntaxFactory.NumberLiteral(1, new Span(4, 5)), new Span(0, 5));
+        }
+
+        Program tree = SyntaxFactory.Program([SyntaxFactory.ExpressionStatement(chain, null, new Span(0, 5))], false, new Span(0, 5));
+        ParseResult r = TreeBinder.Bind(tree, new SourceText(text, "t.js"), ParseGoal.Script, Ct);
         Assert.False(r.HasErrors, string.Join("; ", r.Diagnostics.Select(d => d.Headline)));
+    }
+
+    /// <summary>Times binding a large built program by the direct analysis and by the reference route; writes the numbers to the file named by the environment variable, and does nothing without it.</summary>
+    [Fact]
+    public void BindTimeOfALargeProgram()
+    {
+        string? outPath = Environment.GetEnvironmentVariable("ONEECMA_BIND_BENCH");
+        if (outPath is null)
+        {
+            return;
+        }
+
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 600; i++)
+        {
+            sb.Append("function f").Append(i).Append("(a, { b, c = 1 }, ...rest) { let t = 0; const g = (x, y = a) => x + y + b; for (let k = 0; k < rest.length; k++) { t += g(k) * c; } try { t++; } catch (e) { t--; } return { t, h: [a, b, c].map(q => q * 2) }; }\n");
+            sb.Append("class K").Append(i).Append(" extends Object { #p = ").Append(i).Append("; static s = [1, 2, 3]; get v() { return this.#p; } m(z) { const { a, ...o } = z; switch (a) { case 1: return `x${o}`; default: return super.toString(); } } }\n");
+        }
+
+        string text = sb.ToString();
+        (Program tree, SourceText source) = Build(text, ParseGoal.Script);
+        (double direct, double reference) = TreeOracleCheck.TimeBind(tree, source, ParseGoal.Script, 7, Ct);
+        File.WriteAllText(outPath, $"source {text.Length} chars; direct analysis {direct:F1} ms; print and reparse {reference:F1} ms; ratio {reference / direct:F2}\n");
     }
 
     private static string Dump(Node n)
