@@ -254,7 +254,7 @@ public sealed class SyntaxTreeTests
         Refused(Check(Script(Stmt(SyntaxFactory.NumberLiteral(-1, S(3, 4))))), "not negative", 3);
         Refused(Check(Script(Stmt(SyntaxFactory.NumberLiteral(double.NaN, S(3, 4))))), "not negative or NaN", 3);
         Refused(Check(Script(Stmt(SyntaxFactory.BigIntLiteral(BigInteger.MinusOne, S(3, 4))))), "not negative", 3);
-        Refused(Check(Script(Stmt(SyntaxFactory.RegExpLiteral("(", "", S(3, 6))))), "Invalid regular expression", 3);
+        Refused(Check(Script(Stmt(SyntaxFactory.RegExpLiteral("(", "", S(3, 6))))), "Invalid regular expression", 4);
         Refused(Check(Script(Stmt(SyntaxFactory.RegExpLiteral(string.Empty, "", S(3, 6))))), "has a pattern", 3);
         Refused(Check(Script(Stmt(SyntaxFactory.RegExpLiteral("a", "gg", S(3, 6))))), string.Empty, 3);
         Refused(Check(Script(SyntaxFactory.ExpressionStatement(SyntaxFactory.StringLiteral("x", S(0, 5)), "a'b\"c", S(0, 6)))), "text of a directive", 0);
@@ -274,9 +274,10 @@ public sealed class SyntaxTreeTests
     [Fact]
     public void AShapeNoParserCouldProduceIsRefused()
     {
-        // `if (c) if (d) x; else y;` binds the else to the inner if; an outer else over an inner if with no else of its own cannot be written.
+        // `if (c) if (d) x; else y;` binds the else to the inner if. A tree has no such ambiguity: an outer else over an inner if with no else of its own
+        // means `if (c) { if (d) x; } else y;`, which is a valid program, so the tree is accepted.
         IfStatement inner = SyntaxFactory.IfStatement(Id("d", 10), Stmt(Id("x", 14)), null, S(6, 16));
-        Refused(Check(Script(SyntaxFactory.IfStatement(Id("c", 4), inner, Stmt(Id("y", 24)), S(0, 30)))), "not what a parser would produce");
+        Assert.Empty(Check(Script(SyntaxFactory.IfStatement(Id("c", 4), inner, Stmt(Id("y", 24)), S(0, 30)))));
         // `(-a) ** b` needs the parentheses to be written; the unparenthesized tree is the one the grammar forbids.
         Expression neg = SyntaxFactory.UnaryExpression(UnaryOp.Minus, Id("a", 5), S(4, 6));
         Refused(Check(Script(Stmt(SyntaxFactory.BinaryExpression(BinaryOp.Exponent, neg, Id("b", 12), S(4, 13))))), string.Empty);

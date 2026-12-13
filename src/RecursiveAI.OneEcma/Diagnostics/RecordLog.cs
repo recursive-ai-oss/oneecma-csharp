@@ -44,8 +44,17 @@ public sealed class RecordLog
     /// </summary>
     internal List<BuiltUnit> Trees { get; } = [];
 
+    /// <summary>
+    /// Keeps a tree for a replay and returns its number. A log that can no longer be replayed (capped, or marked not replayable) keeps nothing: the number
+    /// is -1 and no event will name it, so a long-lived engine running many built trees does not hold them all.
+    /// </summary>
     internal int AddTree(BuiltUnit unit)
     {
+        if (_closed || NotReplayableReason is not null)
+        {
+            return -1;
+        }
+
         Trees.Add(unit);
         return Trees.Count - 1;
     }
@@ -168,7 +177,14 @@ public sealed class RecordLog
 
     internal bool Full => _len > MaxBytes || NotReplayableReason is not null;
 
-    internal void MarkNotReplayable(string reason) => NotReplayableReason ??= reason;
+    internal void MarkNotReplayable(string reason)
+    {
+        NotReplayableReason ??= reason;
+
+        // Nothing can replay this log, so the trees it held are not needed any more.
+        Trees.Clear();
+        Trees.TrimExcess();
+    }
 
     internal void Tag(LogTag tag)
     {

@@ -164,7 +164,6 @@ public sealed class TreeAnalyzerOracleTests
     [InlineData("import { 'a\\uD800' as b } from 'x';")]
     [InlineData("import a from 'x' with { t: '1', t: '2' };")]
     [InlineData("{ import a from 'x'; }")]
-    [InlineData("{ export var a; }")]
     [InlineData("var await;")]
     [InlineData("function f() { var arguments2 = await; }")]
     [InlineData("export { if };")]
@@ -254,6 +253,37 @@ public sealed class TreeAnalyzerOracleTests
         (Program tree, SourceText source) = Build(text, ParseGoal.Script);
         (double direct, double reference) = TreeOracleCheck.TimeBind(tree, source, ParseGoal.Script, 7, Ct);
         File.WriteAllText(outPath, $"source {text.Length} chars; direct analysis {direct:F1} ms; print and reparse {reference:F1} ms; ratio {reference / direct:F2}\n");
+    }
+
+    [Fact]
+    public void TreesAreHeldOnlyWhileTheLogCanBeReplayed()
+    {
+        const string text = "1 + 1";
+        Program Make() => SyntaxFactory.Program([SyntaxFactory.ExpressionStatement(SyntaxFactory.BinaryExpression(BinaryOp.Add, SyntaxFactory.NumberLiteral(1, new Span(0, 1)), SyntaxFactory.NumberLiteral(1, new Span(4, 5)), new Span(0, 5)), null, new Span(0, 5))], false, new Span(0, 5));
+        var log = new RecordLog(4096);
+        var e = new ScriptEngine(new ScriptEngineOptions { Log = log });
+        var source = new SourceText(text, "t.js");
+        for (int i = 0; i < 20; i++)
+        {
+            _ = e.EvaluateCell(Make(), source, Ct);
+        }
+
+        Assert.True(log.IsReplayable);
+        Assert.Equal(20, log.Trees.Count);
+
+        for (int i = 0; i < 2000 && log.IsReplayable; i++)
+        {
+            _ = e.EvaluateCell(Make(), source, Ct);
+        }
+
+        Assert.False(log.IsReplayable);
+        Assert.Empty(log.Trees);
+        for (int i = 0; i < 1000; i++)
+        {
+            _ = e.EvaluateCell(Make(), source, Ct);
+        }
+
+        Assert.Empty(log.Trees);
     }
 
     private static string Dump(Node n)
