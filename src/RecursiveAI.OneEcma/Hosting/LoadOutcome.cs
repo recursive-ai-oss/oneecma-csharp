@@ -14,6 +14,9 @@ internal enum LoadKind : byte
 
     /// <summary>A value the log cannot hold as data; only written next to a not-replayable mark.</summary>
     Opaque = 6,
+
+    /// <summary>A module the host built as a syntax tree in memory (an id and the tree's number in the log's tree list).</summary>
+    Tree = 7,
 }
 
 /// <summary>The result of a module load request, before the engine acts on it.</summary>
@@ -23,6 +26,7 @@ internal sealed class LoadOutcome
     internal string Id = string.Empty;
     internal string Text = string.Empty;
     internal string ErrorKind = "Error";
+    internal Syntax.BuiltUnit? Unit;
     internal string[] Names = [];
     internal JsValue[] Values = [];
     internal Exception? Cause;
@@ -83,6 +87,10 @@ internal sealed class LoadOutcome
                 log.Str(Id);
                 log.Str(Text);
                 break;
+            case LoadKind.Tree:
+                log.Str(Id);
+                log.Varint((ulong)log.AddTree(Unit!));
+                break;
             case LoadKind.Exports:
                 log.Str(Id);
                 log.Varint((ulong)Names.Length);
@@ -115,6 +123,10 @@ internal sealed class LoadOutcome
             case LoadKind.Json:
                 o.Id = r.Str();
                 o.Text = r.Str();
+                break;
+            case LoadKind.Tree:
+                o.Id = r.Str();
+                o.Unit = r.Tree(checked((int)r.Varint()));
                 break;
             case LoadKind.Exports:
                 o.Id = r.Str();
@@ -153,6 +165,10 @@ internal sealed class LoadOutcome
             case LoadKind.Json:
                 r.Str();
                 r.Str();
+                break;
+            case LoadKind.Tree:
+                r.Str();
+                r.Varint();
                 break;
             case LoadKind.Exports:
                 r.Str();

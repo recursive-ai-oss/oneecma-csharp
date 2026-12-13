@@ -248,7 +248,7 @@ public sealed partial class ScriptEngine
     /// <remarks>
     /// Every declaration (<c>let</c>, <c>const</c>, <c>var</c>, <c>function</c>, <c>class</c>) is local to the call, so two calls never collide and nothing is added
     /// to the global object. Free names resolve against the global object, <c>this</c> is the global object, and the body is sloppy unless it begins with
-    /// <c>"use strict"</c>. The call is recorded and replayed like <see cref="Evaluate"/>, so an uncaught rejection is explained the same way.
+    /// <c>"use strict"</c>. The call is recorded and replayed like <see cref="Evaluate(string, string, CancellationToken)"/>, so an uncaught rejection is explained the same way.
     /// With <see cref="ScriptEngineOptions.ThrowOnUnhandledRejection"/> (the default), a rejection nobody handled by the time the queue is empty is
     /// thrown as a <see cref="JsException"/> instead of being returned. The returned promise is still pending when the body waits on a host task that has
     /// not finished; the host settles it by calling <see cref="RunJobs"/> as host work completes. Use <see cref="CheckAsyncBody"/> to find every syntax error without running.
@@ -556,7 +556,7 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>
-    /// Like <see cref="Check"/>, but when the source does not parse it tries the syntax-only repairs of the repair table. Off unless
+    /// Like <see cref="Check(string, ParseOptions?, CancellationToken)"/>, but when the source does not parse it tries the syntax-only repairs of the repair table. Off unless
     /// called; see <see cref="SyntaxRepair.Repair(string, ParseOptions?, RepairOptions?, CancellationToken)"/> for the rules.
     /// </summary>
     /// <param name="source">The script text.</param>
@@ -573,7 +573,7 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>
-    /// Parses <paramref name="source"/> as the body of an async function, as <see cref="EvaluateAsyncBody"/> would, without running it, and returns
+    /// Parses <paramref name="source"/> as the body of an async function, as <see cref="EvaluateAsyncBody(string, string, CancellationToken)"/> would, without running it, and returns
     /// every syntax and early error (empty when the body is valid). Positions are those of <paramref name="source"/>.
     /// </summary>
     /// <param name="source">The body text.</param>
@@ -591,7 +591,7 @@ public sealed partial class ScriptEngine
 
     /// <summary>
     /// Like <see cref="CheckAsyncBody"/>, but when the body does not parse it tries the syntax-only repairs of the repair table (see
-    /// <see cref="CheckAndRepair"/>). The repaired source is the one to pass to <see cref="EvaluateAsyncBody"/>.
+    /// <see cref="CheckAndRepair"/>). The repaired source is the one to pass to <see cref="EvaluateAsyncBody(string, string, CancellationToken)"/>.
     /// </summary>
     /// <param name="source">The body text.</param>
     /// <param name="fileName">The name reports use.</param>

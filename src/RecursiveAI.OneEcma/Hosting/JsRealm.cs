@@ -135,7 +135,7 @@ public sealed partial class JsRealm
 
     internal T Run<T>(Func<T> body) => Engine.Guard(body, default, _realm);
 
-    /// <summary>Runs a classic script in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate"/>).</summary>
+    /// <summary>Runs a classic script in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate(string, string, CancellationToken)"/>).</summary>
     /// <param name="source">The script text.</param>
     /// <param name="fileName">The name reports and <c>err.stack</c> use.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
@@ -146,6 +146,94 @@ public sealed partial class JsRealm
     {
         RequireReady("Evaluate");
         return Engine.EvaluateFrom(this, source, fileName, cancellationToken);
+    }
+
+    /// <summary>Runs a classic script the host built as a syntax tree in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate(Syntax.Program, Text.SourceText, CancellationToken)"/>).</summary>
+    /// <param name="program">A script tree.</param>
+    /// <param name="source">The original text the tree's spans are offsets into, and its name.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>The completion value.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="JsException">The tree is invalid or the script threw.</exception>
+    /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    public JsValue Evaluate(Syntax.Program program, Text.SourceText source, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(program);
+        ArgumentNullException.ThrowIfNull(source);
+        RequireReady("Evaluate");
+        if (Index == 0)
+        {
+            return Engine.Evaluate(program, source, cancellationToken);
+        }
+
+        // A second realm's entry calls are not part of the log's script entries, so a log of this run cannot be replayed.
+        Engine.NoteNotReplayable("a syntax tree was evaluated in a second realm");
+        return Engine.EvaluateTreeIn(_realm, new Syntax.BuiltUnit(program, source), cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the host data the host attached (as <c>hostData</c>) to the function node of a function built from a syntax tree: a function, arrow, method, getter or setter
+    /// value, or a class constructor, whose data is the class node's.
+    /// </summary>
+    /// <param name="function">A value.</param>
+    /// <param name="hostData">The data, when the function came from a built node that carried some.</param>
+    /// <returns>False for anything else: a non-function, a function parsed from text, a built function without data, a native or bound function.</returns>
+    public static bool TryGetHostData(JsValue function, out object? hostData)
+    {
+        if (function.Ref is ScriptFunction { Code.Host.Data: { } data })
+        {
+            hostData = data;
+            return true;
+        }
+
+        hostData = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Lists the members of a class built from a syntax tree that carry host data: methods, accessors (private ones included), and fields, each with its key,
+    /// static flag and kind. The list follows the class body's order.
+    /// </summary>
+    /// <param name="constructor">The class constructor value.</param>
+    /// <param name="members">The members with host data.</param>
+    /// <returns>False when the value is not a built class with at least one such member.</returns>
+    public static bool TryGetClassMembers(JsValue constructor, out IReadOnlyList<ClassMemberInfo> members)
+    {
+        if (constructor.Ref is ScriptFunction { Code.Host.Members: { } list })
+        {
+            members = list;
+            return true;
+        }
+
+        members = [];
+        return false;
+    }
+
+    /// <summary>
+    /// Reads where an error was created: the innermost script frame of its stack when it was made, the same frame the first <c>at</c> line of <c>err.stack</c> names.
+    /// It works for any error object a script or the engine made (<c>new Error</c>, a <c>TypeError</c> the engine raised), including one a script caught and handed to
+    /// the host, not only for an uncaught <see cref="JsException"/>. The frame has the file name (<see cref="StackFrameInfo.Source"/>), the 1-based line and column
+    /// (<see cref="StackFrameInfo.Position"/>), the span (<see cref="StackFrameInfo.Span"/>) and the function name; for code built from a syntax tree they are the original text's.
+    /// </summary>
+    /// <param name="error">An error object value.</param>
+    /// <param name="frame">The frame, when the value is an error with a script frame.</param>
+    /// <returns>False for anything else: a value that is not an error, or an error made by host code with no script running.</returns>
+    public static bool TryGetErrorPosition(JsValue error, out StackFrameInfo frame)
+    {
+        if (error.Ref is JsError e)
+        {
+            foreach (StackFrameInfo f in e.AllFrames())
+            {
+                if (!f.IsHost && !f.IsNative)
+                {
+                    frame = f;
+                    return true;
+                }
+            }
+        }
+
+        frame = null!;
+        return false;
     }
 
     // ---- creating values ------------------------------------------------------------------------

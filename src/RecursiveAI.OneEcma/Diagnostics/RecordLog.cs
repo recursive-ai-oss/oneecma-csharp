@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Syntax;
 using System.Buffers.Binary;
 using System.Text;
 
@@ -35,6 +36,19 @@ public sealed class RecordLog
 
     /// <summary>The size limit passed to the constructor.</summary>
     public int MaxBytes { get; }
+
+    /// <summary>
+    /// The syntax trees a host built in memory that the recorded run evaluated or loaded, in the order the events name them. The bytes of a log
+    /// refer to them by number, so a replay in the same process runs the same tree objects; a log read back from bytes has none, and a replay
+    /// of it stops at the first event that names one.
+    /// </summary>
+    internal List<BuiltUnit> Trees { get; } = [];
+
+    internal int AddTree(BuiltUnit unit)
+    {
+        Trees.Add(unit);
+        return Trees.Count - 1;
+    }
 
     /// <summary>Number of bytes of events recorded so far (without the 5-byte header).</summary>
     public int Length => _len;
@@ -564,6 +578,18 @@ internal enum LogTag : byte
     /// <summary>A stop request ended the run: the stop check's number shifted left by one, low bit set for a termination.</summary>
     Stop = 31,
 
+    /// <summary>An entry call: a syntax tree the host built was evaluated as a script. Its number in <see cref="RecordLog.Trees"/>.</summary>
+    TreeEval = 32,
+
+    /// <summary>An entry call: a syntax tree the host built was evaluated as an async function body. Its number in <see cref="RecordLog.Trees"/>.</summary>
+    TreeAsyncBody = 33,
+
+    /// <summary>An entry call: an async script cell given as text. The text and the file name.</summary>
+    Cell = 34,
+
+    /// <summary>An entry call: an async script cell given as a syntax tree the host built. Its number in <see cref="RecordLog.Trees"/>.</summary>
+    TreeCell = 35,
+
     /// <summary>The next or previous time zone transition the host reported.</summary>
     ZoneTransition = 40,
 }
@@ -575,13 +601,20 @@ internal sealed class LogReader
     private readonly int _end;
     private double _lastClock;
 
+    private readonly RecordLog _log;
+
     internal LogReader(RecordLog log)
     {
+        _log = log;
         _buf = log.Buffer;
         _end = log.Length;
     }
 
     internal int Pos { get; private set; }
+
+    /// <summary>The built tree an event names.</summary>
+    internal BuiltUnit Tree(int index)
+        => index >= 0 && index < _log.Trees.Count ? _log.Trees[index] : throw new ReplayDivergedException("the log names a syntax tree the host built in memory, and this log has no trees (a log read back from bytes cannot hold them)");
 
     internal void SeekTo(int pos) => Pos = pos;
 
@@ -715,8 +748,9 @@ internal sealed class LogReader
     {
         switch (t)
         {
-            case LogTag.Eval: case LogTag.AsyncBody: Str(); Str(); break;
+            case LogTag.Eval: case LogTag.AsyncBody: case LogTag.Cell: Str(); Str(); break;
             case LogTag.Module: Str(); break;
+            case LogTag.TreeEval: case LogTag.TreeAsyncBody: case LogTag.TreeCell: Varint(); break;
             case LogTag.Jobs: break;
             case LogTag.Await: Varint(); break;
             case LogTag.AwaitEnd: Next(); break;

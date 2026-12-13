@@ -354,6 +354,9 @@ internal sealed class FunctionCode
     internal ScopeInfo? FuncScope;
     internal bool HasParamExpressions;
     internal bool IsClassMember;
+
+    /// <summary>What the host attached to the node this code was compiled from (built trees only); null for parsed code.</summary>
+    internal HostInfo? Host;
     internal string ModuleId = "";
     internal bool AllowsNewTarget;
     internal bool AllowsSuperProperty;
@@ -755,4 +758,11 @@ internal sealed class Frame
 
         return "Object";
     }
+}
+
+/// <summary>Host data attached to a function or class node of a built tree, and for a class the data of its members.</summary>
+internal sealed class HostInfo
+{
+    internal object? Data;
+    internal ClassMemberInfo[]? Members;
 }

@@ -15,6 +15,7 @@ internal static class Program
           --suite <dir>           test262 checkout (default: $ONEECMA_TEST262, else $HOME/oneecma/test262/<pinned sha>)
           --mode fast|friendly    execution mode of the engine backend (default fast)
           --parse-only            only parse: negative parse-phase tests and positive parses
+          --via-factory           engine backend: parse each script and module, rebuild its tree through SyntaxFactory, and run the built tree
           --scope <file>          scope file (default: tools/test262/scope.txt)
           --documented <file>     documented failures (default: none)
           --jobs <n>              parallel tests (default: all cores)
@@ -30,7 +31,7 @@ internal static class Program
         var filters = new List<string>();
         string backendName = "engine";
         string? nodePath = null, suite = null, scopePath = null, docPath = null, jsonPath = null, failPath = null;
-        bool parseOnly = false, quiet = false;
+        bool parseOnly = false, quiet = false, viaFactory = false;
         var mode = ExecutionMode.Fast;
         int jobs = Environment.ProcessorCount, depth = 2;
         double timeout = 30;
@@ -57,6 +58,7 @@ internal static class Program
                         mode = Next() switch { "fast" => ExecutionMode.Fast, "friendly" => ExecutionMode.Friendly, _ => throw new ArgumentException("--mode is fast or friendly") };
                         break;
                     case "--parse-only": parseOnly = true; break;
+                    case "--via-factory": viaFactory = true; break;
                     case "--quiet": quiet = true; break;
                     case "-h" or "--help": Console.WriteLine(Usage); return 0;
                     default:
@@ -91,7 +93,7 @@ internal static class Program
         ITestBackend backend;
         switch (backendName)
         {
-            case "engine": backend = new EngineBackend(mode); break;
+            case "engine": backend = new EngineBackend(mode, viaFactory); break;
             case "node": backend = new NodeBackend(nodePath ?? "node"); break;
             default:
                 Console.Error.WriteLine("unknown backend " + backendName);
@@ -122,7 +124,15 @@ internal static class Program
         IReadOnlyList<TestResult> results = await new Runner(options, backend).RunAsync(cts.Token).ConfigureAwait(false);
 
         var report = new Report(results);
-        Console.Write(report.ToText(backend.Name + (parseOnly ? " (parse only)" : ""), depth));
+        Console.Write(report.ToText(backend.Name + (parseOnly ? " (parse only)" : "") + (viaFactory ? " (via factory)" : ""), depth));
+        if (viaFactory)
+        {
+            Console.WriteLine($"via factory: {FactoryRoute.Built} programs ran as built trees; {FactoryRoute.Lossy.Values.Sum()} tests with a syntax error took the text route because the recovered tree is a valid program:");
+            foreach (KeyValuePair<string, int> kv in FactoryRoute.Lossy.OrderByDescending(k => k.Value))
+            {
+                Console.WriteLine($"  {kv.Key}: {kv.Value}  e.g. {string.Join(", ", FactoryRoute.Samples[kv.Key])}");
+            }
+        }
 
         if (jsonPath is not null)
         {

@@ -13,10 +13,10 @@ public abstract class Node
     }
 
     /// <summary>Offset of the first code unit of the node.</summary>
-    public int Start { get; }
+    public int Start { get; internal set; }
 
     /// <summary>Offset one past the last code unit of the node.</summary>
-    public int End { get; }
+    public int End { get; internal set; }
 
     /// <summary>The node's kind, for switching without type tests.</summary>
     public abstract NodeKind Kind { get; }

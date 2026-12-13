@@ -499,6 +499,9 @@ public sealed class FunctionNode : Expression
 
     /// <summary>The body (or a nested arrow) contains a direct <c>eval</c> call.</summary>
     public bool HasDirectEval { get; }
+
+    /// <summary>An opaque value the host attached when it built the function (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the function values this node creates. A class constructor reports the value of its class instead.</summary>
+    public object? HostData { get; internal set; }
 }
 
 /// <summary>A class declaration or expression body.</summary>
@@ -527,6 +530,9 @@ public sealed class ClassNode : Expression
 
     /// <summary>The class scope: the inner name binding and the private names.</summary>
     public Scope Scope { get; }
+
+    /// <summary>An opaque value the host attached when it built the class (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the class constructor.</summary>
+    public object? HostData { get; internal set; }
 }
 
 /// <summary>A method, accessor or constructor in a class.</summary>
@@ -591,6 +597,9 @@ public sealed class PropertyDefinition : Node
 
     /// <summary>The scope the initializer runs in.</summary>
     public Scope? Scope { get; }
+
+    /// <summary>An opaque value the host attached when it built the field (null for parsed code); <c>JsRealm.TryGetClassMembers</c> reports it with the field.</summary>
+    public object? HostData { get; internal set; }
 }
 
 /// <summary>A <c>static { }</c> block in a class.</summary>

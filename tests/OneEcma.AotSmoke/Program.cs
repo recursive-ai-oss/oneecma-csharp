@@ -41,6 +41,43 @@ if (!repaired.Parses || repaired.Repairs.Count != 2
     return 1;
 }
 
+// A program built in memory: no JavaScript text is parsed. Positions point into the host's own original text.
+{
+    const string original = "let n: number = 40;\nn + 2";
+    var tree = RecursiveAI.OneEcma.Syntax.SyntaxFactory.Program(
+        [
+            RecursiveAI.OneEcma.Syntax.SyntaxFactory.VariableDeclaration(
+                RecursiveAI.OneEcma.Syntax.VarKind.Let,
+                [RecursiveAI.OneEcma.Syntax.SyntaxFactory.VariableDeclarator(RecursiveAI.OneEcma.Syntax.SyntaxFactory.Identifier("n", new Span(4, 5)), RecursiveAI.OneEcma.Syntax.SyntaxFactory.NumberLiteral(40, new Span(17, 19)), new Span(4, 19))],
+                new Span(0, 20)),
+            RecursiveAI.OneEcma.Syntax.SyntaxFactory.ExpressionStatement(
+                RecursiveAI.OneEcma.Syntax.SyntaxFactory.BinaryExpression(
+                    RecursiveAI.OneEcma.Syntax.BinaryOp.Add,
+                    RecursiveAI.OneEcma.Syntax.SyntaxFactory.Identifier("n", new Span(20, 21)),
+                    RecursiveAI.OneEcma.Syntax.SyntaxFactory.NumberLiteral(2, new Span(24, 25)),
+                    new Span(20, 25)),
+                null,
+                new Span(20, 25)),
+        ],
+        false,
+        new Span(0, original.Length));
+    var builtEngine = new ScriptEngine();
+    JsValue builtResult = builtEngine.Evaluate(tree, new SourceText(original, "smoke.ts"));
+    if (builtEngine.ToDisplayString(builtResult) != "42")
+    {
+        Console.Error.WriteLine("smoke: built tree gave " + builtEngine.ToDisplayString(builtResult));
+        return 1;
+    }
+
+    var bad = RecursiveAI.OneEcma.Syntax.SyntaxFactory.Program([RecursiveAI.OneEcma.Syntax.SyntaxFactory.ReturnStatement(null, new Span(0, 6))], false, new Span(0, original.Length));
+    IReadOnlyList<Diagnostic> refused = ScriptEngine.Check(bad, new SourceText(original, "smoke.ts"));
+    if (refused.Count != 1 || refused[0].Headline != "Illegal return statement" || refused[0].Source.Name != "smoke.ts")
+    {
+        Console.Error.WriteLine("smoke: built tree with a return at the top was not refused");
+        return 1;
+    }
+}
+
 // JSON report and source map: a one-segment map sends the error in generated code back to the original file.
 string json = DiagnosticJson.Render(errors);
 if (!json.StartsWith("{\"version\":1,\"format\":\"oneecma.report\"", StringComparison.Ordinal) || !json.Contains("\"headline\":\"Unexpected token ';'\"", StringComparison.Ordinal))
