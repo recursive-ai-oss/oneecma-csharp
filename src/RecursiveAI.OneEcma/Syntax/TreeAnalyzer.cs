@@ -57,6 +57,9 @@ internal sealed partial class TreeAnalyzer : IEarlyErrorSink
     private bool _useStrictFound;
     private int _useStrictStart = -1;
     private int _depth;
+
+    /// <summary>True while the parameters of an arrow function written with parentheses are visited: the parser reads them as an expression first, so a parameter named <c>arguments</c> counts as a use of it.</summary>
+    private bool _coverParams;
     private int _steps;
     private FunctionNode? _asyncBody;
     private Dictionary<string, Span>? _exportedNames;

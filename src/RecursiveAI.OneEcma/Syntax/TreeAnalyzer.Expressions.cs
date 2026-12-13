@@ -518,7 +518,7 @@ internal sealed partial class TreeAnalyzer
         return chain.Start;
     }
 
-    private Expression VisitAssignment(AssignmentExpression a)
+    private AssignmentExpression VisitAssignment(AssignmentExpression a)
     {
         Node target;
         if (a.Operator == AssignOp.Assign)
@@ -616,7 +616,7 @@ internal sealed partial class TreeAnalyzer
                         return Finish(apt, left, right);
                     }
 
-                case ArrayLiteral or ObjectLiteral:
+                case ArrayLiteral { IsParenthesized: false } or ObjectLiteral { IsParenthesized: false }:
                     Invalid(t, "the target of a destructuring assignment is an " + (t is ArrayLiteral ? "ArrayPattern" : "ObjectPattern") + ", not a " + t.Kind);
                     return t;
                 case Expression e:
@@ -897,7 +897,7 @@ internal sealed partial class TreeAnalyzer
         return (Expression)FinishList(ol, kids);
     }
 
-    private Node VisitObjectProperty(Property p, ref bool seenProto, ref bool protoReported)
+    private Property VisitObjectProperty(Property p, ref bool seenProto, ref bool protoReported)
     {
         Node key = p.Computed ? VisitExpr((Expression)p.Key) : p.Key;
         Node value;

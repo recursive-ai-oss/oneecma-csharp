@@ -93,6 +93,7 @@ internal static class Messages
     internal const string SuperUnexpected = "'super' keyword unexpected here";
     internal const string NewTargetUnexpected = "new.target expression is not allowed here";
     internal const string ImportMetaOutsideModule = "Cannot use 'import.meta' outside a module";
+    internal const string IllFormedExportName = "Invalid module export name: contains unpaired surrogate";
     internal const string ImportOutsideModule = "Cannot use import statement outside a module";
     internal const string ArgumentsInClassField = "'arguments' is not allowed in class field initializer or static initialization block";
     internal const string YieldInParameter = "Yield expression not allowed in formal parameter";

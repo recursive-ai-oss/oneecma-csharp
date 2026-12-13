@@ -14,6 +14,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OneEcma.Tests" />
     <InternalsVisibleTo Include="OneEcma.AotSmoke" />
+    <InternalsVisibleTo Include="oneecma-test262" />
     <InternalsVisibleTo Include="OneEcma.Fuzz" />
     <InternalsVisibleTo Include="OneEcma.Benchmarks" />
   </ItemGroup>

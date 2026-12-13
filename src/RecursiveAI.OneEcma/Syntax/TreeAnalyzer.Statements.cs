@@ -144,7 +144,7 @@ internal sealed partial class TreeAnalyzer
         return new BlockStatement(b.Start, b.End, body, scope);
     }
 
-    private Node VisitVariableStatement(VariableDeclaration vd, StmtCtx ctx)
+    private VariableDeclaration VisitVariableStatement(VariableDeclaration vd, StmtCtx ctx)
     {
         if (ctx != StmtCtx.List)
         {
@@ -375,7 +375,7 @@ internal sealed partial class TreeAnalyzer
         return result;
     }
 
-    private Node VisitFor(ForStatement fs)
+    private ForStatement VisitFor(ForStatement fs)
     {
         Scope forScope = PushScope(ScopeKind.For, fs.Start);
         try
@@ -531,7 +531,7 @@ internal sealed partial class TreeAnalyzer
         return stmt;
     }
 
-    private Node VisitLabeled(LabeledStatement ls, StmtCtx ctx)
+    private LabeledStatement VisitLabeled(LabeledStatement ls, StmtCtx ctx)
     {
         Identifier label = ls.Label;
 
@@ -559,7 +559,7 @@ internal sealed partial class TreeAnalyzer
         return Finish(ls, label, body);
     }
 
-    private Node VisitTry(TryStatement ts)
+    private TryStatement VisitTry(TryStatement ts)
     {
         BlockStatement block = VisitBlock(ts.Block);
         CatchClause? handler = null;
@@ -595,7 +595,7 @@ internal sealed partial class TreeAnalyzer
         return new TryStatement(ts.Start, ts.End, block, handler, finalizer);
     }
 
-    private Node VisitSwitch(SwitchStatement sw)
+    private SwitchStatement VisitSwitch(SwitchStatement sw)
     {
         Expression disc = VisitExpr(sw.Discriminant);
         Scope scope = PushScope(ScopeKind.Switch, disc.End);

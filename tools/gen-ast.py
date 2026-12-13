@@ -171,6 +171,14 @@ def cam(f):
     return f[0].lower() + f[1:]
 
 
+KW = {'object','class','default','event','params','base','operator','checked','string','namespace'}
+
+
+def cv(f):
+    c = cam(f)
+    return '@' + c if c in KW else c
+
+
 def fname(name):
     return {'FunctionNode': 'Function', 'ClassNode': 'Class'}.get(name, name)
 
@@ -329,11 +337,11 @@ for name, base, doc, fields in N:
         if is_node_t(t):
             e, islist = elem(t)
             if islist:
-                lines.append(f'                {e}[] {cam(fn)} = Take<{e}>(kids, ref i, n.{fn}.Count);')
-                args.append(cam(fn))
+                lines.append(f'                {e}[] {cv(fn)} = Take<{e}>(kids, ref i, n.{fn}.Count);')
+                args.append(cv(fn))
             else:
-                lines.append(f'                {t} {cam(fn)} = kids[i++] as {t.rstrip("?")}{"?" if t.endswith("?") else ""}{"" if t.endswith("?") else ""}' + ('' if t.endswith('?') else ' ?? throw new InvalidOperationException()') + ';')
-                args.append(cam(fn))
+                lines.append(f'                {t} {cv(fn)} = kids[i++] as {t.rstrip("?")}' + ('' if t.endswith('?') else ' ?? throw new InvalidOperationException()') + ';')
+                args.append(cv(fn))
         else:
             args.append(f'n.{fn}')
     init = ' { IsParenthesized = n.IsParenthesized }' if base == E else ''

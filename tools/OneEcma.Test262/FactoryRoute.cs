@@ -21,6 +21,13 @@ internal static class FactoryRoute
     /// <summary>The number of programs, scripts and modules, that ran as built trees.</summary>
     internal static int Built;
 
+    /// <summary>With <c>--oracle</c>, every rebuilt tree is also checked by the reference route (write as text, parse) and the two answers are compared.</summary>
+    internal static bool Oracle;
+
+    internal static int OracleAgreed;
+    internal static int OracleSpanDiffs;
+    internal static ConcurrentQueue<string> OracleDisagreements { get; } = new();
+
     /// <summary>The program to run as a tree, or null when the text route must be used (no buildable tree, or a recovered tree that lost its error).</summary>
     internal static Syntax.Program? Rebuild(string text, string name, ParseGoal goal, CancellationToken ct)
     {
@@ -33,6 +40,23 @@ internal static class FactoryRoute
         catch (NotSupportedException)
         {
             return null;
+        }
+
+        if (Oracle && !parsed.HasErrors)
+        {
+            OracleOutcome o = TreeOracleCheck.Compare(built, new SourceText(text, name), goal, ct);
+            if (o.Agree && o.Errors == 0)
+            {
+                Interlocked.Increment(ref OracleAgreed);
+                if (o.SpansDiffer)
+                {
+                    Interlocked.Increment(ref OracleSpanDiffs);
+                }
+            }
+            else if (OracleDisagreements.Count < 200)
+            {
+                OracleDisagreements.Enqueue(name + ": " + (o.Difference ?? "the direct analysis refused a program that parses"));
+            }
         }
 
         if (parsed.HasErrors && ScriptEngine.Check(built, new SourceText(text, name), goal, ct).Count == 0)

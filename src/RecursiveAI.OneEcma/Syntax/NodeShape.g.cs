@@ -492,9 +492,9 @@ internal static class NodeShape
 
             case MemberExpression n:
             {
-                Expression object = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Expression @object = kids[i++] as Expression ?? throw new InvalidOperationException();
                 Node property = kids[i++] as Node ?? throw new InvalidOperationException();
-                return new MemberExpression(n.Start, n.End, object, property, n.Computed, n.IsOptional) { IsParenthesized = n.IsParenthesized };
+                return new MemberExpression(n.Start, n.End, @object, property, n.Computed, n.IsOptional) { IsParenthesized = n.IsParenthesized };
             }
 
             case ChainExpression n:
@@ -517,7 +517,7 @@ internal static class NodeShape
 
             case YieldExpression n:
             {
-                Expression? argument = kids[i++] as Expression?;
+                Expression? argument = kids[i++] as Expression;
                 return new YieldExpression(n.Start, n.End, argument, n.IsDelegate) { IsParenthesized = n.IsParenthesized };
             }
 
@@ -530,7 +530,7 @@ internal static class NodeShape
             case ImportCall n:
             {
                 Expression source = kids[i++] as Expression ?? throw new InvalidOperationException();
-                Expression? options = kids[i++] as Expression?;
+                Expression? options = kids[i++] as Expression;
                 return new ImportCall(n.Start, n.End, source, options) { IsParenthesized = n.IsParenthesized };
             }
 
@@ -568,7 +568,7 @@ internal static class NodeShape
             case VariableDeclarator n:
             {
                 Node id = kids[i++] as Node ?? throw new InvalidOperationException();
-                Expression? init = kids[i++] as Expression?;
+                Expression? init = kids[i++] as Expression;
                 return new VariableDeclarator(n.Start, n.End, id, init);
             }
 
@@ -582,7 +582,7 @@ internal static class NodeShape
             {
                 Expression test = kids[i++] as Expression ?? throw new InvalidOperationException();
                 Node consequent = kids[i++] as Node ?? throw new InvalidOperationException();
-                Node? alternate = kids[i++] as Node?;
+                Node? alternate = kids[i++] as Node;
                 return new IfStatement(n.Start, n.End, test, consequent, alternate);
             }
 
@@ -602,19 +602,19 @@ internal static class NodeShape
 
             case ReturnStatement n:
             {
-                Expression? argument = kids[i++] as Expression?;
+                Expression? argument = kids[i++] as Expression;
                 return new ReturnStatement(n.Start, n.End, argument);
             }
 
             case BreakStatement n:
             {
-                Identifier? label = kids[i++] as Identifier?;
+                Identifier? label = kids[i++] as Identifier;
                 return new BreakStatement(n.Start, n.End, label);
             }
 
             case ContinueStatement n:
             {
-                Identifier? label = kids[i++] as Identifier?;
+                Identifier? label = kids[i++] as Identifier;
                 return new ContinueStatement(n.Start, n.End, label);
             }
 
@@ -627,14 +627,14 @@ internal static class NodeShape
             case TryStatement n:
             {
                 BlockStatement block = kids[i++] as BlockStatement ?? throw new InvalidOperationException();
-                CatchClause? handler = kids[i++] as CatchClause?;
-                BlockStatement? finalizer = kids[i++] as BlockStatement?;
+                CatchClause? handler = kids[i++] as CatchClause;
+                BlockStatement? finalizer = kids[i++] as BlockStatement;
                 return new TryStatement(n.Start, n.End, block, handler, finalizer);
             }
 
             case SwitchCase n:
             {
-                Expression? test = kids[i++] as Expression?;
+                Expression? test = kids[i++] as Expression;
                 Node[] consequent = Take<Node>(kids, ref i, n.Consequent.Count);
                 return new SwitchCase(n.Start, n.End, test, consequent);
             }
@@ -648,15 +648,15 @@ internal static class NodeShape
 
             case WithStatement n:
             {
-                Expression object = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Expression @object = kids[i++] as Expression ?? throw new InvalidOperationException();
                 Node body = kids[i++] as Node ?? throw new InvalidOperationException();
-                return new WithStatement(n.Start, n.End, object, body);
+                return new WithStatement(n.Start, n.End, @object, body);
             }
 
             case ClassDeclaration n:
             {
-                ClassNode class = kids[i++] as ClassNode ?? throw new InvalidOperationException();
-                return new ClassDeclaration(n.Start, n.End, class);
+                ClassNode @class = kids[i++] as ClassNode ?? throw new InvalidOperationException();
+                return new ClassDeclaration(n.Start, n.End, @class);
             }
 
             case ImportDeclaration n:
@@ -669,7 +669,7 @@ internal static class NodeShape
 
             case ImportSpecifier n:
             {
-                Node? imported = kids[i++] as Node?;
+                Node? imported = kids[i++] as Node;
                 Identifier local = kids[i++] as Identifier ?? throw new InvalidOperationException();
                 return new ImportSpecifier(n.Start, n.End, n.SpecifierKind, imported, local);
             }
@@ -683,9 +683,9 @@ internal static class NodeShape
 
             case ExportNamedDeclaration n:
             {
-                Node? declaration = kids[i++] as Node?;
+                Node? declaration = kids[i++] as Node;
                 ExportSpecifier[] specifiers = Take<ExportSpecifier>(kids, ref i, n.Specifiers.Count);
-                StringLiteral? source = kids[i++] as StringLiteral?;
+                StringLiteral? source = kids[i++] as StringLiteral;
                 ImportAttribute[] attributes = Take<ImportAttribute>(kids, ref i, n.Attributes.Count);
                 return new ExportNamedDeclaration(n.Start, n.End, declaration, specifiers, source, attributes);
             }
@@ -705,7 +705,7 @@ internal static class NodeShape
 
             case ExportAllDeclaration n:
             {
-                Node? exported = kids[i++] as Node?;
+                Node? exported = kids[i++] as Node;
                 StringLiteral source = kids[i++] as StringLiteral ?? throw new InvalidOperationException();
                 ImportAttribute[] attributes = Take<ImportAttribute>(kids, ref i, n.Attributes.Count);
                 return new ExportAllDeclaration(n.Start, n.End, exported, source, attributes);
