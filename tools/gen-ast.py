@@ -150,7 +150,7 @@ DEFAULTS = {
     ('SwitchStatement', 'Scope'): 'new Scope(ScopeKind.Switch, null, span.Start)',
     ('Program', 'Scope'): 'new Scope(@isModule ? ScopeKind.Module : ScopeKind.Global, null, span.Start)',
     ('Program', 'IsStrict'): '@isModule',
-    ('CallExpression', 'IsDirectEvalCandidate'): '@callee is global::RecursiveAI.OneEcma.Syntax.Identifier { Name: "eval" }',
+    ('CallExpression', 'IsDirectEvalCandidate'): '@callee is global::RecursiveAI.OneEcma.Syntax.Identifier { Name: "eval", IsParenthesized: false }',
     ('FunctionDeclaration', 'IsAnnexBHoisted'): 'false',
 }
 
@@ -313,6 +313,32 @@ for name, base, doc, fields in N:
     if cs:
         sw(f'            case {name} n:\n' + ''.join(cs) + '                break;\n')
 sw('        }\n    }\n')
+# Rebuild: a node of a kind with no derived fields, made again over new children (the analyzer's copy of a tree).
+DERIVED = {'FunctionNode', 'ClassNode', 'PropertyDefinition', 'StaticBlock', 'BlockStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'CatchClause', 'SwitchStatement', 'Program', 'FunctionDeclaration', 'CallExpression'}
+sw('    private static T[] Take<T>(IReadOnlyList<Node?> kids, ref int i, int count)\n    {\n        var result = new T[count];\n        for (int j = 0; j < count; j++)\n        {\n            result[j] = kids[i + j] is T t ? t : default!;\n        }\n\n        i += count;\n        return result;\n    }\n')
+sw('    /// <summary>Makes a node of the same kind and scalars as <paramref name="node"/> over new children given in the order of <see cref="Children"/>; kinds that carry analysis results are made by the analyzer.</summary>')
+sw('    internal static Node Rebuild(Node node, IReadOnlyList<Node?> kids)\n    {\n        int i = 0;\n        switch (node)\n        {')
+for name, base, doc, fields in N:
+    if name in DERIVED or name in NO_FACTORY:
+        continue
+    if not any(is_node_t(t) for t, fn, d in fields):
+        continue
+    lines = []
+    args = ['n.Start', 'n.End']
+    for t, fn, d in fields:
+        if is_node_t(t):
+            e, islist = elem(t)
+            if islist:
+                lines.append(f'                {e}[] {cam(fn)} = Take<{e}>(kids, ref i, n.{fn}.Count);')
+                args.append(cam(fn))
+            else:
+                lines.append(f'                {t} {cam(fn)} = kids[i++] as {t.rstrip("?")}{"?" if t.endswith("?") else ""}{"" if t.endswith("?") else ""}' + ('' if t.endswith('?') else ' ?? throw new InvalidOperationException()') + ';')
+                args.append(cam(fn))
+        else:
+            args.append(f'n.{fn}')
+    init = ' { IsParenthesized = n.IsParenthesized }' if base == E else ''
+    sw(f'            case {name} n:\n            {{\n' + '\n'.join(lines) + ('\n' if lines else '') + f'                return new {name}({", ".join(args)}){init};\n            }}\n')
+sw('        }\n\n        return node;\n    }\n')
 sw('    /// <summary>True when two nodes of the same kind agree in every literal and flag a caller writes (not in what analysis derives).</summary>')
 sw('    internal static bool SameScalars(Node a, Node b)\n    {\n        switch (a)\n        {')
 for name, base, doc, fields in N:

@@ -8,72 +8,14 @@ internal sealed partial class Parser
 {
     private const BindingKind NoDeclare = (BindingKind)255;
 
-    private sealed class ClassCtx
-    {
-        internal Dictionary<string, PrivateKind> Declared { get; } = new(StringComparer.Ordinal);
-
-        internal List<(string Name, Span Span)> Refs { get; } = [];
-
-        internal bool IsOuterEval { get; init; }
-    }
-
     private readonly List<ClassCtx> _classes = [];
     private int _useStrictStart = -1;
 
     // ---- private names ---------------------------------------------------------------------
 
-    private void RecordPrivateReference(string name, Span span)
-    {
-        if (_classes.Count == 0)
-        {
-            ReportSpan("undeclared-private", Messages.Format(Messages.UndeclaredPrivate, "#" + name), span);
-            return;
-        }
+    private void RecordPrivateReference(string name, Span span) => ClassCtx.RecordReference(_classes, name, span, this);
 
-        _classes[^1].Refs.Add((name, span));
-    }
-
-    private void ResolvePrivateNamesAtEnd()
-    {
-        if (_classes.Count == 1 && _classes[0].IsOuterEval)
-        {
-            foreach (var (name, span) in _classes[0].Refs)
-            {
-                if (!_classes[0].Declared.ContainsKey(name))
-                {
-                    ReportSpan("undeclared-private", Messages.Format(Messages.UndeclaredPrivate, "#" + name), span);
-                }
-            }
-        }
-    }
-
-    private void DeclarePrivate(ClassCtx ctx, string name, PrivateKind kind, Span span)
-    {
-        if (name == "constructor")
-        {
-            ReportSpan("private-constructor", "Classes may not have a private field named '#constructor'", span);
-            return;
-        }
-
-        if (ctx.Declared.TryGetValue(name, out PrivateKind existing))
-        {
-            // 15.7.1: a getter and a setter of the same staticness may share a name.
-            bool pair = (existing, kind) is (PrivateKind.Getter, PrivateKind.Setter) or (PrivateKind.Setter, PrivateKind.Getter)
-                or (PrivateKind.StaticGetter, PrivateKind.StaticSetter) or (PrivateKind.StaticSetter, PrivateKind.StaticGetter);
-            if (!pair)
-            {
-                ReportSpan("redeclaration", Messages.Format(Messages.DuplicateBinding, "#" + name), span);
-            }
-            else
-            {
-                ctx.Declared[name] = PrivateKind.Method; // both halves present: no further accessor may join
-            }
-
-            return;
-        }
-
-        ctx.Declared[name] = kind;
-    }
+    private void ResolvePrivateNamesAtEnd() => ClassCtx.ResolveAtEnd(_classes, this);
 
     // ---- cover grammar support -------------------------------------------------------------
 
@@ -777,68 +719,7 @@ internal sealed partial class Parser
 
     // 15.2.1 / 15.3.1 / 15.4.1 etc.: early errors that depend on the final strictness of the body.
     private void CheckParameterList(List<Node> paramsList, List<Identifier> bound, bool simple, bool allowDuplicates, bool viaDirective, bool useStrict, bool strictNow, Identifier? functionName, int useStrictStart)
-    {
-        if (useStrict && !simple)
-        {
-            int p = useStrictStart >= 0 ? useStrictStart : paramsList[0].Start;
-            Report("use-strict-non-simple", Messages.UseStrictNonSimple, p, p + 12);
-        }
-
-        if (!allowDuplicates && bound.Count > 1)
-        {
-            if (bound.Count <= 8)
-            {
-                for (int i = 1; i < bound.Count; i++)
-                {
-                    for (int j = 0; j < i; j++)
-                    {
-                        if (bound[i].Name == bound[j].Name)
-                        {
-                            Report("duplicate-parameter", Messages.DuplicateParameter, bound[i].Start, bound[i].End);
-                            j = i;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (Identifier id in bound)
-                {
-                    if (!seen.Add(id.Name))
-                    {
-                        Report("duplicate-parameter", Messages.DuplicateParameter, id.Start, id.End);
-                    }
-                }
-            }
-        }
-
-        if (viaDirective && strictNow)
-        {
-            // The parameter names and function name were accepted while the code was still sloppy.
-            foreach (Identifier id in bound)
-            {
-                CheckStrictBindingName(id);
-            }
-
-            if (functionName is not null)
-            {
-                CheckStrictBindingName(functionName);
-            }
-        }
-    }
-
-    private void CheckStrictBindingName(Identifier id)
-    {
-        if (id.Name is "eval" or "arguments")
-        {
-            Report("strict-eval-arguments", Messages.UnexpectedEvalOrArguments, id.Start, id.End);
-        }
-        else if (Keywords.IsStrictReserved(id.Name))
-        {
-            Report("strict-reserved-word", Messages.UnexpectedStrictReserved, id.Start, id.End);
-        }
-    }
+        => ParameterRules.Check(paramsList.Count > 0 ? paramsList[0].Start : 0, bound, simple, allowDuplicates, viaDirective, useStrict, strictNow, functionName, useStrictStart, this);
 
     // ---- binding patterns ------------------------------------------------------------------
 
@@ -1058,50 +939,7 @@ internal sealed partial class Parser
         return new ObjectPattern(start, _prevEnd, props);
     }
 
-    /// <summary>Collects the identifiers a pattern binds (ECMA-262 8.2.1 BoundNames), in source order.</summary>
-    private static void CollectBoundIdentifiers(Node n, List<Identifier> into)
-    {
-        switch (n)
-        {
-            case Identifier id:
-                if (id.Name.Length > 0)
-                {
-                    into.Add(id);
-                }
-
-                break;
-            case AssignmentPattern ap:
-                CollectBoundIdentifiers(ap.Left, into);
-                break;
-            case RestElement re:
-                CollectBoundIdentifiers(re.Argument, into);
-                break;
-            case ArrayPattern arr:
-                foreach (Node? e in arr.Elements)
-                {
-                    if (e is not null)
-                    {
-                        CollectBoundIdentifiers(e, into);
-                    }
-                }
-
-                break;
-            case ObjectPattern obj:
-                foreach (Node p in obj.Properties)
-                {
-                    if (p is Property prop)
-                    {
-                        CollectBoundIdentifiers(prop.Value, into);
-                    }
-                    else
-                    {
-                        CollectBoundIdentifiers(p, into);
-                    }
-                }
-
-                break;
-        }
-    }
+    private static void CollectBoundIdentifiers(Node n, List<Identifier> into) => ParameterRules.CollectBound(n, into);
 
     // ---- reinterpreting expressions as patterns (cover grammar) -----------------------------
 
@@ -1551,23 +1389,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBrace);
-        _classes.RemoveAt(_classes.Count - 1);
-        foreach (var (name, span) in ctx.Refs)
-        {
-            if (ctx.Declared.ContainsKey(name))
-            {
-                continue;
-            }
-
-            if (_classes.Count > 0)
-            {
-                _classes[^1].Refs.Add((name, span));
-            }
-            else
-            {
-                ReportSpan("undeclared-private", Messages.Format(Messages.UndeclaredPrivate, "#" + name), span);
-            }
-        }
+        ClassCtx.EndClass(_classes, ctx, this);
 
         PopScope();
         _strict = savedStrict;
@@ -1695,7 +1517,7 @@ internal sealed partial class Parser
                     (_, false) => PrivateKind.Method,
                     _ => PrivateKind.StaticMethod,
                 };
-                DeclarePrivate(ctx, pk.Name, pkind, pk.Span);
+                ctx.Declare(pk.Name, pkind, pk.Span, this);
             }
 
             FunctionNode f = ParseFunctionRest(methodStart, null, isAsync, isGen, flavor, isExpression: true);
@@ -1714,7 +1536,7 @@ internal sealed partial class Parser
 
         if (key is PrivateIdentifier fk)
         {
-            DeclarePrivate(ctx, fk.Name, isStatic ? PrivateKind.StaticField : PrivateKind.Field, fk.Span);
+            ctx.Declare(fk.Name, isStatic ? PrivateKind.StaticField : PrivateKind.Field, fk.Span, this);
         }
 
         Expression? init = null;

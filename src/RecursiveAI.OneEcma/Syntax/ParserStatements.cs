@@ -6,45 +6,6 @@ namespace RecursiveAI.OneEcma.Syntax;
 
 internal sealed partial class Parser
 {
-    private sealed class LabelInfo
-    {
-        internal required string Name { get; init; }
-
-        internal bool IsLoop { get; set; }
-
-        internal int LabelStart { get; init; }
-
-        internal int BodyStart { get; init; }
-    }
-
-    /// <summary>Per-function parse state: what the enclosing function allows and what its body used.</summary>
-    private sealed class FnState
-    {
-        internal FnState? Parent;
-        internal bool IsAsync;
-        internal bool IsGenerator;
-        internal bool IsArrow;
-        internal bool CanReturn;
-        internal bool AllowSuperProperty;
-        internal bool AllowSuperCall;
-        internal bool AllowNewTarget;
-        internal bool InClassFieldInit;
-        internal bool InStaticBlock;
-        internal bool UsesThis;
-        internal bool UsesArguments;
-        internal bool HasDirectEval;
-        internal List<LabelInfo>? Labels;
-        internal int LoopDepth;
-        internal int BreakDepth;
-        internal bool InParameters;
-
-        // First offsets of `yield` / `await` expressions and of `await` used as an identifier, for the
-        // arrow-parameter cover grammar (ECMA-262 15.3.1 Early Errors).
-        internal int YieldPos = -1;
-        internal int AwaitPos = -1;
-        internal int AwaitIdentPos = -1;
-    }
-
     private enum StmtCtx
     {
         /// <summary>A StatementListItem: declarations allowed.</summary>
