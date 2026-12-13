@@ -12,7 +12,7 @@ public sealed record HostModule(string Id, string Source)
     /// Creates a module from a syntax tree built with <see cref="Syntax.SyntaxFactory"/>. The engine validates the tree as it would parse text
     /// (scope analysis and every early error), and reports use <paramref name="original"/> for snippets, file names and positions.
     /// </summary>
-    /// <param name="id">The resolved identity, as for the text form. It is also the file name of reports, so <paramref name="original"/> is named by it.</param>
+    /// <param name="id">The resolved identity, as for the text form. Reports name the file by <paramref name="original"/>'s <see cref="Text.SourceText.Name"/>.</param>
     /// <param name="tree">A module tree: <see cref="Syntax.Program.IsModule"/> is true.</param>
     /// <param name="original">The text the tree's spans are offsets into, such as the TypeScript file the tree came from.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
