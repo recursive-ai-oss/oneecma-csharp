@@ -13,7 +13,7 @@ internal sealed class ParseAbortException : Exception
 /// The recovering parser: recursive descent over <see cref="Lexer"/> tokens that records every syntax error,
 /// continues after it, and builds scopes and checks the early errors of ECMA-262 as it goes.
 /// </summary>
-internal sealed partial class Parser
+internal sealed partial class Parser : IEarlyErrorSink
 {
     private readonly SourceText _src;
     private readonly string _s;
@@ -424,8 +424,7 @@ internal sealed partial class Parser
 
     private Scope PushScope(ScopeKind kind, int start)
     {
-        var s = new Scope(kind, _scope, start) { IsStrict = _strict };
-        _scope?.Children.Add(s);
+        Scope s = ScopeRules.Push(_scope, kind, start, _strict);
         _scope = s;
         return s;
     }
@@ -433,30 +432,19 @@ internal sealed partial class Parser
     private void PopScope()
     {
         Scope s = _scope;
-        if (s.HoistCandidates is not null)
-        {
-            ResolveAnnexBHoisting(s);
-        }
-
+        ScopeRules.Close(s);
         _scope = s.Parent!;
     }
 
     private void MarkDirectEval()
     {
-        for (Scope? s = _scope; s is not null && !s.ContainsDirectEval; s = s.Parent)
-        {
-            s.ContainsDirectEval = true;
-        }
-
-        for (FnState? f = _fn; f is not null; f = f.Parent)
-        {
-            f.HasDirectEval = true;
-            if (!f.IsArrow)
-            {
-                break;
-            }
-        }
+        ScopeRules.MarkDirectEval(_scope);
+        _fn.MarkDirectEval();
     }
+
+    void IEarlyErrorSink.EarlyError(string code, string message, int start, int end) => Report(code, message, start, end);
+
+    void IEarlyErrorSink.Redeclared(string name, Span span, Binding? first) => Redeclared(name, span, first);
 
     private void Redeclared(string name, Span span, Binding? first)
     {
@@ -469,207 +457,13 @@ internal sealed partial class Parser
     }
 
     /// <summary>Declares a let, const, class or import binding in the current scope (ECMA-262 14.2.1, 15.1.1 and the matching Early Errors).</summary>
-    private Binding? DeclareLexical(string name, BindingKind kind, Span span)
-    {
-        Scope s = _scope;
-        Binding? existing = s.Lookup(name);
-        if (existing is not null)
-        {
-            Redeclared(name, span, existing);
-            return null;
-        }
-
-        if (s.VarThrough is { } through && through.Contains(name))
-        {
-            Redeclared(name, span, null);
-            return null;
-        }
-
-        return s.Add(name, kind, span);
-    }
+    private Binding? DeclareLexical(string name, BindingKind kind, Span span) => ScopeRules.DeclareLexical(_scope, name, kind, span, this);
 
     /// <summary>Declares a <c>var</c> (ECMA-262 14.3.2 Early Errors: no clash with lexical names of any enclosing block up to the function).</summary>
-    private void DeclareVar(string name, Span span, bool forOfHead = false)
-    {
-        for (Scope s = _scope; ; s = s.Parent!)
-        {
-            Binding? existing = s.Lookup(name);
-            if (s.IsVarScope)
-            {
-                if (existing is null)
-                {
-                    s.Add(name, BindingKind.Var, span);
-                }
-                else if (existing.IsLexical)
-                {
-                    Redeclared(name, span, existing);
-                }
-                else if (existing.Kind == BindingKind.Parameter)
-                {
-                    existing.AlsoVar = true;
-                }
+    private void DeclareVar(string name, Span span, bool forOfHead = false) => ScopeRules.DeclareVar(_scope, name, span, forOfHead, this);
 
-                return;
-            }
-
-            if (existing is not null)
-            {
-                // B.3.4: var may redeclare a simple catch parameter, except as the head of a for-of.
-                if (existing.Kind == BindingKind.CatchParameter && s.SimpleCatchParameter && !forOfHead)
-                {
-                    // allowed
-                }
-                else
-                {
-                    Redeclared(name, span, existing);
-                    return;
-                }
-            }
-
-            (s.VarThrough ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
-        }
-    }
-
-    private void DeclareParameter(string name, Span span)
-    {
-        // Duplicates are checked after the body is known (they depend on strictness and parameter kinds).
-        _scope.Add(name, BindingKind.Parameter, span);
-    }
+    private void DeclareParameter(string name, Span span) => ScopeRules.DeclareParameter(_scope, name, span);
 
     /// <summary>Declares a function declaration's name according to where it appears.</summary>
-    private void DeclareFunctionName(FunctionDeclaration decl, string name, Span span, bool isPlain)
-    {
-        Scope s = _scope;
-        if (s.IsVarScope && s.Kind != ScopeKind.Module)
-        {
-            Binding? existing = s.Lookup(name);
-            if (existing is null)
-            {
-                existing = s.Add(name, BindingKind.Function, span);
-            }
-            else if (existing.IsLexical)
-            {
-                Redeclared(name, span, existing);
-                return;
-            }
-            else if (existing.Kind == BindingKind.Var)
-            {
-                existing.Kind = BindingKind.Function;
-            }
-            else if (existing.Kind == BindingKind.Parameter)
-            {
-                existing.AlsoVar = true;
-            }
-
-            if (existing.Kind == BindingKind.Function)
-            {
-                existing.FunctionDeclaration = decl;
-            }
-
-            return;
-        }
-
-        Binding? prior = s.Lookup(name);
-        if (prior is not null)
-        {
-            // B.3.2.4: in sloppy code two plain function declarations may share a name in one block.
-            if (!(prior.Kind == BindingKind.LexicalFunction && prior.FunctionDeclaration is not null && !_strict && isPlain && IsPlainFunction(prior.FunctionDeclaration) && s.Kind != ScopeKind.Module))
-            {
-                Redeclared(name, span, prior);
-                return;
-            }
-
-            prior.FunctionDeclaration = decl;
-        }
-        else
-        {
-            if (s.VarThrough is { } through && through.Contains(name))
-            {
-                Redeclared(name, span, null);
-                return;
-            }
-
-            Binding b = s.Add(name, BindingKind.LexicalFunction, span);
-            b.FunctionDeclaration = decl;
-        }
-
-        if (!_strict && isPlain && s.Kind != ScopeKind.Module)
-        {
-            Scope v = s;
-            while (!v.IsVarScope)
-            {
-                v = v.Parent!;
-            }
-
-            (v.HoistCandidates ??= []).Add((decl, s, name, span));
-        }
-    }
-
-    private static bool IsPlainFunction(FunctionDeclaration d) => !d.Function.IsAsync && !d.Function.IsGenerator;
-
-    // B.3.2.1 Changes to FunctionDeclarationInstantiation: a block-level function also gets a var binding
-    // unless a var of the same name would be an early error.
-    private static void ResolveAnnexBHoisting(Scope varScope)
-    {
-        foreach (var (decl, block, name, span) in varScope.HoistCandidates!)
-        {
-            bool conflict = false;
-            for (Scope s = block.Parent!; ; s = s.Parent!)
-            {
-                Binding? b = s.Lookup(name);
-                if (b is not null)
-                {
-                    if (s.IsVarScope)
-                    {
-                        if (b.IsLexical)
-                        {
-                            conflict = true;
-                        }
-                    }
-                    else if (b.Kind == BindingKind.CatchParameter)
-                    {
-                        if (!s.SimpleCatchParameter)
-                        {
-                            conflict = true;
-                        }
-                    }
-                    else
-                    {
-                        conflict = true;
-                    }
-                }
-
-                if (conflict || s.IsVarScope)
-                {
-                    break;
-                }
-            }
-
-            if (conflict)
-            {
-                continue;
-            }
-
-            Binding? top = varScope.Lookup(name);
-            if (top is { Kind: BindingKind.Parameter })
-            {
-                continue;
-            }
-
-            // FunctionDeclarationInstantiation step 22.f appends "arguments" to parameterNames when the function has an
-            // arguments object, so B.3.2.1 does not hoist a block function of that name over it.
-            if (name == "arguments" && varScope is { Kind: ScopeKind.Function, IsArrowFunction: false } && top is null)
-            {
-                continue;
-            }
-
-            decl.IsAnnexBHoisted = true;
-            if (top is null)
-            {
-                varScope.Add(name, BindingKind.AnnexBFunctionVar, span);
-            }
-        }
-
-        varScope.HoistCandidates = null;
-    }
+    private void DeclareFunctionName(FunctionDeclaration decl, string name, Span span, bool isPlain) => ScopeRules.DeclareFunctionName(_scope, _strict, decl, name, span, isPlain, this);
 }

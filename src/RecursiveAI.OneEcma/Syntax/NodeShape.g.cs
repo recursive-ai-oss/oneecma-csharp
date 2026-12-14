@@ -384,6 +384,338 @@ internal static class NodeShape
         }
     }
 
+    private static T[] Take<T>(IReadOnlyList<Node?> kids, ref int i, int count)
+    {
+        var result = new T[count];
+        for (int j = 0; j < count; j++)
+        {
+            result[j] = kids[i + j] is T t ? t : default!;
+        }
+
+        i += count;
+        return result;
+    }
+
+    /// <summary>Makes a node of the same kind and scalars as <paramref name="node"/> over new children given in the order of <see cref="Children"/>; kinds that carry analysis results are made by the analyzer.</summary>
+    internal static Node Rebuild(Node node, IReadOnlyList<Node?> kids)
+    {
+        int i = 0;
+        switch (node)
+        {
+            case TemplateLiteral n:
+            {
+                TemplateElement[] quasis = Take<TemplateElement>(kids, ref i, n.Quasis.Count);
+                Expression[] expressions = Take<Expression>(kids, ref i, n.Expressions.Count);
+                return new TemplateLiteral(n.Start, n.End, quasis, expressions) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case TaggedTemplate n:
+            {
+                Expression tag = kids[i++] as Expression ?? throw new InvalidOperationException();
+                TemplateLiteral quasi = kids[i++] as TemplateLiteral ?? throw new InvalidOperationException();
+                return new TaggedTemplate(n.Start, n.End, tag, quasi) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case ArrayLiteral n:
+            {
+                Node?[] elements = Take<Node?>(kids, ref i, n.Elements.Count);
+                return new ArrayLiteral(n.Start, n.End, elements) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case ObjectLiteral n:
+            {
+                Node[] properties = Take<Node>(kids, ref i, n.Properties.Count);
+                return new ObjectLiteral(n.Start, n.End, properties) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case Property n:
+            {
+                Node key = kids[i++] as Node ?? throw new InvalidOperationException();
+                Node value = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new Property(n.Start, n.End, n.PropertyKind, key, n.Computed, value, n.Shorthand);
+            }
+
+            case MethodDefinition n:
+            {
+                Node key = kids[i++] as Node ?? throw new InvalidOperationException();
+                FunctionNode value = kids[i++] as FunctionNode ?? throw new InvalidOperationException();
+                return new MethodDefinition(n.Start, n.End, n.MemberKind, key, n.Computed, n.IsStatic, value);
+            }
+
+            case UnaryExpression n:
+            {
+                Expression argument = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new UnaryExpression(n.Start, n.End, n.Operator, argument) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case UpdateExpression n:
+            {
+                Expression argument = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new UpdateExpression(n.Start, n.End, n.IsIncrement, n.IsPrefix, argument) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case BinaryExpression n:
+            {
+                Node left = kids[i++] as Node ?? throw new InvalidOperationException();
+                Expression right = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new BinaryExpression(n.Start, n.End, n.Operator, left, right) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case LogicalExpression n:
+            {
+                Expression left = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Expression right = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new LogicalExpression(n.Start, n.End, n.Operator, left, right) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case AssignmentExpression n:
+            {
+                Node left = kids[i++] as Node ?? throw new InvalidOperationException();
+                Expression right = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new AssignmentExpression(n.Start, n.End, n.Operator, left, right) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case ConditionalExpression n:
+            {
+                Expression test = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Expression consequent = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Expression alternate = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new ConditionalExpression(n.Start, n.End, test, consequent, alternate) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case NewExpression n:
+            {
+                Expression callee = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Node[] arguments = Take<Node>(kids, ref i, n.Arguments.Count);
+                return new NewExpression(n.Start, n.End, callee, arguments) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case MemberExpression n:
+            {
+                Expression @object = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Node property = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new MemberExpression(n.Start, n.End, @object, property, n.Computed, n.IsOptional) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case ChainExpression n:
+            {
+                Expression expression = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new ChainExpression(n.Start, n.End, expression) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case SequenceExpression n:
+            {
+                Expression[] expressions = Take<Expression>(kids, ref i, n.Expressions.Count);
+                return new SequenceExpression(n.Start, n.End, expressions) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case SpreadElement n:
+            {
+                Expression argument = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new SpreadElement(n.Start, n.End, argument);
+            }
+
+            case YieldExpression n:
+            {
+                Expression? argument = kids[i++] as Expression;
+                return new YieldExpression(n.Start, n.End, argument, n.IsDelegate) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case AwaitExpression n:
+            {
+                Expression argument = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new AwaitExpression(n.Start, n.End, argument) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case ImportCall n:
+            {
+                Expression source = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Expression? options = kids[i++] as Expression;
+                return new ImportCall(n.Start, n.End, source, options) { IsParenthesized = n.IsParenthesized };
+            }
+
+            case ArrayPattern n:
+            {
+                Node?[] elements = Take<Node?>(kids, ref i, n.Elements.Count);
+                return new ArrayPattern(n.Start, n.End, elements);
+            }
+
+            case ObjectPattern n:
+            {
+                Node[] properties = Take<Node>(kids, ref i, n.Properties.Count);
+                return new ObjectPattern(n.Start, n.End, properties);
+            }
+
+            case AssignmentPattern n:
+            {
+                Node left = kids[i++] as Node ?? throw new InvalidOperationException();
+                Expression right = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new AssignmentPattern(n.Start, n.End, left, right);
+            }
+
+            case RestElement n:
+            {
+                Node argument = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new RestElement(n.Start, n.End, argument);
+            }
+
+            case VariableDeclaration n:
+            {
+                VariableDeclarator[] declarations = Take<VariableDeclarator>(kids, ref i, n.Declarations.Count);
+                return new VariableDeclaration(n.Start, n.End, n.DeclarationKind, declarations);
+            }
+
+            case VariableDeclarator n:
+            {
+                Node id = kids[i++] as Node ?? throw new InvalidOperationException();
+                Expression? init = kids[i++] as Expression;
+                return new VariableDeclarator(n.Start, n.End, id, init);
+            }
+
+            case ExpressionStatement n:
+            {
+                Expression expression = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new ExpressionStatement(n.Start, n.End, expression, n.Directive);
+            }
+
+            case IfStatement n:
+            {
+                Expression test = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Node consequent = kids[i++] as Node ?? throw new InvalidOperationException();
+                Node? alternate = kids[i++] as Node;
+                return new IfStatement(n.Start, n.End, test, consequent, alternate);
+            }
+
+            case WhileStatement n:
+            {
+                Expression test = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Node body = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new WhileStatement(n.Start, n.End, test, body);
+            }
+
+            case DoWhileStatement n:
+            {
+                Node body = kids[i++] as Node ?? throw new InvalidOperationException();
+                Expression test = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new DoWhileStatement(n.Start, n.End, body, test);
+            }
+
+            case ReturnStatement n:
+            {
+                Expression? argument = kids[i++] as Expression;
+                return new ReturnStatement(n.Start, n.End, argument);
+            }
+
+            case BreakStatement n:
+            {
+                Identifier? label = kids[i++] as Identifier;
+                return new BreakStatement(n.Start, n.End, label);
+            }
+
+            case ContinueStatement n:
+            {
+                Identifier? label = kids[i++] as Identifier;
+                return new ContinueStatement(n.Start, n.End, label);
+            }
+
+            case ThrowStatement n:
+            {
+                Expression argument = kids[i++] as Expression ?? throw new InvalidOperationException();
+                return new ThrowStatement(n.Start, n.End, argument);
+            }
+
+            case TryStatement n:
+            {
+                BlockStatement block = kids[i++] as BlockStatement ?? throw new InvalidOperationException();
+                CatchClause? handler = kids[i++] as CatchClause;
+                BlockStatement? finalizer = kids[i++] as BlockStatement;
+                return new TryStatement(n.Start, n.End, block, handler, finalizer);
+            }
+
+            case SwitchCase n:
+            {
+                Expression? test = kids[i++] as Expression;
+                Node[] consequent = Take<Node>(kids, ref i, n.Consequent.Count);
+                return new SwitchCase(n.Start, n.End, test, consequent);
+            }
+
+            case LabeledStatement n:
+            {
+                Identifier label = kids[i++] as Identifier ?? throw new InvalidOperationException();
+                Node body = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new LabeledStatement(n.Start, n.End, label, body);
+            }
+
+            case WithStatement n:
+            {
+                Expression @object = kids[i++] as Expression ?? throw new InvalidOperationException();
+                Node body = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new WithStatement(n.Start, n.End, @object, body);
+            }
+
+            case ClassDeclaration n:
+            {
+                ClassNode @class = kids[i++] as ClassNode ?? throw new InvalidOperationException();
+                return new ClassDeclaration(n.Start, n.End, @class);
+            }
+
+            case ImportDeclaration n:
+            {
+                ImportSpecifier[] specifiers = Take<ImportSpecifier>(kids, ref i, n.Specifiers.Count);
+                StringLiteral source = kids[i++] as StringLiteral ?? throw new InvalidOperationException();
+                ImportAttribute[] attributes = Take<ImportAttribute>(kids, ref i, n.Attributes.Count);
+                return new ImportDeclaration(n.Start, n.End, specifiers, source, attributes);
+            }
+
+            case ImportSpecifier n:
+            {
+                Node? imported = kids[i++] as Node;
+                Identifier local = kids[i++] as Identifier ?? throw new InvalidOperationException();
+                return new ImportSpecifier(n.Start, n.End, n.SpecifierKind, imported, local);
+            }
+
+            case ImportAttribute n:
+            {
+                Node key = kids[i++] as Node ?? throw new InvalidOperationException();
+                StringLiteral value = kids[i++] as StringLiteral ?? throw new InvalidOperationException();
+                return new ImportAttribute(n.Start, n.End, key, value);
+            }
+
+            case ExportNamedDeclaration n:
+            {
+                Node? declaration = kids[i++] as Node;
+                ExportSpecifier[] specifiers = Take<ExportSpecifier>(kids, ref i, n.Specifiers.Count);
+                StringLiteral? source = kids[i++] as StringLiteral;
+                ImportAttribute[] attributes = Take<ImportAttribute>(kids, ref i, n.Attributes.Count);
+                return new ExportNamedDeclaration(n.Start, n.End, declaration, specifiers, source, attributes);
+            }
+
+            case ExportSpecifier n:
+            {
+                Node local = kids[i++] as Node ?? throw new InvalidOperationException();
+                Node exported = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new ExportSpecifier(n.Start, n.End, local, exported);
+            }
+
+            case ExportDefaultDeclaration n:
+            {
+                Node declaration = kids[i++] as Node ?? throw new InvalidOperationException();
+                return new ExportDefaultDeclaration(n.Start, n.End, declaration);
+            }
+
+            case ExportAllDeclaration n:
+            {
+                Node? exported = kids[i++] as Node;
+                StringLiteral source = kids[i++] as StringLiteral ?? throw new InvalidOperationException();
+                ImportAttribute[] attributes = Take<ImportAttribute>(kids, ref i, n.Attributes.Count);
+                return new ExportAllDeclaration(n.Start, n.End, exported, source, attributes);
+            }
+
+        }
+
+        return node;
+    }
+
     /// <summary>True when two nodes of the same kind agree in every literal and flag a caller writes (not in what analysis derives).</summary>
     internal static bool SameScalars(Node a, Node b)
     {

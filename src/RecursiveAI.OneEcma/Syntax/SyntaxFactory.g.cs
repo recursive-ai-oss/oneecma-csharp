@@ -416,7 +416,7 @@ public static class SyntaxFactory
     {
         ArgumentNullException.ThrowIfNull(@callee);
         IReadOnlyList<Node> argumentsFrozen = Freeze(@arguments, nameof(@arguments), false);
-        return new CallExpression(span.Start, span.End, @callee, argumentsFrozen, @isOptional, @callee is global::RecursiveAI.OneEcma.Syntax.Identifier { Name: "eval" }) { IsParenthesized = parenthesized };
+        return new CallExpression(span.Start, span.End, @callee, argumentsFrozen, @isOptional, @callee is global::RecursiveAI.OneEcma.Syntax.Identifier { Name: "eval", IsParenthesized: false }) { IsParenthesized = parenthesized };
     }
 
     /// <summary>Creates a node of kind <see cref="NodeKind.NewExpression"/>: a <c>new</c> expression.</summary>

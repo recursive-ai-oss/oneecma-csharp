@@ -14,16 +14,13 @@ internal sealed class BuiltUnit(Program tree, SourceText source)
 
 /// <summary>
 /// Turns a tree a host built into the tree the engine runs. The engine does not trust a built tree: it checks that every node is one a parser could
-/// have produced where it stands, writes the tree as text (<see cref="TreePrinter"/>) and parses that text, so scope analysis and every early error are the
-/// parser's own, and then puts the original spans, parenthesization and host data onto the parsed nodes. A tree that does not read back as the same tree is
-/// refused with a report at the node that differs. The built tree is never changed, so one tree can be compiled again and again.
+/// have produced where it stands (<see cref="Preflight"/>), then <see cref="TreeAnalyzer"/> walks the tree itself, runs scope analysis and every early error
+/// over it, and makes the analyzed copy with the original spans, parenthesization and host data. The built tree is never changed, so one tree can be
+/// compiled again and again; no text is written or parsed.
 /// </summary>
 internal static class TreeBinder
 {
-    /// <summary>The longest text a built tree may be written as, in UTF-16 code units; past it the tree is refused (a limit, like source length).</summary>
-    private const int MaxChars = 1 << 27;
-
-    private const int MaxDiagnostics = 100;
+    internal const int MaxDiagnostics = 100;
 
     internal static ParseResult Bind(Program tree, SourceText source, ParseGoal goal, CancellationToken ct)
     {
@@ -35,106 +32,17 @@ internal static class TreeBinder
             return new ParseResult(tree, source, diags);
         }
 
-        var printer = new TreePrinter(MaxChars);
-        printer.Print(tree);
-        if (printer.TooLarge)
-        {
-            diags.Add(Make(source, tree, "tree-too-large", "Invalid syntax tree: the tree is too large to check (more than " + MaxChars + " characters when written as source)"));
-            return new ParseResult(tree, source, diags);
-        }
-
-        ct.ThrowIfCancellationRequested();
-        var generated = new SourceText(printer.Text.ToString(), source.Name);
-        ParseResult parsed = JsParser.Parse(generated, new ParseOptions { Goal = goal, FileName = source.Name }, ct);
-        if (parsed.HasErrors)
-        {
-            foreach (Diagnostic d in parsed.Diagnostics)
-            {
-                if (d.Severity == Severity.Error)
-                {
-                    diags.Add(MapDiagnostic(d, printer, source));
-                    if (diags.Count >= MaxDiagnostics)
-                    {
-                        break;
-                    }
-                }
-            }
-
-            return new ParseResult(tree, source, diags);
-        }
-
-        if (!Transfer(tree, parsed, printer, source, diags, ct))
-        {
-            return new ParseResult(tree, source, diags);
-        }
-
-        return new ParseResult(parsed.Program, source, Array.Empty<Diagnostic>(), parsed.AsyncBody);
+        return TreeAnalyzer.Run(tree, source, goal, ct);
     }
 
     // ---- diagnostics ----------------------------------------------------------------------------
 
-    private static Diagnostic Make(SourceText source, Node node, string code, string headline)
+    internal static Diagnostic Make(SourceText source, Node node, string code, string headline)
     {
         int len = source.Text.Length;
         int start = Math.Clamp(node.Start, 0, len);
         int end = Math.Clamp(node.End, start, len);
         return new Diagnostic("SyntaxError", code, headline, source, new Span(start, end)) { PrimaryLabel = "this " + node.Kind + " node" };
-    }
-
-    private static Span Map(Span g, TreePrinter printer, SourceText source)
-    {
-        int i = Locate(printer, g.Start, g.End);
-        if (i < 0)
-        {
-            return new Span(0, 0);
-        }
-
-        Node n = printer.Nodes[i];
-        int len = source.Text.Length;
-        int start = Math.Clamp(n.Start, 0, len);
-        return new Span(start, Math.Clamp(n.End, start, len));
-    }
-
-    /// <summary>The innermost written node whose text contains the generated range, or -1.</summary>
-    private static int Locate(TreePrinter printer, int start, int end)
-    {
-        List<int> starts = printer.Starts;
-        int lo = 0;
-        int hi = starts.Count - 1;
-        int found = -1;
-        while (lo <= hi)
-        {
-            int mid = (lo + hi) >>> 1;
-            if (starts[mid] <= start)
-            {
-                found = mid;
-                lo = mid + 1;
-            }
-            else
-            {
-                hi = mid - 1;
-            }
-        }
-
-        while (found >= 0 && printer.Ends[found] < end)
-        {
-            found = printer.Parents[found];
-        }
-
-        return found;
-    }
-
-    private static Diagnostic MapDiagnostic(Diagnostic d, TreePrinter printer, SourceText source)
-    {
-        var mapped = new Diagnostic(d.Kind, d.Code, d.Headline, source, Map(d.PrimarySpan, printer, source), d.Severity) { PrimaryLabel = d.PrimaryLabel };
-        foreach (Label l in d.SecondaryLabels)
-        {
-            mapped.SecondaryLabels.Add(l with { Span = Map(l.Span, printer, source) });
-        }
-
-        mapped.Notes.AddRange(d.Notes);
-        mapped.Help.AddRange(d.Help);
-        return mapped;
     }
 
     // ---- what a parser could not have produced ------------------------------------------------
@@ -175,7 +83,7 @@ internal static class TreeBinder
 
     private static bool IsModuleName(Node n) => n is Identifier or StringLiteral;
 
-    private static bool Preflight(Program root, SourceText source, ParseGoal goal, List<Diagnostic> diags, CancellationToken ct)
+    internal static bool Preflight(Program root, SourceText source, ParseGoal goal, List<Diagnostic> diags, CancellationToken ct)
     {
         if (goal == ParseGoal.Eval)
         {
@@ -287,7 +195,7 @@ internal static class TreeBinder
 
                 break;
             case ExpressionStatement { Directive: { } raw } es:
-                if ((TreePrinter.HasBare(raw, '\'') && TreePrinter.HasBare(raw, '"')) || HasBareLineBreak(raw) || (raw.Length > 0 && EndsInOpenEscape(raw)))
+                if ((HasBare(raw, '\'') && HasBare(raw, '"')) || HasBareLineBreak(raw) || (raw.Length > 0 && EndsInOpenEscape(raw)))
                 {
                     Bad(diags, source, es, "the text of a directive is the text between its quotes, without a bare quote of both kinds, a line break or a trailing backslash");
                 }
@@ -425,6 +333,23 @@ internal static class TreeBinder
             case RestElement rest when !IsPatternLike(rest.Argument):
                 Bad(diags, source, rest.Argument, "a " + rest.Argument.Kind + " cannot be the target of a rest element");
                 break;
+            case VariableDeclaration decl:
+                if (decl.Declarations.Count == 0)
+                {
+                    Bad(diags, source, decl, "a declaration has at least one declarator");
+                }
+                else if (decl.DeclarationKind is VarKind.Using or VarKind.AwaitUsing)
+                {
+                    foreach (VariableDeclarator d in decl.Declarations)
+                    {
+                        if (d.Id is not Identifier)
+                        {
+                            Bad(diags, source, d.Id, "a using declaration binds names, not a pattern");
+                        }
+                    }
+                }
+
+                break;
             case VariableDeclarator vd when !IsBindingTarget(vd.Id):
                 Bad(diags, source, vd.Id, "a " + vd.Id.Kind + " cannot be declared");
                 break;
@@ -500,6 +425,24 @@ internal static class TreeBinder
         }
     }
 
+    /// <summary>True when the raw directive text contains the quote character not preceded by a backslash escape.</summary>
+    internal static bool HasBare(string raw, char quote)
+    {
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '\\')
+            {
+                i++;
+            }
+            else if (raw[i] == quote)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True for a line terminator that is not the character a backslash escapes (a line continuation is allowed in a string).</summary>
     private static bool HasBareLineBreak(string raw)
     {
@@ -566,125 +509,6 @@ internal static class TreeBinder
         if (left is not (VariableDeclaration or Expression or ArrayPattern or ObjectPattern))
         {
             Bad(diags, source, left, "a " + left.Kind + " cannot be the left side of for-in or for-of");
-        }
-    }
-
-    // ---- reading the parsed tree back onto the built one ------------------------------------
-
-    /// <summary>
-    /// Walks the built and parsed trees together. They must have the same shape and the same literals and flags; then each parsed node takes the
-    /// built node's span, parenthesization and host data, and every scope binding takes the span of the node that declared it.
-    /// </summary>
-    private static bool Transfer(Program built, ParseResult parsed, TreePrinter printer, SourceText source, List<Diagnostic> diags, CancellationToken ct)
-    {
-        var pairs = new Stack<(Node B, Node P)>();
-        var done = new HashSet<Node>(ReferenceEqualityComparer.Instance);
-        var bk = new List<Node?>();
-        var pk = new List<Node?>();
-        pairs.Push((built, parsed.Program));
-        int count = 0;
-        while (pairs.Count > 0)
-        {
-            (Node b, Node p) = pairs.Pop();
-            if ((++count & 0x3FF) == 0)
-            {
-                ct.ThrowIfCancellationRequested();
-            }
-
-            if (b.Kind != p.Kind || !NodeShape.SameScalars(b, p))
-            {
-                return Mismatch(b, source, diags);
-            }
-
-            bk.Clear();
-            pk.Clear();
-            NodeShape.Children(b, bk);
-            NodeShape.Children(p, pk);
-            if (bk.Count != pk.Count)
-            {
-                return Mismatch(b, source, diags);
-            }
-
-            for (int i = bk.Count - 1; i >= 0; i--)
-            {
-                if ((bk[i] is null) != (pk[i] is null))
-                {
-                    return Mismatch(b, source, diags);
-                }
-
-                if (bk[i] is { } bc)
-                {
-                    pairs.Push((bc, pk[i]!));
-                }
-            }
-
-            if (!done.Add(p))
-            {
-                continue;
-            }
-
-            p.Start = b.Start;
-            p.End = b.End;
-            if (p is Expression pe && b is Expression be)
-            {
-                pe.IsParenthesized = be.IsParenthesized;
-            }
-
-            switch (p)
-            {
-                case FunctionNode pf:
-                    pf.HostData = ((FunctionNode)b).HostData;
-                    break;
-                case ClassNode pc:
-                    pc.HostData = ((ClassNode)b).HostData;
-                    break;
-                case PropertyDefinition pd:
-                    pd.HostData = ((PropertyDefinition)b).HostData;
-                    break;
-            }
-        }
-
-        if (parsed.AsyncBody is { } body)
-        {
-            body.Start = built.Start;
-            body.End = built.End;
-            body.Body.Start = built.Start;
-            body.Body.End = built.End;
-        }
-
-        RemapScopes(parsed.Program.Scope, printer, source);
-        return true;
-    }
-
-    private static bool Mismatch(Node built, SourceText source, List<Diagnostic> diags)
-    {
-        diags.Add(Make(source, built, "tree-shape", "Invalid syntax tree: this " + built.Kind + " is not what a parser would produce for this tree here (check where it is used, its operator, names and literal values, and that statements that cannot stand alone are inside a block)"));
-        return false;
-    }
-
-    private static void RemapScopes(Scope top, TreePrinter printer, SourceText source)
-    {
-        var stack = new Stack<Scope>();
-        var seen = new HashSet<Scope>(ReferenceEqualityComparer.Instance);
-        stack.Push(top);
-        while (stack.Count > 0)
-        {
-            Scope s = stack.Pop();
-            if (!seen.Add(s))
-            {
-                continue;
-            }
-
-            s.Start = Map(new Span(s.Start, s.Start), printer, source).Start;
-            foreach (Binding b in s.Bindings.Iter())
-            {
-                b.Span = Map(b.Span, printer, source);
-            }
-
-            foreach (Scope c in s.Children)
-            {
-                stack.Push(c);
-            }
         }
     }
 }

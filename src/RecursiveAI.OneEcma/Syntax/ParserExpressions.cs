@@ -1012,29 +1012,9 @@ internal sealed partial class Parser
         return new ImportCall(start, _prevEnd, source, options);
     }
 
-    private void MarkUsesThis()
-    {
-        for (FnState? f = _fn; f is not null; f = f.Parent)
-        {
-            f.UsesThis = true;
-            if (!f.IsArrow)
-            {
-                break;
-            }
-        }
-    }
+    private void MarkUsesThis() => _fn.MarkUsesThis();
 
-    private void MarkUsesArguments()
-    {
-        for (FnState? f = _fn; f is not null; f = f.Parent)
-        {
-            f.UsesArguments = true;
-            if (!f.IsArrow)
-            {
-                break;
-            }
-        }
-    }
+    private void MarkUsesArguments() => _fn.MarkUsesArguments();
 
     // ---- identifiers -----------------------------------------------------------------------
 
@@ -1046,44 +1026,13 @@ internal sealed partial class Parser
             return;
         }
 
-        string name = t.Text!;
-        if (t.Escaped && Keywords.IsReserved(name))
+        if (!IdentifierRules.IsValid(t.Text!, t.Escaped, _strict, _module, _fn.IsGenerator, _fn.IsAsync, _fn.InStaticBlock, out string code, out string message, out bool awaitIdent))
         {
-            Report("escaped-keyword", Messages.EscapedKeyword, t.Start, t.End);
-            return;
+            Report(code, message, t.Start, t.End);
         }
-
-        switch (name)
+        else if (awaitIdent && _fn.AwaitIdentPos < 0)
         {
-            case "yield":
-                if (_strict)
-                {
-                    Report("strict-reserved-word", Messages.UnexpectedStrictReserved, t.Start, t.End);
-                }
-                else if (_fn.IsGenerator)
-                {
-                    Report("unexpected-identifier", "Unexpected identifier 'yield'", t.Start, t.End);
-                }
-
-                break;
-            case "await":
-                if (_module || _fn.IsAsync || _fn.InStaticBlock)
-                {
-                    Report("reserved-word", Messages.UnexpectedReserved, t.Start, t.End);
-                }
-                else if (_fn.AwaitIdentPos < 0)
-                {
-                    _fn.AwaitIdentPos = t.Start;
-                }
-
-                break;
-            case "implements" or "interface" or "let" or "package" or "private" or "protected" or "public" or "static":
-                if (_strict)
-                {
-                    Report("strict-reserved-word", Messages.UnexpectedStrictReserved, t.Start, t.End);
-                }
-
-                break;
+            _fn.AwaitIdentPos = t.Start;
         }
     }
 

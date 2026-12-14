@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="node-host.js" LogicalName="node-host.js" />
+    <!-- The reference route for checking built trees: it writes a tree as text and parses the text. It is test tooling, never part of the engine. -->
+    <Compile Include="../TreeOracle/*.cs" Link="TreeOracle/%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
   </ItemGroup>
 </Project>

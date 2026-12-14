@@ -16,6 +16,7 @@ internal static class Program
           --mode fast|friendly    execution mode of the engine backend (default fast)
           --parse-only            only parse: negative parse-phase tests and positive parses
           --via-factory           engine backend: parse each script and module, rebuild its tree through SyntaxFactory, and run the built tree
+          --oracle                with --via-factory: also check every rebuilt tree against the reference route (write as text, parse) and report agreement
           --scope <file>          scope file (default: tools/test262/scope.txt)
           --documented <file>     documented failures (default: none)
           --jobs <n>              parallel tests (default: all cores)
@@ -59,6 +60,7 @@ internal static class Program
                         break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
+                    case "--oracle": FactoryRoute.Oracle = true; viaFactory = true; break;
                     case "--quiet": quiet = true; break;
                     case "-h" or "--help": Console.WriteLine(Usage); return 0;
                     default:
@@ -131,6 +133,15 @@ internal static class Program
             foreach (KeyValuePair<string, int> kv in FactoryRoute.Lossy.OrderByDescending(k => k.Value))
             {
                 Console.WriteLine($"  {kv.Key}: {kv.Value}  e.g. {string.Join(", ", FactoryRoute.Samples[kv.Key])}");
+            }
+        }
+
+        if (FactoryRoute.Oracle)
+        {
+            Console.WriteLine($"oracle: {FactoryRoute.OracleAgreed} trees agree with the reference route ({FactoryRoute.OracleSpanDiffs} with an error span that differs), {FactoryRoute.OracleDisagreements.Count} disagree");
+            foreach (string line in FactoryRoute.OracleDisagreements.Take(40))
+            {
+                Console.WriteLine("  " + line);
             }
         }
 

@@ -19,15 +19,15 @@ Every span must lie inside the text, and spans of siblings should be in source o
 
 ## Validation
 
-The engine does not trust the tree. It writes the tree as JavaScript text (iteratively, so tree depth cannot overflow the stack), parses that text with the real parser, which runs scope analysis and every early error, and then walks the built and parsed trees together. If their kinds, children or literals differ, the call fails with a report at the built node ("tree shape"). Otherwise the parsed tree's positions are replaced by the built spans, so every report, stack frame and breakpoint-style position refers to the original text.
+The engine does not trust the tree, and it never writes it as text. A cheap first pass refuses error nodes, shared (duplicated) nodes, spans outside the text, invalid names and literals, a node in a position that cannot hold its kind, and a program whose `IsModule` does not fit the goal. Then one analysis walks the tree the way the parser's actions run: it declares each name where the parser would, checks each identifier in the context the parser had, closes each scope where the parser closes it, and runs every early error of ECMA-262 (declarations and redeclarations, strict-mode rules, labels, `break` and `continue`, `return`, `super`, `new.target`, private names, class element rules, parameter lists, assignment targets, template and RegExp literals, module import and export rules). The result is an analyzed copy with the scopes, bindings, strictness and the uses-`arguments`/`this`/direct-`eval` flags the parser would have worked out, carrying the built spans, parenthesization and host data. Nodes that need no analysis result are shared with the caller's tree, which is never changed, so it can be compiled again.
 
-Diagnostics found this way are mapped to the span of the innermost built node that holds the problem. They carry no suggested fixes and no recovery information. Before writing, a cheap pass refuses error nodes, shared (duplicated) nodes, spans outside the text, invalid names and literals, a node in a position that cannot hold its kind, and a program whose `IsModule` does not fit the goal.
+The declaration rules, identifier rules, parameter-list rules and private-name rules are the parser's own code, shared by both; the remaining rules are written once for the tree and checked against the parser (below). A tree that is too deep ends in a depth-limit report like the parser's, and long left-leaning chains of operators, member accesses and calls are walked without recursion.
 
-Rules of the writer worth knowing:
+Diagnostics are reported at the span of the node that holds the problem, or at the keyword or operator inside it when the original text shows where that is. They carry no suggested fixes and no recovery information. A tree that no parser could produce (an object literal where an assignment target belongs, a `yield` outside a generator) is refused with code `tree-category` and a message naming the node.
 
-- Parentheses are added only where precedence or the `parenthesized` flag needs them. A unary operator directly before `**`, and `??` mixed with `||` or `&&`, are refused, as the parser refuses them.
-- A string-literal statement is a directive only when its `directive` text is given; otherwise it is written parenthesized.
-- A few things the text grammar rejects cannot be expressed in a tree, because the tree has no place for them: legacy octal literals and escapes under strict mode, numeric separators errors, escaped keywords, an unterminated regular expression. A tree never carries them.
+Things the text grammar rejects that a tree cannot carry, because it has no place for them: legacy octal literals and escapes under strict mode, numeric-separator errors, escaped keywords, an unterminated regular expression. A tree never carries them.
+
+The test tooling keeps the older route as a reference: it writes the tree as text, parses the text with the real parser and compares. The unit tests and the test262 runner (`--via-factory --oracle`) assert that the analysis and the reference find the same errors, or accept the tree and give the same scopes, bindings and flags. The reference is not part of the engine.
 
 ## Host data
 
