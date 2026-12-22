@@ -53,12 +53,20 @@ public sealed partial class Parser
     private static readonly HashSet<string> AssignOps =
         ["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="];
 
+    private bool _tooDeep;
+
     private Expression ParseAssign()
     {
         if (++_depth > 300)
         {
             _depth--;
-            Error("Expression nesting too deep.");
+            // every term past the limit would say so again
+            if (!_tooDeep)
+            {
+                _tooDeep = _suppress == 0;
+                Error("Expression nesting too deep.");
+            }
+
             return new ErrorExpression { Span = _t.Span };
         }
 
