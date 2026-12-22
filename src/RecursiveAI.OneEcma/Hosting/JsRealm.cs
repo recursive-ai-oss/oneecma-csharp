@@ -70,11 +70,22 @@ public sealed class JsPromise
 
     /// <summary>Resolves the promise; a thenable is followed. Ignored when already settled.</summary>
     /// <param name="value">The value.</param>
-    public void Resolve(JsValue value) => _realm.Engine.HostOp(OpKind.PromiseResolve, new OpArgs { Realm = _realm.Index, A = Value, B = value });
+    public void Resolve(JsValue value)
+    {
+        using Agent.JobContextScope context = _realm.Engine.SettlementContext(this);
+        _realm.Engine.HostOp(OpKind.PromiseResolve, new OpArgs { Realm = _realm.Index, A = Value, B = value });
+    }
 
     /// <summary>Rejects the promise. Ignored when already settled.</summary>
     /// <param name="reason">The reason, usually an error from <see cref="JsRealm.NewError"/>.</param>
-    public void Reject(JsValue reason) => _realm.Engine.HostOp(OpKind.PromiseReject, new OpArgs { Realm = _realm.Index, A = Value, B = reason });
+    public void Reject(JsValue reason)
+    {
+        using Agent.JobContextScope context = _realm.Engine.SettlementContext(this);
+        _realm.Engine.HostOp(OpKind.PromiseReject, new OpArgs { Realm = _realm.Index, A = Value, B = reason });
+    }
+
+    /// <summary>The job context the host made this promise under, or null when it did not make it or tracks none.</summary>
+    internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder => _promise.MadeUnder;
 
     // The engine settles the promises it bridges for host tasks in its own code, which the log records as settlements, not as calls.
     internal void ResolveRaw(JsValue value) => _realm.Run(() =>
@@ -446,7 +457,16 @@ public sealed partial class JsRealm
     }
 
     /// <summary>Creates a pending promise that C# settles with <see cref="JsPromise.Resolve"/> or <see cref="JsPromise.Reject"/>.</summary>
-    public JsPromise NewPromise() => new(this, Promises.NewPromise(_realm));
+    public JsPromise NewPromise()
+    {
+        PromiseObject promise = Promises.NewPromise(_realm);
+        if (Engine.AgentInternal.JobContextHook is not null)
+        {
+            promise.MadeUnder = new(Engine.AgentInternal.CaptureJobContext());
+        }
+
+        return new(this, promise);
+    }
 
     /// <summary>Returns the promise a value is, or <see langword="null"/> if it is not a promise.</summary>
     /// <param name="value">Any value.</param>

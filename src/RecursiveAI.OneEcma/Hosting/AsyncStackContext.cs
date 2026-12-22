@@ -26,6 +26,9 @@ public sealed class AsyncStackContext
 
     internal Agent Owner { get; }
 
+    /// <summary>The job context that goes with these frames, when the engine tracks one.</summary>
+    internal HostFlow? Job { get; set; }
+
     /// <summary>True while the host call that made this context is still running on the engine's thread: a callback then is an ordinary nested call, and the real frames already show it.</summary>
     internal volatile bool InSyncCall;
 
@@ -42,7 +45,17 @@ public sealed class AsyncStackContext
     {
         AsyncStackContext? previous = s_current.Value;
         s_current.Value = context;
-        return new AsyncStackScope(previous);
+        HostFlow? flow = HostFlow.Current;
+        if (context is null)
+        {
+            HostFlow.Current = null;
+        }
+        else
+        {
+            context.Job?.Push();
+        }
+
+        return new AsyncStackScope(previous, flow);
     }
 
     internal static void Set(AsyncStackContext? context) => s_current.Value = context;
@@ -56,10 +69,20 @@ public readonly struct AsyncStackScope : IDisposable
 {
     private readonly AsyncStackContext? _previous;
 
-    internal AsyncStackScope(AsyncStackContext? previous) => _previous = previous;
+    private readonly HostFlow? _flow;
+
+    internal AsyncStackScope(AsyncStackContext? previous, HostFlow? flow)
+    {
+        _previous = previous;
+        _flow = flow;
+    }
 
     /// <summary>Restores the context that was current before <see cref="AsyncStackContext.Enter"/>.</summary>
-    public void Dispose() => AsyncStackContext.Set(_previous);
+    public void Dispose()
+    {
+        AsyncStackContext.Set(_previous);
+        HostFlow.Current = _flow;
+    }
 }
 
 /// <summary>A stack captured at one moment: structured frames and V8's text.</summary>

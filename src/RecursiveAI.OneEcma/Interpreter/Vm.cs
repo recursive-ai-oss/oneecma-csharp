@@ -98,6 +98,11 @@ internal static partial class Vm
     /// <summary>Runs a prepared frame (script, module, eval) to completion from native code.</summary>
     internal static JsValue RunEntry(Agent ag, Frame f)
     {
+        if (ag.CapturingJobContext)
+        {
+            throw new InvalidOperationException("The job context hook must not run script.");
+        }
+
         if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
         {
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");

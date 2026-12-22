@@ -390,6 +390,8 @@ public sealed partial class ScriptEngine
     /// </summary>
     internal JsValue HostOp(OpKind kind, in OpArgs a, CancellationToken token = default)
     {
+        // Before anything is logged: a refused call must leave no trace.
+        ThrowIfCapturing();
         if (kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get)
         {
             // The message is built only on the error path: concatenating with the enum here would box it on every call.

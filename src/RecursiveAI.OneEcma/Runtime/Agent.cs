@@ -23,6 +23,12 @@ public enum LimitKind
 
     /// <summary>The host ended the run from another thread with <see cref="ScriptEngine.Terminate"/> or <see cref="ScriptEngine.Interrupt"/>.</summary>
     Terminated,
+
+    /// <summary>
+    /// <see cref="ScriptEngineOptions.CaptureJobContext"/> threw. The work that was being set up is discarded, so nothing runs without its
+    /// context; <see cref="Exception.InnerException"/> is what the hook threw.
+    /// </summary>
+    JobContext,
 }
 
 /// <summary>What one budget opened by the host holds; an <paramref name="AllocationLimit"/> below zero leaves the allocation count alone.</summary>
@@ -78,6 +84,13 @@ public sealed class JsLimitException : Exception
 {
     internal JsLimitException(LimitKind kind, string message, IReadOnlyList<StackFrameInfo> frames)
         : base(message)
+    {
+        Kind = kind;
+        Frames = frames;
+    }
+
+    internal JsLimitException(LimitKind kind, string message, IReadOnlyList<StackFrameInfo> frames, Exception inner)
+        : base(message, inner)
     {
         Kind = kind;
         Frames = frames;
@@ -140,7 +153,7 @@ public sealed record StackFrameInfo(string Function, SourceText Source, Span Spa
 /// current agent for the calling thread, so abstract operations can find the current realm without threading it
 /// through every call.
 /// </summary>
-internal sealed class Agent
+internal sealed partial class Agent
 {
     [ThreadStatic]
     private static Agent? t_current;
@@ -831,7 +844,10 @@ internal sealed class Agent
         }
     }
 
-    internal void EnqueueJob(Action job, bool cleanup = false)
+    internal void EnqueueJob(Action job) => EnqueueCaptured(JobContextHook is null ? job : UnderJobContext(CaptureJobContext(), job));
+
+    /// <summary>Queues a job that makes its own job context current, having captured it when its work was set up.</summary>
+    internal void EnqueueCaptured(Action job, bool cleanup = false)
     {
         // 9.5 HostEnqueuePromiseJob: a queued job is retained until it runs, so a loop that queues without yielding grows without bound.
         Alloc(JobBytes);

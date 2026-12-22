@@ -84,7 +84,7 @@ internal static class ErrorReport
     {
         try
         {
-            if (v.Ref is JsObject o && o.Get("constructor").Ref is JsObject c && c.Get("name") is { IsString: true } n && n.AsString.Length > 0)
+            if (v.Ref is JsObject o && Read(o, "constructor").Ref is JsObject c && Read(c, "name") is { IsString: true } n && n.AsString.Length > 0)
             {
                 return n.AsString;
             }
@@ -95,6 +95,40 @@ internal static class ErrorReport
         }
 
         return "Error";
+    }
+
+    // A report is built after the failing work has ended. While the host tracks who runs what, that must not run script: a getter or a
+    // proxy trap made of a host function would run with nothing to say who installed it. Such a run cannot be replayed, because a
+    // replay, which tracks nothing, would run it.
+    private static JsValue Read(JsObject o, string name)
+    {
+        if (Agent.CurrentOrNull is not { JobContextHook: not null } agent)
+        {
+            return o.Get(name);
+        }
+
+        for (JsObject? q = o; q is not null; q = q.Proto)
+        {
+            bool found = false;
+            PropertyDescriptor d = default;
+            if (q is not ProxyObject)
+            {
+                found = q.GetOwnProperty(name, out d);
+            }
+
+            if (q is ProxyObject || (found && d.IsAccessor))
+            {
+                agent.Recorder?.Log.MarkNotReplayable("the thrown value has accessors, which a report does not run while a job context is tracked");
+                return default;
+            }
+
+            if (found)
+            {
+                return d.Value;
+            }
+        }
+
+        return default;
     }
 
     private static string ErrorName(JsError e)
@@ -121,7 +155,7 @@ internal static class ErrorReport
     {
         try
         {
-            if (v.Ref is JsObject o && v.Ref is not JsFunction && o.Get("message") is { IsString: true } m)
+            if (v.Ref is JsObject o && v.Ref is not JsFunction && Read(o, "message") is { IsString: true } m)
             {
                 return ThrownTypeName(v) + ": " + m.AsString;
             }

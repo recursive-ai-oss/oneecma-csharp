@@ -59,7 +59,23 @@ public sealed partial class ScriptEngine
     public void Dispatch(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        Post(action);
+        if (_agent.JobContextHook is null)
+        {
+            Post(action);
+        }
+        else if (_active > 0 && Volatile.Read(ref _ownerThread) == Environment.CurrentManagedThreadId)
+        {
+            // Queued from inside the engine: work set up to run later, like any job.
+            PostUnder(_agent.CaptureJobContext(), action);
+        }
+        else if (HostFlow.TryFind(_agent, out object? flowed))
+        {
+            PostUnder(flowed, action);
+        }
+        else
+        {
+            Post(action);
+        }
     }
 
     /// <summary>
@@ -90,7 +106,7 @@ public sealed class HostOperation
     {
         if (Interlocked.Exchange(ref _done, 1) == 0)
         {
-            _engine.Dispatch(_engine.EndHostOperation);
+            _engine.Post(_engine.EndHostOperation);
         }
     }
 }

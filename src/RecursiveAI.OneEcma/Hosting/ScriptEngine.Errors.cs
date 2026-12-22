@@ -16,7 +16,19 @@ public sealed partial class ScriptEngine
     public CapturedTrace CaptureStack(int maxFrames = 10, bool applySourceMaps = true)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxFrames);
-        List<StackFrameInfo> frames = Guard(() => _agent.CaptureFrames(maxFrames + 1, null, applySourceMaps), default);
+        // One extra for the host function asking; a host that wants every frame may pass int.MaxValue.
+        int max = Math.Min(maxFrames, int.MaxValue - 1) + 1;
+        List<StackFrameInfo> frames;
+        if (_agent.CapturingJobContext)
+        {
+            // The job context hook: the engine is at rest around it, and nothing may be logged or counted.
+            CheckThread();
+            frames = _agent.CaptureFrames(max, null, applySourceMaps);
+        }
+        else
+        {
+            frames = Guard(() => _agent.CaptureFrames(max, null, applySourceMaps), default);
+        }
         if (frames.Count > 0 && frames[0].IsNative)
         {
             frames.RemoveAt(0);
@@ -40,7 +52,13 @@ public sealed partial class ScriptEngine
     public AsyncStackContext CaptureAsyncContext(int maxFrames = 10)
     {
         CapturedTrace stack = CaptureStack(maxFrames, applySourceMaps: false);
-        return new AsyncStackContext(_agent, stack.Frames);
+        var captured = new AsyncStackContext(_agent, stack.Frames);
+        if (_agent.JobContextHook is not null)
+        {
+            captured.Job = new HostFlow(_agent, _agent.CaptureJobContext(), null);
+        }
+
+        return captured;
     }
 
     /// <summary>

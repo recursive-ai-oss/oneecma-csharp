@@ -155,6 +155,75 @@ JsValue w = await engine.EvaluateAsync("(async () => 1 + 1)()");  // also waits 
   diverged from the recorded run (with what differed), the replay did not fail the same way, or the rejected promise was not the result
   of an entry call. The error and its headline are never replaced.
 
+## Following who set work in motion
+
+A host that grants different capabilities to different code needs to know whose code led to a call. `CaptureStack` answers that while the
+callers are still on the stack. It cannot once the work goes on in a later job: after module B's first `await`, the module that called
+B without awaiting it is gone. `ScriptEngineOptions.CaptureJobContext` closes that gap. The engine asks the hook for an opaque value
+whenever it sets up work that runs later, and makes that value current (`ScriptEngine.JobContext`) while the work runs.
+
+```csharp
+// Here a context is the set of sources that had a hand in the work; the host allows what all of them may do.
+static ImmutableHashSet<string> Parties(ScriptEngine engine) =>
+    ((engine.JobContext as ImmutableHashSet<string>) ?? [])
+        .Union(engine.CaptureStack(int.MaxValue).Frames.Where(f => !f.IsHost && !f.IsNative).Select(f => f.Source.Name));
+
+var engine = new ScriptEngine(new ScriptEngineOptions
+{
+    CaptureJobContext = realm => Parties(realm.Engine),
+    Configure = e => e.DefineGlobalFunction("deleteFile", 1, (_, args) =>
+    {
+        Demand(Parties(e), "delete");
+        ...
+    }),
+});
+```
+
+Combine the stack with the current context, as above. Many of the engine's own steps have no script on the stack, and a hook that looked
+only at the stack would forget where the work came from. Ask for every frame: a short capture lets deep recursion push a caller out of
+sight. Leave `ProperTailCalls` off (the default), since a tail call removes its caller's frame.
+
+### When the value is captured
+
+| Work | Captured when | Current while it runs |
+|---|---|---|
+| `then`, `catch`, `finally`, `await`, `for await`, `await using`, `Array.fromAsync`, async iterators over sync ones, `Promise.all`, `allSettled`, `any`, `race` | the reaction is registered, not when the promise settles | the value of the registration |
+| resolving a promise with a thenable | the resolve function is called, or the async function returns | the value of the resolver, for the call of `then` |
+| async generator `next`, `return`, `throw` | the request is made, also while the generator is busy | the value of the request being served, including after each `await` inside it |
+| `import()`, static imports, host module loads that finish later | the module is asked for | the importer's value, for the host's loader, evaluation and what follows |
+| a module that waits for a top-level `await` below it | it is first imported | the value of that import |
+| `FinalizationRegistry` callbacks | `register` | each callback runs under the value of its own registration |
+| `Atomics.waitAsync` | the reaction on its promise is registered | the value of the registration |
+| a host function that returns a task | the function is called | that value, in the method's continuations, the callbacks they make and the settlement |
+| `JsRealm.NewPromise` | the promise is made | see below |
+| `ScriptEngine.Dispatch` from inside the engine | the action is queued | that value |
+| `CaptureAsyncContext` and `AsyncStackContext.Enter` | the context is captured | that value, inside the scope |
+
+A host that owns the job queue (`IJsJobQueueHost`) gets the same behaviour: each `HostJob` carries its value. The engine provides no
+timers and no `queueMicrotask`. A host that does can queue through the engine (`OnSettled` on a resolved promise, or `Dispatch`), which
+captures by itself, or keep its own queue and use `CaptureAsyncContext`.
+
+A promise the host settles from script, from a job or from a continuation of one of its asynchronous methods settles under the current
+value: whoever settles it sets what follows in motion. Settled from a task of the host's own, with no script behind it, it keeps the value
+it was made under.
+
+### Rules
+
+- The previous value comes back when a job ends, also when it throws, hits a limit or is interrupted, and when an outermost entry call ends.
+- The host may set `JobContext`, for example around an entry call. Work set up during the call is captured while it is current.
+- The hook runs on the engine's thread. It may read `JobContext` and `CaptureStack`. Running script or calling into the engine throws `InvalidOperationException`.
+- If the hook throws, the run ends with a `JsLimitException` of kind `LimitKind.JobContext` that script cannot catch, and the work being set up is discarded. Such a run cannot be replayed.
+- Script cannot see the value. Fuel and memory charges and the record log are the same with and without a hook. A replay has no host: it never calls the hook, and `JobContext` is null there.
+- A report about a thrown value that is not an `Error` reads plain data properties only while a hook is set: a getter or proxy trap would run after the work that installed it had ended. A run that needed one is marked as not replayable.
+
+### What it does not track
+
+The value says who set work in motion, not where data came from. A function, a getter or a `then` method that one party installs on a
+shared object (`Object.prototype.then`, say) and another party later calls runs for the party that calls it, as it would synchronously.
+A host capability passed around as a value carries no author, so a registry or a stack of disposers that one party made and another
+fills or runs acts for the one who fills or runs it. Host code that stores a script function and calls it from an event of its own gets
+the value current at that moment unless it captured one.
+
 ## Host-owned job queue
 
 By default the engine drains its own job queue at the end of every entry call. A host with an event loop (a web runtime) owns the queue
