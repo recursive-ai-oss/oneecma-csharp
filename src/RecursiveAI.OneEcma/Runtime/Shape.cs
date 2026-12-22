@@ -50,8 +50,10 @@ internal abstract class PendingContents
 /// <summary>
 /// A hidden class: the prototype plus the ordered keys and attributes of an object. Objects with the same
 /// history share a shape, so a property site can cache "shape S has key K in slot N". The prototype is part of
-/// the shape, so a cached prototype hit needs no walk. A shape in dictionary mode belongs to one object, is
-/// mutated in place, and is never cached by a site.
+/// the shape, so a cached prototype hit needs no walk. A shape in dictionary mode belongs to one object and grows
+/// in place. Its identity changes (see <see cref="Reissue"/>) whenever an existing property moves, goes away or changes
+/// attributes, so "shape S has key K in slot N" stays true of a dictionary shape too; only a claim that a key is
+/// absent needs <see cref="Version"/> as well.
 /// </summary>
 internal sealed class Shape
 {
@@ -82,6 +84,32 @@ internal sealed class Shape
         IsDictionary = dict;
         DigitKeys = (parent?.DigitKeys ?? 0) + (parent is not null && StartsWithDigit(key) ? 1 : 0);
     }
+
+    private Shape(Shape from)
+    {
+        Flags = from.Flags;
+        Key = from.Key;
+        Proto = from.Proto;
+        Count = from.Count;
+        IsDictionary = from.IsDictionary;
+        DigitKeys = from.DigitKeys;
+        Version = from.Version;
+        Pending = from.Pending;
+        _entries = from._entries;
+        _shared = from._shared;
+        _dictIndex = from._dictIndex;
+        _live = from._live;
+        _lookups = from._lookups;
+    }
+
+    /// <summary>
+    /// The same dictionary shape under a new identity, taking over its storage; this one must not be used again. An object does this
+    /// after removing, reconfiguring or moving a property, so that every site cache holding the old reference misses.
+    /// </summary>
+    internal Shape Reissue() => new(this);
+
+    /// <summary>On the root shape of a prototype: the most properties an object built from it has been seen to need, to size the next one.</summary>
+    internal int SlotHint;
 
     private static bool StartsWithDigit(PropertyKey key) => key.Ref is string s && s.Length > 0 && s[0] is >= '0' and <= '9';
 

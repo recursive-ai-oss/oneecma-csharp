@@ -46,15 +46,42 @@ internal static partial class Vm
         ag.NativeDepth++;
         try
         {
-            JsValue[] arr = args.ToArray();
-            Frame f = PrepareFrame(ag, fn, thisValue, arr, 0, arr.Length, newTarget);
+            Frame f;
+            if (newTarget is null && !args.IsEmpty)
+            {
+                // Nothing runs between here and the copy, so the arguments can go into the array the frame keeps for them.
+                f = PrepareFrame(ag, fn, thisValue, [], 0, args.Length, null);
+                JsValue[] own = f.OwnArgs is { } kept && kept.Length >= args.Length ? kept : f.OwnArgs = new JsValue[args.Length];
+                args.CopyTo(own);
+                f.ArgArr = own;
+            }
+            else
+            {
+                // A constructor's field initializers run while its frame is prepared and may change what the arguments were read from.
+                JsValue[] arr = args.ToArray();
+                f = PrepareFrame(ag, fn, thisValue, arr, 0, arr.Length, newTarget);
+            }
+
             f.IsEntry = true;
             f.Caller = savedFrame;
             f.NativeCaller = savedNative;
             f.NativeCallerThis = savedNativeThis;
             f.NativeCallerNew = savedNativeNew;
             ag.CurrentNative = null;
-            return Run(ag, f);
+            JsValue result = Run(ag, f);
+
+            // A frame that returned normally is finished with, like one a script call returns from.
+            f.IsEntry = false;
+            if (ag.Trace is null)
+            {
+                Frame.Recycle(f);
+            }
+            else
+            {
+                Frame.NoteRecycled(f);
+            }
+
+            return result;
         }
         finally
         {
@@ -840,7 +867,7 @@ internal static partial class Vm
 
                         case Op.NewObject:
                             ag.Alloc(64);
-                            st[sp++] = JsValue.FromObject(new JsObject(f.Realm.ObjectPrototype));
+                            st[sp++] = JsValue.FromObject(NewLiteral(f.Realm, ins.A));
                             break;
                         case Op.NewArray:
                             ag.Alloc(48);

@@ -1385,7 +1385,17 @@ internal sealed partial class Compiler
 
     private void ObjectLit(ObjectLiteral ol)
     {
-        Emit(Op.NewObject);
+        // The operand says how many slots the literal's own keys need, so the object allocates them once.
+        int keys = 0;
+        foreach (Node p in ol.Properties.Iter())
+        {
+            if (p is Property { Computed: false })
+            {
+                keys++;
+            }
+        }
+
+        Emit(Op.NewObject, Math.Min(keys, 64));
         foreach (Node p in ol.Properties.Iter())
         {
             if (p is SpreadElement sp)
