@@ -63,6 +63,17 @@ internal static partial class Vm
         }
     }
 
+    private static JsObject NewLiteral(Realm realm, int slots)
+    {
+        var o = new JsObject(realm.ObjectPrototype);
+        if (slots > 0)
+        {
+            o.Slots = new JsValue[slots];
+        }
+
+        return o;
+    }
+
     // ---- globals ----------------------------------------------------------------------------------
 
     private static JsValue LoadGlobal(Frame f, string name, PropCache c)
@@ -686,6 +697,32 @@ internal static partial class Vm
 
     // ---- property access slow paths --------------------------------------------------------------------
 
+    /// <summary>Prototype walks a site may record before it settles on the general path.</summary>
+    private const int MaxChainFills = 16;
+
+    /// <summary>Receiver shapes one site keeps prototype walks for.</summary>
+    private const int MaxChainHits = 4;
+
+    /// <summary>Adds <paramref name="hit"/> to the site's walks, dropping the one it replaces and the oldest beyond the limit.</summary>
+    private static void Remember(PropCache c, ChainHit hit)
+    {
+        hit.Older = c.Chain;
+        c.Chain = hit;
+        ChainHit last = hit;
+        for (int kept = 1; last.Older is { } next;)
+        {
+            if (ReferenceEquals(next.Receiver, hit.Receiver) || kept == MaxChainHits)
+            {
+                last.Older = next.Older;
+            }
+            else
+            {
+                last = next;
+                kept++;
+            }
+        }
+    }
+
     /// <summary>
     /// Walks the prototypes of <paramref name="obj"/> (which has no own <paramref name="key"/>) once, and when the property is found on an
     /// ordinary, settled object, remembers the walk in the site's cache. Returns null when the read has to take the general path: an
@@ -693,8 +730,8 @@ internal static partial class Vm
     /// </summary>
     private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c)
     {
-        // A site that misses, or keeps meeting new shapes, pays for the walk only a few times before it settles on the general path.
-        if (c.ChainFills >= 8 || (name.Length > 0 && name[0] is >= '0' and <= '9'))
+        // A site that misses, or keeps meeting new shapes, pays for the walk only so many times.
+        if (c.ChainFills >= MaxChainFills || (name.Length > 0 && name[0] is >= '0' and <= '9'))
         {
             return null;
         }
@@ -732,82 +769,100 @@ internal static partial class Vm
             var hit = new ChainHit
             {
                 Receiver = obj.Shape,
-                Objects = [.. seen],
-                Shapes = new Shape[seen.Count],
-                Versions = new int[seen.Count],
+                ReceiverVersion = obj.Shape.Version,
                 Holder = p,
                 Slot = slot,
                 IsAccessor = accessor,
             };
-            for (int i = 0; i < seen.Count; i++)
-            {
-                hit.Shapes[i] = seen[i].Shape;
-                hit.Versions[i] = seen[i].Shape.Version;
-            }
-
-            c.Chain = hit;
+            hit.Watch(seen);
+            Remember(c, hit);
             return hit;
         }
 
         return null;
     }
 
+    private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsValue receiver)
+    {
+        JsValue v = hit.Holder.Slots[hit.Slot];
+        if (!hit.IsAccessor)
+        {
+            return v;
+        }
+
+        JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+        if (getter is NativeFunction native)
+        {
+            // Built-in and host getters skip the virtual call and the second thread-static read of the general path.
+            return native.Call(ag, receiver, default);
+        }
+
+        return getter is null ? default : getter.Call(receiver, default);
+    }
+
     private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
-        var key = new PropertyKey(name);
         if (!obj.OverridesGet)
         {
-            if (c.Chain is { } hit && ReferenceEquals(obj.Shape, hit.Receiver) && hit.Valid())
+            Shape shape = obj.Shape;
+            if (c.Others is { } others)
             {
-                JsValue v = hit.Holder.Slots[hit.Slot];
-                if (!hit.IsAccessor)
+                foreach (ref readonly PropHit other in others.AsSpan())
                 {
-                    return v;
-                }
+                    if (ReferenceEquals(other.Shape, shape))
+                    {
+                        if (other.Holder is null)
+                        {
+                            return obj.Slots[other.Slot];
+                        }
 
-                JsObject? getter = ((AccessorPair)v.Ref!).Getter;
-                if (getter is NativeFunction native)
-                {
-                    // Built-in and host getters skip the virtual call and the second thread-static read of the general path.
-                    return native.Call(ag, receiver, default);
+                        if (ReferenceEquals(other.Holder.Shape, other.HolderShape))
+                        {
+                            return other.Holder.Slots[other.Slot];
+                        }
+                    }
                 }
-
-                return getter is null ? default : getter.Call(receiver, default);
             }
 
-            int slot = obj.Shape.Lookup(key, out PropFlags fl);
+            for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
+            {
+                if (hit.Valid(shape))
+                {
+                    return ReadChainHit(ag, hit, receiver);
+                }
+            }
+
+            var key = new PropertyKey(name);
+            int slot = shape.Lookup(key, out PropFlags fl);
             if (slot >= 0)
             {
-                if ((fl & PropFlags.Accessor) == 0 && !obj.Shape.IsDictionary)
+                if ((fl & PropFlags.Accessor) == 0)
                 {
-                    c.Shape = obj.Shape;
-                    c.Slot = slot;
-                    c.Holder = null;
+                    // A lookup can finish a deferred object, which gives it an ordinary shape with the same slots.
+                    c.Fill(obj.Shape, slot, null, null);
                     return obj.Slots[slot];
                 }
             }
-            else if (obj.Shape.Proto is { } p && !p.OverridesGet && !obj.Shape.IsDictionary && (obj.IsPlainStorage || (obj is JsArray && name != "length")) && !p.Shape.IsDictionary && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
+            else if (obj.IsPlainStorage || (obj is JsArray && name != "length"))
             {
-                c.Shape = obj.Shape;
-                c.Holder = p;
-                c.HolderShape = p.Shape;
-                c.Slot = ps;
-                return p.Slots[ps];
-            }
-            else if (!obj.Shape.IsDictionary && (obj.IsPlainStorage || (obj is JsArray && name != "length")) && TryCacheChainHit(obj, key, name, c) is { } hit2)
-            {
-                JsValue v = hit2.Holder.Slots[hit2.Slot];
-                if (!hit2.IsAccessor)
+                // A dictionary receiver grows without changing identity, so only an ordinary one can use the one-step form.
+                shape = obj.Shape;
+                if (!shape.IsDictionary && shape.Proto is { OverridesGet: false } p && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
                 {
-                    return v;
+                    c.Fill(shape, ps, p, p.Shape);
+                    return p.Slots[ps];
                 }
 
-                JsObject? getter = ((AccessorPair)v.Ref!).Getter;
-                return getter is null ? default : getter.Call(receiver, default);
+                if (TryCacheChainHit(obj, key, name, c) is { } found)
+                {
+                    return ReadChainHit(ag, found, receiver);
+                }
             }
+
+            return obj.Get(key, receiver);
         }
 
-        return obj.Get(key, receiver);
+        return obj.Get(new PropertyKey(name), receiver);
     }
 
     /// <summary>
@@ -845,43 +900,106 @@ internal static partial class Vm
 
     private static void SetPropSlow(JsObject obj, string name, JsValue v, PropCache c, bool strict)
     {
+        Shape shape = obj.Shape;
+        if (c.Others is { } others)
+        {
+            foreach (ref readonly PropHit other in others.AsSpan())
+            {
+                if (ReferenceEquals(other.Shape, shape))
+                {
+                    obj.Slots[other.Slot] = v;
+                    return;
+                }
+            }
+        }
+
+        for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
+        {
+            // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
+            if (hit.Valid(shape) && obj.Extensible && !obj.Lazy && obj.IsPlainStorage)
+            {
+                obj.ChargeNewProperty();
+                obj.AppendProperty(hit.Next!, v);
+                return;
+            }
+        }
+
         var key = new PropertyKey(name);
-        int slot = obj.Shape.Lookup(key, out PropFlags fl);
+        int slot = shape.Lookup(key, out PropFlags fl);
         if (slot >= 0)
         {
-            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable && !obj.Shape.IsDictionary)
+            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
             {
-                c.Shape = obj.Shape;
-                c.Slot = slot;
-                c.Holder = null;
+                c.Fill(obj.Shape, slot, null, null);
                 obj.Slots[slot] = v;
                 return;
             }
         }
-        else if (obj.Extensible && obj.IsPlainStorage)
+        else if (TryAddByAssignment(obj, key, v, c))
         {
-            bool clear = true;
-            for (JsObject? p = obj.Shape.Proto; p is not null; p = p.Shape.Proto)
-            {
-                if (p.OverridesSet || (!p.IsPlainStorage && !(p is JsArray && name != "length")) || p.Shape.Lookup(key, out _) >= 0)
-                {
-                    clear = false;
-                    break;
-                }
-            }
-
-            if (clear)
-            {
-                obj.ChargeNewProperty();
-                obj.AddProperty(key, v, PropFlags.Default);
-                return;
-            }
+            return;
         }
 
         if (!obj.Set(key, v, JsValue.FromObject(obj)) && strict)
         {
             throw Errors.Type(Ops.SetFailureMessage(obj, key));
         }
+    }
+
+    /// <summary>
+    /// OrdinarySet (10.1.9.2) for a key the object lacks, when nothing on its prototype chain has the key either: a data property is
+    /// created. Returns false when the general path has to decide. A site cache, when given, remembers the step.
+    /// </summary>
+    private static bool TryAddByAssignment(JsObject obj, PropertyKey key, JsValue v, PropCache? c)
+    {
+        if (!obj.Extensible || !obj.IsPlainStorage)
+        {
+            return false;
+        }
+
+        // An array holds its index keys and length outside its shape, so it cannot be asked about them through the shape.
+        bool arraysAllowed = key.Ref is string name && name != "length" && !(name.Length > 0 && name[0] is >= '0' and <= '9');
+        Shape before = obj.Shape;
+        bool remember = c is not null && c.ChainFills < MaxChainFills && !obj.Lazy && !before.IsDictionary;
+        List<JsObject>? walked = remember ? new List<JsObject>(4) : null;
+        for (JsObject? p = before.Proto; p is not null; p = p.Shape.Proto)
+        {
+            if (p.OverridesSet || (!p.IsPlainStorage && !(arraysAllowed && p is JsArray)) || p.Shape.Lookup(key, out _) >= 0)
+            {
+                return false;
+            }
+
+            walked?.Add(p);
+        }
+
+        obj.ChargeNewProperty();
+        obj.AddProperty(key, v, PropFlags.Default);
+        if (walked is { Count: <= 8 } && !obj.Shape.IsDictionary)
+        {
+            c!.ChainFills++;
+            var hit = new ChainHit { Receiver = before, Next = obj.Shape };
+            hit.Watch(walked);
+            Remember(c, hit);
+        }
+
+        return true;
+    }
+
+    /// <summary>The own data property of an ordinary object named by a string or number, read without building a descriptor.</summary>
+    private static bool TryGetOwnData(JsObject obj, JsValue k, out JsValue value)
+    {
+        if (!obj.OverridesGet && (k.Ref is string || k.IsNumber))
+        {
+            int slot = obj.Shape.Lookup(Ops.ToPropertyKey(k), out PropFlags fl);
+            if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
+            {
+                value = obj.Slots[slot];
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
     }
 
     internal static JsValue GetElem(JsValue o, JsValue k)
@@ -927,6 +1045,11 @@ internal static partial class Vm
 
         if (o.Ref is JsObject obj)
         {
+            if (TryGetOwnData(obj, k, out JsValue own))
+            {
+                return own;
+            }
+
             return obj.Get(Ops.ToPropertyKey(k), o);
         }
 
@@ -993,6 +1116,25 @@ internal static partial class Vm
             double d = k.Num;
             uint i = (uint)d;
             if (i == d && i != uint.MaxValue && lh.TrySetIndexedFast(i, v))
+            {
+                return;
+            }
+        }
+
+        if (o.Ref is JsObject { OverridesSet: false, IsPlainStorage: true } obj && (k.Ref is string || k.IsNumber))
+        {
+            // Ordinary [[Set]] (10.1.9) on an existing writable data property, or one that nothing on the chain knows about.
+            PropertyKey key = Ops.ToPropertyKey(k);
+            int slot = obj.Shape.Lookup(key, out PropFlags fl);
+            if (slot >= 0)
+            {
+                if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
+                {
+                    obj.Slots[slot] = v;
+                    return;
+                }
+            }
+            else if (TryAddByAssignment(obj, key, v, null))
             {
                 return;
             }

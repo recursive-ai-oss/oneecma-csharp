@@ -405,6 +405,12 @@ internal sealed class PropCache
     internal JsObject? Holder;
     internal Cell? Cell;
 
+    /// <summary>Own and one-step prototype hits for the other receiver shapes a site has seen, newest first from <see cref="Oldest"/>.</summary>
+    internal PropHit[]? Others;
+
+    /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
+    internal int Oldest;
+
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
     internal JsObject? GlobalObject;
     internal int GlobalVersion;
@@ -415,18 +421,54 @@ internal sealed class PropCache
 
     /// <summary>How often a prototype walk was tried for <see cref="Chain"/>; a site that misses or keeps seeing new shapes stops trying.</summary>
     internal int ChainFills;
+
+    /// <summary>How many receiver shapes beside the newest a site remembers.</summary>
+    private const int OtherHits = 4;
+
+    /// <summary>
+    /// Records a hit: a property of the receiver itself (<paramref name="holder"/> null) or of its prototype. The previous hit is kept
+    /// when it was for another shape, so a site that sees a few shapes stays cached for all of them.
+    /// </summary>
+    internal void Fill(Shape shape, int slot, JsObject? holder, Shape? holderShape)
+    {
+        if (Shape is { } old && !ReferenceEquals(old, shape))
+        {
+            var displaced = new PropHit { Shape = old, Slot = Slot, Holder = Holder, HolderShape = HolderShape };
+            PropHit[] others = Others ??= new PropHit[OtherHits];
+            others[Oldest] = displaced;
+            Oldest = (Oldest + 1) % OtherHits;
+        }
+
+        Shape = shape;
+        Slot = slot;
+        Holder = holder;
+        HolderShape = holderShape;
+    }
+}
+
+/// <summary>One remembered hit of a <see cref="PropCache"/>.</summary>
+internal struct PropHit
+{
+    internal Shape? Shape;
+    internal int Slot;
+    internal JsObject? Holder;
+    internal Shape? HolderShape;
 }
 
 /// <summary>
-/// A cached property read that was found on a prototype: the receiver's shape, the prototypes between it and the holder with the shape
-/// (and, for a dictionary-mode shape, the version) each had, and where the property is. It is valid exactly while all of those are
-/// unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is added, removed or
-/// reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean the lookup would
-/// walk the same objects and find the same slot. The slot itself is read again on every hit, so a changed value or getter is seen.
+/// A cached walk of the prototype chain, for a read that was found on a prototype or for an assignment that adds a property: the
+/// receiver's shape and the prototypes walked, with the shape (and, for a dictionary-mode shape, the version) each had. It is valid
+/// exactly while all of those are unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is
+/// added, removed or reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean
+/// the lookup would walk the same objects and find the same answer. A found slot is read again on every hit, so a changed value or
+/// getter is seen.
 /// </summary>
 internal sealed class ChainHit
 {
     internal Shape Receiver = null!;
+
+    /// <summary>The receiver shape's version, which matters for a dictionary shape: it can gain a key that shadows the one cached.</summary>
+    internal int ReceiverVersion;
     internal JsObject[] Objects = [];
     internal Shape[] Shapes = [];
     internal int[] Versions = [];
@@ -434,9 +476,20 @@ internal sealed class ChainHit
     internal int Slot;
     internal bool IsAccessor;
 
-    /// <summary>Whether the prototypes still have the shapes they had when the hit was recorded (the receiver's shape is compared by the caller).</summary>
-    internal bool Valid()
+    /// <summary>For an assignment that adds: the shape the receiver moves to. Null for a read.</summary>
+    internal Shape? Next;
+
+    /// <summary>The hit recorded before this one, for another receiver shape.</summary>
+    internal ChainHit? Older;
+
+    /// <summary>Whether this hit applies to a receiver that has <paramref name="receiver"/> now.</summary>
+    internal bool Valid(Shape receiver)
     {
+        if (!ReferenceEquals(receiver, Receiver) || receiver.Version != ReceiverVersion)
+        {
+            return false;
+        }
+
         JsObject[] objects = Objects;
         for (int i = 0; i < objects.Length; i++)
         {
@@ -448,6 +501,19 @@ internal sealed class ChainHit
         }
 
         return true;
+    }
+
+    /// <summary>Records the shapes of <paramref name="walked"/> as they are now.</summary>
+    internal void Watch(List<JsObject> walked)
+    {
+        Objects = [.. walked];
+        Shapes = new Shape[walked.Count];
+        Versions = new int[walked.Count];
+        for (int i = 0; i < walked.Count; i++)
+        {
+            Shapes[i] = walked[i].Shape;
+            Versions[i] = walked[i].Shape.Version;
+        }
     }
 }
 

@@ -813,7 +813,7 @@ internal static partial class Vm
 
                         case Op.NewObject:
                             ag.Alloc(64);
-                            st[sp++] = JsValue.FromObject(new JsObject(f.Realm.ObjectPrototype));
+                            st[sp++] = JsValue.FromObject(NewLiteral(f.Realm, ins.A));
                             break;
                         case Op.NewArray:
                             ag.Alloc(48);
