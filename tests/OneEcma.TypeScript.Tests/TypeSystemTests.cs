@@ -39,5 +39,7 @@ public class TypeSystemTests
     [InlineData("function f<A extends any[]>(fn: (...a: A) => void, ...a: A) { }\nf((x: number) => {}, \"a\");", "TS2345", 2)]
     [InlineData("type Inf<T> = T extends string ? Inf<`${T}x`> : T;\nconst i: Inf<\"a\"> = 1;", "TS2589", 1)]
     [InlineData("type D = 0|1|2|3|4|5|6|7|8|9;\ntype Big = `${D}${D}${D}${D}${D}${D}`;", "TS2590", 2)]
+    [InlineData("function f<T>(x: T, y: Partial<T>, k: keyof T) {\n x[k] = y[k]; }", "TS2322", 2)]
+    [InlineData("declare let f: (...args: [string] | [number, boolean]) => void;\nf = (a: string) => {};", "TS2322", 2)]
     public void Rejected(string source, string code, int line) => C.Fails(source, code, line);
 }

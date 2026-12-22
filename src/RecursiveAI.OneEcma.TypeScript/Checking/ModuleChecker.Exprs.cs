@@ -1102,6 +1102,11 @@ internal sealed partial class ModuleChecker
     private TypeSymbol CheckNonNull(NonNullExpression nn)
     {
         var t = CheckExpr(nn.Expression, null);
+        if (t.Kind is TypeKind.Null or TypeKind.Undefined)
+        {
+            return Store.Never;
+        }
+
         var r = RemoveNullish(t);
         if (_ctx.Flow.Narrowed.Count >= 0 && RefKey(nn.Expression) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var nar))
         {

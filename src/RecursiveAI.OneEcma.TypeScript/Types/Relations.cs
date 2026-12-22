@@ -872,6 +872,17 @@ public sealed partial class TypeStore
         bool anyParameters = ts.Parameters is [{ IsRest: true } only] && IsArrayReference(only.Type) && only.Type.TypeArguments[0].Kind == TypeKind.Any;
         bool bivariant = ts.IsMethod || s.IsMethod || cmp;
         int n = Math.Max(s.Parameters.Count, ts.Parameters.Count);
+
+        // a rest parameter that is one of several tuples: the source's remaining parameters must take every one of them
+        if (ts.HasRest && ts.Parameters[^1].Type is { Kind: TypeKind.Union } shapes && shapes.Types.Any(x => x.Kind == TypeKind.Tuple))
+        {
+            n = ts.Parameters.Count - 1;
+            if (!Rel(shapes, RestOfSignature(s, Math.Min(n, s.Parameters.Count)), new RelCtx { Depth = c.Depth }, cmp))
+            {
+                return false;
+            }
+        }
+
         for (int i = 0; i < n; i++)
         {
             var sp = ParamTypeAt(s, i);

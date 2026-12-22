@@ -1096,7 +1096,8 @@ public sealed partial class TypeStore
         DeepSource.Check();
         if (obj.Kind == TypeKind.Mapped && obj.Mapped is { NameType: null } mapped && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
         {
-            return Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [index]));
+            var value = Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [index]));
+            return mapped.OptionalModifier is "?" or "+?" ? Union(value, Undefined) : value;
         }
 
         if (obj.Kind == TypeKind.Any)
