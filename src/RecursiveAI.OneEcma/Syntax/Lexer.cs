@@ -569,6 +569,13 @@ internal sealed class Lexer
     // A direct-mapped cache of names by source slice: scripts repeat the same few names, and each repeat would otherwise be a new string.
     private string?[]? _names;
 
+    /// <summary>The name cache, for a parser to hand to the lexer of a later reparse of the same source.</summary>
+    internal string?[]? Names
+    {
+        get => _names;
+        set => _names = value;
+    }
+
     private string InternedName(int start, int length)
     {
         ReadOnlySpan<char> slice = _s.AsSpan(start, length);
@@ -578,7 +585,7 @@ internal sealed class Lexer
             h = (h * 31) + c;
         }
 
-        string?[] names = _names ??= new string?[(int)Math.Clamp(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)_s.Length / 16), 16u, 1024u)];
+        string?[] names = _names ??= new string?[(int)Math.Clamp(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)_s.Length / 16), 16u, 4096u)];
         ref string? slot = ref names[(int)(h & (uint)(names.Length - 1))];
         if (slot is { } hit && slice.SequenceEqual(hit))
         {
@@ -981,7 +988,9 @@ internal sealed class Lexer
             char c = _s[_pos];
             if (c == quote)
             {
-                string value = sb is null ? _s.Substring(chunk, _pos - chunk) : sb.Append(_s, chunk, _pos - chunk).ToString();
+                string value = sb is not null ? sb.Append(_s, chunk, _pos - chunk).ToString()
+                    : _pos - chunk is > 0 and <= 32 ? InternedName(chunk, _pos - chunk)
+                    : _s.Substring(chunk, _pos - chunk);
                 _pos++;
                 return new Token(TokenType.String, start, _pos, f, value, null, 0, null, firstOctal);
             }

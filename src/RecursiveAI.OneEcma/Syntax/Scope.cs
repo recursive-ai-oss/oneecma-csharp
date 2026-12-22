@@ -113,7 +113,8 @@ public sealed class Binding
 /// </summary>
 public sealed class Scope
 {
-    private readonly List<Binding> _bindings = [];
+    private List<Binding>? _bindings;
+    private List<Scope>? _children;
     private Dictionary<string, Binding>? _map;
 
     internal Scope(ScopeKind kind, Scope? parent, int start)
@@ -130,7 +131,10 @@ public sealed class Scope
     public Scope? Parent { get; internal set; }
 
     /// <summary>Scopes directly nested in this one, in source order.</summary>
-    public List<Scope> Children { get; } = [];
+    public List<Scope> Children => _children ??= [];
+
+    /// <summary><see cref="Children"/> for reading: it makes no list for a scope that has none.</summary>
+    internal IReadOnlyList<Scope> ChildScopes => _children ?? (IReadOnlyList<Scope>)[];
 
     /// <summary>Offset where the scope's construct starts.</summary>
     public int Start { get; internal set; }
@@ -139,7 +143,7 @@ public sealed class Scope
     public bool IsStrict { get; internal set; }
 
     /// <summary>The names declared directly in this scope, in declaration order.</summary>
-    public IReadOnlyList<Binding> Bindings => _bindings;
+    public IReadOnlyList<Binding> Bindings => _bindings ?? (IReadOnlyList<Binding>)[];
 
     /// <summary>True when this scope or a scope nested in it (not through a non-arrow function boundary... any nested scope) contains a direct <c>eval</c> call, so names may be added or observed dynamically.</summary>
     public bool ContainsDirectEval { get; internal set; }
@@ -161,7 +165,7 @@ public sealed class Scope
             return _map.GetValueOrDefault(name);
         }
 
-        foreach (Binding b in _bindings)
+        foreach (Binding b in Bindings.Iter())
         {
             if (b.Name == name)
             {
@@ -207,9 +211,9 @@ public sealed class Scope
     /// <summary>Drops what was declared inside a function whose body is not kept; the scopes around it only need to know it is one.</summary>
     internal void Forget()
     {
-        _bindings.Clear();
+        _bindings = null;
         _map = null;
-        Children.Clear();
+        _children = null;
         VarThrough = null;
         HoistCandidates = null;
     }
@@ -217,14 +221,14 @@ public sealed class Scope
     internal Binding Add(string name, BindingKind kind, Span span)
     {
         var b = new Binding(name, kind, span, this);
-        _bindings.Add(b);
+        (_bindings ??= []).Add(b);
         if (_map is not null)
         {
             _map[name] = b;
         }
-        else if (_bindings.Count > 8)
+        else if (_bindings.Count > 16)
         {
-            _map = new Dictionary<string, Binding>(StringComparer.Ordinal);
+            _map = new Dictionary<string, Binding>(_bindings.Count * 2, StringComparer.Ordinal);
             foreach (Binding x in _bindings)
             {
                 _map[x.Name] = x;

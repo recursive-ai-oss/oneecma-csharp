@@ -462,7 +462,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.LBrace);
-        var body = new List<Node>();
+        List<Node> body = RentNodes();
         ParseBlockBody(body);
         int end = _tok.End;
         if (!Expect(TokenType.RBrace))
@@ -475,7 +475,7 @@ internal sealed partial class Parser
             PopScope();
         }
 
-        return new BlockStatement(start, end, body, scope);
+        return new BlockStatement(start, end, TakeNodes(body), scope);
     }
 
     private void ParseBlockBody(List<Node> body)
@@ -493,9 +493,20 @@ internal sealed partial class Parser
 
     // ---- declarations ----------------------------------------------------------------------
 
+    [ThreadStatic]
+    private static Stack<List<VariableDeclarator>>? _spareDeclarators;
+
+    private static VariableDeclarator[] TakeDeclarators(List<VariableDeclarator> list)
+    {
+        VariableDeclarator[] declarators = [.. list];
+        list.Clear();
+        (_spareDeclarators ??= new()).Push(list);
+        return declarators;
+    }
+
     private VariableDeclaration ParseVariableDeclarations(VarKind kind, int start, bool noIn, bool forHead)
     {
-        var list = new List<VariableDeclarator>();
+        List<VariableDeclarator> list = _spareDeclarators is { Count: > 0 } spare ? spare.Pop() : [];
         do
         {
             int dstart = _tok.Start;
@@ -537,7 +548,7 @@ internal sealed partial class Parser
             list.Add(new VariableDeclarator(dstart, Math.Max(_prevEnd, id.End), id, init));
         }
         while (Eat(TokenType.Comma));
-        return new VariableDeclaration(start, _prevEnd, kind, list);
+        return new VariableDeclaration(start, _prevEnd, kind, TakeDeclarators(list));
     }
 
     private Node ParseFunctionDeclarationStatement(StmtCtx ctx, int start, bool isAsync)
@@ -728,7 +739,7 @@ internal sealed partial class Parser
             {
                 bool startsWithLet = IsContextual("let");
                 bool startsWithAsync = IsContextual("async") && !_tok.Escaped;
-                var cover = new CoverErrors();
+                CoverErrors cover = RentCover();
                 Expression e;
                 if (startsWithAsync && PeekToken() is { Type: TokenType.Identifier, Text: "of", Escaped: false })
                 {

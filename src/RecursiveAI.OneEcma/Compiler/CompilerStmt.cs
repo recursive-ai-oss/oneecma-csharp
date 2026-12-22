@@ -31,7 +31,7 @@ internal sealed partial class Compiler
 
     private void Statements(IEnumerable<Node> list, (int Start, int End)? closer = null)
     {
-        List<Node> items = list as List<Node> ?? [.. list];
+        IReadOnlyList<Node> items = list as IReadOnlyList<Node> ?? [.. list];
         bool any = false;
         bool async = false;
         foreach (Node s in items.Iter())
@@ -494,7 +494,7 @@ internal sealed partial class Compiler
             return known;
         }
 
-        if (s.Children.Count == 0)
+        if (s.ChildScopes.Count == 0)
         {
             // A leaf is settled at once: no function or class below it, unless it holds a direct eval.
             s.ClosuresBelow = s.ContainsDirectEval;
@@ -513,9 +513,9 @@ internal sealed partial class Compiler
             }
 
             bool done = cur.ClosuresBelow is not null;
-            while (!done && next < cur.Children.Count)
+            while (!done && next < cur.ChildScopes.Count)
             {
-                Scope child = cur.Children[next];
+                Scope child = cur.ChildScopes[next];
                 if (child.Kind is ScopeKind.Function or ScopeKind.Class or ScopeKind.ClassFieldInitializer or ScopeKind.ClassStaticBlock || child.ClosuresBelow == true)
                 {
                     cur.ClosuresBelow = true;
@@ -533,7 +533,7 @@ internal sealed partial class Compiler
                 }
             }
 
-            if (!done && next >= cur.Children.Count)
+            if (!done && next >= cur.ChildScopes.Count)
             {
                 cur.ClosuresBelow = false;
             }

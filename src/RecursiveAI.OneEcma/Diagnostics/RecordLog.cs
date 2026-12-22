@@ -23,7 +23,7 @@ public sealed class RecordLog
     // Empty until the first write: the first entry reserves room for its own source, so a short run is one right-sized array.
     private byte[] _buf = [];
     private int _pos;
-    private List<(byte[] Data, int Used)>? _done;
+    private List<(byte[]? Data, string? Text, int Used)>? _done;
     private int _doneLen;
     private int _len => _doneLen + _pos;
 
@@ -82,15 +82,7 @@ public sealed class RecordLog
         Magic.CopyTo(result, 0);
         result[Magic.Length] = FormatVersion;
         int at = Magic.Length + 1;
-        if (_done is not null)
-        {
-            foreach ((byte[] data, int used) in _done)
-            {
-                Array.Copy(data, 0, result, at, used);
-                at += used;
-            }
-        }
-
+        at = CopyDone(result, at);
         Array.Copy(_buf, 0, result, at, _pos);
         return result;
     }
@@ -132,13 +124,7 @@ public sealed class RecordLog
             if (_done is { Count: > 0 })
             {
                 var all = new byte[_len];
-                int at = 0;
-                foreach ((byte[] data, int used) in _done)
-                {
-                    Array.Copy(data, 0, all, at, used);
-                    at += used;
-                }
-
+                int at = CopyDone(all, 0);
                 Array.Copy(_buf, 0, all, at, _pos);
                 _done.Clear();
                 _doneLen = 0;
@@ -150,16 +136,50 @@ public sealed class RecordLog
         }
     }
 
-    /// <summary>Makes room for <paramref name="n"/> more bytes in the current chunk, starting a new chunk when it is full.</summary>
-    private void Grow(int n)
+    private const int KeptStringLength = 4096;
+
+    /// <summary>The room <see cref="Str"/> needs in a chunk for <paramref name="s"/>, about: none for a text kept by reference.</summary>
+    internal static int CopiedLength(string? s) => s is null || s.Length >= KeptStringLength ? 0 : s.Length;
+
+    /// <summary>Ends the current chunk; what was written to it stays, and the next write starts another.</summary>
+    private void Seal()
     {
         if (_pos > 0)
         {
-            (_done ??= []).Add((_buf, _pos));
+            (_done ??= []).Add((_buf, null, _pos));
             _doneLen += _pos;
+            _buf = [];
+            _pos = 0;
+        }
+    }
+
+    private int CopyDone(byte[] into, int at)
+    {
+        if (_done is not null)
+        {
+            foreach ((byte[]? data, string? text, int used) in _done)
+            {
+                if (data is null)
+                {
+                    Encoding.UTF8.GetBytes(text, into.AsSpan(at, used));
+                }
+                else
+                {
+                    Array.Copy(data, 0, into, at, used);
+                }
+
+                at += used;
+            }
         }
 
+        return at;
+    }
+
+    /// <summary>Makes room for <paramref name="n"/> more bytes in the current chunk, starting a new chunk when it is full.</summary>
+    private void Grow(int n)
+    {
         int size = Math.Clamp(_buf.Length * 4, 256, MaxChunk);
+        Seal();
         _buf = new byte[Math.Max(size, n)];
         _pos = 0;
     }
@@ -526,6 +546,15 @@ public sealed class RecordLog
 
         int n = Encoding.UTF8.GetByteCount(s);
         Varint((ulong)n << 1);
+        if (s.Length >= KeptStringLength)
+        {
+            // A script's text is held by the engine anyway, so the log encodes it only if it is ever read.
+            Seal();
+            (_done ??= []).Add((null, s, n));
+            _doneLen += n;
+            return;
+        }
+
         if (_pos + n > _buf.Length)
         {
             Grow(n);

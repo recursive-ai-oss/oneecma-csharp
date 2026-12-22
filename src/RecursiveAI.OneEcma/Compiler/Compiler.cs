@@ -586,6 +586,15 @@ internal sealed partial class Compiler
         _ => ScopeInfo.KVar,
     };
 
+    [ThreadStatic]
+    private static List<string>? _scopeNames;
+
+    [ThreadStatic]
+    private static List<byte>? _scopeKinds;
+
+    [ThreadStatic]
+    private static List<bool>? _scopeTdz;
+
     /// <summary>Builds the runtime layout for an AST scope; returns null when the scope needs no environment.</summary>
     private CScope? EnterScope(Scope? ast, bool functionTop = false, IEnumerable<string>? extraNames = null, bool forceMaterialize = false, bool paramsTdz = false, Predicate<Binding>? filter = null, bool canElide = false)
     {
@@ -594,9 +603,13 @@ internal sealed partial class Compiler
             return null;
         }
 
-        var names = new List<string>();
-        var kinds = new List<byte>();
-        var tdz = new List<bool>();
+        // Copied from and never kept, and nothing below compiles another function, so one set per thread serves every scope.
+        List<string> names = _scopeNames ??= [];
+        List<byte> kinds = _scopeKinds ??= [];
+        List<bool> tdz = _scopeTdz ??= [];
+        names.Clear();
+        kinds.Clear();
+        tdz.Clear();
 
         // A bundle's wrapper function can declare thousands of names, too many to look for one by one.
         HashSet<string>? many = ast?.Bindings.Count > 16 ? new(ast.Bindings.Count, StringComparer.Ordinal) : null;
