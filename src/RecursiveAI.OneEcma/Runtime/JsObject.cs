@@ -760,7 +760,9 @@ public class JsObject
 
         if (!Shape.IsDictionary)
         {
-            Shape = Shape.ToDictionary();
+            // Most objects a property is deleted from are never looked up much again (a library detaching what it hung on a
+            // discarded node), so the key index waits for the lookups that need it.
+            Shape = Shape.ToDictionary(lazyIndex: true);
         }
 
         Shape.Remove(slot);

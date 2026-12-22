@@ -678,22 +678,18 @@ internal sealed class Shape
             _entries = new List<DictEntry>(lazyIndex ? Math.Max(16, Count + 8) : Count + 4),
             _dictIndex = lazyIndex ? null : new Dictionary<object, int>(Count + 4),
         };
-        var keys = new List<PropertyKey>(Count);
-        var flags = new List<PropFlags>(Count);
         for (Shape? s = this; s is not null && s.Parent is not null; s = s.Parent)
         {
-            keys.Add(s.Key);
-            flags.Add(s.Flags);
+            d._entries.Add(new DictEntry { Key = s.Key, Flags = s.Flags });
         }
 
-        for (int i = keys.Count - 1; i >= 0; i--)
+        d._entries.Reverse();
+        if (d._dictIndex is not null)
         {
-            if (d._dictIndex is not null)
+            for (int i = 0; i < d._entries.Count; i++)
             {
-                d._dictIndex[keys[i].Ref] = d._entries.Count;
+                d._dictIndex[d._entries[i].Key.Ref] = i;
             }
-
-            d._entries.Add(new DictEntry { Key = keys[i], Flags = flags[i] });
         }
 
         d.Count = d._entries.Count;
@@ -718,7 +714,7 @@ internal sealed class Shape
         DictEntry e = _entries![slot];
         e.Deleted = true;
         _entries[slot] = e;
-        EnsureIndex().Remove(e.Key.Ref);
+        _dictIndex?.Remove(e.Key.Ref);
         _live--;
         if (StartsWithDigit(e.Key))
         {
