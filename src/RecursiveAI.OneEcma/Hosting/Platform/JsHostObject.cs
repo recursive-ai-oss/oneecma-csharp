@@ -63,6 +63,15 @@ public class JsHostObject : JsObject
     /// <summary>The interface (in this object's realm) it was created from, or <see langword="null"/>.</summary>
     public JsInterface? Interface { get; internal set; }
 
+    internal override bool IsHtmlDda => Interface is { IsHtmlDda: true };
+
+    internal override bool IsCallable => Interface?.LegacyCallerFunction is not null;
+
+    internal override string TypeOfName => IsHtmlDda ? "undefined" : base.TypeOfName;
+
+    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
+        => Interface?.LegacyCallerFunction is { } caller ? caller.Call(JsValue.FromObject(this), args) : base.Call(thisValue, args);
+
     /// <summary>
     /// OrdinaryGet (10.1.8.1) with a cache for what a platform object is read for all day: an attribute or an operation that lives on one of its
     /// interface prototypes, up to five objects away. The ordinary walk hashes the name once per prototype; the cache is valid while the shapes of
