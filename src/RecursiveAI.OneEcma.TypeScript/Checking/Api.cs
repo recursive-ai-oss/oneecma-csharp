@@ -485,6 +485,7 @@ public sealed class ReplEnvironment
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
+        _universe.Store.BeginCheck();
         var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken };
         var file = Parser.Parse(name, source, _universe.Extension);
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true);
@@ -672,6 +673,7 @@ public static class ProgramChecker
 
     private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, CancellationToken cancellationToken)
     {
+        universe.Store.BeginCheck();
         var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken };
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)

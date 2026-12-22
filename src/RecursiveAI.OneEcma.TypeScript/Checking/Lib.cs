@@ -360,5 +360,9 @@ internal static class LibSource
         type InstanceType<T extends abstract new (...args: any) => any> = intrinsic;
         type ConstructorParameters<T extends abstract new (...args: any) => any> = intrinsic;
         type Awaited<T> = intrinsic;
+        type Uppercase<S extends string> = intrinsic;
+        type Lowercase<S extends string> = intrinsic;
+        type Capitalize<S extends string> = intrinsic;
+        type Uncapitalize<S extends string> = intrinsic;
         """;
 }

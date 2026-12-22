@@ -202,6 +202,10 @@ internal sealed partial class ModuleChecker
         {
             Err("TS9002", $"These types are too large or too alike to compare: {e.Message}. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.{at}", span);
         }
+        else if (e is TypeLimitException limit)
+        {
+            Err(limit.Code, limit.Message + at, span);
+        }
         else
         {
             Err("TS9000", $"Internal typechecker error ({e.GetType().Name}): {e.Message}. A declaration probably refers to itself.{at}", span);
@@ -749,11 +753,8 @@ internal sealed partial class ModuleChecker
             if (el.IsRest)
             {
                 var rest = parent.Types.Skip(index).ToList();
-                t = Store.Tuple(rest, parent.TupleElements.Skip(index).ToList());
-                if (index < parent.Types.Count && parent.TupleElements.Skip(index).Any(x => x.IsRest))
-                {
-                    t = Store.ArrayOf(Store.Union(rest));
-                }
+                var infos = parent.TupleElements.Skip(index).ToList();
+                t = infos is [{ IsVariadic: true }] ? rest[0] : infos is [{ IsRest: true }] ? Store.ArrayOf(rest[0]) : Store.Tuple(rest, infos);
             }
             else if (index < parent.Types.Count)
             {

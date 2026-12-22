@@ -285,7 +285,7 @@ internal sealed partial class ModuleChecker
                 continue;
             }
 
-            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? ctxTuple.Types[i] : ctxElem;
+            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? (ctxTuple.TupleElements[i].IsVariadic ? null : ctxTuple.Types[i]) : ctxElem;
             var t = CheckExpr(el, ec);
             types.Add(t);
             infos.Add(new TupleElementInfo(null, false, false));

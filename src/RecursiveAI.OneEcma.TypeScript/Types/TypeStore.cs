@@ -186,7 +186,7 @@ public sealed partial class TypeStore
     /// <summary>`"a"` becomes `string`, `1` becomes `number`; other types unchanged.</summary>
     public TypeSymbol BaseOf(TypeSymbol t) => t.Kind switch
     {
-        TypeKind.StringLiteral => String,
+        TypeKind.StringLiteral or TypeKind.TemplateLiteral => String,
         TypeKind.NumberLiteral => Number,
         TypeKind.BooleanLiteral => Boolean,
         TypeKind.BigIntLiteral => BigInt,
@@ -206,6 +206,7 @@ public sealed partial class TypeStore
         {
             switch (t.Kind)
             {
+                case TypeKind.Union when t.IsUnfilled: flat.Add(t); return;
                 case TypeKind.Union: foreach (var m in t.Types) { Add(m); } return;
                 case TypeKind.Never: return;
                 case TypeKind.Any: any = true; error |= t.IsError; return;
@@ -244,7 +245,7 @@ public sealed partial class TypeStore
 
         // drop literals subsumed by their primitive
         bool hasString = members.Any(m => m.Kind == TypeKind.String), hasNumber = members.Any(m => m.Kind == TypeKind.Number), hasBig = members.Any(m => m.Kind == TypeKind.BigInt);
-        members.RemoveAll(m => (m.Kind == TypeKind.StringLiteral && hasString) || (m.Kind == TypeKind.NumberLiteral && hasNumber) || (m.Kind == TypeKind.BigIntLiteral && hasBig));
+        members.RemoveAll(m => (m.Kind is TypeKind.StringLiteral or TypeKind.TemplateLiteral && hasString) || (m.Kind == TypeKind.NumberLiteral && hasNumber) || (m.Kind == TypeKind.BigIntLiteral && hasBig));
 
         // a full set of enum members collapses to the enum
         foreach (var g in members.Where(m => m.Kind == TypeKind.EnumMember && m.Target is not null).GroupBy(m => m.Target!).ToList())
@@ -317,7 +318,7 @@ public sealed partial class TypeStore
         }
 
         // two different primitives (or literals) can have no value in common
-        var prims = members.Where(m => m.Kind is TypeKind.String or TypeKind.Number or TypeKind.BigInt or TypeKind.Symbol or TypeKind.Null or TypeKind.Undefined or TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral).ToList();
+        var prims = members.Where(m => m.Kind is TypeKind.String or TypeKind.Number or TypeKind.BigInt or TypeKind.Symbol or TypeKind.Null or TypeKind.Undefined or TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral or TypeKind.TemplateLiteral).ToList();
         for (int i = 0; i < prims.Count; i++)
         {
             for (int j = i + 1; j < prims.Count; j++)
@@ -381,7 +382,15 @@ public sealed partial class TypeStore
     public TypeSymbol Tuple(IReadOnlyList<TypeSymbol> elements, IReadOnlyList<TupleElementInfo>? infos = null, bool isReadonly = false)
     {
         infos ??= elements.Select(_ => new TupleElementInfo(null, false, false)).ToList();
-        string key = "t:" + (isReadonly ? "r" : "") + string.Join(",", elements.Select((e, i) => e.Id + (infos[i].IsOptional ? "?" : "") + (infos[i].IsRest ? "*" : "") + (infos[i].Name is { } n ? "@" + n : "")));
+        for (int i = 0; i < elements.Count; i++)
+        {
+            if (infos[i].IsVariadic && SpreadsNow(elements[i]))
+            {
+                return SpreadTuple(elements, infos, i, isReadonly);
+            }
+        }
+
+        string key = "t:" + (isReadonly ? "r" : "") + string.Join(",", elements.Select((e, i) => e.Id + (infos[i].IsVariadic ? "^" : "") + (infos[i].IsOptional ? "?" : "") + (infos[i].IsRest ? "*" : "") + (infos[i].Name is { } n ? "@" + n : "")));
         if (!_intern.TryGetValue(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, TypeKind.Tuple) { Types = elements, TupleElements = infos, IsReadonlyTuple = isReadonly, IsGeneric = elements.Any(e => e.IsGeneric) };
@@ -390,6 +399,63 @@ public sealed partial class TypeStore
 
         return t;
     }
+
+    private static bool SpreadsNow(TypeSymbol t) => t.Kind is TypeKind.Tuple or TypeKind.Any or TypeKind.Union or TypeKind.Never || IsArrayReference(t);
+
+    private const int TupleLengthLimit = 1_000;
+
+    private TypeSymbol SpreadTuple(IReadOnlyList<TypeSymbol> elements, IReadOnlyList<TupleElementInfo> infos, int at, bool isReadonly)
+    {
+        DeepSource.Check();
+        var spread = elements[at];
+        if (spread.Kind == TypeKind.Never)
+        {
+            return Never;
+        }
+
+        if (spread.Kind == TypeKind.Union)
+        {
+            if (spread.Types.Count > 100)
+            {
+                throw new TypeLimitException("TS2590", "Expression produces a union type that is too complex to represent.");
+            }
+
+            return Union(spread.Types.Select(m => Tuple(elements.Select((e, i) => i == at ? m : e).ToList(), infos, isReadonly)));
+        }
+
+        var es = elements.Take(at).ToList();
+        var fs = infos.Take(at).ToList();
+        if (spread.Kind == TypeKind.Tuple)
+        {
+            es.AddRange(spread.Types);
+            fs.AddRange(spread.TupleElements);
+        }
+        else
+        {
+            es.Add(spread.Kind == TypeKind.Any ? spread : spread.TypeArguments[0]);
+            fs.Add(new TupleElementInfo(infos[at].Name, false, true));
+        }
+
+        es.AddRange(elements.Skip(at + 1));
+        fs.AddRange(infos.Skip(at + 1));
+        if (es.Count > TupleLengthLimit)
+        {
+            throw new TypeLimitException("TS2799", "Type produces a tuple type that is too large to represent.");
+        }
+
+        if (es.Count == 1 && fs[0] is { IsRest: true, Name: null })
+        {
+            return isReadonly ? ReadonlyArrayOf(es[0]) : ArrayOf(es[0]);
+        }
+
+        return Tuple(es, fs, isReadonly);
+    }
+
+    /// <summary>The type of any element of a tuple.</summary>
+    internal TypeSymbol ElementUnion(TypeSymbol tuple) =>
+        tuple.TupleElements.Any(e => e.IsVariadic)
+            ? Union(tuple.Types.Select((t, i) => tuple.TupleElements[i].IsVariadic ? IndexedAccess(t, Number) : t))
+            : Union(tuple.Types);
 
     private TypeSymbol GlobalOrThrow(string name) => GlobalType(name) ?? throw new InvalidOperationException($"built-in type '{name}' is not available");
 
@@ -527,20 +593,24 @@ public sealed partial class TypeStore
     }
 
     /// <summary><c>C extends E ? A : B</c>.</summary>
-    public TypeSymbol Conditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive)
-    {
-        var ev = EvaluateConditional(check, ext, whenTrue, whenFalse, distributive);
-        if (ev is not null)
-        {
-            return ev;
-        }
+    public TypeSymbol Conditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive) =>
+        Conditional(check, ext, whenTrue, whenFalse, distributive, []);
 
+    internal TypeSymbol Conditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive, IReadOnlyList<TypeSymbol> infer)
+    {
+        var ev = EvaluateConditional(check, ext, distributive, infer,
+            (_, inferred) => inferred is null || inferred.IsEmpty ? whenTrue : Substitute(whenTrue, inferred), () => whenFalse);
+        return ev ?? DeferredConditional(check, ext, whenTrue, whenFalse, distributive, infer);
+    }
+
+    private TypeSymbol DeferredConditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive, IReadOnlyList<TypeSymbol> infer)
+    {
         string key = "c:" + check.Id + ":" + ext.Id + ":" + whenTrue.Id + ":" + whenFalse.Id + (distributive ? "d" : "");
         if (!_intern.TryGetValue(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, TypeKind.Conditional)
             {
-                Operand = check, Index = ext, TrueType = whenTrue, FalseType = whenFalse, IsDistributive = distributive, IsGeneric = true,
+                Operand = check, Index = ext, TrueType = whenTrue, FalseType = whenFalse, IsDistributive = distributive, IsGeneric = true, InferParameters = infer,
             };
             _intern[key] = t;
         }
@@ -669,21 +739,60 @@ public sealed partial class TypeStore
                 {
                     var o = BaseConstraint(t.Operand!, depth + 1) ?? t.Operand!;
                     var i = BaseConstraint(t.Index!, depth + 1) ?? t.Index!;
-                    var r = EvaluateIndexedAccess(o, i);
-                    return r;
+                    return EvaluateIndexedAccess(o, i) ?? (t.Index!.IsGeneric ? ValuesOf(o) : null);
                 }
 
             case TypeKind.Conditional:
+                if (t.IntrinsicName is { } intrinsic)
+                {
+                    return IsStringMapping(intrinsic) ? String : null;
+                }
+
                 return Union(t.TrueType!, t.FalseType!);
         }
 
         return null;
     }
 
+    /// <summary>What reading an unknown one of the object's own keys can give, or null when it declares none.</summary>
+    private TypeSymbol? ValuesOf(TypeSymbol o)
+    {
+        if (o.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class))
+        {
+            return null;
+        }
+
+        var values = AllMembers(o).Values.Select(m => m.IsOptional ? Union(m.Type, Undefined) : m.Type).ToList();
+        if (o.StringIndex is { } si)
+        {
+            values.Add(si.ValueType);
+        }
+
+        if (o.NumberIndex is { } ni)
+        {
+            values.Add(ni.ValueType);
+        }
+
+        return values.Count == 0 ? null : Union(values);
+    }
+
     /// <summary>Whether the type still depends on a type parameter.</summary>
     public static bool ContainsTypeParameter(TypeSymbol t) => t.IsGeneric;
 
     // ---------- substitution ----------
+
+    // Instantiating can unfold without end (`type N<T> = N<T[]>[]`) or multiply without end; both end in a diagnostic.
+    private const int InstantiationDepthLimit = 500;
+    private const int InstantiationCountLimit = 500_000;
+
+    /// <summary>Most types one check may create before it is stopped, which bounds its memory.</summary>
+    private const int TypesPerCheckLimit = 1_500_000;
+
+    private int _instDepth;
+    private int _instCount;
+    private int _checkStart = 1;
+
+    internal void BeginCheck() => _checkStart = _nextId;
 
     internal TypeSymbol Substitute(TypeSymbol t, TypeMapper m)
     {
@@ -692,6 +801,30 @@ public sealed partial class TypeStore
         {
             return t;
         }
+
+        if (_instDepth == 0)
+        {
+            _instCount = 0;
+        }
+
+        if (_instDepth >= InstantiationDepthLimit || ++_instCount > InstantiationCountLimit || _nextId - _checkStart > TypesPerCheckLimit)
+        {
+            throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
+        }
+
+        _instDepth++;
+        try
+        {
+            return SubstituteCore(t, m);
+        }
+        finally
+        {
+            _instDepth--;
+        }
+    }
+
+    private TypeSymbol SubstituteCore(TypeSymbol t, TypeMapper m)
+    {
 
         if (t.AliasInstantiate is { } instantiate)
         {
@@ -709,6 +842,8 @@ public sealed partial class TypeStore
                 return Intersection(t.Types.Select(x => Substitute(x, m)));
             case TypeKind.Tuple:
                 return Tuple(t.Types.Select(x => Substitute(x, m)).ToList(), t.TupleElements, t.IsReadonlyTuple);
+            case TypeKind.TemplateLiteral:
+                return TemplateType(t.Texts, t.Types.Select(x => Substitute(x, m)).ToList());
             case TypeKind.Interface:
             case TypeKind.Class:
                 return t.Target is null ? t : Reference(t.Target, t.TypeArguments.Select(a => Substitute(a, m)).ToList());
@@ -738,17 +873,37 @@ public sealed partial class TypeStore
                         }
                     }
 
-                    return Conditional(Substitute(t.Operand!, m), Substitute(t.Index!, m), Substitute(t.TrueType!, m), Substitute(t.FalseType!, m), t.IsDistributive);
+                    var check = Substitute(t.Operand!, m);
+                    var ext = Substitute(t.Index!, m);
+                    return EvaluateConditional(check, ext, t.IsDistributive, t.InferParameters,
+                               (_, inferred) => Substitute(t.TrueType!, inferred is null ? m : m.Then(inferred)), () => Substitute(t.FalseType!, m))
+                           ?? DeferredConditional(check, ext, Substitute(t.TrueType!, m), Substitute(t.FalseType!, m), t.IsDistributive, t.InferParameters);
                 }
 
             case TypeKind.Mapped:
                 {
                     var mi = t.Mapped!;
+                    // a mapped type over `keyof T` distributes over a union and leaves primitives alone
+                    if (mi.NameType is null && mi.Source is { Kind: TypeKind.TypeParameter } over && m.Get(over) is { } bound)
+                    {
+                        if (bound.Kind == TypeKind.Union)
+                        {
+                            return Union(bound.Types.Select(part => Substitute(t, m.Replace(over, part))));
+                        }
+
+                        if (bound.Kind is TypeKind.String or TypeKind.Number or TypeKind.BigInt or TypeKind.Symbol or TypeKind.Undefined or TypeKind.Null or TypeKind.Never
+                            or TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral or TypeKind.TemplateLiteral)
+                        {
+                            return bound;
+                        }
+                    }
+
                     var info = new MappedInfo
                     {
                         Parameter = mi.Parameter,
                         Constraint = Substitute(mi.Constraint, m),
                         Template = Substitute(mi.Template, m),
+                        NameType = mi.NameType is null ? null : Substitute(mi.NameType, m),
                         ReadonlyModifier = mi.ReadonlyModifier,
                         OptionalModifier = mi.OptionalModifier,
                         Source = mi.Source is null ? null : Substitute(mi.Source, m),
@@ -869,10 +1024,10 @@ public sealed partial class TypeStore
     {
         if (t.Kind == TypeKind.Mapped && t.Mapped is { } mi)
         {
-            return mi.Constraint; // keyof { [P in K]: X } is K
+            return mi.NameType is null ? mi.Constraint : null; // keyof { [P in K]: X } is K
         }
 
-        if (t.IsGeneric && t.Kind is TypeKind.TypeParameter or TypeKind.IndexedAccess or TypeKind.Conditional or TypeKind.Mapped)
+        if (t.IsGeneric && (t.Kind is TypeKind.TypeParameter or TypeKind.IndexedAccess or TypeKind.Conditional or TypeKind.Mapped || (t.Kind == TypeKind.Tuple && t.TupleElements.Any(e => e.IsVariadic))))
         {
             return null;
         }
@@ -894,7 +1049,7 @@ public sealed partial class TypeStore
                     return parts.Any(p => p.IsGeneric) ? null : Union(parts);
                 }
 
-            case TypeKind.String or TypeKind.StringLiteral or TypeKind.Number or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigInt or TypeKind.Symbol:
+            case TypeKind.String or TypeKind.StringLiteral or TypeKind.TemplateLiteral or TypeKind.Number or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigInt or TypeKind.Symbol:
                 return KeyOf(ApparentOrSelf(t));
             case TypeKind.Interface or TypeKind.Class or TypeKind.Object or TypeKind.Tuple or TypeKind.Enum or TypeKind.NonPrimitive:
                 {
@@ -939,7 +1094,7 @@ public sealed partial class TypeStore
     private TypeSymbol? EvaluateIndexedAccess(TypeSymbol obj, TypeSymbol index)
     {
         DeepSource.Check();
-        if (obj.Kind == TypeKind.Mapped && obj.Mapped is { } mapped && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
+        if (obj.Kind == TypeKind.Mapped && obj.Mapped is { NameType: null } mapped && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
         {
             return Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [index]));
         }
@@ -1003,8 +1158,15 @@ public sealed partial class TypeStore
 
             if (index.Kind is TypeKind.Number or TypeKind.NumberLiteral)
             {
-                return Union(obj.Types);
+                return ElementUnion(obj);
             }
+        }
+
+        // a tuple of known shape has a known length
+        if (obj.Kind == TypeKind.Tuple && index is { Kind: TypeKind.StringLiteral, Value: "length" } && !obj.TupleElements.Any(e => e.IsRest || e.IsVariadic))
+        {
+            int least = obj.TupleElements.Count(e => !e.IsOptional);
+            return Union(Enumerable.Range(least, obj.Types.Count - least + 1).Select(n => Literal((double)n)));
         }
 
         if (index.Kind is TypeKind.StringLiteral)
@@ -1040,7 +1202,7 @@ public sealed partial class TypeStore
             return null;
         }
 
-        if (index.Kind == TypeKind.String)
+        if (index.Kind is TypeKind.String or TypeKind.TemplateLiteral)
         {
             var ap = ApparentOrSelf(obj);
             return ap.StringIndex?.ValueType;
@@ -1049,38 +1211,79 @@ public sealed partial class TypeStore
         return null;
     }
 
-    private TypeSymbol? EvaluateConditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive)
+    /// <summary>The result of a conditional type, or null while its operands are generic. Only the branch taken is built.</summary>
+    private TypeSymbol? EvaluateConditional(TypeSymbol check, TypeSymbol ext, bool distributive, IReadOnlyList<TypeSymbol> infer,
+        Func<TypeSymbol, TypeMapper?, TypeSymbol> whenTrue, Func<TypeSymbol> whenFalse)
     {
         if (check.Kind == TypeKind.Never && distributive)
         {
             return Never;
         }
 
-        if (check.Kind == TypeKind.Union && distributive && !check.IsGeneric && !ext.IsGeneric)
+        if (check.IsGeneric || (ext.IsGeneric && MentionsOtherThan(ext, infer)))
+        {
+            return null;
+        }
+
+        if (check.Kind == TypeKind.Union && distributive)
         {
             // the check type became a union after substitution (`Exclude<keyof T, K>`): decide per member; a branch that is the
             // whole checked type stands for the member being tested
             var parts = new List<TypeSymbol>();
             foreach (var c in check.Types)
             {
-                var branch = IsAssignable(c, ext) ? whenTrue : whenFalse;
-                parts.Add(ReferenceEquals(branch, check) ? c : branch);
+                var part = EvaluateConditional(c, ext, false, infer, whenTrue, whenFalse)!;
+                parts.Add(ReferenceEquals(part, check) ? c : part);
             }
 
             return Union(parts);
         }
 
-        if (check.IsGeneric || ext.IsGeneric)
+        TypeMapper? inferred = null;
+        var target = ext;
+        if (infer.Count > 0)
         {
-            return null;
+            var ctx = new InferenceContext(infer);
+            InferFrom(check, ext, ctx);
+            var to = new List<TypeSymbol>();
+            for (int i = 0; i < infer.Count; i++)
+            {
+                // several places give a union, several parameters of functions an intersection
+                to.Add(ctx.Candidates[i].Count > 0 ? Union(ctx.Candidates[i])
+                    : ctx.Contra[i].Count > 0 ? Intersection(ctx.Contra[i])
+                    : infer[i].Constraint ?? Unknown);
+            }
+
+            inferred = new TypeMapper(infer, to);
+            target = Substitute(ext, inferred);
+            for (int i = 0; i < infer.Count; i++)
+            {
+                if (infer[i].Constraint is { } bound && !IsAssignable(to[i], Substitute(bound, inferred)))
+                {
+                    return whenFalse();
+                }
+            }
         }
 
-        if (check.Kind == TypeKind.Any)
+        if (check.Kind == TypeKind.Any && ext.Kind is not (TypeKind.Any or TypeKind.Unknown))
         {
-            return Union(whenTrue, whenFalse);
+            return Union(whenTrue(check, inferred), whenFalse());
         }
 
-        return IsAssignable(check, ext) ? whenTrue : whenFalse;
+        return IsAssignable(check, target) ? whenTrue(check, inferred) : whenFalse();
+    }
+
+    /// <summary>Whether a generic type depends on a type parameter that is not in <paramref name="own"/>.</summary>
+    private static bool MentionsOtherThan(TypeSymbol t, IReadOnlyList<TypeSymbol> own)
+    {
+        if (own.Count == 0)
+        {
+            return true;
+        }
+
+        var found = new List<TypeSymbol>();
+        FreeTypeParams(t, found, 0);
+        return found.Any(p => !own.Contains(p));
     }
 
     private TypeSymbol? EvaluateMapped(MappedInfo info, IReadOnlyList<TypeSymbol> outer)
@@ -1091,23 +1294,11 @@ public sealed partial class TypeStore
             return null;
         }
 
-        var keys = new List<TypeSymbol>();
-        TypeSymbol? stringIndex = null, numberIndex = null;
-        foreach (var k in Constituents(constraint))
-        {
-            switch (k.Kind)
-            {
-                case TypeKind.StringLiteral or TypeKind.NumberLiteral: keys.Add(k); break;
-                case TypeKind.String: stringIndex = k; break;
-                case TypeKind.Number: numberIndex = k; break;
-                case TypeKind.Symbol or TypeKind.Never: break;
-                case TypeKind.EnumMember when k.Value is string or double: keys.Add(k.Value is string s ? Literal(s) : Literal((double)k.Value)); break;
-                default: return null;
-            }
-        }
+        var keys = Constituents(constraint);
+        bool remap = info.NameType is not null;
 
         // homomorphic over an array or tuple: map the elements
-        if (info.Source is { } src && !src.IsGeneric)
+        if (!remap && info.Source is { } src && !src.IsGeneric)
         {
             if (IsArrayReference(src))
             {
@@ -1131,26 +1322,99 @@ public sealed partial class TypeStore
             }
         }
 
-        var members = new List<MemberSymbol>();
+        var named = new Dictionary<string, (TypeSymbol Key, List<TypeSymbol> From)>();
+        var order = new List<string>();
+        var stringKeys = new List<TypeSymbol>();
+        var numberKeys = new List<TypeSymbol>();
+        bool AddName(TypeSymbol name, TypeSymbol key)
+        {
+            switch (name.Kind)
+            {
+                case TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.EnumMember:
+                    {
+                        string? text = LiteralText(name);
+                        if (text is null)
+                        {
+                            return false;
+                        }
+
+                        if (!named.TryGetValue(text, out var entry))
+                        {
+                            named[text] = entry = (key, []);
+                            order.Add(text);
+                        }
+
+                        entry.From.Add(key);
+                        return true;
+                    }
+
+                case TypeKind.String or TypeKind.TemplateLiteral: stringKeys.Add(key); return true;
+                case TypeKind.Number: numberKeys.Add(key); return true;
+                case TypeKind.Symbol or TypeKind.Never: return true;
+                case TypeKind.Intersection:
+                    {
+                        // `string & {}` is any string; a branded literal keeps its name
+                        var literal = name.Types.FirstOrDefault(x => x.IsLiteral);
+                        var basic = literal ?? name.Types.FirstOrDefault(x => x.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral);
+                        return basic is not null && AddName(basic, key);
+                    }
+
+                default: return false;
+            }
+        }
+
         foreach (var k in keys)
         {
-            string name = k.Kind == TypeKind.StringLiteral ? (string)k.Value! : ((double)k.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
-            var srcProp = info.Source is { } s2 && !s2.IsGeneric ? FindProperty(s2, name) : null;
+            if (!remap)
+            {
+                if (!AddName(k, k))
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            var name = Substitute(info.NameType!, new TypeMapper([info.Parameter], [k]));
+            if (name.IsGeneric)
+            {
+                return null;
+            }
+
+            foreach (var n in Constituents(name))
+            {
+                if (!AddName(n, k))
+                {
+                    return null;
+                }
+            }
+        }
+
+        // a type mapped over another's keys lists them in the order that one declares them
+        if (info.Source is { IsGeneric: false, Kind: TypeKind.Object or TypeKind.Interface or TypeKind.Class } shape)
+        {
+            var declared = AllMembers(shape).Keys.Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i);
+            order = order.OrderBy(n => LiteralText(named[n].Key) is { } k && declared.TryGetValue(k, out int i) ? i : int.MaxValue).ToList();
+        }
+
+        bool readonlyIndex = info.ReadonlyModifier is "readonly" or "+readonly";
+        var members = new List<MemberSymbol>();
+        foreach (var name in order)
+        {
+            var (key, from) = named[name];
+            // modifiers come from the property the key was read from, under its old name
+            var srcProp = info.Source is { } s2 && !s2.IsGeneric && LiteralText(key) is { } old ? FindProperty(s2, old) : null;
             var tmpl = info.Template;
-            var kk = k;
             bool optional = info.OptionalModifier switch { "?" or "+?" => true, "-?" => false, _ => srcProp?.IsOptional ?? false };
             bool isReadonly = info.ReadonlyModifier switch { "readonly" or "+readonly" => true, "-readonly" => false, _ => srcProp?.IsReadonly ?? false };
             var member = new MemberSymbol(name, () =>
             {
-                var ty = Substitute(tmpl, new TypeMapper([info.Parameter], [kk]));
+                var ty = from.Count == 1
+                    ? Substitute(tmpl, new TypeMapper([info.Parameter], [from[0]]))
+                    : Union(from.Select(f => Substitute(tmpl, new TypeMapper([info.Parameter], [f]))));
                 if (info.OptionalModifier is "-?" && ty.Kind == TypeKind.Union)
                 {
                     ty = Union(ty.Types.Where(x => x.Kind != TypeKind.Undefined));
-                }
-
-                if (optional && srcProp is { IsOptional: true } && info.OptionalModifier is "?" or "+?")
-                {
-                    // Partial<{a?: T}> keeps T | undefined as is
                 }
 
                 return ty;
@@ -1167,9 +1431,11 @@ public sealed partial class TypeStore
             members.Add(member);
         }
 
-        IndexInfo? si = stringIndex is null ? null : new IndexInfo(String, Substitute(info.Template, new TypeMapper([info.Parameter], [String])), info.ReadonlyModifier is "readonly" or "+readonly");
-        IndexInfo? ni = numberIndex is null ? null : new IndexInfo(Number, Substitute(info.Template, new TypeMapper([info.Parameter], [Number])), info.ReadonlyModifier is "readonly" or "+readonly");
-        return NewObject(members, [], [], si, ni, outer);
+        IndexInfo? Index(TypeSymbol keyType, List<TypeSymbol> from) => from.Count == 0
+            ? null
+            : new IndexInfo(keyType, Union(from.Select(f => Substitute(info.Template, new TypeMapper([info.Parameter], [f])))), readonlyIndex);
+
+        return NewObject(members, [], [], Index(String, stringKeys), Index(Number, numberKeys), outer);
     }
 
     // ---------- property lookup ----------
@@ -1187,7 +1453,7 @@ public sealed partial class TypeStore
         DeepSource.Check();
         switch (t.Kind)
         {
-            case TypeKind.String or TypeKind.StringLiteral: return GlobalType("String");
+            case TypeKind.String or TypeKind.StringLiteral or TypeKind.TemplateLiteral: return GlobalType("String");
             case TypeKind.Number or TypeKind.NumberLiteral: return GlobalType("Number");
             case TypeKind.BooleanLiteral: return GlobalType("Boolean");
             case TypeKind.BigInt or TypeKind.BigIntLiteral: return GlobalType("BigInt");
@@ -1197,7 +1463,7 @@ public sealed partial class TypeStore
             case TypeKind.Union when ReferenceEquals(t, Boolean): return GlobalType("Boolean");
             case TypeKind.Tuple:
                 {
-                    var el = Union(t.Types);
+                    var el = ElementUnion(t);
                     return t.IsReadonlyTuple ? ReadonlyArrayOf(el) : ArrayOf(el);
                 }
 

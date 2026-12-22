@@ -53,7 +53,7 @@ public sealed partial class TypeStore
     {
         if (isRest)
         {
-            return null;
+            return RestOfSignature(contextual, index);
         }
 
         return ParamTypeAt(contextual, index);
@@ -133,6 +133,8 @@ public sealed partial class TypeStore
 
         switch (name)
         {
+            case "Uppercase" or "Lowercase" or "Capitalize" or "Uncapitalize":
+                return StringMapping(name, arg);
             case "Awaited":
                 return Awaited(arg);
             case "ReturnType":

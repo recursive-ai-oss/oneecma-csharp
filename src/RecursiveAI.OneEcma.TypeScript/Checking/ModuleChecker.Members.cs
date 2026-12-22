@@ -674,7 +674,7 @@ internal sealed partial class ModuleChecker
                 }
                 else
                 {
-                    var el = st.Kind == TypeKind.Any ? st : Store.IterationElementType(st);
+                    var el = st.Kind == TypeKind.Any ? st : st.Kind == TypeKind.TypeParameter && TypeStore.IsRestType(st) ? Store.IndexedAccess(st, Store.Number) : Store.IterationElementType(st);
                     if (el is null)
                     {
                         Err("TS2488", $"Type '{st}' must have a '[Symbol.iterator]()' method that returns an iterator.", sp.Expression);
@@ -693,8 +693,9 @@ internal sealed partial class ModuleChecker
         return list;
     }
 
-    private static bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
+    private bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
     {
+        sig = Store.ExpandRest(sig);
         int n = args.Count;
         bool spread = args.Any(a => a.IsSpreadRest);
         if (!sig.HasRest && n > sig.Parameters.Count && !(spread && n - 1 <= sig.Parameters.Count))
@@ -795,6 +796,7 @@ internal sealed partial class ModuleChecker
 
     private void ReportArity(SignatureSymbol sig, List<ArgInfo> args, Node call)
     {
+        sig = Store.ExpandRest(sig);
         int min = sig.MinArgs;
         int max = sig.HasRest ? int.MaxValue : sig.Parameters.Count;
         string expected = max == int.MaxValue ? $"at least {min}" : (min == max ? min.ToString() : $"{min}-{max}");
@@ -869,10 +871,39 @@ internal sealed partial class ModuleChecker
                     }
                 }
 
+                // `...args: T` takes the remaining arguments together, as a tuple
+                int gathered = TypeStore.GenericRestIndex(sig);
+                if (gathered >= 0 && args.Count >= gathered && !args.Skip(gathered).Any(a => a.ContextSensitive))
+                {
+                    var restType = sig.Parameters[^1].Type;
+                    var rest = args.Skip(gathered).ToList();
+                    if (rest is [{ IsSpreadRest: true, Pre: { Kind: TypeKind.IndexedAccess, Operand: { } whole } }])
+                    {
+                        Store.InferFrom(whole, restType, ictx);
+                    }
+                    else if (!rest.Any(a => a.IsSpreadRest))
+                    {
+                        var elements = new List<TypeSymbol>();
+                        for (int i = gathered; i < args.Count; i++)
+                        {
+                            var t = args[i].Pre ?? CheckExpr(args[i].Node, Store.Substitute(Store.ParamTypeAt(sig, i)!, Store.PartialMapper(ictx)));
+                            types[i] = t;
+                            elements.Add(Store.KeepsLiterals(restType) ? t : Store.Widen(t));
+                        }
+
+                        Store.InferFrom(Store.Tuple(elements), restType, ictx);
+                    }
+                }
+
                 for (int i = 0; i < args.Count; i++)
                 {
                     var a = args[i];
                     var p = Store.ParamTypeAt(sig, i);
+                    if (types[i] is not null)
+                    {
+                        continue;
+                    }
+
                     if (a.Pre is not null)
                     {
                         types[i] = a.Pre;
@@ -889,7 +920,8 @@ internal sealed partial class ModuleChecker
                         continue;
                     }
 
-                    var partial = Store.Substitute(p, Store.PartialMapper(ictx));
+                    // `[...T]` asks for a tuple, which the contextual type has to keep saying
+                    var partial = p.Kind == TypeKind.Tuple && p.TupleElements.Any(e => e.IsVariadic) ? p : Store.Substitute(p, Store.PartialMapper(ictx));
                     var t = CheckExpr(a.Node, partial);
                     types[i] = t;
                     Store.InferFrom(t, p, ictx);
@@ -917,6 +949,19 @@ internal sealed partial class ModuleChecker
                 s = Store.SubstituteSignature(sig, finalMapper);
                 s.TypeParameters = [];
             }
+        }
+
+        // a rest parameter that turned out to be a tuple has the tuple's arity
+        var expanded = Store.ExpandRest(s);
+        if (!ReferenceEquals(expanded, s) && !ArityOk(expanded, args))
+        {
+            if (report)
+            {
+                ReportArity(expanded, args, call);
+            }
+
+            result = s.ReturnType;
+            return false;
         }
 
         bool ok = true;

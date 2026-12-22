@@ -154,5 +154,5 @@ public class TypeCheckErrorTests
     [Fact] public void Generic_constraint_violation() => C.Fails("function f<T extends { id: number }>(x: T) {}\nf({ name: \"a\" });", "TS2345", 2);
     [Fact] public void Spread_of_non_iterable() => C.Fails("const x = [...5];", "TS2488", 1);
     [Fact] public void Syntax_errors_are_reported_with_lines() => C.Fails("const a = 1;\nconst = 2;", "TS1003", 2);
-    [Fact] public void Out_of_scope_constructs_are_diagnostics() => C.Fails("type R<T> = T extends Promise<infer U> ? U : never;", "TS9003", 1);
+    [Fact] public void Out_of_scope_constructs_are_diagnostics() => C.Fails("namespace N { }", "TS9001", 1);
 }

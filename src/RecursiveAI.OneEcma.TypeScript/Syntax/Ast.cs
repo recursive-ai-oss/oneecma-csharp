@@ -879,14 +879,14 @@ public sealed class ConditionalType : TypeNode
     public TypeNode FalseType { get; internal set; } = null!;
 }
 
-/// <summary>`infer U`. Always accompanied by an out-of-scope diagnostic (TS9003).</summary>
+/// <summary>`infer U`.</summary>
 public sealed class InferType : TypeNode
 {
     /// <summary>The declared type parameter.</summary>
     public TypeParameter TypeParameter { get; internal set; } = null!;
 }
 
-/// <summary>`{ [K in keyof T]?: V }`. A key-remapping `as` clause is out of scope (TS9004).</summary>
+/// <summary>`{ [K in keyof T]?: V }`.</summary>
 public sealed class MappedType : TypeNode
 {
     /// <summary><c>readonly</c>, <c>+readonly</c> or <c>-readonly</c>, if written.</summary>
@@ -905,7 +905,7 @@ public sealed class MappedType : TypeNode
     public TypeNode? Type { get; internal set; }
 }
 
-/// <summary>`${A}-${B}` type. Always accompanied by an out-of-scope diagnostic (TS9005).</summary>
+/// <summary>`${A}-${B}` type.</summary>
 public sealed class TemplateLiteralType : TypeNode
 {
     /// <summary>The literal chunks.</summary>

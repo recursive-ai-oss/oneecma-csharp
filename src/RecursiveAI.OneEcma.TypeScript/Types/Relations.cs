@@ -8,6 +8,7 @@ public sealed partial class TypeStore
     private sealed class RelCtx
     {
         public readonly HashSet<(int, int)> Stack = [];
+        public readonly Dictionary<(object, object), int> Expanding = [];
         public string? Reason;
         public int Depth;
     }
@@ -115,6 +116,21 @@ public sealed partial class TypeStore
             return true; // recursive type: assume related while it is being checked
         }
 
+        // `Array<T>` has methods returning `Array<T[]>`, which has methods returning `Array<T[][]>`: a pair of declarations that keeps
+        // recurring with new types is assumed related, as a repeated pair of types is
+        (object, object)? generic = Recursion(s) is { } rs && Recursion(t) is { } rt ? (rs, rt) : null;
+        if (generic is { } g)
+        {
+            int seen = c.Expanding.GetValueOrDefault(g);
+            if (seen >= ExpansionLimit)
+            {
+                c.Stack.Remove(key);
+                return true;
+            }
+
+            c.Expanding[g] = seen + 1;
+        }
+
         c.Depth++;
         try
         {
@@ -130,7 +146,29 @@ public sealed partial class TypeStore
         {
             c.Depth--;
             c.Stack.Remove(key);
+            if (generic is { } done)
+            {
+                c.Expanding[done]--;
+            }
         }
+    }
+
+    private const int ExpansionLimit = 3;
+
+    /// <summary>What an instantiation was made from, or null for a type that is not one.</summary>
+    private static object? Recursion(TypeSymbol t) => (object?)t.Target ?? t.Origin ?? (object?)t.AliasInstantiate?.Target;
+
+    /// <summary>A context for one alternative: its failure must not leave a reason or an assumption behind.</summary>
+    private static RelCtx Fork(RelCtx c)
+    {
+        var sub = new RelCtx { Depth = c.Depth };
+        sub.Stack.UnionWith(c.Stack);
+        foreach (var (k, v) in c.Expanding)
+        {
+            sub.Expanding[k] = v;
+        }
+
+        return sub;
     }
 
     private static bool IsObjectKind(TypeKind k) => k is TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Tuple;
@@ -202,19 +240,20 @@ public sealed partial class TypeStore
         {
             foreach (var m in t.Types)
             {
-                var sub = new RelCtx { Depth = c.Depth };
-                foreach (var k in c.Stack)
-                {
-                    sub.Stack.Add(k);
-                }
-
-                if (Rel(s, m, sub, cmp))
+                if (Rel(s, m, Fork(c), cmp))
                 {
                     return true;
                 }
             }
 
-            return false;
+            // no single member takes it, but what a generic source stands for may be covered by the whole union
+            return s.Kind switch
+            {
+                TypeKind.TypeParameter => s.Constraint is { } uc && Rel(uc, t, c, cmp),
+                TypeKind.KeyOf or TypeKind.IndexedAccess => BaseConstraint(s) is { } ub && Rel(ub, t, c, cmp),
+                TypeKind.Conditional => ConditionalSource(s, t, c, cmp),
+                _ => false,
+            };
         }
 
         if (t.Kind == TypeKind.Intersection)
@@ -234,8 +273,7 @@ public sealed partial class TypeStore
         {
             foreach (var m in s.Types)
             {
-                var sub = new RelCtx { Depth = c.Depth };
-                if (Rel(m, t, sub, cmp))
+                if (Rel(m, t, Fork(c), cmp))
                 {
                     return true;
                 }
@@ -250,6 +288,12 @@ public sealed partial class TypeStore
         }
 
         // type parameters and deferred types
+        if (t.Kind is TypeKind.KeyOf or TypeKind.IndexedAccess or TypeKind.Conditional or TypeKind.Mapped or TypeKind.Tuple
+            && GenericTarget(s, t, Fork(c), cmp))
+        {
+            return true;
+        }
+
         if (s.Kind == TypeKind.TypeParameter)
         {
             if (t.Kind == TypeKind.TypeParameter && t.IsThisType && s.IsThisType)
@@ -257,7 +301,7 @@ public sealed partial class TypeStore
                 return true;
             }
 
-            return s.Constraint is { } sc ? Rel(sc, t, c, cmp) : IsEmptyObjectLike(t) && false;
+            return s.Constraint is { } sc && Rel(sc, t, c, cmp);
         }
 
         if (s.Kind is TypeKind.KeyOf or TypeKind.IndexedAccess)
@@ -268,12 +312,17 @@ public sealed partial class TypeStore
 
         if (s.Kind == TypeKind.Conditional)
         {
-            return Rel(s.TrueType!, t, c, cmp) && Rel(s.FalseType!, t, c, cmp);
+            return ConditionalSource(s, t, c, cmp);
         }
 
-        if (s.Kind == TypeKind.Mapped && !IsObjectKind(t.Kind))
+        if (s.Kind == TypeKind.Mapped)
         {
-            return false;
+            return MappedSourceRel(s, t, c, cmp);
+        }
+
+        if (s.Kind == TypeKind.Tuple && s.TupleElements is [{ IsVariadic: true }] && !IsObjectKind(t.Kind))
+        {
+            return Rel(s.Types[0], t, c, cmp);
         }
 
         if (t.Kind is TypeKind.TypeParameter or TypeKind.KeyOf or TypeKind.IndexedAccess or TypeKind.Conditional or TypeKind.Mapped)
@@ -286,10 +335,19 @@ public sealed partial class TypeStore
             return false;
         }
 
+        if (s.Kind == TypeKind.TemplateLiteral && t.Kind == TypeKind.StringLiteral)
+        {
+            return cmp && MatchesTemplate(t, s);
+        }
+
         switch (t.Kind)
         {
             case TypeKind.String:
-                return s.Kind is TypeKind.String or TypeKind.StringLiteral || (s.Kind == TypeKind.EnumMember && s.Value is string);
+                return s.Kind is TypeKind.String or TypeKind.StringLiteral or TypeKind.TemplateLiteral || (s.Kind == TypeKind.EnumMember && s.Value is string);
+            case TypeKind.TemplateLiteral:
+                return s.Kind is TypeKind.StringLiteral or TypeKind.TemplateLiteral || (s.Kind == TypeKind.EnumMember && s.Value is string)
+                    ? MatchesTemplate(s, t)
+                    : cmp && s.Kind == TypeKind.String;
             case TypeKind.Number:
                 return s.Kind is TypeKind.Number or TypeKind.NumberLiteral || (s.Kind == TypeKind.EnumMember && s.Value is double);
             case TypeKind.BigInt:
@@ -333,7 +391,12 @@ public sealed partial class TypeStore
 
             if (t.Kind == TypeKind.Tuple)
             {
-                return s.Kind == TypeKind.Tuple && TupleRel(s, t, c, cmp);
+                if (s.Kind != TypeKind.Tuple)
+                {
+                    return t.TupleElements is [{ IsVariadic: true }] && Rel(s, t.Types[0], c, cmp);
+                }
+
+                return TupleRel(s, t, c, cmp);
             }
 
             if (s.Kind == TypeKind.NonPrimitive)
@@ -353,7 +416,7 @@ public sealed partial class TypeStore
                         return false;
                     }
 
-                    return Rel(Union(s.Types), t.TypeArguments[0], c, cmp);
+                    return Rel(ElementUnion(s), t.TypeArguments[0], c, cmp);
                 }
 
                 if (IsArrayReference(s))
@@ -400,9 +463,33 @@ public sealed partial class TypeStore
 
     private bool TupleRel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
     {
-        int sMin = s.TupleElements.Count(e => !e.IsOptional && !e.IsRest), tMin = t.TupleElements.Count(e => !e.IsOptional && !e.IsRest);
-        bool sRest = s.TupleElements.Any(e => e.IsRest), tRest = t.TupleElements.Any(e => e.IsRest);
-        if (!tRest && !sRest && s.Types.Count > t.Types.Count)
+        if (s.IsReadonlyTuple && !t.IsReadonlyTuple)
+        {
+            c.Reason = $"The type '{s}' is 'readonly' and cannot be assigned to the mutable type '{t}'.";
+            return false;
+        }
+
+        var se = s.TupleElements;
+        var te = t.TupleElements;
+        if (se.Any(e => e.IsVariadic) || te.Any(e => e.IsVariadic))
+        {
+            // generic spreads can only be matched against each other in the same places
+            return s.Types.Count == t.Types.Count
+                && Enumerable.Range(0, s.Types.Count).All(i => se[i].IsVariadic == te[i].IsVariadic && se[i].IsRest == te[i].IsRest && Rel(s.Types[i], t.Types[i], c, cmp));
+        }
+
+        int sMin = se.Count(e => !e.IsOptional && !e.IsRest), tMin = te.Count(e => !e.IsOptional && !e.IsRest);
+        int rest = -1;
+        for (int i = 0; i < te.Count && rest < 0; i++)
+        {
+            if (te[i].IsRest)
+            {
+                rest = i;
+            }
+        }
+
+        bool sRest = se.Any(e => e.IsRest);
+        if (rest < 0 && !sRest && s.Types.Count > t.Types.Count)
         {
             c.Reason = $"Source has {s.Types.Count} element(s) but target allows only {t.Types.Count}.";
             return false;
@@ -414,33 +501,139 @@ public sealed partial class TypeStore
             return false;
         }
 
-        if (s.IsReadonlyTuple && !t.IsReadonlyTuple)
-        {
-            c.Reason = $"The type '{s}' is 'readonly' and cannot be assigned to the mutable type '{t}'.";
-            return false;
-        }
-
+        int after = rest < 0 ? 0 : t.Types.Count - rest - 1;
         for (int i = 0; i < s.Types.Count; i++)
         {
-            TypeSymbol? target = i < t.Types.Count ? t.Types[i] : (tRest ? t.Types[^1] : null);
-            if (target is null)
+            int j = rest < 0 || i < rest ? i : !se[i].IsRest && i >= s.Types.Count - after ? t.Types.Count - (s.Types.Count - i) : rest;
+            if (j >= t.Types.Count)
             {
                 break;
             }
 
             var st = s.Types[i];
-            if (s.TupleElements[i].IsOptional)
+            if (se[i].IsOptional)
             {
                 st = Union(st, Undefined);
             }
 
-            if (!Rel(st, t.TupleElements.Count > i && t.TupleElements[i].IsOptional ? Union(target, Undefined) : target, c, cmp))
+            if (!Rel(st, te[j].IsOptional ? Union(t.Types[j], Undefined) : t.Types[j], c, cmp))
             {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /// <summary>A conditional type that is still open is assignable when both of its outcomes are.</summary>
+    private bool ConditionalSource(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
+    {
+        if (t.Kind == TypeKind.Conditional && s.IntrinsicName is null && t.IntrinsicName is null
+            && ReferenceEquals(s.Index, t.Index) && Rel(s.Operand!, t.Operand!, Fork(c), cmp)
+            && Rel(s.TrueType!, t.TrueType!, Fork(c), cmp) && Rel(s.FalseType!, t.FalseType!, Fork(c), cmp))
+        {
+            return true;
+        }
+
+        if (s.IntrinsicName is not null)
+        {
+            return BaseConstraint(s) is { } b && Rel(b, t, c, cmp);
+        }
+
+        // in the true branch the checked type is also known to fit the `extends` type
+        var yes = ReferenceEquals(s.TrueType, s.Operand) && !s.Index!.IsGeneric ? Intersection(s.TrueType!, s.Index) : s.TrueType!;
+        return Rel(yes, t, c, cmp) && Rel(s.FalseType!, t, c, cmp);
+    }
+
+    /// <summary>The ways a value can be known to fit a type that is still generic.</summary>
+    private bool GenericTarget(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
+    {
+        switch (t.Kind)
+        {
+            case TypeKind.Tuple:
+                return s.Kind == TypeKind.TypeParameter && t.TupleElements is [{ IsVariadic: true }] && Rel(s, t.Types[0], c, cmp);
+
+            case TypeKind.KeyOf:
+                if (s.Kind == TypeKind.KeyOf)
+                {
+                    return Rel(t.Operand!, s.Operand!, c, cmp);
+                }
+
+                // a key that every type within the constraint has
+                return t.Operand!.Constraint is { } known && KeyOf(known) is var keys && !keys.IsGeneric && s.Kind != TypeKind.TypeParameter && Rel(s, keys, c, cmp);
+
+            case TypeKind.IndexedAccess:
+                {
+                    if (s.Kind == TypeKind.IndexedAccess)
+                    {
+                        return Rel(s.Operand!, t.Operand!, c, cmp) && Rel(s.Index!, t.Index!, c, cmp);
+                    }
+
+                    // writing `O[K]` with K unknown: the value has to fit every property K may name
+                    if (t.Operand!.Kind == TypeKind.TypeParameter || t.Operand.IsGeneric || t.Index!.Constraint is not { } index || index.IsGeneric)
+                    {
+                        return false;
+                    }
+
+                    var targets = Constituents(index).Select(k => EvaluateIndexedAccess(t.Operand, k)).ToList();
+                    return targets.Count > 0 && targets.All(x => x is not null && Rel(s, x, Fork(c), cmp));
+                }
+
+            case TypeKind.Conditional:
+                if (s.Kind == TypeKind.Conditional)
+                {
+                    return ConditionalSource(s, t, c, cmp);
+                }
+
+                // without `infer` and distribution, a value that fits both outcomes fits whichever is picked
+                return t.IntrinsicName is null && t.InferParameters.Count == 0 && !t.IsDistributive
+                    && Rel(s, t.TrueType!, c, cmp) && Rel(s, t.FalseType!, c, cmp);
+
+            case TypeKind.Mapped:
+                {
+                    var m = t.Mapped!;
+                    if (m.NameType is not null || m.OptionalModifier == "-?")
+                    {
+                        return false;
+                    }
+
+                    if (s.Kind == TypeKind.Mapped)
+                    {
+                        var sm = s.Mapped!;
+                        return sm.NameType is null && Rel(m.Constraint, sm.Constraint, c, cmp)
+                            && Rel(Substitute(sm.Template, new TypeMapper([sm.Parameter], [m.Parameter])), m.Template, c, cmp);
+                    }
+
+                    // `{ [K in C]: X[K] }` is a part of X: anything that is an X fits it
+                    return m.Template.Kind == TypeKind.IndexedAccess && ReferenceEquals(m.Template.Index, m.Parameter)
+                        && Rel(s, m.Template.Operand!, c, cmp);
+                }
+        }
+
+        return false;
+    }
+
+    private bool MappedSourceRel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
+    {
+        var m = s.Mapped!;
+        if (m.NameType is null && m.Source is { } source && m.Template.Kind == TypeKind.IndexedAccess && ReferenceEquals(m.Template.Index, m.Parameter)
+            && ReferenceEquals(m.Template.Operand, source) && m.OptionalModifier is null or "-?")
+        {
+            // `Readonly<T>` and `Required<T>` have what T has
+            return Rel(source, t, c, cmp);
+        }
+
+        if (t.Kind == TypeKind.NonPrimitive || IsEmptyObjectLike(t))
+        {
+            return true;
+        }
+
+        if (t.Kind is TypeKind.Object or TypeKind.Interface && t.StringIndex is { } index && t.Members.Count == 0)
+        {
+            return index.ValueType.Kind is TypeKind.Any or TypeKind.Unknown || Rel(m.Template, index.ValueType, c, cmp);
+        }
+
+        return IsObjectKind(t.Kind) && Structural(s, t, c, cmp);
     }
 
     private bool Structural(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
@@ -661,6 +854,9 @@ public sealed partial class TypeStore
             s = InstantiateForTarget(ss, ts);
         }
 
+        s = ExpandRest(s);
+        ts = ExpandRest(ts);
+
         if (s.MinArgs > ts.Parameters.Count && !ts.HasRest)
         {
             return false;
@@ -703,24 +899,135 @@ public sealed partial class TypeStore
 
     internal TypeSymbol? ParamTypeAt(SignatureSymbol s, int i)
     {
-        if (i < s.Parameters.Count)
+        int fixedCount = s.HasRest ? s.Parameters.Count - 1 : s.Parameters.Count;
+        if (i < fixedCount)
         {
             var p = s.Parameters[i];
-            if (p.IsRest)
-            {
-                return p.Type.ArrayElementType ?? p.Type;
-            }
-
             return p.IsOptional ? Union(p.Type, Undefined) : p.Type;
         }
 
-        if (s.HasRest)
+        return s.HasRest ? RestElementAt(s.Parameters[^1].Type, i - fixedCount) : null;
+    }
+
+    /// <summary>The type of the argument <paramref name="offset"/> places into a rest parameter of type <paramref name="rest"/>.</summary>
+    internal TypeSymbol RestElementAt(TypeSymbol rest, int offset)
+    {
+        DeepSource.Check();
+        if (IsArrayReference(rest))
         {
-            var r = s.Parameters[^1].Type;
-            return r.ArrayElementType ?? r;
+            return rest.TypeArguments[0];
         }
 
-        return null;
+        switch (rest.Kind)
+        {
+            case TypeKind.Tuple:
+                if (offset < rest.Types.Count && !rest.TupleElements.Take(offset + 1).Any(e => e.IsRest || e.IsVariadic))
+                {
+                    var e = rest.Types[offset];
+                    return rest.TupleElements[offset].IsOptional ? Union(e, Undefined) : e;
+                }
+
+                return ElementUnion(rest);
+            case TypeKind.Union:
+                return Union(rest.Types.Select(t => RestElementAt(t, offset)));
+            case TypeKind.TypeParameter or TypeKind.Conditional or TypeKind.Mapped or TypeKind.IndexedAccess when rest.IsGeneric:
+                return IndexedAccess(rest, Number);
+        }
+
+        return rest;
+    }
+
+    /// <summary>Whether a rest parameter may have this type.</summary>
+    internal static bool IsRestType(TypeSymbol t, int depth = 0)
+    {
+        if (t.IsArrayLike || t.IsError || t.Kind == TypeKind.Any || depth > 8)
+        {
+            return true;
+        }
+
+        return t.Kind switch
+        {
+            TypeKind.TypeParameter => t.Constraint is { } c && IsRestType(c, depth + 1),
+            TypeKind.Union or TypeKind.Intersection => t.Types.Count > 0 && t.Types.All(x => IsRestType(x, depth + 1)),
+            TypeKind.Conditional or TypeKind.Mapped or TypeKind.IndexedAccess => t.IsGeneric,
+            TypeKind.Interface => t.BaseTypes.Any(IsArrayReference),
+            _ => false,
+        };
+    }
+
+    /// <summary>Where the arguments gathered into one type parameter start, or -1 when the signature has no such rest parameter.</summary>
+    internal static int GenericRestIndex(SignatureSymbol s)
+    {
+        if (!s.HasRest)
+        {
+            return -1;
+        }
+
+        var t = s.Parameters[^1].Type;
+        bool generic = (t.Kind == TypeKind.TypeParameter && s.TypeParameters.Contains(t))
+            || (t.Kind == TypeKind.Tuple && t.TupleElements.Any(e => e.IsVariadic));
+        return generic ? s.Parameters.Count - 1 : -1;
+    }
+
+    /// <summary>Whether literals passed to a gathered rest parameter keep their literal types (its constraint names primitives).</summary>
+    internal bool KeepsLiterals(TypeSymbol rest) =>
+        rest.Constraint is { } c && IsArrayReference(c) && MentionsPrimitive(c.TypeArguments[0]);
+
+    /// <summary>The parameters from <paramref name="start"/> on, as the one type a rest parameter in their place would have.</summary>
+    internal TypeSymbol RestOfSignature(SignatureSymbol s, int start)
+    {
+        if (s.HasRest && start == s.Parameters.Count - 1)
+        {
+            return s.Parameters[^1].Type;
+        }
+
+        var elements = new List<TypeSymbol>();
+        var infos = new List<TupleElementInfo>();
+        for (int i = start; i < s.Parameters.Count; i++)
+        {
+            var p = s.Parameters[i];
+            if (p.IsRest && p.Type.IsGeneric && !IsArrayReference(p.Type))
+            {
+                elements.Add(p.Type);
+                infos.Add(new TupleElementInfo(p.Name, false, false) { IsVariadic = true });
+            }
+            else
+            {
+                elements.Add(p.IsRest ? RestElementAt(p.Type, 0) : p.Type);
+                infos.Add(new TupleElementInfo(p.Name, p.IsOptional && !p.IsRest, p.IsRest));
+            }
+        }
+
+        return elements.Count == 1 && infos[0].IsRest ? ArrayOf(elements[0]) : Tuple(elements, infos);
+    }
+
+    /// <summary>A signature whose rest parameter is a tuple, rewritten with one parameter per element.</summary>
+    internal SignatureSymbol ExpandRest(SignatureSymbol s)
+    {
+        if (!s.HasRest || s.Parameters[^1].Type is not { Kind: TypeKind.Tuple } tuple)
+        {
+            return s;
+        }
+
+        var parameters = s.Parameters.Take(s.Parameters.Count - 1).ToList();
+        for (int i = 0; i < tuple.Types.Count; i++)
+        {
+            var e = tuple.TupleElements[i];
+            bool rest = e.IsRest || e.IsVariadic;
+            if (rest && i != tuple.Types.Count - 1)
+            {
+                return s; // something follows the spread: a parameter list cannot say that
+            }
+
+            var type = e.IsRest ? ArrayOf(tuple.Types[i]) : tuple.Types[i];
+            parameters.Add(new ParameterSymbol(e.Name ?? $"{s.Parameters[^1].Name}_{i}", type, e.IsOptional, rest));
+        }
+
+        return new SignatureSymbol
+        {
+            TypeParameters = s.TypeParameters, Parameters = parameters, ThisType = s.ThisType, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
+            Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType,
+        };
     }
 }
 

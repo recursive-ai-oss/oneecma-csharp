@@ -135,18 +135,10 @@ public sealed partial class TypeStore
                 InferFromMapped(source, target, ctx, contra, depth);
                 return;
             case TypeKind.Tuple:
-                if (source.Kind == TypeKind.Tuple)
-                {
-                    for (int i = 0; i < Math.Min(source.Types.Count, target.Types.Count); i++)
-                    {
-                        InferFrom(source.Types[i], target.Types[i], ctx, contra, depth + 1);
-                    }
-                }
-                else if (IsArrayReference(source) && target.Types.Count == 1 && target.TupleElements[0].IsRest)
-                {
-                    InferFrom(source.TypeArguments[0], target.Types[0], ctx, contra, depth + 1);
-                }
-
+                InferFromTuple(source, target, ctx, contra, depth);
+                return;
+            case TypeKind.TemplateLiteral:
+                InferFromTemplate(source, target, ctx, contra, depth);
                 return;
         }
 
@@ -252,6 +244,65 @@ public sealed partial class TypeStore
         }
     }
 
+    private void InferFromTuple(TypeSymbol source, TypeSymbol target, InferenceContext ctx, bool contra, int depth)
+    {
+        int spread = -1;
+        for (int i = 0; i < target.Types.Count && spread < 0; i++)
+        {
+            if (target.TupleElements[i].IsRest || target.TupleElements[i].IsVariadic)
+            {
+                spread = i;
+            }
+        }
+
+        if (source.Kind != TypeKind.Tuple)
+        {
+            if (IsArrayReference(source) && spread >= 0)
+            {
+                InferFrom(target.TupleElements[spread].IsRest ? source.TypeArguments[0] : source, target.Types[spread], ctx, contra, depth + 1);
+            }
+
+            return;
+        }
+
+        if (spread < 0)
+        {
+            for (int i = 0; i < Math.Min(source.Types.Count, target.Types.Count); i++)
+            {
+                InferFrom(source.Types[i], target.Types[i], ctx, contra, depth + 1);
+            }
+
+            return;
+        }
+
+        // the elements before and after the spread match by position; it takes the rest
+        int after = target.Types.Count - spread - 1;
+        for (int i = 0; i < Math.Min(spread, source.Types.Count); i++)
+        {
+            InferFrom(source.Types[i], target.Types[i], ctx, contra, depth + 1);
+        }
+
+        int middle = Math.Max(0, source.Types.Count - spread - after);
+        for (int i = 0; i < after && spread + middle + i < source.Types.Count; i++)
+        {
+            InferFrom(source.Types[spread + middle + i], target.Types[spread + 1 + i], ctx, contra, depth + 1);
+        }
+
+        if (target.TupleElements[spread].IsVariadic)
+        {
+            var elements = source.Types.Skip(spread).Take(middle).ToList();
+            var infos = source.TupleElements.Skip(spread).Take(middle).ToList();
+            var taken = infos is [{ IsVariadic: true }] ? elements[0] : infos is [{ IsRest: true }] ? ArrayOf(elements[0]) : Tuple(elements, infos, source.IsReadonlyTuple);
+            InferFrom(taken, target.Types[spread], ctx, contra, depth + 1);
+            return;
+        }
+
+        for (int i = 0; i < middle; i++)
+        {
+            InferFrom(source.Types[spread + i], target.Types[spread], ctx, contra, depth + 1);
+        }
+    }
+
     private bool IsAssignableIgnoringGenerics(TypeSymbol s, TypeSymbol g) =>
         g.Target is not null && FindReference(s, g.Target) is not null;
 
@@ -267,7 +318,18 @@ public sealed partial class TypeStore
 
     private void InferFromSignature(SignatureSymbol source, SignatureSymbol target, InferenceContext ctx, bool contra, int depth)
     {
+        source = ExpandRest(source);
         int n = Math.Max(source.Parameters.Count, target.Parameters.Count);
+        if (target.HasRest && target.Parameters[^1].Type is { IsGeneric: true } gathered && !IsArrayReference(gathered))
+        {
+            // `(...args: A) => R`: A is the list of the source's remaining parameters
+            n = target.Parameters.Count - 1;
+            if (n <= source.Parameters.Count)
+            {
+                InferFrom(RestOfSignature(source, n), gathered, ctx, !contra, depth + 1);
+            }
+        }
+
         for (int i = 0; i < n; i++)
         {
             var sp = ParamTypeAt(source, i);
