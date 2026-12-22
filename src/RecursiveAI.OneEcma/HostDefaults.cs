@@ -73,33 +73,34 @@ public class DefaultHost : IJsHost
     }
 
     /// <summary>
-    /// How much managed memory must have been allocated since the last weak-reference collection point (or since the lowest
-    /// level seen) before <see cref="WantsWeakCollection"/> asks for another. Default 8 MiB.
+    /// How much the process allocates between two weak-reference collection points that <see cref="WantsWeakCollection"/> asks
+    /// for. Default: 32 MiB, or a quarter of the managed heap when that is more.
     /// </summary>
-    protected virtual long WeakCollectionGrowthBytes => 8L << 20;
+    protected virtual long WeakCollectionGrowthBytes => Math.Max(32L << 20, GC.GetTotalMemory(false) / 4);
 
-    private long _weakBaseline = long.MaxValue;
+    private long _weakMark = -1;
 
     /// <summary>
-    /// Asks for a collection point once managed memory has grown by <see cref="WeakCollectionGrowthBytes"/> since the lowest level
-    /// seen at an earlier question, so a long run holds weak targets only while it is not allocating. The memory figure is the
-    /// host's own and the answer is recorded by a recording engine, so a replay is exact.
+    /// Asks for a collection point once the process has allocated <see cref="WeakCollectionGrowthBytes"/> since the last one (the
+    /// first question only starts the count), so points come at a bounded distance in allocation and not at all while nothing is
+    /// allocated. The count is the host's own and the answer is recorded by a
+    /// recording engine, so a replay is exact.
     /// </summary>
     public virtual bool WantsWeakCollection()
     {
-        long now = GC.GetTotalMemory(false);
-        if (now < _weakBaseline)
+        long allocated = GC.GetTotalAllocatedBytes();
+        if (_weakMark < 0)
         {
-            _weakBaseline = now;
+            _weakMark = allocated;
+            return false;
         }
 
-        if (now - _weakBaseline < WeakCollectionGrowthBytes)
+        if (allocated - _weakMark < WeakCollectionGrowthBytes)
         {
             return false;
         }
 
-        // A collection point follows; the next question measures from the level after it.
-        _weakBaseline = long.MaxValue;
+        _weakMark = allocated;
         return true;
     }
 

@@ -179,7 +179,7 @@ internal static partial class Builtins
         Realm.Value(h, "global", JsValue.FromObject(r.Global));
         r.Method(h, "gc", 0, (t, a, nt) =>
         {
-            r.Agent.Weak.Collect(r.Agent);
+            r.Agent.Weak.Collect(r.Agent, everything: true);
             return default;
         });
         r.Method(h, "clearKeptObjects", 0, (t, a, nt) =>

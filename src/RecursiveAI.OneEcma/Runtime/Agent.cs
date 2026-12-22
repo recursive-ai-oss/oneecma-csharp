@@ -875,7 +875,7 @@ internal sealed class Agent
             // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
             if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
             {
-                Weak.Collect(this);
+                Weak.Collect(this, everything: false);
                 if (Jobs.Count > 0)
                 {
                     continue;

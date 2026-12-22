@@ -9,10 +9,23 @@ namespace RecursiveAI.OneEcma;
 /// garbage collector and the unreachable ones declared dead, so what a script can observe never depends on when the
 /// .NET collector happens to run. The set of ids that died at a collection point goes through the host, so a replaying
 /// host can force the same outcome.
+///
+/// A blocking collection of the whole heap costs time in proportion to what is alive, and a host asks for points while the
+/// engine is busy, so most host points collect the young generations only and look at young targets only. The whole heap is
+/// collected at the first point and then once enough has been allocated to pay for it (see <see cref="IsFullDue"/>). Which
+/// targets a point finds is recorded, so none of this has to be repeatable.
 /// </summary>
 internal sealed class WeakTracker
 {
+    /// <summary>A host point collects the whole heap once this much has been allocated since it last did ...</summary>
+    private const long FullCollectionFloor = 256L << 20;
+
+    /// <summary>... or this many times what was then alive, if that is more.</summary>
+    private const int FullCollectionRatio = 2;
+
     private long _nextId = 1;
+    private long _fullAt = -1;
+    private long _aliveAtFull;
     private readonly List<WeakReference<WeakRefObject>> _refs = [];
     private readonly List<WeakReference<FinalizationRegistryObject>> _registries = [];
 
@@ -50,7 +63,9 @@ internal sealed class WeakTracker
     /// recorded run, applies the recorded outcome), marks the dead ones, and queues cleanup jobs for registries
     /// that now hold dead cells.
     /// </summary>
-    internal void Collect(Agent agent)
+    /// <param name="agent">The engine's agent.</param>
+    /// <param name="everything">True when script asked (<c>$262.gc()</c>): every unreachable target dies now, however old.</param>
+    internal void Collect(Agent agent, bool everything)
     {
         IReadOnlyList<long>? replay = agent.Host.ReplayWeakCollection();
         var live = new List<WeakRefObject>();
@@ -71,26 +86,32 @@ internal sealed class WeakTracker
             }
         }
 
-        _refs.RemoveAll(static w => !w.TryGetTarget(out _));
+        // A dead WeakRef has nothing left to find.
+        _refs.RemoveAll(static w => !w.TryGetTarget(out WeakRefObject? o) || o.Slot.IsDead);
         _registries.RemoveAll(static w => !w.TryGetTarget(out _));
 
         var dead = new List<long>();
         if (replay is null)
         {
+            bool full = everything || IsFullDue();
+            bool any = false;
             foreach (WeakRefObject o in live)
             {
-                o.Slot.Release();
+                any |= o.Slot.Release(full);
             }
 
             foreach (FinalizationRegistryObject reg in regs)
             {
                 foreach (FinalizationCell c in reg.Cells)
                 {
-                    c.Slot.Release();
+                    any |= c.Slot.Release(full);
                 }
             }
 
-            ForceCollection();
+            if (any)
+            {
+                ForceCollection(full);
+            }
             foreach (WeakRefObject o in live)
             {
                 if (o.Slot.Reclaim())
@@ -142,12 +163,20 @@ internal sealed class WeakTracker
         }
     }
 
+    private bool IsFullDue()
+        => _fullAt < 0 || GC.GetTotalAllocatedBytes() - _fullAt >= Math.Max(FullCollectionFloor, FullCollectionRatio * _aliveAtFull);
+
+    // One blocking collection is enough: a weak reference that does not track resurrection is cleared by the collection that finds
+    // its target unreachable, so there are no finalizers to wait for.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ForceCollection()
+    private void ForceCollection(bool full)
     {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
+        GC.Collect(full ? GC.MaxGeneration : GC.MaxGeneration - 1);
+        if (full)
+        {
+            _fullAt = GC.GetTotalAllocatedBytes();
+            _aliveAtFull = GC.GetTotalMemory(false);
+        }
     }
 }
 
@@ -155,6 +184,8 @@ internal sealed class WeakTracker
 internal sealed class WeakSlot
 {
     private object? _strong;
+
+    // Made at the first release and then kept: a WeakReference has a finalizer, so one per point would be costly garbage.
     private WeakReference<object>? _weak;
 
     internal WeakSlot(long id, object target)
@@ -170,19 +201,34 @@ internal sealed class WeakSlot
     /// <summary>The target, or null once it has died.</summary>
     internal object? Target => IsDead ? null : _strong;
 
-    internal void Release()
+    /// <summary>
+    /// Holds the target weakly for the collection that follows; returns false when there is nothing for it to find. A partial
+    /// collection cannot reclaim a target in the oldest generation, so that one stays as it is.
+    /// </summary>
+    internal bool Release(bool full)
     {
-        if (!IsDead && _strong is not null)
+        if (IsDead || _strong is null || (!full && GC.GetGeneration(_strong) >= GC.MaxGeneration))
+        {
+            return false;
+        }
+
+        if (_weak is null)
         {
             _weak = new WeakReference<object>(_strong);
-            _strong = null;
         }
+        else
+        {
+            _weak.SetTarget(_strong);
+        }
+
+        _strong = null;
+        return true;
     }
 
     /// <summary>After a collection: pins a survivor again; returns true when the target was reclaimed.</summary>
     internal bool Reclaim()
     {
-        if (IsDead || _weak is null)
+        if (IsDead || _strong is not null || _weak is null)
         {
             return false;
         }
@@ -190,7 +236,6 @@ internal sealed class WeakSlot
         if (_weak.TryGetTarget(out object? t))
         {
             _strong = t;
-            _weak = null;
             return false;
         }
 
