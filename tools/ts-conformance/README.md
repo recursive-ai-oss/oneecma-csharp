@@ -10,11 +10,11 @@ oneecma-ts-conformance conformance ~/oneecma/typescript/<sha> --out report-confo
 oneecma-ts-conformance corpus ~/oneecma/ts-corpus --out report-corpus [filter ...]
 ```
 
-Both scripts need git and take their destination from `ONEECMA_HOME` (default `$HOME/oneecma`) or `ONEECMA_TYPESCRIPT` / `ONEECMA_TS_CORPUS`. A filter is a path prefix under `tests/cases/conformance` (`types/tuple`) or a package name. Options: `--jobs n` worker processes, `--timeout seconds` per test (30; 60 for the corpus), `--heap-mb n` per worker (1024).
+Both scripts need git and take their destination from `ONEECMA_HOME` (default `$HOME/oneecma`) or `ONEECMA_TYPESCRIPT` / `ONEECMA_TS_CORPUS`. A filter is a path prefix under `tests/cases/conformance` (`types/tuple`) or a package name. Options: `--jobs n` worker processes, `--timeout seconds` per test (30; 180 for the corpus, where one file can pull in a whole package), `--heap-mb n` per worker (1024).
 
 ## Output
 
-`summary.txt` and `summary.json` hold totals, counts per directory or package, skip reasons and ranked causes; `results.jsonl` holds one record per test. Results are ordered by path and carry no timings, so two runs over the same inputs give the same bytes unless a test is close to its time limit.
+`summary.txt` and `summary.json` hold totals, counts per directory or package, skip reasons and ranked causes; `results.jsonl` holds one record per test. Results are ordered by path and carry no timings, so two runs over the same inputs give the same bytes unless a test is close to its time limit. Under load, a test near its limit can turn into a hang: compare runs on an idle machine.
 
 ## What is measured
 
