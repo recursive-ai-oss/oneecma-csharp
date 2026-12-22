@@ -568,6 +568,11 @@ public sealed class ReplEnvironment
             result = null;
         }
 
+        foreach (var checkedModule in session.Modules.Values)
+        {
+            checkedModule.Seal();
+        }
+
         if (module.Success)
         {
             foreach (var (path, loaded) in session.Modules)
@@ -754,6 +759,7 @@ public static class ProgramChecker
 
         foreach (var m in session.Modules.Values)
         {
+            m.Seal();
             foreach (var d in m.Diagnostics)
             {
                 diags.Add(new FileDiagnostic(m.Path, d));
