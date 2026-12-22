@@ -10,5 +10,6 @@
     <Compile Include="../../tests/OneEcma.Tests/MiniDom/MiniDom.cs" Link="MiniDom/MiniDom.cs" />
     <Compile Include="../../tools/OneEcma.Test262/TreeCopier.g.cs" Link="TreeCopier.g.cs" />
     <ProjectReference Include="../../src/$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
+    <ProjectReference Include="../../src/$(PackagePrefix).OneEcma.TypeScript/$(PackagePrefix).OneEcma.TypeScript.csproj" />
   </ItemGroup>
 </Project>

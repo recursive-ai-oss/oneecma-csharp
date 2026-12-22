@@ -14,7 +14,7 @@ namespace RecursiveAI.OneEcma.Fuzz;
 /// </summary>
 internal static class StripFuzz
 {
-    private static readonly string[] Snippets =
+    internal static readonly string[] Snippets =
     [
         "let x: number = 1;", "function f<T extends object = {}>(a: T, b?: string, ...rest: number[]): asserts a is T {}",
         "const g = <T,>(x: T): T => x;", "const h = async <U>(y: U): Promise<U> => y;", "const m = new Map<string, Array<number>>();",
