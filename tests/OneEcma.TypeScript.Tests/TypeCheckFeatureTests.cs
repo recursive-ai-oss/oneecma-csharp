@@ -347,14 +347,14 @@ public class FieldOwnershipTests
     public void A_symbol_provider_supplies_the_real_subclass_of_children()
     {
         var repl0 = C.Repl();
-        var prelude = repl0.CheckCell("class Entity {}\nclass Oss extends Entity { max = 3; build(): string { return \"\"; } }\nclass Root extends Entity {}\nconst proto = { oss: new Oss() };");
+        var prelude = repl0.CheckCell("class Entity {}\nclass Oss extends Entity { max = 3; build(): string { return \"\"; } }\nclass Root extends Entity {}\nconst proto = { oss: new Oss() };", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(prelude.Success, string.Join("\n", prelude.Diagnostics));
         var oss = prelude.Declarations.Single(d => d.Name == "Oss").Type.InstanceType!;
         var root = prelude.Declarations.Single(d => d.Name == "Root").Type.InstanceType!;
         var provider = new Provider { Concrete = C.Universe.Store.NewObject([new MemberSymbol("oss", oss)], [], [], null, null, []) };
         var repl = new ReplEnvironment(C.Universe, null, provider);
         repl.DefineGlobal("rootUnit", root);
-        var r = repl.CheckCell("const m: number = rootUnit.oss.max; const s: string = rootUnit.oss.build();\nconst viaGlobal = root;");
+        var r = repl.CheckCell("const m: number = rootUnit.oss.max; const s: string = rootUnit.oss.build();\nconst viaGlobal = root;", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(r.Success, string.Join("\n", r.Diagnostics));
     }
 }
@@ -403,9 +403,9 @@ public class ModuleGraphTests
     {
         var host = new Checking.InMemoryModuleHost(new Dictionary<string, string> { ["lib/m.ts"] = "export function inc(n: number) { return n + 1; }" });
         var repl = new ReplEnvironment(C.Universe, host);
-        var r = repl.CheckCell("import { inc } from \"lib/m\";\nconst v = inc(1);");
+        var r = repl.CheckCell("import { inc } from \"lib/m\";\nconst v = inc(1);", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(r.Success, string.Join("\n", r.Diagnostics));
-        var bad = repl.CheckCell("import { inc } from \"lib/m\";\ninc(\"s\");");
+        var bad = repl.CheckCell("import { inc } from \"lib/m\";\ninc(\"s\");", cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(bad.Success);
     }
 

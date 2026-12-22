@@ -125,7 +125,7 @@ public sealed partial class Parser
 
     // ---------- arrow functions ----------
 
-    private Expression? TryParseArrowFunction()
+    private ArrowFunction? TryParseArrowFunction()
     {
         var st = _t;
         if (At("async") && Peek() is { NewlineBefore: false } ap)
@@ -208,7 +208,7 @@ public sealed partial class Parser
         }
     }
 
-    private Expression ParseSimpleArrow(Token st, bool isAsync)
+    private ArrowFunction ParseSimpleArrow(Token st, bool isAsync)
     {
         var ps = _t;
         var id = ParseIdentifier();
@@ -326,6 +326,7 @@ public sealed partial class Parser
 
     private Expression ParseBinary(int minPrec)
     {
+        DeepSource.Check();
         var st = _t;
         var left = ParseUnary();
         while (true)
@@ -437,7 +438,7 @@ public sealed partial class Parser
         return e;
     }
 
-    private TypeNode ConstAsType()
+    private TypeReferenceType ConstAsType()
     {
         var cs = _t;
         Next();
@@ -454,6 +455,7 @@ public sealed partial class Parser
 
     private Expression ParseNew()
     {
+        DeepSource.Check();
         var st = _t;
         Next(); // new
         if (AtPunct("."))
@@ -596,7 +598,7 @@ public sealed partial class Parser
         return e;
     }
 
-    private IReadOnlyList<Expression> ParseArguments()
+    private List<Expression> ParseArguments()
     {
         Expect("(");
         var list = new List<Expression>();
@@ -759,7 +761,7 @@ public sealed partial class Parser
         return Fin(new ErrorExpression(), st);
     }
 
-    private Expression ParseFunctionExpression(Token st, bool isAsync)
+    private FunctionExpression ParseFunctionExpression(Token st, bool isAsync)
     {
         Next(); // function
         bool gen = Eat("*");
@@ -812,7 +814,7 @@ public sealed partial class Parser
         return Fin(new TemplateExpression { Quasis = quasis, Expressions = exprs }, st);
     }
 
-    private Expression ParseArrayLiteral()
+    private ArrayLiteral ParseArrayLiteral()
     {
         var st = _t;
         Next();

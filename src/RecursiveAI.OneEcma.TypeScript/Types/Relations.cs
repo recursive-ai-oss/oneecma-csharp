@@ -32,6 +32,7 @@ public sealed partial class TypeStore
         finally { _relEntry--; }
     }
 
+    /// <summary>Whether a value of type <paramref name="source"/> can be assigned to <paramref name="target"/>.</summary>
     public bool IsAssignable(TypeSymbol source, TypeSymbol target) => IsAssignable(source, target, out _);
 
     /// <summary>Structural assignability (strict null checks on). <paramref name="reason"/> explains the first mismatch, TS-style.</summary>
@@ -92,6 +93,7 @@ public sealed partial class TypeStore
 
     private bool Rel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
     {
+        DeepSource.Check();
         if (ReferenceEquals(s, t) || s.IsError || t.IsError)
         {
             return true;
@@ -393,7 +395,7 @@ public sealed partial class TypeStore
         return false;
     }
 
-    private bool IsEmptyObjectLike(TypeSymbol t) =>
+    private static bool IsEmptyObjectLike(TypeSymbol t) =>
         t.Kind == TypeKind.Object && t.OwnMembers.Count == 0 && t.CallSignatures.Count == 0 && t.ConstructSignatures.Count == 0 && t.StringIndex is null && t.NumberIndex is null && t.BaseTypes.Count == 0;
 
     private bool TupleRel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
@@ -631,8 +633,9 @@ public sealed partial class TypeStore
         return false;
     }
 
-    internal bool DerivesFrom(TypeSymbol sub, TypeSymbol baseDecl)
+    internal static bool DerivesFrom(TypeSymbol sub, TypeSymbol baseDecl)
     {
+        DeepSource.Check();
         var b = baseDecl.Declaration;
         if (ReferenceEquals(sub.Declaration, b))
         {
@@ -724,6 +727,7 @@ public sealed partial class TypeStore
 /// <summary>A relation between two types took more steps than <see cref="TypeStore.RelationStepLimit"/>. The checker reports it as TS9002 on the statement.</summary>
 public sealed class RelationBudgetException : InvalidOperationException
 {
+    /// <summary>Creates the exception with its message.</summary>
     public RelationBudgetException(string source, string target)
         : base($"relating type '{Trim(source)}' to type '{Trim(target)}' took more than {TypeStore.RelationStepLimit:N0} steps") { }
 

@@ -235,9 +235,9 @@ public class TypeCheckPerformanceTests(Xunit.ITestOutputHelper output)
 
         int lines = files.Values.Sum(f => f.Count(c => c == '\n'));
         var host = new Checking.InMemoryModuleHost(files);
-        ProgramChecker.Check(C.Universe, host, ["m5.ts"]); // warm up
+        ProgramChecker.Check(C.Universe, host, ["m5.ts"], cancellationToken: TestContext.Current.CancellationToken); // warm up
         var sw = Stopwatch.StartNew();
-        var res = ProgramChecker.Check(C.Universe, host, files.Keys);
+        var res = ProgramChecker.Check(C.Universe, host, files.Keys, cancellationToken: TestContext.Current.CancellationToken);
         double ms = sw.Elapsed.TotalMilliseconds;
         Assert.True(res.Success, string.Join("\n", res.Diagnostics.Take(10)));
         output.WriteLine($"PERF {lines} lines in {modules} modules: check {ms:F0} ms ({lines / ms * 1000:F0} lines/s)");

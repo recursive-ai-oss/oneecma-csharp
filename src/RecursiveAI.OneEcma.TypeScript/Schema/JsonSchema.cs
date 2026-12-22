@@ -10,6 +10,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Schema;
 /// </summary>
 public static class JsonSchema
 {
+    /// <summary>JSON Schema (draft 2020-12 subset) for <paramref name="type"/>: methods, transient and non-public members are left out.</summary>
     public static JsonObject From(TypeSymbol type) => Make(type, strict: false);
 
     /// <summary>
@@ -47,6 +48,18 @@ public static class JsonSchema
 
     private static JsonObject Make(TypeSymbol type, bool strict)
     {
+        try
+        {
+            return MakeCore(type, strict);
+        }
+        catch (InsufficientExecutionStackException e)
+        {
+            throw new NotSupportedException(DeepSource.Message, e);
+        }
+    }
+
+    private static JsonObject MakeCore(TypeSymbol type, bool strict)
+    {
         var ctx = new Builder(strict);
         var root = ctx.Build(type);
         if (ctx.Defs.Count > 0)
@@ -73,6 +86,7 @@ public static class JsonSchema
 
         public JsonObject Build(TypeSymbol t)
         {
+            DeepSource.Check();
             switch (t.Kind)
             {
                 case TypeKind.String: return new JsonObject { ["type"] = "string" };

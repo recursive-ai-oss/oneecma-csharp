@@ -10,10 +10,18 @@ namespace RecursiveAI.OneEcma.TypeScript.BrowserBundle;
 public static class BrowserJsPrinter
 {
     /// <summary>Prints <paramref name="file"/> as type-stripped ES module JavaScript. The file must have no syntax errors.</summary>
+    /// <exception cref="InvalidOperationException">The file has something the printer cannot write, or nests too deeply.</exception>
     public static string Print(SourceFileNode file)
     {
-        var p = new Printer(file);
-        return p.Run();
+        ArgumentNullException.ThrowIfNull(file);
+        try
+        {
+            return new Printer(file).Run();
+        }
+        catch (InsufficientExecutionStackException e)
+        {
+            throw new InvalidOperationException(DeepSource.Message, e);
+        }
     }
 
     /// <summary>
@@ -140,6 +148,7 @@ public static class BrowserJsPrinter
 
         private void PStmt(Statement s)
         {
+            DeepSource.Check();
             if (IsErased(s))
             {
                 return;
@@ -507,7 +516,7 @@ public static class BrowserJsPrinter
         }
 
         // `({}).x` etc. is parenthesised in the source already; this catches leftmost-brace cases created by erased wrappers.
-        private static bool StartsWithBrace(Expression e) => e switch
+        private static bool StartsWithBrace(Expression e) => DeepSource.Checked(e) switch
         {
             MemberExpression m => StartsWithBrace(StripTypes(m.Object)) || StripTypes(m.Object) is ObjectLiteral or FunctionExpression or ClassExpression,
             ElementAccessExpression m => StartsWithBrace(StripTypes(m.Object)) || StripTypes(m.Object) is ObjectLiteral or FunctionExpression or ClassExpression,
@@ -712,6 +721,7 @@ public static class BrowserJsPrinter
 
         private static object? ConstEval(Expression e, Dictionary<string, object> consts)
         {
+            DeepSource.Check();
             switch (e)
             {
                 case LiteralExpression { Kind: LiteralKind.Number } n:
@@ -850,6 +860,7 @@ public static class BrowserJsPrinter
 
         private void PBinding(Expression b)
         {
+            DeepSource.Check();
             switch (b)
             {
                 case Identifier id:
@@ -1302,6 +1313,7 @@ public static class BrowserJsPrinter
 
         private void PExpr(Expression e)
         {
+            DeepSource.Check();
             switch (e)
             {
                 case Identifier id:

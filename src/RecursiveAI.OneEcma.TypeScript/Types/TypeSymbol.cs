@@ -3,22 +3,114 @@ using RecursiveAI.OneEcma.TypeScript.Syntax;
 
 namespace RecursiveAI.OneEcma.TypeScript.Types;
 
+/// <summary>What a <see cref="TypeSymbol"/> is.</summary>
 public enum TypeKind
 {
-    Any, Unknown, Never, Void, Undefined, Null, String, Number, BigInt, Symbol, NonPrimitive,
-    StringLiteral, NumberLiteral, BooleanLiteral, BigIntLiteral,
-    Union, Intersection, Tuple,
+    /// <summary><c>any</c></summary>
+    Any,
+
+    /// <summary><c>unknown</c></summary>
+    Unknown,
+
+    /// <summary><c>never</c></summary>
+    Never,
+
+    /// <summary><c>void</c></summary>
+    Void,
+
+    /// <summary><c>undefined</c></summary>
+    Undefined,
+
+    /// <summary><c>null</c></summary>
+    Null,
+
+    /// <summary><c>string</c></summary>
+    String,
+
+    /// <summary><c>number</c></summary>
+    Number,
+
+    /// <summary><c>bigint</c></summary>
+    BigInt,
+
+    /// <summary><c>symbol</c></summary>
+    Symbol,
+
+    /// <summary><c>object</c></summary>
+    NonPrimitive,
+    /// <summary>A string literal type.</summary>
+    StringLiteral,
+
+    /// <summary>A number literal type.</summary>
+    NumberLiteral,
+
+    /// <summary><c>true</c> or <c>false</c>.</summary>
+    BooleanLiteral,
+
+    /// <summary>A bigint literal type.</summary>
+    BigIntLiteral,
+    /// <summary>A union.</summary>
+    Union,
+
+    /// <summary>An intersection.</summary>
+    Intersection,
+
+    /// <summary>A tuple.</summary>
+    Tuple,
     /// <summary>Anonymous object type: type literal, object literal, function type, or the static side of a class/enum.</summary>
     Object,
-    Interface, Class, Enum, EnumMember,
+    /// <summary>An interface.</summary>
+    Interface,
+
+    /// <summary>A class instance type.</summary>
+    Class,
+
+    /// <summary>An enum.</summary>
+    Enum,
+
+    /// <summary>An enum member.</summary>
+    EnumMember,
+    /// <summary>A type parameter.</summary>
     TypeParameter,
     // deferred (generic) forms, evaluated when their operands become concrete
-    KeyOf, IndexedAccess, Conditional, Mapped,
+    /// <summary><c>keyof T</c>, unresolved.</summary>
+    KeyOf,
+
+    /// <summary><c>T[K]</c>, unresolved.</summary>
+    IndexedAccess,
+
+    /// <summary>A conditional type, unresolved.</summary>
+    Conditional,
+
+    /// <summary>A mapped type, unresolved.</summary>
+    Mapped,
 }
 
-public enum AccessLevel { Public, Protected, Private }
+/// <summary>Declared access of a member.</summary>
+public enum AccessLevel
+{
+    /// <summary>Accessible everywhere.</summary>
+    Public,
 
-public enum MemberKind { Property, Method, Accessor }
+    /// <summary>Accessible in the class and its subclasses.</summary>
+    Protected,
+
+    /// <summary>Accessible in the class only.</summary>
+    Private,
+}
+
+/// <summary>What a member is.</summary>
+public enum MemberKind
+{
+    /// <summary>A field or property.</summary>
+    Property,
+
+    /// <summary>A method.</summary>
+    Method,
+
+    /// <summary>A getter or setter.</summary>
+    Accessor,
+}
 
 /// <summary>A link from a declaration to further documentation, written as a decorator or JSDoc tag the host named (see TypeScriptExtension.LinkMarkers).</summary>
 /// <param name="Marker">The decorator or tag name.</param>
@@ -30,24 +122,32 @@ public sealed record DocLink(string Marker, string Name, SourceSpan Span, string
 /// <summary>JSDoc and metadata decorators of a declaration, carried to run time with the type.</summary>
 public sealed class DocInfo
 {
+    /// <summary>No documentation.</summary>
     public static readonly DocInfo Empty = new();
 
+    /// <summary>Doc comment text before the first tag.</summary>
     public string Summary { get; init; } = "";
 
+    /// <summary>Doc comment tags.</summary>
     public IReadOnlyList<JsDocTag> Tags { get; init; } = [];
 
+    /// <summary>Links written with the host's link markers.</summary>
     public IReadOnlyList<DocLink> Links { get; init; } = [];
 
     /// <summary>Marked transient by one of the host's markers.</summary>
     public bool IsTransient { get; init; }
 
+    /// <summary>The first tag named <paramref name="name"/>, or null.</summary>
     public JsDocTag? Tag(string name) => Tags.FirstOrDefault(t => t.Name == name);
 
+    /// <summary>Whether there is nothing to show.</summary>
     public bool IsEmpty => Summary.Length == 0 && Tags.Count == 0 && Links.Count == 0 && !IsTransient;
 }
 
+/// <summary>A parameter of a signature.</summary>
 public sealed class ParameterSymbol
 {
+    /// <summary>Creates a parameter.</summary>
     public ParameterSymbol(string name, TypeSymbol type, bool isOptional = false, bool isRest = false, string? description = null)
     {
         Name = name;
@@ -57,49 +157,67 @@ public sealed class ParameterSymbol
         Description = description;
     }
 
+    /// <summary>Its name.</summary>
     public string Name { get; }
 
+    /// <summary>Its type.</summary>
     public TypeSymbol Type { get; internal set; }
 
+    /// <summary>Whether it may be left out.</summary>
     public bool IsOptional { get; }
 
+    /// <summary>Whether it is a rest parameter.</summary>
     public bool IsRest { get; }
 
     /// <summary>`@param name text` from JSDoc.</summary>
     public string? Description { get; internal set; }
 }
 
+/// <summary>What an <c>x is T</c> or <c>asserts</c> return type says.</summary>
 public sealed class TypePredicateInfo
 {
+    /// <summary>Index of the parameter it is about; -1 for <c>this</c>.</summary>
     public int ParameterIndex { get; init; } // -1 = this
+    /// <summary>The asserted type, if any.</summary>
     public TypeSymbol? Type { get; init; }
+    /// <summary>Whether it is an <c>asserts</c> predicate.</summary>
     public bool IsAsserts { get; init; }
 }
 
+/// <summary>The type of a function, method or constructor. It travels with lowered functions as host data.</summary>
 public sealed class SignatureSymbol
 {
     private TypeSymbol? _return;
 
+    /// <summary>Type parameters, empty when not generic.</summary>
     public IReadOnlyList<TypeSymbol> TypeParameters { get; internal set; } = [];
 
+    /// <summary>Parameters, in order.</summary>
     public IReadOnlyList<ParameterSymbol> Parameters { get; internal set; } = [];
 
+    /// <summary>Type of an explicit <c>this</c> parameter, if any.</summary>
     public TypeSymbol? ThisType { get; internal set; }
 
+    /// <summary>The type predicate of the return type, if any.</summary>
     public TypePredicateInfo? Predicate { get; internal set; }
 
+    /// <summary>Whether it is declared as a method.</summary>
     public bool IsMethod { get; internal set; }
 
+    /// <summary>Whether it is <c>async</c>.</summary>
     public bool IsAsync { get; internal set; }
 
+    /// <summary>Its documentation.</summary>
     public DocInfo Doc { get; internal set; } = DocInfo.Empty;
 
+    /// <summary>Where it is declared.</summary>
     public SourceSpan Span { get; internal set; }
 
     internal Func<TypeSymbol>? ReturnThunk { get; set; }
 
     internal TypeSymbol? CircularFallback { get; set; }
 
+    /// <summary>The declared or inferred return type.</summary>
     public TypeSymbol ReturnType
     {
         get
@@ -122,26 +240,34 @@ public sealed class SignatureSymbol
         internal set => _return = value;
     }
 
+    /// <summary>Number of arguments a call must pass.</summary>
     public int MinArgs => Parameters.Count(p => !p.IsOptional && !p.IsRest);
 
+    /// <summary>Whether the last parameter is a rest parameter.</summary>
     public bool HasRest => Parameters.Count > 0 && Parameters[^1].IsRest;
 
+    /// <summary>Number of parameters.</summary>
     public int ParameterCount => Parameters.Count;
 
+    /// <summary>The signature as TypeScript writes it.</summary>
     public override string ToString() => TypePrinter.Signature(this, " => ");
 }
 
+/// <summary>A property, method or accessor of a type. It travels with lowered class fields as host data.</summary>
 public sealed class MemberSymbol
 {
     private TypeSymbol? _type;
     private Func<TypeSymbol>? _thunk;
 
+    /// <summary>Creates a member.</summary>
     public MemberSymbol(string name, TypeSymbol type) { Name = name; _type = type; }
 
     internal MemberSymbol(string name, Func<TypeSymbol> thunk) { Name = name; _thunk = thunk; }
 
+    /// <summary>The name; <c>#x</c> for a private name.</summary>
     public string Name { get; }
 
+    /// <summary>Its type.</summary>
     public TypeSymbol Type
     {
         get
@@ -167,31 +293,40 @@ public sealed class MemberSymbol
     /// <summary>What to answer when the member's type is requested while it is being computed (reports the cycle).</summary>
     internal Func<TypeSymbol>? OnCircular { get; set; }
 
+    /// <summary>Declared access.</summary>
     public AccessLevel Access { get; internal set; }
 
+    /// <summary>Whether it is <c>readonly</c>.</summary>
     public bool IsReadonly { get; internal set; }
 
+    /// <summary>Whether it is optional.</summary>
     public bool IsOptional { get; internal set; }
 
+    /// <summary>Whether it is static.</summary>
     public bool IsStatic { get; internal set; }
 
+    /// <summary>Whether it is abstract.</summary>
     public bool IsAbstract { get; internal set; }
 
     /// <summary>`#name` member.</summary>
     public bool IsPrivateName { get; internal set; }
 
+    /// <summary>Property, method or accessor.</summary>
     public MemberKind Kind { get; internal set; }
 
     /// <summary>Accessor with a getter and no setter (also true for a method, which cannot be assigned).</summary>
     public bool IsGetterOnly { get; internal set; }
 
+    /// <summary>Its documentation.</summary>
     public DocInfo Doc { get; internal set; } = DocInfo.Empty;
 
+    /// <summary>Where it is declared.</summary>
     public SourceSpan Span { get; internal set; }
 
     /// <summary>The class or interface that declared the member.</summary>
     public TypeSymbol? Owner { get; internal set; }
 
+    /// <summary>The declaring syntax, when there is one.</summary>
     public Node? Declaration { get; internal set; }
 
     internal MemberSymbol Clone(Func<TypeSymbol> thunk)
@@ -250,11 +385,20 @@ public sealed class MemberSymbol
         return sb.ToString();
     }
 
+    /// <summary>The member as TypeScript writes it.</summary>
     public override string ToString() => Signature();
 }
 
+/// <summary>An index signature.</summary>
+/// <param name="KeyType">Type of the keys.</param>
+/// <param name="ValueType">Type of the values.</param>
+/// <param name="IsReadonly">Whether it is <c>readonly</c>.</param>
 public readonly record struct IndexInfo(TypeSymbol KeyType, TypeSymbol ValueType, bool IsReadonly);
 
+/// <summary>Name and flags of one tuple element.</summary>
+/// <param name="Name">The label, if any.</param>
+/// <param name="IsOptional">Whether it may be absent.</param>
+/// <param name="IsRest">Whether it is a rest element.</param>
 public readonly record struct TupleElementInfo(string? Name, bool IsOptional, bool IsRest);
 
 /// <summary>
@@ -272,8 +416,10 @@ public sealed class TypeSymbol
 
     internal TypeStore Store { get; }
 
+    /// <summary>Unique within its store.</summary>
     public int Id { get; }
 
+    /// <summary>What the type is.</summary>
     public TypeKind Kind { get; internal set; }
 
     /// <summary>Declared name of an interface, class, enum, enum member or type parameter.</summary>
@@ -291,20 +437,25 @@ public sealed class TypeSymbol
     /// <summary>Object literal that is checked for excess properties when assigned.</summary>
     public bool IsFreshObject { get; internal set; }
 
+    /// <summary>Whether it stands for a type that could not be determined.</summary>
     public bool IsError { get; internal set; }
 
+    /// <summary>Whether it has type parameters.</summary>
     public bool IsGeneric { get; internal set; }
 
     /// <summary>Union/intersection members; tuple element types.</summary>
     public IReadOnlyList<TypeSymbol> Types { get; internal set; } = [];
 
+    /// <summary>Names and flags of tuple elements.</summary>
     public IReadOnlyList<TupleElementInfo> TupleElements { get; internal set; } = [];
 
+    /// <summary>Whether it is a <c>readonly</c> tuple.</summary>
     public bool IsReadonlyTuple { get; internal set; }
 
     /// <summary>Interface/class declaration this type instantiates (or null when it is itself the declaration).</summary>
     public TypeSymbol? Target { get; internal set; }
 
+    /// <summary>Type arguments of an instantiation.</summary>
     public IReadOnlyList<TypeSymbol> TypeArguments { get; internal set; } = [];
 
     /// <summary>Type parameters of a generic interface, class or alias-instantiated declaration.</summary>
@@ -327,29 +478,42 @@ public sealed class TypeSymbol
     internal IReadOnlyList<TypeSymbol> OuterTypeParameters { get; set; } = [];
 
     // type parameter
+    /// <summary>Constraint of a type parameter.</summary>
     public TypeSymbol? Constraint { get; internal set; }
 
+    /// <summary>Default of a type parameter.</summary>
     public TypeSymbol? Default { get; internal set; }
 
+    /// <summary>Whether it is the polymorphic <c>this</c>.</summary>
     public bool IsThisType { get; internal set; }
 
     // deferred forms
+    /// <summary>The operand of <c>keyof</c>, the object of an indexed access or the checked type of a conditional.</summary>
     public TypeSymbol? Operand { get; internal set; }            // KeyOf operand; IndexedAccess object; Conditional check; Mapped constraint
+    /// <summary>The index of an indexed access.</summary>
     public TypeSymbol? Index { get; internal set; }              // IndexedAccess index; Conditional extends
+    /// <summary>The true branch of a conditional type.</summary>
     public TypeSymbol? TrueType { get; internal set; }
+    /// <summary>The false branch of a conditional type.</summary>
     public TypeSymbol? FalseType { get; internal set; }
+    /// <summary>Whether a conditional type distributes over unions.</summary>
     public bool IsDistributive { get; internal set; }
     internal MappedInfo? Mapped { get; set; }
 
     // declaration data
+    /// <summary>Its documentation.</summary>
     public DocInfo Doc { get; internal set; } = DocInfo.Empty;
 
+    /// <summary>Where it is declared.</summary>
     public SourceSpan Span { get; internal set; }
 
+    /// <summary>Module that declares it (<c>lib</c> for built-ins and host declarations).</summary>
     public string? ModulePath { get; internal set; }
 
+    /// <summary>Whether it is an abstract class.</summary>
     public bool IsAbstract { get; internal set; }
 
+    /// <summary>Whether it is a <c>const</c> enum or type parameter.</summary>
     public bool IsConst { get; internal set; }
 
     /// <summary>For an enum, the type of its runtime object; for a class, the constructor/static side (`typeof C`).</summary>
@@ -453,11 +617,13 @@ public sealed class TypeSymbol
         get { Resolve(); return OwnMembersRaw; }
     }
 
+    /// <summary>Call signatures.</summary>
     public IReadOnlyList<SignatureSymbol> CallSignatures
     {
         get { Resolve(); return CallSigsRaw; }
     }
 
+    /// <summary>Construct signatures.</summary>
     public IReadOnlyList<SignatureSymbol> ConstructSignatures
     {
         get { Resolve(); return ConstructSigsRaw; }
@@ -469,31 +635,38 @@ public sealed class TypeSymbol
         get { Resolve(); return BaseTypesRaw; }
     }
 
+    /// <summary>The string index signature, if any.</summary>
     public IndexInfo? StringIndex
     {
         get { Resolve(); return StringIndexRaw; }
     }
 
+    /// <summary>The number index signature, if any.</summary>
     public IndexInfo? NumberIndex
     {
         get { Resolve(); return NumberIndexRaw; }
     }
 
     /// <summary>Own and inherited members (own wins), by name. Source of truth for context assembly and schema generation.</summary>
-    public IReadOnlyDictionary<string, MemberSymbol> Members => Store.AllMembers(this);
+    public IReadOnlyDictionary<string, MemberSymbol> Members => TypeStore.AllMembers(this);
 
-    public MemberSymbol? GetMember(string name) => Store.AllMembers(this).TryGetValue(name, out var m) ? m : null;
+    /// <summary>The member named <paramref name="name"/>, or null.</summary>
+    public MemberSymbol? GetMember(string name) => TypeStore.AllMembers(this).TryGetValue(name, out var m) ? m : null;
 
+    /// <summary>Whether it is a literal type.</summary>
     public bool IsLiteral => Kind is TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral;
 
+    /// <summary>Whether it is a union.</summary>
     public bool IsUnion => Kind == TypeKind.Union;
 
+    /// <summary>Whether it can be called.</summary>
     public bool IsFunction => Kind == TypeKind.Object && CallSignatures.Count > 0;
 
     /// <summary>Array or readonly array instantiation, or a tuple.</summary>
-    public bool IsArrayLike => Kind == TypeKind.Tuple || Store.IsArrayReference(this);
+    public bool IsArrayLike => Kind == TypeKind.Tuple || TypeStore.IsArrayReference(this);
 
-    public TypeSymbol? ArrayElementType => Kind == TypeKind.Tuple ? Store.Union(Types) : Store.IsArrayReference(this) ? TypeArguments[0] : null;
+    /// <summary>Element type of an array type, else null.</summary>
+    public TypeSymbol? ArrayElementType => Kind == TypeKind.Tuple ? Store.Union(Types) : TypeStore.IsArrayReference(this) ? TypeArguments[0] : null;
 
     /// <summary>The nominal declaration: a class, interface or enum (itself when not an instantiation).</summary>
     public TypeSymbol Declaration => Target ?? this;
@@ -529,6 +702,7 @@ public sealed class TypeSymbol
     /// <summary>Short description: JSDoc summary plus public member signatures (a few lines).</summary>
     public string Describe(int maxMembers = 12) => TypePrinter.Describe(this, maxMembers);
 
+    /// <summary>The type as TypeScript writes it.</summary>
     public override string ToString() => TypePrinter.Print(this);
 }
 
@@ -606,12 +780,15 @@ internal sealed class MappedInfo
     public TypeSymbol? Source { get; init; }
 }
 
+/// <summary>Writes types as TypeScript.</summary>
 public static class TypePrinter
 {
+    /// <summary>The text of <paramref name="t"/>.</summary>
     public static string Print(TypeSymbol t) => Print(t, 0);
 
     internal static string Print(TypeSymbol t, int depth)
     {
+        DeepSource.Check();
         if (t.DisplayName is not null)
         {
             return t.DisplayName;

@@ -65,6 +65,8 @@ public sealed class CheckSession
 
     internal ISymbolProvider? Symbols { get; }
 
+    internal CancellationToken CancellationToken { get; init; }
+
     internal Dictionary<string, ModuleChecker> Modules { get; } = [];
 
     /// <summary>Modules loaded by earlier checks of the same REPL, reused as they are (see <see cref="ReplEnvironment"/>).</summary>
@@ -351,6 +353,7 @@ internal sealed partial class ModuleChecker
 
     private void BindStatement(Statement s, Scope scope, bool topLevel, Dictionary<string, List<FunctionDeclaration>> funcGroups, HashSet<string> boundFuncs)
     {
+        DeepSource.Check();
         switch (s)
         {
             case ImportDeclaration imp:
@@ -474,6 +477,7 @@ internal sealed partial class ModuleChecker
 
     private static IEnumerable<Identifier> PatternNames(Expression pattern)
     {
+        DeepSource.Check();
         switch (pattern)
         {
             case Identifier id:
@@ -519,6 +523,7 @@ internal sealed partial class ModuleChecker
 
     private void HoistVars(IEnumerable<Statement> statements, Scope fnScope)
     {
+        DeepSource.Check();
         foreach (var s in statements)
         {
             HoistVarsIn(s, fnScope);
@@ -527,6 +532,7 @@ internal sealed partial class ModuleChecker
 
     private void HoistVarsIn(Statement s, Scope fnScope)
     {
+        DeepSource.Check();
         switch (s)
         {
             case VariableStatement { List.Kind: VariableKind.Var } vs:
@@ -600,6 +606,7 @@ internal sealed partial class ModuleChecker
 
     private void BindPattern(Expression pattern, Func<TypeSymbol> typeOf, Scope scope, VariableKind kind, VariableStatement? stmt, bool topLevel, VariableDeclarator declarator)
     {
+        DeepSource.Check();
         switch (pattern)
         {
             case Identifier id:
@@ -830,7 +837,7 @@ internal sealed partial class ModuleChecker
         return kind == VariableKind.Const ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
     }
 
-    private TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
+    private static TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
 
     // ---------- docs ----------
 
@@ -917,7 +924,7 @@ internal sealed partial class ModuleChecker
         return null;
     }
 
-    private static string? DottedName(Expression e) => e switch
+    private static string? DottedName(Expression e) => DeepSource.Checked(e) switch
     {
         Identifier i => i.Name,
         MemberExpression { Property: Identifier p } m when DottedName(m.Object) is { } l => l + "." + p.Name,

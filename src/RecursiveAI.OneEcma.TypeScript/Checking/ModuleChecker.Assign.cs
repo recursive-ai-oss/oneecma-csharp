@@ -218,6 +218,7 @@ internal sealed partial class ModuleChecker
     /// <summary>Validates a write to <paramref name="target"/> (const, readonly, ownership) and that <paramref name="value"/> fits.</summary>
     private void CheckWriteTarget(Expression target, TypeSymbol? value, Node rhs, bool isDelete = false)
     {
+        DeepSource.Check();
         target = Unparen(target);
         switch (target)
         {
@@ -364,7 +365,7 @@ internal sealed partial class ModuleChecker
             return;
         }
 
-        if (Store.Constituents(ot).Any(x => Store.IsReadonlyArrayReference(x) || (x.Kind == TypeKind.Tuple && x.IsReadonlyTuple)))
+        if (Store.Constituents(ot).Any(x => TypeStore.IsReadonlyArrayReference(x) || (x.Kind == TypeKind.Tuple && x.IsReadonlyTuple)))
         {
             Err("TS2542", $"Index signature in type '{ot}' only permits reading.", ea);
             return;
@@ -441,5 +442,5 @@ internal sealed partial class ModuleChecker
         }
     }
 
-    private bool IsAllowedWriter(TypeSymbol owner) => _ctx.Classes.Any(c => Store.DerivesFrom(c, owner));
+    private bool IsAllowedWriter(TypeSymbol owner) => _ctx.Classes.Any(c => TypeStore.DerivesFrom(c, owner));
 }

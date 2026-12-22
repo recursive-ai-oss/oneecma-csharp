@@ -10,6 +10,7 @@ internal sealed partial class ModuleChecker
     /// <summary>Stable key for narrowable references: `s12`, `s12.kind`, `this.x`, `s3.items.0`.</summary>
     internal string? RefKey(Expression e)
     {
+        DeepSource.Check();
         switch (e)
         {
             case Identifier id:
@@ -124,6 +125,7 @@ internal sealed partial class ModuleChecker
 
     internal Flow NarrowCondition(Expression e, bool truthy, Flow flow)
     {
+        DeepSource.Check();
         if (flow.Unreachable)
         {
             return flow;
@@ -246,6 +248,7 @@ internal sealed partial class ModuleChecker
 
     private static bool IsNullishLiteral(Expression e, out bool isNull)
     {
+        DeepSource.Check();
         isNull = false;
         switch (e)
         {
@@ -297,9 +300,17 @@ internal sealed partial class ModuleChecker
         return result;
     }
 
-    private static Expression Unparen(Expression e) => e is ParenthesizedExpression p ? Unparen(p.Expression) : e;
+    private static Expression Unparen(Expression e)
+    {
+        while (e is ParenthesizedExpression p)
+        {
+            e = p.Expression;
+        }
 
-    private bool IsUnitLiteral(TypeSymbol t) => t.Kind is TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral or TypeKind.Null or TypeKind.Undefined or TypeKind.EnumMember;
+        return e;
+    }
+
+    private static bool IsUnitLiteral(TypeSymbol t) => t.Kind is TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral or TypeKind.Null or TypeKind.Undefined or TypeKind.EnumMember;
 
     private Flow NarrowByUnit(Expression target, TypeSymbol targetType, TypeSymbol otherType, bool assumeEq, Flow flow)
     {
@@ -500,7 +511,7 @@ internal sealed partial class ModuleChecker
         _ => null,
     };
 
-    private string? TypeofTag(TypeSymbol c)
+    private static string? TypeofTag(TypeSymbol c)
     {
         switch (c.Kind)
         {

@@ -260,7 +260,7 @@ internal sealed partial class Lowerer
 
     private const string FrameVar = "__f";
 
-    private Es.CallExpression Rt(string name, Span span, params Es.Node[] args) => F.CallExpression(F.Identifier(name, span), args, false, span);
+    private static Es.CallExpression Rt(string name, Span span, params Es.Node[] args) => F.CallExpression(F.Identifier(name, span), args, false, span);
 
     /// <summary>Body of an instance method or setter of a tracked class, wrapped in an activation; any other body lowers unchanged.</summary>
     private Es.BlockStatement InstanceBody(Block body, bool isStatic, bool framed, bool asyncGen = false)
@@ -284,16 +284,16 @@ internal sealed partial class Lowerer
         }
     }
 
-    private Es.BlockStatement Framed(List<Es.Node> statements, Span span)
+    private static Es.BlockStatement Framed(List<Es.Node> statements, Span span)
     {
         var enter = F.VariableDeclaration(Es.VarKind.Const, [F.VariableDeclarator(F.Identifier(FrameVar, span), Rt(TsLowering.EnterName, span, F.ThisExpression(span)), span)], span);
         var leave = F.BlockStatement([F.ExpressionStatement(Rt(TsLowering.LeaveName, span, F.Identifier(FrameVar, span)), null, span)], span);
         return F.BlockStatement([enter, F.TryStatement(F.BlockStatement(statements, span), null, leave, span)], span);
     }
 
-    private Es.Node ReenterStatement(Span span) => F.ExpressionStatement(Rt(TsLowering.ReenterName, span, F.Identifier(FrameVar, span)), null, span);
+    private static Es.ExpressionStatement ReenterStatement(Span span) => F.ExpressionStatement(Rt(TsLowering.ReenterName, span, F.Identifier(FrameVar, span)), null, span);
 
-    private Es.MethodDefinition FieldInitMethod(List<(string Name, Es.Expression Init)> inits, Span span)
+    private static Es.MethodDefinition FieldInitMethod(List<(string Name, Es.Expression Init)> inits, Span span)
     {
         var body = new List<Es.Node>();
         foreach (var (name, init) in inits)
@@ -326,7 +326,7 @@ internal sealed partial class Lowerer
     /// <c>__tsDecorate(class C {...}, [classDecorators], [[kind, key, isStatic, isPrivate, [decorators]], ...])</c>. The executor's host function applies
     /// them (member decorators bottom-to-top, then class decorators) and returns the class to bind.
     /// </summary>
-    private Es.Expression DecorateCall(Es.ClassNode cls, IClassLike c, Node node)
+    private Es.CallExpression DecorateCall(Es.ClassNode cls, IClassLike c, Node node)
     {
         var span = Sp(node);
         var classDecs = RuntimeDecorators(c.Decorators).Select(d => (Es.Node)Lower(d.Expression)).ToList();

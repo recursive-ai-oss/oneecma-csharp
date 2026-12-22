@@ -14,8 +14,11 @@ public delegate int? CallSiteResolver(CheckedModule module, CallExpression call)
 /// <summary>How a guarded member is used (the last argument of the access guard; omitted for a read).</summary>
 public static class AccessMode
 {
+    /// <summary>The member is read.</summary>
     public const int Read = 0;
+    /// <summary>The member is assigned.</summary>
     public const int Write = 1;
+    /// <summary>The member is deleted.</summary>
     public const int Delete = 2;
 }
 
@@ -113,8 +116,15 @@ public static class TsLowering
         {
             var file = module.File.File;
             var source = new SourceText(file.Text, file.Path);
-            var program = new Lowerer(module, isCell, modules, sites).LowerProgram();
-            return new LoweredProgram(program, source);
+            try
+            {
+                var program = new Lowerer(module, isCell, modules, sites).LowerProgram();
+                return new LoweredProgram(program, source);
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                throw new LoweringException(DeepSource.Message);
+            }
         }
     }
 }

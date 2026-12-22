@@ -8,6 +8,7 @@ internal sealed partial class ModuleChecker
     /// <summary>Types of every checked expression (last check wins); read by lowering.</summary>
     public Dictionary<Node, TypeSymbol> ExprTypes { get; } = [];
 
+    private static readonly string[] sourceArray = new[] { "string", "number", "bigint", "boolean", "symbol", "undefined", "object", "function" };
     private readonly Dictionary<Node, MemberSymbol> _memberOf = [];
     private readonly HashSet<Node> _shortCircuited = [];
 
@@ -314,6 +315,7 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol? ContextualElementType(TypeSymbol ctx)
     {
+        DeepSource.Check();
         var parts = new List<TypeSymbol>();
         foreach (var c in Store.Constituents(ctx))
         {
@@ -321,7 +323,7 @@ internal sealed partial class ModuleChecker
             {
                 parts.Add(Store.Union(c.Types));
             }
-            else if (Store.IsArrayReference(c))
+            else if (TypeStore.IsArrayReference(c))
             {
                 parts.Add(c.TypeArguments[0]);
             }
@@ -606,7 +608,7 @@ internal sealed partial class ModuleChecker
         return t;
     }
 
-    private void ReplayLambdaDiagnostics(FnInfo info) { }
+    private static void ReplayLambdaDiagnostics(FnInfo info) { }
 
     private TypeSymbol CheckClassExpr(ClassExpression ce)
     {
@@ -680,7 +682,7 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol? _typeofResult;
 
-    private TypeSymbol TypeofResultType => _typeofResult ??= Store.Union(new[] { "string", "number", "bigint", "boolean", "symbol", "undefined", "object", "function" }.Select(s => Store.Literal(s)));
+    private TypeSymbol TypeofResultType => _typeofResult ??= Store.Union(sourceArray.Select(s => Store.Literal(s)));
 
     private TypeSymbol CheckUpdate(UpdateExpression up)
     {
@@ -694,7 +696,7 @@ internal sealed partial class ModuleChecker
         return IsBigIntLike(t) ? Store.BigInt : Store.Number;
     }
 
-    private static string ExprText(Expression e) => e switch
+    private static string ExprText(Expression e) => DeepSource.Checked(e) switch
     {
         Identifier i => i.Name,
         ThisExpression => "this",
@@ -1179,7 +1181,7 @@ internal sealed partial class ModuleChecker
         return CheckNestedFresh(fresh, constituents);
     }
 
-    private bool IsEmptyTarget(TypeSymbol c) => c.Kind == TypeKind.Object && c.OwnMembers.Count == 0 && c.CallSignatures.Count == 0 && c.ConstructSignatures.Count == 0 && c.BaseTypes.Count == 0;
+    private static bool IsEmptyTarget(TypeSymbol c) => c.Kind == TypeKind.Object && c.OwnMembers.Count == 0 && c.CallSignatures.Count == 0 && c.ConstructSignatures.Count == 0 && c.BaseTypes.Count == 0;
 
     private bool CheckNestedFresh(TypeSymbol fresh, List<TypeSymbol> targets)
     {

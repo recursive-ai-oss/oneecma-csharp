@@ -13,7 +13,7 @@ internal static class C
     public static ReplEnvironment Repl(ISymbolProvider? symbols = null, IModuleHost? host = null) => new(Universe, host, symbols);
 
     /// <summary>Checks <paramref name="src"/> as a cell and returns its result.</summary>
-    public static CellResult Cell(string src, ReplEnvironment? repl = null) => (repl ?? Repl()).CheckCell(src);
+    public static CellResult Cell(string src, ReplEnvironment? repl = null) => (repl ?? Repl()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken);
 
     /// <summary>Type of the top-level binding <paramref name="name"/> declared by the cell, printed.</summary>
     public static string TypeOf(string src, string name)
@@ -54,5 +54,5 @@ internal static class C
     }
 
     public static ProgramResult Program(Dictionary<string, string> files, params string[] entries) =>
-        ProgramChecker.Check(Universe, new Checking.InMemoryModuleHost(files), entries.Length == 0 ? files.Keys : entries);
+        ProgramChecker.Check(Universe, new Checking.InMemoryModuleHost(files), entries.Length == 0 ? files.Keys : entries, cancellationToken: TestContext.Current.CancellationToken);
 }

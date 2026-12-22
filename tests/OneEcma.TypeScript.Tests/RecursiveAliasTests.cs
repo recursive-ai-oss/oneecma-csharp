@@ -43,10 +43,10 @@ public class RecursiveAliasTests
     public void A_recursive_alias_is_usable_from_a_later_cell_and_across_modules()
     {
         var repl = C.Repl();
-        var a = repl.CheckCell("type J = string | J[];");
+        var a = repl.CheckCell("type J = string | J[];", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(a.Success);
         repl.Commit(a);
-        var b = repl.CheckCell("const j: J = ['a', ['b']];\nconst n: J = 1;");
+        var b = repl.CheckCell("const j: J = ['a', ['b']];\nconst n: J = 1;", cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(b.Success);
         Assert.Contains(b.Diagnostics, d => d.Line == 2 && d.Code == "TS2322");
 
@@ -82,8 +82,8 @@ public class DeclareHostTests
     {
         var repl = new ReplEnvironment(new TypeUniverse());
         repl.DeclareHost("/** Prints a line. */\nfunction say(text: string): void;");
-        Assert.True(repl.CheckCell("say('x');").Success);
-        Assert.False(repl.CheckCell("say(1);").Success);
+        Assert.True(repl.CheckCell("say('x');", cancellationToken: TestContext.Current.CancellationToken).Success);
+        Assert.False(repl.CheckCell("say(1);", cancellationToken: TestContext.Current.CancellationToken).Success);
         var ex = Assert.Throws<ArgumentException>(() => repl.DeclareHost("/** x */\nfunction bad(a: Missing): void;"));
         Assert.Contains("2:", ex.Message);
     }

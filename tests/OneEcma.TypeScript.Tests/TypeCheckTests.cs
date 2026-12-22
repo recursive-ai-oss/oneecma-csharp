@@ -81,13 +81,13 @@ public class TypeCheckBasicsTests
     {
         var repl = C.Repl();
         repl.DefineGlobal("limit", C.Universe.Store.Number);
-        var c1 = repl.CheckCell("const doubled = limit * 2; function twice(n: number) { return n * 2; }");
+        var c1 = repl.CheckCell("const doubled = limit * 2; function twice(n: number) { return n * 2; }", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(c1.Success, string.Join("\n", c1.Diagnostics));
         repl.Commit(c1);
-        var c2 = repl.CheckCell("const r = twice(doubled);");
+        var c2 = repl.CheckCell("const r = twice(doubled);", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(c2.Success, string.Join("\n", c2.Diagnostics));
         Assert.Equal("number", c2.Declarations.Single().Type.ToString());
-        var bad = repl.CheckCell("const q = twice(\"x\");");
+        var bad = repl.CheckCell("const q = twice(\"x\");", cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(bad.Success);
         Assert.Empty(bad.Declarations);
         Assert.Throws<InvalidOperationException>(() => repl.Commit(bad));
@@ -106,9 +106,9 @@ public class TypeCheckBasicsTests
     public void Rebinding_a_name_in_a_later_cell_is_allowed_but_not_within_one_cell()
     {
         var repl = C.Repl();
-        var a = repl.CheckCell("let x = 1;");
+        var a = repl.CheckCell("let x = 1;", cancellationToken: TestContext.Current.CancellationToken);
         repl.Commit(a);
-        var b = repl.CheckCell("let x = \"now a string\"; const y = x.length;");
+        var b = repl.CheckCell("let x = \"now a string\"; const y = x.length;", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(b.Success, string.Join("\n", b.Diagnostics));
         C.Fails("let z = 1;\nlet z = 2;", "TS2300", 2);
     }

@@ -11,6 +11,7 @@ internal sealed partial class Lowerer
     /// <summary>A declaration target: identifier or destructuring pattern, with defaults and rest.</summary>
     private Es.Node BindingTarget(Expression b)
     {
+        DeepSource.Check();
         switch (b)
         {
             case Identifier id:
@@ -76,6 +77,7 @@ internal sealed partial class Lowerer
     /// <summary>The left side of an assignment or a for-in/of head without declaration: a reference or a destructuring assignment pattern.</summary>
     private Es.Node AssignTarget(Expression e)
     {
+        DeepSource.Check();
         e = StripTypes(e);
         return e switch
         {
@@ -89,6 +91,7 @@ internal sealed partial class Lowerer
 
     private Es.Node ToPattern(Expression e)
     {
+        DeepSource.Check();
         e = StripTypes(e);
         switch (e)
         {

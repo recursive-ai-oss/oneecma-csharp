@@ -743,7 +743,7 @@ internal sealed partial class ModuleChecker
         st.BaseStatic = baseType;
     }
 
-    private IReadOnlyList<TypeSymbol> ResolveTypeArgumentsFromTypes(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeSymbol> given, Node at)
+    private List<TypeSymbol> ResolveTypeArgumentsFromTypes(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeSymbol> given, Node at)
     {
         int required = tps.Count(t => t.Default is null);
         if (given.Count < required || given.Count > tps.Count)
@@ -820,7 +820,7 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
-    private Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static };
+    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static };
 
     private MemberSymbol MakeMethodMember(ClassState st, List<MethodDeclaration> group, string key, bool isStatic)
     {
@@ -1117,8 +1117,9 @@ internal sealed partial class ModuleChecker
         return en;
     }
 
-    private object? EvalEnumConst(Expression e, Dictionary<string, object> prior, string? enumName = null)
+    private static object? EvalEnumConst(Expression e, Dictionary<string, object> prior, string? enumName = null)
     {
+        DeepSource.Check();
         switch (e)
         {
             case LiteralExpression { Kind: LiteralKind.Number } n: return n.Number;

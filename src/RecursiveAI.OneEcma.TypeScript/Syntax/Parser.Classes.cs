@@ -2,7 +2,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
 public sealed partial class Parser
 {
-    private IReadOnlyList<Node> ParseClassBody()
+    private List<Node> ParseClassBody()
     {
         var members = new List<Node>();
         if (!AtPunct("{"))
@@ -55,7 +55,7 @@ public sealed partial class Parser
         return true;
     }
 
-    private Node ParseClassMember()
+    private MemberNode ParseClassMember()
     {
         var st = _t;
         var doc = DocOf(_t);

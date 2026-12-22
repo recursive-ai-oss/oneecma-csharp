@@ -35,7 +35,7 @@ public sealed partial class Parser
     {
         var st = _t;
         var doc = DocOf(_t);
-        IReadOnlyList<Decorator> decs = AtPunct("@") ? ParseDecorators() : [];
+        List<Decorator> decs = AtPunct("@") ? ParseDecorators() : [];
         Modifiers mods = 0;
 
         if (At("export"))
@@ -324,7 +324,7 @@ public sealed partial class Parser
         }
     }
 
-    private Statement ParseIf(Token st)
+    private IfStatement ParseIf(Token st)
     {
         Next();
         Expect("(");
@@ -405,7 +405,7 @@ public sealed partial class Parser
         return Fin(new ForStatement { Init = init, Test = test, Update = update, Body = b }, st);
     }
 
-    private Statement ParseTry(Token st)
+    private TryStatement ParseTry(Token st)
     {
         Next();
         var block = ParseBlock();
@@ -445,7 +445,7 @@ public sealed partial class Parser
         return Fin(new TryStatement { Block = block, Handler = handler, Finalizer = fin }, st);
     }
 
-    private Statement ParseSwitch(Token st)
+    private SwitchStatement ParseSwitch(Token st)
     {
         Next();
         Expect("(");
@@ -643,7 +643,7 @@ public sealed partial class Parser
 
     // ---------- declarations ----------
 
-    private IReadOnlyList<Decorator> ParseDecorators()
+    private List<Decorator> ParseDecorators()
     {
         var list = new List<Decorator>();
         while (AtPunct("@"))
@@ -705,7 +705,7 @@ public sealed partial class Parser
         return list;
     }
 
-    private static string? DottedName(Expression e) => e switch
+    private static string? DottedName(Expression e) => DeepSource.Checked(e) switch
     {
         Identifier i => i.Name,
         MemberExpression { Property: Identifier p } m when DottedName(m.Object) is { } l => l + "." + p.Name,
@@ -1013,9 +1013,9 @@ public sealed partial class Parser
         return Fin(decl, st);
     }
 
-    private bool Peek2IsFromIdent() => false;
+    private static bool Peek2IsFromIdent() => false;
 
-    private Declaration ParseFunctionDeclaration(Token st, Modifiers mods)
+    private FunctionDeclaration ParseFunctionDeclaration(Token st, Modifiers mods)
     {
         Next(); // function
         bool gen = Eat("*");
@@ -1046,7 +1046,7 @@ public sealed partial class Parser
         return new FunctionDeclaration { Name = name, TypeParameters = tps, Parameters = ps, ReturnType = ret, Body = body, IsGenerator = gen };
     }
 
-    private Declaration ParseClassDeclaration(Token st)
+    private ClassDeclaration ParseClassDeclaration(Token st)
     {
         var c = ParseClassCore(out var name, out var tps, out var ext, out var impls, out var members);
         _ = c;
@@ -1112,7 +1112,7 @@ public sealed partial class Parser
         return new TypeReferenceType { Name = new Identifier { Name = "" }, Span = t.Span };
     }
 
-    private Declaration ParseInterface(Token st)
+    private InterfaceDeclaration ParseInterface(Token st)
     {
         Next();
         var name = ParseIdentifier();
@@ -1131,7 +1131,7 @@ public sealed partial class Parser
         return new InterfaceDeclaration { Name = name, TypeParameters = tps, Extends = ext, Members = members };
     }
 
-    private Declaration ParseTypeAlias(Token st)
+    private TypeAliasDeclaration ParseTypeAlias(Token st)
     {
         Next();
         var name = ParseIdentifier();
@@ -1142,7 +1142,7 @@ public sealed partial class Parser
         return new TypeAliasDeclaration { Name = name, TypeParameters = tps, Type = type };
     }
 
-    private Declaration ParseEnum(Token st)
+    private EnumDeclaration ParseEnum(Token st)
     {
         Next(); // enum
         var name = ParseIdentifier();
@@ -1190,7 +1190,7 @@ public sealed partial class Parser
         return new EnumDeclaration { Name = name, Members = members };
     }
 
-    private Declaration ParseUnsupportedModule(Token st, string construct)
+    private UnsupportedDeclaration ParseUnsupportedModule(Token st, string construct)
     {
         // The error is reported on the keyword (for `declare global` that is `global`, preceded by `declare`).
         Unsupported(construct == "declare global" ? LanguageFeature.GlobalAugmentation : construct == "module" ? LanguageFeature.ModuleBlock : LanguageFeature.Namespace, construct == "declare global" ? "TS9002" : "TS9001", construct == "module" ? "'module' block (namespace)" : $"'{construct}'", st.Span);

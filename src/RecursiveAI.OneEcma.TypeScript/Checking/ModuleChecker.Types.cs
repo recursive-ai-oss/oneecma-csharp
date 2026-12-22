@@ -82,7 +82,7 @@ internal sealed partial class ModuleChecker
                         case "keyof": return Store.KeyOf(inner);
                         case "unique": return Store.Symbol;
                         case "readonly":
-                            if (Store.IsArrayReference(inner) && !Store.IsReadonlyArrayReference(inner))
+                            if (TypeStore.IsArrayReference(inner) && !TypeStore.IsReadonlyArrayReference(inner))
                             {
                                 return Store.ReadonlyArrayOf(inner.TypeArguments[0]);
                             }
@@ -343,6 +343,7 @@ internal sealed partial class ModuleChecker
 
     private Sym? ResolveQualifiedTypeSym(QualifiedName qn)
     {
+        DeepSource.Check();
         Sym? left;
         if (qn.Left is Identifier li)
         {
@@ -378,7 +379,7 @@ internal sealed partial class ModuleChecker
         return exp;
     }
 
-    private IReadOnlyList<TypeSymbol> ResolveTypeArguments(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeNode> argNodes, string name, Node at)
+    private List<TypeSymbol> ResolveTypeArguments(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeNode> argNodes, string name, Node at)
     {
         int required = tps.Count(tp => tp.Default is null);
         if (argNodes.Count < required || argNodes.Count > tps.Count)
@@ -430,13 +431,13 @@ internal sealed partial class ModuleChecker
         return body;
     }
 
-    private IReadOnlyList<TypeSymbol> AliasTypeParams(AliasInfo alias)
+    private static IReadOnlyList<TypeSymbol> AliasTypeParams(AliasInfo alias)
     {
         EnsureAlias(alias);
         return alias.TypeParameters!;
     }
 
-    private void EnsureAlias(AliasInfo alias)
+    private static void EnsureAlias(AliasInfo alias)
     {
         if (alias.TypeParameters is not null)
         {
@@ -717,7 +718,7 @@ internal sealed partial class ModuleChecker
     }
 
     /// <summary>Creates parameter symbols from nodes. Contextual types fill in unannotated parameters.</summary>
-    private IReadOnlyList<ParameterSymbol> BuildParameterSymbols(IReadOnlyList<Parameter> nodes, SignatureSymbol sig, SignatureSymbol? contextual)
+    private List<ParameterSymbol> BuildParameterSymbols(IReadOnlyList<Parameter> nodes, SignatureSymbol sig, SignatureSymbol? contextual)
     {
         var list = new List<ParameterSymbol>();
         int ci = 0;
@@ -862,7 +863,7 @@ internal sealed partial class ModuleChecker
                 var gm = g.FirstOrDefault(x => x.Kind == MethodKind.Get);
                 var sm = g.FirstOrDefault(x => x.Kind == MethodKind.Set);
                 member = new MemberSymbol(name, () => Run(ctx, () =>
-                    gm?.ReturnType is { } rt ? ResolveType(rt) : (sm?.Parameters.FirstOrDefault()?.Type is { } pt ? ResolveType(pt) : Store.Error)))
+                    gm?.ReturnType is { } rt ? ResolveType(rt) : ((sm?.Parameters is [var head, ..] ? head.Type : null) is { } pt ? ResolveType(pt) : Store.Error)))
                 {
                     Kind = MemberKind.Property, IsReadonly = sm is null, IsOptional = first.IsOptional, Doc = MemberDoc(first.JsDoc, first.Decorators), Span = first.Span, Declaration = first,
                 };
@@ -876,7 +877,7 @@ internal sealed partial class ModuleChecker
         return Store.NewObject(ml, calls, ctors, si, ni, outer);
     }
 
-    private string? PropertyKeyName(Node name) => name switch
+    private static string? PropertyKeyName(Node name) => name switch
     {
         Identifier i => i.Name,
         LiteralExpression { Kind: LiteralKind.String } s => s.Value,
