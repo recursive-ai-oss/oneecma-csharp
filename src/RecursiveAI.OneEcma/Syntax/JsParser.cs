@@ -89,6 +89,11 @@ public sealed class ParseOptions
 
     /// <summary>Bodies shorter than this stay in the tree even then: parsing them again would cost more than keeping them.</summary>
     internal int LazyBodyMinLength { get; init; } = 128;
+
+    /// <summary>
+    /// Shorter sources keep every body: their trees hold little memory, and a body that is dropped and then run is parsed twice.
+    /// </summary>
+    internal int LazySourceMinLength { get; init; } = 512 * 1024;
 }
 
 /// <summary>The outcome of a parse: a tree and every diagnostic found.</summary>
@@ -165,7 +170,7 @@ public static class JsParser
         options ??= new ParseOptions();
         ParseResult result = new Parser(source, options, cancellationToken).Run();
 
-        // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse, the same as ever.
+        // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse.
         return options.LazyBodies && result.Diagnostics.Count > 0
             ? new Parser(source, options.Fully(), cancellationToken).Run()
             : result;

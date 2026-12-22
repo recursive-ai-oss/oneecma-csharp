@@ -166,19 +166,11 @@ public sealed class Identifier : Expression
         Name = @name;
     }
 
-    internal void Reset(int start, int end, string @name)
-    {
-        Start = start;
-        End = end;
-        Name = @name;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.Identifier;
 
     /// <summary>The name, with Unicode escapes decoded.</summary>
-    public string Name { get; private set; }
+    public string Name { get; }
 }
 
 /// <summary>A private name such as <c>#x</c> in a member access, class element key or <c>#x in obj</c>.</summary>
@@ -190,18 +182,11 @@ public sealed class PrivateIdentifier : Node
         Name = @name;
     }
 
-    internal void Reset(int start, int end, string @name)
-    {
-        Start = start;
-        End = end;
-        Name = @name;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.PrivateIdentifier;
 
     /// <summary>The name without the leading <c>#</c>.</summary>
-    public string Name { get; private set; }
+    public string Name { get; }
 }
 
 /// <summary>A numeric literal.</summary>
@@ -213,19 +198,11 @@ public sealed class NumberLiteral : Expression
         Value = @value;
     }
 
-    internal void Reset(int start, int end, double @value)
-    {
-        Start = start;
-        End = end;
-        Value = @value;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.NumberLiteral;
 
     /// <summary>The value.</summary>
-    public double Value { get; private set; }
+    public double Value { get; }
 }
 
 /// <summary>A BigInt literal.</summary>
@@ -237,19 +214,11 @@ public sealed class BigIntLiteral : Expression
         Value = @value;
     }
 
-    internal void Reset(int start, int end, System.Numerics.BigInteger @value)
-    {
-        Start = start;
-        End = end;
-        Value = @value;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BigIntLiteral;
 
     /// <summary>The value.</summary>
-    public System.Numerics.BigInteger Value { get; private set; }
+    public System.Numerics.BigInteger Value { get; }
 }
 
 /// <summary>A string literal.</summary>
@@ -261,19 +230,11 @@ public sealed class StringLiteral : Expression
         Value = @value;
     }
 
-    internal void Reset(int start, int end, string @value)
-    {
-        Start = start;
-        End = end;
-        Value = @value;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.StringLiteral;
 
     /// <summary>The cooked value.</summary>
-    public string Value { get; private set; }
+    public string Value { get; }
 }
 
 /// <summary>A <c>true</c> or <c>false</c> literal.</summary>
@@ -285,19 +246,11 @@ public sealed class BooleanLiteral : Expression
         Value = @value;
     }
 
-    internal void Reset(int start, int end, bool @value)
-    {
-        Start = start;
-        End = end;
-        Value = @value;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BooleanLiteral;
 
     /// <summary>The value.</summary>
-    public bool Value { get; private set; }
+    public bool Value { get; }
 }
 
 /// <summary>The <c>null</c> literal.</summary>
@@ -306,13 +259,6 @@ public sealed class NullLiteral : Expression
     internal NullLiteral(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
-        IsParenthesized = false;
     }
 
     /// <inheritdoc/>
@@ -329,23 +275,14 @@ public sealed class RegExpLiteral : Expression
         Flags = @flags;
     }
 
-    internal void Reset(int start, int end, string @pattern, string @flags)
-    {
-        Start = start;
-        End = end;
-        Pattern = @pattern;
-        Flags = @flags;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.RegExpLiteral;
 
     /// <summary>The source between the slashes.</summary>
-    public string Pattern { get; private set; }
+    public string Pattern { get; }
 
     /// <summary>The flags.</summary>
-    public string Flags { get; private set; }
+    public string Flags { get; }
 }
 
 /// <summary>One literal chunk of a template.</summary>
@@ -359,26 +296,17 @@ public sealed class TemplateElement : Node
         Tail = @tail;
     }
 
-    internal void Reset(int start, int end, string? @cooked, string @raw, bool @tail)
-    {
-        Start = start;
-        End = end;
-        Cooked = @cooked;
-        Raw = @raw;
-        Tail = @tail;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TemplateElement;
 
     /// <summary>The template value, or <see langword="null"/> when an escape is invalid (allowed only in tagged templates).</summary>
-    public string? Cooked { get; private set; }
+    public string? Cooked { get; }
 
     /// <summary>The raw template value with line endings normalised to LF.</summary>
-    public string Raw { get; private set; }
+    public string Raw { get; }
 
     /// <summary>True for the last chunk.</summary>
-    public bool Tail { get; private set; }
+    public bool Tail { get; }
 }
 
 /// <summary>A template literal.</summary>
@@ -391,23 +319,14 @@ public sealed class TemplateLiteral : Expression
         Expressions = @expressions;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<TemplateElement> @quasis, IReadOnlyList<Expression> @expressions)
-    {
-        Start = start;
-        End = end;
-        Quasis = @quasis;
-        Expressions = @expressions;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TemplateLiteral;
 
     /// <summary>The literal chunks; one more than <see cref="Expressions"/>.</summary>
-    public IReadOnlyList<TemplateElement> Quasis { get; private set; }
+    public IReadOnlyList<TemplateElement> Quasis { get; }
 
     /// <summary>The substitutions.</summary>
-    public IReadOnlyList<Expression> Expressions { get; private set; }
+    public IReadOnlyList<Expression> Expressions { get; }
 }
 
 /// <summary>A tagged template call.</summary>
@@ -420,23 +339,14 @@ public sealed class TaggedTemplate : Expression
         Quasi = @quasi;
     }
 
-    internal void Reset(int start, int end, Expression @tag, TemplateLiteral @quasi)
-    {
-        Start = start;
-        End = end;
-        Tag = @tag;
-        Quasi = @quasi;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TaggedTemplate;
 
     /// <summary>The tag expression.</summary>
-    public Expression Tag { get; private set; }
+    public Expression Tag { get; }
 
     /// <summary>The template.</summary>
-    public TemplateLiteral Quasi { get; private set; }
+    public TemplateLiteral Quasi { get; }
 }
 
 /// <summary>The <c>this</c> keyword.</summary>
@@ -445,13 +355,6 @@ public sealed class ThisExpression : Expression
     internal ThisExpression(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
-        IsParenthesized = false;
     }
 
     /// <inheritdoc/>
@@ -464,13 +367,6 @@ public sealed class SuperExpression : Expression
     internal SuperExpression(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
-        IsParenthesized = false;
     }
 
     /// <inheritdoc/>
@@ -486,19 +382,11 @@ public sealed class ArrayLiteral : Expression
         Elements = @elements;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node?> @elements)
-    {
-        Start = start;
-        End = end;
-        Elements = @elements;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ArrayLiteral;
 
     /// <summary>Expressions or <see cref="SpreadElement"/>; <see langword="null"/> for a hole.</summary>
-    public IReadOnlyList<Node?> Elements { get; private set; }
+    public IReadOnlyList<Node?> Elements { get; }
 }
 
 /// <summary>An object literal.</summary>
@@ -510,19 +398,11 @@ public sealed class ObjectLiteral : Expression
         Properties = @properties;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node> @properties)
-    {
-        Start = start;
-        End = end;
-        Properties = @properties;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ObjectLiteral;
 
     /// <summary><see cref="Property"/> and <see cref="SpreadElement"/> nodes.</summary>
-    public IReadOnlyList<Node> Properties { get; private set; }
+    public IReadOnlyList<Node> Properties { get; }
 }
 
 /// <summary>A property of an object literal or object pattern.</summary>
@@ -538,34 +418,23 @@ public sealed class Property : Node
         Shorthand = @shorthand;
     }
 
-    internal void Reset(int start, int end, PropertyKind @propertyKind, Node @key, bool @computed, Node @value, bool @shorthand)
-    {
-        Start = start;
-        End = end;
-        PropertyKind = @propertyKind;
-        Key = @key;
-        Computed = @computed;
-        Value = @value;
-        Shorthand = @shorthand;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.Property;
 
     /// <summary>Plain, accessor or method.</summary>
-    public PropertyKind PropertyKind { get; private set; }
+    public PropertyKind PropertyKind { get; }
 
     /// <summary>An <see cref="Identifier"/> (name), literal, or when <see cref="Computed"/> any expression.</summary>
-    public Node Key { get; private set; }
+    public Node Key { get; }
 
     /// <summary>True for <c>[expr]</c> keys.</summary>
-    public bool Computed { get; private set; }
+    public bool Computed { get; }
 
     /// <summary>The value expression, a <see cref="FunctionNode"/> for methods and accessors, or a pattern in an object pattern.</summary>
-    public Node Value { get; private set; }
+    public Node Value { get; }
 
     /// <summary>True for <c>{ a }</c> and <c>{ a = 1 }</c>.</summary>
-    public bool Shorthand { get; private set; }
+    public bool Shorthand { get; }
 }
 
 /// <summary>Any function: declaration, expression, arrow, method, accessor or constructor.</summary>
@@ -589,75 +458,53 @@ public sealed class FunctionNode : Expression
         HasDirectEval = @hasDirectEval;
     }
 
-    internal void Reset(int start, int end, Identifier? @id, IReadOnlyList<Node> @params, Node @body, bool @isAsync, bool @isGenerator, bool @isArrow, FunctionFlavor @flavor, bool @isStrict, bool @hasSimpleParameterList, Scope @scope, bool @usesArguments, bool @usesThis, bool @hasDirectEval)
-    {
-        Start = start;
-        End = end;
-        Id = @id;
-        Params = @params;
-        Body = @body;
-        IsAsync = @isAsync;
-        IsGenerator = @isGenerator;
-        IsArrow = @isArrow;
-        Flavor = @flavor;
-        IsStrict = @isStrict;
-        HasSimpleParameterList = @hasSimpleParameterList;
-        Scope = @scope;
-        UsesArguments = @usesArguments;
-        UsesThis = @usesThis;
-        HasDirectEval = @hasDirectEval;
-        IsParenthesized = false;
-        HostData = null;
-        Lazy = null;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.FunctionNode;
 
     /// <summary>The name, or <see langword="null"/>.</summary>
-    public Identifier? Id { get; private set; }
+    public Identifier? Id { get; }
 
     /// <summary>Binding patterns: <see cref="Identifier"/>, <see cref="ArrayPattern"/>, <see cref="ObjectPattern"/>, <see cref="AssignmentPattern"/> and a final <see cref="RestElement"/>.</summary>
-    public IReadOnlyList<Node> Params { get; private set; }
+    public IReadOnlyList<Node> Params { get; }
 
     /// <summary>A <see cref="BlockStatement"/>, or an expression for a concise arrow body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 
     /// <summary>True for <c>async</c> functions.</summary>
-    public bool IsAsync { get; private set; }
+    public bool IsAsync { get; }
 
     /// <summary>True for generators.</summary>
-    public bool IsGenerator { get; private set; }
+    public bool IsGenerator { get; }
 
     /// <summary>True for arrow functions.</summary>
-    public bool IsArrow { get; private set; }
+    public bool IsArrow { get; }
 
     /// <summary>Where the function appears.</summary>
-    public FunctionFlavor Flavor { get; private set; }
+    public FunctionFlavor Flavor { get; }
 
     /// <summary>True when the body is strict mode code.</summary>
-    public bool IsStrict { get; private set; }
+    public bool IsStrict { get; }
 
     /// <summary>True when every parameter is a plain identifier (ECMA-262 15.1.1 IsSimpleParameterList).</summary>
-    public bool HasSimpleParameterList { get; private set; }
+    public bool HasSimpleParameterList { get; }
 
     /// <summary>The function scope: parameters, body-level declarations, flags.</summary>
-    public Scope Scope { get; private set; }
+    public Scope Scope { get; }
 
     /// <summary>The body (or a nested arrow) refers to <c>arguments</c>.</summary>
-    public bool UsesArguments { get; private set; }
+    public bool UsesArguments { get; }
 
     /// <summary>The body (or a nested arrow) uses <c>this</c>, <c>super</c> or <c>new.target</c>.</summary>
-    public bool UsesThis { get; private set; }
+    public bool UsesThis { get; }
 
     /// <summary>The body (or a nested arrow) contains a direct <c>eval</c> call.</summary>
-    public bool HasDirectEval { get; private set; }
+    public bool HasDirectEval { get; }
 
     /// <summary>An opaque value the host attached when it built the function (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the function values this node creates. A class constructor reports the value of its class instead.</summary>
     public object? HostData { get; internal set; }
 
     /// <summary>Set when the parser left the body out, to be parsed again at the first call.</summary>
-    internal LazyBody? Lazy { get; set; }
+    internal LazyBody? Lazy { get; init; }
 }
 
 /// <summary>A class declaration or expression body.</summary>
@@ -672,32 +519,20 @@ public sealed class ClassNode : Expression
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Identifier? @id, Expression? @superClass, IReadOnlyList<Node> @members, Scope @scope)
-    {
-        Start = start;
-        End = end;
-        Id = @id;
-        SuperClass = @superClass;
-        Members = @members;
-        Scope = @scope;
-        IsParenthesized = false;
-        HostData = null;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ClassNode;
 
     /// <summary>The class name, or <see langword="null"/>.</summary>
-    public Identifier? Id { get; private set; }
+    public Identifier? Id { get; }
 
     /// <summary>The <c>extends</c> expression.</summary>
-    public Expression? SuperClass { get; private set; }
+    public Expression? SuperClass { get; }
 
     /// <summary><see cref="MethodDefinition"/>, <see cref="PropertyDefinition"/> and <see cref="StaticBlock"/> nodes.</summary>
-    public IReadOnlyList<Node> Members { get; private set; }
+    public IReadOnlyList<Node> Members { get; }
 
     /// <summary>The class scope: the inner name binding and the private names.</summary>
-    public Scope Scope { get; private set; }
+    public Scope Scope { get; }
 
     /// <summary>An opaque value the host attached when it built the class (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the class constructor.</summary>
     public object? HostData { get; internal set; }
@@ -716,34 +551,23 @@ public sealed class MethodDefinition : Node
         Value = @value;
     }
 
-    internal void Reset(int start, int end, ClassMemberKind @memberKind, Node @key, bool @computed, bool @isStatic, FunctionNode @value)
-    {
-        Start = start;
-        End = end;
-        MemberKind = @memberKind;
-        Key = @key;
-        Computed = @computed;
-        IsStatic = @isStatic;
-        Value = @value;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.MethodDefinition;
 
     /// <summary>Method, getter, setter or constructor.</summary>
-    public ClassMemberKind MemberKind { get; private set; }
+    public ClassMemberKind MemberKind { get; }
 
     /// <summary>The key: identifier, literal, <see cref="PrivateIdentifier"/> or computed expression.</summary>
-    public Node Key { get; private set; }
+    public Node Key { get; }
 
     /// <summary>True for <c>[expr]</c> keys.</summary>
-    public bool Computed { get; private set; }
+    public bool Computed { get; }
 
     /// <summary>True for <c>static</c> members.</summary>
-    public bool IsStatic { get; private set; }
+    public bool IsStatic { get; }
 
     /// <summary>The function.</summary>
-    public FunctionNode Value { get; private set; }
+    public FunctionNode Value { get; }
 }
 
 /// <summary>A class field.</summary>
@@ -759,35 +583,23 @@ public sealed class PropertyDefinition : Node
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Node @key, bool @computed, bool @isStatic, Expression? @value, Scope? @scope)
-    {
-        Start = start;
-        End = end;
-        Key = @key;
-        Computed = @computed;
-        IsStatic = @isStatic;
-        Value = @value;
-        Scope = @scope;
-        HostData = null;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.PropertyDefinition;
 
     /// <summary>The key: identifier, literal, <see cref="PrivateIdentifier"/> or computed expression.</summary>
-    public Node Key { get; private set; }
+    public Node Key { get; }
 
     /// <summary>True for <c>[expr]</c> keys.</summary>
-    public bool Computed { get; private set; }
+    public bool Computed { get; }
 
     /// <summary>True for <c>static</c> fields.</summary>
-    public bool IsStatic { get; private set; }
+    public bool IsStatic { get; }
 
     /// <summary>The initializer, evaluated as the body of a method with <c>this</c> bound to the instance (or the class when static).</summary>
-    public Expression? Value { get; private set; }
+    public Expression? Value { get; }
 
     /// <summary>The scope the initializer runs in.</summary>
-    public Scope? Scope { get; private set; }
+    public Scope? Scope { get; }
 
     /// <summary>An opaque value the host attached when it built the field (null for parsed code); <c>JsRealm.TryGetClassMembers</c> reports it with the field.</summary>
     public object? HostData { get; internal set; }
@@ -803,22 +615,14 @@ public sealed class StaticBlock : Node
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node> @body, Scope @scope)
-    {
-        Start = start;
-        End = end;
-        Body = @body;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.StaticBlock;
 
     /// <summary>The statements.</summary>
-    public IReadOnlyList<Node> Body { get; private set; }
+    public IReadOnlyList<Node> Body { get; }
 
     /// <summary>The block scope; it behaves as a method body.</summary>
-    public Scope Scope { get; private set; }
+    public Scope Scope { get; }
 }
 
 /// <summary>A prefix operator expression other than <c>++</c> and <c>--</c>.</summary>
@@ -831,23 +635,14 @@ public sealed class UnaryExpression : Expression
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, UnaryOp @operator, Expression @argument)
-    {
-        Start = start;
-        End = end;
-        Operator = @operator;
-        Argument = @argument;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.UnaryExpression;
 
     /// <summary>The operator.</summary>
-    public UnaryOp Operator { get; private set; }
+    public UnaryOp Operator { get; }
 
     /// <summary>The operand.</summary>
-    public Expression Argument { get; private set; }
+    public Expression Argument { get; }
 }
 
 /// <summary>An increment or decrement.</summary>
@@ -861,27 +656,17 @@ public sealed class UpdateExpression : Expression
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, bool @isIncrement, bool @isPrefix, Expression @argument)
-    {
-        Start = start;
-        End = end;
-        IsIncrement = @isIncrement;
-        IsPrefix = @isPrefix;
-        Argument = @argument;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.UpdateExpression;
 
     /// <summary>True for <c>++</c>, false for <c>--</c>.</summary>
-    public bool IsIncrement { get; private set; }
+    public bool IsIncrement { get; }
 
     /// <summary>True for the prefix form.</summary>
-    public bool IsPrefix { get; private set; }
+    public bool IsPrefix { get; }
 
     /// <summary>The operand: an identifier or member expression.</summary>
-    public Expression Argument { get; private set; }
+    public Expression Argument { get; }
 }
 
 /// <summary>A binary operator expression (not logical).</summary>
@@ -895,27 +680,17 @@ public sealed class BinaryExpression : Expression
         Right = @right;
     }
 
-    internal void Reset(int start, int end, BinaryOp @operator, Node @left, Expression @right)
-    {
-        Start = start;
-        End = end;
-        Operator = @operator;
-        Left = @left;
-        Right = @right;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BinaryExpression;
 
     /// <summary>The operator.</summary>
-    public BinaryOp Operator { get; private set; }
+    public BinaryOp Operator { get; }
 
     /// <summary>The left operand; a <see cref="PrivateIdentifier"/> for <c>#x in obj</c>.</summary>
-    public Node Left { get; private set; }
+    public Node Left { get; }
 
     /// <summary>The right operand.</summary>
-    public Expression Right { get; private set; }
+    public Expression Right { get; }
 }
 
 /// <summary>A short-circuit expression.</summary>
@@ -929,27 +704,17 @@ public sealed class LogicalExpression : Expression
         Right = @right;
     }
 
-    internal void Reset(int start, int end, LogicalOp @operator, Expression @left, Expression @right)
-    {
-        Start = start;
-        End = end;
-        Operator = @operator;
-        Left = @left;
-        Right = @right;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.LogicalExpression;
 
     /// <summary>The operator.</summary>
-    public LogicalOp Operator { get; private set; }
+    public LogicalOp Operator { get; }
 
     /// <summary>The left operand.</summary>
-    public Expression Left { get; private set; }
+    public Expression Left { get; }
 
     /// <summary>The right operand.</summary>
-    public Expression Right { get; private set; }
+    public Expression Right { get; }
 }
 
 /// <summary>An assignment.</summary>
@@ -963,27 +728,17 @@ public sealed class AssignmentExpression : Expression
         Right = @right;
     }
 
-    internal void Reset(int start, int end, AssignOp @operator, Node @left, Expression @right)
-    {
-        Start = start;
-        End = end;
-        Operator = @operator;
-        Left = @left;
-        Right = @right;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.AssignmentExpression;
 
     /// <summary>The operator.</summary>
-    public AssignOp Operator { get; private set; }
+    public AssignOp Operator { get; }
 
     /// <summary>The target: identifier, member expression, or for <c>=</c> an <see cref="ArrayPattern"/> or <see cref="ObjectPattern"/>.</summary>
-    public Node Left { get; private set; }
+    public Node Left { get; }
 
     /// <summary>The assigned value.</summary>
-    public Expression Right { get; private set; }
+    public Expression Right { get; }
 }
 
 /// <summary>The <c>?:</c> operator.</summary>
@@ -997,27 +752,17 @@ public sealed class ConditionalExpression : Expression
         Alternate = @alternate;
     }
 
-    internal void Reset(int start, int end, Expression @test, Expression @consequent, Expression @alternate)
-    {
-        Start = start;
-        End = end;
-        Test = @test;
-        Consequent = @consequent;
-        Alternate = @alternate;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ConditionalExpression;
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; private set; }
+    public Expression Test { get; }
 
     /// <summary>The value when true.</summary>
-    public Expression Consequent { get; private set; }
+    public Expression Consequent { get; }
 
     /// <summary>The value when false.</summary>
-    public Expression Alternate { get; private set; }
+    public Expression Alternate { get; }
 }
 
 /// <summary>A function call.</summary>
@@ -1032,31 +777,20 @@ public sealed class CallExpression : Expression
         IsDirectEvalCandidate = @isDirectEvalCandidate;
     }
 
-    internal void Reset(int start, int end, Expression @callee, IReadOnlyList<Node> @arguments, bool @isOptional, bool @isDirectEvalCandidate)
-    {
-        Start = start;
-        End = end;
-        Callee = @callee;
-        Arguments = @arguments;
-        IsOptional = @isOptional;
-        IsDirectEvalCandidate = @isDirectEvalCandidate;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.CallExpression;
 
     /// <summary>The callee; a <see cref="SuperExpression"/> for <c>super(...)</c>.</summary>
-    public Expression Callee { get; private set; }
+    public Expression Callee { get; }
 
     /// <summary>Expressions and <see cref="SpreadElement"/> nodes.</summary>
-    public IReadOnlyList<Node> Arguments { get; private set; }
+    public IReadOnlyList<Node> Arguments { get; }
 
     /// <summary>True for <c>?.(</c>.</summary>
-    public bool IsOptional { get; private set; }
+    public bool IsOptional { get; }
 
     /// <summary>True for a call whose callee is the plain identifier <c>eval</c> (a direct eval when it resolves to the intrinsic).</summary>
-    public bool IsDirectEvalCandidate { get; private set; }
+    public bool IsDirectEvalCandidate { get; }
 }
 
 /// <summary>A <c>new</c> expression.</summary>
@@ -1069,23 +803,14 @@ public sealed class NewExpression : Expression
         Arguments = @arguments;
     }
 
-    internal void Reset(int start, int end, Expression @callee, IReadOnlyList<Node> @arguments)
-    {
-        Start = start;
-        End = end;
-        Callee = @callee;
-        Arguments = @arguments;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.NewExpression;
 
     /// <summary>The constructor expression.</summary>
-    public Expression Callee { get; private set; }
+    public Expression Callee { get; }
 
     /// <summary>Expressions and <see cref="SpreadElement"/> nodes.</summary>
-    public IReadOnlyList<Node> Arguments { get; private set; }
+    public IReadOnlyList<Node> Arguments { get; }
 }
 
 /// <summary>A property access.</summary>
@@ -1100,31 +825,20 @@ public sealed class MemberExpression : Expression
         IsOptional = @isOptional;
     }
 
-    internal void Reset(int start, int end, Expression @object, Node @property, bool @computed, bool @isOptional)
-    {
-        Start = start;
-        End = end;
-        Object = @object;
-        Property = @property;
-        Computed = @computed;
-        IsOptional = @isOptional;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.MemberExpression;
 
     /// <summary>The object; a <see cref="SuperExpression"/> for <c>super.x</c>.</summary>
-    public Expression Object { get; private set; }
+    public Expression Object { get; }
 
     /// <summary>An <see cref="Identifier"/> (the name), a <see cref="PrivateIdentifier"/>, or when <see cref="Computed"/> any expression.</summary>
-    public Node Property { get; private set; }
+    public Node Property { get; }
 
     /// <summary>True for <c>a[b]</c>.</summary>
-    public bool Computed { get; private set; }
+    public bool Computed { get; }
 
     /// <summary>True for <c>?.</c>.</summary>
-    public bool IsOptional { get; private set; }
+    public bool IsOptional { get; }
 }
 
 /// <summary>The extent of an optional chain: short-circuiting ends here.</summary>
@@ -1136,19 +850,11 @@ public sealed class ChainExpression : Expression
         Expression = @expression;
     }
 
-    internal void Reset(int start, int end, Expression @expression)
-    {
-        Start = start;
-        End = end;
-        Expression = @expression;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ChainExpression;
 
     /// <summary>The chain, whose members and calls may be optional.</summary>
-    public Expression Expression { get; private set; }
+    public Expression Expression { get; }
 }
 
 /// <summary>A comma expression.</summary>
@@ -1160,19 +866,11 @@ public sealed class SequenceExpression : Expression
         Expressions = @expressions;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Expression> @expressions)
-    {
-        Start = start;
-        End = end;
-        Expressions = @expressions;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SequenceExpression;
 
     /// <summary>Two or more expressions.</summary>
-    public IReadOnlyList<Expression> Expressions { get; private set; }
+    public IReadOnlyList<Expression> Expressions { get; }
 }
 
 /// <summary>A <c>...x</c> in an array literal, call arguments or object literal.</summary>
@@ -1184,18 +882,11 @@ public sealed class SpreadElement : Node
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, Expression @argument)
-    {
-        Start = start;
-        End = end;
-        Argument = @argument;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SpreadElement;
 
     /// <summary>The spread operand.</summary>
-    public Expression Argument { get; private set; }
+    public Expression Argument { get; }
 }
 
 /// <summary>A <c>yield</c> expression.</summary>
@@ -1208,23 +899,14 @@ public sealed class YieldExpression : Expression
         IsDelegate = @isDelegate;
     }
 
-    internal void Reset(int start, int end, Expression? @argument, bool @isDelegate)
-    {
-        Start = start;
-        End = end;
-        Argument = @argument;
-        IsDelegate = @isDelegate;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.YieldExpression;
 
     /// <summary>The operand, or <see langword="null"/>.</summary>
-    public Expression? Argument { get; private set; }
+    public Expression? Argument { get; }
 
     /// <summary>True for <c>yield*</c>.</summary>
-    public bool IsDelegate { get; private set; }
+    public bool IsDelegate { get; }
 }
 
 /// <summary>An <c>await</c> expression.</summary>
@@ -1236,19 +918,11 @@ public sealed class AwaitExpression : Expression
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, Expression @argument)
-    {
-        Start = start;
-        End = end;
-        Argument = @argument;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.AwaitExpression;
 
     /// <summary>The operand.</summary>
-    public Expression Argument { get; private set; }
+    public Expression Argument { get; }
 }
 
 /// <summary><c>new.target</c> or <c>import.meta</c>.</summary>
@@ -1261,23 +935,14 @@ public sealed class MetaProperty : Expression
         Property = @property;
     }
 
-    internal void Reset(int start, int end, string @meta, string @property)
-    {
-        Start = start;
-        End = end;
-        Meta = @meta;
-        Property = @property;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.MetaProperty;
 
     /// <summary><c>new</c> or <c>import</c>.</summary>
-    public string Meta { get; private set; }
+    public string Meta { get; }
 
     /// <summary><c>target</c> or <c>meta</c>.</summary>
-    public string Property { get; private set; }
+    public string Property { get; }
 }
 
 /// <summary>A dynamic <c>import(...)</c>.</summary>
@@ -1290,23 +955,14 @@ public sealed class ImportCall : Expression
         Options = @options;
     }
 
-    internal void Reset(int start, int end, Expression @source, Expression? @options)
-    {
-        Start = start;
-        End = end;
-        Source = @source;
-        Options = @options;
-        IsParenthesized = false;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportCall;
 
     /// <summary>The specifier.</summary>
-    public Expression Source { get; private set; }
+    public Expression Source { get; }
 
     /// <summary>The second argument, or <see langword="null"/>.</summary>
-    public Expression? Options { get; private set; }
+    public Expression? Options { get; }
 }
 
 /// <summary>A placeholder the recovering parser puts where an expression was expected but not found.</summary>
@@ -1315,13 +971,6 @@ public sealed class ErrorExpression : Expression
     internal ErrorExpression(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
-        IsParenthesized = false;
     }
 
     /// <inheritdoc/>
@@ -1337,18 +986,11 @@ public sealed class ArrayPattern : Node
         Elements = @elements;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node?> @elements)
-    {
-        Start = start;
-        End = end;
-        Elements = @elements;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ArrayPattern;
 
     /// <summary>Patterns, <see cref="AssignmentPattern"/> for defaults, a final <see cref="RestElement"/>; <see langword="null"/> for an elision.</summary>
-    public IReadOnlyList<Node?> Elements { get; private set; }
+    public IReadOnlyList<Node?> Elements { get; }
 }
 
 /// <summary>An object destructuring pattern.</summary>
@@ -1360,18 +1002,11 @@ public sealed class ObjectPattern : Node
         Properties = @properties;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node> @properties)
-    {
-        Start = start;
-        End = end;
-        Properties = @properties;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ObjectPattern;
 
     /// <summary><see cref="Property"/> nodes and a final <see cref="RestElement"/>.</summary>
-    public IReadOnlyList<Node> Properties { get; private set; }
+    public IReadOnlyList<Node> Properties { get; }
 }
 
 /// <summary>A pattern with a default value.</summary>
@@ -1384,22 +1019,14 @@ public sealed class AssignmentPattern : Node
         Right = @right;
     }
 
-    internal void Reset(int start, int end, Node @left, Expression @right)
-    {
-        Start = start;
-        End = end;
-        Left = @left;
-        Right = @right;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.AssignmentPattern;
 
     /// <summary>The pattern.</summary>
-    public Node Left { get; private set; }
+    public Node Left { get; }
 
     /// <summary>The default.</summary>
-    public Expression Right { get; private set; }
+    public Expression Right { get; }
 }
 
 /// <summary>A rest parameter or rest element.</summary>
@@ -1411,18 +1038,11 @@ public sealed class RestElement : Node
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, Node @argument)
-    {
-        Start = start;
-        End = end;
-        Argument = @argument;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.RestElement;
 
     /// <summary>The pattern collecting the rest.</summary>
-    public Node Argument { get; private set; }
+    public Node Argument { get; }
 }
 
 /// <summary>A <c>var</c>, <c>let</c>, <c>const</c>, <c>using</c> or <c>await using</c> declaration.</summary>
@@ -1435,22 +1055,14 @@ public sealed class VariableDeclaration : Statement
         Declarations = @declarations;
     }
 
-    internal void Reset(int start, int end, VarKind @declarationKind, IReadOnlyList<VariableDeclarator> @declarations)
-    {
-        Start = start;
-        End = end;
-        DeclarationKind = @declarationKind;
-        Declarations = @declarations;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.VariableDeclaration;
 
     /// <summary>The keyword.</summary>
-    public VarKind DeclarationKind { get; private set; }
+    public VarKind DeclarationKind { get; }
 
     /// <summary>The declarators.</summary>
-    public IReadOnlyList<VariableDeclarator> Declarations { get; private set; }
+    public IReadOnlyList<VariableDeclarator> Declarations { get; }
 }
 
 /// <summary>One binding of a declaration.</summary>
@@ -1463,22 +1075,14 @@ public sealed class VariableDeclarator : Node
         Init = @init;
     }
 
-    internal void Reset(int start, int end, Node @id, Expression? @init)
-    {
-        Start = start;
-        End = end;
-        Id = @id;
-        Init = @init;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.VariableDeclarator;
 
     /// <summary>The binding pattern.</summary>
-    public Node Id { get; private set; }
+    public Node Id { get; }
 
     /// <summary>The initializer.</summary>
-    public Expression? Init { get; private set; }
+    public Expression? Init { get; }
 }
 
 /// <summary>An expression used as a statement.</summary>
@@ -1491,22 +1095,14 @@ public sealed class ExpressionStatement : Statement
         Directive = @directive;
     }
 
-    internal void Reset(int start, int end, Expression @expression, string? @directive)
-    {
-        Start = start;
-        End = end;
-        Expression = @expression;
-        Directive = @directive;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExpressionStatement;
 
     /// <summary>The expression.</summary>
-    public Expression Expression { get; private set; }
+    public Expression Expression { get; }
 
     /// <summary>For a directive prologue entry, its raw text between the quotes; otherwise <see langword="null"/>.</summary>
-    public string? Directive { get; private set; }
+    public string? Directive { get; }
 }
 
 /// <summary>A <c>{ }</c> block or function body.</summary>
@@ -1519,22 +1115,14 @@ public sealed class BlockStatement : Statement
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node> @body, Scope? @scope)
-    {
-        Start = start;
-        End = end;
-        Body = @body;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BlockStatement;
 
     /// <summary>The statements.</summary>
-    public IReadOnlyList<Node> Body { get; private set; }
+    public IReadOnlyList<Node> Body { get; }
 
     /// <summary>The block scope; null for a function body (the function scope holds its declarations).</summary>
-    public Scope? Scope { get; private set; }
+    public Scope? Scope { get; }
 }
 
 /// <summary>A lone <c>;</c>.</summary>
@@ -1543,12 +1131,6 @@ public sealed class EmptyStatement : Statement
     internal EmptyStatement(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
     }
 
     /// <inheritdoc/>
@@ -1566,26 +1148,17 @@ public sealed class IfStatement : Statement
         Alternate = @alternate;
     }
 
-    internal void Reset(int start, int end, Expression @test, Node @consequent, Node? @alternate)
-    {
-        Start = start;
-        End = end;
-        Test = @test;
-        Consequent = @consequent;
-        Alternate = @alternate;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.IfStatement;
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; private set; }
+    public Expression Test { get; }
 
     /// <summary>The statement run when true.</summary>
-    public Node Consequent { get; private set; }
+    public Node Consequent { get; }
 
     /// <summary>The <c>else</c> statement.</summary>
-    public Node? Alternate { get; private set; }
+    public Node? Alternate { get; }
 }
 
 /// <summary>A <c>for(;;)</c> loop.</summary>
@@ -1601,34 +1174,23 @@ public sealed class ForStatement : Statement
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Node? @init, Expression? @test, Expression? @update, Node @body, Scope? @scope)
-    {
-        Start = start;
-        End = end;
-        Init = @init;
-        Test = @test;
-        Update = @update;
-        Body = @body;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ForStatement;
 
     /// <summary>A declaration or expression.</summary>
-    public Node? Init { get; private set; }
+    public Node? Init { get; }
 
     /// <summary>The condition.</summary>
-    public Expression? Test { get; private set; }
+    public Expression? Test { get; }
 
     /// <summary>The update expression.</summary>
-    public Expression? Update { get; private set; }
+    public Expression? Update { get; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 
     /// <summary>The loop scope when the init is a lexical declaration.</summary>
-    public Scope? Scope { get; private set; }
+    public Scope? Scope { get; }
 }
 
 /// <summary>A <c>for-in</c> loop.</summary>
@@ -1643,30 +1205,20 @@ public sealed class ForInStatement : Statement
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Node @left, Expression @right, Node @body, Scope? @scope)
-    {
-        Start = start;
-        End = end;
-        Left = @left;
-        Right = @right;
-        Body = @body;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ForInStatement;
 
     /// <summary>A declaration or assignment target.</summary>
-    public Node Left { get; private set; }
+    public Node Left { get; }
 
     /// <summary>The object expression.</summary>
-    public Expression Right { get; private set; }
+    public Expression Right { get; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 
     /// <summary>The loop scope when the left side is a lexical declaration.</summary>
-    public Scope? Scope { get; private set; }
+    public Scope? Scope { get; }
 }
 
 /// <summary>A <c>for-of</c> or <c>for await-of</c> loop.</summary>
@@ -1682,34 +1234,23 @@ public sealed class ForOfStatement : Statement
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Node @left, Expression @right, Node @body, bool @isAwait, Scope? @scope)
-    {
-        Start = start;
-        End = end;
-        Left = @left;
-        Right = @right;
-        Body = @body;
-        IsAwait = @isAwait;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ForOfStatement;
 
     /// <summary>A declaration or assignment target.</summary>
-    public Node Left { get; private set; }
+    public Node Left { get; }
 
     /// <summary>The iterable expression.</summary>
-    public Expression Right { get; private set; }
+    public Expression Right { get; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 
     /// <summary>True for <c>for await</c>.</summary>
-    public bool IsAwait { get; private set; }
+    public bool IsAwait { get; }
 
     /// <summary>The loop scope when the left side is a lexical declaration.</summary>
-    public Scope? Scope { get; private set; }
+    public Scope? Scope { get; }
 }
 
 /// <summary>A <c>while</c> loop.</summary>
@@ -1722,22 +1263,14 @@ public sealed class WhileStatement : Statement
         Body = @body;
     }
 
-    internal void Reset(int start, int end, Expression @test, Node @body)
-    {
-        Start = start;
-        End = end;
-        Test = @test;
-        Body = @body;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.WhileStatement;
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; private set; }
+    public Expression Test { get; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 }
 
 /// <summary>A <c>do-while</c> loop.</summary>
@@ -1750,22 +1283,14 @@ public sealed class DoWhileStatement : Statement
         Test = @test;
     }
 
-    internal void Reset(int start, int end, Node @body, Expression @test)
-    {
-        Start = start;
-        End = end;
-        Body = @body;
-        Test = @test;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.DoWhileStatement;
 
     /// <summary>The body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; private set; }
+    public Expression Test { get; }
 }
 
 /// <summary>A <c>return</c> statement.</summary>
@@ -1777,18 +1302,11 @@ public sealed class ReturnStatement : Statement
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, Expression? @argument)
-    {
-        Start = start;
-        End = end;
-        Argument = @argument;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ReturnStatement;
 
     /// <summary>The value.</summary>
-    public Expression? Argument { get; private set; }
+    public Expression? Argument { get; }
 }
 
 /// <summary>A <c>break</c> statement.</summary>
@@ -1800,18 +1318,11 @@ public sealed class BreakStatement : Statement
         Label = @label;
     }
 
-    internal void Reset(int start, int end, Identifier? @label)
-    {
-        Start = start;
-        End = end;
-        Label = @label;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BreakStatement;
 
     /// <summary>The target label.</summary>
-    public Identifier? Label { get; private set; }
+    public Identifier? Label { get; }
 }
 
 /// <summary>A <c>continue</c> statement.</summary>
@@ -1823,18 +1334,11 @@ public sealed class ContinueStatement : Statement
         Label = @label;
     }
 
-    internal void Reset(int start, int end, Identifier? @label)
-    {
-        Start = start;
-        End = end;
-        Label = @label;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ContinueStatement;
 
     /// <summary>The target label.</summary>
-    public Identifier? Label { get; private set; }
+    public Identifier? Label { get; }
 }
 
 /// <summary>A <c>throw</c> statement.</summary>
@@ -1846,18 +1350,11 @@ public sealed class ThrowStatement : Statement
         Argument = @argument;
     }
 
-    internal void Reset(int start, int end, Expression @argument)
-    {
-        Start = start;
-        End = end;
-        Argument = @argument;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ThrowStatement;
 
     /// <summary>The thrown value.</summary>
-    public Expression Argument { get; private set; }
+    public Expression Argument { get; }
 }
 
 /// <summary>A <c>try</c> statement.</summary>
@@ -1871,26 +1368,17 @@ public sealed class TryStatement : Statement
         Finalizer = @finalizer;
     }
 
-    internal void Reset(int start, int end, BlockStatement @block, CatchClause? @handler, BlockStatement? @finalizer)
-    {
-        Start = start;
-        End = end;
-        Block = @block;
-        Handler = @handler;
-        Finalizer = @finalizer;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TryStatement;
 
     /// <summary>The protected block.</summary>
-    public BlockStatement Block { get; private set; }
+    public BlockStatement Block { get; }
 
     /// <summary>The <c>catch</c> clause.</summary>
-    public CatchClause? Handler { get; private set; }
+    public CatchClause? Handler { get; }
 
     /// <summary>The <c>finally</c> block.</summary>
-    public BlockStatement? Finalizer { get; private set; }
+    public BlockStatement? Finalizer { get; }
 }
 
 /// <summary>A <c>catch</c> clause.</summary>
@@ -1904,26 +1392,17 @@ public sealed class CatchClause : Node
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Node? @param, BlockStatement @body, Scope @scope)
-    {
-        Start = start;
-        End = end;
-        Param = @param;
-        Body = @body;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.CatchClause;
 
     /// <summary>The binding pattern, or <see langword="null"/> for <c>catch { }</c>.</summary>
-    public Node? Param { get; private set; }
+    public Node? Param { get; }
 
     /// <summary>The block.</summary>
-    public BlockStatement Body { get; private set; }
+    public BlockStatement Body { get; }
 
     /// <summary>The scope holding the parameter bindings.</summary>
-    public Scope Scope { get; private set; }
+    public Scope Scope { get; }
 }
 
 /// <summary>A <c>switch</c> statement.</summary>
@@ -1937,26 +1416,17 @@ public sealed class SwitchStatement : Statement
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, Expression @discriminant, IReadOnlyList<SwitchCase> @cases, Scope @scope)
-    {
-        Start = start;
-        End = end;
-        Discriminant = @discriminant;
-        Cases = @cases;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SwitchStatement;
 
     /// <summary>The switched value.</summary>
-    public Expression Discriminant { get; private set; }
+    public Expression Discriminant { get; }
 
     /// <summary>The clauses.</summary>
-    public IReadOnlyList<SwitchCase> Cases { get; private set; }
+    public IReadOnlyList<SwitchCase> Cases { get; }
 
     /// <summary>The scope of the case block.</summary>
-    public Scope Scope { get; private set; }
+    public Scope Scope { get; }
 }
 
 /// <summary>A <c>case</c> or <c>default</c> clause.</summary>
@@ -1969,22 +1439,14 @@ public sealed class SwitchCase : Node
         Consequent = @consequent;
     }
 
-    internal void Reset(int start, int end, Expression? @test, IReadOnlyList<Node> @consequent)
-    {
-        Start = start;
-        End = end;
-        Test = @test;
-        Consequent = @consequent;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SwitchCase;
 
     /// <summary>The case value; null for <c>default</c>.</summary>
-    public Expression? Test { get; private set; }
+    public Expression? Test { get; }
 
     /// <summary>The statements.</summary>
-    public IReadOnlyList<Node> Consequent { get; private set; }
+    public IReadOnlyList<Node> Consequent { get; }
 }
 
 /// <summary>A labelled statement.</summary>
@@ -1997,22 +1459,14 @@ public sealed class LabeledStatement : Statement
         Body = @body;
     }
 
-    internal void Reset(int start, int end, Identifier @label, Node @body)
-    {
-        Start = start;
-        End = end;
-        Label = @label;
-        Body = @body;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.LabeledStatement;
 
     /// <summary>The label.</summary>
-    public Identifier Label { get; private set; }
+    public Identifier Label { get; }
 
     /// <summary>The statement.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 }
 
 /// <summary>A <c>with</c> statement.</summary>
@@ -2025,22 +1479,14 @@ public sealed class WithStatement : Statement
         Body = @body;
     }
 
-    internal void Reset(int start, int end, Expression @object, Node @body)
-    {
-        Start = start;
-        End = end;
-        Object = @object;
-        Body = @body;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.WithStatement;
 
     /// <summary>The object.</summary>
-    public Expression Object { get; private set; }
+    public Expression Object { get; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; private set; }
+    public Node Body { get; }
 }
 
 /// <summary>A <c>debugger</c> statement.</summary>
@@ -2049,12 +1495,6 @@ public sealed class DebuggerStatement : Statement
     internal DebuggerStatement(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
     }
 
     /// <inheritdoc/>
@@ -2071,19 +1511,11 @@ public sealed class FunctionDeclaration : Statement
         IsAnnexBHoisted = @isAnnexBHoisted;
     }
 
-    internal void Reset(int start, int end, FunctionNode @function, bool @isAnnexBHoisted)
-    {
-        Start = start;
-        End = end;
-        Function = @function;
-        IsAnnexBHoisted = @isAnnexBHoisted;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.FunctionDeclaration;
 
     /// <summary>The function.</summary>
-    public FunctionNode Function { get; private set; }
+    public FunctionNode Function { get; }
 
     /// <summary>True when the declaration is in a block of sloppy code and also creates a function-level <c>var</c> binding (ECMA-262 B.3.2.1).</summary>
     public bool IsAnnexBHoisted { get; internal set; }
@@ -2098,18 +1530,11 @@ public sealed class ClassDeclaration : Statement
         Class = @class;
     }
 
-    internal void Reset(int start, int end, ClassNode @class)
-    {
-        Start = start;
-        End = end;
-        Class = @class;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ClassDeclaration;
 
     /// <summary>The class.</summary>
-    public ClassNode Class { get; private set; }
+    public ClassNode Class { get; }
 }
 
 /// <summary>A placeholder for source the recovering parser skipped.</summary>
@@ -2118,12 +1543,6 @@ public sealed class ErrorStatement : Statement
     internal ErrorStatement(int start, int end)
         : base(start, end)
     {
-    }
-
-    internal void Reset(int start, int end)
-    {
-        Start = start;
-        End = end;
     }
 
     /// <inheritdoc/>
@@ -2141,26 +1560,17 @@ public sealed class ImportDeclaration : Statement
         Attributes = @attributes;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<ImportSpecifier> @specifiers, StringLiteral @source, IReadOnlyList<ImportAttribute> @attributes)
-    {
-        Start = start;
-        End = end;
-        Specifiers = @specifiers;
-        Source = @source;
-        Attributes = @attributes;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportDeclaration;
 
     /// <summary>The imported bindings; empty for <c>import "m"</c>.</summary>
-    public IReadOnlyList<ImportSpecifier> Specifiers { get; private set; }
+    public IReadOnlyList<ImportSpecifier> Specifiers { get; }
 
     /// <summary>The module specifier.</summary>
-    public StringLiteral Source { get; private set; }
+    public StringLiteral Source { get; }
 
     /// <summary>The <c>with</c> attributes.</summary>
-    public IReadOnlyList<ImportAttribute> Attributes { get; private set; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; }
 }
 
 /// <summary>One imported binding.</summary>
@@ -2174,26 +1584,17 @@ public sealed class ImportSpecifier : Node
         Local = @local;
     }
 
-    internal void Reset(int start, int end, ImportSpecifierKind @specifierKind, Node? @imported, Identifier @local)
-    {
-        Start = start;
-        End = end;
-        SpecifierKind = @specifierKind;
-        Imported = @imported;
-        Local = @local;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportSpecifier;
 
     /// <summary>Named, default or namespace.</summary>
-    public ImportSpecifierKind SpecifierKind { get; private set; }
+    public ImportSpecifierKind SpecifierKind { get; }
 
     /// <summary>For a named import the exported name (<see cref="Identifier"/> or <see cref="StringLiteral"/>); otherwise null.</summary>
-    public Node? Imported { get; private set; }
+    public Node? Imported { get; }
 
     /// <summary>The local binding.</summary>
-    public Identifier Local { get; private set; }
+    public Identifier Local { get; }
 }
 
 /// <summary>A <c>with { key: "value" }</c> entry.</summary>
@@ -2206,22 +1607,14 @@ public sealed class ImportAttribute : Node
         Value = @value;
     }
 
-    internal void Reset(int start, int end, Node @key, StringLiteral @value)
-    {
-        Start = start;
-        End = end;
-        Key = @key;
-        Value = @value;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportAttribute;
 
     /// <summary>An <see cref="Identifier"/> or <see cref="StringLiteral"/>.</summary>
-    public Node Key { get; private set; }
+    public Node Key { get; }
 
     /// <summary>The value.</summary>
-    public StringLiteral Value { get; private set; }
+    public StringLiteral Value { get; }
 }
 
 /// <summary>An <c>export</c> of a declaration or a list of names.</summary>
@@ -2236,30 +1629,20 @@ public sealed class ExportNamedDeclaration : Statement
         Attributes = @attributes;
     }
 
-    internal void Reset(int start, int end, Node? @declaration, IReadOnlyList<ExportSpecifier> @specifiers, StringLiteral? @source, IReadOnlyList<ImportAttribute> @attributes)
-    {
-        Start = start;
-        End = end;
-        Declaration = @declaration;
-        Specifiers = @specifiers;
-        Source = @source;
-        Attributes = @attributes;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportNamedDeclaration;
 
     /// <summary>The exported declaration, or null for an export list.</summary>
-    public Node? Declaration { get; private set; }
+    public Node? Declaration { get; }
 
     /// <summary>The listed names.</summary>
-    public IReadOnlyList<ExportSpecifier> Specifiers { get; private set; }
+    public IReadOnlyList<ExportSpecifier> Specifiers { get; }
 
     /// <summary>The module re-exported from.</summary>
-    public StringLiteral? Source { get; private set; }
+    public StringLiteral? Source { get; }
 
     /// <summary>The <c>with</c> attributes.</summary>
-    public IReadOnlyList<ImportAttribute> Attributes { get; private set; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; }
 }
 
 /// <summary>One name in an export list.</summary>
@@ -2272,22 +1655,14 @@ public sealed class ExportSpecifier : Node
         Exported = @exported;
     }
 
-    internal void Reset(int start, int end, Node @local, Node @exported)
-    {
-        Start = start;
-        End = end;
-        Local = @local;
-        Exported = @exported;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportSpecifier;
 
     /// <summary>The local (or, with a source, the imported) name: <see cref="Identifier"/> or <see cref="StringLiteral"/>.</summary>
-    public Node Local { get; private set; }
+    public Node Local { get; }
 
     /// <summary>The exported name: <see cref="Identifier"/> or <see cref="StringLiteral"/>.</summary>
-    public Node Exported { get; private set; }
+    public Node Exported { get; }
 }
 
 /// <summary>An <c>export default</c>.</summary>
@@ -2299,18 +1674,11 @@ public sealed class ExportDefaultDeclaration : Statement
         Declaration = @declaration;
     }
 
-    internal void Reset(int start, int end, Node @declaration)
-    {
-        Start = start;
-        End = end;
-        Declaration = @declaration;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportDefaultDeclaration;
 
     /// <summary>A <see cref="FunctionDeclaration"/>, <see cref="ClassDeclaration"/> or an expression.</summary>
-    public Node Declaration { get; private set; }
+    public Node Declaration { get; }
 }
 
 /// <summary>An <c>export * from</c>.</summary>
@@ -2324,26 +1692,17 @@ public sealed class ExportAllDeclaration : Statement
         Attributes = @attributes;
     }
 
-    internal void Reset(int start, int end, Node? @exported, StringLiteral @source, IReadOnlyList<ImportAttribute> @attributes)
-    {
-        Start = start;
-        End = end;
-        Exported = @exported;
-        Source = @source;
-        Attributes = @attributes;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportAllDeclaration;
 
     /// <summary>The namespace name for <c>export * as x</c>; otherwise null.</summary>
-    public Node? Exported { get; private set; }
+    public Node? Exported { get; }
 
     /// <summary>The module.</summary>
-    public StringLiteral Source { get; private set; }
+    public StringLiteral Source { get; }
 
     /// <summary>The <c>with</c> attributes.</summary>
-    public IReadOnlyList<ImportAttribute> Attributes { get; private set; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; }
 }
 
 /// <summary>A parsed script, module or eval body.</summary>
@@ -2358,28 +1717,18 @@ public sealed class Program : Node
         Scope = @scope;
     }
 
-    internal void Reset(int start, int end, IReadOnlyList<Node> @body, bool @isModule, bool @isStrict, Scope @scope)
-    {
-        Start = start;
-        End = end;
-        Body = @body;
-        IsModule = @isModule;
-        IsStrict = @isStrict;
-        Scope = @scope;
-    }
-
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.Program;
 
     /// <summary>The statements, including directives as <see cref="ExpressionStatement"/>.</summary>
-    public IReadOnlyList<Node> Body { get; private set; }
+    public IReadOnlyList<Node> Body { get; }
 
     /// <summary>True for module code.</summary>
-    public bool IsModule { get; private set; }
+    public bool IsModule { get; }
 
     /// <summary>True when the code is strict mode code.</summary>
-    public bool IsStrict { get; private set; }
+    public bool IsStrict { get; }
 
     /// <summary>The global, module or eval scope.</summary>
-    public Scope Scope { get; private set; }
+    public Scope Scope { get; }
 }

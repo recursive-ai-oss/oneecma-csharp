@@ -415,7 +415,8 @@ bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
 Most functions of a large script are never called, so the engine does nothing for them that can wait.
 
 - **Parsing is complete.** Every body is parsed and checked before anything runs, so syntax and early errors are reported as the
-  specification requires (ECMA-262 17). Afterwards the engine's parse drops the body: the tree keeps the function's place,
+  specification requires (ECMA-262 17). In sources of 512K characters or more, the
+  engine's parse then drops the body: the tree keeps the function's place,
   parameters and flags, and what the parser knew there. Bodies that are short, hold a direct `eval` or `with`, or belong to a
   function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
   usually a wrapper called at once.

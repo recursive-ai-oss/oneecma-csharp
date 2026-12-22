@@ -56,15 +56,6 @@ internal static class LoadMeasure
         return (after - before) / 2;
     }
 
-    internal static void Loop(string phase, string file, int rounds)
-    {
-        string source = File.ReadAllText(file);
-        for (int i = 0; i < rounds; i++)
-        {
-            _ = phase == "lex" ? Lex(source) : JsParser.Parse(source, Engine).Program.End;
-        }
-    }
-
     private static FunctionCode Load(string source)
     {
         ParseResult pr = JsParser.Parse(source, Engine);

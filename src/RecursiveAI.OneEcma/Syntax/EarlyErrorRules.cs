@@ -45,9 +45,6 @@ internal sealed class FnState
     internal int BreakDepth;
     internal bool InParameters;
 
-    /// <summary>Where the pool stood when the body began; everything made since is dead if the body is not kept.</summary>
-    internal int PoolMark;
-
     // First offsets of `yield` / `await` expressions and of `await` used as an identifier, for the
     // arrow-parameter cover grammar (ECMA-262 15.3.1 Early Errors).
     internal int YieldPos = -1;
@@ -183,10 +180,9 @@ internal sealed class ClassCtx
 internal static class ScopeRules
 {
     /// <summary>Creates a scope below <paramref name="parent"/> (when there is one).</summary>
-    internal static Scope Push(Scope? parent, ScopeKind kind, int start, bool strict, NodePool? pool = null)
+    internal static Scope Push(Scope? parent, ScopeKind kind, int start, bool strict)
     {
-        Scope s = pool is null ? new Scope(kind, parent, start) : pool.Scope(kind, parent, start);
-        s.IsStrict = strict;
+        var s = new Scope(kind, parent, start) { IsStrict = strict };
         parent?.Children.Add(s);
         return s;
     }

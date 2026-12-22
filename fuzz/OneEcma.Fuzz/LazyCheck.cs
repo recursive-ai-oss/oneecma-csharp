@@ -15,7 +15,7 @@ internal static class LazyCheck
     {
         var source = new SourceText(input, options.FileName);
         ParseResult full = JsParser.Parse(source, options);
-        var deferring = new ParseOptions { Goal = options.Goal, Strict = options.Strict, MaxDepth = options.MaxDepth, LazyBodies = true, LazyBodyMinLength = 0 };
+        var deferring = new ParseOptions { Goal = options.Goal, Strict = options.Strict, MaxDepth = options.MaxDepth, LazyBodies = true, LazyBodyMinLength = 0, LazySourceMinLength = 0 };
         // The parser itself, without the plain parse that <see cref="JsParser"/> falls back to when there is anything to report:
         // dropping bodies and reusing their nodes must not change a single diagnostic.
         ParseResult lazy = new Parser(source, deferring, CancellationToken.None).Run();

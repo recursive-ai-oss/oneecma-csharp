@@ -55,7 +55,7 @@ internal sealed partial class Parser
             if (Is(TokenType.Identifier))
             {
                 Identifier local = ParseImportBinding();
-                specifiers.Add(_new.ImportSpecifier(local.Start, local.End, ImportSpecifierKind.Default, null, local));
+                specifiers.Add(new ImportSpecifier(local.Start, local.End, ImportSpecifierKind.Default, null, local));
                 if (Eat(TokenType.Comma))
                 {
                     ParseImportClauseRest(specifiers);
@@ -80,7 +80,7 @@ internal sealed partial class Parser
         StringLiteral source = ParseModuleSpecifier();
         List<ImportAttribute> attrs = ParseImportAttributes();
         ConsumeSemicolon();
-        return _new.ImportDeclaration(start, _prevEnd, specifiers, source, attrs);
+        return new ImportDeclaration(start, _prevEnd, specifiers, source, attrs);
     }
 
     private void ParseImportClauseRest(List<ImportSpecifier> specifiers)
@@ -99,7 +99,7 @@ internal sealed partial class Parser
             }
 
             Identifier local = ParseImportBinding();
-            specifiers.Add(_new.ImportSpecifier(s, local.End, ImportSpecifierKind.Namespace, null, local));
+            specifiers.Add(new ImportSpecifier(s, local.End, ImportSpecifierKind.Namespace, null, local));
             return;
         }
 
@@ -125,13 +125,13 @@ internal sealed partial class Parser
                     Report("ill-formed-string", "Invalid module export name: contains unpaired surrogate", nameTok.Start, nameTok.End);
                 }
 
-                imported = _new.StringLiteral(nameTok.Start, nameTok.End, nameTok.Text!);
+                imported = new StringLiteral(nameTok.Start, nameTok.End, nameTok.Text!);
                 isString = true;
             }
             else if (IsIdentifierName(nameTok))
             {
                 Advance();
-                imported = _new.Identifier(nameTok.Start, nameTok.End, NameOf(nameTok));
+                imported = new Identifier(nameTok.Start, nameTok.End, NameOf(nameTok));
             }
             else
             {
@@ -151,17 +151,17 @@ internal sealed partial class Parser
                 {
                     Diagnostic? d = Unexpected();
                     NoteInserted(d, _tok.Start, "as");
-                    local = _new.Identifier(nameTok.Start, nameTok.End, "");
+                    local = new Identifier(nameTok.Start, nameTok.End, "");
                 }
                 else
                 {
                     CheckBindingIdentifier(nameTok);
-                    local = _new.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+                    local = new Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
                     DeclareLexical(local.Name, BindingKind.Import, local.Span);
                 }
             }
 
-            specifiers.Add(_new.ImportSpecifier(nameTok.Start, _prevEnd, ImportSpecifierKind.Named, imported, local));
+            specifiers.Add(new ImportSpecifier(nameTok.Start, _prevEnd, ImportSpecifierKind.Named, imported, local));
             if (!Is(TokenType.RBrace) && !Eat(TokenType.Comma))
             {
                 Diagnostic? d = Unexpected();
@@ -182,12 +182,12 @@ internal sealed partial class Parser
         if (t.Type != TokenType.Identifier)
         {
             Unexpected();
-            return _new.Identifier(t.Start, t.Start, "");
+            return new Identifier(t.Start, t.Start, "");
         }
 
         CheckBindingIdentifier(t);
         Advance();
-        var id = _new.Identifier(t.Start, t.End, t.Text!);
+        var id = new Identifier(t.Start, t.End, t.Text!);
         DeclareLexical(id.Name, BindingKind.Import, id.Span);
         return id;
     }
@@ -198,12 +198,12 @@ internal sealed partial class Parser
         if (t.Type != TokenType.String)
         {
             Unexpected();
-            return _new.StringLiteral(t.Start, t.Start, "");
+            return new StringLiteral(t.Start, t.Start, "");
         }
 
         Advance();
         CheckStringToken(t);
-        return _new.StringLiteral(t.Start, t.End, t.Text!);
+        return new StringLiteral(t.Start, t.End, t.Text!);
     }
 
     // Import attributes: `with { type: "json" }` (ECMA-262 16.2.2).
@@ -228,13 +228,13 @@ internal sealed partial class Parser
             if (k.Type == TokenType.String)
             {
                 Advance();
-                key = _new.StringLiteral(k.Start, k.End, k.Text!);
+                key = new StringLiteral(k.Start, k.End, k.Text!);
                 keyText = k.Text!;
             }
             else if (IsIdentifierName(k))
             {
                 Advance();
-                key = _new.Identifier(k.Start, k.End, NameOf(k));
+                key = new Identifier(k.Start, k.End, NameOf(k));
                 keyText = NameOf(k);
             }
             else
@@ -250,7 +250,7 @@ internal sealed partial class Parser
 
             Expect(TokenType.Colon);
             StringLiteral value = ParseModuleSpecifier();
-            attrs.Add(_new.ImportAttribute(k.Start, _prevEnd, key, value));
+            attrs.Add(new ImportAttribute(k.Start, _prevEnd, key, value));
             if (!Is(TokenType.RBrace) && !Eat(TokenType.Comma))
             {
                 Unexpected();
@@ -285,7 +285,7 @@ internal sealed partial class Parser
             Diagnostic? d = Unexpected();
             NoteSkipped(d, _tok.Start, _tok.End);
             Advance();
-            return _new.ErrorStatement(start, _prevEnd);
+            return new ErrorStatement(start, _prevEnd);
         }
 
         Advance(); // export
@@ -306,7 +306,7 @@ internal sealed partial class Parser
                 return ParseExportedDeclaration(start);
             default:
                 Unexpected();
-                return _new.ErrorStatement(start, _prevEnd);
+                return new ErrorStatement(start, _prevEnd);
         }
     }
 
@@ -316,7 +316,7 @@ internal sealed partial class Parser
         switch (decl)
         {
             case VariableDeclaration vd:
-                var ids = _new.Identifiers();
+                var ids = new List<Identifier>();
                 foreach (VariableDeclarator d in vd.Declarations)
                 {
                     CollectBoundIdentifiers(d.Id, ids);
@@ -336,7 +336,7 @@ internal sealed partial class Parser
                 break;
         }
 
-        return _new.ExportNamedDeclaration(start, _prevEnd, decl, [], null, []);
+        return new ExportNamedDeclaration(start, _prevEnd, decl, [], null, []);
     }
 
     private ExportAllDeclaration ParseExportAll(int start)
@@ -361,7 +361,7 @@ internal sealed partial class Parser
         StringLiteral source = ParseModuleSpecifier();
         List<ImportAttribute> attrs = ParseImportAttributes();
         ConsumeSemicolon();
-        return _new.ExportAllDeclaration(start, _prevEnd, exported, source, attrs);
+        return new ExportAllDeclaration(start, _prevEnd, exported, source, attrs);
     }
 
     private void ExpectContextual(string word)
@@ -388,17 +388,17 @@ internal sealed partial class Parser
                 Report("ill-formed-string", "Invalid module export name: contains unpaired surrogate", t.Start, t.End);
             }
 
-            return _new.StringLiteral(t.Start, t.End, t.Text!);
+            return new StringLiteral(t.Start, t.End, t.Text!);
         }
 
         if (IsIdentifierName(t))
         {
             Advance();
-            return _new.Identifier(t.Start, t.End, NameOf(t));
+            return new Identifier(t.Start, t.End, NameOf(t));
         }
 
         Unexpected();
-        return _new.Identifier(t.Start, t.Start, "");
+        return new Identifier(t.Start, t.Start, "");
     }
 
     private ExportNamedDeclaration ParseExportList(int start)
@@ -418,7 +418,7 @@ internal sealed partial class Parser
                 exported = ParseModuleExportName();
             }
 
-            specs.Add(_new.ExportSpecifier(local.Start, _prevEnd, localNode, exported));
+            specs.Add(new ExportSpecifier(local.Start, _prevEnd, localNode, exported));
             localTokens.Add(local);
             if (!Is(TokenType.RBrace) && !Eat(TokenType.Comma))
             {
@@ -468,7 +468,7 @@ internal sealed partial class Parser
         }
 
         ConsumeSemicolon();
-        return _new.ExportNamedDeclaration(start, _prevEnd, null, specs, source, attrs);
+        return new ExportNamedDeclaration(start, _prevEnd, null, specs, source, attrs);
     }
 
     private ExportDefaultDeclaration ParseExportDefault(int start)
@@ -491,7 +491,7 @@ internal sealed partial class Parser
         else if (Is(TokenType.Class))
         {
             ClassNode c = ParseClass(declaration: true, allowAnonymous: true);
-            decl = _new.ClassDeclaration(dstart, c.End, c);
+            decl = new ClassDeclaration(dstart, c.End, c);
         }
         else
         {
@@ -499,7 +499,7 @@ internal sealed partial class Parser
             ConsumeSemicolon();
         }
 
-        return _new.ExportDefaultDeclaration(start, _prevEnd, decl);
+        return new ExportDefaultDeclaration(start, _prevEnd, decl);
     }
 
     private void CheckExports()

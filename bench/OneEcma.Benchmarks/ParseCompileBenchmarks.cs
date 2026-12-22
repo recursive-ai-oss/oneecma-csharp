@@ -131,7 +131,7 @@ public class ParseCompileBenchmarks
     {
         var b = new ParseCompileBenchmarks { Script = name };
         b.Setup();
-        Func<int> f = phase == "parse" ? b.Parse : phase == "lazy" ? () => JsParser.Parse(b._source, new ParseOptions { LazyBodies = true }).Program.End : phase == "create" ? () => new ScriptEngine().GetHashCode() : phase == "run" ? () => new ScriptEngine().Evaluate(b._source).GetHashCode() : b.ParseAndCompile;
+        Func<int> f = phase == "parse" ? b.Parse : phase == "create" ? () => new ScriptEngine().GetHashCode() : phase == "run" ? () => new ScriptEngine().Evaluate(b._source).GetHashCode() : b.ParseAndCompile;
         for (int i = 0; i < 50; i++)
         {
             f();

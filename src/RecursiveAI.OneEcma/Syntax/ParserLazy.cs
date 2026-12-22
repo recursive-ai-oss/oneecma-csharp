@@ -35,7 +35,7 @@ internal sealed partial class Parser
         }
 
         lazy = null;
-        if (!_opt.LazyBodies || _diags is not null || !simple || body.End - body.Start < _opt.LazyBodyMinLength
+        if (!_opt.LazyBodies || _diags is not null || _s.Length < _opt.LazySourceMinLength || !simple || body.End - body.Start < _opt.LazyBodyMinLength
             || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start)))
         {
             return body;
@@ -47,11 +47,8 @@ internal sealed partial class Parser
             fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
             scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies);
         _lazyBodies[body.Start] = lazy;
-        (int from, int to) = (body.Start, body.End);
         scope.Forget();
-        _spreadWithTrailingComma?.RemoveWhere(literal => literal.Start >= from && literal.End <= to);
-        _new.Release(fn.PoolMark);
-        return _new.BlockStatement(from, to, [], null);
+        return new BlockStatement(body.Start, body.End, [], null);
     }
 
     /// <summary>
@@ -73,7 +70,7 @@ internal sealed partial class Parser
         _hasNext = false;
         Advance(); // to the closing brace
         Advance();
-        return _new.BlockStatement(start, known.BodyEnd, [], null);
+        return new BlockStatement(start, known.BodyEnd, [], null);
     }
 
     // A function written after `!`, or after a `(` that only groups (not one that starts an argument list), is usually a wrapper
@@ -115,7 +112,7 @@ internal sealed partial class Parser
     internal static FunctionNode? Reparse(SourceText source, FunctionNode node)
     {
         LazyBody lazy = node.Lazy!;
-        var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, MaxDepth = int.MaxValue, RegExpValidator = null };
+        var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, LazySourceMinLength = 0, MaxDepth = int.MaxValue, RegExpValidator = null };
         var p = new Parser(source, options, CancellationToken.None) { _reparsing = true, _lazyBodies = lazy.Known };
         try
         {
@@ -161,7 +158,7 @@ internal sealed partial class Parser
         BlockStatement body = ParseFunctionBodyBlock(fn);
         scope.IsStrict = _strict;
         PopScope();
-        return _new.FunctionNode(
+        return new FunctionNode(
             node.Start, node.End, node.Id, node.Params, body, node.IsAsync, node.IsGenerator, node.IsArrow, node.Flavor, node.IsStrict,
             true, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
     }
