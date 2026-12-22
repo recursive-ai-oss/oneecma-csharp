@@ -38,6 +38,27 @@ public sealed partial class Parser
     private static readonly HashSet<string> MemberModifiers =
         ["public", "private", "protected", "readonly", "static", "abstract", "override", "declare", "async", "accessor"];
 
+    /// <summary>The modifier already written that <paramref name="next"/> had to come before, if any.</summary>
+    private static string? Precedes(Modifiers next, Modifiers seen)
+    {
+        var earlier = next switch
+        {
+            Modifiers.Public or Modifiers.Private or Modifiers.Protected => Modifiers.Static | Modifiers.Abstract | Modifiers.Override | Modifiers.Readonly | Modifiers.Accessor | Modifiers.Async,
+            Modifiers.Static => Modifiers.Override | Modifiers.Readonly | Modifiers.Accessor | Modifiers.Async,
+            Modifiers.Abstract => Modifiers.Override,
+            Modifiers.Override => Modifiers.Readonly | Modifiers.Accessor | Modifiers.Async,
+            _ => Modifiers.None,
+        };
+        var found = seen & earlier;
+        return found == 0 ? null
+            : found.HasFlag(Modifiers.Static) ? "static"
+            : found.HasFlag(Modifiers.Abstract) ? "abstract"
+            : found.HasFlag(Modifiers.Override) ? "override"
+            : found.HasFlag(Modifiers.Readonly) ? "readonly"
+            : found.HasFlag(Modifiers.Accessor) ? "accessor"
+            : "async";
+    }
+
     private bool IsModifierAhead()
     {
         var p = Peek();
@@ -88,6 +109,11 @@ public sealed partial class Parser
             else if ((m & Modifiers.AccessMask) != 0 && (mods & Modifiers.AccessMask) != 0)
             {
                 Error("Accessibility modifier already seen.", "TS1028");
+            }
+
+            if (Precedes(m, mods) is { } later)
+            {
+                Error($"'{_t.Text}' modifier must precede '{later}' modifier.", "TS1029");
             }
 
             mods |= m;

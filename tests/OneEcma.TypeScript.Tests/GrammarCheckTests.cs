@@ -1,0 +1,60 @@
+using RecursiveAI.OneEcma.TypeScript.Syntax;
+
+namespace RecursiveAI.OneEcma.TypeScript.Tests;
+
+/// <summary>Grammar errors on source that still parses into a tree.</summary>
+public class GrammarCheckTests
+{
+    [Theory]
+    [InlineData("let arguments = 1;", "TS1100")]
+    [InlineData("var yield = 1;", "TS1212")]
+    [InlineData("export {}; const await = 1;", "TS1262")]
+    [InlineData("async function f(await: number) {}", "TS1359")]
+    [InlineData("class C { async static m() {} }", "TS1029")]
+    [InlineData("class C { static public x = 1; }", "TS1029")]
+    [InlineData("abstract class C { abstract m() {} }", "TS1245")]
+    [InlineData("abstract class C { private abstract p: number; }", "TS1243")]
+    [InlineData("abstract class C { abstract p: number = 1; }", "TS1267")]
+    [InlineData("class C { async constructor() {} }", "TS1089")]
+    [InlineData("class C { *constructor() {} }", "TS1368")]
+    [InlineData("@f function g() {}", "TS1206")]
+    [InlineData("declare function f(): void {}", "TS1183")]
+    [InlineData("declare namespace N { x = 1; }", "TS1036")]
+    [InlineData("declare let x: number = 1;", "TS1039")]
+    [InlineData("declare async function f(): void;", "TS1040")]
+    [InlineData("const x;", "TS1155")]
+    [InlineData("let [a];", "TS1182")]
+    [InlineData("let [...a = 1] = [];", "TS1186")]
+    [InlineData("for (let a, b of []) {}", "TS1188")]
+    [InlineData("break;", "TS1105")]
+    [InlineData("continue;", "TS1104")]
+    [InlineData("while (true) { (() => { break; }); }", "TS1107")]
+    [InlineData("a: { continue a; }", "TS1115")]
+    [InlineData("while (true) { break nowhere; }", "TS1116")]
+    [InlineData("a: a: while (true) {}", "TS1114")]
+    [InlineData("function f(...a: number[], b: number) {}", "TS1014")]
+    [InlineData("function f(a?: number = 1) {}", "TS1015")]
+    [InlineData("function f(a?: number, b: number) {}", "TS1016")]
+    [InlineData("class C { get x(a: number) { return 1; } }", "TS1054")]
+    [InlineData("const o = { set x() {} };", "TS1049")]
+    [InlineData("const o = { a: 1, a: 2 };", "TS1117")]
+    [InlineData("const n = 017;", "TS1121")]
+    [InlineData("const n = 09;", "TS1489")]
+    [InlineData("let x: number; delete x;", "TS1102")]
+    [InlineData("try {} catch (e: Error) {}", "TS1196")]
+    public void Reports(string source, string code) => Assert.Contains(T.Parse(source).Diagnostics, d => d.Code == code);
+
+    [Theory]
+    [InlineData("a: for (;;) { b: { if (1) break b; continue a; } }")]
+    [InlineData("a: b: while (true) { continue a; }")]
+    [InlineData("switch (1) { case 1: break; } for (;;) { switch (1) { default: continue; } }")]
+    [InlineData("class C { public static override readonly x = 1; protected abstract() {} }")]
+    [InlineData("abstract class C { public abstract override m(): void; protected abstract readonly p: string; }")]
+    [InlineData("declare const a = 1; declare const b = 'x'; declare namespace N { const c = -1; function f(): void; class D { m(): void; readonly e = 1; } }")]
+    [InlineData("declare let x: number; for (const k in {}) {} for (const [a] of []) {}")]
+    [InlineData("const o = { get a() { return 1; }, set a(v: number) {}, b: 0, ['b']: 1 }; const n = 0.5 + 0 + 0x1f + 0b1 + 0n + 1e3;")]
+    [InlineData("async function f() { const o = { await: 1 }; return o.await; } const p = { yield: 1, static: 2, eval: 3 };")]
+    [InlineData("function f(this: void, a?: number, b = 1, ...c: number[]) {}")]
+    [InlineData("let a = 0; ({ b: a, b: a } = { b: 1 });")]
+    public void Accepts(string source) => T.Ok(source);
+}

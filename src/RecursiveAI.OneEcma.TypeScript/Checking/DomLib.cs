@@ -1,26 +1,19 @@
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
 /// <summary>
-/// Ambient browser declarations, seen only by modules the host says run in a browser (see TypeScriptExtension.IsBrowserModule). A small
+/// Ambient browser declarations, seen only by modules the host says run in a browser (see TypeScriptExtension.IsBrowserModule), on top
+/// of every <see cref="HostApiSet"/>. A small
 /// hand-written subset of the DOM with loose event types rather than all of lib.dom, which would cost far more to parse than it would
 /// catch. A module's own <c>declare</c> of any of these names shadows them.
 /// </summary>
 internal static class DomLibSource
 {
     public const string Text = """
-        interface Event { readonly type: string; readonly target: any; readonly currentTarget: any; preventDefault(): void; stopPropagation(): void; readonly defaultPrevented: boolean; }
         interface UIEvent extends Event { readonly detail: number; }
         interface MouseEvent extends UIEvent { readonly clientX: number; readonly clientY: number; readonly offsetX: number; readonly offsetY: number; readonly button: number; readonly shiftKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean; readonly metaKey: boolean; }
         interface KeyboardEvent extends UIEvent { readonly key: string; readonly code: string; readonly shiftKey: boolean; readonly ctrlKey: boolean; readonly altKey: boolean; readonly metaKey: boolean; readonly repeat: boolean; }
         interface InputEvent extends UIEvent { readonly data: string | null; }
-        interface CustomEvent<T = any> extends Event { readonly detail: T; }
         interface PointerEvent extends MouseEvent { readonly pointerId: number; }
-        interface EventListenerOptions { capture?: boolean; passive?: boolean; once?: boolean; }
-        interface EventTarget {
-          addEventListener(type: string, listener: (ev: any) => any, options?: boolean | EventListenerOptions): void;
-          removeEventListener(type: string, listener: (ev: any) => any, options?: boolean | EventListenerOptions): void;
-          dispatchEvent(event: Event): boolean;
-        }
         interface DOMTokenList { readonly length: number; add(...tokens: string[]): void; remove(...tokens: string[]): void; toggle(token: string, force?: boolean): boolean; contains(token: string): boolean; replace(token: string, newToken: string): boolean; }
         interface CSSStyleDeclaration { [property: string]: any; cssText: string; setProperty(name: string, value: string | null): void; removeProperty(name: string): string; getPropertyValue(name: string): string; }
         interface DOMRect { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly top: number; readonly left: number; readonly right: number; readonly bottom: number; }
@@ -154,7 +147,6 @@ internal static class DomLibSource
         declare var localStorage: Storage;
         declare var sessionStorage: Storage;
         declare var navigator: Navigator;
-        declare var performance: { now(): number };
         declare var ResizeObserver: { new (callback: (entries: any[], observer: Observer) => void): Observer };
         declare var MutationObserver: { new (callback: (records: any[], observer: Observer) => void): Observer };
         declare var IntersectionObserver: { new (callback: (entries: any[], observer: Observer) => void, options?: any): Observer };
@@ -165,11 +157,8 @@ internal static class DomLibSource
         declare function matchMedia(query: string): MediaQueryList;
         declare var document: Document;
         declare var window: Window;
-        declare var globalThis: any;
         declare var customElements: CustomElementRegistry;
         declare var HTMLElement: HTMLElementConstructor;
-        declare var Event: { prototype: Event; new (type: string, init?: any): Event };
-        declare var CustomEvent: { prototype: CustomEvent; new <T = any>(type: string, init?: { detail?: T; bubbles?: boolean; composed?: boolean }): CustomEvent<T> };
         declare function requestAnimationFrame(callback: (time: number) => void): number;
         declare function cancelAnimationFrame(handle: number): void;
         declare function addEventListener(type: string, listener: (ev: any) => any, options?: boolean | EventListenerOptions): void;

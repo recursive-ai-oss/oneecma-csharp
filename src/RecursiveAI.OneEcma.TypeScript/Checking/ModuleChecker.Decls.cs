@@ -361,6 +361,9 @@ internal sealed partial class ModuleChecker
 
         public bool Resolved { get; set; }
 
+        /// <summary>The namespace the class merges with, if any.</summary>
+        public Func<NamespaceInfo?>? Namespace { get; set; }
+
         public TypeSymbol? BaseInstance { get; set; }
 
         public TypeSymbol? BaseStatic { get; set; }
@@ -389,7 +392,12 @@ internal sealed partial class ModuleChecker
         sym.HasType = true;
         sym.Doc = DocOf(cd);
         var ctx = _ctx with { Scope = scope };
-        var state = new Guarded<ClassState>(() => Run(ctx with { Flow = Flow.Empty() }, () => CreateClassState(cd, name, scope, sym.Doc)), () => throw new InvalidOperationException($"class '{name}' is being created while it is created"));
+        var state = new Guarded<ClassState>(() => Run(ctx with { Flow = Flow.Empty() }, () =>
+        {
+            var created = CreateClassState(cd, name, scope, sym.Doc);
+            created.Namespace = () => sym.Namespace;
+            return created;
+        }), () => throw new InvalidOperationException($"class '{name}' is being created while it is created"));
         sym.TypeThunk = () => state.Value.Decl;
         sym.ValueThunk = () => state.Value.Static;
         if (topLevel && cd.Name is not null)
@@ -640,7 +648,7 @@ internal sealed partial class ModuleChecker
             decl.StringIndexRaw = stringIndex;
             decl.NumberIndexRaw = numberIndex;
             var staticSide = st.Static;
-            staticSide.OwnMembersRaw = statMembers;
+            staticSide.OwnMembersRaw = st.Namespace?.Invoke() is { } space ? [.. statMembers, .. NamespaceMembers(space, statMembers)] : statMembers;
             staticSide.ConstructSigsRaw = ctorSigs;
             staticSide.BaseTypesRaw = st.BaseStatic is null ? [] : [st.BaseStatic];
             staticSide.ConstructorAccess = ctorGroup.Count == 0 ? AccessLevel.Public : ToAccess(ctorGroup[0].Access);

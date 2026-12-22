@@ -1033,7 +1033,7 @@ public sealed partial class TypeStore
 
             if (index.Kind == TypeKind.NumberLiteral)
             {
-                var p = FindProperty(obj, ((double)index.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                var p = FindProperty(obj, NumberText.Of((double)index.Value!));
                 return p?.Type;
             }
 
@@ -1134,7 +1134,7 @@ public sealed partial class TypeStore
         var members = new List<MemberSymbol>();
         foreach (var k in keys)
         {
-            string name = k.Kind == TypeKind.StringLiteral ? (string)k.Value! : ((double)k.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            string name = k.Kind == TypeKind.StringLiteral ? (string)k.Value! : NumberText.Of((double)k.Value!);
             var srcProp = info.Source is { } s2 && !s2.IsGeneric ? FindProperty(s2, name) : null;
             var tmpl = info.Template;
             var kk = k;

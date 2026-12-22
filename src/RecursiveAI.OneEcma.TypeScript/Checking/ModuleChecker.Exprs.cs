@@ -84,8 +84,21 @@ internal sealed partial class ModuleChecker
                 return provided;
             }
 
-            Err("TS2304", $"Cannot find name '{id.Name}'." + SuggestName(id.Name), id);
+            if (CurrentScope.LookupAny(id.Name)?.Resolved().Namespace is not null)
+            {
+                Err("TS2708", $"Cannot use namespace '{id.Name}' as a value.", id);
+            }
+            else
+            {
+                Err("TS2304", $"Cannot find name '{id.Name}'." + SuggestName(id.Name), id);
+            }
+
             return Store.Error;
+        }
+
+        if (IsImportedAsTypeOnly(sym))
+        {
+            Err("TS1361", $"'{id.Name}' cannot be used as a value because it was imported using 'import type'.", id);
         }
 
         CheckUsedBeforeDeclaration(id, sym);

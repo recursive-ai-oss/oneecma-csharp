@@ -273,7 +273,7 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
-        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier sp } && sp.Name is "iterator" or "asyncIterator")
+        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier sp })
         {
             var p = Store.FindProperty(ot, "@@" + sp.Name);
             if (p is null)
@@ -411,7 +411,7 @@ internal sealed partial class ModuleChecker
                 return Store.String;
             }
 
-            if (i.Kind == TypeKind.NumberLiteral && Store.FindProperty(o, ((double)i.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture)) is { } np)
+            if (i.Kind == TypeKind.NumberLiteral && Store.FindProperty(o, NumberText.Of((double)i.Value!)) is { } np)
             {
                 return np.Type;
             }
