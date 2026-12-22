@@ -16,6 +16,9 @@ internal sealed record LazyBody(
 internal sealed partial class Parser
 {
     private bool _reparsing;
+
+    /// <summary>Where the body being parsed again starts; it is the one not to step over.</summary>
+    private int _reparsedBody;
     private Dictionary<int, LazyBody>? _lazyBodies;
 
     /// <summary>
@@ -54,7 +57,7 @@ internal sealed partial class Parser
     /// </summary>
     private BlockStatement? SkipBody(FnState fn)
     {
-        if (!_reparsing || !Is(TokenType.LBrace) || !_lazyBodies!.TryGetValue(_tok.Start, out LazyBody? known))
+        if (!_reparsing || !Is(TokenType.LBrace) || _tok.Start == _reparsedBody || !_lazyBodies!.TryGetValue(_tok.Start, out LazyBody? known))
         {
             return null;
         }
@@ -149,6 +152,7 @@ internal sealed partial class Parser
             DeclareParameter(id.Name, id.Span);
         }
 
+        _reparsedBody = lazy.BodyStart;
         _lex.SeekTo(lazy.BodyStart);
         Advance();
         BlockStatement body = ParseFunctionBodyBlock(fn);
