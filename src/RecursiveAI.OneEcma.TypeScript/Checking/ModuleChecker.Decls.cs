@@ -648,6 +648,10 @@ internal sealed partial class ModuleChecker
         });
     }
 
+    // a mixin class is also everything its type-parameter base turns out to be
+    private TypeSymbol ClassValueType(TypeSymbol cls, TypeSymbol staticSide) =>
+        cls.MixinBase is { } mixed ? Store.Intersection(staticSide, mixed) : staticSide;
+
     private static AccessLevel ToAccess(Modifiers access) => access switch
     {
         Modifiers.Private => AccessLevel.Private,
@@ -724,6 +728,13 @@ internal sealed partial class ModuleChecker
         }
 
         // constructor-typed values (mixins, lib classes declared as `declare var X: XConstructor`)
+        TypeSymbol? mixed = null;
+        if (baseType.Kind == TypeKind.TypeParameter && baseType.Constraint is { ConstructSignatures.Count: > 0 } bound)
+        {
+            mixed = baseType;
+            baseType = bound;
+        }
+
         var sigs = baseType.ConstructSignatures;
         if (sigs.Count == 0)
         {
@@ -741,6 +752,7 @@ internal sealed partial class ModuleChecker
 
         st.BaseInstance = ret;
         st.BaseStatic = baseType;
+        st.Decl.MixinBase = mixed;
     }
 
     private List<TypeSymbol> ResolveTypeArgumentsFromTypes(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeSymbol> given, Node at)
@@ -1007,7 +1019,7 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         });
         sym.TypeThunk = () => lazy.Value;
-        sym.ValueThunk = () => lazy.Value.StaticSide ?? Store.Error;
+        sym.ValueThunk = () => lazy.Value is var cls && cls.StaticSide is { } side ? ClassValueType(cls, side) : Store.Error;
         if (topLevel)
         {
             TopLevelDeclared.Add((ed.Name.Name, sym));

@@ -26,6 +26,9 @@ public class TypeSystemTests
     [InlineData("type S<T extends any[]> = (...p: T) => void;\nclass Em<T extends any[] = []> { subs: S<T>[] = []; on(...h: S<T>[] | S<T>[][]) { } trigger(...p: T) { for (const s of this.subs) s(...p); } }")]
     [InlineData("const enum K { A, B }\ninterface S { type: K.A }\nconst s: S = { type: K.A };")]
     [InlineData("type Deep<T> = { readonly [K in keyof T]: T[K] extends object ? Deep<T[K]> : T[K] };\nfunction f(x: Deep<{ a: { b: number[] } }>) { const n: number | undefined = x.a.b[0]; }")]
+    [InlineData("function Z<B extends new (...args: any[]) => {}>(Base: B) { return class extends Base { z = 1 }; }\nclass P { n = 2 }\nconst q = new (Z(P))(); const a: number = q.z + q.n;")]
+    [InlineData("let f: (...args: any[]) => void = (a: never) => {};")]
+    [InlineData("type Flat<T> = { [k in keyof T]: T[k] };\ninterface B { code: string; path: string }\ninterface Big extends B { code: \"big\"; inclusive: boolean }\ntype Raw<T extends B> = T extends any ? R<T> : never;\nfunction f(i: Raw<Big>) { if (i.code === \"big\") { const b: boolean = i.inclusive; const p: string | undefined = i.path; } }\ntype R<T extends B> = Flat<Omit<T, \"path\"> & Partial<Pick<T, \"path\">> & Record<string, unknown>>;")]
     public void Accepted(string source) => C.Clean(source);
 
     [Theory]

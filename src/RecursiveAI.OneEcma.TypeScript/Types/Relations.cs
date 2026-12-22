@@ -868,13 +868,15 @@ public sealed partial class TypeStore
             return false;
         }
 
+        // `(...args: any[]) => R` accepts a function of any parameters
+        bool anyParameters = ts.Parameters is [{ IsRest: true } only] && IsArrayReference(only.Type) && only.Type.TypeArguments[0].Kind == TypeKind.Any;
         bool bivariant = ts.IsMethod || s.IsMethod || cmp;
         int n = Math.Max(s.Parameters.Count, ts.Parameters.Count);
         for (int i = 0; i < n; i++)
         {
             var sp = ParamTypeAt(s, i);
             var tp = ParamTypeAt(ts, i);
-            if (sp is null || tp is null)
+            if (sp is null || tp is null || anyParameters)
             {
                 continue;
             }

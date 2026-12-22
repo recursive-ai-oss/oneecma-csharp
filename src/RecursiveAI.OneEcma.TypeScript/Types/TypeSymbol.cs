@@ -543,6 +543,9 @@ public sealed class TypeSymbol
 
     internal bool UsesThisType { get; set; }
 
+    /// <summary>For a class that extends a constructor of a type parameter's type (a mixin), that type parameter.</summary>
+    internal TypeSymbol? MixinBase { get; set; }
+
     internal string? IntrinsicName { get; set; }
 
     /// <summary>Accessibility of the constructor (static side of a class).</summary>

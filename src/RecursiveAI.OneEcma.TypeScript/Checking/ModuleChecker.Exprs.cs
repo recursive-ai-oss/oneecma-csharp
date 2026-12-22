@@ -615,7 +615,7 @@ internal sealed partial class ModuleChecker
         var name = ce.Name?.Name ?? "(Anonymous class)";
         var st = CreateClassState(ce, name, _ctx.Scope, BuildDoc(null, ce.Decorators));
         CheckClassBody(st);
-        return st.Static;
+        return ClassValueType(st.Decl, st.Static);
     }
 
     // ---------- operators ----------

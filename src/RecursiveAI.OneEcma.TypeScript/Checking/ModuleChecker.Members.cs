@@ -435,6 +435,13 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
+        // index signatures of an intersection's members
+        if (ap.Kind == TypeKind.Intersection && i.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral
+            && Store.IndexedAccess(ap, i.Kind == TypeKind.Number ? Store.Number : Store.String) is { Kind: not TypeKind.IndexedAccess } found)
+        {
+            return found;
+        }
+
         Err("TS7053", $"Element implicitly has an 'any' type because expression of type '{Store.Widen(wholeIndex)}' can't be used to index type '{wholeObject}'.\n  No index signature with a parameter of type '{(i.Kind is TypeKind.Number or TypeKind.NumberLiteral ? "number" : "string")}' was found on type '{o}'.", ea);
         return Store.Error;
     }
@@ -597,6 +604,23 @@ internal sealed partial class ModuleChecker
         return ResolveCall(sigs, n.Arguments, n, calleeType, ctxType, n.TypeArguments);
     }
 
+    /// <summary>Constructing a mixin applied to a class takes the class's arguments and gives both instance types.</summary>
+    private List<SignatureSymbol>? MixinSignatures(TypeSymbol t)
+    {
+        var mixin = t.Types.FirstOrDefault(x => x.InstanceType?.Declaration.MixinBase is not null && x.ConstructSignatures.Count > 0);
+        if (mixin is null)
+        {
+            return null;
+        }
+
+        var added = mixin.ConstructSignatures[0].ReturnType;
+        var result = t.Types.Where(x => !ReferenceEquals(x, mixin)).SelectMany(x => x.ConstructSignatures).Select(s => new SignatureSymbol
+        {
+            TypeParameters = s.TypeParameters, Parameters = s.Parameters, Span = s.Span, ReturnThunk = () => Store.Intersection(s.ReturnType, added),
+        }).ToList();
+        return result.Count == 0 ? null : result;
+    }
+
     private IReadOnlyList<SignatureSymbol>? CallSignaturesOf(TypeSymbol t, Node at, bool isNew)
     {
         var parts = Store.Constituents(t);
@@ -606,6 +630,11 @@ internal sealed partial class ModuleChecker
             var ap = p.Kind == TypeKind.TypeParameter ? (p.Constraint ?? Store.Unknown) : p;
             var target = Store.Apparent(ap) is { } a && ap.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class) ? a : ap;
             var sigs = isNew ? target.ConstructSignatures : target.CallSignatures;
+            if (isNew && target.Kind == TypeKind.Intersection && MixinSignatures(target) is { } mixed)
+            {
+                sigs = mixed;
+            }
+
             if (sigs.Count == 0 && target.Kind == TypeKind.Intersection)
             {
                 sigs = target.Types.SelectMany(x => isNew ? x.ConstructSignatures : x.CallSignatures).ToList();

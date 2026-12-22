@@ -908,7 +908,7 @@ public sealed partial class TypeStore
                         OptionalModifier = mi.OptionalModifier,
                         Source = mi.Source is null ? null : Substitute(mi.Source, m),
                     };
-                    return MappedType(info, t.OuterTypeParameters.Where(o => m.Get(o) is null).ToList());
+                    return MappedType(info, RemainingOuter(t.OuterTypeParameters, m));
                 }
 
             case TypeKind.Object:
@@ -924,7 +924,7 @@ public sealed partial class TypeStore
                     {
                         Origin = origin,
                         Mapper = mapper,
-                        OuterTypeParameters = RemainingOuter(origin.OuterTypeParameters, m),
+                        OuterTypeParameters = RemainingOuter(t.OuterTypeParameters, m),
                         IsFreshObject = false,
                         InstanceType = t.InstanceType,
                         Doc = t.Doc,
@@ -971,7 +971,7 @@ public sealed partial class TypeStore
                 }
 
                 return;
-            case TypeKind.Object:
+            case TypeKind.Object or TypeKind.Mapped:
                 foreach (var o in t.OuterTypeParameters)
                 {
                     if (!into.Contains(o))
@@ -1310,11 +1310,17 @@ public sealed partial class TypeStore
             return null;
         }
 
+        // the properties to carry over are not all known yet
+        if (info.Source is { IsGeneric: true, Kind: TypeKind.Intersection })
+        {
+            return null;
+        }
+
         var keys = Constituents(constraint);
         bool remap = info.NameType is not null;
 
         // `keyof` a type with an index signature is just `string`, but mapping over that type keeps its declared properties too
-        if (info.Source is { IsGeneric: false, Kind: TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Intersection } over
+        if (info.Source is { Kind: TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Intersection } over
             && keys.Any(k => k.Kind == TypeKind.String))
         {
             keys = [.. DeclaredNames(over).Select(n => Literal(n)), .. keys];
@@ -1426,7 +1432,7 @@ public sealed partial class TypeStore
         {
             var (key, from) = named[name];
             // modifiers come from the property the key was read from, under its old name
-            var srcProp = info.Source is { } s2 && !s2.IsGeneric && LiteralText(key) is { } old ? FindProperty(s2, old) : null;
+            var srcProp = info.Source is { } s2 && (!s2.IsGeneric || s2.Kind is TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Intersection) && LiteralText(key) is { } old ? FindProperty(s2, old) : null;
             var tmpl = info.Template;
             bool optional = info.OptionalModifier switch { "?" or "+?" => true, "-?" => false, _ => srcProp?.IsOptional ?? false };
             bool isReadonly = info.ReadonlyModifier switch { "readonly" or "+readonly" => true, "-readonly" => false, _ => srcProp?.IsReadonly ?? false };
