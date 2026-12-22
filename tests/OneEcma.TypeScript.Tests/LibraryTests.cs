@@ -183,6 +183,19 @@ public sealed class LibraryTests
         }
     }
 
+    private sealed class Augmenting : TypeScriptExtension
+    {
+        public override string GlobalDeclarations => "interface Uint8Array { checksum(): number; } interface Date { quarter(): number; }";
+    }
+
+    [Fact]
+    public void A_host_adds_members_to_built_in_types()
+    {
+        var cell = new ReplEnvironment(new TypeUniverse(new Augmenting())).CheckCell(
+            "new Uint8Array(2).checksum() + new Date().quarter() + new Uint8Array(2).length", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
+    }
+
     [Fact]
     public void Host_apis_are_declared_only_when_the_host_names_them()
     {

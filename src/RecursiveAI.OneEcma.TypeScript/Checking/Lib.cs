@@ -2,13 +2,13 @@ namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
 /// <summary>
 /// The built-in declarations of the language, written from ECMA-262 and parsed by the front-end's own parser when a universe is
-/// created. What the engine provides is declared here and nothing else: a test compares the two. <c>Intl</c> and <c>Temporal</c>
-/// are parsed on first use, and the things only a host can provide are separate sets (see <see cref="HostApiSet"/>).
+/// created. What the engine provides is declared here and nothing else: a test compares the two. <c>Intl</c> and <c>Temporal</c>,
+/// the buffers and each typed array are parsed on first use, and the things only a host can provide are separate sets (see <see cref="HostApiSet"/>).
 /// </summary>
 internal static partial class LibSource
 {
     /// <summary>Everything every module sees.</summary>
-    public static string Text => Language + Collections + Binary + Utilities;
+    public static string Text => Language + Collections + Utilities;
 
     private const string Language = """
         type PropertyKey = string | number | symbol;

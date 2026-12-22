@@ -1,11 +1,25 @@
-using System.Text;
-
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
 /// <summary>Buffers, the typed arrays (one template for all of them), DataView and Atomics.</summary>
 internal static partial class LibSource
 {
-    private static string Binary { get; } = BuildBinary();
+    /// <summary>A part of the library that is parsed when a program first names something in it, so that others do not pay for it.</summary>
+    public sealed record Part(string[] Names, string Source);
+
+    public static IReadOnlyList<Part> LazyParts { get; } =
+    [
+        new(["ArrayBuffer", "ArrayBufferConstructor", "SharedArrayBuffer", "SharedArrayBufferConstructor", "ArrayBufferLike", "ArrayBufferView",
+            "DataView", "DataViewConstructor", "IntegerTypedArray", "BigIntTypedArray", "Atomics"], Buffers),
+        .. ((string[])["Int8", "Uint8", "Uint8Clamped", "Int16", "Uint16", "Int32", "Uint32", "Float16", "Float32", "Float64", "BigInt64", "BigUint64"]).Select(TypedArrayPart),
+    ];
+
+    private static Part TypedArrayPart(string kind)
+    {
+        string name = kind + "Array";
+        string element = kind.StartsWith("Big", StringComparison.Ordinal) ? "bigint" : "number";
+        string text = TypedArray.Replace("$N", name, StringComparison.Ordinal).Replace("$E", element, StringComparison.Ordinal);
+        return new([name, name + "Constructor"], name == "Uint8Array" ? text + Base64 : text);
+    }
 
     private const string Buffers = """
         interface ArrayBuffer {
@@ -163,16 +177,4 @@ internal static partial class LibSource
         }
 
         """;
-
-    private static string BuildBinary()
-    {
-        var text = new StringBuilder(Buffers);
-        foreach (var name in (string[])["Int8", "Uint8", "Uint8Clamped", "Int16", "Uint16", "Int32", "Uint32", "Float16", "Float32", "Float64", "BigInt64", "BigUint64"])
-        {
-            string element = name.StartsWith("Big", StringComparison.Ordinal) ? "bigint" : "number";
-            text.Append(TypedArray.Replace("$N", name + "Array", StringComparison.Ordinal).Replace("$E", element, StringComparison.Ordinal));
-        }
-
-        return text.Append(Base64).ToString();
-    }
 }
