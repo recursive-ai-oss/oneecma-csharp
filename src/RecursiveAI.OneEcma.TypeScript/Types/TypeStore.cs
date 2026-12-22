@@ -1,0 +1,1290 @@
+using RecursiveAI.OneEcma.TypeScript.Syntax;
+
+namespace RecursiveAI.OneEcma.TypeScript.Types;
+
+/// <summary>Creates, interns and relates <see cref="TypeSymbol"/>s. One store per <see cref="Checking.TypeUniverse"/>; not thread-safe.</summary>
+public sealed partial class TypeStore
+{
+    private int _nextId = 1;
+    private readonly Dictionary<string, TypeSymbol> _intern = [];
+
+    public TypeSymbol Any { get; }
+    public TypeSymbol Unknown { get; }
+    public TypeSymbol Never { get; }
+    public TypeSymbol Void { get; }
+    public TypeSymbol Undefined { get; }
+    public TypeSymbol Null { get; }
+    public TypeSymbol String { get; }
+    public TypeSymbol Number { get; }
+    public TypeSymbol BigInt { get; }
+    public TypeSymbol Symbol { get; }
+    public TypeSymbol NonPrimitive { get; }
+    public TypeSymbol True { get; }
+    public TypeSymbol False { get; }
+    public TypeSymbol Boolean { get; }
+
+    /// <summary>Result of an expression that already produced a diagnostic; assignable both ways so errors do not cascade.</summary>
+    public TypeSymbol Error { get; }
+
+    /// <summary>`{}`.</summary>
+    public TypeSymbol EmptyObject { get; }
+
+    /// <summary>Resolves a global interface or class by name (set by the universe once the lib is bound).</summary>
+    internal Func<string, TypeSymbol?> GlobalType { get; set; } = _ => null;
+
+    public TypeStore()
+    {
+        Any = Prim(TypeKind.Any);
+        Unknown = Prim(TypeKind.Unknown);
+        Never = Prim(TypeKind.Never);
+        Void = Prim(TypeKind.Void);
+        Undefined = Prim(TypeKind.Undefined);
+        Null = Prim(TypeKind.Null);
+        String = Prim(TypeKind.String);
+        Number = Prim(TypeKind.Number);
+        BigInt = Prim(TypeKind.BigInt);
+        Symbol = Prim(TypeKind.Symbol);
+        NonPrimitive = Prim(TypeKind.NonPrimitive);
+        False = Literal(false);
+        True = Literal(true);
+        Boolean = Union([False, True]);
+        Boolean.DisplayName = "boolean";
+        Error = new TypeSymbol(this, _nextId++, TypeKind.Any) { IsError = true };
+        EmptyObject = NewObject([], [], [], null, null, []);
+    }
+
+    private TypeSymbol Prim(TypeKind k) => new(this, _nextId++, k);
+
+    internal TypeSymbol Create(TypeKind kind) => new(this, _nextId++, kind);
+
+    // ---------- literals ----------
+
+    public TypeSymbol Literal(string s, bool fresh = false) => InternLiteral(TypeKind.StringLiteral, "s:" + s, s, fresh);
+
+    public TypeSymbol Literal(double d, bool fresh = false) => InternLiteral(TypeKind.NumberLiteral, "n:" + d.ToString("R", System.Globalization.CultureInfo.InvariantCulture), d, fresh);
+
+    public TypeSymbol Literal(bool b, bool fresh = false) => InternLiteral(TypeKind.BooleanLiteral, b ? "b:1" : "b:0", b, fresh);
+
+    public TypeSymbol BigIntLiteral(string digits, bool fresh = false) => InternLiteral(TypeKind.BigIntLiteral, "g:" + digits, digits, fresh);
+
+    private TypeSymbol InternLiteral(TypeKind kind, string key, object value, bool fresh)
+    {
+        if (fresh)
+        {
+            key += "!";
+        }
+
+        if (!_intern.TryGetValue(key, out var t))
+        {
+            t = new TypeSymbol(this, _nextId++, kind) { Value = value, IsFresh = fresh };
+            _intern[key] = t;
+        }
+
+        return t;
+    }
+
+    /// <summary>Widening ("fresh") version of a literal or enum member.</summary>
+    public TypeSymbol Fresh(TypeSymbol t)
+    {
+        if (t.IsFresh)
+        {
+            return t;
+        }
+
+        switch (t.Kind)
+        {
+            case TypeKind.StringLiteral: return Literal((string)t.Value!, true);
+            case TypeKind.NumberLiteral: return Literal((double)t.Value!, true);
+            case TypeKind.BooleanLiteral: return Literal((bool)t.Value!, true);
+            case TypeKind.BigIntLiteral: return BigIntLiteral((string)t.Value!, true);
+            case TypeKind.EnumMember:
+                {
+                    string key = "fresh:" + t.Id;
+                    if (!_intern.TryGetValue(key, out var f))
+                    {
+                        f = new TypeSymbol(this, _nextId++, TypeKind.EnumMember)
+                        {
+                            Name = t.Name, Value = t.Value, Target = t.Target, IsFresh = true, Span = t.Span, Doc = t.Doc,
+                        };
+                        _intern[key] = f;
+                        _regularOf[f.Id] = t;
+                    }
+
+                    return f;
+                }
+        }
+
+        return t;
+    }
+
+    private readonly Dictionary<int, TypeSymbol> _regularOf = [];
+
+    public TypeSymbol Regular(TypeSymbol t)
+    {
+        if (!t.IsFresh)
+        {
+            return t;
+        }
+
+        return t.Kind switch
+        {
+            TypeKind.StringLiteral => Literal((string)t.Value!),
+            TypeKind.NumberLiteral => Literal((double)t.Value!),
+            TypeKind.BooleanLiteral => Literal((bool)t.Value!),
+            TypeKind.BigIntLiteral => BigIntLiteral((string)t.Value!),
+            TypeKind.EnumMember => _regularOf.TryGetValue(t.Id, out var r) ? r : t,
+            _ => t,
+        };
+    }
+
+    /// <summary>Removes literal freshness from a type: `let x = "a"` is `string`; unions widen member-wise.</summary>
+    public TypeSymbol Widen(TypeSymbol t)
+    {
+        if (t.IsFresh)
+        {
+            return t.Kind switch
+            {
+                TypeKind.StringLiteral => String,
+                TypeKind.NumberLiteral => Number,
+                TypeKind.BooleanLiteral => Boolean,
+                TypeKind.BigIntLiteral => BigInt,
+                TypeKind.EnumMember => t.Target ?? t,
+                _ => t,
+            };
+        }
+
+        if (t.Kind == TypeKind.Union && t.Types.Any(m => m.IsFresh))
+        {
+            return Union(t.Types.Select(Widen));
+        }
+
+        return t;
+    }
+
+    /// <summary>`"a"` becomes `string`, `1` becomes `number`; other types unchanged.</summary>
+    public TypeSymbol BaseOf(TypeSymbol t) => t.Kind switch
+    {
+        TypeKind.StringLiteral => String,
+        TypeKind.NumberLiteral => Number,
+        TypeKind.BooleanLiteral => Boolean,
+        TypeKind.BigIntLiteral => BigInt,
+        TypeKind.EnumMember => t.Value is string ? String : Number,
+        TypeKind.Enum => t.Types.Count > 0 && t.Types[0].Value is string ? String : Number,
+        _ => t,
+    };
+
+    // ---------- unions & intersections ----------
+
+    public TypeSymbol Union(IEnumerable<TypeSymbol> types)
+    {
+        var flat = new List<TypeSymbol>();
+        bool unknown = false, any = false, error = false;
+        void Add(TypeSymbol t)
+        {
+            switch (t.Kind)
+            {
+                case TypeKind.Union: foreach (var m in t.Types) { Add(m); } return;
+                case TypeKind.Never: return;
+                case TypeKind.Any: any = true; error |= t.IsError; return;
+                case TypeKind.Unknown: unknown = true; return;
+                case TypeKind.Enum when t.Types.Count > 0: flat.Add(t); return;
+            }
+
+            flat.Add(t);
+        }
+
+        foreach (var t in types)
+        {
+            Add(t);
+        }
+
+        if (any)
+        {
+            return error ? Error : Any;
+        }
+
+        if (unknown)
+        {
+            return Unknown;
+        }
+
+        // dedupe: a fresh and a regular literal are the same member; keep the first seen
+        var seen = new HashSet<int>();
+        var members = new List<TypeSymbol>();
+        foreach (var t in flat)
+        {
+            if (seen.Add(Regular(t).Id))
+            {
+                members.Add(t);
+            }
+        }
+
+        // drop literals subsumed by their primitive
+        bool hasString = members.Any(m => m.Kind == TypeKind.String), hasNumber = members.Any(m => m.Kind == TypeKind.Number), hasBig = members.Any(m => m.Kind == TypeKind.BigInt);
+        members.RemoveAll(m => (m.Kind == TypeKind.StringLiteral && hasString) || (m.Kind == TypeKind.NumberLiteral && hasNumber) || (m.Kind == TypeKind.BigIntLiteral && hasBig));
+
+        // a full set of enum members collapses to the enum
+        foreach (var g in members.Where(m => m.Kind == TypeKind.EnumMember && m.Target is not null).GroupBy(m => m.Target!).ToList())
+        {
+            if (g.Select(m => Regular(m).Id).Distinct().Count() == g.Key.Types.Count)
+            {
+                int first = members.IndexOf(g.First());
+                members.RemoveAll(m => m.Kind == TypeKind.EnumMember && ReferenceEquals(m.Target, g.Key));
+                members.Insert(Math.Min(first, members.Count), g.Key);
+            }
+        }
+
+        if (members.Count == 0)
+        {
+            return Never;
+        }
+
+        if (members.Count == 1)
+        {
+            return members[0];
+        }
+
+        members.Sort((a, b) => a.Id.CompareTo(b.Id)); // TS orders union members by type id; keep that so printed types match
+        string key = "u:" + string.Join(",", members.Select(m => m.Id));
+        if (!_intern.TryGetValue(key, out var u))
+        {
+            u = new TypeSymbol(this, _nextId++, TypeKind.Union) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
+            _intern[key] = u;
+        }
+
+        return u;
+    }
+
+    /// <summary>An empty stand-in for a recursive alias; <see cref="TypeSymbol.BecomeCopyOf"/> fills it once the alias body exists.</summary>
+    internal TypeSymbol NewPlaceholder(string name) => new(this, _nextId++, TypeKind.Union) { DisplayName = name };
+
+    public TypeSymbol Union(params TypeSymbol[] types) => Union((IEnumerable<TypeSymbol>)types);
+
+    public TypeSymbol Intersection(IEnumerable<TypeSymbol> types)
+    {
+        var members = new List<TypeSymbol>();
+        void Add(TypeSymbol t)
+        {
+            if (t.Kind == TypeKind.Intersection)
+            {
+                foreach (var m in t.Types) { Add(m); }
+            }
+            else if (t.Kind != TypeKind.Unknown && !members.Contains(t))
+            {
+                members.Add(t);
+            }
+        }
+
+        foreach (var t in types)
+        {
+            Add(t);
+        }
+
+        if (members.Any(m => m.Kind == TypeKind.Never))
+        {
+            return Never;
+        }
+
+        if (members.Any(m => m.Kind == TypeKind.Any))
+        {
+            return members.Any(m => m.IsError) ? Error : Any;
+        }
+
+        // two different primitives (or literals) can have no value in common
+        var prims = members.Where(m => m.Kind is TypeKind.String or TypeKind.Number or TypeKind.BigInt or TypeKind.Symbol or TypeKind.Null or TypeKind.Undefined or TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral).ToList();
+        for (int i = 0; i < prims.Count; i++)
+        {
+            for (int j = i + 1; j < prims.Count; j++)
+            {
+                if (!(IsAssignable(prims[i], prims[j]) || IsAssignable(prims[j], prims[i])))
+                {
+                    return Never;
+                }
+            }
+        }
+
+        if (prims.Count > 1)
+        {
+            // keep the narrowest primitive
+            var narrow = prims.First(p => prims.All(q => IsAssignable(p, q)));
+            members.RemoveAll(m => prims.Contains(m) && !ReferenceEquals(m, narrow));
+        }
+
+        if (members.Count == 0)
+        {
+            return Unknown;
+        }
+
+        if (members.Count == 1)
+        {
+            return members[0];
+        }
+
+        // distribute over unions: (A | B) & C = (A & C) | (B & C)
+        var un = members.FirstOrDefault(m => m.Kind == TypeKind.Union);
+        if (un is not null)
+        {
+            var rest = members.Where(m => !ReferenceEquals(m, un)).ToList();
+            return Union(un.Types.Select(u => Intersection([u, .. rest])));
+        }
+
+        string key = "i:" + string.Join(",", members.Select(m => m.Id));
+        if (!_intern.TryGetValue(key, out var r))
+        {
+            r = new TypeSymbol(this, _nextId++, TypeKind.Intersection) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
+            _intern[key] = r;
+        }
+
+        return r;
+    }
+
+    public TypeSymbol Intersection(params TypeSymbol[] types) => Intersection((IEnumerable<TypeSymbol>)types);
+
+    /// <summary>The members of a union or enum, or the type itself.</summary>
+    public IReadOnlyList<TypeSymbol> Constituents(TypeSymbol t) => t.Kind switch
+    {
+        TypeKind.Union => t.Types.SelectMany(Constituents).ToList(),
+        TypeKind.Enum when t.Types.Count > 0 => t.Types,
+        _ => [t],
+    };
+
+    // ---------- tuples, arrays, promises ----------
+
+    public TypeSymbol Tuple(IReadOnlyList<TypeSymbol> elements, IReadOnlyList<TupleElementInfo>? infos = null, bool isReadonly = false)
+    {
+        infos ??= elements.Select(_ => new TupleElementInfo(null, false, false)).ToList();
+        string key = "t:" + (isReadonly ? "r" : "") + string.Join(",", elements.Select((e, i) => e.Id + (infos[i].IsOptional ? "?" : "") + (infos[i].IsRest ? "*" : "") + (infos[i].Name is { } n ? "@" + n : "")));
+        if (!_intern.TryGetValue(key, out var t))
+        {
+            t = new TypeSymbol(this, _nextId++, TypeKind.Tuple) { Types = elements, TupleElements = infos, IsReadonlyTuple = isReadonly, IsGeneric = elements.Any(e => e.IsGeneric) };
+            _intern[key] = t;
+        }
+
+        return t;
+    }
+
+    private TypeSymbol GlobalOrThrow(string name) => GlobalType(name) ?? throw new InvalidOperationException($"built-in type '{name}' is not available");
+
+    public TypeSymbol ArrayOf(TypeSymbol element) => Reference(GlobalOrThrow("Array"), [element]);
+
+    public TypeSymbol ReadonlyArrayOf(TypeSymbol element) => Reference(GlobalOrThrow("ReadonlyArray"), [element]);
+
+    public TypeSymbol PromiseOf(TypeSymbol t) => Reference(GlobalOrThrow("Promise"), [t]);
+
+    internal bool IsArrayReference(TypeSymbol t) => t.Target is { Name: "Array" or "ReadonlyArray" } && t.TypeArguments.Count == 1 && t.Target.ModulePath == "lib";
+
+    internal bool IsReadonlyArrayReference(TypeSymbol t) => t.Target is { Name: "ReadonlyArray" } && t.Target.ModulePath == "lib";
+
+    // ---------- references ----------
+
+    /// <summary>`Target&lt;args&gt;` for a generic interface or class. A non-generic declaration is returned as is.</summary>
+    public TypeSymbol Reference(TypeSymbol target, IReadOnlyList<TypeSymbol> args)
+    {
+        if (target.TypeParameters.Count == 0 || args.Count == 0)
+        {
+            return target;
+        }
+
+        // identity instantiation (class C<T> referring to itself as C<T>) is the declaration's own "self" reference
+        string key = "r:" + target.Id + ":" + string.Join(",", args.Select(a => a.Id));
+        if (!_intern.TryGetValue(key, out var r))
+        {
+            r = new TypeSymbol(this, _nextId++, target.Kind)
+            {
+                Target = target,
+                TypeArguments = args,
+                Name = target.Name,
+                Span = target.Span,
+                Doc = target.Doc,
+                ModulePath = target.ModulePath,
+                IsAbstract = target.IsAbstract,
+                IsGeneric = args.Any(a => a.IsGeneric),
+                UsesThisType = target.UsesThisType,
+            };
+            var mapper = new TypeMapper(target.TypeParameters, args);
+            r.Mapper = mapper;
+            r.Resolver = self => InstantiateInto(self, target, mapper);
+            _intern[key] = r;
+        }
+
+        return r;
+    }
+
+    private void InstantiateInto(TypeSymbol self, TypeSymbol origin, TypeMapper mapper)
+    {
+        origin.Resolve();
+        self.OwnMembersRaw = origin.OwnMembersRaw.Select(m => SubstituteMember(m, mapper)).ToList();
+        self.CallSigsRaw = origin.CallSigsRaw.Select(s => SubstituteSignature(s, mapper)).ToList();
+        self.ConstructSigsRaw = origin.ConstructSigsRaw.Select(s => SubstituteSignature(s, mapper)).ToList();
+        self.BaseTypesRaw = origin.BaseTypesRaw.Select(b => Substitute(b, mapper)).ToList();
+        self.StringIndexRaw = origin.StringIndexRaw is { } si ? new IndexInfo(si.KeyType, Substitute(si.ValueType, mapper), si.IsReadonly) : null;
+        self.NumberIndexRaw = origin.NumberIndexRaw is { } ni ? new IndexInfo(ni.KeyType, Substitute(ni.ValueType, mapper), ni.IsReadonly) : null;
+    }
+
+    // ---------- object types ----------
+
+    public TypeSymbol NewObject(IReadOnlyList<MemberSymbol> members, IReadOnlyList<SignatureSymbol> calls, IReadOnlyList<SignatureSymbol> ctors, IndexInfo? stringIndex, IndexInfo? numberIndex, IReadOnlyList<TypeSymbol> outerTypeParams)
+    {
+        var t = new TypeSymbol(this, _nextId++, TypeKind.Object)
+        {
+            OwnMembersRaw = members, CallSigsRaw = calls, ConstructSigsRaw = ctors, StringIndexRaw = stringIndex, NumberIndexRaw = numberIndex,
+            OuterTypeParameters = outerTypeParams, IsGeneric = outerTypeParams.Count > 0,
+        };
+        return t;
+    }
+
+    public TypeSymbol FunctionOf(SignatureSymbol sig, IReadOnlyList<TypeSymbol>? outer = null) => NewObject([], [sig], [], null, null, outer ?? []);
+
+    public TypeSymbol NewTypeParameter(string name, bool isThis = false)
+    {
+        var t = new TypeSymbol(this, _nextId++, TypeKind.TypeParameter) { Name = name, IsGeneric = true, IsThisType = isThis };
+        return t;
+    }
+
+    public TypeSymbol KeyOf(TypeSymbol operand)
+    {
+        var ev = EvaluateKeyOf(operand);
+        if (ev is not null)
+        {
+            return ev;
+        }
+
+        string key = "k:" + operand.Id;
+        if (!_intern.TryGetValue(key, out var t))
+        {
+            t = new TypeSymbol(this, _nextId++, TypeKind.KeyOf) { Operand = operand, IsGeneric = true };
+            _intern[key] = t;
+        }
+
+        return t;
+    }
+
+    public TypeSymbol IndexedAccess(TypeSymbol obj, TypeSymbol index)
+    {
+        var ev = EvaluateIndexedAccess(obj, index);
+        if (ev is not null)
+        {
+            return ev;
+        }
+
+        string key = "x:" + obj.Id + ":" + index.Id;
+        if (!_intern.TryGetValue(key, out var t))
+        {
+            t = new TypeSymbol(this, _nextId++, TypeKind.IndexedAccess) { Operand = obj, Index = index, IsGeneric = true };
+            _intern[key] = t;
+        }
+
+        return t;
+    }
+
+    public TypeSymbol Conditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive)
+    {
+        var ev = EvaluateConditional(check, ext, whenTrue, whenFalse, distributive);
+        if (ev is not null)
+        {
+            return ev;
+        }
+
+        string key = "c:" + check.Id + ":" + ext.Id + ":" + whenTrue.Id + ":" + whenFalse.Id + (distributive ? "d" : "");
+        if (!_intern.TryGetValue(key, out var t))
+        {
+            t = new TypeSymbol(this, _nextId++, TypeKind.Conditional)
+            {
+                Operand = check, Index = ext, TrueType = whenTrue, FalseType = whenFalse, IsDistributive = distributive, IsGeneric = true,
+            };
+            _intern[key] = t;
+        }
+
+        return t;
+    }
+
+    internal TypeSymbol MappedType(MappedInfo info, IReadOnlyList<TypeSymbol> outer)
+    {
+        var ev = EvaluateMapped(info, outer);
+        if (ev is not null)
+        {
+            return ev;
+        }
+
+        return new TypeSymbol(this, _nextId++, TypeKind.Mapped) { Mapped = info, IsGeneric = true, OuterTypeParameters = outer };
+    }
+
+    internal MappedInfo? MappedSource { get; }
+
+    // ---------- members ----------
+
+    internal MemberSymbol SubstituteMember(MemberSymbol m, TypeMapper mapper) => m.Clone(() => Substitute(m.Type, mapper));
+
+    internal SignatureSymbol SubstituteSignature(SignatureSymbol s, TypeMapper mapper)
+    {
+        var tps = s.TypeParameters;
+        if (tps.Count > 0 && !mapper.IsEmpty && tps.Any(tp => (tp.Constraint?.IsGeneric ?? false) || (tp.Default?.IsGeneric ?? false)))
+        {
+            // the signature's own type parameters mention the outer ones in their constraints: clone them
+            var fresh = tps.Select(tp => NewTypeParameter(tp.Name!)).ToList();
+            var m2 = mapper;
+            for (int i = 0; i < tps.Count; i++)
+            {
+                m2 = m2.With(tps[i], fresh[i]);
+            }
+
+            for (int i = 0; i < tps.Count; i++)
+            {
+                fresh[i].Constraint = tps[i].Constraint is { } c ? Substitute(c, m2) : null;
+                fresh[i].Default = tps[i].Default is { } d ? Substitute(d, m2) : null;
+            }
+
+            var inner = SubstituteSignature(new SignatureSymbol
+            {
+                TypeParameters = [], Parameters = s.Parameters, ThisType = s.ThisType, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync, Doc = s.Doc, Span = s.Span,
+                ReturnThunk = () => s.ReturnType,
+            }, m2);
+            inner.TypeParameters = fresh;
+            return inner;
+        }
+
+        var res = new SignatureSymbol
+        {
+            TypeParameters = s.TypeParameters,
+            Parameters = s.Parameters.Select(p => new ParameterSymbol(p.Name, Substitute(p.Type, mapper), p.IsOptional, p.IsRest, p.Description)).ToList(),
+            ThisType = s.ThisType is null ? null : Substitute(s.ThisType, mapper),
+            Predicate = s.Predicate is null ? null : new TypePredicateInfo { ParameterIndex = s.Predicate.ParameterIndex, IsAsserts = s.Predicate.IsAsserts, Type = s.Predicate.Type is null ? null : Substitute(s.Predicate.Type, mapper) },
+            IsMethod = s.IsMethod,
+            IsAsync = s.IsAsync,
+            Doc = s.Doc,
+            Span = s.Span,
+        };
+        res.ReturnThunk = () => Substitute(s.ReturnType, mapper);
+        return res;
+    }
+
+    /// <summary>Own and inherited members of an object-like type, own first.</summary>
+    internal IReadOnlyDictionary<string, MemberSymbol> AllMembers(TypeSymbol t)
+    {
+        if (t.AllMembersCache is { } c)
+        {
+            return c;
+        }
+
+        var dict = new Dictionary<string, MemberSymbol>();
+        t.AllMembersCache = dict; // guards against cycles in malformed hierarchies
+        if (t.Kind is TypeKind.Interface or TypeKind.Class or TypeKind.Object)
+        {
+            foreach (var m in t.OwnMembers)
+            {
+                dict[m.Name] = m;
+            }
+
+            foreach (var b in t.BaseTypes)
+            {
+                if (b.Kind == TypeKind.Any)
+                {
+                    continue;
+                }
+
+                foreach (var kv in AllMembers(b))
+                {
+                    dict.TryAdd(kv.Key, kv.Value);
+                }
+            }
+        }
+        else if (t.Kind == TypeKind.Enum)
+        {
+            // the enum type itself has the members of its primitive
+        }
+
+        return dict;
+    }
+
+    // ---------- type parameters ----------
+
+    public TypeSymbol? BaseConstraint(TypeSymbol t, int depth = 0)
+    {
+        if (depth > 8)
+        {
+            return null;
+        }
+
+        switch (t.Kind)
+        {
+            case TypeKind.TypeParameter:
+                return t.Constraint is { } c ? (BaseConstraint(c, depth + 1) ?? c) : null;
+            case TypeKind.KeyOf:
+                return Union(String, Number, Symbol);
+            case TypeKind.IndexedAccess:
+                {
+                    var o = BaseConstraint(t.Operand!, depth + 1) ?? t.Operand!;
+                    var i = BaseConstraint(t.Index!, depth + 1) ?? t.Index!;
+                    var r = EvaluateIndexedAccess(o, i);
+                    return r;
+                }
+
+            case TypeKind.Conditional:
+                return Union(t.TrueType!, t.FalseType!);
+        }
+
+        return null;
+    }
+
+    public bool ContainsTypeParameter(TypeSymbol t) => t.IsGeneric;
+
+    // ---------- substitution ----------
+
+    internal TypeSymbol Substitute(TypeSymbol t, TypeMapper m)
+    {
+        if (m.IsEmpty || !t.IsGeneric)
+        {
+            return t;
+        }
+
+        if (t.AliasInstantiate is { } instantiate)
+        {
+            var mapped = t.AliasArgs!.Select(a => Substitute(a, m)).ToList();
+            return mapped.Zip(t.AliasArgs!).All(p => ReferenceEquals(p.First, p.Second)) ? t : instantiate(mapped);
+        }
+
+        switch (t.Kind)
+        {
+            case TypeKind.TypeParameter:
+                return m.Get(t) ?? t;
+            case TypeKind.Union:
+                return Union(t.Types.Select(x => Substitute(x, m)));
+            case TypeKind.Intersection:
+                return Intersection(t.Types.Select(x => Substitute(x, m)));
+            case TypeKind.Tuple:
+                return Tuple(t.Types.Select(x => Substitute(x, m)).ToList(), t.TupleElements, t.IsReadonlyTuple);
+            case TypeKind.Interface:
+            case TypeKind.Class:
+                return t.Target is null ? t : Reference(t.Target, t.TypeArguments.Select(a => Substitute(a, m)).ToList());
+            case TypeKind.KeyOf:
+                return KeyOf(Substitute(t.Operand!, m));
+            case TypeKind.IndexedAccess:
+                return IndexedAccess(Substitute(t.Operand!, m), Substitute(t.Index!, m));
+            case TypeKind.Conditional:
+                {
+                    if (t.IntrinsicName is { } iname)
+                    {
+                        return Intrinsic(iname, Substitute(t.Operand!, m));
+                    }
+
+                    // distributive: `T extends U ? X : Y` with T := A | B is evaluated per member of the union
+                    if (t.IsDistributive && t.Operand!.Kind == TypeKind.TypeParameter && m.Get(t.Operand) is { } bound)
+                    {
+                        var parts = Constituents(bound);
+                        if (bound.Kind == TypeKind.Never)
+                        {
+                            return Never;
+                        }
+
+                        if (parts.Count > 1)
+                        {
+                            return Union(parts.Select(part => Substitute(t, m.Replace(t.Operand, part))));
+                        }
+                    }
+
+                    return Conditional(Substitute(t.Operand!, m), Substitute(t.Index!, m), Substitute(t.TrueType!, m), Substitute(t.FalseType!, m), t.IsDistributive);
+                }
+
+            case TypeKind.Mapped:
+                {
+                    var mi = t.Mapped!;
+                    var info = new MappedInfo
+                    {
+                        Parameter = mi.Parameter,
+                        Constraint = Substitute(mi.Constraint, m),
+                        Template = Substitute(mi.Template, m),
+                        ReadonlyModifier = mi.ReadonlyModifier,
+                        OptionalModifier = mi.OptionalModifier,
+                        Source = mi.Source is null ? null : Substitute(mi.Source, m),
+                    };
+                    return MappedType(info, t.OuterTypeParameters.Where(o => m.Get(o) is null).ToList());
+                }
+
+            case TypeKind.Object:
+                {
+                    if (!m.Mentions(t.OuterTypeParameters))
+                    {
+                        return t;
+                    }
+
+                    var origin = t.Origin ?? t;
+                    var mapper = t.Mapper is null ? m : Compose(t.Mapper, m);
+                    var r = new TypeSymbol(this, _nextId++, TypeKind.Object)
+                    {
+                        Origin = origin,
+                        Mapper = mapper,
+                        OuterTypeParameters = RemainingOuter(origin.OuterTypeParameters, m),
+                        IsFreshObject = false,
+                        InstanceType = t.InstanceType,
+                        Doc = t.Doc,
+                        Span = t.Span,
+                    };
+                    r.IsGeneric = r.OuterTypeParameters.Count > 0 || mapper.To.Any(x => x.IsGeneric);
+                    r.Resolver = self => InstantiateInto(self, origin, mapper);
+                    return r;
+                }
+        }
+
+        return t;
+    }
+
+    /// <summary>Outer type parameters left after mapping: the unmapped ones plus the free parameters of what the mapped ones became (a fresh clone of a method's own parameter stays substitutable later).</summary>
+    private static List<TypeSymbol> RemainingOuter(IReadOnlyList<TypeSymbol> outer, TypeMapper m)
+    {
+        var result = outer.Where(o => m.Get(o) is null).ToList();
+        foreach (var o in outer)
+        {
+            if (m.Get(o) is { IsGeneric: true } to)
+            {
+                FreeTypeParams(to, result, 0);
+            }
+        }
+
+        return result;
+    }
+
+    private static void FreeTypeParams(TypeSymbol t, List<TypeSymbol> into, int depth)
+    {
+        if (depth > 6 || !t.IsGeneric)
+        {
+            return;
+        }
+
+        switch (t.Kind)
+        {
+            case TypeKind.TypeParameter:
+                if (!into.Contains(t))
+                {
+                    into.Add(t);
+                }
+
+                return;
+            case TypeKind.Object:
+                foreach (var o in t.OuterTypeParameters)
+                {
+                    if (!into.Contains(o))
+                    {
+                        into.Add(o);
+                    }
+                }
+
+                return;
+        }
+
+        foreach (var x in t.Types)
+        {
+            FreeTypeParams(x, into, depth + 1);
+        }
+
+        foreach (var x in t.TypeArguments)
+        {
+            FreeTypeParams(x, into, depth + 1);
+        }
+
+        foreach (var x in new[] { t.Operand, t.Index, t.TrueType, t.FalseType })
+        {
+            if (x is not null)
+            {
+                FreeTypeParams(x, into, depth + 1);
+            }
+        }
+    }
+
+    private TypeMapper Compose(TypeMapper first, TypeMapper second)
+    {
+        var from = new List<TypeSymbol>(first.From);
+        var to = first.To.Select(x => Substitute(x, second)).ToList();
+        for (int i = 0; i < second.From.Count; i++)
+        {
+            if (!from.Contains(second.From[i]))
+            {
+                from.Add(second.From[i]);
+                to.Add(second.To[i]);
+            }
+        }
+
+        return new TypeMapper(from, to);
+    }
+
+    // ---------- deferred type evaluation ----------
+
+    private TypeSymbol? EvaluateKeyOf(TypeSymbol t)
+    {
+        if (t.Kind == TypeKind.Mapped && t.Mapped is { } mi)
+        {
+            return mi.Constraint; // keyof { [P in K]: X } is K
+        }
+
+        if (t.IsGeneric && t.Kind is TypeKind.TypeParameter or TypeKind.IndexedAccess or TypeKind.Conditional or TypeKind.Mapped)
+        {
+            return null;
+        }
+
+        switch (t.Kind)
+        {
+            case TypeKind.Any: return Union(String, Number, Symbol);
+            case TypeKind.Unknown or TypeKind.Never: return Never;
+            case TypeKind.Union:
+                {
+                    // keyof (A | B) = keyof A & keyof B
+                    var parts = t.Types.Select(KeyOf).ToList();
+                    return parts.Any(p => p.IsGeneric) ? null : Intersection(parts);
+                }
+
+            case TypeKind.Intersection:
+                {
+                    var parts = t.Types.Select(KeyOf).ToList();
+                    return parts.Any(p => p.IsGeneric) ? null : Union(parts);
+                }
+
+            case TypeKind.String or TypeKind.StringLiteral or TypeKind.Number or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigInt or TypeKind.Symbol:
+                return KeyOf(ApparentOrSelf(t));
+            case TypeKind.Interface or TypeKind.Class or TypeKind.Object or TypeKind.Tuple or TypeKind.Enum or TypeKind.NonPrimitive:
+                {
+                    if (t.Kind == TypeKind.NonPrimitive)
+                    {
+                        return Never;
+                    }
+
+                    if (t.IsGeneric && t.Kind == TypeKind.Object && t.Origin is null)
+                    {
+                        // members may mention type parameters but their names are known
+                    }
+
+                    var keys = new List<TypeSymbol>();
+                    foreach (var m in AllMembersOf(t).Values)
+                    {
+                        if (!m.IsPrivateName && m.Access == AccessLevel.Public && !m.Name.StartsWith("@@", StringComparison.Ordinal))
+                        {
+                            keys.Add(Literal(m.Name));
+                        }
+                    }
+
+                    if (t.StringIndex is not null)
+                    {
+                        keys.Add(String);
+                        keys.Add(Number);
+                    }
+                    else if (t.NumberIndex is not null || IsArrayReference(t) || t.Kind == TypeKind.Tuple)
+                    {
+                        keys.Add(Number);
+                    }
+
+                    return Union(keys);
+                }
+        }
+
+        return null;
+    }
+
+    private TypeSymbol ApparentOrSelf(TypeSymbol t) => Apparent(t) ?? t;
+
+    private TypeSymbol? EvaluateIndexedAccess(TypeSymbol obj, TypeSymbol index)
+    {
+        if (obj.Kind == TypeKind.Mapped && obj.Mapped is { } mapped && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
+        {
+            return Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [index]));
+        }
+
+        if (obj.Kind == TypeKind.Any)
+        {
+            return obj.IsError ? Error : Any;
+        }
+
+        if (index.Kind == TypeKind.Union)
+        {
+            var parts = new List<TypeSymbol>();
+            foreach (var i in index.Types)
+            {
+                var r = EvaluateIndexedAccess(obj, i);
+                if (r is null)
+                {
+                    return null;
+                }
+
+                parts.Add(r);
+            }
+
+            return Union(parts);
+        }
+
+        if (obj.Kind == TypeKind.Union)
+        {
+            var parts = new List<TypeSymbol>();
+            foreach (var o in obj.Types)
+            {
+                var r = EvaluateIndexedAccess(o, index);
+                if (r is null)
+                {
+                    return null;
+                }
+
+                parts.Add(r);
+            }
+
+            return Union(parts);
+        }
+
+        if (index.IsGeneric || obj.Kind is TypeKind.TypeParameter or TypeKind.IndexedAccess or TypeKind.KeyOf or TypeKind.Conditional or TypeKind.Mapped || (obj.IsGeneric && obj.Kind is TypeKind.Intersection))
+        {
+            return null;
+        }
+
+        if (obj.Kind == TypeKind.Tuple)
+        {
+            if (index.Kind == TypeKind.StringLiteral && double.TryParse((string)index.Value!, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out double sd))
+            {
+                index = Literal(sd);
+            }
+
+            if (index.Kind == TypeKind.NumberLiteral && (double)index.Value! is var d && d >= 0 && d < obj.Types.Count && d == Math.Floor(d))
+            {
+                var e = obj.Types[(int)d];
+                return obj.TupleElements[(int)d].IsOptional ? Union(e, Undefined) : e;
+            }
+
+            if (index.Kind is TypeKind.Number or TypeKind.NumberLiteral)
+            {
+                return Union(obj.Types);
+            }
+        }
+
+        if (index.Kind is TypeKind.StringLiteral)
+        {
+            var p = FindProperty(obj, (string)index.Value!);
+            return p is null ? null : (p.IsOptional ? Union(p.Type, Undefined) : p.Type);
+        }
+
+        if (index.Kind is TypeKind.NumberLiteral or TypeKind.Number)
+        {
+            if (IsArrayReference(obj))
+            {
+                return obj.TypeArguments[0];
+            }
+
+            var ap = ApparentOrSelf(obj);
+            if (ap.NumberIndex is { } ni)
+            {
+                return ni.ValueType;
+            }
+
+            if (ap.StringIndex is { } si)
+            {
+                return si.ValueType;
+            }
+
+            if (index.Kind == TypeKind.NumberLiteral)
+            {
+                var p = FindProperty(obj, ((double)index.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                return p?.Type;
+            }
+
+            return null;
+        }
+
+        if (index.Kind == TypeKind.String)
+        {
+            var ap = ApparentOrSelf(obj);
+            return ap.StringIndex?.ValueType;
+        }
+
+        return null;
+    }
+
+    private TypeSymbol? EvaluateConditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive)
+    {
+        if (check.Kind == TypeKind.Never && distributive)
+        {
+            return Never;
+        }
+
+        if (check.Kind == TypeKind.Union && distributive && !check.IsGeneric && !ext.IsGeneric)
+        {
+            // the check type became a union after substitution (`Exclude<keyof T, K>`): decide per member; a branch that is the
+            // whole checked type stands for the member being tested
+            var parts = new List<TypeSymbol>();
+            foreach (var c in check.Types)
+            {
+                var branch = IsAssignable(c, ext) ? whenTrue : whenFalse;
+                parts.Add(ReferenceEquals(branch, check) ? c : branch);
+            }
+
+            return Union(parts);
+        }
+
+        if (check.IsGeneric || ext.IsGeneric)
+        {
+            return null;
+        }
+
+        if (check.Kind == TypeKind.Any)
+        {
+            return Union(whenTrue, whenFalse);
+        }
+
+        return IsAssignable(check, ext) ? whenTrue : whenFalse;
+    }
+
+    private TypeSymbol? EvaluateMapped(MappedInfo info, IReadOnlyList<TypeSymbol> outer)
+    {
+        var constraint = info.Constraint;
+        if (constraint.IsGeneric)
+        {
+            return null;
+        }
+
+        var keys = new List<TypeSymbol>();
+        TypeSymbol? stringIndex = null, numberIndex = null;
+        foreach (var k in Constituents(constraint))
+        {
+            switch (k.Kind)
+            {
+                case TypeKind.StringLiteral or TypeKind.NumberLiteral: keys.Add(k); break;
+                case TypeKind.String: stringIndex = k; break;
+                case TypeKind.Number: numberIndex = k; break;
+                case TypeKind.Symbol or TypeKind.Never: break;
+                case TypeKind.EnumMember when k.Value is string or double: keys.Add(k.Value is string s ? Literal(s) : Literal((double)k.Value)); break;
+                default: return null;
+            }
+        }
+
+        // homomorphic over an array or tuple: map the elements
+        if (info.Source is { } src && !src.IsGeneric)
+        {
+            if (IsArrayReference(src))
+            {
+                var elem = Substitute(info.Template, new TypeMapper([info.Parameter], [Number]));
+                bool ro = info.ReadonlyModifier is "readonly" or "+readonly" || (info.ReadonlyModifier is null && IsReadonlyArrayReference(src));
+                return ro ? ReadonlyArrayOf(elem) : ArrayOf(elem);
+            }
+
+            if (src.Kind == TypeKind.Tuple)
+            {
+                var elems = new List<TypeSymbol>();
+                var infos = new List<TupleElementInfo>();
+                for (int i = 0; i < src.Types.Count; i++)
+                {
+                    elems.Add(Substitute(info.Template, new TypeMapper([info.Parameter], [Literal(i.ToString(System.Globalization.CultureInfo.InvariantCulture))])));
+                    var e = src.TupleElements[i];
+                    infos.Add(info.OptionalModifier switch { "?" or "+?" => e with { IsOptional = true }, "-?" => e with { IsOptional = false }, _ => e });
+                }
+
+                return Tuple(elems, infos, info.ReadonlyModifier is "readonly" or "+readonly" || (info.ReadonlyModifier is null && src.IsReadonlyTuple));
+            }
+        }
+
+        var members = new List<MemberSymbol>();
+        foreach (var k in keys)
+        {
+            string name = k.Kind == TypeKind.StringLiteral ? (string)k.Value! : ((double)k.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            var srcProp = info.Source is { } s2 && !s2.IsGeneric ? FindProperty(s2, name) : null;
+            var tmpl = info.Template;
+            var kk = k;
+            bool optional = info.OptionalModifier switch { "?" or "+?" => true, "-?" => false, _ => srcProp?.IsOptional ?? false };
+            bool isReadonly = info.ReadonlyModifier switch { "readonly" or "+readonly" => true, "-readonly" => false, _ => srcProp?.IsReadonly ?? false };
+            var member = new MemberSymbol(name, () =>
+            {
+                var ty = Substitute(tmpl, new TypeMapper([info.Parameter], [kk]));
+                if (info.OptionalModifier is "-?" && ty.Kind == TypeKind.Union)
+                {
+                    ty = Union(ty.Types.Where(x => x.Kind != TypeKind.Undefined));
+                }
+
+                if (optional && srcProp is { IsOptional: true } && info.OptionalModifier is "?" or "+?")
+                {
+                    // Partial<{a?: T}> keeps T | undefined as is
+                }
+
+                return ty;
+            })
+            {
+                IsOptional = optional,
+                IsReadonly = isReadonly,
+                Kind = MemberKind.Property,
+                Doc = srcProp?.Doc ?? DocInfo.Empty,
+                Span = srcProp?.Span ?? default,
+                Owner = srcProp?.Owner,
+                Access = srcProp?.Access ?? AccessLevel.Public,
+            };
+            members.Add(member);
+        }
+
+        IndexInfo? si = stringIndex is null ? null : new IndexInfo(String, Substitute(info.Template, new TypeMapper([info.Parameter], [String])), info.ReadonlyModifier is "readonly" or "+readonly");
+        IndexInfo? ni = numberIndex is null ? null : new IndexInfo(Number, Substitute(info.Template, new TypeMapper([info.Parameter], [Number])), info.ReadonlyModifier is "readonly" or "+readonly");
+        return NewObject(members, [], [], si, ni, outer);
+    }
+
+    // ---------- property lookup ----------
+
+    /// <summary>Members visible on an object-like type including its inherited ones.</summary>
+    internal IReadOnlyDictionary<string, MemberSymbol> AllMembersOf(TypeSymbol t)
+    {
+        var a = Apparent(t) ?? t;
+        return AllMembers(a);
+    }
+
+    /// <summary>Object type that supplies members for a value of type <paramref name="t"/> (primitives use their global interface).</summary>
+    public TypeSymbol? Apparent(TypeSymbol t)
+    {
+        switch (t.Kind)
+        {
+            case TypeKind.String or TypeKind.StringLiteral: return GlobalType("String");
+            case TypeKind.Number or TypeKind.NumberLiteral: return GlobalType("Number");
+            case TypeKind.BooleanLiteral: return GlobalType("Boolean");
+            case TypeKind.BigInt or TypeKind.BigIntLiteral: return GlobalType("BigInt");
+            case TypeKind.Symbol: return GlobalType("Symbol");
+            case TypeKind.EnumMember: return t.Value is string ? GlobalType("String") : GlobalType("Number");
+            case TypeKind.Enum: return t.Types.Count > 0 && t.Types[0].Value is string ? GlobalType("String") : GlobalType("Number");
+            case TypeKind.Union when ReferenceEquals(t, Boolean): return GlobalType("Boolean");
+            case TypeKind.Tuple:
+                {
+                    var el = Union(t.Types);
+                    return t.IsReadonlyTuple ? ReadonlyArrayOf(el) : ArrayOf(el);
+                }
+
+            case TypeKind.TypeParameter: return t.Constraint is { } c ? Apparent(c) ?? c : EmptyObject;
+            case TypeKind.KeyOf: return GlobalType("String");
+            case TypeKind.IndexedAccess or TypeKind.Conditional:
+                {
+                    var bc = BaseConstraint(t);
+                    return bc is null ? EmptyObject : Apparent(bc) ?? bc;
+                }
+
+            case TypeKind.Unknown or TypeKind.Void or TypeKind.Undefined or TypeKind.Null or TypeKind.Never: return null;
+            case TypeKind.NonPrimitive: return EmptyObject;
+        }
+
+        return t;
+    }
+
+    /// <summary>Property of a type (own, inherited, via apparent type, or union/intersection combination); no access checks.</summary>
+    public MemberSymbol? FindProperty(TypeSymbol t, string name)
+    {
+        switch (t.Kind)
+        {
+            case TypeKind.Union:
+                {
+                    var found = new List<MemberSymbol>();
+                    foreach (var m in t.Types)
+                    {
+                        var p = FindProperty(m, name);
+                        if (p is null)
+                        {
+                            return null;
+                        }
+
+                        found.Add(p);
+                    }
+
+                    if (found.Count == 1)
+                    {
+                        return found[0];
+                    }
+
+                    var types = found.Select(f => f.IsOptional ? Union(f.Type, Undefined) : f.Type).ToList();
+                    return new MemberSymbol(name, Union(types)) { IsReadonly = found.Any(f => f.IsReadonly), IsOptional = false, Kind = MemberKind.Property, Doc = found[0].Doc, Span = found[0].Span, Owner = found[0].Owner, Access = found.Max(f => f.Access) };
+                }
+
+            case TypeKind.Intersection:
+                {
+                    var found = t.Types.Select(m => FindProperty(m, name)).Where(p => p is not null).Select(p => p!).ToList();
+                    if (found.Count == 0)
+                    {
+                        return null;
+                    }
+
+                    if (found.Count == 1)
+                    {
+                        return found[0];
+                    }
+
+                    return new MemberSymbol(name, Intersection(found.Select(f => f.Type))) { IsReadonly = found.All(f => f.IsReadonly), IsOptional = found.All(f => f.IsOptional), Kind = MemberKind.Property, Doc = found[0].Doc, Span = found[0].Span, Owner = found[0].Owner };
+                }
+
+            case TypeKind.Any:
+                return null;
+        }
+
+        var ap = Apparent(t);
+        if (ap is null)
+        {
+            return null;
+        }
+
+        if (ap.Kind is TypeKind.Union or TypeKind.Intersection)
+        {
+            return FindProperty(ap, name);
+        }
+
+        if (AllMembers(ap).TryGetValue(name, out var mem))
+        {
+            return mem;
+        }
+
+        if (ap.Kind == TypeKind.Tuple)
+        {
+            return null;
+        }
+
+        if (name == "length" && t.Kind == TypeKind.Tuple)
+        {
+            return null;
+        }
+
+        if (ap.StringIndex is { } si)
+        {
+            return new MemberSymbol(name, si.ValueType) { IsReadonly = si.IsReadonly, Kind = MemberKind.Property };
+        }
+
+        if (ap.NumberIndex is { } ni && name.Length > 0 && name.All(char.IsAsciiDigit))
+        {
+            return new MemberSymbol(name, ni.ValueType) { IsReadonly = ni.IsReadonly, Kind = MemberKind.Property };
+        }
+
+        // every object has the members of Object; every callable has those of Function
+        if ((ap.CallSignatures.Count > 0 || ap.ConstructSignatures.Count > 0) && GlobalType("Function") is { } fn && !ReferenceEquals(fn, ap) && AllMembers(fn).TryGetValue(name, out var fm))
+        {
+            return fm;
+        }
+
+        if (ap.Kind is TypeKind.Object or TypeKind.Interface or TypeKind.Class && GlobalType("Object") is { } ob && !ReferenceEquals(ob, ap) && AllMembers(ob).TryGetValue(name, out var om))
+        {
+            return om;
+        }
+
+        return null;
+    }
+
+    /// <summary>`this`-type instantiation: members declared with `this` types see the receiver.</summary>
+    internal TypeSymbol MemberTypeFor(MemberSymbol m, TypeSymbol receiver)
+    {
+        var ty = m.Type;
+        if (m.Owner is { UsesThisType: true } owner && ty.IsGeneric)
+        {
+            var self = owner.Declaration;
+            var thisTp = self.BaseTypesRaw.Count >= 0 ? FindThisParam(self) : null;
+            if (thisTp is not null)
+            {
+                return Substitute(ty, new TypeMapper([thisTp], [receiver]));
+            }
+        }
+
+        return ty;
+    }
+
+    private readonly Dictionary<int, TypeSymbol> _thisParams = [];
+
+    internal TypeSymbol ThisParamOf(TypeSymbol decl)
+    {
+        if (!_thisParams.TryGetValue(decl.Id, out var tp))
+        {
+            tp = NewTypeParameter("this", isThis: true);
+            tp.Constraint = decl;
+            _thisParams[decl.Id] = tp;
+        }
+
+        return tp;
+    }
+
+    private TypeSymbol? FindThisParam(TypeSymbol decl) => _thisParams.TryGetValue(decl.Id, out var tp) ? tp : null;
+}
