@@ -158,6 +158,11 @@ public sealed partial class TypeStore
     /// <summary>What an instantiation was made from, or null for a type that is not one.</summary>
     private static object? Recursion(TypeSymbol t) => (object?)t.Target ?? t.Origin ?? (object?)t.AliasInstantiate?.Target;
 
+    // A generic signature makes new types each time it is instantiated, so what has already unfolded has to stay known or relating
+    // its methods does not end. A plain signature starts afresh.
+    private static RelCtx Parameter(RelCtx c, SignatureSymbol source) =>
+        source.TypeParameters.Count > 0 ? Fork(c) : new RelCtx { Depth = c.Depth };
+
     /// <summary>A context for one alternative: its failure must not leave a reason or an assumption behind.</summary>
     private static RelCtx Fork(RelCtx c)
     {
@@ -892,8 +897,8 @@ public sealed partial class TypeStore
                 continue;
             }
 
-            var sSub = Fork(c);
-            var tSub = Fork(c);
+            var sSub = Parameter(c, ss);
+            var tSub = Parameter(c, ss);
             bool ok = Rel(tp, sp, sSub, cmp) || (bivariant && Rel(sp, tp, tSub, cmp));
             if (!ok)
             {
@@ -907,7 +912,7 @@ public sealed partial class TypeStore
             return true;
         }
 
-        return Rel(s.ReturnType, tr, Fork(c), cmp);
+        return Rel(s.ReturnType, tr, Parameter(c, ss), cmp);
     }
 
     internal TypeSymbol? ParamTypeAt(SignatureSymbol s, int i)
