@@ -187,6 +187,34 @@ A request that is over the limit throws `JsLimitException` (`LimitKind.Memory`) 
 
 **Explanation budget.** A traced replay (the one that explains an uncaught error) spends from its own counters, not from the script's: work units and retained entries, both plain counts (500,000,000 and 1,000,000), so the same run always spends the same. Code that does work only for diagnostics (previewing locals, listing keys, recording origins) calls `Agent.Current.Trace?.Spend(n)` with the number of items it looks at, or registers what it keeps alive; spending past the budget throws a `JsLimitException` the explainer turns into the note `explanation unavailable: the explanation exceeded its work budget`. Diagnostics code must never walk a whole object: preview more than 200 properties by count. Details: `docs/record-log.md`.
 
+## Budgets per host entry
+
+`EngineLimits.Fuel` and `WallClockMs` cover the engine's whole life, and so does the allocation count. A long-lived engine (a REPL, a page, a server-side realm) runs each event, request or command under a budget of its own:
+
+```csharp
+engine.RunWithBudget(() => engine.Call(handler, default, [request]));
+engine.RunWithBudget(() => engine.Evaluate(cell), freshAllocation: true);
+await engine.RunWithBudgetAsync(() => engine.EvaluateAsync(source));
+```
+
+| Rule | Behaviour |
+|---|---|
+| What opens one | Only host code, by calling `RunWithBudget` or `RunWithBudgetAsync`. Script cannot. |
+| Fuel and wall clock | The full `Fuel` and `WallClockMs`, read when the budget opens; the clock starts then. |
+| Allocation | Unchanged unless `freshAllocation` is set: then the count starts at zero against `MaxAllocatedBytes`. |
+| What it covers | All script the body runs, including every job a drain runs. |
+| End | The budget that applied before is restored exactly (remaining fuel, deadline, allocation count), also when the body throws. |
+| Nested entry (script, host, script) | Spends the budget around it. A host function that calls `RunWithBudget` gets a separate one; its steps do not count against the outer budget, but it cannot run past the outer wall-clock deadline. |
+| Async | One async budget at a time, opened while no script is running. It stays open while the host waits, and whatever else runs on the engine meanwhile is charged to it. |
+
+**With `freshAllocation`, the limit bounds what one budget requests, not what the engine holds.** A script that keeps data across budgets can grow past `MaxAllocatedBytes` without reaching it. A host running untrusted script this way should watch process memory and discard the engine when it grows too large.
+
+**Nested budgets multiply.** A script that can make a budget-opening host function run in a loop gets that budget once per call, limited by the outer step budget only in the number of calls. Open inner budgets only where that is intended, and set a wall clock on the outer one.
+
+**Charges given back.** A queued job and a promise reaction return their charge when they run, to the count that paid it. If that budget has closed, nothing is returned, so no budget gains room it did not pay for.
+
+**Fuel invariants** (for code that runs script): `Agent.Fuel` is a `long` decremented in place, with `Refill` when it goes below zero; a budget changes only when host code enters script, so code that keeps fuel in a local writes it back before a call out and reads it again after; refill points depend on the work alone, so a replay stops at the same instruction.
+
 ## Engines on several threads
 
 A host runs one engine per agent on its own thread, all in parallel, so nothing under `src/` may keep mutable state that two engines can reach. The audit (every `static` member of the engine) found three kinds, and a new static has to be one of them:

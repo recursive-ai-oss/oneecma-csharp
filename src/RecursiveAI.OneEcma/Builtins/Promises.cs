@@ -32,6 +32,9 @@ internal sealed class Reaction
 
     /// <summary>Bytes billed when this reaction was made; given back when it fires.</summary>
     internal int Charged;
+
+    /// <summary>The allocation count <see cref="Charged"/> was added to.</summary>
+    internal int ChargedTo;
 }
 
 internal sealed class PromiseCapability
@@ -197,7 +200,7 @@ internal static class Promises
     /// <summary>PromiseReactionJob (27.2.2.1).</summary>
     private static void RunReaction(Reaction r, JsValue arg, bool fulfilled)
     {
-        Agent.CurrentOrNull?.Release(r.Charged);
+        Agent.CurrentOrNull?.Release(r.Charged, r.ChargedTo);
         if (fulfilled ? r.NativeFulfilled is not null : r.NativeRejected is not null)
         {
             (fulfilled ? r.NativeFulfilled : r.NativeRejected)!(arg);
@@ -246,6 +249,7 @@ internal static class Promises
         var r = new Reaction
         {
             Charged = charged,
+            ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0,
             Capability = cap,
             OnFulfilled = Ops.IsCallable(onFulfilled) ? onFulfilled : default,
             OnRejected = Ops.IsCallable(onRejected) ? onRejected : default,
@@ -265,7 +269,7 @@ internal static class Promises
     internal static void ThenNative(PromiseObject p, Action<JsValue> ok, Action<JsValue> err)
     {
         Agent.CurrentOrNull?.Alloc(ReactionBytes);
-        AddReaction(p, new Reaction { NativeFulfilled = ok, NativeRejected = err, Charged = ReactionBytes });
+        AddReaction(p, new Reaction { NativeFulfilled = ok, NativeRejected = err, Charged = ReactionBytes, ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0 });
     }
 
     private static void AddReaction(PromiseObject p, Reaction r)

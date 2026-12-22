@@ -453,11 +453,44 @@ internal sealed class Recorder
         Log.Byte((byte)(threw ? 1 : 0));
     }
 
+    /// <summary>
+    /// A resource limit left an operation made by a host function, after the host opened a budget. The host function may catch it and go
+    /// on, which only running it again repeats.
+    /// </summary>
+    internal void WriteCallbackLimit()
+    {
+        Log.Tag(LogTag.CallbackEnd);
+        Log.Byte(2);
+        ForceOpaque = true;
+    }
+
+    internal void WriteBudget(in BudgetSpec spec)
+    {
+        Log.Tag(LogTag.Budget);
+        Log.Byte((byte)(spec.AllocationLimit >= 0 ? 1 : 0));
+        Log.Zigzag(spec.Fuel);
+        Log.Double(spec.WallClockMs);
+        if (spec.AllocationLimit >= 0)
+        {
+            Log.Zigzag(spec.AllocationLimit);
+        }
+    }
+
+    /// <summary>Reads the payload of a <see cref="LogTag.Budget"/> event (its tag already read).</summary>
+    internal BudgetSpec ReadBudget()
+    {
+        LogReader r = Reader!;
+        byte flags = r.Next();
+        long fuel = r.Zigzag();
+        double wallClock = r.Double();
+        return new BudgetSpec(fuel, wallClock, (flags & 1) != 0 ? r.Zigzag() : -1);
+    }
+
     /// <summary>Reads the end of an operation and checks it ended the way the recorded one did.</summary>
     internal void CheckEnd(bool threw)
     {
         LogReader end = Expect(LogTag.CallbackEnd);
-        if ((end.Next() == 1) != threw)
+        if (end.Next() != (threw ? 1 : 0))
         {
             Divergence ??= "an operation " + (threw ? "threw where the recorded run returned" : "returned where the recorded run threw");
             throw new ReplayDivergedException(Divergence);

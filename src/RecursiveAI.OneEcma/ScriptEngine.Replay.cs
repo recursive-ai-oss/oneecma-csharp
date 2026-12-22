@@ -201,6 +201,20 @@ public sealed partial class ScriptEngine
                         break;
                     }
 
+                case LogTag.Budget:
+                    r.Tag();
+                    _agent.OpenNewBudget(rec.ReadBudget(), inScript: false, logged: true);
+                    break;
+                case LogTag.BudgetEnd:
+                    r.Tag();
+                    _agent.CloseBudget(_agent.BudgetDepth);
+                    break;
+                case LogTag.Deadline:
+                    // It ran out while the host waited, with no script running: there is nothing to repeat.
+                    r.Tag();
+                    r.Varint();
+                    r.Double();
+                    break;
                 case LogTag.Config:
                     r.Tag();
                     r.Next();

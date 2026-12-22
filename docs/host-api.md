@@ -608,6 +608,9 @@ Script that calls a host function spends fuel for the call like any other call; 
 `NewObject(prototype)`, `NewArray` and host-object creation are charged to the memory limit. A script callback invoked from .NET runs
 under the same limits and can end the run with `JsLimitException`. The time and cost of the .NET code itself is the host's to bound.
 
+A long-lived engine gives each piece of work its own budget with `ScriptEngine.RunWithBudget` (or `RunWithBudgetAsync`); see
+[runtime.md](runtime.md), "Budgets per host entry".
+
 ## Errors made by host code
 
 - **Specific types.** `realm.NewError(kind, message)` makes the error object, `realm.NewException(kind, message)` the exception to throw from a host function.

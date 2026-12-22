@@ -25,6 +25,9 @@ public enum LimitKind
     Terminated,
 }
 
+/// <summary>What one budget opened by the host holds; an <paramref name="AllocationLimit"/> below zero leaves the allocation count alone.</summary>
+internal readonly record struct BudgetSpec(long Fuel, double WallClockMs, long AllocationLimit);
+
 /// <summary>Resource limits for one engine. Hitting fuel, memory, wall clock, cancellation or native depth ends the run and cannot be caught by script.</summary>
 public sealed class EngineLimits
 {
@@ -35,6 +38,7 @@ public sealed class EngineLimits
     /// it starts, and a long multiplication or exponentiation polls cancellation and the wall clock as it goes. Division and the
     /// digit conversion of numbers under 2,048 words cannot be interrupted, so one of those is refused above 100 million steps
     /// (about a second and a half). Comparing, hashing or collating strings of 4,096 characters or more costs fuel in proportion to their length (equality and ordering about one step per 64 characters, a collation compare 12 steps per character), so a loop of long compares reaches the wall-clock poll. Default 4e9.
+    /// The budget covers the engine's whole life, except for work the host runs under <see cref="ScriptEngine.RunWithBudget{T}"/>, which gets this much of its own.
     /// </summary>
     public long Fuel { get; set; } = 4_000_000_000L;
 
@@ -48,10 +52,15 @@ public sealed class EngineLimits
     /// one is made (frames and environments reused after a call are free), generator and async frames, arguments objects, promises,
     /// reactions and every queued job, global symbol registry entries, error objects with their captured stack, <c>WeakRef</c>, <c>Proxy</c>,
     /// RegExp compilation, Intl objects, the result of every BigInt operation on numbers over 64 words, the sort keys of a long collation compare while it runs, and every value a host function returns or a host task delivers (strings, BigInts, arrays and objects by size). A .NET <see cref="OutOfMemoryException"/> that reaches the engine ends the run as a memory limit too. Default 2 GiB.
+    /// The count covers the engine's whole life. A host can instead give a piece of work a count of its own
+    /// (<see cref="ScriptEngine.RunWithBudget{T}"/> with <c>freshAllocation</c>); the limit then bounds what that work requests, not what the engine holds.
     /// </summary>
     public long MaxAllocatedBytes { get; set; } = 2L << 30;
 
-    /// <summary>Wall-clock budget in milliseconds measured with the host monotonic clock; zero or less means none. Default none.</summary>
+    /// <summary>
+    /// Wall-clock budget in milliseconds measured with the host monotonic clock; zero or less means none. Default none. The time is
+    /// counted from the creation of the engine, except for work the host runs under <see cref="ScriptEngine.RunWithBudget{T}"/>, which is timed from its start.
+    /// </summary>
     public double WallClockMs { get; set; }
 
     /// <summary>Script call depth at which a catchable RangeError is thrown. Default 10,000.</summary>
@@ -141,6 +150,24 @@ internal sealed class Agent
     private long _allocated;
     private CancellationToken _cancel;
 
+    // Budgets. The fields above and below are always those of the innermost budget; _budgets holds what each open one set aside.
+    // Compiled and interpreted code rely on the following, so keep it true:
+    // 1. Fuel is a long decremented in place, and Tick() (or Charge) is called when it goes below zero.
+    // 2. A budget changes only when host code enters script, never while script runs between two calls. Closing it puts the outer
+    //    budget back exactly, also when the work threw. Code that keeps Fuel in a local must write it back before a call out and
+    //    read it again after.
+    // 3. Refill points follow from the work done alone, so a replay stops at the same instruction.
+    // The wall clock is the one limit that does not follow from the work: inside a budget the log notes where it ran out.
+    private List<OpenBudget>? _budgets;
+    private long? _fuelLimit;
+    private double? _wallClockMs;
+    private long? _allocationLimit;
+    private int _allocationBudget;
+    private int _lastAllocationBudget;
+    private long _deadlinePolls;
+
+    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged);
+
     // Written by any thread (ScriptEngine.Terminate/Interrupt), read by the engine's thread at every fuel refill. 0 none, 1 interrupt
     // (consumed when it ends a run), 2 terminate (permanent).
     private int _stopRequest;
@@ -162,6 +189,75 @@ internal sealed class Agent
     internal static Agent Current => t_current ?? throw new InvalidOperationException("No engine is running on this thread.");
 
     internal static Agent? CurrentOrNull => t_current;
+
+    /// <summary>True once the host has opened a budget on this engine; a log then notes where a limit left a call into script.</summary>
+    internal bool BudgetsUsed => _budgets is not null;
+
+    /// <summary>The number of open budgets.</summary>
+    internal int BudgetDepth => _budgets?.Count ?? 0;
+
+    /// <summary>Which allocation count charges go to now: 0 for the engine's own, otherwise the fresh one of an open budget.</summary>
+    internal int AllocationBudget => _allocationBudget;
+
+    internal long FuelLimit => _fuelLimit ?? Limits.Fuel;
+
+    /// <summary>
+    /// Opens a budget and returns its depth, for <see cref="CloseBudget"/>. <paramref name="inScript"/> says script is waiting for this
+    /// work to return: it then cannot run past the outer wall-clock deadline. A replay sets no deadline; the log says where one ran out.
+    /// </summary>
+    internal int OpenNewBudget(in BudgetSpec spec, bool inScript, bool logged)
+    {
+        bool fresh = spec.AllocationLimit >= 0;
+        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged));
+        _fuelLimit = spec.Fuel;
+        Fuel = Math.Clamp(spec.Fuel, 0, 4096);
+        _fuelTotal = spec.Fuel - Fuel;
+        double deadline = spec.WallClockMs > 0 && Recorder is not { Replaying: true } ? PollClock() + spec.WallClockMs : 0;
+        if (inScript && _deadline > 0 && (deadline <= 0 || deadline > _deadline))
+        {
+            _wallClockMs ??= Limits.WallClockMs;
+        }
+        else
+        {
+            _deadline = deadline;
+            _wallClockMs = spec.WallClockMs;
+        }
+
+        if (fresh)
+        {
+            _allocated = 0;
+            _allocationLimit = spec.AllocationLimit;
+            _allocationBudget = ++_lastAllocationBudget;
+        }
+
+        return _budgets.Count;
+    }
+
+    /// <summary>Closes the budget at <paramref name="depth"/> and any left open inside it; true when the log has its start.</summary>
+    internal bool CloseBudget(int depth)
+    {
+        bool logged = false;
+        while (_budgets is { } open && open.Count >= depth)
+        {
+            OpenBudget outer = open[^1];
+            open.RemoveAt(open.Count - 1);
+            Fuel = outer.Fuel;
+            _fuelTotal = outer.FuelTotal;
+            _deadline = outer.Deadline;
+            _fuelLimit = outer.FuelLimit;
+            _wallClockMs = outer.WallClockMs;
+            if (outer.FreshAllocation)
+            {
+                _allocated = outer.Allocated;
+                _allocationLimit = outer.AllocationLimit;
+                _allocationBudget = outer.AllocationBudget;
+            }
+
+            logged = outer.Logged;
+        }
+
+        return logged;
+    }
 
     internal IJsHost Host { get; }
 
@@ -220,7 +316,8 @@ internal sealed class Agent
     /// <summary>Fuel left in the current chunk; the hot path decrements this.</summary>
     internal long Fuel;
 
-    internal readonly Queue<Action> Jobs = new();
+    /// <summary>The engine's own job queue; each job remembers the allocation count its slot was charged to.</summary>
+    internal readonly Queue<(Action Run, int AllocationBudget)> Jobs = new();
 
     /// <summary>Set when the host owns the job queue (<see cref="IJsJobQueueHost"/>): jobs go to it instead of <see cref="Jobs"/>.</summary>
     internal LoggedJobs? JobHost;
@@ -337,7 +434,11 @@ internal sealed class Agent
     /// <summary>Drops the jobs the engine's own queue still holds, as a browser does when it kills a runaway script; a host-owned queue is the host's to clear.</summary>
     internal void DropJobs()
     {
-        Release((long)Jobs.Count * JobBytes);
+        foreach ((Action _, int owner) in Jobs)
+        {
+            Release(JobBytes, owner);
+        }
+
         Jobs.Clear();
         UnhandledRejections.Clear();
     }
@@ -376,8 +477,45 @@ internal sealed class Agent
     /// <summary>Strings at least this long cost fuel in proportion to their length when compared or hashed.</summary>
     internal const int LongTextChars = 4096;
 
-    /// <summary>Polls cancellation and the wall clock without spending fuel; long native kernels call it between pieces of work.</summary>
-    internal void CheckInterrupts()
+    private JsLimitException WallClockLimit(double ms) => Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + ms.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
+
+    private bool InScript => NativeDepth > 0 || CurrentNative is not null;
+
+    // Throws when the deadline has passed (or will have, <aheadMs> from now). While a budget is open the engine can go on after such a
+    // limit, so the log notes at which poll it fired and a replay fires at that poll.
+    private void CheckDeadline(double aheadMs = 0)
+    {
+        bool budgeted = _budgets is { Count: > 0 } && _describingLimit == 0;
+        if (budgeted)
+        {
+            _deadlinePolls++;
+            if (Recorder is { Reader: { } reader } && reader.Peek == LogTag.Deadline && _deadlinePolls >= reader.PeekVarintAfterTag())
+            {
+                reader.Tag();
+                reader.Varint();
+                throw WallClockLimit(reader.Double());
+            }
+        }
+
+        if (_deadline > 0 && PollClock() + aheadMs > _deadline)
+        {
+            double ms = _wallClockMs ?? Limits.WallClockMs;
+            if (budgeted && Recorder is { Replaying: false } rec && rec.Log.IsReplayable)
+            {
+                rec.Log.Tag(LogTag.Deadline);
+                rec.Log.Varint((ulong)_deadlinePolls);
+                rec.Log.Double(ms);
+            }
+
+            throw WallClockLimit(ms);
+        }
+    }
+
+    /// <summary>
+    /// Polls cancellation and the wall clock without spending fuel; long native kernels call it between pieces of work.
+    /// <paramref name="waiting"/> marks a poll of a blocked wait, whose number depends on timing and so cannot be replayed.
+    /// </summary>
+    internal void CheckInterrupts(bool waiting = false)
     {
         if (_describingLimit > 0)
         {
@@ -390,9 +528,18 @@ internal sealed class Agent
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
         }
 
-        if (_deadline > 0 && PollClock() > _deadline)
+        if (!waiting)
         {
-            throw Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + Limits.WallClockMs.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
+            CheckDeadline();
+        }
+        else if (_deadline > 0 && PollClock() > _deadline)
+        {
+            if (_budgets is { Count: > 0 } && InScript)
+            {
+                Recorder?.Log.MarkNotReplayable("the wall-clock limit ran out while script was blocked in a wait");
+            }
+
+            throw WallClockLimit(_wallClockMs ?? Limits.WallClockMs);
         }
     }
 
@@ -422,9 +569,9 @@ internal sealed class Agent
                 throw Limit(LimitKind.Fuel, "Execution exceeded the step limit: one BigInt operation needs about " + steps.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps and may take at most " + MaxUninterruptibleWork.ToString(System.Globalization.NumberFormatInfo.InvariantInfo));
             }
 
-            if (_deadline > 0 && steps > 65536 && PollClock() + (steps * MsPerStep) > _deadline)
+            if (steps > 65536)
             {
-                throw Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + Limits.WallClockMs.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
+                CheckDeadline(steps * MsPerStep);
             }
         }
 
@@ -441,14 +588,10 @@ internal sealed class Agent
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
         }
 
-        if (_deadline > 0 && PollClock() > _deadline)
-        {
-            throw Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + Limits.WallClockMs.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
-        }
-
+        CheckDeadline();
         if (_fuelTotal <= 0)
         {
-            throw Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + Limits.Fuel.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
+            throw Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + FuelLimit.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
         }
 
         long take = Math.Min(_fuelTotal, 4096);
@@ -465,9 +608,9 @@ internal sealed class Agent
         }
 
         _allocated += bytes;
-        if (_allocated > Limits.MaxAllocatedBytes)
+        if (_allocated > (_allocationLimit ?? Limits.MaxAllocatedBytes))
         {
-            throw Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + Limits.MaxAllocatedBytes.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes");
+            throw Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + (_allocationLimit ?? Limits.MaxAllocatedBytes).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes");
         }
     }
 
@@ -654,6 +797,34 @@ internal sealed class Agent
         _allocated = Math.Max(0, _allocated - bytes);
     }
 
+    /// <summary>
+    /// Gives bytes back to the count they were charged to, which need not be the current one: a job queued under one budget can run
+    /// under another. Nothing happens when that budget has closed, so no budget ever gains room it did not pay for.
+    /// </summary>
+    internal void Release(long bytes, int allocationBudget)
+    {
+        if (allocationBudget == _allocationBudget)
+        {
+            Release(bytes);
+            return;
+        }
+
+        if (_describingLimit > 0 || _budgets is not { } open)
+        {
+            return;
+        }
+
+        for (int i = open.Count - 1; i >= 0; i--)
+        {
+            OpenBudget b = open[i];
+            if (b.FreshAllocation && b.AllocationBudget == allocationBudget)
+            {
+                open[i] = b with { Allocated = Math.Max(0, b.Allocated - bytes) };
+                return;
+            }
+        }
+    }
+
     internal void EnqueueJob(Action job, bool cleanup = false)
     {
         // 9.5 HostEnqueuePromiseJob: a queued job is retained until it runs, so a loop that queues without yielding grows without bound.
@@ -665,7 +836,7 @@ internal sealed class Agent
             return;
         }
 
-        Jobs.Enqueue(job);
+        Jobs.Enqueue((job, _allocationBudget));
         Host.JobEnqueued();
     }
 
@@ -685,8 +856,8 @@ internal sealed class Agent
             {
                 // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
                 CheckStop();
-                Action job = Jobs.Dequeue();
-                Release(JobBytes); // the queue holds a job only until it runs
+                (Action job, int owner) = Jobs.Dequeue();
+                Release(JobBytes, owner); // the queue holds a job only until it runs
                 Tick();
                 job();
                 _weak?.ClearKept();

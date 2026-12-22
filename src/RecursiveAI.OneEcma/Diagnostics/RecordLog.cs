@@ -608,6 +608,15 @@ internal enum LogTag : byte
 
     /// <summary>The next or previous time zone transition the host reported.</summary>
     ZoneTransition = 40,
+
+    /// <summary>The host opened a budget: flags (1 fresh allocation count), fuel, wall clock and, when flagged, the allocation limit.</summary>
+    Budget = 36,
+
+    /// <summary>The innermost open budget closed.</summary>
+    BudgetEnd = 37,
+
+    /// <summary>The wall clock ran out inside a budget: the number of the deadline poll and the limit in milliseconds.</summary>
+    Deadline = 38,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -768,6 +777,18 @@ internal sealed class LogReader
             case LogTag.Module: Str(); break;
             case LogTag.TreeEval: case LogTag.TreeAsyncBody: case LogTag.TreeCell: Varint(); break;
             case LogTag.Jobs: break;
+            case LogTag.Budget:
+                byte budgetFlags = Next();
+                Zigzag();
+                Double();
+                if ((budgetFlags & 1) != 0)
+                {
+                    Zigzag();
+                }
+
+                break;
+            case LogTag.BudgetEnd: break;
+            case LogTag.Deadline: Varint(); Double(); break;
             case LogTag.Await: Varint(); break;
             case LogTag.AwaitEnd: Next(); break;
             case LogTag.HostJob: Varint(); break;
