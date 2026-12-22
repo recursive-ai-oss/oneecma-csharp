@@ -115,6 +115,12 @@ public class JsObject
     {
     }
 
+    /// <summary>
+    /// The keys of a plain object (no subclass, so no exotic behaviour) whose shape has <see cref="Shape.PlainKeys"/>. While the object
+    /// keeps that shape, key <c>i</c> is an own enumerable data property with its value in slot <c>i</c>.
+    /// </summary>
+    internal string[]? PlainKeys => !Lazy && GetType() == typeof(JsObject) ? Shape.PlainKeys : null;
+
     /// <summary>The builtinTag used by Object.prototype.toString and class checks.</summary>
     internal virtual string ClassName => "Object";
 
