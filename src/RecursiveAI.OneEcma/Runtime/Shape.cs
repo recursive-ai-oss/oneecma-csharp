@@ -111,6 +111,42 @@ internal sealed class Shape
     /// <summary>On the root shape of a prototype: the most properties an object built from it has been seen to need, to size the next one.</summary>
     internal int SlotHint;
 
+    private string[]? _plain;
+    private bool _notPlain;
+
+    /// <summary>
+    /// The keys of an ordinary shape whose properties are all enumerable data properties named by strings, none of them integer-like,
+    /// so that key <c>i</c> is in slot <c>i</c> and enumeration order is slot order. Null for every other shape.
+    /// </summary>
+    internal string[]? PlainKeys
+    {
+        get
+        {
+            if (_plain is null && !_notPlain)
+            {
+                if (IsDictionary || DigitKeys != 0)
+                {
+                    return null;
+                }
+
+                var keys = Count == 0 ? [] : new string[Count];
+                _plain = keys;
+                for (Shape? s = this; s is not null && s.Parent is not null; s = s.Parent)
+                {
+                    if (s.Key.Ref is not string name || (s.Flags & (PropFlags.Enumerable | PropFlags.Accessor)) != PropFlags.Enumerable)
+                    {
+                        _notPlain = true;
+                        break;
+                    }
+
+                    keys[s.Count - 1] = name;
+                }
+            }
+
+            return _notPlain ? null : _plain;
+        }
+    }
+
     private static bool StartsWithDigit(PropertyKey key) => key.Ref is string s && s.Length > 0 && s[0] is >= '0' and <= '9';
 
     /// <summary>

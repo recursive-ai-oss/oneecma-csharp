@@ -849,7 +849,11 @@ internal static partial class Vm
             return null;
         }
 
-        c.ChainFills++;
+        // Most sites on a loading page run once: the walk is recorded from the second time a site needs it.
+        if (c.ChainFills++ == 0)
+        {
+            return null;
+        }
 
         List<JsObject>? seen = null;
         for (JsObject? p = obj.Shape.Proto; p is not null; p = p.Shape.Proto)
@@ -1132,7 +1136,8 @@ internal static partial class Vm
         return true;
     }
 
-    private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8;
+    /// <summary>Whether an assignment site records this walk. Like a read it starts with the second one, so code that runs once records nothing.</summary>
+    private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8 && c.ChainFills++ > 0;
 
     /// <summary>Records <paramref name="hit"/> with the first <paramref name="walked"/> prototypes of its receiver shape as they are now.</summary>
     private static void RememberWalk(PropCache c, ChainHit hit, int walked)
@@ -1143,9 +1148,34 @@ internal static partial class Vm
             seen.Add(p);
         }
 
-        c.ChainFills++;
         hit.Watch(seen);
         Remember(c, hit);
+    }
+
+    /// <summary>
+    /// Ordinary [[Set]] (10.1.9) with the object itself as receiver, on an existing writable data property or one the chain lets through.
+    /// Returns false, having done nothing, when the general path has to decide.
+    /// </summary>
+    internal static bool TrySetOrdinary(JsObject obj, PropertyKey key, JsValue v)
+    {
+        if (obj.OverridesSet || !obj.IsPlainStorage)
+        {
+            return false;
+        }
+
+        int slot = obj.Shape.Lookup(key, out PropFlags fl);
+        if (slot < 0)
+        {
+            return TryAssignThroughChain(obj, key, v, null);
+        }
+
+        if ((fl & (PropFlags.Accessor | PropFlags.Writable)) != PropFlags.Writable)
+        {
+            return false;
+        }
+
+        JsValue.Copy(ref obj.Slots[slot], v);
+        return true;
     }
 
     /// <summary>The own data property of an ordinary object named by a string or number, read without building a descriptor.</summary>
@@ -1285,23 +1315,9 @@ internal static partial class Vm
             }
         }
 
-        if (o.Ref is JsObject { OverridesSet: false, IsPlainStorage: true } obj && (k.Ref is string || k.IsNumber))
+        if (o.Ref is JsObject obj && (k.Ref is string || k.IsNumber) && TrySetOrdinary(obj, Ops.ToPropertyKey(k), v))
         {
-            // Ordinary [[Set]] (10.1.9) on an existing writable data property, or one that nothing on the chain knows about.
-            PropertyKey key = Ops.ToPropertyKey(k);
-            int slot = obj.Shape.Lookup(key, out PropFlags fl);
-            if (slot >= 0)
-            {
-                if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
-                {
-                    JsValue.Copy(ref obj.Slots[slot], v);
-                    return;
-                }
-            }
-            else if (TryAssignThroughChain(obj, key, v, null))
-            {
-                return;
-            }
+            return;
         }
 
         if (o.IsNullish)
@@ -1510,6 +1526,12 @@ internal static partial class Vm
         }
 
         JsObject from = Ops.ToObject(source);
+        if (from.PlainKeys is { } plain && target.GetType() == typeof(JsObject) && target.Extensible && !target.Lazy)
+        {
+            CopyPlain(target, from, plain, excluded);
+            return;
+        }
+
         var keys = new List<PropertyKey>();
         from.OwnKeys(keys);
         foreach (PropertyKey k in keys)
@@ -1524,6 +1546,58 @@ internal static partial class Vm
                 target.CreateDataPropertyOrThrow(k, from.Get(k, JsValue.FromObject(from)));
             }
         }
+    }
+
+    /// <summary>CopyDataProperties (7.3.25) between plain objects, where no step can run script.</summary>
+    private static void CopyPlain(JsObject target, JsObject from, string[] keys, List<PropertyKey>? excluded)
+    {
+        Shape shape = from.Shape;
+        if (excluded is null && keys.Length > 0 && target.Shape.Count == 0 && !target.Shape.IsDictionary && ReferenceEquals(target.Shape.Proto, shape.Proto)
+            && AllDefault(shape))
+        {
+            // An empty object with the same prototype ends up with exactly the source's shape, billed as the adds would be.
+            target.ChargeNewProperties(keys.Length);
+            if (target.Slots.Length < keys.Length)
+            {
+                target.Slots = new JsValue[keys.Length];
+            }
+
+            Array.Copy(from.Slots, target.Slots, keys.Length);
+            target.Shape = shape;
+            return;
+        }
+
+        for (int i = 0; i < keys.Length; i++)
+        {
+            var key = new PropertyKey(keys[i]);
+            if (excluded is not null && excluded.Contains(key))
+            {
+                continue;
+            }
+
+            if (target.Shape.Lookup(key, out _) < 0)
+            {
+                target.ChargeNewProperty();
+                target.AddProperty(key, from.Slots[i], PropFlags.Default);
+            }
+            else
+            {
+                target.CreateDataPropertyOrThrow(key, from.Slots[i]);
+            }
+        }
+    }
+
+    private static bool AllDefault(Shape shape)
+    {
+        for (Shape? s = shape; s is not null && s.Parent is not null; s = s.Parent)
+        {
+            if (s.Flags != PropFlags.Default)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void DefineMethod(JsObject target, PropertyKey key, ScriptFunction fn, int flags)

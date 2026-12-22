@@ -336,6 +336,12 @@ internal static partial class Builtins
                 }
 
                 JsObject from = Ops.ToObject(a[i]);
+                if (from.PlainKeys is { } plain)
+                {
+                    AssignPlain(to, from, plain);
+                    continue;
+                }
+
                 var keys = new List<PropertyKey>();
                 from.OwnKeys(keys);
                 foreach (PropertyKey k in keys)
@@ -535,6 +541,11 @@ internal static partial class Builtins
     /// <summary>EnumerableOwnProperties (7.3.23) and own key listing. kind: 0 names/symbols, 1 keys, 2 values, 3 entries.</summary>
     private static JsValue KeysArray(Realm r, JsObject o, bool symbols, bool strings, int kind, bool enumerableOnly = false)
     {
+        if (strings && o.PlainKeys is { } plain)
+        {
+            return PlainKeysArray(r, o, plain, kind);
+        }
+
         var keys = new List<PropertyKey>();
         o.OwnKeys(keys);
         var res = new JsArray(r.ArrayPrototype);
@@ -565,6 +576,57 @@ internal static partial class Builtins
         }
 
         return JsValue.FromObject(res);
+    }
+
+    /// <summary><c>Object.keys</c>, <c>values</c> and <c>entries</c> of a plain object: nothing can run or change while the list is made.</summary>
+    private static JsValue PlainKeysArray(Realm r, JsObject o, string[] keys, int kind)
+    {
+        var res = new JsArray(r.ArrayPrototype, keys.Length);
+        for (int i = 0; i < keys.Length; i++)
+        {
+            JsValue item = kind switch
+            {
+                2 => o.Slots[i],
+                3 => JsValue.FromObject(Ops.CreateArray([JsValue.FromString(keys[i]), o.Slots[i]])),
+                _ => JsValue.FromString(keys[i]),
+            };
+            JsValue.Copy(ref res.Dense![i], item);
+        }
+
+        res.Count = keys.Length;
+        res.Length = (uint)keys.Length;
+        return JsValue.FromObject(res);
+    }
+
+    /// <summary>
+    /// <c>Object.assign</c> (ECMA-262 20.1.2.1) from a plain source. The key list is the source's at the start; a setter on the target may
+    /// change the source, after which each remaining key is asked for again.
+    /// </summary>
+    private static void AssignPlain(JsObject to, JsObject from, string[] keys)
+    {
+        Shape shape = from.Shape;
+        for (int i = 0; i < keys.Length; i++)
+        {
+            var key = new PropertyKey(keys[i]);
+            JsValue value;
+            if (ReferenceEquals(from.Shape, shape))
+            {
+                value = from.Slots[i];
+            }
+            else if (from.GetOwnProperty(key, out PropertyDescriptor d) && d.Enumerable)
+            {
+                value = from.Get(key);
+            }
+            else
+            {
+                continue;
+            }
+
+            if (!Vm.TrySetOrdinary(to, key, value))
+            {
+                to.SetOrThrow(key, value);
+            }
+        }
     }
 
     private static JsValue SetIntegrity(JsValue v, bool frozen)
