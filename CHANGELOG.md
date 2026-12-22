@@ -6,17 +6,22 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. It runs namespaces and module blocks, `declare global`, `import x =`, `export =` and `using`, and reports TypeScript's grammar errors. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
+- **Run `.ts` files.** `TypeScriptRunner` runs TypeScript scripts, async bodies and module graphs (mixed with `.js`) in one call; type errors are reported and the program still runs unless the host requires checked code.
+- **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
+- The TypeScript parser ends quickly on unfinished and deeply ambiguous source (it could take exponential time on nested unclosed `(`, and far more memory than the text calls for on nested `<`) and no longer throws on a truncated `\u` escape; sessions that share a universe parse without waiting for each other; and the checker reports duplicate class members (TS2300, TS2392, TS2393, TS2804) and prints number literal types as JavaScript writes them.
+
+## [1.4.0] - 2026-12-22
+
+### Added
+
+- **A compiled tier.** In fast mode, functions that run hot are translated to IL and compiled by the .NET runtime, so loops and calls run several times faster; the interpreter still runs cold code, every traced replay and everything under NativeAOT. Fuel, memory, depth limits, errors and the record log are the same in both tiers, and `ScriptEngineOptions.CompileHotCode = false` turns it off. See `docs/executor.md`.
 - **Host context that follows asynchronous work.** `ScriptEngineOptions.CaptureJobContext` and `ScriptEngine.JobContext` let a host tell whose code set a promise reaction, async step, import, clean-up callback or host task in motion. A hook that throws ends the run with `LimitKind.JobContext`. Without a hook nothing changes. See `docs/host-api.md`.
 - `CaptureStack(int.MaxValue)` returns every frame.
 - **Platform members that return promises reject.** With `JsExtendedAttributes.ReturnsPromise`, an operation or attribute getter gives a rejected promise where it would have thrown (wrong `this`, argument errors, anything the host throws), as Web IDL requires. Static and namespace members have overloads that take the flag. See `docs/host-api.md`.
 - **Release a realm.** `ScriptEngine.ReleaseRealm` drops everything the engine holds of a realm, for a removed or navigated frame: its objects that are still referenced keep working, its queued and later jobs never run (`HostJob.IsDiscarded`), and `JsRealm.IsReleased` tells. It is a logged host operation (record log operation 21, additive). See `docs/host-api.md`.
-- **A compiled tier.** In fast mode, functions that run hot are translated to IL and compiled by the .NET runtime, so loops and calls run several times faster; the interpreter still runs cold code, every traced replay and everything under NativeAOT. Fuel, memory, depth limits, errors and the record log are the same in both tiers, and `ScriptEngineOptions.CompileHotCode = false` turns it off. See `docs/executor.md`.
 - **`document.all` for hosts.** `JsInterfaceDefinition.IsHtmlDda` gives the instances of a platform interface the `[[IsHTMLDDA]]` internal slot (ECMA-262 B.3.6: `typeof` is `"undefined"`, the object is falsy and `== null`), and `JsInterfaceDefinition.LegacyCaller` makes them callable. See `docs/host-api.md`.
-- **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. It runs namespaces and module blocks, `declare global`, `import x =`, `export =` and `using`, and reports TypeScript's grammar errors. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
-- **Run `.ts` files.** `TypeScriptRunner` runs TypeScript scripts, async bodies and module graphs (mixed with `.js`) in one call; type errors are reported and the program still runs unless the host requires checked code.
 - **`.ts` and `.mts` files on the command line.** `oneecma run` erases the types and runs the file as a module, with the `.ts` and `.js` files it imports, and does not type check; `oneecma check` erases the types and checks the syntax of that file. As a preview, `oneecma run --check` type checks the program first, reports type errors and still runs it (this also runs `enum`, namespaces and parameter properties), and `oneecma repl --ts` takes TypeScript.
-- **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
-- The TypeScript parser ends quickly on unfinished and deeply ambiguous source (it could take exponential time on nested unclosed `(`, and far more memory than the text calls for on nested `<`) and no longer throws on a truncated `\u` escape; sessions that share a universe parse without waiting for each other; and the checker reports duplicate class members (TS2300, TS2392, TS2393, TS2804) and prints number literal types as JavaScript writes them.
 - **Budgets per host entry.** `ScriptEngine.RunWithBudget` and `RunWithBudgetAsync` run one piece of work with the full fuel and wall-clock limits and, with `freshAllocation`, a new allocation count, then restore what applied before. Long-lived engines no longer die from the lifetime totals. Replay opens the same budgets and stops at the same places (record log tags 36 to 38 and `CallbackEnd` value 2, additive). Hosts that do not call them see no change. See `docs/runtime.md`.
 - **Parse once, run in many engines.** `PreparedSource.Script` and `PreparedSource.Module` parse a source on any thread without an engine;
   `ScriptEngine.Evaluate(PreparedSource)`, `JsRealm.Evaluate`, `new HostModule(PreparedSource)` and `InMemoryModuleHost.Add` run it in any number of
@@ -173,7 +178,8 @@ First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMASc
 - **Command line:** `oneecma run`, `check` (every syntax and early error, optional `--repair`) and `repl`, with `--format json`, `--compact` and `--locals`.
 - **Packages:** `RecursiveAI.OneEcma` (the engine, Intl included, no dependencies beyond the .NET base class library), `RecursiveAI.OneEcma.Generators` (analyzer-only) and `RecursiveAI.OneEcma.Cli` (the `oneecma` dotnet tool). NativeAOT binaries of `oneecma` for win-x64, linux-x64, linux-arm64 and osx-arm64 are attached to the GitHub release.
 
-[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.3...v1.1.4

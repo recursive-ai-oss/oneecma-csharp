@@ -181,16 +181,7 @@ Each rule, with examples, is in [docs/repair-table.md](repair-table.md).
 
 ## TypeScript
 
-The `RecursiveAI.OneEcma.TypeScript` package type-checks and runs TypeScript, enums and parameter properties included:
-
-```csharp
-using RecursiveAI.OneEcma.TypeScript;
-
-var runner = new TypeScriptRunner();
-TypeScriptResult result = runner.RunScript("const n: number = 21\nn * 2");
-```
-
-See [typescript-package.md](typescript-package.md). Without that package, `ScriptEngine.StripTypes` runs `.ts` files that use only erasable syntax. It blanks annotations, generics, `as`/`satisfies`/`!`, `interface`/`type`/`declare` declarations, overload signatures, `implements`, access modifiers and `import type`/inline `type` specifiers, and keeps every other character where it was, so reports and `err.stack` point at the original line and column with no source map:
+`ScriptEngine.StripTypes` runs `.ts` files that use only erasable syntax. It blanks annotations, generics, `as`/`satisfies`/`!`, `interface`/`type`/`declare` declarations, overload signatures, `implements`, access modifiers and `import type`/inline `type` specifiers, and keeps every other character where it was, so reports and `err.stack` point at the original line and column with no source map:
 
 ```csharp
 using RecursiveAI.OneEcma.Syntax;   // TypeStripOptions, TypeStripResult
@@ -200,3 +191,5 @@ TypeStripResult r = ScriptEngine.StripTypes(File.ReadAllText("orders.ts"), new T
 ```
 
 Constructs that need generated code (`enum`, namespaces with values, constructor parameter properties, `import x = require()`, `export =`, `<T>x` casts, parameter decorators) are refused with a report that suggests the plain-JavaScript form. Nothing is type-checked. Details: [docs/typescript.md](typescript.md).
+
+To type-check TypeScript from a program, or to run enums and parameter properties, there is the `RecursiveAI.OneEcma.TypeScript` package. It is a preview and not on nuget.org yet: build it from this repository ([typescript-package.md](typescript-package.md)).

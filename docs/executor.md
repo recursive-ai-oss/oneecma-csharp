@@ -33,7 +33,7 @@ conformance suite has to cover.
 
 ## What was built
 
-All of it is BCL only, safe code, no IL emission.
+All of it is BCL only, safe code, no IL emission. (The [compiled tier](#compiled-tier) came later and does emit IL, for hot code only.)
 
 - Shared: `JsValue`, shapes and inline caches, arrays with a dense store, ropes for string building, a realm with
   intrinsics (`Math`, `String.fromCharCode`, a few array and string methods, `Error`), and an analysis pass that
