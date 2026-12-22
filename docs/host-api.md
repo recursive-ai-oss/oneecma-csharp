@@ -500,6 +500,22 @@ The message of the wrong-receiver error is exactly `Illegal invocation` by defau
 `ScriptEngineOptions.DetailedIllegalInvocation` (and `ReplayOptions.DetailedIllegalInvocation` for a replay): `Illegal invocation: Node.prototype.appendChild called on an object that is not a Node`
 (a primitive receiver reads `called on 5, which is not a Node`). `JsPlatform.IllegalInvocation(interface, member, this, detailed)` makes the same error for hand-written bindings.
 
+### Members that return promises
+
+Web IDL makes an exception in a promise-returning operation, or in the getter of a promise-typed attribute, a rejected promise rather than a
+throw (3.7.6, 3.7.7). The engine cannot know a member's type, so say it with `JsExtendedAttributes.ReturnsPromise`:
+
+```csharp
+blob.Operation("arrayBuffer", 0, (self, a) => ReadAll(self), JsExtendedAttributes.ReturnsPromise);
+fontFace.Attribute("loaded", self => LoadedPromise(self), flags: JsExtendedAttributes.ReturnsPromise);
+```
+
+The wrong `this`, argument errors and anything else the implementation throws, a .NET exception included, reject a promise of the function's
+realm with the same error, `message`, `stack` and report as the throw would have had. An unhandled rejection is treated like any other. On
+success the implementation returns the promise itself. Setters still throw, `[LegacyLenientThis]` still gives `undefined`, and resource limits
+and cancellation still end the run. `StaticOperation`, `StaticAttribute` and a namespace's `Operation` and `Attribute` take the flag too.
+Nothing about it is in the record log: the log holds the throw, and a replay makes the same promise.
+
 ### Constructors, `new.target` and HTMLConstructor
 
 `JsInterfaceDefinition.Constructor` is a `HostConstructor`: it receives the arguments and `new.target` and returns the object. Without one the
