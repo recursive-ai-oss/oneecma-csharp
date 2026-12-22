@@ -10,6 +10,25 @@ namespace RecursiveAI.OneEcma;
 internal static class Ops
 {
     private static readonly NumberFormatInfo Inv = NumberFormatInfo.InvariantInfo;
+    // One-character strings are what scanners produce most, so the ASCII ones exist once.
+    private static readonly string[] OneChar = BuildOneChar();
+
+    private static string[] BuildOneChar()
+    {
+        var a = new string[128];
+        for (int i = 0; i < a.Length; i++)
+        {
+            a[i] = ((char)i).ToString();
+        }
+
+        return a;
+    }
+
+    internal static string CharStr(char c) => c < 128 ? OneChar[c] : c.ToString();
+
+    /// <summary>A part of a string, without a new one where an existing instance will do.</summary>
+    internal static string Slice(string s, int start, int length) => length == 1 ? CharStr(s[start]) : s.Substring(start, length);
+
     private static readonly string[] SmallInts = BuildSmallInts();
 
     private static string[] BuildSmallInts()
@@ -39,20 +58,15 @@ internal static class Ops
 
     internal static bool ToBoolean(JsValue v)
     {
-        object? r = v.Ref;
-        if (ReferenceEquals(r, JsValue.TrueTag))
-        {
-            return true;
-        }
-
-        if (r is null || ReferenceEquals(r, JsValue.FalseTag) || ReferenceEquals(r, JsValue.NullTag))
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(r, JsValue.NumberTag))
+        if (v.IsNumber)
         {
             return !(v.Num == 0 || double.IsNaN(v.Num));
+        }
+
+        object? r = v.Ref;
+        if (r is null)
+        {
+            return v.IsTrue;
         }
 
         return r switch
@@ -115,7 +129,7 @@ internal static class Ops
 
         switch (v.Ref)
         {
-            case null:
+            case null when v.IsUndefined:
                 return double.NaN;
             case string s:
                 return NumberConv.StringToNumber(s);
@@ -128,7 +142,7 @@ internal static class Ops
             case JsObject:
                 return ToNumber(ToPrimitive(v, "number"));
             default:
-                return ReferenceEquals(v.Ref, JsValue.TrueTag) ? 1 : 0;
+                return v.IsTrue ? 1 : 0;
         }
     }
 
@@ -167,12 +181,19 @@ internal static class Ops
             return i;
         }
 
+        // ECMA-262 7.1.6: truncate, then take the value modulo 2^32. Within the range of a long the conversion truncates and the cast
+        // to int keeps the low 32 bits, which is that, without a floating-point remainder.
+        if (d > -9.2e18 && d < 9.2e18)
+        {
+            return unchecked((int)(long)d);
+        }
+
         if (double.IsNaN(d) || double.IsInfinity(d))
         {
             return 0;
         }
 
-        return unchecked((int)(long)(Math.Truncate(d) % 4294967296.0));
+        return unchecked((int)(long)(d % 4294967296.0));
     }
 
     internal static uint ToUint32(JsValue v) => unchecked((uint)ToInt32(v));
@@ -210,7 +231,7 @@ internal static class Ops
                 return s;
             case Rope rp:
                 return rp.Flatten();
-            case null:
+            case null when v.IsUndefined:
                 return "undefined";
             case JsSymbol:
                 throw Errors.Type("Cannot convert a Symbol value to a string");
@@ -224,7 +245,7 @@ internal static class Ops
                     return NumberToStr(v.Num);
                 }
 
-                return ReferenceEquals(v.Ref, JsValue.NullTag) ? "null" : ReferenceEquals(v.Ref, JsValue.TrueTag) ? "true" : "false";
+                return v.IsNull ? "null" : v.IsTrue ? "true" : "false";
         }
     }
 
@@ -255,12 +276,12 @@ internal static class Ops
         {
             case JsObject o:
                 return o;
-            case null:
+            case null when v.IsUndefined:
                 throw Errors.Type("Cannot convert undefined or null to object");
             case string s:
-                return new JsStringObject(r.StringPrototype, s);
+                return new JsStringObject(r.StringWrapperShape, s);
             case Rope rp:
-                return new JsStringObject(r.StringPrototype, rp.Flatten());
+                return new JsStringObject(r.StringWrapperShape, rp.Flatten());
             case JsSymbol:
                 return new JsPrimitiveObject(r.SymbolPrototype, v, "Symbol");
             case BigInteger:
@@ -385,7 +406,7 @@ internal static class Ops
             return b.Ref is BigInteger y && x == y;
         }
 
-        return ReferenceEquals(a.Ref, b.Ref);
+        return a.Ref is null ? b.Ref is null && a.SameSpecial(b) : ReferenceEquals(a.Ref, b.Ref);
     }
 
     internal static bool StrictEquals(JsValue a, JsValue b)
@@ -430,7 +451,7 @@ internal static class Ops
 
             if (a.IsBoolean && b.IsBoolean)
             {
-                return ReferenceEquals(a.Ref, b.Ref);
+                return a.IsTrue == b.IsTrue;
             }
 
             if (a.IsSymbol && b.IsSymbol)
@@ -855,7 +876,7 @@ internal static class Ops
 
                 if (PropertyKey.TryParseIndex(ks, out uint i) && i < (uint)s.Length)
                 {
-                    return Str(s[(int)i].ToString());
+                    return Str(CharStr(s[(int)i]));
                 }
             }
         }
@@ -1045,7 +1066,7 @@ internal static class Ops
     /// <summary>How V8 names a value in messages from built-ins and the iteration protocol: the type, then the value for primitives.</summary>
     internal static string KindText(JsValue v) => v.Ref switch
     {
-        null => "undefined",
+        null when v.IsUndefined => "undefined",
         JsSymbol => "symbol",
         BigInteger => "bigint",
         JsObject o => o.IsCallable ? "function" : "object",
@@ -1276,9 +1297,11 @@ internal static class Ops
 
         Agent.Current.Alloc(n * 16);
         var list = new JsValue[n];
+        var array = o as JsArray;
         for (long i = 0; i < n; i++)
         {
-            list[i] = o.Get(new PropertyKey(NumberToStr(i)));
+            // A dense element is an own data property, so it can be read without its key.
+            list[i] = array is not null && array.TryGetDense((uint)i, out JsValue element) ? element : o.Get(new PropertyKey(NumberToStr(i)));
         }
 
         return list;
@@ -1426,7 +1449,7 @@ internal static class Ops
     {
         switch (v.Ref)
         {
-            case null: return "undefined";
+            case null when v.IsUndefined: return "undefined";
             case string s: return "\"" + s + "\"";
             case Rope rp: return "\"" + rp.Flatten() + "\"";
             case JsSymbol sym: return sym.ToString();

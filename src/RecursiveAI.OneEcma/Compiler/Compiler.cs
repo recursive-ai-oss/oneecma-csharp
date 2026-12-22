@@ -249,6 +249,9 @@ internal sealed partial class Compiler
         internal int CacheCount;
         internal int NumLocals;
         internal int BindingLocals;
+
+        /// <summary>The function makes its arguments object on demand (see <see cref="Op.LazyArguments"/>).</summary>
+        internal bool LazyArguments;
         internal Stack<int>? FreeTemps;
         internal int Depth;
         internal int MaxDepth;
@@ -365,7 +368,7 @@ internal sealed partial class Compiler
             case Op.LoadGlobal: case Op.TypeofGlobal: case Op.LoadDyn: case Op.TypeofDyn: case Op.DeleteDyn:
             case Op.LoadThis: case Op.LoadThisChecked: case Op.LoadNewTarget: case Op.LoadFunction: case Op.LoadArg:
             case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
-            case Op.CreateArguments: case Op.CollectRest: case Op.GetMethod:
+            case Op.CreateArguments: case Op.LazyArguments: case Op.CollectRest: case Op.GetMethod:
             case Op.GetIterator: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
             case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef: case Op.GlobalUnbound:
                 return 1;
@@ -640,7 +643,9 @@ internal sealed partial class Compiler
             return null;
         }
 
-        if (_fast && canElide && ast is not null && filter is null && !forceMaterialize && !_evalUnit && !dynamic && CanKeepInFrame(ast, extraNames))
+        // The scopes of eval code itself keep their environments: an eval can declare names at run time. A function written inside eval
+        // code is as closed as any other, so its bindings can live in its frame.
+        if (_fast && canElide && ast is not null && filter is null && !forceMaterialize && _f.Kind != FunctionKind.Eval && !dynamic && CanKeepInFrame(ast, extraNames))
         {
             return EnterElidedScope(ast, names, kinds, tdz, functionTop);
         }

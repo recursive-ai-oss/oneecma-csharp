@@ -433,11 +433,19 @@ internal sealed class JsStringObject : JsObject
     internal readonly string Value;
 
     internal JsStringObject(JsObject? proto, string value)
-        : base(proto)
+        : this(LengthShape(proto), value)
+    {
+    }
+
+    /// <summary>For a shape made by <see cref="LengthShape"/>, which callers that wrap strings often keep.</summary>
+    internal JsStringObject(Shape lengthShape, string value)
+        : base(lengthShape, exactSlots: true)
     {
         Value = value;
-        AddProperty("length", JsValue.FromNumber(value.Length), PropFlags.None);
+        Slots[0] = JsValue.FromNumber(value.Length);
     }
+
+    internal static Shape LengthShape(JsObject? proto) => Shape.RootFor(proto).Add("length", PropFlags.None);
 
     internal override string ClassName => "String";
 
@@ -452,7 +460,7 @@ internal sealed class JsStringObject : JsObject
 
         if (key.TryGetIndex(out uint i) && i < (uint)Value.Length)
         {
-            desc = PropertyDescriptor.Data(JsValue.FromString(Value[(int)i].ToString()), PropFlags.Enumerable);
+            desc = PropertyDescriptor.Data(JsValue.FromString(Ops.CharStr(Value[(int)i])), PropFlags.Enumerable);
             return true;
         }
 
@@ -463,7 +471,7 @@ internal sealed class JsStringObject : JsObject
     {
         if (key.TryGetIndex(out uint i) && i < (uint)Value.Length)
         {
-            value = JsValue.FromString(Value[(int)i].ToString());
+            value = JsValue.FromString(Ops.CharStr(Value[(int)i]));
             return true;
         }
 
@@ -481,7 +489,7 @@ internal sealed class JsStringObject : JsObject
                 && !(desc.HasConfigurable && desc.Configurable)
                 && !(desc.HasEnumerable && !desc.Enumerable)
                 && !(desc.HasWritable && desc.Writable)
-                && !(desc.HasValue && !Ops.SameValue(desc.Value, JsValue.FromString(Value[(int)i].ToString())));
+                && !(desc.HasValue && !Ops.SameValue(desc.Value, JsValue.FromString(Ops.CharStr(Value[(int)i]))));
         }
 
         return base.DefineOwnProperty(key, desc);

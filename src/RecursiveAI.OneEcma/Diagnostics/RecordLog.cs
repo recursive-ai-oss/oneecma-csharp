@@ -362,25 +362,25 @@ public sealed class RecordLog
         int kind;
         string? str = null;
         int whole = 0;
-        if (ReferenceEquals(r, JsValue.NumberTag))
+        if (v.IsNumber)
         {
             double d = v.Num;
             whole = (int)d;
             kind = whole == d && (whole != 0 || !double.IsNegative(d)) ? 11 : 4;
         }
-        else if (r is null)
+        else if (v.IsUndefined)
         {
             kind = 0;
         }
-        else if (ReferenceEquals(r, JsValue.NullTag))
+        else if (v.IsNull)
         {
             kind = 1;
         }
-        else if (ReferenceEquals(r, JsValue.FalseTag))
+        else if (v.IsBoolean && !v.IsTrue)
         {
             kind = 2;
         }
-        else if (ReferenceEquals(r, JsValue.TrueTag))
+        else if (v.IsTrue)
         {
             kind = 3;
         }
