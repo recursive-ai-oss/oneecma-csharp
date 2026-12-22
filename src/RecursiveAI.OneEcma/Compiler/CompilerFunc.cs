@@ -104,6 +104,11 @@ internal sealed partial class Compiler
     internal static void CompilePending(FunctionCode code)
     {
         PendingBody p = code.Pending!;
+        if (p.Node.Lazy is not null)
+        {
+            p = p with { Node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded") };
+        }
+
         var c = new Compiler(code.Source, p.EvalUnit, p.Fast, p.TailCalls) { _unknownParent = p.UnknownParent };
         c.CompileBody(code, p, cell: false);
 

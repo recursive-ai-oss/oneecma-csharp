@@ -114,6 +114,8 @@ for name, base, doc, fields in N:
         w(f'\n    /// <summary>{d}</summary>\n    public {t} {f} {{ get; {"internal set; " if f == "IsAnnexBHoisted" else ""}}}')
     if name in HOSTDATA:
         w('\n    /// <summary>' + HOSTDATA[name] + '</summary>\n    public object? HostData { get; internal set; }')
+    if name == 'FunctionNode':
+        w('\n    /// <summary>Set when the parser left the body out, to be parsed again at the first call.</summary>\n    internal LazyBody? Lazy { get; init; }')
     w('}\n')
 open(root, 'w').write('\n'.join(out))
 

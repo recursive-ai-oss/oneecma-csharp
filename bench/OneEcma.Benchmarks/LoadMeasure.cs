@@ -11,6 +11,9 @@ namespace RecursiveAI.OneEcma.Benchmarks;
 /// </summary>
 internal static class LoadMeasure
 {
+    // The options the engine parses with: it leaves function bodies out until their first call.
+    private static readonly ParseOptions Engine = new() { LazyBodies = true };
+
     internal static void Run(string[] files, int rounds)
     {
         Console.WriteLine("file, Mchars | lex ms MB | parse ms MB | compile ms MB | parse+compile first-run ms | retained MB (all per Mchar; fastest of " + rounds + ")");
@@ -25,7 +28,7 @@ internal static class LoadMeasure
             double first = clock.Elapsed.TotalMilliseconds;
 
             (double lexMs, long lexB) = Best(rounds, () => { }, () => Lex(source));
-            (double parseMs, long parseB) = Best(rounds, () => { }, () => JsParser.Parse(source));
+            (double parseMs, long parseB) = Best(rounds, () => { }, () => JsParser.Parse(source, Engine));
             ParseResult? parsed = null;
             (double compileMs, long compileB) = Best(rounds, () => parsed = JsParser.Parse(source), () => Compiler.CompileScript(parsed!.Program, parsed.Source));
             parsed = null;
@@ -51,7 +54,7 @@ internal static class LoadMeasure
 
     private static FunctionCode Load(string source)
     {
-        ParseResult pr = JsParser.Parse(source);
+        ParseResult pr = JsParser.Parse(source, Engine);
         if (pr.HasErrors)
         {
             throw new InvalidOperationException(pr.Diagnostics[0].Headline);

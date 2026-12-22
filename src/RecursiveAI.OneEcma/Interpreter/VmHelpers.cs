@@ -1508,6 +1508,7 @@ internal static partial class Vm
             InClassFieldInitializer = (flags & 16) != 0 || f.Code.InFieldInit,
             PrivateNames = names,
             FileName = f.EvalOrigin(),
+            LazyBodies = true,
         };
         ParseResult pr = JsParser.Parse(src, opts);
         if (pr.HasErrors)

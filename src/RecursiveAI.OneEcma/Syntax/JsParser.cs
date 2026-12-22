@@ -76,6 +76,9 @@ public sealed class ParseOptions
     /// engine's own validator, <see cref="RecursiveAI.OneEcma.RegExp.RegExpValidator.ValidateLiteral"/>; <see langword="null"/> accepts every pattern.
     /// </summary>
     public RegExpLiteralValidator? RegExpValidator { get; set; } = RecursiveAI.OneEcma.RegExp.RegExpValidator.ValidateLiteral;
+
+    /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
+    internal bool LazyBodies { get; init; }
 }
 
 /// <summary>The outcome of a parse: a tree and every diagnostic found.</summary>
