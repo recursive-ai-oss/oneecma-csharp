@@ -7,6 +7,9 @@ internal sealed class PromiseObject : JsObject
     internal List<Reaction>? Reactions;
     internal bool IsHandled;
 
+    /// <summary>For a promise the host made while it tracks job contexts: the context it was made under.</summary>
+    internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder;
+
     /// <summary>The async function suspended on this promise, for stitching async stack traces.</summary>
     internal Frame? AwaitedBy;
 
@@ -38,6 +41,9 @@ internal sealed class Reaction
 
     /// <summary>The allocation count <see cref="Charged"/> was added to.</summary>
     internal int ChargedTo;
+
+    /// <summary>The host's job context when the reaction was registered.</summary>
+    internal object? Context;
 }
 
 internal sealed class PromiseCapability
@@ -199,13 +205,14 @@ internal static class Promises
     {
         // HTML's job realm: the realm of the function the job calls; a reaction with no handler runs no script and has none.
         Realm? jobRealm = (fulfilled ? r.NativeFulfilled : r.NativeRejected) is not null ? r.NativeRealm : ScriptEngine.RealmOfCallee(fulfilled ? r.OnFulfilled : r.OnRejected);
-        Agent.Current.EnqueueJob(() => RunReaction(r, arg, fulfilled), jobRealm);
+        Agent.Current.EnqueueCaptured(() => RunReaction(r, arg, fulfilled), jobRealm);
     }
 
     /// <summary>PromiseReactionJob (27.2.2.1).</summary>
     private static void RunReaction(Reaction r, JsValue arg, bool fulfilled)
     {
         Agent.CurrentOrNull?.Release(r.Charged, r.ChargedTo);
+        using Agent.JobContextScope context = Agent.CurrentOrNull?.EnterJobContext(r.Context) ?? default;
         if (fulfilled ? r.NativeFulfilled is not null : r.NativeRejected is not null)
         {
             Agent agent = Agent.Current;
@@ -293,6 +300,8 @@ internal static class Promises
 
     private static void AddReaction(PromiseObject p, Reaction r)
     {
+        // 27.2.5.4.1: the job this reaction becomes is set up here, whenever the promise settles.
+        r.Context = Agent.CurrentOrNull?.CaptureJobContext();
         if (p.State == 0)
         {
             (p.Reactions ??= []).Add(r);

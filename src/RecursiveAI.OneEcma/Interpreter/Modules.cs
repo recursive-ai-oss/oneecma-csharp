@@ -82,6 +82,9 @@ internal sealed class ModuleRecord
     /// <summary>The promise ExecuteAsyncModule settles when the module body finishes.</summary>
     internal PromiseObject? ExecPromise;
 
+    /// <summary>The host's job context for a module that runs when what it imports has finished.</summary>
+    internal object? JobContext;
+
     /// <summary>16.2.1.6 [[HasTLA]]: the module body contains a top-level await.</summary>
     internal bool HasTla => !IsSynthetic && Code.IsAsync;
 
@@ -852,6 +855,12 @@ internal static partial class ModuleLoader
 
             if (required.AsyncOrder > 0)
             {
+                if (module.PendingAsync == 0)
+                {
+                    // The module now runs from a job, when what it imports has finished: the work is set up by whoever is importing it now.
+                    module.JobContext = ag.CaptureJobContext();
+                }
+
                 module.PendingAsync++;
                 required.AsyncParents.Add(module);
             }
@@ -959,6 +968,7 @@ internal static partial class ModuleLoader
                 continue;
             }
 
+            using Agent.JobContextScope context = m.Realm.Agent.EnterJobContext(m.JobContext);
             if (m.HasTla)
             {
                 ExecuteAsync(m);

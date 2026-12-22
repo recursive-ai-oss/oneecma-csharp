@@ -274,6 +274,9 @@ internal sealed class FinalizationCell
 
     /// <summary>The unregister token is only ever held weakly.</summary>
     internal WeakReference<object>? Token;
+
+    /// <summary>The host's job context when the cell was registered.</summary>
+    internal object? Context;
 }
 
 internal sealed class FinalizationRegistryObject : JsObject
@@ -302,7 +305,7 @@ internal sealed class FinalizationRegistryObject : JsObject
         }
 
         _cleanupQueued = true;
-        agent.EnqueueJob(() => RunCleanup(agent), ScriptEngine.RealmOfCallee(JsValue.FromObject(Callback)), cleanup: true);
+        agent.EnqueueCaptured(() => RunCleanup(agent), ScriptEngine.RealmOfCallee(JsValue.FromObject(Callback)), cleanup: true);
     }
 
     private void RunCleanup(Agent agent)
@@ -321,6 +324,9 @@ internal sealed class FinalizationRegistryObject : JsObject
                 FinalizationCell cell = Cells[i];
                 Cells.RemoveAt(i);
                 agent.Tick();
+
+                // One job can clean cells registered by different parties: each callback runs under its own cell's context.
+                using Agent.JobContextScope context = agent.EnterJobContext(cell.Context);
                 Callback.Call(default, [cell.HeldValue]);
             }
         }
@@ -570,8 +576,10 @@ internal static partial class Builtins
 
             WeakTracker w = r.Agent.Weak;
             Agent.Current.Alloc(96);
+            object? context = Agent.Current.CaptureJobContext();
             reg.Cells.Add(new FinalizationCell
             {
+                Context = context,
                 Slot = new WeakSlot(w.NewId(), target.Ref!),
                 HeldValue = held,
                 Token = CanBeHeldWeakly(token) ? new WeakReference<object>(token.Ref!) : null,

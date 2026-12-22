@@ -19,6 +19,9 @@ internal sealed class AsyncRequest
     internal ResumeMode Mode;
     internal JsValue Value;
     internal PromiseCapability Cap = null!;
+
+    /// <summary>The host's job context of the call that made the request.</summary>
+    internal object? Context;
 }
 
 internal sealed class JsAsyncGenerator : JsObject
@@ -299,7 +302,7 @@ internal static class Generators
             return JsValue.FromObject(cap.Promise);
         }
 
-        g.Queue.Enqueue(new AsyncRequest { Mode = mode, Value = value, Cap = cap });
+        g.Queue.Enqueue(new AsyncRequest { Mode = mode, Value = value, Cap = cap, Context = Agent.Current.CaptureJobContext() });
         if (!g.Executing && !g.AwaitingReturn)
         {
             Drain(g);
@@ -314,6 +317,9 @@ internal static class Generators
         {
             AsyncRequest req = g.Queue.Peek();
             Frame f = g.Frame;
+
+            // A queued request is served on behalf of whoever made it, not of the work that happened to finish the one before.
+            using Agent.JobContextScope context = Agent.Current.EnterJobContext(req.Context);
             if (f.State == FrameState.SuspendedStart && req.Mode != ResumeMode.Next)
             {
                 f.State = FrameState.Completed;

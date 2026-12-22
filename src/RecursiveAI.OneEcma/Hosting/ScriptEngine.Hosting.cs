@@ -74,6 +74,18 @@ public sealed partial class ScriptEngine
     /// </summary>
     internal SynchronizationContext HostContext => _hostContext ??= new HostSynchronizationContext(this);
 
+    /// <summary>
+    /// The context under which a host settles a promise it made. From script, a job or a continuation of a host method, the current one:
+    /// whoever settles sets the work in motion. From a task of the host's own, the one the promise was made under.
+    /// </summary>
+    internal Agent.JobContextScope SettlementContext(JsPromise promise)
+        => promise.MadeUnder is { } made && (_active == 0 || _agent.InHostTask) && !HostFlow.TryFind(_agent, out _)
+            ? _agent.EnterJobContext(made.Value)
+            : default;
+
+    /// <summary>An action posted by the host, wrapped to run under <paramref name="context"/>.</summary>
+    private void PostUnder(object? context, Action action) => Post(_agent.UnderJobContext(context, action));
+
     internal void Post(Action action)
     {
         Inbox.Enqueue(action);
@@ -211,6 +223,7 @@ public sealed partial class ScriptEngine
             // callback it makes is an entry call of its own in the record log.
             Guard(() =>
             {
+                using Agent.JobContextScope task = _agent.EnterHostTask();
                 bool before = _inHostContinuation;
                 _inHostContinuation = true;
                 try
@@ -314,7 +327,18 @@ public sealed partial class ScriptEngine
 
     private sealed class HostSynchronizationContext(ScriptEngine engine) : SynchronizationContext
     {
-        public override void Post(SendOrPostCallback d, object? state) => engine.Post(() => d(state));
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            // A continuation of an async method brings its own execution context; a plain delegate takes what flows where it is posted.
+            if (engine._agent.JobContextHook is not null && HostFlow.TryFind(engine._agent, out object? flowed))
+            {
+                engine.PostUnder(flowed, () => d(state));
+            }
+            else
+            {
+                engine.Post(() => d(state));
+            }
+        }
 
         public override void Send(SendOrPostCallback d, object? state) => d(state);
 

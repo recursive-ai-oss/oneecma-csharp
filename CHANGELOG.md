@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **Host context that follows asynchronous work.** `ScriptEngineOptions.CaptureJobContext` and `ScriptEngine.JobContext` let a host tell whose code set a promise reaction, async step, import, clean-up callback or host task in motion. A hook that throws ends the run with `LimitKind.JobContext`. Without a hook nothing changes. See `docs/host-api.md`.
+- `CaptureStack(int.MaxValue)` returns every frame.
 - **Platform members that return promises reject.** With `JsExtendedAttributes.ReturnsPromise`, an operation or attribute getter gives a rejected promise where it would have thrown (wrong `this`, argument errors, anything the host throws), as Web IDL requires. Static and namespace members have overloads that take the flag. See `docs/host-api.md`.
 - **Release a realm.** `ScriptEngine.ReleaseRealm` drops everything the engine holds of a realm, for a removed or navigated frame: its objects that are still referenced keep working, its queued and later jobs never run (`HostJob.IsDiscarded`), and `JsRealm.IsReleased` tells. It is a logged host operation (record log operation 21, additive). See `docs/host-api.md`.
 - **A compiled tier.** In fast mode, functions that run hot are translated to IL and compiled by the .NET runtime, so loops and calls run several times faster; the interpreter still runs cold code, every traced replay and everything under NativeAOT. Fuel, memory, depth limits, errors and the record log are the same in both tiers, and `ScriptEngineOptions.CompileHotCode = false` turns it off. See `docs/executor.md`.

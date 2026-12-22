@@ -394,6 +394,8 @@ public sealed partial class ScriptEngine
     /// </summary>
     internal JsValue HostOp(OpKind kind, in OpArgs a, CancellationToken token = default)
     {
+        // Before anything is logged: a refused call must leave no trace.
+        ThrowIfCapturing();
         _hostOps++;
         try
         {

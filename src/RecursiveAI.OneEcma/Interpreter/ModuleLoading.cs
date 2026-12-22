@@ -32,14 +32,27 @@ internal static partial class ModuleLoader
     internal static void RequestModule(Realm realm, ModuleRecord? referrer, ReferrerInfo info, ModuleRequest rq, bool dynamic, Action<ModuleRecord?, JsValue> done)
     {
         string key = RequestKey(rq.Specifier, rq.Attributes);
+        if (referrer is not null && referrer.Requested.TryGetValue(key, out ModuleRecord? known))
+        {
+            done(known, default);
+            return;
+        }
+
+        if (realm.Agent.JobContextHook is not null)
+        {
+            // The host may answer later: what follows the load runs under the context of this request, also when it shares another's.
+            object? context = realm.Agent.CaptureJobContext();
+            Action<ModuleRecord?, JsValue> then = done;
+            done = (m, err) =>
+            {
+                using Agent.JobContextScope scope = realm.Agent.EnterJobContext(context);
+                then(m, err);
+            };
+        }
+
         Action<ModuleRecord?, JsValue> finish = done;
         if (referrer is not null)
         {
-            if (referrer.Requested.TryGetValue(key, out ModuleRecord? known))
-            {
-                done(known, default);
-                return;
-            }
 
             referrer.Inflight ??= new Dictionary<string, List<Action<ModuleRecord?, JsValue>>>(StringComparer.Ordinal);
             if (referrer.Inflight.TryGetValue(key, out List<Action<ModuleRecord?, JsValue>>? waiters))

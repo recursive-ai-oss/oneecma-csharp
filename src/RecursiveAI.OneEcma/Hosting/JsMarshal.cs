@@ -945,6 +945,12 @@ public static class JsMarshal
 
         // The host method's continuations carry the frames that called it, so a callback it makes after an await is stitched to this call.
         var stitched = new AsyncStackContext(Agent.Current, StitchableFrames(callSite)) { InSyncCall = true };
+        Agent agent = Agent.Current;
+        if (agent.JobContextHook is not null)
+        {
+            // The continuations of the method, and the settlement of its task, run on behalf of this call.
+            stitched.Job = new HostFlow(agent, promise.MadeUnder!.Value, null);
+        }
         AsyncStackScope scope = AsyncStackContext.Enter(stitched);
         try
         {
@@ -984,6 +990,7 @@ public static class JsMarshal
                     rec.HostFnNotRerun = true;
                 }
 
+                using Agent.JobContextScope context = agent.EnterJobContext(promise.MadeUnder?.Value);
                 try
                 {
                     succeed(task, promise);

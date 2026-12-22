@@ -102,6 +102,24 @@ public sealed class ScriptEngineOptions
     /// <summary>Overrides the work budget of the explanation replay (0 keeps the default); tests use a small one.</summary>
     internal long TraceWorkBudget { get; set; }
 
+    /// <summary>
+    /// Lets a host follow who set asynchronous work in motion. The engine calls this whenever it sets up something that will run later, and
+    /// makes the value it returns current (<see cref="ScriptEngine.JobContext"/>) while that runs: when a promise reaction is registered
+    /// (<c>then</c>, <c>await</c>, and the engine's own reactions), when a promise is resolved with a thenable, when an async generator is
+    /// asked for its next step, when an <c>import()</c> or module request is made, when a target is registered with a
+    /// <c>FinalizationRegistry</c>, when a host function returns a task and when the host makes a promise. Default null: nothing is tracked.
+    /// </summary>
+    /// <remarks>
+    /// The hook gets the realm that is running and is called on the engine's thread, with the script stack readable through
+    /// <see cref="ScriptEngine.CaptureStack"/>. The stack is often empty (a continuation inside the engine), and
+    /// <see cref="ScriptEngine.JobContext"/> then holds where the work came from, so a hook normally combines the two and never returns less
+    /// than the current value. It must not run script or call into the engine otherwise: such a call throws <see cref="InvalidOperationException"/>.
+    /// If the hook throws, the run ends with a <see cref="JsLimitException"/> of kind <see cref="LimitKind.JobContext"/>, which script cannot
+    /// catch, and the work is discarded. A replay has no host and never calls the hook. This follows who scheduled work, not where the data
+    /// it handles came from.
+    /// </remarks>
+    public Func<JsRealm, object?>? CaptureJobContext { get; set; }
+
     /// <summary>When true the global object gets the test-harness additions <c>print</c> and <c>$262</c>. Default false.</summary>
     public bool InstallTest262Host { get; set; }
 }
@@ -132,6 +150,42 @@ public sealed partial class ScriptEngine
 
     /// <summary>The record of this engine's run so far (see <see cref="ScriptEngineOptions.Log"/>).</summary>
     public RecordLog RecordLog => _recorder.Log;
+
+    /// <summary>
+    /// The host's context of the work that is running, one value for the engine and all its realms: what
+    /// <see cref="ScriptEngineOptions.CaptureJobContext"/> returned when the running job was set up. Script cannot see it.
+    /// </summary>
+    /// <remarks>
+    /// The host may set it, for example around an entry call; work set up during that call is captured while it is current. The previous
+    /// value comes back when a job or an outermost entry call ends, however it ends, so a value a host function sets does not outlive it.
+    /// Continuations of an asynchronous host method, and work run inside <see cref="AsyncStackContext.Enter"/>, read the context of the
+    /// script call that started them; that takes precedence over a value set before an entry call, not over one set here afterwards.
+    /// Without a hook it is null. A replay has no context: it reads null and setting it does nothing.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Set without a hook, from inside the hook, or while another thread is in the engine.</exception>
+    public object? JobContext
+    {
+        get => _agent.JobContextHook is not null && HostFlow.TryFind(_agent, out object? flowed) ? flowed : _agent.JobContext;
+        set
+        {
+            CheckThread();
+            if (_recorder.Replaying)
+            {
+                // A replay has no host to track: set-up code that sets a context (Configure) has nothing to set.
+                return;
+            }
+
+            if (_agent.JobContextHook is null || _agent.CapturingJobContext)
+            {
+                throw new InvalidOperationException(_agent.CapturingJobContext
+                    ? "The job context hook returns the context; it must not set it."
+                    : "Set ScriptEngineOptions.CaptureJobContext to track a job context.");
+            }
+
+            HostFlow.Forget(_agent);
+            _agent.JobContext = value;
+        }
+    }
 
     /// <summary>Creates an engine with the default host and limits.</summary>
     public ScriptEngine()
@@ -196,6 +250,10 @@ public sealed partial class ScriptEngine
         }
 
         _mainRealm = HostRealmFor(_realm);
+        if (options?.CaptureJobContext is { } capture && !_recorder.Replaying)
+        {
+            _agent.JobContextHook = () => capture(JsRealmOf(_agent.Realm) ?? _mainRealm);
+        }
 
         // The global object is reachable from .NET without any call, so it has the first number.
         _recorder.Number(_realm.Global);
@@ -380,6 +438,14 @@ public sealed partial class ScriptEngine
         return default(JsValue);
     }, cancellationToken));
 
+    private void ThrowIfCapturing()
+    {
+        if (_agent.CapturingJobContext)
+        {
+            throw new InvalidOperationException("The job context hook must not run script or call into the engine.");
+        }
+    }
+
     private void DrainJobs()
     {
         _agent.RunJobs();
@@ -444,6 +510,7 @@ public sealed partial class ScriptEngine
     /// <param name="function">The callback.</param>
     public void DefineGlobalFunction(string name, int length, HostFunction function)
     {
+        ThrowIfCapturing();
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(function);
         if (_recorder.Replaying)
@@ -521,6 +588,7 @@ public sealed partial class ScriptEngine
     /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
     internal T Guard<T, TState>(TState state, Func<TState, T> body, CancellationToken token, Realm? realm = null)
     {
+        ThrowIfCapturing();
         int me = Environment.CurrentManagedThreadId;
         int owner = Interlocked.CompareExchange(ref _ownerThread, me, 0);
         if (owner != 0)
@@ -531,6 +599,12 @@ public sealed partial class ScriptEngine
             }
 
             // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
+            if (_agent.JobContextHook is null || !HostFlow.TryFind(_agent, out object? flowed))
+            {
+                return body(state);
+            }
+
+            using Agent.JobContextScope flow = _agent.EnterJobContext(flowed);
             return body(state);
         }
 
@@ -543,6 +617,9 @@ public sealed partial class ScriptEngine
         _agent.CallDepth = 0;
         _agent.NativeDepth = 0;
         _agent.Realm = realm ?? _realm;
+
+        // Disposed after the handlers below, so an error is described under the context of the entry call.
+        using Agent.JobContextScope context = _agent.EnterEntryContext();
         try
         {
             _agent.CheckStop();
