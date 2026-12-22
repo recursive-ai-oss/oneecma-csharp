@@ -129,9 +129,6 @@ public class CommentDirectiveTests
     public void Only_the_next_line_is_silenced() => C.Fails("// @ts-ignore\nconst a = 1;\nconst n: number = 'a';", "TS2322", 3);
 
     [Fact]
-    public void An_expectation_with_no_error_is_reported() => C.Fails("// @ts-expect-error\nconst n = 1;", "TS2578", 1);
-
-    [Fact]
     public void A_directive_in_a_string_does_nothing() => C.Fails("const s = '@ts-ignore';\nconst n: number = 'a';", "TS2322", 2);
 }
 

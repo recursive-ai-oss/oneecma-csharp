@@ -2,13 +2,12 @@ using RecursiveAI.OneEcma.TypeScript.Syntax;
 
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
-/// <summary>The comment directives <c>@ts-ignore</c>, <c>@ts-expect-error</c> and <c>@ts-nocheck</c>. They silence type errors, never parse errors.</summary>
+/// <summary>The comment directives <c>@ts-ignore</c>, <c>@ts-expect-error</c> and <c>@ts-nocheck</c>. They silence type errors, never parse errors. An
+/// <c>@ts-expect-error</c> with nothing to silence is not reported: the checker does not find every error the compiler does.</summary>
 internal sealed partial class ModuleChecker
 {
-    /// <summary>Line an <c>ignore</c> or <c>expect-error</c> directive covers, with the directive's own place when it expects an error.</summary>
-    private Dictionary<int, SourceSpan?>? _silenced;
-
-    private readonly HashSet<int> _silencedUsed = [];
+    /// <summary>Lines that an <c>ignore</c> or <c>expect-error</c> directive covers.</summary>
+    private HashSet<int>? _silenced;
 
     private bool _noCheck;
 
@@ -17,30 +16,7 @@ internal sealed partial class ModuleChecker
     private bool IsSilenced(SourceSpan span)
     {
         ReadDirectives();
-        if (_noCheck)
-        {
-            return true;
-        }
-
-        if (_silenced is null || !_silenced.ContainsKey(span.Line))
-        {
-            return false;
-        }
-
-        _silencedUsed.Add(span.Line);
-        return true;
-    }
-
-    private void ReportUnusedExpectations()
-    {
-        ReadDirectives();
-        foreach (var (line, expected) in _silenced ?? [])
-        {
-            if (expected is { } span && !_silencedUsed.Contains(line) && !_noCheck)
-            {
-                _diags.Add(new Diagnostic("TS2578", "Unused '@ts-expect-error' directive.", span));
-            }
-        }
+        return _noCheck || _silenced?.Contains(span.Line) == true;
     }
 
     private void ReadDirectives()
@@ -58,7 +34,6 @@ internal sealed partial class ModuleChecker
         }
 
         int firstStatement = File.Statements.Count > 0 ? File.Statements[0].Span.Start : text.Length;
-        SourceSpan? pending = null;
         bool silence = false;
         int line = 1;
         for (int start = 0; start < text.Length; line++)
@@ -73,7 +48,7 @@ internal sealed partial class ModuleChecker
             bool comment = content.StartsWith("//") || content.StartsWith("/*") || content.StartsWith("*") || content.StartsWith("{/*");
             if (silence && !comment && content.Length > 0)
             {
-                (_silenced ??= [])[line] = pending;
+                (_silenced ??= []).Add(line);
                 silence = false;
             }
 
@@ -88,8 +63,6 @@ internal sealed partial class ModuleChecker
                 else if (directive.StartsWith("@ts-ignore") || directive.StartsWith("@ts-expect-error"))
                 {
                     silence = true;
-                    int column = text.AsSpan(start, end - start).IndexOf('@');
-                    pending = directive.StartsWith("@ts-expect-error") ? new SourceSpan(start + column, start + column + "@ts-expect-error".Length, line, column + 1) : null;
                 }
             }
 

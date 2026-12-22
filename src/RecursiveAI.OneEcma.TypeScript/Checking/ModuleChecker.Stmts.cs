@@ -24,7 +24,6 @@ internal sealed partial class ModuleChecker
             return 0;
         });
         ReportCapturedReads();
-        ReportUnusedExpectations();
     }
 
     private void CheckStatements(IEnumerable<Statement> statements)
