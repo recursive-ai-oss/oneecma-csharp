@@ -735,7 +735,8 @@ internal static partial class RegExpBuiltins
     private static JsValue SymbolSplit(Realm r, JsObject rx, string s, JsValue limit)
     {
         Agent ag = Agent.Current;
-        if (rx is JsRegExp jr && ReferenceEquals(r, ag.Realm) && IsPristine(jr, r.RegExpData) && IsSpeciesPristine(r.RegExpData))
+        // Converting any other limit runs script after the splitter has been built, which may recompile the RegExp.
+        if (rx is JsRegExp jr && (limit.IsUndefined || limit.IsNumber) && ReferenceEquals(r, ag.Realm) && IsPristine(jr, r.RegExpData) && IsSpeciesPristine(r.RegExpData))
         {
             return SplitPristine(jr, ag, s, limit);
         }
