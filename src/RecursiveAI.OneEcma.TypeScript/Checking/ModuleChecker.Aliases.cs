@@ -11,6 +11,9 @@ internal sealed partial class ModuleChecker
 {
     private int _aliasDepth;
 
+    /// <summary>Aliases followed for the condition at hand: aliases made of aliases would otherwise multiply.</summary>
+    private int _aliasExpansions;
+
     private TypeSymbol? _truthyUnknown;
 
     /// <summary>What <c>unknown</c> is once known to be neither null nor undefined.</summary>
@@ -77,12 +80,18 @@ internal sealed partial class ModuleChecker
 
     private Flow NarrowAliasedCondition(Expression e, bool truthy, Flow flow)
     {
-        if (_aliasDepth >= 5 || AliasSym(e) is not { Condition: { } condition } || !IsStable(condition))
+        if (_aliasDepth == 0)
+        {
+            _aliasExpansions = 0;
+        }
+
+        if (_aliasDepth >= 5 || _aliasExpansions >= 64 || AliasSym(e) is not { Condition: { } condition } || !IsStable(condition))
         {
             return flow;
         }
 
         _aliasDepth++;
+        _aliasExpansions++;
         try
         {
             return NarrowCondition(condition, truthy, flow);

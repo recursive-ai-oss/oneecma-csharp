@@ -144,3 +144,22 @@ public class GlobalThisTests
     [Fact]
     public void A_const_is_not_a_property() => C.Fails("const hidden = 1; globalThis.hidden;", "TS2339", 1);
 }
+
+public class InferenceHostileInputTests
+{
+    [Fact]
+    public void Conditions_made_of_conditions_do_not_multiply()
+    {
+        var src = "function f(x: string | number) {\nconst c0 = typeof x === 'string';\n";
+        for (int i = 1; i <= 8; i++)
+        {
+            src += $"const c{i} = {string.Join(" && ", Enumerable.Repeat($"c{i - 1}", 40))};\n";
+        }
+
+        C.Clean(src + "if (c8) { x; } }");
+    }
+
+    [Fact]
+    public void Deeply_nested_pushes_finish() =>
+        C.Clean("const a = [];\n" + string.Concat(Enumerable.Repeat("a.push(", 40)) + "1" + new string(')', 40) + ";");
+}

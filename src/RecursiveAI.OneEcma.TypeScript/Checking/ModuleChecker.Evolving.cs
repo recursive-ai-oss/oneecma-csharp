@@ -147,7 +147,7 @@ internal sealed partial class ModuleChecker
     /// <summary>`a.push(x)`, `a.unshift(x)` and `a[i] = x` add to what an evolving array holds.</summary>
     private void GrowEvolvingArray(Expression target, IEnumerable<TypeSymbol> added)
     {
-        if (Unparen(target) is not Identifier id || CurrentScope.LookupValue(id.Name) is not { } sym || sym.Resolved().Auto == AutoKind.None)
+        if (Speculating || Unparen(target) is not Identifier id || CurrentScope.LookupValue(id.Name) is not { } sym || sym.Resolved().Auto == AutoKind.None)
         {
             return;
         }
@@ -175,7 +175,7 @@ internal sealed partial class ModuleChecker
 
     // ---------- loops ----------
 
-    private sealed record LoopEntry(List<(string Key, TypeSymbol Type)> Types, List<Flow> OuterContinues);
+    private sealed record LoopEntry(List<(string Key, TypeSymbol Type)> Types, List<Flow> OuterContinues, HashSet<string> Emptied);
 
     /// <summary>Call before a loop's assignments are forgotten.</summary>
     private LoopEntry EnterLoop(Node loop)
@@ -192,17 +192,18 @@ internal sealed partial class ModuleChecker
         // an array the loop adds to may hold elements on any later pass, so reading it in the loop is not reading an empty one
         var grown = new HashSet<string>();
         CollectGrown(loop, grown);
+        var emptied = new HashSet<string>();
         foreach (var name in grown)
         {
             if (CurrentScope.LookupValue(name) is { } sym && sym.Resolved().Auto != AutoKind.None
                 && _ctx.Flow.Narrowed.TryGetValue(SymKey(sym), out var t) && IsEmptyEvolvingArray(t))
             {
                 _ctx.Flow.Narrowed.Remove(SymKey(sym));
-                types.RemoveAll(x => x.Item1 == SymKey(sym));
+                emptied.Add(SymKey(sym));
             }
         }
 
-        var entry = new LoopEntry(types, _continueFlows);
+        var entry = new LoopEntry(types, _continueFlows, emptied);
         _continueFlows = [];
         return entry;
     }
@@ -238,7 +239,14 @@ internal sealed partial class ModuleChecker
                 }
             }
 
-            exit.Narrowed[key] = t;
+            if (IsEmptyEvolvingArray(t) && entry.Emptied.Contains(key))
+            {
+                exit.Narrowed.Remove(key);
+            }
+            else
+            {
+                exit.Narrowed[key] = t;
+            }
         }
 
         _continueFlows = entry.OuterContinues;

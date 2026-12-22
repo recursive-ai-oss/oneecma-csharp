@@ -169,6 +169,24 @@ call `ThrowName` when an error escapes them; every return value passes through `
 wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
 
+## Inference and narrowing
+
+As in the compiler with `strict` on:
+
+- `let x;`, `let x = null` and `const a = []` take their type from what is assigned or pushed, point by point through the code.
+- Callbacks, object members and setters take parameter types from where they are written: the expected type, a getter, a tag
+  function or a rest parameter.
+- Conditions narrow through `const` aliases, destructured discriminants, optional chains, `switch (true)`, assertion functions,
+  `in` and exhaustive switches.
+- Arithmetic and comparison accept branded numbers and type parameters constrained to numbers or strings.
+- Computed property names that are literals, `const` values of a literal type or symbols name members; other computed names in
+  object literals become an index signature.
+- `super` in static members and static blocks, `globalThis`, and self references that do not feed their own type are typed.
+- `// @ts-ignore`, `// @ts-expect-error` and `// @ts-nocheck` silence type errors. An `@ts-expect-error` that silences nothing is
+  not reported, since this checker does not find every error the compiler does.
+
+Where the checker cannot follow a variable's assignments (some loop and callback positions) it types a read as `any`.
+
 ## Syntax that is not supported
 
 These are reported as errors (TS9001 to TS9007): `namespace` and `module` blocks, `declare global`, `export =`,
