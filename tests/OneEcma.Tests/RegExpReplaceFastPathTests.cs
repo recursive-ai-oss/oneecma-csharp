@@ -17,4 +17,13 @@ public sealed class RegExpReplaceFastPathTests
         Assert.Equal("a-b-3", r);
         Assert.Equal(mid, RegExpBuiltins.PristineReplaces);
     }
+
+    [Fact]
+    public void SplitTakesTheDirectPathOnAFreshEngine()
+    {
+        int before = RegExpBuiltins.PristineSplits;
+        var engine = new ScriptEngine();
+        Assert.Equal("a,b,c", engine.ToDisplayString(engine.Evaluate("String('a b  c'.split(/\\s+/))", cancellationToken: TestContext.Current.CancellationToken)));
+        Assert.True(RegExpBuiltins.PristineSplits > before, "the direct path did not run");
+    }
 }
