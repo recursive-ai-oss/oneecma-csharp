@@ -17,6 +17,9 @@
     <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="OneEcma.TypeScript.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -110,6 +110,30 @@ distinct type object for one live receiver.
 Pass a `CallSiteResolver` to `LowerCell` to learn the type arguments of chosen calls (`ask<Answer>(...)`): lowering wraps the
 callee as `__s(site, callee)`, and the host defines `__s`.
 
+## Source that is still being written
+
+A host that reads TypeScript as it is produced often has to know whether something in it is code or literal text: a
+closing marker it is waiting for does not count inside a string. `TextRegionScanner` answers that without parsing:
+
+```csharp
+using RecursiveAI.OneEcma.TypeScript.Syntax;
+
+var scanner = new TextRegionScanner();
+scanner.Append("print(\"</end>");                   // chunks of any size, as they arrive
+TextRegion region = scanner.RegionAt(7);              // String: the marker is inside a literal
+```
+
+The regions are code, comment, string, template text and regular expression; the expression inside `${ }` is code.
+Unclosed literals, comments and braces are normal, and each character is read once. `RegionAt(scanner.Length)` says
+what is still open. A region does not change as more text arrives, except that a `/` which is so far the last character
+reads as code until the next one shows what it starts. `TextRegionScanner.RegionAt(source, position)` is the form for a
+single question; it reads the source from the start, so keep a scanner when asking repeatedly.
+
+Regular expressions are told from division by the tokens before the `/`, which agrees with the parser on ordinary code.
+
+`Parser.Parse` is also safe on unfinished source: it returns diagnostics. Text that can be read two ways at many levels
+of nesting is refused with TS9001 once the parser has read it too many times over.
+
 ## Types at run time
 
 The checker's types are not erased. `CheckedModule` gives `ClassOf`, `SignatureOf`, `InterfaceOf`, `ExprTypes`, `ExportedTypes`

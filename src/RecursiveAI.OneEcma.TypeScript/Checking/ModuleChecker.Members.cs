@@ -411,7 +411,7 @@ internal sealed partial class ModuleChecker
                 return Store.String;
             }
 
-            if (i.Kind == TypeKind.NumberLiteral && Store.FindProperty(o, ((double)i.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture)) is { } np)
+            if (i.Kind == TypeKind.NumberLiteral && Store.FindProperty(o, NumberText.Of((double)i.Value!)) is { } np)
             {
                 return np.Type;
             }

@@ -828,6 +828,7 @@ internal sealed partial class ModuleChecker
             }
 
             Session.Universe.Extension.CheckClass(new ClassCheckContext((IClassLike)node, self, st.BaseInstance, Err));
+            CheckDuplicateMembers((IClassLike)node);
 
             // members: force types and check bodies
             foreach (var m in node.Members)

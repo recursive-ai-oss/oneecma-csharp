@@ -808,7 +808,7 @@ public static class TypePrinter
             case TypeKind.Symbol: return "symbol";
             case TypeKind.NonPrimitive: return "object";
             case TypeKind.StringLiteral: return "\"" + ((string)t.Value!).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
-            case TypeKind.NumberLiteral: return ((double)t.Value!).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            case TypeKind.NumberLiteral: return NumberText.Of((double)t.Value!);
             case TypeKind.BooleanLiteral: return (bool)t.Value! ? "true" : "false";
             case TypeKind.BigIntLiteral: return t.Value + "n";
             case TypeKind.TypeParameter: return t.Name ?? "T";
