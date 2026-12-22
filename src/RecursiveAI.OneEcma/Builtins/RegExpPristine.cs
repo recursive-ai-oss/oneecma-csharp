@@ -20,7 +20,7 @@ internal static partial class RegExpBuiltins
         {
             throw limit == RegExpLimitKind.Memory
                 ? ag.Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + ag.Limits.MaxAllocatedBytes.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes (regular expression backtrack stack)")
-                : ag.Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + ag.Limits.Fuel.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
+                : ag.Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + ag.FuelLimit.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
         }
 
         return outcome == RegExpOutcome.Match;

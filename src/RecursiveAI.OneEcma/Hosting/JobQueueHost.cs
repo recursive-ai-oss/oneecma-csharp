@@ -43,6 +43,9 @@ public sealed class HostJob
     /// <summary>What the job is for.</summary>
     public HostJobKind Kind { get; }
 
+    /// <summary>The allocation count the job's queue slot was charged to.</summary>
+    internal int AllocationBudget { get; init; }
+
     /// <summary>True once the job has run; a job runs once.</summary>
     public bool HasRun { get; internal set; }
 
@@ -140,7 +143,7 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
 
     internal void Enqueue(Realm realm, HostJobKind kind, Action action)
     {
-        var job = new HostJob(engine, _nextId++, engine.JsRealmOf(realm), kind, action);
+        var job = new HostJob(engine, _nextId++, engine.JsRealmOf(realm), kind, action) { AllocationBudget = engine.AgentInternal.AllocationBudget };
         if (rec.Replaying)
         {
             rec.PendingJobs[job.Id] = job;
@@ -245,7 +248,7 @@ public sealed partial class ScriptEngine
         _recorder.PendingJobs.Remove(job.Id);
         Entry(LogTag.HostJob, null, null, () => Guard(() =>
         {
-            _agent.Release(Agent.JobBytes);
+            _agent.Release(Agent.JobBytes, job.AllocationBudget);
             _agent.Tick();
             job.Execute();
             DrainJobs();

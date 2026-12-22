@@ -367,6 +367,12 @@ public sealed class ExecutionModeTests
         var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
         engine.Evaluate(functionSource, "ops.js", TestContext.Current.CancellationToken);
         var fn = (ScriptFunction)engine.Global.Slots[engine.Global.Shape.Lookup("f", out _)].Ref!;
+        if (fn.Code.Pending is not null)
+        {
+            Compiler.CompilePending(fn.Code);
+        }
+
+
         int slot = 0, local = 0, scopes = 0;
         foreach (Instr i in fn.Code.Ops)
         {

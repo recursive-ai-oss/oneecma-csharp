@@ -267,7 +267,7 @@ public sealed partial class ScriptEngine
         // A host that waits for host work still honours termination, the wall clock and cancellation.
         Guard(() =>
         {
-            _agent.CheckInterrupts();
+            _agent.CheckInterrupts(waiting: true);
             return 0;
         }, token);
     }
