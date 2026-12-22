@@ -17,6 +17,7 @@ internal static class Program
           --compile-after <n>     engine backend: compile a function after n calls and loop turns (1 = everything at once)
           --parse-only            only parse: negative parse-phase tests and positive parses
           --via-factory           engine backend: parse each script and module, rebuild its tree through SyntaxFactory, and run the built tree
+          --prepared              engine backend: prepare each script and module once and run each test twice, in two engines, reporting the second
           --oracle                with --via-factory: also check every rebuilt tree against the reference route (write as text, parse) and report agreement
           --scope <file>          scope file (default: tools/test262/scope.txt)
           --documented <file>     documented failures (default: none)
@@ -33,7 +34,7 @@ internal static class Program
         var filters = new List<string>();
         string backendName = "engine";
         string? nodePath = null, suite = null, scopePath = null, docPath = null, jsonPath = null, failPath = null;
-        bool parseOnly = false, quiet = false, viaFactory = false;
+        bool parseOnly = false, quiet = false, viaFactory = false, prepared = false;
         var mode = ExecutionMode.Fast;
         int jobs = Environment.ProcessorCount, depth = 2;
         double timeout = 30;
@@ -65,6 +66,7 @@ internal static class Program
                         break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
+                    case "--prepared": prepared = true; break;
                     case "--oracle": FactoryRoute.Oracle = true; viaFactory = true; break;
                     case "--quiet": quiet = true; break;
                     case "-h" or "--help": Console.WriteLine(Usage); return 0;
@@ -100,7 +102,7 @@ internal static class Program
         ITestBackend backend;
         switch (backendName)
         {
-            case "engine": backend = new EngineBackend(mode, viaFactory); break;
+            case "engine": backend = new EngineBackend(mode, viaFactory, prepared); break;
             case "node": backend = new NodeBackend(nodePath ?? "node"); break;
             default:
                 Console.Error.WriteLine("unknown backend " + backendName);

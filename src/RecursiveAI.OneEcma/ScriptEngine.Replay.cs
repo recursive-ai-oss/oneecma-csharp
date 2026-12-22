@@ -669,6 +669,14 @@ public sealed partial class ScriptEngine
             ? Evaluate(source, fileName, token)
             : HostOp(OpKind.Eval, new OpArgs { Realm = realm.Index, S1 = source, S2 = fileName }, token);
 
+    internal JsValue EvaluateFrom(JsRealm realm, PreparedSource script, CancellationToken token)
+    {
+        ThrowIfNotScript(script);
+        return realm.Index == 0
+            ? Evaluate(script, token)
+            : HostOp(OpKind.Eval, new OpArgs { Realm = realm.Index, S1 = script.Source.Text, S2 = script.Source.Name, Prepared = script }, token);
+    }
+
     internal void NoteNotReplayable(string reason)
     {
         if (!_recorder.Replaying)

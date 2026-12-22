@@ -85,6 +85,9 @@ public sealed class ParseOptions
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
     internal bool LazyBodies { get; set; }
 
+    /// <summary>Set for a tree that several engines run: a body parsed again is kept for the engines that follow.</summary>
+    internal bool KeepReparsedBodies { get; init; }
+
     internal ParseOptions Fully()
     {
         var copy = (ParseOptions)MemberwiseClone();
@@ -95,10 +98,13 @@ public sealed class ParseOptions
     /// <summary>Bodies shorter than this stay in the tree even then: parsing them again would cost more than keeping them.</summary>
     internal int LazyBodyMinLength { get; init; } = 128;
 
+    internal const int DefaultLazySourceMinLength = 512 * 1024;
+
     /// <summary>
     /// Shorter sources keep every body: their trees hold little memory, and a body that is dropped and then run is parsed twice.
+    /// An engine lowers this to nothing once it has parsed that much in all.
     /// </summary>
-    internal int LazySourceMinLength { get; init; } = 512 * 1024;
+    internal int LazySourceMinLength { get; init; } = DefaultLazySourceMinLength;
 }
 
 /// <summary>The outcome of a parse: a tree and every diagnostic found.</summary>

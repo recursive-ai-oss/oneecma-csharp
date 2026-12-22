@@ -157,6 +157,44 @@ internal static partial class Vm
 
         internal static JsValue Dec(JsValue a) => a.IsNumber ? JsValue.FromNumber(a.Num - 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
 
+        internal static void DefineField(FunctionCode fc, JsValue o, JsValue v, int name, int cache) => Vm.DefineField((JsObject)o.Ref!, fc.Names[name], v, fc.Caches[cache]);
+
+        internal static JsValue Typeof(JsValue v) => JsValue.FromString(v.TypeOf);
+
+        internal static double BitNotNumber(double d) => ~Ops.ToInt32(d);
+
+        internal static JsValue BitNot(JsValue v)
+        {
+            JsValue n = Ops.ToNumeric(v);
+            return n.IsNumber ? JsValue.FromNumber(~Ops.ToInt32(n.Num)) : JsValue.FromBigInt(BigMath.Neg((BigInteger)n.Ref!) - 1);
+        }
+
+        internal static JsValue In(JsValue key, JsValue o) =>
+            o.Ref is JsObject target ? JsValue.FromBoolean(target.HasProperty(Ops.ToPropertyKey(key))) : throw InNonObject(key, o);
+
+        internal static void CheckDestructure(JsValue v, FunctionCode fc, int source, int key)
+        {
+            if (v.IsNullish)
+            {
+                throw Errors.Type(DestructureError(v, source < 0 ? null : fc.Names[source], fc.Names[key]));
+            }
+        }
+
+        /// <summary>The next key of a <c>for-in</c>, or <see cref="Exit"/> when there is none.</summary>
+        internal static JsValue ForInNext(Agent ag, JsValue state)
+        {
+            Fuel(ag);
+            var walk = (ForInState)state.Ref!;
+            if (walk.Next(out string? key))
+            {
+                return JsValue.FromString(key!);
+            }
+
+            // As in the interpreter: the slot that holds it is popped next.
+            walk.Release(ag);
+            return Exit();
+        }
+
         // ---- bindings and scopes ----
 
         internal static void CheckLocal(JsValue v, FunctionCode fc, int name)
@@ -419,7 +457,7 @@ internal static partial class Vm
             callee.Caller = caller;
             ag.CallDepth++;
             ag.Frame = callee;
-            ag.Realm = callee.Realm;
+            SetRealm(ag, callee.Realm);
             CompiledCode? code = Compiled(ag, callee.Code);
             if (code is null || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
             {
@@ -442,7 +480,7 @@ internal static partial class Vm
             {
                 ag.CallDepth--;
                 ag.Frame = caller;
-                ag.Realm = caller.Realm;
+                SetRealm(ag, caller.Realm);
                 Frame.Recycle(callee);
             }
 
@@ -480,6 +518,16 @@ internal static partial class Vm
 
             f.State = FrameState.Completed;
             return rv;
+        }
+    }
+
+    /// <summary>Makes <paramref name="realm"/> current; it almost always already is.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SetRealm(Agent ag, Realm realm)
+    {
+        if (!ReferenceEquals(ag.Realm, realm))
+        {
+            ag.Realm = realm;
         }
     }
 
@@ -533,7 +581,7 @@ internal static partial class Vm
 
         Frame caller = f.Caller!;
         ag.Frame = caller;
-        ag.Realm = caller.Realm;
+        SetRealm(ag, caller.Realm);
         caller.Stack[caller.Sp++] = rv;
         caller.Pc++;
         Frame.Recycle(f);

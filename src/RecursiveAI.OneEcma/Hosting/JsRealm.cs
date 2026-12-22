@@ -148,6 +148,20 @@ public sealed partial class JsRealm
         return Engine.EvaluateFrom(this, source, fileName, cancellationToken);
     }
 
+    /// <summary>Runs a prepared classic script in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate(PreparedSource, CancellationToken)"/>).</summary>
+    /// <param name="script">The script, from <see cref="PreparedSource.Script"/>.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>The completion value.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="script"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="script"/> is a module.</exception>
+    /// <exception cref="JsException">The script has a syntax error or threw.</exception>
+    /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    public JsValue Evaluate(PreparedSource script, CancellationToken cancellationToken = default)
+    {
+        RequireReady("Evaluate");
+        return Engine.EvaluateFrom(this, script, cancellationToken);
+    }
+
     /// <summary>Runs a classic script the host built as a syntax tree in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate(Syntax.Program, Text.SourceText, CancellationToken)"/>).</summary>
     /// <param name="program">A script tree.</param>
     /// <param name="source">The original text the tree's spans are offsets into, and its name.</param>

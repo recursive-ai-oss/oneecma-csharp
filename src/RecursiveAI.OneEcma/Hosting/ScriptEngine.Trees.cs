@@ -29,25 +29,24 @@ public sealed partial class ScriptEngine
     {
         // The tree itself cannot go into the log's bytes; the log keeps a list of trees and the bytes say which one (a replay in this process runs the same tree).
         long number = !_recorder.Replaying && _active == 0 ? _recorder.Log.AddTree(unit) : -1;
-        return Entry(LogTag.TreeEval, null, null, (Engine: this, Unit: unit, Token: cancellationToken), static s => s.Engine.EvaluateTreeIn(s.Engine._realm, s.Unit, s.Token), number);
+        return Entry(LogTag.TreeEval, null, null, () => EvaluateTreeIn(_realm, unit, cancellationToken), number);
     }
 
     internal JsValue EvaluateTreeIn(Realm realm, BuiltUnit unit, CancellationToken cancellationToken)
     {
-        return Guard((Engine: this, Realm: realm, Unit: unit, Token: cancellationToken), static s =>
+        return Guard(() =>
         {
-            ScriptEngine e = s.Engine;
-            ParseResult pr = TreeBinder.Bind(s.Unit.Tree, s.Unit.Source, ParseGoal.Script, s.Token);
+            ParseResult pr = TreeBinder.Bind(unit.Tree, unit.Source, ParseGoal.Script, cancellationToken);
             if (pr.HasErrors)
             {
-                throw e.SyntaxFailure(pr.Diagnostics[0]);
+                throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
-            e._agent.Sources[pr.Source.Name] = pr.Source;
+            _agent.Sources[pr.Source.Name] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-            var frame = new Frame(code, s.Realm) { Env = null, This = JsValue.FromObject(s.Realm.GlobalThis) };
-            JsValue v = Vm.RunEntry(e._agent, frame);
-            e.DrainJobs();
+            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
+            JsValue v = Vm.RunEntry(_agent, frame);
+            DrainJobs();
             return v;
         }, cancellationToken, realm);
     }
@@ -142,7 +141,7 @@ public sealed partial class ScriptEngine
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(fileName);
-        return Entry(LogTag.Cell, source, fileName, () => RunCell(() => JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true }, cancellationToken), cancellationToken));
+        return Entry(LogTag.Cell, source, fileName, () => RunCell(() => JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) }, cancellationToken), cancellationToken));
     }
 
     /// <summary>

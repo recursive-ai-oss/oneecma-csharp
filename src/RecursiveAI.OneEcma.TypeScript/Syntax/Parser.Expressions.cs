@@ -290,6 +290,8 @@ public sealed partial class Parser
         return Fin(new ConditionalExpression { Test = test, Consequent = cons, Alternate = alt }, st);
     }
 
+    private const int RelationalPrecedence = 8;
+
     private int BinaryPrecedence()
     {
         if (_t.Kind == TokenKind.Punct)
@@ -303,7 +305,7 @@ public sealed partial class Parser
                 "^" => 5,
                 "&" => 6,
                 "==" or "!=" or "===" or "!==" => 7,
-                "<" or ">" or "<=" or ">=" => 8,
+                "<" or ">" or "<=" or ">=" => RelationalPrecedence,
                 "<<" or ">>" or ">>>" => 9,
                 "+" or "-" => 10,
                 "*" or "/" or "%" => 11,
@@ -316,9 +318,9 @@ public sealed partial class Parser
         {
             switch (_t.Text)
             {
-                case "instanceof": return 8;
-                case "in": return _noIn ? -1 : 8;
-                case "as" or "satisfies": return _t.NewlineBefore ? -1 : 8;
+                case "instanceof": return RelationalPrecedence;
+                case "in": return _noIn ? -1 : RelationalPrecedence;
+                case "as" or "satisfies": return _t.NewlineBefore ? -1 : RelationalPrecedence;
             }
         }
 
@@ -329,7 +331,9 @@ public sealed partial class Parser
     {
         DeepSource.Check();
         var st = _t;
-        var left = ParseUnary();
+        // ECMA-262 13.10: `#x in o` is the one expression a private name starts, and only where a relational expression may stand.
+        // Everywhere else ParsePrimary rejects the name.
+        var left = _t.Kind == TokenKind.PrivateName && minPrec < RelationalPrecedence && !_noIn && Peek().Is("in") ? ParsePrivateName() : ParseUnary();
         while (true)
         {
             if (AtPunct(">"))
@@ -653,7 +657,9 @@ public sealed partial class Parser
             case TokenKind.Template:
                 return ParseTemplate();
             case TokenKind.PrivateName:
-                return ParsePrivateName();
+                Error("Private identifiers are only allowed in class bodies and may only be used as part of a class member declaration, property access, or on the left-hand-side of an 'in' expression.", "TS1451");
+                Next();
+                return Fin(new ErrorExpression(), st);
             case TokenKind.Punct:
                 switch (_t.Text)
                 {

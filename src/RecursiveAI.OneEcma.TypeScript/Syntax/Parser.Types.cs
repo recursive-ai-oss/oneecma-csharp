@@ -976,7 +976,7 @@ public sealed partial class Parser
 
     // ---------- property names / numbers ----------
 
-    private Node ParsePropertyName()
+    private Node ParsePropertyName(bool inClass = false)
     {
         var st = _t;
         switch (_t.Kind)
@@ -989,6 +989,11 @@ public sealed partial class Parser
             case TokenKind.BigInt:
                 return ParseNumberLiteral();
             case TokenKind.PrivateName:
+                if (!inClass)
+                {
+                    Error("Private identifiers are not allowed outside class bodies.", "TS18016");
+                }
+
                 return ParsePrivateName();
         }
 

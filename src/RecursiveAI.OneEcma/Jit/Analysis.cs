@@ -157,16 +157,17 @@ internal sealed class Analysis
         or Op.Neg or Op.Plus or Op.Not or Op.ToNumeric or Op.Inc or Op.Dec
         or Op.Jmp or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
         or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.JmpBack
-        or Op.TryEnter or Op.TryLeave or Op.Return or Op.ReturnUndef or Op.Call or Op.New;
+        or Op.TryEnter or Op.TryLeave or Op.Return or Op.ReturnUndef or Op.Call or Op.New
+        or Op.DefineField or Op.Typeof or Op.BitNot or Op.In or Op.CheckObjectCoercibleDestructure or Op.ForInNext;
 
     /// <summary>Instructions the compiled code runs through the interpreter's out-of-loop handler: they work on the frame's operand stack.</summary>
-    internal static bool Shared(Op op) => op is Op.Exp or Op.BitNot or Op.Typeof or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
-        or Op.DefineField or Op.DefineFieldComputed or Op.SetProtoLiteral or Op.CopyDataProps or Op.NewRegExp or Op.TemplateObject
-        or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.In or Op.InstanceOf or Op.TypeofGlobal
+    internal static bool Shared(Op op) => op is Op.Exp or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
+        or Op.DefineFieldComputed or Op.SetProtoLiteral or Op.CopyDataProps or Op.NewRegExp or Op.TemplateObject
+        or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.InstanceOf or Op.TypeofGlobal
         or Op.LoadNewTarget or Op.LoadFunction or Op.ToPropKey or Op.DefineMethodOp or Op.SetFnNameKey or Op.CollectRest
         or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction
         or Op.ForInStart or Op.GetIterator or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
-        or Op.ThrowIfNotObject or Op.CheckObjectCoercibleDestructure or Op.Debugger or Op.CallSpread or Op.NewSpread
+        or Op.ThrowIfNotObject or Op.Debugger or Op.CallSpread or Op.NewSpread
         or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem or Op.ArgsForApply || Jumps(op);
 
     /// <summary>Shared instructions that may also go to their target, leaving the operand stack as it was.</summary>
@@ -369,6 +370,15 @@ internal sealed class Analysis
                 break;
             case Op.SetElem:
                 o[d - 3] = s[d - 1];
+                break;
+            case Op.Typeof:
+                o[d - 1] = Kind.Any;
+                break;
+            case Op.BitNot:
+                o[d - 1] = s[d - 1];
+                break;
+            case Op.In:
+                o[d - 2] = Kind.Any;
                 break;
             default:
                 if (Shared(ins.Op))

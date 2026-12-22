@@ -58,8 +58,12 @@ internal abstract class PendingContents
 internal sealed class Shape
 {
 
-    private Dictionary<PropertyKey, int>? _map;
-    private Dictionary<(PropertyKey, byte), Shape>? _transitions;
+    // Keyed by PropertyKey.Ref: a string compares by value and a symbol by reference under the default comparer, and the
+    // framework has dictionary code over objects precompiled, unlike code over the PropertyKey struct.
+    private Dictionary<object, int>? _map;
+    // One shape per key; further shapes for the same key with other attributes hang off it through _sameKey.
+    private Dictionary<object, Shape>? _transitions;
+    private Shape? _sameKey;
 
     // Most shapes have one successor, so the first one is kept inline and the dictionary is only built for a second.
     private Shape? _firstNext;
@@ -70,7 +74,7 @@ internal sealed class Shape
 
     /// <summary>While set, the keys of this dictionary shape are the first <see cref="Count"/> keys of this process-wide layout and <c>_entries</c> is null.</summary>
     private SharedLayout? _shared;
-    private Dictionary<PropertyKey, int>? _dictIndex;
+    private Dictionary<object, int>? _dictIndex;
     private int _live;
     private byte _lookups;
 
@@ -241,16 +245,16 @@ internal sealed class Shape
 
         if (_map is null)
         {
-            var m = new Dictionary<PropertyKey, int>(Count, PropertyKeyComparer.Instance);
+            var m = new Dictionary<object, int>(Count);
             for (Shape? s = this; s is not null && s.Parent is not null; s = s.Parent)
             {
-                m[s.Key] = ((s.Count - 1) << 4) | (int)s.Flags;
+                m[s.Key.Ref] = ((s.Count - 1) << 4) | (int)s.Flags;
             }
 
             _map = m;
         }
 
-        if (_map.TryGetValue(key, out int packed))
+        if (_map.TryGetValue(key.Ref, out int packed))
         {
             flags = (PropFlags)(packed & 15);
             return packed >> 4;
@@ -373,20 +377,20 @@ internal sealed class Shape
             return false;
         }
 
-        return EnsureIndex().TryGetValue(key, out slot);
+        return EnsureIndex().TryGetValue(key.Ref, out slot);
     }
 
-    private Dictionary<PropertyKey, int> EnsureIndex()
+    private Dictionary<object, int> EnsureIndex()
     {
         if (_dictIndex is null)
         {
             int n = _entries?.Count ?? 0;
-            var m = new Dictionary<PropertyKey, int>(n + 4, PropertyKeyComparer.Instance);
+            var m = new Dictionary<object, int>(n + 4);
             for (int i = 0; i < n; i++)
             {
                 if (!_entries![i].Deleted)
                 {
-                    m[_entries[i].Key] = i;
+                    m[_entries[i].Key.Ref] = i;
                 }
             }
 
@@ -439,7 +443,7 @@ internal sealed class Shape
             Version++;
             if (_dictIndex is not null)
             {
-                _dictIndex[key] = _entries.Count;
+                _dictIndex[key.Ref] = _entries.Count;
             }
 
             _entries.Add(new DictEntry { Key = key, Flags = flags });
@@ -471,15 +475,26 @@ internal sealed class Shape
                 return _firstNext;
             }
 
-            _transitions = new Dictionary<(PropertyKey, byte), Shape> { [(_firstNext.Key, (byte)_firstNext.Flags)] = _firstNext };
+            _transitions = new Dictionary<object, Shape> { [_firstNext.Key.Ref] = _firstNext };
         }
-        else if (_transitions.TryGetValue((key, (byte)flags), out next))
+
+        if (!_transitions.TryGetValue(key.Ref, out Shape? head))
         {
+            next = new Shape(this, key, flags, null, false);
+            _transitions[key.Ref] = next;
             return next;
         }
 
-        next = new Shape(this, key, flags, null, false);
-        _transitions[(key, (byte)flags)] = next;
+        for (next = head; next is not null; next = next._sameKey)
+        {
+            if (next.Flags == flags)
+            {
+                return next;
+            }
+        }
+
+        next = new Shape(this, key, flags, null, false) { _sameKey = head._sameKey };
+        head._sameKey = next;
         return next;
     }
 
@@ -501,7 +516,7 @@ internal sealed class Shape
         int slot = _entries.Count;
         if (_dictIndex is not null)
         {
-            _dictIndex[key] = slot;
+            _dictIndex[key.Ref] = slot;
         }
 
         _entries.Add(new DictEntry { Key = key, Flags = flags });
@@ -644,7 +659,7 @@ internal sealed class Shape
         var d = new Shape(null, default, 0, Proto, true)
         {
             _entries = new List<DictEntry>(lazyIndex ? Math.Max(16, Count + 8) : Count + 4),
-            _dictIndex = lazyIndex ? null : new Dictionary<PropertyKey, int>(Count + 4, PropertyKeyComparer.Instance),
+            _dictIndex = lazyIndex ? null : new Dictionary<object, int>(Count + 4),
         };
         var keys = new List<PropertyKey>(Count);
         var flags = new List<PropFlags>(Count);
@@ -658,7 +673,7 @@ internal sealed class Shape
         {
             if (d._dictIndex is not null)
             {
-                d._dictIndex[keys[i]] = d._entries.Count;
+                d._dictIndex[keys[i].Ref] = d._entries.Count;
             }
 
             d._entries.Add(new DictEntry { Key = keys[i], Flags = flags[i] });
@@ -686,7 +701,7 @@ internal sealed class Shape
         DictEntry e = _entries![slot];
         e.Deleted = true;
         _entries[slot] = e;
-        EnsureIndex().Remove(e.Key);
+        EnsureIndex().Remove(e.Key.Ref);
         _live--;
         if (StartsWithDigit(e.Key))
         {
@@ -708,7 +723,7 @@ internal sealed class Shape
         {
             if (!_entries[i].Deleted)
             {
-                _dictIndex![_entries[i].Key] = ne.Count;
+                _dictIndex![_entries[i].Key.Ref] = ne.Count;
                 ne.Add(_entries[i]);
                 map.Add(i);
             }

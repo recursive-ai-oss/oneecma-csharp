@@ -742,6 +742,19 @@ internal sealed class Agent
     /// <summary>Texts of the scripts and modules run so far by name, so a replay can rebuild the frames of an async context it reads from the log.</summary>
     internal readonly Dictionary<string, SourceText> Sources = new(StringComparer.Ordinal);
 
+    private long _parsedChars;
+
+    /// <summary>
+    /// The <see cref="Syntax.ParseOptions.LazySourceMinLength"/> for the next source of <paramref name="length"/> characters. The tree of
+    /// a function that has not been called is held until it is, and a page of many scripts holds all of theirs, so the limit is on
+    /// what the engine has parsed altogether: a little code is kept whole and parsed once, and past that bodies are dropped.
+    /// </summary>
+    internal int TreeThreshold(int length)
+    {
+        _parsedChars += length;
+        return _parsedChars < Syntax.ParseOptions.DefaultLazySourceMinLength ? int.MaxValue : 0;
+    }
+
     private Dictionary<string, SourceMaps.SourceMap?>? _stackMapCacheTable;
     private Dictionary<string, SourceMaps.SourceMap?> _stackMapCache => _stackMapCacheTable ??= new(StringComparer.Ordinal);
 

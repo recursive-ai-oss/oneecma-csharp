@@ -177,7 +177,14 @@ public sealed class Scope
     internal Dictionary<string, PrivateKind>? _privateNames;
 
     /// <summary>Compiler cache: whether a function, class or direct eval lies inside this scope; null until asked.</summary>
-    internal bool? ClosuresBelow;
+    internal bool? ClosuresBelow
+    {
+        get => _closuresBelow == 0 ? null : _closuresBelow == 2;
+        set => _closuresBelow = value is { } below ? (byte)(below ? 2 : 1) : (byte)0;
+    }
+
+    // One byte, so that engines compiling a shared tree on several threads cannot read a half-written answer.
+    private byte _closuresBelow;
 
     /// <summary>Names var-declared in a nested block that passed through this (non-var) scope.</summary>
     internal HashSet<string>? VarThrough;
