@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Syntax;
 using System.Text;
 
@@ -91,14 +92,14 @@ internal sealed partial class Compiler
     }
 
     /// <summary>
-    /// Compiling recurses over the syntax tree. Source can nest far deeper than the host stack allows, so stop with the same
-    /// catchable RangeError a script gets for runaway recursion instead of overflowing the host stack.
+    /// Compiling recurses over the syntax tree. Source can nest far deeper than the host stack allows, so start again on a larger
+    /// stack, and on that one stop with the same catchable RangeError a script gets for runaway recursion instead of overflowing.
     /// </summary>
     private static void EnsureStack()
     {
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            throw Errors.Range("Maximum call stack size exceeded");
+            throw DeepStack.CanSwitch ? new DeepStack.Needed() : Errors.Range("Maximum call stack size exceeded");
         }
     }
 

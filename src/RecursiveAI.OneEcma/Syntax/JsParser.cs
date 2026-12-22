@@ -1,4 +1,5 @@
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Syntax;
@@ -45,10 +46,14 @@ public sealed class ParseOptions
 
     /// <summary>
     /// Maximum nesting depth of statements, expressions, patterns and functions before the parser stops with a
-    /// <c>depth-limit</c> diagnostic. Default 512; the parser also stops early if the thread's stack runs low, so the
-    /// process never overflows its stack whatever the input.
+    /// <c>depth-limit</c> diagnostic. Default 4096. A source too deep for the calling thread's stack is parsed on a thread
+    /// with a larger one (<see cref="RegExpValidator"/> then runs there, and may see a literal twice), and the parser stops
+    /// before that stack runs out too, so the process never overflows its stack whatever the input.
     /// </summary>
-    public int MaxDepth { get; set; } = 512;
+    public int MaxDepth { get; set; } = DefaultMaxDepth;
+
+    /// <summary>Real minified code needs several hundred levels: a chain of conditionals nests once per link.</summary>
+    internal const int DefaultMaxDepth = 4096;
 
     /// <summary>Stop after this many diagnostics. Default 100.</summary>
     public int MaxErrors { get; set; } = 100;
@@ -155,6 +160,9 @@ public static class JsParser
     public static ParseResult Parse(SourceText source, ParseOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return new Parser(source, options ?? new ParseOptions(), cancellationToken).Run();
+        options ??= new ParseOptions();
+        var parser = new Parser(source, options, cancellationToken);
+        ParseResult result = parser.Run();
+        return parser.StackLow && DeepStack.CanSwitch ? DeepStack.Run(() => new Parser(source, options, cancellationToken).Run()) : result;
     }
 }

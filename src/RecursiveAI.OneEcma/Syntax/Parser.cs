@@ -33,6 +33,9 @@ internal sealed partial class Parser : IEarlyErrorSink
     private int _tokenCount;
     private int _prevAwaitStart = -1;
     private int _depth;
+
+    /// <summary>The parse gave up for lack of stack, not at the nesting limit.</summary>
+    internal bool StackLow { get; private set; }
     private bool _strict;
     private Scope _scope = null!;
     private FnState _fn = null!;
@@ -417,7 +420,7 @@ internal sealed partial class Parser : IEarlyErrorSink
 
     private void Enter()
     {
-        if (++_depth > _opt.MaxDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (++_depth > _opt.MaxDepth || (StackLow = !RuntimeHelpers.TryEnsureSufficientExecutionStack()))
         {
             Report("depth-limit", Messages.DepthLimit, _tok.Start, Math.Max(_tok.End, _tok.Start + 1));
             throw new ParseAbortException();

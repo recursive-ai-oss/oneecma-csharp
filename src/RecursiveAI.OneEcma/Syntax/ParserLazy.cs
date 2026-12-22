@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Syntax;
@@ -108,18 +109,26 @@ internal sealed partial class Parser
     /// Parses the body of a function that <see cref="Defer"/> left out and returns the whole function node. The text has been
     /// checked already, so nothing is reported. Bodies of functions inside it are left out again.
     /// </summary>
-    /// <returns>The node, or null when the host stack is too nearly full to parse.</returns>
+    /// <returns>The node, or null when the host stack is too nearly full to parse and no larger one can be had.</returns>
     internal static FunctionNode? Reparse(SourceText source, FunctionNode node)
     {
         LazyBody lazy = node.Lazy!;
+        FunctionNode? result = Reparse(source, node, lazy, out bool stackLow);
+        return stackLow && DeepStack.CanSwitch ? DeepStack.Run(() => Reparse(source, node, lazy, out _)) : result;
+    }
+
+    private static FunctionNode? Reparse(SourceText source, FunctionNode node, LazyBody lazy, out bool stackLow)
+    {
         var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, MaxDepth = int.MaxValue, RegExpValidator = null };
         var p = new Parser(source, options, CancellationToken.None) { _reparsing = true, _lazyBodies = lazy.Known };
+        stackLow = false;
         try
         {
             return p.ParseDeferred(node, lazy);
         }
         catch (ParseAbortException)
         {
+            stackLow = p.StackLow;
             return null;
         }
     }
