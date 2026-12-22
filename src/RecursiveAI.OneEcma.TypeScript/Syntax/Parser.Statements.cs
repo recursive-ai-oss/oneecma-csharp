@@ -131,6 +131,12 @@ public sealed partial class Parser
 
         if (decl is not null)
         {
+            if (_depth == 1 && (mods & (Modifiers.Declare | Modifiers.Export)) == 0 && SourceFileNode.IsDeclarationPath(_file.Path)
+                && decl is VariableStatement or FunctionDeclaration or ClassDeclaration or EnumDeclaration or NamespaceDeclaration)
+            {
+                ErrorAt(st.Span, "Top-level declarations in .d.ts files must start with either a 'declare' or 'export' modifier.", "TS1046");
+            }
+
             decl.JsDoc = doc;
             decl.Decorators = decs;
             decl.Modifiers |= mods | (_ambient ? Modifiers.Declare : 0);

@@ -59,6 +59,19 @@ public sealed partial class Parser
             p.Error("The code is nested too deeply to parse.", "TS9001");
         }
 
+        // the built-in declarations are not a user's source
+        if (p._diags.Count == 0 && path is not ("lib" or "lib.dom"))
+        {
+            try
+            {
+                p._diags.AddRange(GrammarChecks.Run(new SourceFileNode { File = file, Statements = stmts }, p._extension));
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                // too deep for these checks: whatever walks the tree next reports it, at the statement concerned
+            }
+        }
+
         if (p._hasNamespaces && p._diags.Count == 0)
         {
             try

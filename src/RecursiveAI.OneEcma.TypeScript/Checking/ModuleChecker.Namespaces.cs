@@ -462,6 +462,10 @@ internal sealed partial class ModuleChecker
         }
     }
 
+    // ---------- type-only imports ----------
+
+    private static bool IsImportedAsTypeOnly(Sym sym) => sym.IsTypeOnly && sym.Kind == SymKind.Import;
+
     // ---------- using ----------
 
     private void CheckDisposable(VariableDeclarator d, TypeSymbol type, bool isAsync)

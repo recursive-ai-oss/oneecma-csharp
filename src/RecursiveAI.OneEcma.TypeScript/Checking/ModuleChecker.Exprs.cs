@@ -96,6 +96,11 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
+        if (IsImportedAsTypeOnly(sym))
+        {
+            Err("TS1361", $"'{id.Name}' cannot be used as a value because it was imported using 'import type'.", id);
+        }
+
         CheckUsedBeforeDeclaration(id, sym);
         var t = sym.GetValueType();
         if (t is null)
