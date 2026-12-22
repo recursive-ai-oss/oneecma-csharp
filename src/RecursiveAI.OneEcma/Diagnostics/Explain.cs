@@ -80,7 +80,7 @@ internal static partial class Explain
         Agent.CurrentOrNull?.Trace?.Spend(4);
         switch (v.Ref)
         {
-            case null: return "undefined";
+            case null when v.IsUndefined: return "undefined";
             case string str: return "\"" + Clip(str, 30) + "\"";
             case Rope rope: return "\"" + (rope.Length > 30 ? rope.Head(29) + "…" : rope.Head(30)) + "\"";
             case BigInteger b: return (b.GetBitLength() > 4096 ? "<BigInt of " + b.GetBitLength().ToString(NumberFormatInfo.InvariantInfo) + " bits>" : b.ToString(NumberFormatInfo.InvariantInfo)) + "n";
@@ -168,7 +168,7 @@ internal static partial class Explain
     {
         string w = v.Ref switch
         {
-            null => "undefined",
+            null when v.IsUndefined => "undefined",
             string or Rope => "string",
             BigInteger => "bigint",
             JsSymbol => "symbol",

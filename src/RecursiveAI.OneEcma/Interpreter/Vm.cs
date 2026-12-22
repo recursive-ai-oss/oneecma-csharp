@@ -341,26 +341,26 @@ internal static partial class Vm
                             st[sp++] = JsValue.FromNumber(ins.A);
                             break;
                         case Op.PushConst:
-                            st[sp++] = fc.Consts[ins.A];
+                            JsValue.Copy(ref st[sp++], fc.Consts[ins.A]);
                             break;
                         case Op.Pop:
                             sp--;
                             break;
                         case Op.Dup:
-                            st[sp] = st[sp - 1];
+                            JsValue.Copy(ref st[sp], st[sp - 1]);
                             sp++;
                             break;
                         case Op.Swap:
                             (st[sp - 1], st[sp - 2]) = (st[sp - 2], st[sp - 1]);
                             break;
                         case Op.LoadLocal:
-                            st[sp++] = st[ins.A];
+                            JsValue.Copy(ref st[sp++], st[ins.A]);
                             break;
                         case Op.StoreLocal:
-                            st[ins.A] = st[--sp];
+                            JsValue.Copy(ref st[ins.A], st[--sp]);
                             break;
                         case Op.SetLocal:
-                            st[ins.A] = st[sp - 1];
+                            JsValue.Copy(ref st[ins.A], st[sp - 1]);
                             break;
                         case Op.FCmpLocalInt:
                         case Op.FCmpSlotInt:
@@ -391,7 +391,7 @@ internal static partial class Vm
 
                         case Op.FAddLocal:
                         case Op.FAddConst:
-                            st[sp++] = ins.Op == Op.FAddLocal ? st[ins.A] : fc.Consts[ins.A];
+                            JsValue.Copy(ref st[sp++], ins.Op == Op.FAddLocal ? st[ins.A] : fc.Consts[ins.A]);
                             // The Add that follows runs here, so an error it raises is positioned at it.
                             f.Pc = pc;
                             pc++;
@@ -400,8 +400,8 @@ internal static partial class Vm
                         case Op.FStore2:
                             {
                                 JsValue sv = st[--sp];
-                                st[ins.A] = sv;
-                                st[ins.B] = sv;
+                                JsValue.Copy(ref st[ins.A], sv);
+                                JsValue.Copy(ref st[ins.B], sv);
                                 pc += 2;
                                 break;
                             }
@@ -551,7 +551,7 @@ internal static partial class Vm
                                     throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
                                 }
 
-                                st[sp++] = v;
+                                JsValue.Copy(ref st[sp++], v);
                                 break;
                             }
 
@@ -561,7 +561,7 @@ internal static partial class Vm
                                 throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
                             }
 
-                            st[ins.A] = st[--sp];
+                            JsValue.Copy(ref st[ins.A], st[--sp]);
                             break;
                         case Op.InitLocalTdz:
                             for (int i = 0; i < ins.B; i++)
@@ -583,7 +583,7 @@ internal static partial class Vm
                                     e = e.Parent!;
                                 }
 
-                                st[sp++] = e.Slots[ins.B];
+                                JsValue.Copy(ref st[sp++], e.Slots[ins.B]);
                                 break;
                             }
 
@@ -601,7 +601,7 @@ internal static partial class Vm
                                     throw Errors.Reference("Cannot access '" + e.Info!.Names[ins.B] + "' before initialization");
                                 }
 
-                                st[sp++] = v;
+                                JsValue.Copy(ref st[sp++], v);
                                 break;
                             }
 
@@ -613,7 +613,7 @@ internal static partial class Vm
                                     e = e.Parent!;
                                 }
 
-                                e.Slots[ins.B] = st[--sp];
+                                JsValue.Copy(ref e.Slots[ins.B], st[--sp]);
                                 break;
                             }
 
@@ -630,7 +630,7 @@ internal static partial class Vm
                                     throw Errors.Reference("Cannot access '" + e.Info!.Names[ins.B] + "' before initialization");
                                 }
 
-                                e.Slots[ins.B] = st[--sp];
+                                JsValue.Copy(ref e.Slots[ins.B], st[--sp]);
                                 break;
                             }
 
@@ -642,7 +642,7 @@ internal static partial class Vm
                                     e = e.Parent!;
                                 }
 
-                                e.Slots[ins.B] = st[--sp];
+                                JsValue.Copy(ref e.Slots[ins.B], st[--sp]);
                                 break;
                             }
 
@@ -662,7 +662,7 @@ internal static partial class Vm
                             f.Env = f.Env!.Copy();
                             break;
                         case Op.LoadArg:
-                            st[sp++] = ins.A < f.ArgCount ? f.ArgArr![f.ArgOff + ins.A] : default;
+                            JsValue.Copy(ref st[sp++], ins.A < f.ArgCount ? f.ArgArr![f.ArgOff + ins.A] : default);
                             break;
                         case Op.LoadThis:
                             {
@@ -704,13 +704,13 @@ internal static partial class Vm
                                     {
                                         if (c.Holder is null)
                                         {
-                                            st[sp - 1] = obj.Slots[c.Slot];
+                                            JsValue.Copy(ref st[sp - 1], obj.Slots[c.Slot]);
                                             break;
                                         }
 
                                         if (ReferenceEquals(c.Holder.Shape, c.HolderShape))
                                         {
-                                            st[sp - 1] = c.Holder.Slots[c.Slot];
+                                            JsValue.Copy(ref st[sp - 1], c.Holder.Slots[c.Slot]);
                                             break;
                                         }
                                     }
@@ -768,8 +768,8 @@ internal static partial class Vm
                                     PropCache c = fc.Caches[ins.B];
                                     if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
                                     {
-                                        obj.Slots[c.Slot] = v;
-                                        st[sp - 1] = v;
+                                        JsValue.Copy(ref obj.Slots[c.Slot], v);
+                                        JsValue.Copy(ref st[sp - 1], v);
                                         break;
                                     }
 
@@ -780,7 +780,7 @@ internal static partial class Vm
                                     Ops.SetV(o, new PropertyKey(fc.Names[ins.A]), v, fc.Strict);
                                 }
 
-                                st[sp - 1] = v;
+                                JsValue.Copy(ref st[sp - 1], v);
                                 break;
                             }
 
@@ -807,7 +807,7 @@ internal static partial class Vm
                                 JsValue k = st[--sp];
                                 JsValue o = st[sp - 1];
                                 SetElem(o, k, v, fc.Strict);
-                                st[sp - 1] = v;
+                                JsValue.Copy(ref st[sp - 1], v);
                                 break;
                             }
 
@@ -854,7 +854,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num - b.Num) : Ops.Arith(BinaryOp.Subtract, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(a.Num - b.Num);
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.Subtract, a, b);
+                                }
                                 break;
                             }
 
@@ -862,7 +870,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num * b.Num) : Ops.Arith(BinaryOp.Multiply, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(a.Num * b.Num);
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.Multiply, a, b);
+                                }
                                 break;
                             }
 
@@ -870,7 +886,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num / b.Num) : Ops.Arith(BinaryOp.Divide, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(a.Num / b.Num);
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.Divide, a, b);
+                                }
                                 break;
                             }
 
@@ -878,7 +902,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.Remainder(a.Num, b.Num)) : Ops.Arith(BinaryOp.Remainder, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(Ops.Remainder(a.Num, b.Num));
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.Remainder, a, b);
+                                }
                                 break;
                             }
 
@@ -886,7 +918,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) & Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(Ops.ToInt32(a.Num) & Ops.ToInt32(b.Num));
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+                                }
                                 break;
                             }
 
@@ -894,7 +934,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) | Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseOr, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(Ops.ToInt32(a.Num) | Ops.ToInt32(b.Num));
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.BitwiseOr, a, b);
+                                }
                                 break;
                             }
 
@@ -902,7 +950,15 @@ internal static partial class Vm
                             {
                                 JsValue b = st[--sp];
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) ^ Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseXor, a, b);
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber && b.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(Ops.ToInt32(a.Num) ^ Ops.ToInt32(b.Num));
+                                }
+                                else
+                                {
+                                    st[sp - 1] = Ops.Arith(BinaryOp.BitwiseXor, a, b);
+                                }
                                 break;
                             }
 
@@ -1003,14 +1059,30 @@ internal static partial class Vm
                         case Op.Inc:
                             {
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber ? JsValue.FromNumber(a.Num + 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, 1));
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(a.Num + 1);
+                                }
+                                else
+                                {
+                                    st[sp - 1] = JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, 1));
+                                }
                                 break;
                             }
 
                         case Op.Dec:
                             {
                                 JsValue a = st[sp - 1];
-                                st[sp - 1] = a.IsNumber ? JsValue.FromNumber(a.Num - 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
+                                // Stored in its own branch: a number has no reference, and the JIT then needs no write barrier.
+                                if (a.IsNumber)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(a.Num - 1);
+                                }
+                                else
+                                {
+                                    st[sp - 1] = JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
+                                }
                                 break;
                             }
 
@@ -1028,7 +1100,7 @@ internal static partial class Vm
                         case Op.JmpIfFalse:
                             {
                                 JsValue c = st[--sp];
-                                if (c.Ref is Tag t0 ? (ReferenceEquals(t0, JsValue.FalseTag) || ReferenceEquals(t0, JsValue.NullTag) || (ReferenceEquals(t0, JsValue.NumberTag) && (c.Num == 0 || double.IsNaN(c.Num)))) : !Ops.ToBoolean(c))
+                                if (c.IsNumber ? c.Num == 0 || double.IsNaN(c.Num) : c.Ref is null ? !c.IsTrue : !Ops.ToBoolean(c))
                                 {
                                     pc = ins.A;
                                 }

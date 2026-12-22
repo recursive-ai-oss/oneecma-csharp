@@ -969,7 +969,7 @@ internal static partial class Vm
             {
                 if (i < (uint)arr.Count && !arr.Dense[i].IsHole)
                 {
-                    arr.Dense[i] = v;
+                    JsValue.Copy(ref arr.Dense[i], v);
                     return;
                 }
 
