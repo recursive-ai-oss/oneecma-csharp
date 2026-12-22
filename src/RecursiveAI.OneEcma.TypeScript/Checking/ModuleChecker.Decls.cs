@@ -145,6 +145,7 @@ internal sealed partial class ModuleChecker
                 else if (bodyNode is Expression expr)
                 {
                     var declared = fn.DeclaredReturn;
+                    fn.InReturn = declared is null;
                     var exprType = CheckExpr(expr, isAsync && declared is not null ? Store.AwaitedElement(declared) ?? declared : (declared ?? contextualReturn));
                     if (declared is not null)
                     {
@@ -207,6 +208,13 @@ internal sealed partial class ModuleChecker
 
     private void BindParamSyms(FnInfo info, IReadOnlyList<Parameter> paramNodes)
     {
+        if (info.Node is not ArrowFunction)
+        {
+            var arguments = new Sym("arguments", SymKind.Variable, this) { HasValue = true, IsConst = true };
+            arguments.SetValueType(Store.Any);
+            info.Scope.Symbols.TryAdd(arguments.Name, arguments);
+        }
+
         int pi = 0;
         foreach (var p in paramNodes)
         {
@@ -337,6 +345,12 @@ internal sealed partial class ModuleChecker
 
         if (info.Resolving)
         {
+            // a call that is not part of a returned expression says nothing about the return type being worked out
+            if (_ctx.Fn is { InReturn: false })
+            {
+                return Store.Error;
+            }
+
             var name = info.Node switch { FunctionDeclaration f => f.Name?.Name, MethodDeclaration m => PropertyKeyName(m.Name), _ => null } ?? "function";
             Err("TS7023", $"'{name}' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.", info.Node.Span);
             return Store.Error;
@@ -490,7 +504,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(pd.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed class property name", pd);
+                                Unsupported("Property name", pd);
                                 break;
                             }
 
@@ -504,7 +518,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(md.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed method name", md);
+                                Unsupported("Method name", md);
                                 break;
                             }
 
@@ -524,7 +538,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(ad.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed accessor name", ad);
+                                Unsupported("Accessor name", ad);
                                 break;
                             }
 
@@ -536,6 +550,7 @@ internal sealed partial class ModuleChecker
                             }
 
                             g.Add(ad);
+                            PairAccessors(g);
                             break;
                         }
 
@@ -803,7 +818,7 @@ internal sealed partial class ModuleChecker
 
     private MemberSymbol MakeFieldMember(ClassState st, PropertyDeclaration pd, string key)
     {
-        var ctx = pd.IsStatic ? StaticCtx(st) : st.Ctx;
+        var ctx = pd.IsStatic ? StaticCtx(st) : MemberCtx(st);
         var member = new MemberSymbol(key, () => Run(ctx, () =>
         {
             if (pd.Type is not null)
@@ -840,7 +855,10 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
-    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static };
+    // in a static member `super` is the base class itself, elsewhere it is the base instance
+    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static, SuperInstance = st.BaseStatic };
+
+    private static Ctx MemberCtx(ClassState st) => st.Ctx with { SuperInstance = st.BaseInstance };
 
     private MemberSymbol MakeMethodMember(ClassState st, List<MethodDeclaration> group, string key, bool isStatic)
     {
@@ -919,6 +937,32 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
+    private readonly Dictionary<AccessorDeclaration, AccessorDeclaration> _getterOf = [];
+
+    private void PairAccessors(IEnumerable<AccessorDeclaration> group)
+    {
+        var getter = group.FirstOrDefault(a => a.IsGetter);
+        if (getter is not null)
+        {
+            foreach (var setter in group.Where(a => !a.IsGetter))
+            {
+                _getterOf[setter] = getter;
+            }
+        }
+    }
+
+    /// <summary>A setter with an unannotated value takes the type its getter returns.</summary>
+    private SignatureSymbol? SetterContext(AccessorDeclaration a, Ctx ctx)
+    {
+        if (a.Parameters is not [{ Type: null }] || !_getterOf.TryGetValue(a, out var getter))
+        {
+            return null;
+        }
+
+        var type = AccessorInfo(getter, ctx).Sig.ReturnType;
+        return new SignatureSymbol { Parameters = [new ParameterSymbol("value", type)], ReturnType = Store.Void };
+    }
+
     private FnInfo AccessorInfo(AccessorDeclaration a, Ctx ctx)
     {
         if (_fnInfos.TryGetValue(a, out var existing))
@@ -926,7 +970,8 @@ internal sealed partial class ModuleChecker
             return existing;
         }
 
-        return Run(ctx, () => GetFn(a, [], a.Parameters, a.IsGetter ? a.ReturnType : null, false, false, MemberDoc(a.JsDoc, a.Decorators), true));
+        var contextual = SetterContext(a, ctx);
+        return Run(ctx, () => GetFn(a, [], a.Parameters, a.IsGetter ? a.ReturnType : null, false, false, MemberDoc(a.JsDoc, a.Decorators), true, contextual));
     }
 
     // ---------- interfaces ----------

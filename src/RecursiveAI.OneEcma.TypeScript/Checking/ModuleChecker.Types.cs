@@ -854,6 +854,16 @@ internal sealed partial class ModuleChecker
             {
                 type = Store.Widen(CheckExpr(p.Initializer, null));
             }
+            else if (p.Name is not Identifier)
+            {
+                // the elements of a pattern are what lack a type; an empty pattern has none
+                foreach (var element in NamesWithoutDefault(p.Name))
+                {
+                    Err("TS7031", $"Binding element '{element.Name}' implicitly has an 'any' type.", element.Span);
+                }
+
+                type = Store.Error;
+            }
             else
             {
                 Err("TS7006", $"Parameter '{name}' implicitly has an 'any' type.", p.Name.Span);
@@ -871,6 +881,35 @@ internal sealed partial class ModuleChecker
         }
 
         return list;
+    }
+
+    /// <summary>The names in a pattern that nothing gives a type: those without a default, outside a pattern that collects a rest.</summary>
+    private static IEnumerable<Identifier> NamesWithoutDefault(Expression pattern)
+    {
+        DeepSource.Check();
+        var elements = pattern switch
+        {
+            ObjectBindingPattern o => o.Elements,
+            ArrayBindingPattern a when !a.Elements.Any(e => e?.IsRest == true) => a.Elements.OfType<BindingElement>(),
+            _ => [],
+        };
+        foreach (var element in elements)
+        {
+            if (element.Initializer is not null)
+            {
+                continue;
+            }
+
+            if (element.Name is Identifier id)
+            {
+                yield return id;
+            }
+
+            foreach (var nested in NamesWithoutDefault(element.Name))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private TypeSymbol ResolveTypeLiteral(IReadOnlyList<MemberNode> members, Node at)
@@ -994,17 +1033,6 @@ internal sealed partial class ModuleChecker
         Err("TS2502", $"'{name}' is referenced directly or indirectly in its own type annotation.", span);
         return Store.Error;
     }
-
-    private static string? PropertyKeyName(Node name) => name switch
-    {
-        Identifier i => i.Name,
-        LiteralExpression { Kind: LiteralKind.String } s => s.Value,
-        LiteralExpression { Kind: LiteralKind.Number } n => n.Raw,
-        PrivateIdentifier p => "#" + p.Name,
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier symbol } } => "@@" + symbol.Name,
-        ComputedPropertyName { Expression: LiteralExpression { Kind: LiteralKind.String } cs } => cs.Value,
-        _ => null,
-    };
 
     private TypeSymbol ResolveMapped(MappedType m)
     {

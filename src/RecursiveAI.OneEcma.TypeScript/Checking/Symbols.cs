@@ -3,6 +3,8 @@ using RecursiveAI.OneEcma.TypeScript.Types;
 
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
+internal enum AutoKind { None, Value, Array }
+
 internal enum SymKind { Variable, Parameter, Function, Class, Enum, Interface, TypeAlias, TypeParameter, Import, Global, Namespace }
 
 /// <summary>A generic or plain type alias; its body is resolved once in terms of its type parameters, then substituted per use.</summary>
@@ -112,6 +114,26 @@ internal sealed class Sym
     public ModuleChecker? Owner { get; }
 
     public Node? Decl { get; set; }
+
+    /// <summary>The variable's type follows its assignments.</summary>
+    public AutoKind Auto { get; set; }
+
+    /// <summary>The function whose body declares a variable.</summary>
+    public FnCtx? DeclaringFunction { get; set; }
+
+    /// <summary>The initializer of a `const` whose truth says something about other references.</summary>
+    public Expression? Condition { get; set; }
+
+    /// <summary>For a `const` destructured from an object: that object and the property taken.</summary>
+    public Expression? SourceObject { get; set; }
+
+    public string? SourceKey { get; set; }
+
+    public bool AssignedInClosure { get; set; }
+
+    public int LastAssignment { get; set; }
+
+    public bool ImplicitAnyReported { get; set; }
 
     public SourceSpan Span { get; set; }
 
@@ -360,6 +382,21 @@ internal sealed class Flow
 
     public bool Unreachable { get; set; }
 
+    /// <summary>Keys of variables whose type follows their assignments.</summary>
+    public HashSet<string> Evolving { get; private init; } = [];
+
+    public static TypeSymbol Merge(TypeSymbol a, TypeSymbol b, TypeStore s)
+    {
+        // an array nothing was added to yet takes the other side's elements
+        if (a.IsArrayLike && b.IsArrayLike)
+        {
+            if (a.ArrayElementType?.Kind == TypeKind.Never) { return b; }
+            if (b.ArrayElementType?.Kind == TypeKind.Never) { return a; }
+        }
+
+        return s.Union(a, b);
+    }
+
     /// <summary>Keys assigned while this flow was current (merged back as invalidations after a branch).</summary>
     public HashSet<string> Assigned { get; } = [];
 
@@ -369,12 +406,13 @@ internal sealed class Flow
         foreach (var kv in o.Narrowed) { Narrowed[kv.Key] = kv.Value; }
         ConstKeys.Clear();
         foreach (var k in o.ConstKeys) { ConstKeys.Add(k); }
+        Evolving.UnionWith(o.Evolving);
         Unreachable = o.Unreachable;
     }
 
     public static Flow Empty() => new();
 
-    public Flow Clone() => new() { Narrowed = new Dictionary<string, TypeSymbol>(Narrowed), ConstKeys = [.. ConstKeys], Unreachable = Unreachable };
+    public Flow Clone() => new() { Narrowed = new Dictionary<string, TypeSymbol>(Narrowed), ConstKeys = [.. ConstKeys], Evolving = [.. Evolving], Unreachable = Unreachable };
 
     public Flow ForClosure()
     {
@@ -422,12 +460,12 @@ internal sealed class Flow
             return a.Clone();
         }
 
-        var r = new Flow();
+        var r = new Flow { Evolving = [.. a.Evolving, .. b.Evolving] };
         foreach (var (k, t) in a.Narrowed)
         {
             if (b.Narrowed.TryGetValue(k, out var u))
             {
-                r.Narrowed[k] = s.Union(t, u);
+                r.Narrowed[k] = r.Evolving.Contains(k) ? Merge(t, u, s) : s.Union(t, u);
                 if (a.ConstKeys.Contains(k) && b.ConstKeys.Contains(k))
                 {
                     r.ConstKeys.Add(k);

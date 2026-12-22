@@ -270,6 +270,9 @@ public sealed class MemberSymbol
     /// <summary>The name; <c>#x</c> for a private name.</summary>
     public string Name { get; }
 
+    /// <summary>The property came from a spread in an object literal.</summary>
+    internal bool FromSpread { get; init; }
+
     /// <summary>Its type.</summary>
     public TypeSymbol Type
     {

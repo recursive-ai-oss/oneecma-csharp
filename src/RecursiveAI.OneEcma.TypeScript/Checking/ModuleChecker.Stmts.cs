@@ -56,11 +56,13 @@ internal sealed partial class ModuleChecker
         }
 
         _diags.InsertRange(0, File.Diagnostics);
+        DeclareGlobalThis();
         Run(_ctx with { Scope = ModuleScope, Flow = Flow.Empty() }, () =>
         {
             CheckStatements(File.Statements);
             return 0;
         });
+        ReportCapturedReads();
     }
 
     private void CheckStatements(IEnumerable<Statement> statements)
@@ -235,11 +237,12 @@ internal sealed partial class ModuleChecker
 
             case WhileStatement w:
                 {
+                    var loop = EnterLoop(w);
                     InvalidateAssignedIn(w);
                     CheckExpr(w.Test, null);
                     var body = NarrowCondition(w.Test, true, _ctx.Flow);
                     var breaks = PushBreak(null, true);
-                    RunBranch(body, w.Body);
+                    var bodyEnd = RunBranch(body, w.Body);
                     PopBreak();
                     var exit = NarrowCondition(w.Test, false, _ctx.Flow);
                     foreach (var bf in breaks)
@@ -247,12 +250,14 @@ internal sealed partial class ModuleChecker
                         exit = Flow.Join(exit, bf, Store);
                     }
 
+                    LeaveLoop(loop, exit, bodyEnd);
                     SetFlow(exit);
                     break;
                 }
 
             case DoWhileStatement dw:
                 {
+                    var loop = EnterLoop(dw);
                     InvalidateAssignedIn(dw);
                     var breaks = PushBreak(null, true);
                     var end = RunBranch(_ctx.Flow, dw.Body);
@@ -265,6 +270,7 @@ internal sealed partial class ModuleChecker
                         exit = Flow.Join(exit, bf, Store);
                     }
 
+                    LeaveLoop(loop, exit, end);
                     SetFlow(exit);
                     break;
                 }
@@ -288,6 +294,7 @@ internal sealed partial class ModuleChecker
                             CheckExpr(ie, null);
                         }
 
+                        var loop = EnterLoop(f);
                         InvalidateAssignedIn(f);
                         Flow body = _ctx.Flow;
                         if (f.Test is not null)
@@ -297,7 +304,7 @@ internal sealed partial class ModuleChecker
                         }
 
                         var breaks = PushBreak(null, true);
-                        RunBranch(body, f.Body);
+                        var bodyEnd = RunBranch(body, f.Body);
                         PopBreak();
                         if (f.Update is not null)
                         {
@@ -313,6 +320,7 @@ internal sealed partial class ModuleChecker
                             exit = Flow.Join(exit, bf, Store);
                         }
 
+                        LeaveLoop(loop, exit, bodyEnd);
                         SetFlow(exit);
                         return 0;
                     });
@@ -352,6 +360,7 @@ internal sealed partial class ModuleChecker
                     Err("TS1104", "A 'continue' statement can only be used within an enclosing iteration statement.", co);
                 }
 
+                _continueFlows.Add(_ctx.Flow.Clone());
                 _ctx.Flow.Unreachable = true;
                 break;
             case TryStatement tr:
@@ -446,6 +455,12 @@ internal sealed partial class ModuleChecker
                     }
                 }
 
+                if (sym.Auto != AutoKind.None)
+                {
+                    DeclareEvolving(sym, d);
+                    continue;
+                }
+
                 // `const x: A | B = v` narrows `x` to the assigned member
                 if (t is not null && d.Type is not null && d.Initializer is not null && d.Name is Identifier && t.Kind == TypeKind.Union)
                 {
@@ -510,6 +525,8 @@ internal sealed partial class ModuleChecker
                     foreach (var n in PatternNames(d.Name))
                     {
                         var sym = CurrentScope.LookupAny(n.Name);
+                        if (sym is not null) { sym.Auto = AutoKind.None; }
+
                         sym?.SetValueType(elem);
                     }
                 }
@@ -528,10 +545,20 @@ internal sealed partial class ModuleChecker
                 CheckWriteTarget(le, elem, right);
             }
 
+            var loop = EnterLoop(at);
             InvalidateAssignedIn(at);
             var breaks = PushBreak(null, true);
-            RunBranch(_ctx.Flow, body);
+            var bodyEnd = RunBranch(_ctx.Flow, body);
             PopBreak();
+            var exit = _ctx.Flow.Clone();
+            foreach (var bf in breaks)
+            {
+                exit = Flow.Join(exit, bf, Store);
+            }
+
+            exit.Unreachable = _ctx.Flow.Unreachable;
+            LeaveLoop(loop, exit, bodyEnd);
+            SetFlow(exit);
             return 0;
         });
     }
@@ -576,7 +603,17 @@ internal sealed partial class ModuleChecker
             expected = declared?.Target is { ModulePath: "lib" } && declared.TypeArguments.Count > 1 ? declared.TypeArguments[1] : null;
         }
 
-        var t = CheckExpr(r.Argument, expected);
+        fn.InReturn = declared is null;
+        TypeSymbol t;
+        try
+        {
+            t = CheckExpr(r.Argument, expected);
+        }
+        finally
+        {
+            fn.InReturn = false;
+        }
+
         if (fn.IsConstructor)
         {
             return;
@@ -703,10 +740,25 @@ internal sealed partial class ModuleChecker
 
         if (!hasDefault)
         {
-            exit = Flow.Join(exit, exitNoMatch, Store);
+            // a switch whose cases cover every value of the discriminant has no way past them
+            exit = Flow.Join(exit, IsExhausted(sw.Discriminant, exitNoMatch) ? Unreachable(exitNoMatch) : exitNoMatch, Store);
         }
 
         SetFlow(exit);
+    }
+
+    private bool IsExhausted(Expression discriminant, Flow noMatch)
+    {
+        var d = Unparen(discriminant);
+        var subject = d is UnaryExpression { Operator: "typeof" } u ? Unparen(u.Operand) : d;
+        if (noMatch.Unreachable || RefKey(subject) is null)
+        {
+            return noMatch.Unreachable;
+        }
+
+        // a discriminant property narrows its object, so either may be the one with nothing left
+        return TypeUnder(noMatch, subject).Kind == TypeKind.Never
+            || (subject is MemberExpression m && RefKey(m.Object) is not null && TypeUnder(noMatch, m.Object).Kind == TypeKind.Never);
     }
 
     private Flow NarrowSwitchCase(Expression discriminant, IReadOnlyList<Expression> tests, bool assumeEq, Flow flow)
@@ -736,6 +788,12 @@ internal sealed partial class ModuleChecker
     private Flow NarrowSwitchEq(Expression discriminant, Expression test, bool assumeEq, Flow flow)
     {
         var d = Unparen(discriminant);
+        if (d is LiteralExpression { Kind: LiteralKind.True or LiteralKind.False } constant)
+        {
+            // `switch (true)` runs the first case whose condition holds
+            return NarrowCondition(test, assumeEq == (constant.Kind == LiteralKind.True), flow);
+        }
+
         var synth = new BinaryExpression { Operator = "===", Left = d, Right = test, Span = test.Span };
         if (d is UnaryExpression { Operator: "typeof" })
         {
@@ -837,7 +895,17 @@ internal sealed partial class ModuleChecker
 
     private void CheckDecorator(Decorator d)
     {
-        CheckExpr(d.Expression, null);
+        // a decorator is called with whatever the declaration kind supplies: parameters of an inline one are not implicit
+        CheckExpr(d.Expression, Unparen(d.Expression) is ArrowFunction or FunctionExpression ? AnyFunctionType : null);
+    }
+
+    private TypeSymbol AnyFunctionType
+    {
+        get
+        {
+            var sig = new SignatureSymbol { Parameters = [new ParameterSymbol("args", Store.ArrayOf(Store.Any), isRest: true)], ReturnType = Store.Any };
+            return Store.NewObject([], [sig], [], null, null, []);
+        }
     }
 
     private void CheckClassBody(ClassState st)
@@ -868,6 +936,11 @@ internal sealed partial class ModuleChecker
                                 CheckDecorator(dec);
                             }
 
+                            if (pd.Name is ComputedPropertyName fieldKey)
+                            {
+                                Run(MemberCtx(st), () => { CheckKeyExpression(fieldKey); return 0; });
+                            }
+
                             string? key = PropertyKeyName(pd.Name);
                             var sym = key is null ? null : (pd.IsStatic ? st.Static.OwnMembers : decl.OwnMembers).FirstOrDefault(x => x.Name == key);
                             sym?.Type.ToString();
@@ -892,7 +965,12 @@ internal sealed partial class ModuleChecker
                                 CheckDecorator(dec);
                             }
 
-                            var ctx = (md.IsStatic ? StaticCtx(st) : st.Ctx) with { SuperInstance = st.BaseInstance, SuperStatic = null };
+                            if (md.Name is ComputedPropertyName methodKey)
+                            {
+                                Run(MemberCtx(st), () => { CheckKeyExpression(methodKey); return 0; });
+                            }
+
+                            var ctx = (md.IsStatic ? StaticCtx(st) : MemberCtx(st)) with { SuperStatic = null };
                             var info = MethodInfo(md, md.IsStatic ? StaticCtx(st) : st.Ctx);
                             if (md.Body is not null)
                             {
@@ -904,7 +982,12 @@ internal sealed partial class ModuleChecker
 
                     case AccessorDeclaration ad:
                         {
-                            var ctx = (ad.IsStatic ? StaticCtx(st) : st.Ctx) with { SuperInstance = st.BaseInstance };
+                            if (ad.Name is ComputedPropertyName accessorKey)
+                            {
+                                Run(MemberCtx(st), () => { CheckKeyExpression(accessorKey); return 0; });
+                            }
+
+                            var ctx = ad.IsStatic ? StaticCtx(st) : MemberCtx(st);
                             var info = AccessorInfo(ad, ad.IsStatic ? StaticCtx(st) : st.Ctx);
                             if (ad.Body is not null)
                             {
@@ -919,7 +1002,7 @@ internal sealed partial class ModuleChecker
                             var info = GetCtorInfo(st, cd);
                             if (cd.Body is not null)
                             {
-                                var ctx = st.Ctx with { SuperInstance = st.BaseInstance, SuperStatic = st.BaseStatic };
+                                var ctx = MemberCtx(st) with { SuperStatic = st.BaseStatic };
                                 CheckFunctionBody(info, ctx, ctx.This, null, isCtor: true);
                                 if (st.BaseInstance is not null && !ContainsSuperCall(cd.Body))
                                 {

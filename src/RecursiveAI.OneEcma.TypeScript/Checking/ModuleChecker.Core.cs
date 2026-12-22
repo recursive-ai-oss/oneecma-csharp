@@ -43,6 +43,9 @@ internal sealed class FnCtx
 
     public bool IsArrow { get; init; }
 
+    /// <summary>A returned expression is being checked and the return type is inferred from it.</summary>
+    public bool InReturn { get; set; }
+
     public bool IsConstructor { get; init; }
 }
 
@@ -279,6 +282,11 @@ internal sealed partial class ModuleChecker
             return;
         }
 
+        if (IsSilenced(span))
+        {
+            return;
+        }
+
         string key = code + ":" + span.Start + ":" + message;
         if (!_diagKeys.Add(key))
         {
@@ -300,8 +308,16 @@ internal sealed partial class ModuleChecker
         return Store.Error;
     }
 
-    public void ReportCircular(Sym s) =>
+    public void ReportCircular(Sym s)
+    {
+        // used inside a function body the initializer contains, the name does not feed its own type unless it is returned
+        if (s.Kind == SymKind.Variable && _ctx.Fn is { InReturn: false } && !ReferenceEquals(_ctx.Fn, s.DeclaringFunction))
+        {
+            return;
+        }
+
         Err("TS7022", $"'{s.Name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", s.Span);
+    }
 
     private T Speculate<T>(Func<T> f)
     {
@@ -689,13 +705,25 @@ internal sealed partial class ModuleChecker
             var ctx = _ctx with { Scope = scope };
             Func<TypeSymbol>? declThunk = null;
             var dnode = d;
-            var declType = new Guarded<TypeSymbol>(() => Run(ctx, () => DeclaratorType(d, list.Kind, ambient)), () =>
+            // the flow is the one at the point of the declaration, which the symbol passes in
+            var declType = new Guarded<TypeSymbol>(() => Run(ctx with { Flow = _ctx.Flow }, () => DeclaratorType(d, list.Kind, ambient)), () =>
             {
+                // used inside a function body the initializer contains, the name does not feed its own type unless it is returned
+                if (_ctx.Fn is { InReturn: false } && !ReferenceEquals(_ctx.Fn, ctx.Fn))
+                {
+                    return Store.Error;
+                }
+
                 Err("TS7022", $"'{(dnode.Name is Identifier di ? di.Name : "binding")}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", dnode.Name.Span);
                 return Store.Error;
             });
             declThunk = () => declType.Value;
             BindPattern(d.Name, declThunk, scope, list.Kind, stmt, topLevel, d);
+            // a declaration file only declares, and an export has to have its type where it is declared
+            if (!ambient && stmt?.IsExported != true && !Path.EndsWith(".d.ts", StringComparison.Ordinal) && d.Name is Identifier name && scope.LookupAny(name.Name) is { } sym)
+            {
+                sym.Auto = AutoKindOf(d, list.Kind);
+            }
         }
     }
 
@@ -708,6 +736,7 @@ internal sealed partial class ModuleChecker
                 {
                     var sym = Declare(scope, id.Name, SymKind.Variable, declarator, isVar: kind == VariableKind.Var);
                     sym.Span = id.Span;
+                    sym.DeclaringFunction = _ctx.Fn;
                     sym.HasValue = true;
                     sym.IsConst = kind is not (VariableKind.Var or VariableKind.Let);
                     sym.Keyword = kind switch { VariableKind.Var => "var", VariableKind.Let => "let", VariableKind.Const => "const", VariableKind.Using => "using", _ => "await using" };
@@ -721,6 +750,11 @@ internal sealed partial class ModuleChecker
                     if (topLevel)
                     {
                         TopLevelDeclared.Add((id.Name, sym));
+                    }
+
+                    if (declarator.Name is Identifier)
+                    {
+                        RecordAlias(sym, declarator, null);
                     }
 
                     break;
@@ -752,7 +786,11 @@ internal sealed partial class ModuleChecker
                         }
 
                         var ctx = _ctx with { Scope = scope };
-                        BindPattern(element.Name, () => Run(ctx, () => DestructuredPropertyType(typeOf(), key, element)), scope, kind, stmt, topLevel, declarator);
+                        BindPattern(element.Name, () => Run(ctx with { Flow = _ctx.Flow }, () => DestructuredPropertyType(typeOf(), key, element)), scope, kind, stmt, topLevel, declarator);
+                        if (ReferenceEquals(pattern, declarator.Name) && element.Initializer is null && element.Name is Identifier bound && key is not null && scope.LookupAny(bound.Name) is { } boundSym)
+                        {
+                            RecordAlias(boundSym, declarator, key);
+                        }
                     }
 
                     break;
@@ -770,7 +808,7 @@ internal sealed partial class ModuleChecker
 
                         int index = i;
                         var ctx = _ctx with { Scope = scope };
-                        BindPattern(element.Name, () => Run(ctx, () => DestructuredElementType(typeOf(), index, element)), scope, kind, stmt, topLevel, declarator);
+                        BindPattern(element.Name, () => Run(ctx with { Flow = _ctx.Flow }, () => DestructuredElementType(typeOf(), index, element)), scope, kind, stmt, topLevel, declarator);
                     }
 
                     break;
@@ -800,9 +838,15 @@ internal sealed partial class ModuleChecker
     private TypeSymbol DestructuredPropertyType(TypeSymbol parent, string? key, BindingElement el)
     {
         TypeSymbol t;
+        if (key is null && el.PropertyName is ComputedPropertyName computed)
+        {
+            CheckKeyExpression(computed);
+            key = ConstantKeyName(computed.Expression);
+        }
+
         if (key is null)
         {
-            t = Unsupported("Destructuring with a computed key", el);
+            t = parent.Kind == TypeKind.Any || parent.IsError ? parent : Store.Apparent(parent)?.StringIndex?.ValueType ?? Store.Any;
         }
         else if (parent.IsError || parent.Kind == TypeKind.Any)
         {
@@ -903,6 +947,11 @@ internal sealed partial class ModuleChecker
             return declared;
         }
 
+        if (!ambient && d.Name is Identifier declared0 && CurrentScope.LookupAny(declared0.Name)?.Auto is { } auto && auto != AutoKind.None)
+        {
+            return auto == AutoKind.Array ? Store.ArrayOf(Store.Any) : Store.Any;
+        }
+
         if (d.Initializer is null)
         {
             if (d.Name is not Identifier)
@@ -921,11 +970,6 @@ internal sealed partial class ModuleChecker
 
         TypeSymbol? ctxType = d.Name is ObjectBindingPattern or ArrayBindingPattern ? BindingPatternContextualType(d.Name) : null;
         var t = CheckExpr(d.Initializer, ctxType);
-        if (d.Initializer is ArrayLiteral { Elements.Count: 0 } && t.IsArrayLike && t.ArrayElementType?.Kind == TypeKind.Never)
-        {
-            return Store.ArrayOf(Store.Unknown); // `const xs = []` : elements are unknown until typed
-        }
-
         return kind is not (VariableKind.Var or VariableKind.Let) ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
     }
 
