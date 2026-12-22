@@ -141,7 +141,7 @@ internal sealed partial class ModuleChecker
         {
             Err("TS2449", $"Class '{id.Name}' used before its declaration.", id);
         }
-        else if (sym.Kind == SymKind.Variable && sym.Keyword is "let" or "const" && sym.Decl is VariableDeclarator vd)
+        else if (sym.Kind == SymKind.Variable && sym.Keyword is "let" or "const" && !sym.IsAmbient && sym.Decl is VariableDeclarator vd)
         {
             bool inOwnInitializer = vd.Initializer is { } init && id.Span.Start >= init.Span.Start && id.Span.End <= init.Span.End;
             if (id.Span.Start < sym.Span.Start || inOwnInitializer)
@@ -226,7 +226,8 @@ internal sealed partial class ModuleChecker
             }
         }
 
-        return Store.String;
+        // with nothing substituted it is a string literal like any other
+        return te.Expressions.Count == 0 && te.Quasis is [{ Cooked: { } text }] ? Store.Literal(text, fresh: true) : Store.String;
     }
 
     private TypeSymbol CheckTagged(TaggedTemplateExpression tt)

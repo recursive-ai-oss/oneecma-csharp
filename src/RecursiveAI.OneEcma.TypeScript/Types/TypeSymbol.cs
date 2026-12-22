@@ -962,6 +962,12 @@ public static class TypePrinter
         return forOperator && needs ? "(" + s + ")" : s;
     }
 
+    // a member named by a symbol reads as the computed name it was written with
+    private static string Key(string name) =>
+        name.StartsWith("@@symbol:", StringComparison.Ordinal) || name.StartsWith("@@dynamic:", StringComparison.Ordinal) ? "[symbol]"
+        : name.StartsWith("@@", StringComparison.Ordinal) ? $"[Symbol.{name[2..]}]"
+        : name;
+
     private static string PrintObject(TypeSymbol t, int depth)
     {
         if (t.IsStaticSide)
@@ -1014,12 +1020,12 @@ public static class TypePrinter
             {
                 foreach (var s in m.Type.CallSignatures)
                 {
-                    parts.Add(m.Name + (m.IsOptional ? "?" : "") + Signature(s, ": "));
+                    parts.Add(Key(m.Name) + (m.IsOptional ? "?" : "") + Signature(s, ": "));
                 }
             }
             else
             {
-                parts.Add($"{(m.IsReadonly ? "readonly " : "")}{m.Name}{(m.IsOptional ? "?" : "")}: {Print(m.Type, depth + 1)}");
+                parts.Add($"{(m.IsReadonly ? "readonly " : "")}{Key(m.Name)}{(m.IsOptional ? "?" : "")}: {Print(m.Type, depth + 1)}");
             }
         }
 

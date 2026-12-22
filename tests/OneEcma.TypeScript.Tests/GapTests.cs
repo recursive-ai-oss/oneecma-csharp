@@ -15,6 +15,7 @@ public class GapTests
     [InlineData("const K: unique symbol = Symbol();\nclass C { [K] = 1 }\nconst n: number = new C()[K];")]
     [InlineData("const K: unique symbol = Symbol.for('k');\ntype T = { [K]?: string };\nfunction f(t: T) { const s: string | undefined = t[K]; return s; }")]
     [InlineData("const K: unique symbol = Symbol();\nfunction f(o: { [key: symbol]: number }): number { return o[K]; }")]
+    [InlineData("const K: unique symbol = Symbol();\nfunction f(z: { [K]: number }) { const x: { [key: string]: string } = z; return x; }")]
     // nothing is left after every case is handled
     [InlineData("type A = 'a' | 'b';\nfunction f(x: A) { switch (x) { case 'a': return 1; case 'b': return 2; } const n: never = x; return n; }")]
     [InlineData("type A = 'a' | 'b';\nfunction f(x: A) { if (x === 'a') { return 1; } else if (x === 'b') { return 2; } const n: never = x; return n; }")]
@@ -30,6 +31,10 @@ public class GapTests
     [InlineData("interface N { name: string }\ninterface A extends N {}\nclass A {}\nconst s: string = new A().name;")]
     [InlineData("enum E { A }\nenum E { B = 1 }\nconst e: E = E.B;\nconst n: number = E.A + e;")]
     [InlineData("enum E { A = 2 }\nenum E { B = A + 1 }\nconst n: number = E.B;")]
+    // interactions between the pieces
+    [InlineData("const v: boolean = true;\nconst a: 'verify' | 'write' = v ? `verify` : `write`;")]
+    [InlineData("o?.x;\ndeclare const o: { x: number } | undefined;")]
+    [InlineData("class P { #x = 1; m(): number { return new C().#x; } }\nclass C extends P { #x = 'c'; }")]
     // library names
     [InlineData("const h: ProxyHandler<{ a: number }> = { get(t) { return t.a; } };\nconst p = new Proxy({ a: 1 }, h);\nconst k: WeakKey = {};")]
     [InlineData("declare const P: PromiseConstructorLike;\nconst p: PromiseLike<number> = new P<number>(resolve => resolve(1));\nconst q: PromiseConstructorLike = Promise;")]
@@ -42,6 +47,7 @@ public class GapTests
     [InlineData("class A {}\ninterface A { x: number }\nconst s: string = new A().x;", "TS2322", 3)]
     [InlineData("enum E { A }\nenum E { B }", "TS2432", 2)]
     [InlineData("class A {}\nclass A {}", "TS2300", 2)]
+    [InlineData("function f<T>(p: Partial<T>) {\n  const r: Readonly<T> = p;\n}", "TS2322", 2)]
     [InlineData("type T2<K extends 'x' | 'y'> = {\n  x: T2<K>[K];\n  y: number;\n}\ndeclare let x2: T2<'x'>;\nlet v = x2.x;", "TS2502", 2)]
     public void Rejected(string source, string code, int line) => C.Fails(source, code, line);
 

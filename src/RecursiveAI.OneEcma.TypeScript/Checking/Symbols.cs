@@ -162,6 +162,9 @@ internal sealed class Sym
     /// <summary>Declarations that merge into one interface.</summary>
     public List<InterfaceDeclaration> InterfaceDecls { get; } = [];
 
+    /// <summary>A variable written with <c>declare</c>: it exists before the script runs.</summary>
+    public bool IsAmbient { get; set; }
+
     /// <summary>The declarations of an enum, which may be written in parts.</summary>
     public List<EnumDeclaration> EnumDecls { get; } = [];
 

@@ -128,6 +128,12 @@ internal sealed partial class ModuleChecker
             return lenMember?.Type ?? Store.Number;
         }
 
+        // a private name means the one the enclosing class declares, even where a subclass has its own of the same spelling
+        if (member is { IsPrivateName: true, Owner: { } owns } && _ctx.Classes.LastOrDefault(c => TypeStore.DerivesFrom(owns, c) && c.OwnMembers.Any(x => x.Name == name)) is { } lexical)
+        {
+            member = lexical.OwnMembers.First(x => x.Name == name);
+        }
+
         if (member is null)
         {
             ReportMissingProperty(ot, name, nameNode);

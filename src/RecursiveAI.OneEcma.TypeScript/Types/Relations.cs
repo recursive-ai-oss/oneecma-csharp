@@ -605,7 +605,9 @@ public sealed partial class TypeStore
                     if (s.Kind == TypeKind.Mapped)
                     {
                         var sm = s.Mapped!;
-                        return sm.NameType is null && Rel(m.Constraint, sm.Constraint, c, cmp)
+                        // what may be missing cannot stand in for what has to be there
+                        bool mayLack = sm.OptionalModifier is "?" or "+?" && m.OptionalModifier is null;
+                        return sm.NameType is null && !mayLack && Rel(m.Constraint, sm.Constraint, c, cmp)
                             && Rel(Substitute(sm.Template, new TypeMapper([sm.Parameter], [m.Parameter])), m.Template, c, cmp);
                     }
 
@@ -749,7 +751,8 @@ public sealed partial class TypeStore
             }
             else if (sAp.Kind == TypeKind.Object && !sAp.IsStaticSide)
             {
-                foreach (var m in AllMembers(sAp).Values)
+                // a member named by a symbol has no string key for the signature to cover
+                foreach (var m in AllMembers(sAp).Values.Where(m => !m.Name.StartsWith("@@", StringComparison.Ordinal)))
                 {
                     if (!Rel(m.IsOptional ? Union(m.Type, Undefined) : m.Type, tsi.ValueType, c, cmp))
                     {

@@ -738,6 +738,7 @@ internal sealed partial class ModuleChecker
                     sym.Span = id.Span;
                     sym.DeclaringFunction = _ctx.Fn;
                     sym.HasValue = true;
+                    sym.IsAmbient = stmt?.IsAmbient == true;
                     sym.IsConst = kind is not (VariableKind.Var or VariableKind.Let);
                     sym.Keyword = kind switch { VariableKind.Var => "var", VariableKind.Let => "let", VariableKind.Const => "const", VariableKind.Using => "using", _ => "await using" };
                     sym.Doc = stmt is null ? DocInfo.Empty : DocOf(stmt);

@@ -254,6 +254,7 @@ Where the checker cannot follow a variable's assignments (some loop and callback
 
 - `namespace` and `module` blocks merge with each other and with a class, function or enum of the same name, and run as the
   objects TypeScript documents. A namespace holding only types leaves nothing behind.
+- An `enum` written in several parts is one enum, and an `interface` with the name of a class adds its members to the class.
 - `declare module "name"` (with `*` patterns, or without a body for "anything") and `declare global` add declarations for the
   whole check, from any file that is part of it. `declare global` can add new names; adding members to a built-in interface
   is not supported.
