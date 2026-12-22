@@ -244,7 +244,7 @@ public sealed partial class ScriptEngine
         return Guard((Engine: this, Realm: realm, Source: source, FileName: fileName), static s =>
         {
             ScriptEngine e = s.Engine;
-            ParseResult pr = JsParser.Parse(s.Source, new ParseOptions { FileName = s.FileName });
+            ParseResult pr = JsParser.Parse(s.Source, new ParseOptions { FileName = s.FileName, LazyBodies = true });
             if (pr.HasErrors)
             {
                 throw e.SyntaxFailure(pr.Diagnostics[0]);
@@ -286,7 +286,7 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(fileName);
         return Entry(LogTag.AsyncBody, source, fileName, () => Guard(() =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName });
+            ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);
