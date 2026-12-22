@@ -79,7 +79,8 @@ var result = engine.Await(engine.EvaluateCell(program.Program, program.Source));
 repl.Commit(cell);                              // later cells now see `items`
 ```
 
-A universe is not thread-safe; the checking entry points lock it. `CheckCell` and `ProgramChecker.Check` take a cancellation
+A universe is not thread-safe; the checking entry points lock it. They parse first, without the lock, so one slow parse
+does not hold up other sessions; an extension's `RejectFeature` can therefore be called from several threads at once. `CheckCell` and `ProgramChecker.Check` take a cancellation
 token, checked between statements.
 
 ### Modules
@@ -110,6 +111,33 @@ distinct type object for one live receiver.
 Pass a `CallSiteResolver` to `LowerCell` to learn the type arguments of chosen calls (`ask<Answer>(...)`): lowering wraps the
 callee as `__s(site, callee)`, and the host defines `__s`.
 
+## Source that is still being written
+
+A host that reads TypeScript as it is produced often has to know whether something in it is code or literal text: a
+closing marker it is waiting for does not count inside a string. `TextRegionScanner` answers that without parsing:
+
+```csharp
+using RecursiveAI.OneEcma.TypeScript.Syntax;
+
+var scanner = new TextRegionScanner();
+scanner.Append("print(\"</end>");                   // chunks of any size, as they arrive
+TextRegion region = scanner.RegionAt(7);              // String: the marker is inside a literal
+```
+
+The regions are code, comment, string, template text and regular expression; the expression inside `${ }` is code.
+Unclosed literals, comments and braces are normal, and each character is read once. `RegionAt(scanner.Length)` says
+what is still open. A region does not change as more text arrives, except that a `/` which is so far the last character
+reads as code until the next one shows what it starts. `TextRegionScanner.RegionAt(source, position)` is the form for a
+single question; it reads the source from the start, so keep a scanner when asking repeatedly.
+
+Regular expressions are told from division by the tokens before the `/`, which agrees with the parser on ordinary code.
+The known exception is a statement that begins with a regular expression on the line after a type, with no `;`
+between them (`let x: number` then `/re/.test(s)`): it is read as division.
+
+`Parser.Parse` is also safe on unfinished source: it returns diagnostics. Text that can be read two ways at many levels
+of nesting is refused with TS9008 once the parser has read it too many times over. Expressions and types nested more than 300
+deep end the parse with TS9001.
+
 ## Types at run time
 
 The checker's types are not erased. `CheckedModule` gives `ClassOf`, `SignatureOf`, `InterfaceOf`, `ExprTypes`, `ExportedTypes`
@@ -133,6 +161,40 @@ providers accept: every property required, optional ones nullable, objects close
 `BrowserJsPrinter.Print(file)` prints a parsed file as type-stripped JavaScript to serve to a browser. It is the only part of
 the package that produces JavaScript text.
 
+## The built-in library
+
+Every module sees declarations for what the engine provides: ECMAScript 2026 with the next-edition features the engine ships,
+`Intl`, `Temporal`, typed arrays, `Atomics`, `Reflect`, `Proxy`, and the utility and decorator types of the TypeScript handbook
+(`Partial`, `Awaited`, `Uppercase`, `ThisParameterType`, `ClassMethodDecoratorContext` and the others). A test compares the
+declarations with the engine's globals and prototypes in both directions. `Intl`, `Temporal`, the buffers and each typed array
+are parsed when a program first names them.
+
+The declarations were written from the specifications, so they are not identical to TypeScript's own: some option strings are
+plain `string`, `globalThis` is `any`, and there is one library whatever the target.
+
+### What the host provides
+
+The engine has no `console`, timers or web APIs; the host installs them and says so with `TypeScriptExtension.HostApis`.
+Declaring something the realm lacks would hide a real error.
+
+| `HostApiSet` | Declares | By default |
+|---|---|---|
+| `Console` | `console` | yes |
+| `Timers` | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | yes |
+| `StructuredClone` | `structuredClone` | yes |
+| `Web` | events, `AbortController`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob`, `File`, `FormData`, streams, `fetch`, `Request`, `Response`, `Headers`, `crypto`, `performance`, `MessageChannel`, `WebSocket` | no |
+
+A browser module (`IsBrowserModule`) sees every set and a hand-written part of the DOM. Anything else a realm has goes in
+`GlobalDeclarations`, which may also add members to built-in interfaces:
+
+```csharp
+sealed class Server : TypeScriptExtension
+{
+    public override HostApiSet HostApis => HostApiSet.Console | HostApiSet.Web;
+    public override string GlobalDeclarations => "declare function readConfig(name: string): string;";
+}
+```
+
 ## Extension points
 
 A host subclasses `TypeScriptExtension` and passes it to `new TypeUniverse(extension)`. Checking and lowering read it from
@@ -140,6 +202,7 @@ there; `Parser.Parse` takes it as an optional argument. With none, you get plain
 
 | Member | What it adds |
 |---|---|
+| `HostApis` | Which sets of host APIs every module and cell sees. |
 | `GlobalDeclarations` | Ambient declarations every module and cell sees. |
 | `IsBrowserModule`, `BrowserDeclarations` | Which modules see the DOM declarations, and what else they see. By default none do. |
 | `LinkMarkers`, `TransientMarkers` | Decorator and JSDoc tag names that become documentation links, or leave a member out of schemas. |
@@ -169,11 +232,32 @@ call `ThrowName` when an error escapes them; every return value passes through `
 wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
 
+## Namespaces, import and export assignments, `using`
+
+- `namespace` and `module` blocks merge with each other and with a class, function or enum of the same name, and run as the
+  objects TypeScript documents. A namespace holding only types leaves nothing behind.
+- `declare module "name"` (with `*` patterns, or without a body for "anything") and `declare global` add declarations for the
+  whole check, from any file that is part of it. `declare global` can add new names; adding members to a built-in interface
+  is not supported.
+- There is no CommonJS: `export = x` is the module's default export, and a module that uses it imports as `x` through
+  `import x = require("m")`, `import x from "m"` and `import * as x from "m"`, with named imports reading its properties.
+  `import x = require("m")` of an ordinary module is its namespace object. `export as namespace N` declares `N` for the
+  checker only; the host provides the value.
+- The printer cannot see another module, so it writes `import x = require("m")` as the default export, or the namespace when
+  there is none.
+- `using` and `await using` are the engine's own. A cell cannot declare one at its top level, which outlives the cell; a
+  block or a function can.
+
+## Grammar errors
+
+Source that parses but that TypeScript rejects for its form is refused with TypeScript's code and message: misplaced
+modifiers and decorators, implementations and statements in ambient declarations, names reserved in strict code, jumps with
+no target, malformed parameter lists and accessors, duplicate object literal properties and legacy octal literals. Using an
+`import type` name as a value is TS1361. The list is not complete.
+
 ## Syntax that is not supported
 
-These are reported as errors (TS9001 to TS9007): `namespace` and `module` blocks, `declare global`, `export =`,
-`import x = require()`, `export as namespace`, `infer`, key remapping in mapped types, template literal types and `using`
-declarations. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
+These are reported as errors (TS9003 to TS9005): `infer`, key remapping in mapped types and template literal types. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
 TS9100 where it cannot type something soundly.
 
 ## Limits on hostile source

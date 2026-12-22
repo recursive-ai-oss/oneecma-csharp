@@ -3,7 +3,7 @@ using RecursiveAI.OneEcma.TypeScript.Types;
 
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
-internal enum SymKind { Variable, Parameter, Function, Class, Enum, Interface, TypeAlias, TypeParameter, Import, Global }
+internal enum SymKind { Variable, Parameter, Function, Class, Enum, Interface, TypeAlias, TypeParameter, Import, Global, Namespace }
 
 /// <summary>A generic or plain type alias; its body is resolved once in terms of its type parameters, then substituted per use.</summary>
 internal sealed class AliasInfo
@@ -150,6 +150,9 @@ internal sealed class Sym
 
     public Func<ModuleChecker?>? NamespaceModule { get; set; }
 
+    /// <summary>For a name declared with <c>namespace</c>: what its blocks export.</summary>
+    public NamespaceInfo? Namespace { get; set; }
+
     /// <summary>`let`, `const` or `var` for variables.</summary>
     public string? Keyword { get; set; }
 
@@ -278,8 +281,9 @@ internal sealed class Sym
 
 internal sealed class Scope
 {
-    public Scope(Scope? parent, bool isFunction = false)
+    public Scope(Scope? parent, bool isFunction = false, Dictionary<string, Sym>? symbols = null)
     {
+        Symbols = symbols ?? [];
         Parent = parent;
         IsFunction = isFunction;
         TypeParamsInScope = parent?.TypeParamsInScope ?? [];
@@ -289,7 +293,7 @@ internal sealed class Scope
 
     public bool IsFunction { get; }
 
-    public Dictionary<string, Sym> Symbols { get; } = [];
+    public Dictionary<string, Sym> Symbols { get; }
 
     public IReadOnlyList<TypeSymbol> TypeParamsInScope { get; set; }
 

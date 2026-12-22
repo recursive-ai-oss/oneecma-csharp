@@ -378,7 +378,16 @@ internal sealed partial class ModuleChecker
             case WithStatement w2:
                 Unsupported("`with` statements", w2);
                 break;
-            case EmptyStatement or DebuggerStatement or UnsupportedDeclaration or ExportAssignment:
+            case NamespaceDeclaration ns:
+                CheckNamespace(ns);
+                break;
+            case ImportAliasDeclaration ia:
+                CheckImportAlias(ia);
+                break;
+            case ExportAssignment xa:
+                CheckExpr(xa.Expression is Identifier xi && CurrentScope.LookupAny(xi.Name) is not null ? new ErrorExpression { Span = xi.Span } : xa.Expression, null);
+                break;
+            case EmptyStatement or DebuggerStatement or NamespaceExportDeclaration:
                 break;
         }
     }
@@ -420,6 +429,23 @@ internal sealed partial class ModuleChecker
 
                 sym.DeclFlow = _ctx.Flow;
                 var t = sym.GetValueType();
+                if (list.Kind is VariableKind.Using or VariableKind.AwaitUsing)
+                {
+                    if (t is not null && d.Initializer is not null)
+                    {
+                        CheckDisposable(d, t, list.Kind == VariableKind.AwaitUsing);
+                    }
+                    else if (d.Initializer is null)
+                    {
+                        Err("TS1155", "'using' declarations must be initialized.", d.Span);
+                    }
+
+                    if (IsCell && CurrentScope == ModuleScope)
+                    {
+                        Err("TS1156", "'using' declarations are not allowed at the top level of a cell; put it in a block or a function.", d.Span);
+                    }
+                }
+
                 // `const x: A | B = v` narrows `x` to the assigned member
                 if (t is not null && d.Type is not null && d.Initializer is not null && d.Name is Identifier && t.Kind == TypeKind.Union)
                 {
@@ -427,7 +453,7 @@ internal sealed partial class ModuleChecker
                     var nar = NarrowByAssignment(t, it);
                     if (!ReferenceEquals(nar, t))
                     {
-                        _ctx.Flow.Set(SymKey(sym), nar, list.Kind == VariableKind.Const);
+                        _ctx.Flow.Set(SymKey(sym), nar, list.Kind is not (VariableKind.Var or VariableKind.Let));
                     }
                 }
             }
@@ -828,6 +854,7 @@ internal sealed partial class ModuleChecker
             }
 
             Session.Universe.Extension.CheckClass(new ClassCheckContext((IClassLike)node, self, st.BaseInstance, Err));
+            CheckDuplicateMembers((IClassLike)node);
 
             // members: force types and check bodies
             foreach (var m in node.Members)
@@ -1087,7 +1114,7 @@ internal sealed partial class ModuleChecker
             }
             else
             {
-                fwd.ForwardThunk = () => ModuleScope.Symbols.TryGetValue(local, out var s) ? s : null;
+                fwd.ForwardThunk = () => scope.Symbols.TryGetValue(local, out var s) ? s : ReferenceEquals(scope, ModuleScope) ? null : scope.LookupAny(local);
             }
 
             ExportMap[exported] = fwd;
@@ -1120,7 +1147,7 @@ internal sealed partial class ModuleChecker
         foreach (var spec in en.Specifiers)
         {
             string local = spec.Local is Identifier li ? li.Name : ((LiteralExpression)spec.Local).Value;
-            if (ModuleScope.LookupAny(local) is null)
+            if (CurrentScope.LookupAny(local) is null)
             {
                 Err("TS2304", $"Cannot find name '{local}'.", spec.Local);
             }
@@ -1141,6 +1168,19 @@ internal sealed partial class ModuleChecker
             }
 
             return any;
+        }
+
+        if (AllowsAnyExport && !ExportMap.ContainsKey(name))
+        {
+            var any = new Sym(name, SymKind.Variable, this) { HasValue = true, HasType = true };
+            any.SetValueType(Store.Any);
+            any.SetDeclaredType(Store.Any);
+            ExportMap[name] = any;
+        }
+
+        if (name != ExportEquals && ExportMap.ContainsKey(ExportEquals) && !ExportMap.ContainsKey(name))
+        {
+            return ExportOfAssignment(name);
         }
 
         if (ExportMap.TryGetValue(name, out var s))
@@ -1213,6 +1253,11 @@ internal sealed partial class ModuleChecker
         if (m.IsUntyped)
         {
             return Store.Any;
+        }
+
+        if (m.ExportMap.ContainsKey(ExportEquals))
+        {
+            return m.ResolveExport(ExportEquals)?.GetValueType() ?? Store.Error;
         }
 
         var members = new List<MemberSymbol>();

@@ -15,7 +15,7 @@ internal sealed partial class Lowerer
         switch (b)
         {
             case Identifier id:
-                return F.Identifier(id.Name, Sp(id));
+                return Lower(id);
             case ObjectBindingPattern op:
                 {
                     var props = new List<Es.Node>();
@@ -35,7 +35,7 @@ internal sealed partial class Lowerer
 
                         if (el.PropertyName is null)
                         {
-                            props.Add(F.Property(Es.PropertyKind.Init, F.Identifier(((Identifier)el.Name).Name, Sp(el.Name)), false, value, true, Sp(el)));
+                            props.Add(F.Property(Es.PropertyKind.Init, F.Identifier(((Identifier)el.Name).Name, Sp(el.Name)), false, value, el.Name is not Identifier { NamespaceQualifier: not null }, Sp(el)));
                         }
                         else
                         {
@@ -111,13 +111,13 @@ internal sealed partial class Lowerer
 
                             case ShorthandProperty sh:
                                 {
-                                    Es.Node v = F.Identifier(sh.Name.Name, Sp(sh.Name));
+                                    Es.Node v = Lower(sh.Name);
                                     if (sh.Initializer is not null)
                                     {
                                         v = F.AssignmentPattern(v, Lower(sh.Initializer), Sp(sh));
                                     }
 
-                                    props.Add(F.Property(Es.PropertyKind.Init, F.Identifier(sh.Name.Name, Sp(sh.Name)), false, v, true, Sp(sh)));
+                                    props.Add(F.Property(Es.PropertyKind.Init, F.Identifier(sh.Name.Name, Sp(sh.Name)), false, v, sh.Name.NamespaceQualifier is null, Sp(sh)));
                                     break;
                                 }
 

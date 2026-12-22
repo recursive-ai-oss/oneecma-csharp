@@ -4,6 +4,32 @@ using RecursiveAI.OneEcma.TypeScript.Types;
 
 namespace RecursiveAI.OneEcma.TypeScript;
 
+/// <summary>APIs a host can provide beyond the language, for <see cref="TypeScriptExtension.HostApis"/>.</summary>
+[Flags]
+public enum HostApiSet
+{
+    /// <summary>Only the language.</summary>
+    None = 0,
+
+    /// <summary><c>console</c>.</summary>
+    Console = 1,
+
+    /// <summary><c>setTimeout</c>, <c>setInterval</c>, their clear functions and <c>queueMicrotask</c>.</summary>
+    Timers = 2,
+
+    /// <summary><c>structuredClone</c>.</summary>
+    StructuredClone = 4,
+
+    /// <summary>
+    /// The web APIs server and shared code uses: events and abort signals, URLs, encoding, blobs and form data, streams,
+    /// <c>fetch</c> with its request, response and header types, <c>crypto</c>, <c>performance</c>, message channels and WebSocket.
+    /// </summary>
+    Web = 8,
+
+    /// <summary>Every set.</summary>
+    All = Console | Timers | StructuredClone | Web,
+}
+
 /// <summary>
 /// What a host adds to plain TypeScript: its own declarations, checking rules, documentation markers, rejected syntax and class
 /// instrumentation. Override what you need; every default leaves plain TypeScript. Pass one instance to <see cref="TypeUniverse"/>,
@@ -14,6 +40,13 @@ public class TypeScriptExtension
 {
     /// <summary>The extension that adds nothing.</summary>
     public static TypeScriptExtension None { get; } = new();
+
+    /// <summary>
+    /// The APIs outside the language that the realm provides, so that every module and cell sees their declarations. The engine has
+    /// none of its own: name what the host installs, because declaring something the realm does not have hides a real error. The
+    /// default is <c>console</c>, the timers and <c>structuredClone</c>. Browser modules see every set.
+    /// </summary>
+    public virtual HostApiSet HostApis => HostApiSet.Console | HostApiSet.Timers | HostApiSet.StructuredClone;
 
     /// <summary>
     /// Ambient declarations every module and cell sees, appended to the built-in library (their declarations report
@@ -46,6 +79,7 @@ public class TypeScriptExtension
     /// <summary>
     /// Rejects a piece of syntax. Return a diagnostic to report at the construct, or null to leave it to the front-end. This is
     /// asked whether or not the front-end supports the feature, so a rejection keeps holding when support is added.
+    /// Parsing takes no lock, so sessions that share a universe may call this from several threads at once.
     /// </summary>
     /// <param name="feature">The feature the parser met.</param>
     /// <param name="construct">The construct as the front-end names it in its own messages.</param>

@@ -282,7 +282,11 @@ internal sealed partial class ModuleChecker
                     return Store.Error;
                 }
 
-                if (CurrentScope.LookupValue(id.Name) is { } vs)
+                if (CurrentScope.LookupAny(id.Name)?.Resolved().Namespace is not null)
+                {
+                    Err("TS2709", $"Cannot use namespace '{id.Name}' as a type.", id);
+                }
+                else if (CurrentScope.LookupValue(id.Name) is { } vs)
                 {
                     Err("TS2749", $"'{id.Name}' refers to a value, but is being used as a type here. Did you mean 'typeof {id.Name}'?", r);
                 }
@@ -361,6 +365,17 @@ internal sealed partial class ModuleChecker
             {
                 return null;
             }
+        }
+
+        if (left.Resolved().Namespace is { } space)
+        {
+            if (space.Exports.TryGetValue(qn.Right.Name, out var member))
+            {
+                return member;
+            }
+
+            Err("TS2694", $"Namespace '{left.Name}' has no exported member '{qn.Right.Name}'.", qn.Right);
+            return null;
         }
 
         var module = left.Resolved().NamespaceModule?.Invoke();
@@ -790,6 +805,7 @@ internal sealed partial class ModuleChecker
                         var member = new MemberSymbol(name, () => Run(ctx, () => node.Type is null ? Store.Error : ResolveType(node.Type)))
                         {
                             IsOptional = ps.IsOptional, IsReadonly = ps.IsReadonly, Kind = MemberKind.Property, Doc = MemberDoc(ps.JsDoc, ps.Decorators), Span = ps.Span, Declaration = ps,
+                            OnCircular = () => CircularAnnotation(name, node.Span),
                         };
                         ml.RemoveAll(x => x.Name == name);
                         ml.Add(member);
@@ -866,6 +882,7 @@ internal sealed partial class ModuleChecker
                     gm?.ReturnType is { } rt ? ResolveType(rt) : ((sm?.Parameters is [var head, ..] ? head.Type : null) is { } pt ? ResolveType(pt) : Store.Error)))
                 {
                     Kind = MemberKind.Property, IsReadonly = sm is null, IsOptional = first.IsOptional, Doc = MemberDoc(first.JsDoc, first.Decorators), Span = first.Span, Declaration = first,
+                    OnCircular = () => CircularAnnotation(name, first.Span),
                 };
             }
 
@@ -877,14 +894,19 @@ internal sealed partial class ModuleChecker
         return Store.NewObject(ml, calls, ctors, si, ni, outer);
     }
 
+    private TypeSymbol CircularAnnotation(string name, SourceSpan span)
+    {
+        Err("TS2502", $"'{name}' is referenced directly or indirectly in its own type annotation.", span);
+        return Store.Error;
+    }
+
     private static string? PropertyKeyName(Node name) => name switch
     {
         Identifier i => i.Name,
         LiteralExpression { Kind: LiteralKind.String } s => s.Value,
         LiteralExpression { Kind: LiteralKind.Number } n => n.Raw,
         PrivateIdentifier p => "#" + p.Name,
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "iterator" } } } => "@@iterator",
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "asyncIterator" } } } => "@@asyncIterator",
+        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier symbol } } => "@@" + symbol.Name,
         ComputedPropertyName { Expression: LiteralExpression { Kind: LiteralKind.String } cs } => cs.Value,
         _ => null,
     };
