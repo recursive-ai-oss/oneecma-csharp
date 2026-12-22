@@ -56,7 +56,7 @@ public class RegExpLimitTests
     public void BacktrackStackIsBoundedByMemoryLimit()
     {
         // Each iteration of a group with an alternation pushes backtrack entries; 2 MiB input forces growth past 1 MiB.
-        var prog = RegExpHelper.Compile(@"(?:a|b)*c", "");
+        var prog = RegExpHelper.Compile(@"(?:a|a)*c", "");
         var r = prog.Exec(new string('a', 2_000_000), 0, false, FuelMeter.Unlimited, new RegExpLimits { MaxBacktrackBytes = 1 << 20 });
         Assert.Equal(RegExpOutcome.LimitExceeded, r.Outcome);
         Assert.Equal(RegExpLimitKind.Memory, r.Limit);

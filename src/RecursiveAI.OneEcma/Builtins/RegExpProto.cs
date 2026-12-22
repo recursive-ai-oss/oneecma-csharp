@@ -56,75 +56,24 @@ internal static partial class RegExpBuiltins
     internal static JsValue BuiltinExec(JsRegExp r, string s)
     {
         Agent ag = Agent.Current;
-        long lastIndex = Ops.ToLength(r.Get("lastIndex"));
-        bool global = r.Global;
-        bool sticky = r.Sticky;
-        if (!global && !sticky)
+        int n = r.Program.CaptureGroupCount;
+        Span<int> caps = n < InlineGroups ? stackalloc int[2 * (n + 1)] : new int[2 * (n + 1)];
+        if (!ExecPositions(r, ag, s, caps))
         {
-            lastIndex = 0;
-        }
-
-        if (lastIndex > s.Length)
-        {
-            if (global || sticky)
-            {
-                PutLastIndex(r, Num(0));
-            }
-
             return Null;
-        }
-
-        RegExpRealmData data = ag.Realm.RegExpData;
-        data.Fuel ??= new AgentFuel(ag);
-        RegExpExecResult res = r.Program.Exec(s, (int)lastIndex, sticky, data.Fuel);
-        if (res.Outcome == RegExpOutcome.LimitExceeded)
-        {
-            throw res.Limit == RegExpLimitKind.Memory
-                ? ag.Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + ag.Limits.MaxAllocatedBytes.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes (regular expression backtrack stack)")
-                : ag.Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + ag.Limits.Fuel.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
-        }
-
-        if (res.Outcome == RegExpOutcome.NoMatch)
-        {
-            if (global || sticky)
-            {
-                PutLastIndex(r, Num(0));
-            }
-
-            return Null;
-        }
-
-        RegExpMatch m = res.Match!;
-        int e = m.End;
-        if (global || sticky)
-        {
-            PutLastIndex(r, Num(e));
-        }
-
-        // Annex B legacy static properties: only legacy-enabled instances of the current realm update them.
-        if (ReferenceEquals(r.Realm, ag.Realm) && r.LegacyFeatures)
-        {
-            UpdateLegacy(ag.Realm, s, m);
-        }
-        else
-        {
-            RegExpRealmData cd = ag.Realm.RegExpData;
-            cd.MatchValid = false;
-            cd.InputValid = false;
         }
 
         Realm cr = ag.Realm;
-        int n = m.GroupCount;
         var a = new JsArray(cr.ArrayPrototype, n + 1);
-        a.Push(Ops.Str(s.Substring(m.Start, e - m.Start)));
+        a.Push(Ops.Str(s.Substring(caps[0], caps[1] - caps[0])));
         var names = r.Program.GroupNames;
         bool hasGroups = names.Count > 0;
         for (int i = 1; i <= n; i++)
         {
-            a.Push(m.IsGroupMatched(i) ? Ops.Str(s.Substring(m.GetGroupStart(i), m.GetGroupEnd(i) - m.GetGroupStart(i))) : default);
+            a.Push(Capture(s, caps, i));
         }
 
-        a.DefineDirect("index", Num(m.Start), PropFlags.Default);
+        a.DefineDirect("index", Num(caps[0]), PropFlags.Default);
         a.DefineDirect("input", Ops.Str(s), PropFlags.Default);
         JsValue groups = default;
         if (hasGroups)
@@ -132,7 +81,7 @@ internal static partial class RegExpBuiltins
             var go = new JsObject((JsObject?)null);
             foreach (RegExpGroupName gn in names)
             {
-                go.CreateDataPropertyOrThrow(gn.Name, ParticipatingValue(a, m, gn));
+                go.CreateDataPropertyOrThrow(gn.Name, ParticipatingValue(a, caps, gn));
             }
 
             groups = JsValue.FromObject(go);
@@ -144,7 +93,7 @@ internal static partial class RegExpBuiltins
             var ia = new JsArray(cr.ArrayPrototype, n + 1);
             for (int i = 0; i <= n; i++)
             {
-                ia.Push(m.IsGroupMatched(i) ? Ops.Obj(Ops.CreateArray([Num(m.GetGroupStart(i)), Num(m.GetGroupEnd(i))])) : default);
+                ia.Push(caps[2 * i] >= 0 ? Ops.Obj(Ops.CreateArray([Num(caps[2 * i]), Num(caps[(2 * i) + 1])])) : default);
             }
 
             JsValue ig = default;
@@ -153,8 +102,8 @@ internal static partial class RegExpBuiltins
                 var igo = new JsObject((JsObject?)null);
                 foreach (RegExpGroupName gn in names)
                 {
-                    int g = ParticipatingGroup(m, gn);
-                    igo.CreateDataPropertyOrThrow(gn.Name, g >= 0 ? Ops.Obj(Ops.CreateArray([Num(m.GetGroupStart(g)), Num(m.GetGroupEnd(g))])) : default);
+                    int g = ParticipatingGroup(caps, gn);
+                    igo.CreateDataPropertyOrThrow(gn.Name, g >= 0 ? Ops.Obj(Ops.CreateArray([Num(caps[2 * g]), Num(caps[(2 * g) + 1])])) : default);
                 }
 
                 ig = JsValue.FromObject(igo);
@@ -169,13 +118,13 @@ internal static partial class RegExpBuiltins
 
     private static readonly JsValue Null = JsValue.Null;
 
-    private static int ParticipatingGroup(RegExpMatch m, RegExpGroupName gn)
+    private static int ParticipatingGroup(ReadOnlySpan<int> caps, RegExpGroupName gn)
     {
         // A repeated name maps to several groups; the one that took part in the match supplies the value.
         int found = -1;
         foreach (int g in gn.Groups)
         {
-            if (m.IsGroupMatched(g))
+            if (caps[2 * g] >= 0)
             {
                 found = g;
             }
@@ -184,11 +133,14 @@ internal static partial class RegExpBuiltins
         return found;
     }
 
-    private static JsValue ParticipatingValue(JsArray a, RegExpMatch m, RegExpGroupName gn)
+    private static JsValue ParticipatingValue(JsArray a, ReadOnlySpan<int> caps, RegExpGroupName gn)
     {
-        int g = ParticipatingGroup(m, gn);
+        int g = ParticipatingGroup(caps, gn);
         return g >= 0 ? a.Get(new PropertyKey(g.ToString(System.Globalization.NumberFormatInfo.InvariantInfo))) : default;
     }
+
+    private static JsValue Capture(string s, ReadOnlySpan<int> caps, int group) =>
+        caps[2 * group] < 0 ? default : Ops.Str(s.Substring(caps[2 * group], caps[(2 * group) + 1] - caps[2 * group]));
 
     private static JsRegExp ThisRegExp(JsValue t, string method)
     {
@@ -307,6 +259,11 @@ internal static partial class RegExpBuiltins
         {
             JsObject rx = ThisObject(t, "test");
             string s = Ops.ToStr(Ops.Arg(a, 0));
+            if (rx is JsRegExp jr && IsPristine(jr, Agent.Current.Realm.RegExpData))
+            {
+                return Ops.Bool(TestPristine(jr, s));
+            }
+
             return Ops.Bool(!RegExpExec(rx, s).IsNull);
         });
         r.Method(proto, "toString", 0, (t, a, nt) =>
@@ -408,14 +365,18 @@ internal static partial class RegExpBuiltins
     /// <summary>How many replaces took the direct path; tests use it to prove the path is reachable on a fresh engine.</summary>
     internal static int PristineReplaces;
 
-    private static readonly string[] ObservedMembers = ["exec", "flags", "global", "hasIndices", "ignoreCase", "multiline", "dotAll", "unicode", "unicodeSets", "sticky"];
+    private static readonly PropertyKey[] ObservedMembers =
+    [
+        new("exec"), new("flags"), new("global"), new("hasIndices"), new("ignoreCase"), new("multiline"), new("dotAll"), new("unicode"), new("unicodeSets"),
+        new("sticky"), new("constructor"), new(WellKnown.Match),
+    ];
 
     private static void CapturePristine(RegExpRealmData d, JsObject proto)
     {
         var list = new List<(int, object?, JsObject?)>();
-        foreach (string name in ObservedMembers)
+        foreach (PropertyKey name in ObservedMembers)
         {
-            int slot = proto.Shape.Lookup(new PropertyKey(name), out _);
+            int slot = proto.Shape.Lookup(name, out _);
             if (slot < 0)
             {
                 return;
@@ -432,6 +393,19 @@ internal static partial class RegExpBuiltins
         }
 
         d.Pristine = [.. list];
+        int species = d.Constructor is { } ctor ? ctor.Shape.Lookup(new PropertyKey(WellKnown.Species), out _) : -1;
+        if (species >= 0 && d.Constructor!.Slots[species].Ref is AccessorPair { Getter: { } speciesGetter } pair)
+        {
+            d.PristineSpecies = (species, pair, speciesGetter);
+        }
+    }
+
+    /// <summary>True while %RegExp%[@@species] is the original getter.</summary>
+    private static bool IsSpeciesPristine(RegExpRealmData d)
+    {
+        (int slot, AccessorPair? pair, JsObject? getter) = d.PristineSpecies;
+        JsObject ctor = d.Constructor;
+        return pair is not null && !ctor.Shape.IsDictionary && slot < ctor.Slots.Length && ReferenceEquals(ctor.Slots[slot].Ref, pair) && ReferenceEquals(pair.Getter, getter);
     }
 
     /// <summary>
@@ -485,6 +459,11 @@ internal static partial class RegExpBuiltins
         }
 
         bool fullUnicode = flags.Contains('u') || flags.Contains('v');
+        if (rx is JsRegExp jr && jr.Global && !jr.Sticky && IsPristine(jr, ag.Realm.RegExpData))
+        {
+            return MatchAllPristine(jr, ag, s);
+        }
+
         SetLastIndex(rx, 0);
         var arr = new JsArray(ag.Realm.ArrayPrototype);
         while (true)
@@ -525,9 +504,9 @@ internal static partial class RegExpBuiltins
         int lengthS = s.Length;
         bool functional = Ops.IsCallable(replaceValue);
         string replaceStr = functional ? string.Empty : Ops.ToStr(replaceValue);
-        if (!functional && rx is JsRegExp jr && !jr.Sticky && jr.Program.GroupNames.Count == 0 && IsPristine(jr, ag.Realm.RegExpData) && ReferenceEquals(jr.Realm, ag.Realm))
+        if (rx is JsRegExp jr && !jr.Sticky && IsPristine(jr, ag.Realm.RegExpData) && ReferenceEquals(jr.Realm, ag.Realm))
         {
-            return ReplacePristine(jr, ag, s, replaceStr);
+            return ReplacePristine(jr, ag, s, functional ? replaceValue : default, replaceStr);
         }
 
         string flags = FlagsOf(rx);
@@ -630,117 +609,6 @@ internal static partial class RegExpBuiltins
         return Ops.Str(acc.Append(s, nextSourcePosition, lengthS - nextSourcePosition).ToString());
     }
 
-    /// <summary>
-    /// The replace loop of 22.2.6.11 for a pristine, non-sticky RegExp without named groups and a string replacement: the same matches,
-    /// lastIndex writes and legacy-static updates as the generic loop, without the result arrays nobody can see.
-    /// </summary>
-    private static JsValue ReplacePristine(JsRegExp rx, Agent ag, string s, string replaceStr)
-    {
-        PristineReplaces++;
-        bool global = rx.Global;
-        bool fullUnicode = rx.FullUnicode;
-        RegExpRealmData data = ag.Realm.RegExpData;
-        data.Fuel ??= new AgentFuel(ag);
-        long index = 0;
-        if (!global)
-        {
-            // RegExpBuiltinExec ignores lastIndex unless the regexp is global or sticky; the number was checked by IsPristine.
-            index = 0;
-        }
-
-        StringBuilder? acc = null;
-        int nextSourcePosition = 0;
-        bool simple = replaceStr.IndexOf('$') < 0;
-        while (true)
-        {
-            ag.Tick();
-            if (index > s.Length)
-            {
-                break;
-            }
-
-            RegExpExecResult res = rx.Program.Exec(s, (int)index, false, data.Fuel);
-            if (res.Outcome == RegExpOutcome.LimitExceeded)
-            {
-                throw res.Limit == RegExpLimitKind.Memory
-                    ? ag.Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + ag.Limits.MaxAllocatedBytes.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes (regular expression backtrack stack)")
-                    : ag.Limit(LimitKind.Fuel, "Execution exceeded the step limit of " + ag.Limits.Fuel.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " steps");
-            }
-
-            if (res.Outcome == RegExpOutcome.NoMatch)
-            {
-                break;
-            }
-
-            RegExpMatch m = res.Match!;
-            if (ReferenceEquals(rx.Realm, ag.Realm) && rx.LegacyFeatures)
-            {
-                UpdateLegacy(ag.Realm, s, m);
-            }
-            else
-            {
-                data.MatchValid = false;
-                data.InputValid = false;
-            }
-
-            int position = m.Start;
-            int matchLength = m.End - m.Start;
-            string replacement;
-            if (simple)
-            {
-                replacement = replaceStr;
-            }
-            else
-            {
-                var captures = new List<JsValue>(m.GroupCount);
-                for (int i = 1; i <= m.GroupCount; i++)
-                {
-                    captures.Add(m.IsGroupMatched(i) ? Ops.Str(s.Substring(m.GetGroupStart(i), m.GetGroupEnd(i) - m.GetGroupStart(i))) : default);
-                }
-
-                replacement = GetSubstitution(s.Substring(position, matchLength), s, position, captures, default, replaceStr);
-            }
-
-            if (position >= nextSourcePosition)
-            {
-                ag.Alloc(((long)(position - nextSourcePosition) + replacement.Length) * 2);
-                acc ??= new StringBuilder();
-                acc.Append(s, nextSourcePosition, position - nextSourcePosition).Append(replacement);
-                nextSourcePosition = position + matchLength;
-            }
-
-            if (!global)
-            {
-                break;
-            }
-
-            index = m.End;
-            if (matchLength == 0)
-            {
-                index = AdvanceStringIndex(s, index, fullUnicode);
-            }
-        }
-
-        if (global)
-        {
-            // The failed exec that ends a global loop stores 0 (22.2.7.2 step 12.a), and the loop starts by storing 0.
-            rx.Slots[0] = Num(0);
-        }
-
-        if (acc is null)
-        {
-            return Ops.Str(s);
-        }
-
-        if (nextSourcePosition >= s.Length)
-        {
-            return Ops.Str(acc.ToString());
-        }
-
-        ag.Alloc((s.Length - nextSourcePosition) * 2L);
-        return Ops.Str(acc.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString());
-    }
-
     /// <summary>GetSubstitution (22.1.3.19.1).</summary>
     internal static string GetSubstitution(string matched, string str, int position, IReadOnlyList<JsValue> captures, JsValue namedCaptures, string template)
     {
@@ -836,6 +704,11 @@ internal static partial class RegExpBuiltins
     // 22.2.6.12 RegExp.prototype [ %Symbol.search% ] ( string )
     private static JsValue SymbolSearch(JsObject rx, string s)
     {
+        if (rx is JsRegExp jr && IsPristine(jr, Agent.Current.Realm.RegExpData))
+        {
+            return SearchPristine(jr, s);
+        }
+
         JsValue previous = rx.Get("lastIndex");
         if (!Ops.SameValue(previous, Num(0)))
         {
@@ -856,6 +729,11 @@ internal static partial class RegExpBuiltins
     private static JsValue SymbolSplit(Realm r, JsObject rx, string s, JsValue limit)
     {
         Agent ag = Agent.Current;
+        if (rx is JsRegExp jr && ReferenceEquals(r, ag.Realm) && IsPristine(jr, r.RegExpData) && IsSpeciesPristine(r.RegExpData))
+        {
+            return SplitPristine(jr, ag, s, limit);
+        }
+
         JsObject c = Ops.SpeciesConstructor(rx, r.RegExpData.Constructor);
         string flags = FlagsOf(rx);
         bool unicodeMatching = flags.Contains('u') || flags.Contains('v');

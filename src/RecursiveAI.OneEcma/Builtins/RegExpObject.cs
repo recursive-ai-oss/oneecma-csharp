@@ -57,6 +57,9 @@ internal sealed class RegExpRealmData
     /// <summary>The prototype slots (exec, flags and the flag getters) as they were when the realm was built; see RegExpBuiltins.IsPristine.</summary>
     internal (int Slot, object? Value, JsObject? Getter)[]? Pristine;
 
+    /// <summary>The same for %RegExp%[@@species].</summary>
+    internal (int Slot, AccessorPair? Pair, JsObject? Getter) PristineSpecies;
+
     // Annex B legacy static properties (legacy RegExp features): all of them read as "empty" (TypeError) until a match by a
     // legacy-enabled instance of this realm fills them in.
     internal bool MatchValid;
@@ -189,23 +192,20 @@ internal static partial class RegExpBuiltins
 
     // ---- legacy static properties (Annex B, legacy RegExp features) ----------------------------------------------------------
 
-    private static void UpdateLegacy(Realm current, string s, RegExpMatch m)
+    private static void UpdateLegacy(Realm current, string s, ReadOnlySpan<int> caps)
     {
         RegExpRealmData d = current.RegExpData;
         d.MatchValid = true;
         d.InputValid = true;
         d.Input = s;
-        d.Start = m.Start;
-        d.End = m.End;
-        int n = m.GroupCount;
-        var caps = new int[2 * n];
-        for (int i = 0; i < n; i++)
+        d.Start = caps[0];
+        d.End = caps[1];
+        if (d.Captures.Length != caps.Length - 2)
         {
-            caps[2 * i] = m.GetGroupStart(i + 1);
-            caps[(2 * i) + 1] = m.GetGroupEnd(i + 1);
+            d.Captures = new int[caps.Length - 2];
         }
 
-        d.Captures = caps;
+        caps[2..].CopyTo(d.Captures);
     }
 
     private static string LegacyParen(RegExpRealmData d, int i)
