@@ -90,6 +90,20 @@ internal static class Program
             return failure is null ? 0 : 1;
         }
 
+        // tier <seconds> <outdir> [seed] [seeddir...]: seeded mutation fuzzing of the compiled tier against the interpreter.
+        // tier-file <path> <fuel> <bytes> <threshold>: check one input.
+        if (args.Length >= 3 && args[0] == "tier")
+        {
+            return TierFuzz.RunRandom(int.Parse(args[1], CultureInfo.InvariantCulture), args[2], args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 1, args.Skip(4));
+        }
+
+        if (args.Length == 5 && args[0] == "tier-file")
+        {
+            string? failure = TierFuzz.Check(File.ReadAllText(args[1]), long.Parse(args[2], CultureInfo.InvariantCulture), long.Parse(args[3], CultureInfo.InvariantCulture), int.Parse(args[4], CultureInfo.InvariantCulture));
+            Console.WriteLine(failure ?? "ok");
+            return failure is null ? 0 : 1;
+        }
+
         // lazy <dir>...: every file under the directories, deferred function bodies against a plain parse.
         if (args.Length >= 2 && args[0] == "lazy")
         {

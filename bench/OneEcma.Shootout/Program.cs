@@ -62,7 +62,7 @@ internal static class Program
 {
     private const string Usage = """
         shootout [--engines a,b] [--workloads a,b|octane|npm] [--out dir] [--timeout s] [--reps n] [--warm ms] [--measure ms]
-          engines: oneecma, oneecma-friendly, jint, niljs, yantra, jurassic, node, node-jitless
+          engines: oneecma, oneecma-interpreted, oneecma-friendly, jint, niljs, yantra, jurassic, node, node-jitless
           --workloads also takes the groups es (ES2015+ programs) and load (multi-megabyte bundles, load cost only)
           --sites dir: each subdirectory holds one page's scripts, run in name order (group site)
           inputs: $ONEECMA_BENCH_INPUTS or ~/oneecma/bench-inputs; Node: $ONEECMA_NODE or the pinned install

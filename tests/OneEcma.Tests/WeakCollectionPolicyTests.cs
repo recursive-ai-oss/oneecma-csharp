@@ -116,8 +116,58 @@ public class WeakCollectionPolicyTests
         Assert.Equal(original, rep.Engine.ToDisplayString(rep.Value));
     }
 
+    // Two collections move what is alive into the oldest generation, as time under load does.
+    private static void Age()
+    {
+        GC.Collect();
+        GC.Collect();
+    }
+
     [Fact]
-    public void TheDefaultHostAsksOnlyAfterManagedMemoryHasGrown()
+    public void AnOldTargetDiesWithinABoundedAmountOfAllocationAndTheRunReplays()
+    {
+        var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
+        e.Evaluate("globalThis.first = new WeakRef({});", "a.js", Ct); // the first point of an engine collects everything
+        e.Evaluate("globalThis.log = []; globalThis.reg = new FinalizationRegistry((v) => log.push(v));"
+            + "(function () { globalThis.held = { a: 1 }; globalThis.old = new WeakRef(held); reg.register(held, 'gone'); })();", "b.js", Ct);
+        Age();
+        e.Evaluate("held = null; globalThis.young = (function () { return new WeakRef({}); })();", "c.js", Ct);
+
+        // A point that follows little allocation looks at young targets only.
+        Assert.Equal("true,false", e.ToDisplayString(e.Evaluate("[young.deref() === undefined, old.deref() === undefined].join()", "d.js", Ct)));
+
+        int points = 0;
+        while (e.ToDisplayString(e.Evaluate("log.length", "e.js", Ct)) == "0")
+        {
+            Assert.True(points++ < 4096, "the old target was not released");
+            GC.KeepAlive(new byte[1 << 20]);
+        }
+
+        string original = e.ToDisplayString(e.Evaluate("[old.deref() === undefined, log.join()].join()", "f.js", Ct));
+        Assert.Equal("true,gone", original);
+        ReplayResult rep = ScriptEngine.Replay(RecordLog.FromArray(e.RecordLog.ToArray()), new ReplayOptions { Trace = false }, Ct);
+        Assert.Null(rep.Divergence);
+        Assert.Equal(original, rep.Engine.ToDisplayString(rep.Value));
+    }
+
+    [Fact]
+    public void APointWithNothingLeftToFindDoesNotCollect()
+    {
+        var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
+        e.Evaluate("globalThis.r = new WeakRef({});", "a.js", Ct);
+        e.Evaluate("void 0", "b.js", Ct);
+        int before = GC.CollectionCount(0);
+        for (int i = 0; i < 50; i++)
+        {
+            e.Evaluate("void 0", "c.js", Ct);
+        }
+
+        // The runtime may collect on its own meanwhile, but not once for every point.
+        Assert.True(GC.CollectionCount(0) - before < 25);
+    }
+
+    [Fact]
+    public void TheDefaultHostAsksOnlyAfterEnoughAllocation()
     {
         var host = new SmallGrowthHost();
         Assert.False(host.WantsWeakCollection());

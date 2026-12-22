@@ -373,9 +373,6 @@ internal sealed class FunctionCode
 
     /// <summary>Calls and loop back-edges so far; <see cref="int.MaxValue"/> once compiling was given up.</summary>
     internal int Heat;
-
-    /// <summary>How often the compiled code refused a loop entry.</summary>
-    internal int Refusals;
     internal string[] Names = [];
     internal FunctionCode[] Functions = [];
     internal ScopeInfo[] Scopes = [];

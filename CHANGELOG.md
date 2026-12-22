@@ -25,6 +25,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **What regular-expression work costs in fuel changed:** input skipped by a search costs one unit per 16 code units and a branch ruled out by its first character costs nothing, so a run can reach the fuel limit at a different point than before. Replay is exact as before. Some patterns that used to stop at the backtrack-stack limit now run until the fuel limit.
 - **Arrays whose final length is known are allocated once** (literals, rest parameters, `map`, spread, `concat`, `push` with several arguments), and `apply` reads dense arrays without building keys. Allocation-limit accounting for these changed with them.
 - **String wrapper objects share one layout**, one-character strings are shared, and ASCII case mapping writes its result directly.
+- **Weak-reference collection points are much cheaper.** A host-requested point no longer collects the whole heap twice and waits for finalizers: it usually collects the young generations only, and the whole heap once enough has been allocated to pay for it, so a target that has survived a few collections can take until such a point to die. `DefaultHost` now asks after an amount of allocation (32 MiB, or a quarter of the heap when that is more) instead of 8 MiB of growth; `WeakCollectionGrowthBytes` still sets it. No API changes; `$262.gc()` still collects everything.
 
 ### Fixed
 
