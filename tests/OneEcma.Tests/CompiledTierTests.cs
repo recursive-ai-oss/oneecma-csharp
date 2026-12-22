@@ -34,6 +34,11 @@ public class CompiledTierTests
         "function f(i, ...r) { var a = [i, i, i, i, i]; a.push(i, i); return [...a, , ...r].map(x => x).concat(a).length; } var t = 0; for (var i = 0; i < 60; i++) t += f(i, 1, 2); t",
         "function g() { return arguments.length + this.k; } function f(a) { var t = arguments.length; for (var i = 0; i < arguments.length; i++) t += arguments[i]; return t + g.apply({ k: a }, arguments) + arguments[9]; } var s = []; for (var i = 0; i < 40; i++) s.push(f(i, 2, 3)); s.join()",
         "function inner() { return arguments[0].x; } function outer() { return inner.apply(null, arguments); } var t = 0; for (var i = 0; i < 40; i++) t += outer(i < 30 ? { x: i } : undefined); t",
+        "function f(o, i) { var s = typeof o + typeof i + typeof o.q; s += ('a' in o) + ',' + (i in [1, 2]); s += ~i + ~~(i + 0.5); var { a, b: { c } = {} } = o; for (var k in o) { for (var j in { x: 1, y: k }) { s += k + j; } } return s + a + c; } var r; for (var i = 0; i < 20; i++) r = f({ a: i, b: { c: 2 }, z: ~5n }, i); r",
+        "function f(i) { var v = { type: 'li', key: i, props: { n: i, nested: { d: [i] } }, i }; return v.key + v.props.nested.d[0] + Object.keys(v).join(); } var t = ''; for (var i = 0; i < 60; i++) t = f(i); t",
+        "function f(k, o) { return k in o; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f('a', i < 30 ? { a: 1 } : 'str')); } catch (e) { t.push(e.message, e.stack); } t.join()",
+        "function f(o) { var { a, b } = o; return a + b; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? { a: i, b: 1 } : null)); } catch (e) { t.push(e.message, e.stack); } t.join()",
+        "function f(x) { return ~x; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? i : i < 35 ? 2n : Symbol())); } catch (e) { t.push(e.message); } t.join()",
     ];
 
     public static TheoryData<int> Cases()

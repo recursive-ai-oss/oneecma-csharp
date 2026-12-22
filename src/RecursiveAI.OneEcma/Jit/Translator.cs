@@ -118,7 +118,8 @@ internal sealed class Translator
     /// </summary>
     private void Entries()
     {
-        var entries = new SortedSet<int>(_a.LoopHeaders) { 0 };
+        // A plain list, sorted and without repeats below: a sorted set would be one more framework generic for a fresh process to compile.
+        var entries = new List<int>(_a.LoopHeaders) { 0 };
         for (int pc = 0; pc + 1 < _a.Ops.Length; pc++)
         {
             if (_a.Stack[pc] is not null && _a.Ops[pc].Op is Op.Call or Op.New)
@@ -127,6 +128,18 @@ internal sealed class Translator
             }
         }
 
+        entries.Sort();
+        int distinct = 1;
+        for (int i = 1; i < entries.Count; i++)
+        {
+            if (entries[i] != entries[distinct - 1])
+            {
+                entries[distinct++] = entries[i];
+            }
+        }
+
+        entries.RemoveRange(distinct, entries.Count - distinct);
+
         // One stub per entry takes over its operands; they share the code that takes over the locals.
         var stubs = new Label[_a.Ops.Length];
         Label none = _il.DefineLabel();
@@ -134,7 +147,7 @@ internal sealed class Translator
         LocalBuilder target = _il.DeclareLocal(typeof(int));
         for (int pc = 0; pc < stubs.Length; pc++)
         {
-            stubs[pc] = entries.Contains(pc) ? _il.DefineLabel() : none;
+            stubs[pc] = entries.BinarySearch(pc) >= 0 ? _il.DefineLabel() : none;
         }
 
         _il.Emit(OpCodes.Ldarg_3);
@@ -680,6 +693,72 @@ internal sealed class Translator
                 Int(ins.A);
                 Call(op == Op.NewObject ? nameof(Vm.Jit.NewObject) : nameof(Vm.Jit.NewArray));
                 StoreValue(d);
+                break;
+            case Op.DefineField:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.DefineField));
+                break;
+            case Op.Typeof:
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.Typeof));
+                StoreValue(d - 1);
+                break;
+            case Op.BitNot:
+                if (s[d - 1] == Kind.Number)
+                {
+                    LoadNumber(d - 1);
+                    Call(nameof(Vm.Jit.BitNotNumber));
+                    StoreNumber(d - 1);
+                }
+                else
+                {
+                    Position(pc);
+                    LoadValue(d - 1, Kind.Any);
+                    Call(nameof(Vm.Jit.BitNot));
+                    StoreValue(d - 1);
+                }
+
+                break;
+            case Op.In:
+                Position(pc);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.In));
+                StoreValue(d - 2);
+                break;
+            case Op.CheckObjectCoercibleDestructure:
+                Position(pc);
+                LoadValue(d - 1, s[d - 1]);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.CheckDestructure));
+                break;
+            case Op.ForInNext:
+                // Both ways on expect every operand as an arbitrary value.
+                for (int i = 0; i < d; i++)
+                {
+                    if (s[i] == Kind.Number)
+                    {
+                        LoadNumber(i);
+                        Call(nameof(Vm.Jit.Box));
+                        StoreValue(i);
+                    }
+                }
+
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                Call(nameof(Vm.Jit.ForInNext));
+                StoreValue(d);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d));
+                Call(nameof(Vm.Jit.IsExit));
+                _il.Emit(OpCodes.Brtrue, _labels[ins.A]);
                 break;
             case Op.ArrayPush:
                 Position(pc);
