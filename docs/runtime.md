@@ -10,7 +10,7 @@ This is the contract for code under `Builtins/`. You can write a built-in area (
 
 ## Values
 
-`JsValue` is a 16-byte readonly struct: an object reference plus a double. Numbers never allocate. The reference says which kind it is.
+`JsValue` is a 16-byte readonly struct: an object reference plus 64 bits. Numbers never allocate. A value that needs no object (undefined, null, boolean, number, and the internal sentinels) has a null reference and keeps its kind in the 64 bits, so storing it costs the garbage collector nothing: a number is its double's bits XOR a NaN pattern that no computation produces, all-zero bits are undefined (so `default` and zeroed arrays are undefined), and a few small values stand for null, false, true and the sentinels. `FromNumber` turns into the ordinary NaN the NaN payloads that would collide with those, the same payloads with the sign bit set, and signalling NaNs, so raw bytes and host doubles cannot forge another kind, neither directly nor through arithmetic on the raw double. To store a value into a heap array on a hot path, `JsValue.Copy` lets the JIT skip the write barrier when there is no reference.
 
 | Kind | Make | Test | Read |
 |---|---|---|---|
@@ -219,7 +219,7 @@ await engine.RunWithBudgetAsync(() => engine.EvaluateAsync(source));
 
 A host runs one engine per agent on its own thread, all in parallel, so nothing under `src/` may keep mutable state that two engines can reach. The audit (every `static` member of the engine) found three kinds, and a new static has to be one of them:
 
-1. **Immutable data built once**: the Unicode and CLDR tables, the case and identifier tables, the keyword table, `RangeSet.Empty`, the `Tag` sentinels of `JsValue`, the well-known symbols (shared by identity, never registered or mutated), `PropertyKeyComparer`. Lazy ones are published under a lock or with `Lazy<T>` (`CldrData`, `TimeZoneData`, `TimeZoneNames`, `Aliases`, `KeywordAliases`, `RegExpUnicode`), and the objects they publish are not modified after construction.
+1. **Immutable data built once**: the Unicode and CLDR tables, the case and identifier tables, the keyword table, `RangeSet.Empty`, the well-known symbols (shared by identity, never registered or mutated), `PropertyKeyComparer`. Lazy ones are published under a lock or with `Lazy<T>` (`CldrData`, `TimeZoneData`, `TimeZoneNames`, `Aliases`, `KeywordAliases`, `RegExpUnicode`), and the objects they publish are not modified after construction.
 2. **Thread-local**: the current agent, the array-join cycle guard, the proxy nesting depth, the marshalling depth and the root collator are `[ThreadStatic]`.
 3. **Per engine, reached through the agent or the realm**: the null-prototype shape root, the symbol registry, the job queue, the wait state of Atomics, the Intl service caches (`ConditionalWeakTable` keyed by realm), the RegExp pattern cache, the token cache (keyed by source text).
 

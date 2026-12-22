@@ -3,14 +3,6 @@ using System.Runtime.CompilerServices;
 
 namespace RecursiveAI.OneEcma;
 
-/// <summary>Marker objects that stand for the non-reference value kinds inside <see cref="JsValue"/>.</summary>
-internal sealed class Tag
-{
-    internal Tag(string name) => Name = name;
-
-    internal string Name { get; }
-}
-
 /// <summary>A Symbol value (ECMA-262 6.1.5.1). Identity is the reference.</summary>
 public sealed class JsSymbol
 {
@@ -27,59 +19,113 @@ public sealed class JsSymbol
 }
 
 /// <summary>
-/// An ECMAScript value: a 16-byte struct holding one reference and one double. A number is
-/// <c>(NumberTag, d)</c>, so arithmetic never allocates. <c>default</c> is <c>undefined</c>, which makes
-/// zeroed stacks and slot arrays correct. Kinds: undefined (null reference), null, boolean, number,
-/// string (<see cref="string"/> or a lazily flattened <see cref="Rope"/>), symbol, bigint, object.
+/// An ECMAScript value: a 16-byte struct holding one reference and 64 bits. A value that needs no object
+/// (undefined, null, boolean, number) has a null reference, so storing it costs the garbage collector nothing
+/// and arithmetic never allocates. <c>default</c> is <c>undefined</c>, which makes zeroed stacks and slot
+/// arrays correct. The other kinds are string (<see cref="string"/> or a lazily flattened <see cref="Rope"/>),
+/// symbol, bigint and object.
 /// </summary>
 public readonly partial struct JsValue : IEquatable<JsValue>
 {
-    internal static readonly Tag NumberTag = new("number");
-    internal static readonly Tag NullTag = new("null");
-    internal static readonly Tag TrueTag = new("true");
-    internal static readonly Tag FalseTag = new("false");
-    internal static readonly Tag TdzTag = new("tdz");
-    internal static readonly Tag HoleTag = new("hole");
+    // Layout of the 64 bits when the reference is null:
+    //   below 2^32      undefined (0; a traced replay puts the id of the value's origin here)
+    //   2^32 + n        null, false, true, the uninitialised marker, an array hole
+    //   2^33 and above  a number: the bits of the double XOR NumberKey
+    // NumberKey is a quiet NaN with a payload no arithmetic produces, so every double, +0 included, maps to 2^33 or
+    // above. The doubles that would not are NaNs that only raw bytes or a host can supply; FromNumber replaces them
+    // with the ordinary NaN, so no script can forge another kind of value out of a number. So that arithmetic on a raw
+    // double cannot produce one either, it also replaces signalling NaNs (arithmetic quiets them) and the same payloads
+    // with the sign bit set (negation clears it): every NaN a number holds stays allowed under both.
+    // A value with a reference has bits below 2^32 (0, except where a slot keeps a small integer beside its object),
+    // so the number test needs no look at the reference.
+    private const ulong NumberKey = 0x7FFC_0000_0000_0000UL;
+    private const int NumberShift = 33;
+    private const ulong QuietNaN = 0x7FF8_0000_0000_0000UL;
+    private const ulong NullBits = (1UL << 32) + 1;
+    private const ulong FalseBits = (1UL << 32) + 2;
+    private const ulong TrueBits = (1UL << 32) + 3;
+    private const ulong TdzBits = (1UL << 32) + 4;
+    private const ulong HoleBits = (1UL << 32) + 5;
+    private const ulong LazyArgumentsBits = (1UL << 32) + 6;
 
     internal readonly object? Ref;
-    internal readonly double Num;
+    private readonly ulong _bits;
 
-    internal JsValue(object? r, double d)
+    /// <summary>A value that holds an object. <paramref name="payload"/> is a small integer kept beside it (or, with no reference, the origin id of a traced undefined).</summary>
+    internal JsValue(object? r, int payload = 0)
     {
         Ref = r;
-        Num = d;
+        _bits = (uint)payload;
+    }
+
+    private JsValue(ulong bits) => _bits = bits;
+
+    /// <summary>The number. Only valid when <see cref="IsNumber"/>; callers test that first.</summary>
+    internal double Num
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => BitConverter.Int64BitsToDouble((long)(_bits ^ NumberKey));
+    }
+
+    /// <summary>The small integer beside a reference, or the origin id of a traced undefined.</summary>
+    internal int Payload => (int)_bits;
+
+    /// <summary>
+    /// <c>to = value</c>, without the garbage collector's write barrier when the value has no reference: the branch lets
+    /// the JIT see that what it writes is null.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Copy(ref JsValue to, JsValue value)
+    {
+        if (value.Ref is null)
+        {
+            to = new JsValue(value._bits);
+        }
+        else
+        {
+            to = value;
+        }
     }
 
     /// <summary>The undefined value.</summary>
     public static JsValue Undefined => default;
 
     /// <summary>The null value.</summary>
-    public static JsValue Null => new(NullTag, 0);
+    public static JsValue Null => new(NullBits);
 
     /// <summary>The value true.</summary>
-    public static JsValue True => new(TrueTag, 0);
+    public static JsValue True => new(TrueBits);
 
     /// <summary>The value false.</summary>
-    public static JsValue False => new(FalseTag, 0);
+    public static JsValue False => new(FalseBits);
 
-    internal static JsValue Tdz => new(TdzTag, 0);
+    internal static JsValue Tdz => new(TdzBits);
 
-    internal static JsValue Hole => new(HoleTag, 0);
+    /// <summary>What the <c>arguments</c> binding holds while the object has not been needed; never visible to script.</summary>
+    internal static JsValue LazyArguments => new(LazyArgumentsBits);
+
+    internal bool IsLazyArguments => _bits == LazyArgumentsBits && Ref is null;
+
+    internal static JsValue Hole => new(HoleBits);
 
     /// <summary>True for undefined.</summary>
-    public bool IsUndefined => Ref is null;
+    public bool IsUndefined => Ref is null && (_bits >> 32) == 0;
 
     /// <summary>True for null.</summary>
-    public bool IsNull => ReferenceEquals(Ref, NullTag);
+    public bool IsNull => _bits == NullBits;
 
     /// <summary>True for undefined or null.</summary>
-    public bool IsNullish => Ref is null || ReferenceEquals(Ref, NullTag);
+    public bool IsNullish => Ref is null && ((_bits >> 32) == 0 || _bits == NullBits);
 
     /// <summary>True for numbers.</summary>
-    public bool IsNumber => ReferenceEquals(Ref, NumberTag);
+    public bool IsNumber
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (_bits >> NumberShift) != 0;
+    }
 
     /// <summary>True for booleans.</summary>
-    public bool IsBoolean => ReferenceEquals(Ref, TrueTag) || ReferenceEquals(Ref, FalseTag);
+    public bool IsBoolean => _bits - FalseBits <= TrueBits - FalseBits;
 
     /// <summary>True for strings.</summary>
     public bool IsString => Ref is string or Rope;
@@ -93,25 +139,41 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     /// <summary>True for objects (including functions).</summary>
     public bool IsObject => Ref is JsObject;
 
-    internal bool IsTdz => ReferenceEquals(Ref, TdzTag);
+    internal bool IsTdz => _bits == TdzBits;
 
-    internal bool IsHole => ReferenceEquals(Ref, HoleTag);
+    internal bool IsHole => _bits == HoleBits;
 
-    internal bool IsTrue => ReferenceEquals(Ref, TrueTag);
+    internal bool IsTrue => _bits == TrueBits;
+
+    /// <summary>For two values without a reference: whether they are the same undefined, null or boolean.</summary>
+    internal bool SameSpecial(JsValue other) => _bits == other._bits || ((_bits | other._bits) >> 32) == 0;
 
     /// <summary>The object, or null when this is not an object.</summary>
     public JsObject? AsObject => Ref as JsObject;
 
     /// <summary>The number value. Only meaningful when <see cref="IsNumber"/>.</summary>
-    public double AsNumber => Num;
+    public double AsNumber => IsNumber ? Num : 0;
 
     /// <summary>Creates a number.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static JsValue FromNumber(double d) => new(NumberTag, d);
+    public static JsValue FromNumber(double d)
+    {
+        ulong raw = (ulong)BitConverter.DoubleToInt64Bits(d);
+        if (double.IsNaN(d))
+        {
+            ulong magnitude = raw & long.MaxValue;
+            if (magnitude < QuietNaN || ((magnitude ^ NumberKey) >> NumberShift) == 0)
+            {
+                raw = (ulong)BitConverter.DoubleToInt64Bits(double.NaN);
+            }
+        }
+
+        return new(raw ^ NumberKey);
+    }
 
     /// <summary>Creates a boolean.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static JsValue FromBoolean(bool b) => new(b ? TrueTag : FalseTag, 0);
+    public static JsValue FromBoolean(bool b) => new(b ? TrueBits : FalseBits);
 
     /// <summary>Creates a string value.</summary>
     public static JsValue FromString(string s) => new(s, 0);
@@ -128,17 +190,16 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     internal static JsValue FromRope(Rope r) => new(r, 0);
 
     /// <summary>The string content. Only meaningful when <see cref="IsString"/>; any other value throws <see cref="InvalidCastException"/>.</summary>
-    public string AsString => Ref as string ?? ((Rope)Ref!).Flatten();
+    public string AsString => Ref as string ?? ((Rope)(Ref ?? throw new InvalidCastException("The value is not a string."))).Flatten();
 
     /// <summary>The ECMAScript <c>typeof</c> result.</summary>
     public string TypeOf => Ref switch
     {
-        null => "undefined",
         string or Rope => "string",
         JsObject o => o.TypeOfName,
         JsSymbol => "symbol",
         BigInteger => "bigint",
-        Tag t => ReferenceEquals(t, NumberTag) ? "number" : ReferenceEquals(t, NullTag) ? "object" : "boolean",
+        null => IsNumber ? "number" : IsNull ? "object" : IsBoolean ? "boolean" : "undefined",
         _ => "undefined",
     };
 
@@ -152,7 +213,12 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     public override bool Equals(object? obj) => obj is JsValue v && Equals(v);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => Ref is Tag ? Num.GetHashCode() : Ref is string s ? s.GetHashCode(StringComparison.Ordinal) : Ref?.GetHashCode() ?? 0;
+    public override int GetHashCode() => Ref switch
+    {
+        null => IsNumber ? Num.GetHashCode() : IsUndefined ? 0 : (int)_bits,
+        string s => s.GetHashCode(StringComparison.Ordinal),
+        _ => Ref.GetHashCode(),
+    };
 
     /// <summary>SameValue.</summary>
     public static bool operator ==(JsValue a, JsValue b) => a.Equals(b);

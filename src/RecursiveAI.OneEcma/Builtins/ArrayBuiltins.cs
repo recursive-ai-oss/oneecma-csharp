@@ -212,6 +212,11 @@ internal static class ArrayProto
         JsObject arrayLike = Ops.ToObject(items);
         long len = Ops.LengthOfArrayLike(arrayLike);
         JsObject res = Ops.IsConstructor(t) ? Ops.Construct((JsObject)t.Ref!, [Ops.Num(len)]) : Alg.ArrayCreate(len);
+        if (res is JsArray sized && len <= Alg.TrustedLength)
+        {
+            Alg.Reserve(sized, len);
+        }
+
         for (long k = 0; k < len; k++)
         {
             JsValue kValue = Alg.Get(arrayLike, k);
@@ -413,6 +418,11 @@ internal static class ArrayProto
             EachKind.Filter => Alg.SpeciesCreate(o, 0),
             _ => null,
         };
+        if (kind == EachKind.Map && res is JsArray mapped && o is JsArray source && source.Dense is not null && source.Count == len)
+        {
+            Alg.Reserve(mapped, len);
+        }
+
         long to = 0;
         JsValue self = JsValue.FromObject(o);
         for (long k = 0; k < len; k++)
@@ -541,6 +551,11 @@ internal static class ArrayProto
         JsObject o = Alg.This(t, null);
         if (o is JsArray ja && ja.Dense is not null && ja.Count == ja.Length && ja.Extensible && ja.LengthWritable && Alg.ChainIndexFree(ja))
         {
+            if (a.Length > 1)
+            {
+                Alg.Reserve(ja, (long)ja.Count + a.Length);
+            }
+
             foreach (JsValue v in a)
             {
                 ja.Push(v);
@@ -1107,6 +1122,11 @@ internal static class ArrayProto
                 if (n + len > Alg.MaxSafeInteger)
                 {
                     throw Errors.Type("Invalid array length");
+                }
+
+                if (res is JsArray into && into.Count == n && eo is JsArray part && part.Dense is not null && part.Count == len)
+                {
+                    Alg.Reserve(into, n + len);
                 }
 
                 for (long k = 0; k < len; k++, n++)

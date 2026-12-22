@@ -207,7 +207,7 @@ internal sealed class MethodTable : PendingContents
         JsValue spec = _owner.Slots[slot];
         _outstanding--;
         string name = shape.KeyAt(slot).Ref is string s ? s : "[" + ((JsSymbol)shape.KeyAt(slot).Ref!).Description + "]";
-        _owner.Slots[slot] = JsValue.FromObject(new NativeFunction(_realm, name, (int)spec.Num, (NativeFn)spec.Ref!));
+        _owner.Slots[slot] = JsValue.FromObject(new NativeFunction(_realm, name, spec.Payload, (NativeFn)spec.Ref!));
     }
 
     /// <summary>Creates every outstanding function and restores the ordinary shape (when no key was deleted).</summary>

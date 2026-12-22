@@ -94,6 +94,11 @@ internal sealed partial class Realm
     }
 
     /// <summary>The shape of <c>{ value, done }</c> iterator results, created on first use.</summary>
+    private Shape? _stringWrapperShape;
+
+    /// <summary>The layout every wrapper object of a string primitive starts with.</summary>
+    internal Shape StringWrapperShape => _stringWrapperShape ??= JsStringObject.LengthShape(StringPrototype);
+
     internal Shape IterResultShape => _iterResultShape ??= Shape.RootFor(ObjectPrototype).Add("value", PropFlags.Default).Add("done", PropFlags.Default);
 
     /// <summary>The array prototype when it exists already (a host-defined realm makes it before the global object), without creating the Array area.</summary>

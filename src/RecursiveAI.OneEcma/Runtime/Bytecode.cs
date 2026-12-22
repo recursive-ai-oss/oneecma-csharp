@@ -72,6 +72,10 @@ internal enum Op : byte
 
     // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
     DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
+
+    // Fast mode, for a function whose arguments object may never be needed (see Compiler.OnlyReadsArguments): the binding holds a
+    // marker, and these read the arguments from the frame until one of them has to make the object.
+    LazyArguments, ArgsLength, ArgsElem, ArgsForApply,
 }
 
 internal struct Instr
@@ -95,6 +99,30 @@ internal sealed class ScopeInfo
     internal bool IsParamScope;
     internal bool IsStrict;
     private Dictionary<string, int>? _index;
+
+    private sbyte _blank;
+
+    /// <summary>True when every binding starts undefined, so a new or cleared slot array needs nothing copied into it.</summary>
+    internal bool Blank
+    {
+        get
+        {
+            if (_blank == 0)
+            {
+                _blank = 1;
+                foreach (JsValue v in Template)
+                {
+                    if (!v.IsUndefined)
+                    {
+                        _blank = -1;
+                        break;
+                    }
+                }
+            }
+
+            return _blank > 0;
+        }
+    }
 
     internal const int MaxFree = 32;
     internal Env[]? FreeEnvs;
@@ -176,7 +204,11 @@ internal sealed class Env
         {
             Env e = info.FreeEnvs![--info.FreeCount];
             e.Parent = parent;
-            Array.Copy(info.Template, e.Slots, e.Slots.Length);
+            if (!info.Blank)
+            {
+                Array.Copy(info.Template, e.Slots, e.Slots.Length);
+            }
+
             return e;
         }
 
@@ -216,7 +248,12 @@ internal sealed class Env
 
         Parent = parent;
         Info = info;
-        Slots = info.Template.Length == 0 ? [] : (JsValue[])info.Template.Clone();
+        // A plain array and, only when some binding starts otherwise, a copy: cheaper than cloning the template.
+        Slots = info.Template.Length == 0 ? [] : new JsValue[info.Template.Length];
+        if (!info.Blank)
+        {
+            info.Template.CopyTo(Slots, 0);
+        }
     }
 
     internal Env(Env? parent, JsObject withObject)
@@ -361,6 +398,9 @@ internal sealed class FunctionCode
     /// <summary>How many of <see cref="NumLocals"/> hold named bindings kept in the frame (fast mode); they are not part of a frame's bill.</summary>
     internal int BindingLocals;
 
+    /// <summary>For a sloppy function that makes its arguments object on demand: the parameter environment slot each index maps to, or -1.</summary>
+    internal int[]? LazyArgumentsMap;
+
     /// <summary>True for the function made from an async function body evaluated by the host: it is the top level of the code, so a report shows it as <c>&lt;top-level&gt;</c>.</summary>
     internal bool IsBody;
     internal int StackSize;
@@ -421,6 +461,12 @@ internal sealed class PropCache
     internal JsObject? Holder;
     internal Cell? Cell;
 
+    /// <summary>Own and one-step prototype hits for the other receiver shapes a site has seen, newest first from <see cref="Oldest"/>.</summary>
+    internal PropHit[]? Others;
+
+    /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
+    internal int Oldest;
+
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
     internal JsObject? GlobalObject;
     internal int GlobalVersion;
@@ -431,18 +477,54 @@ internal sealed class PropCache
 
     /// <summary>How often a prototype walk was tried for <see cref="Chain"/>; a site that misses or keeps seeing new shapes stops trying.</summary>
     internal int ChainFills;
+
+    /// <summary>How many receiver shapes beside the newest a site remembers.</summary>
+    private const int OtherHits = 4;
+
+    /// <summary>
+    /// Records a hit: a property of the receiver itself (<paramref name="holder"/> null) or of its prototype. The previous hit is kept
+    /// when it was for another shape, so a site that sees a few shapes stays cached for all of them.
+    /// </summary>
+    internal void Fill(Shape shape, int slot, JsObject? holder, Shape? holderShape)
+    {
+        if (Shape is { } old && !ReferenceEquals(old, shape))
+        {
+            var displaced = new PropHit { Shape = old, Slot = Slot, Holder = Holder, HolderShape = HolderShape };
+            PropHit[] others = Others ??= new PropHit[OtherHits];
+            others[Oldest] = displaced;
+            Oldest = (Oldest + 1) % OtherHits;
+        }
+
+        Shape = shape;
+        Slot = slot;
+        Holder = holder;
+        HolderShape = holderShape;
+    }
+}
+
+/// <summary>One remembered hit of a <see cref="PropCache"/>.</summary>
+internal struct PropHit
+{
+    internal Shape? Shape;
+    internal int Slot;
+    internal JsObject? Holder;
+    internal Shape? HolderShape;
 }
 
 /// <summary>
-/// A cached property read that was found on a prototype: the receiver's shape, the prototypes between it and the holder with the shape
-/// (and, for a dictionary-mode shape, the version) each had, and where the property is. It is valid exactly while all of those are
-/// unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is added, removed or
-/// reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean the lookup would
-/// walk the same objects and find the same slot. The slot itself is read again on every hit, so a changed value or getter is seen.
+/// A cached walk of the prototype chain, for a read that was found on a prototype or for an assignment that adds a property: the
+/// receiver's shape and the prototypes walked, with the shape (and, for a dictionary-mode shape, the version) each had. It is valid
+/// exactly while all of those are unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is
+/// added, removed or reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean
+/// the lookup would walk the same objects and find the same answer. A found slot is read again on every hit, so a changed value or
+/// getter is seen.
 /// </summary>
 internal sealed class ChainHit
 {
     internal Shape Receiver = null!;
+
+    /// <summary>The receiver shape's version, which matters for a dictionary shape: it can gain a key that shadows the one cached.</summary>
+    internal int ReceiverVersion;
     internal JsObject[] Objects = [];
     internal Shape[] Shapes = [];
     internal int[] Versions = [];
@@ -450,9 +532,20 @@ internal sealed class ChainHit
     internal int Slot;
     internal bool IsAccessor;
 
-    /// <summary>Whether the prototypes still have the shapes they had when the hit was recorded (the receiver's shape is compared by the caller).</summary>
-    internal bool Valid()
+    /// <summary>For an assignment that adds: the shape the receiver moves to. Null for a read.</summary>
+    internal Shape? Next;
+
+    /// <summary>The hit recorded before this one, for another receiver shape.</summary>
+    internal ChainHit? Older;
+
+    /// <summary>Whether this hit applies to a receiver that has <paramref name="receiver"/> now.</summary>
+    internal bool Valid(Shape receiver)
     {
+        if (!ReferenceEquals(receiver, Receiver) || receiver.Version != ReceiverVersion)
+        {
+            return false;
+        }
+
         JsObject[] objects = Objects;
         for (int i = 0; i < objects.Length; i++)
         {
@@ -464,6 +557,19 @@ internal sealed class ChainHit
         }
 
         return true;
+    }
+
+    /// <summary>Records the shapes of <paramref name="walked"/> as they are now.</summary>
+    internal void Watch(List<JsObject> walked)
+    {
+        Objects = [.. walked];
+        Shapes = new Shape[walked.Count];
+        Versions = new int[walked.Count];
+        for (int i = 0; i < walked.Count; i++)
+        {
+            Shapes[i] = walked[i].Shape;
+            Versions[i] = walked[i].Shape.Version;
+        }
     }
 }
 
@@ -500,6 +606,13 @@ internal sealed class Frame
     internal JsValue[]? ArgArr;
     internal int ArgOff;
     internal int ArgCount;
+
+    /// <summary>The arguments object of a function that makes it on demand, once made, and the environment it maps its parameters from.</summary>
+    internal JsArguments? ArgsObject;
+    internal Env? ArgsEnv;
+
+    /// <summary>The array a call from .NET copies its arguments into, reused with the frame.</summary>
+    internal JsValue[]? OwnArgs;
     internal List<Handler>? Handlers;
     internal bool IsEntry;
     internal bool IsConstruct;
@@ -564,6 +677,11 @@ internal sealed class Frame
 
         Env.Release(f.Env);
         Array.Clear(f.Stack);
+        if (f.OwnArgs is { } own)
+        {
+            Array.Clear(own);
+        }
+
         f.Handlers?.Clear();
         f.Func = null;
         f.Caller = null;
@@ -571,6 +689,8 @@ internal sealed class Frame
         f.This = default;
         f.NewTarget = null;
         f.ArgArr = null;
+        f.ArgsObject = null;
+        f.ArgsEnv = null;
         f.Owner = null;
         f.Sent = default;
         f.Completion = default;

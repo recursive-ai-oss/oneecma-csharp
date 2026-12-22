@@ -272,7 +272,15 @@ What stands out: dispatch is the largest share almost everywhere. The write barr
 
 ### Cold start and ReadyToRun (indicative)
 
-The cold numbers above include the runtime compiling the engine. Publishing the runner with `-p:PublishReadyToRun=true` (median of 3 fresh processes, load plus first run):
+The cold numbers above include the runtime compiling the engine. ReadyToRun compiles it ahead of time, and it is something a host does when it publishes; the engine needs no change.
+
+How these numbers were made, on linux-x64 with the .NET SDK 10.0.403 (`tools/bench-inputs/r2r.sh` repeats it after `shootout.sh`):
+
+- The JIT column is the runner as `dotnet build -c Release` leaves it.
+- The ReadyToRun column is `dotnet publish -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true bench/OneEcma.Shootout/OneEcma.Shootout.csproj`, which compiles the runner and the engine assembly ahead of time. The shared framework is precompiled either way. Tiered compilation was left at its defaults in both.
+- Each cell is the median of 3 fresh processes, the two builds started in turn: `dotnet shootout.dll child oneecma <script> 0 0 cold`, adding the reported load and first-run times. Process and runtime start are not in the number.
+
+A host that publishes its own application the same way (`PublishReadyToRun` with a runtime identifier) gets the engine precompiled with it.
 
 | Workload | JIT | ReadyToRun |
 |---|---:|---:|

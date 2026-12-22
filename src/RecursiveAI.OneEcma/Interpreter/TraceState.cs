@@ -243,12 +243,12 @@ internal sealed class TraceState
     /// <summary>The record behind a tagged undefined, or null for any other value.</summary>
     internal UndefinedOrigin? UndefinedOriginOf(JsValue v)
     {
-        if (!v.IsUndefined || v.Num < 1)
+        if (!v.IsUndefined || v.Payload < 1)
         {
             return null;
         }
 
-        int id = (int)v.Num;
+        int id = v.Payload;
         return _undefinedRing[id & (RingSize - 1)] is { } o && o.Id == id ? o : null;
     }
 
@@ -271,7 +271,7 @@ internal sealed class TraceState
         {
             Frame gf = _getFrame;
             _getFrame = null;
-            if (ReferenceEquals(gf, frame) && pc == _getPc + 1 && sp >= 1 && st[sp - 1].IsUndefined && st[sp - 1].Num == 0)
+            if (ReferenceEquals(gf, frame) && pc == _getPc + 1 && sp >= 1 && st[sp - 1].IsUndefined && st[sp - 1].Payload == 0)
             {
                 CompleteGet(frame, st, sp);
             }
@@ -423,7 +423,7 @@ internal sealed class TraceState
             return;
         }
 
-        if (!result.IsUndefined || result.Num != 0)
+        if (!result.IsUndefined || result.Payload != 0)
         {
             return;
         }

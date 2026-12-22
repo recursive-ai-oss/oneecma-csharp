@@ -176,6 +176,13 @@ internal sealed class Lexer
     private TokenFlags SkipTrivia()
     {
         TokenFlags flags = TokenFlags.None;
+        // Minified source has nothing to skip before most tokens.
+        if ((uint)_pos < (uint)_s.Length && _s[_pos] is > ' ' and < '\u0080' and not ('/' or '<' or '-'))
+        {
+            _lineStart = false;
+            return flags;
+        }
+
         while (_pos < _s.Length)
         {
             char c = _s[_pos];
@@ -441,6 +448,28 @@ internal sealed class Lexer
     private Token ScanIdentifier(TokenFlags flags, bool privateName, int tokenStart)
     {
         int nameStart = _pos;
+
+        // The usual case: an ASCII name without escapes.
+        if (!privateName)
+        {
+            string s = _s;
+            int end = nameStart;
+            if (s[end] < 128 && CharClass.IsIdStart(s[end]))
+            {
+                do
+                {
+                    end++;
+                }
+                while (end < s.Length && s[end] < 128 && CharClass.IsIdContinue(s[end]));
+
+                if (end == s.Length || (s[end] < 128 && s[end] != '\\'))
+                {
+                    _pos = end;
+                    return Name(flags, tokenStart, nameStart);
+                }
+            }
+        }
+
         StringBuilder? sb = null;
         bool first = true;
         bool escaped = false;
@@ -499,13 +528,7 @@ internal sealed class Lexer
 
         if (sb is null && !privateName)
         {
-            // The usual case: no escapes, so the name is a slice of the source, shared when the same name was seen before.
-            if (Keywords.TryLookup(_s.AsSpan(nameStart, _pos - nameStart), out string word, out TokenType kw))
-            {
-                return new Token(kw, tokenStart, _pos, flags, word);
-            }
-
-            return new Token(TokenType.Identifier, tokenStart, _pos, flags, InternedName(nameStart, _pos - nameStart));
+            return Name(flags, tokenStart, nameStart);
         }
 
         string name = sb?.ToString() ?? InternedName(nameStart, _pos - nameStart);
@@ -521,6 +544,27 @@ internal sealed class Lexer
 
         return MakeWord(name, tokenStart, flags);
     }
+
+    // No escapes, so the name is a slice of the source, shared when the same name was seen before.
+    private Token Name(TokenFlags flags, int tokenStart, int nameStart)
+    {
+        int length = _pos - nameStart;
+        char first = _s[nameStart];
+        if (length == 1 && first < 128)
+        {
+            return new Token(TokenType.Identifier, tokenStart, _pos, flags, OneCharacterNames[first]);
+        }
+
+        // Every reserved word starts with a letter from b to w.
+        if (first is >= 'b' and <= 'w' && Keywords.TryLookup(_s.AsSpan(nameStart, length), out string word, out TokenType kw))
+        {
+            return new Token(kw, tokenStart, _pos, flags, word);
+        }
+
+        return new Token(TokenType.Identifier, tokenStart, _pos, flags, InternedName(nameStart, length));
+    }
+
+    private static readonly string[] OneCharacterNames = [.. Enumerable.Range(0, 128).Select(c => ((char)c).ToString())];
 
     // A direct-mapped cache of names by source slice: scripts repeat the same few names, and each repeat would otherwise be a new string.
     private string?[]? _names;

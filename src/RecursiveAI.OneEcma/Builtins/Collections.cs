@@ -33,7 +33,7 @@ internal sealed class SameValueZeroComparer : IEqualityComparer<JsValue>
             string s => HashText(s),
             Rope r => HashText(r.Flatten()),
             BigInteger b => b.GetHashCode(),
-            null => 1,
+            null => v.IsUndefined ? 1 : 2,
             _ => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.Ref),
         };
     }

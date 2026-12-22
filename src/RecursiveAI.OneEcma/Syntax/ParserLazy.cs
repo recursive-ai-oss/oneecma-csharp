@@ -35,7 +35,7 @@ internal sealed partial class Parser
         }
 
         lazy = null;
-        if (!_opt.LazyBodies || _diags is not null || !simple || body.End - body.Start < _opt.LazyBodyMinLength
+        if (!_opt.LazyBodies || _diags is not null || _s.Length < _opt.LazySourceMinLength || !simple || body.End - body.Start < _opt.LazyBodyMinLength
             || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start)))
         {
             return body;
@@ -112,7 +112,7 @@ internal sealed partial class Parser
     internal static FunctionNode? Reparse(SourceText source, FunctionNode node)
     {
         LazyBody lazy = node.Lazy!;
-        var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, MaxDepth = int.MaxValue, RegExpValidator = null };
+        var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, LazySourceMinLength = 0, MaxDepth = int.MaxValue, RegExpValidator = null };
         var p = new Parser(source, options, CancellationToken.None) { _reparsing = true, _lazyBodies = lazy.Known };
         try
         {
