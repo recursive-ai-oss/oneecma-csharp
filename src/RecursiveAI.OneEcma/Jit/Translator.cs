@@ -118,7 +118,8 @@ internal sealed class Translator
     /// </summary>
     private void Entries()
     {
-        var entries = new SortedSet<int>(_a.LoopHeaders) { 0 };
+        // A plain list, sorted and without repeats below: a sorted set would be one more framework generic for a fresh process to compile.
+        var entries = new List<int>(_a.LoopHeaders) { 0 };
         for (int pc = 0; pc + 1 < _a.Ops.Length; pc++)
         {
             if (_a.Stack[pc] is not null && _a.Ops[pc].Op is Op.Call or Op.New)
@@ -127,6 +128,18 @@ internal sealed class Translator
             }
         }
 
+        entries.Sort();
+        int distinct = 1;
+        for (int i = 1; i < entries.Count; i++)
+        {
+            if (entries[i] != entries[distinct - 1])
+            {
+                entries[distinct++] = entries[i];
+            }
+        }
+
+        entries.RemoveRange(distinct, entries.Count - distinct);
+
         // One stub per entry takes over its operands; they share the code that takes over the locals.
         var stubs = new Label[_a.Ops.Length];
         Label none = _il.DefineLabel();
@@ -134,7 +147,7 @@ internal sealed class Translator
         LocalBuilder target = _il.DeclareLocal(typeof(int));
         for (int pc = 0; pc < stubs.Length; pc++)
         {
-            stubs[pc] = entries.Contains(pc) ? _il.DefineLabel() : none;
+            stubs[pc] = entries.BinarySearch(pc) >= 0 ? _il.DefineLabel() : none;
         }
 
         _il.Emit(OpCodes.Ldarg_3);
