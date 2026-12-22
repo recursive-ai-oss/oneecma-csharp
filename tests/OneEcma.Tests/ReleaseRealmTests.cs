@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary><see cref="ScriptEngine.ReleaseRealm"/>: what goes, what keeps working, and that a replay stays in step.</summary>
+[Collection(nameof(ManagedMemorySensitive))] // one test here reads how much memory the whole process holds
 public sealed class ReleaseRealmTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
