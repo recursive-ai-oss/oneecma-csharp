@@ -67,6 +67,9 @@ public class PropertySiteCacheTests
     [InlineData("var seen; var P = { set 1(v) { seen = v; } }; var o = Object.create(P); o[1] = 'via'; [seen, Object.keys(o).length].join()", "via,0")]
     [InlineData("var P = [1, 2]; var o = Object.create(P); o[1] = 'own'; o[5] = 'five'; [Object.keys(o).join(''), o[0], o[1], P[1]].join()", "15,1,own,2")]
     [InlineData("var o = Object.freeze({ 0: 'f' }); o[0] = 'x'; o[1] = 'y'; [o[0], o[1]].join()", "f,")]
+    // A mapped arguments object answers from the parameters, not from its slots.
+    [InlineData("function f(a) { a = 2; return [arguments[0], arguments['0']].join(); } f(1)", "2,2")]
+    [InlineData("function f(a) { arguments[0] = 3; var x = a; Object.defineProperty(arguments, '0', { value: 4 }); arguments[0] = 5; return [x, a, arguments[0]].join(); } f(1)", "3,5,5")]
     public void AddsAndKeyedAccess(string source, string expected) => Assert.Equal(expected, Eval(source));
 
     // Setters found on a prototype, then changed: the adding and writing site must follow.

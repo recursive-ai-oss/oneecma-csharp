@@ -1038,7 +1038,8 @@ internal static partial class Vm
     /// <summary>The own data property of an ordinary object named by a string or number, read without building a descriptor.</summary>
     private static bool TryGetOwnData(JsObject obj, JsValue k, out JsValue value)
     {
-        if (!obj.OverridesGet && (k.Ref is string || k.IsNumber))
+        // An arguments object keeps mapped values outside its slots, so only objects whose slots are the whole truth qualify.
+        if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string || k.IsNumber))
         {
             int slot = obj.Shape.Lookup(Ops.ToPropertyKey(k), out PropFlags fl);
             if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
