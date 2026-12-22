@@ -610,6 +610,11 @@ internal sealed partial class Parser
     /// <summary>Parses <c>{ FunctionBody }</c> including its directive prologue; the caller has set up scope and state.</summary>
     private BlockStatement ParseFunctionBodyBlock(FnState fn)
     {
+        if (SkipBody(fn) is { } skipped)
+        {
+            return skipped;
+        }
+
         int start = _tok.Start;
         Expect(TokenType.LBrace);
         var body = new List<Node>();

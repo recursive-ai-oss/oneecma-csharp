@@ -27,13 +27,13 @@ internal static class LoadMeasure
             Load(source);
             double first = clock.Elapsed.TotalMilliseconds;
 
+            long retained = Retained(source);
+
             (double lexMs, long lexB) = Best(rounds, () => { }, () => Lex(source));
             (double parseMs, long parseB) = Best(rounds, () => { }, () => JsParser.Parse(source, Engine));
             ParseResult? parsed = null;
             (double compileMs, long compileB) = Best(rounds, () => parsed = JsParser.Parse(source), () => Compiler.CompileScript(parsed!.Program, parsed.Source));
             parsed = null;
-
-            long retained = Retained(source);
 
             string Ms(double v) => (v / m).ToString("F1", CultureInfo.InvariantCulture);
             string Mb(long v) => (v / 1e6 / m).ToString("F1", CultureInfo.InvariantCulture);
@@ -41,15 +41,19 @@ internal static class LoadMeasure
         }
     }
 
-    // In a method of its own, so that no earlier result is still referenced from the caller's frame.
+    // What two further loads add to one, so that what else the collector gets back along the way does not count. In a method of its
+    // own, so that no earlier result is still referenced from the caller's frame.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static long Retained(string source)
     {
+        var held = new FunctionCode[3];
+        held[0] = Load(source);
         long before = GC.GetTotalMemory(true);
-        FunctionCode held = Load(source);
+        held[1] = Load(source);
+        held[2] = Load(source);
         long after = GC.GetTotalMemory(true);
         GC.KeepAlive(held);
-        return after - before;
+        return (after - before) / 2;
     }
 
     private static FunctionCode Load(string source)

@@ -2,16 +2,21 @@ using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Syntax;
 
-/// <summary>Where a function body left out of the tree starts, and what the parser knew there that decides how it reads.</summary>
+/// <summary>
+/// A function body left out of the tree: where it is, what the parser knew there that decides how it reads, and what the code
+/// around it needs from it. <paramref name="Known"/> holds every body left out of the same source, by where it starts.
+/// </summary>
 internal sealed record LazyBody(
-    int BodyStart, bool Module, bool IsAsync, bool IsGenerator, bool IsArrow,
-    bool AllowSuperProperty, bool AllowSuperCall, bool AllowNewTarget, bool InClassFieldInit, bool InStaticBlock);
+    int BodyStart, int BodyEnd, bool Module, bool IsAsync, bool IsGenerator, bool IsArrow,
+    bool AllowSuperProperty, bool AllowSuperCall, bool AllowNewTarget, bool InClassFieldInit, bool InStaticBlock,
+    bool Strict, bool UsesThis, bool UsesArguments, Dictionary<int, LazyBody> Known);
 
 // Most functions of a large script are never called, so the engine does not keep their bodies. A body is parsed in full the
 // first time, which reports every syntax and early error before anything runs, and again when the function is first called.
 internal sealed partial class Parser
 {
     private bool _reparsing;
+    private Dictionary<int, LazyBody>? _lazyBodies;
 
     /// <summary>
     /// Returns what the function node should hold instead of <paramref name="body"/>: an empty block and what is needed to parse it
@@ -19,6 +24,13 @@ internal sealed partial class Parser
     /// </summary>
     private BlockStatement Defer(int start, BlockStatement body, FnState fn, Scope scope, bool simple, out LazyBody? lazy)
     {
+        if (_reparsing && _lazyBodies!.TryGetValue(body.Start, out lazy))
+        {
+            // Skipped by <see cref="SkipBody"/>: it is already empty.
+            scope.Forget();
+            return body;
+        }
+
         lazy = null;
         if (!_opt.LazyBodies || _diags is not null || !simple || body.End - body.Start < _opt.LazyBodyMinLength
             || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start)))
@@ -26,11 +38,36 @@ internal sealed partial class Parser
             return body;
         }
 
+        _lazyBodies ??= [];
         lazy = new LazyBody(
-            body.Start, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
-            fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock);
+            body.Start, body.End, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
+            fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
+            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies);
+        _lazyBodies[body.Start] = lazy;
         scope.Forget();
         return new BlockStatement(body.Start, body.End, [], null);
+    }
+
+    /// <summary>
+    /// While a body is parsed again, steps over a function inside it whose body was left out the first time: it is not read
+    /// until it is called, so no part of a script is parsed more than twice.
+    /// </summary>
+    private BlockStatement? SkipBody(FnState fn)
+    {
+        if (!_reparsing || !Is(TokenType.LBrace) || !_lazyBodies!.TryGetValue(_tok.Start, out LazyBody? known))
+        {
+            return null;
+        }
+
+        int start = _tok.Start;
+        fn.UsesThis |= known.UsesThis;
+        fn.UsesArguments |= known.UsesArguments;
+        _strict = known.Strict;
+        _lex.SeekTo(known.BodyEnd - 1);
+        _hasNext = false;
+        Advance(); // to the closing brace
+        Advance();
+        return new BlockStatement(start, known.BodyEnd, [], null);
     }
 
     // A function written after `!`, or after a `(` that only groups (not one that starts an argument list), is usually a wrapper
@@ -73,7 +110,7 @@ internal sealed partial class Parser
     {
         LazyBody lazy = node.Lazy!;
         var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, MaxDepth = int.MaxValue, RegExpValidator = null };
-        var p = new Parser(source, options, CancellationToken.None) { _reparsing = true };
+        var p = new Parser(source, options, CancellationToken.None) { _reparsing = true, _lazyBodies = lazy.Known };
         try
         {
             return p.ParseDeferred(node, lazy);
