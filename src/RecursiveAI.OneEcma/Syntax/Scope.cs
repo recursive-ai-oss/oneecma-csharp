@@ -197,6 +197,16 @@ public sealed class Scope
     /// <summary>The scope the unit of Annex B check should stop at.</summary>
     internal bool IsFunctionBodyTop => Kind == ScopeKind.Function;
 
+    /// <summary>Drops what was declared inside a function whose body is not kept; the scopes around it only need to know it is one.</summary>
+    internal void Forget()
+    {
+        _bindings.Clear();
+        _map = null;
+        Children.Clear();
+        VarThrough = null;
+        HoistCandidates = null;
+    }
+
     internal Binding Add(string name, BindingKind kind, Span span)
     {
         var b = new Binding(name, kind, span, this);

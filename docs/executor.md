@@ -394,7 +394,7 @@ A small script spends more memory getting ready to run than running, so the fron
   script, so one pool per thread is safe. The three per-instruction span arrays of a finished function are still exact-size.
 - **Value spans** (where a stored value was written, for provenance) are a sorted array searched by instruction index, not a
   dictionary.
-- **Parser tables are made on first use** (error positions, trailing-comma spreads, logical operator positions, export names,
+- **Parser tables are made on first use** (error positions, trailing-comma spreads, export names,
   labels); a script without errors makes none of them. The records the cover grammar needs per assignment expression come from a
   free list.
 - **The lexer shares names and avoids substrings.** Reserved words are looked up on the source slice and use the table's own
@@ -410,6 +410,24 @@ row. Measured with the same script before and after (warm process, bytes per cal
 17,240 to 14,648 for parse and from 56,864 to 30,136 for parse plus compile; the 14 KB minified bundle from 1,525,744 to 904,464
 bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
 
+## Function bodies wait for their first call
+
+Most functions of a large script are never called, so the engine does nothing for them that can wait.
+
+- **Parsing is complete.** Every body is parsed and checked before anything runs, so syntax and early errors are reported as the
+  specification requires (ECMA-262 17). Afterwards the engine's parse drops the body: the tree keeps the function's place,
+  parameters and flags, and what the parser knew there. Bodies that are short, hold a direct `eval` or `with`, or belong to a
+  function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
+  usually a wrapper called at once.
+- **The first call parses the body again and compiles it.** Nothing else of the script is read. Bodies of the functions inside
+  are dropped again.
+- **Bytecode is made at the first call** for every function, from built syntax trees too. The settings that shape it (execution
+  mode, proper tail calls) are the ones in force when the script was compiled.
+- Neither step is billed as fuel or memory, so limits are met at the same instruction in a run and in its replay.
+
+`OneEcma.Benchmarks load <file>...` reports lexing, parsing and compiling time and allocation, and the memory held afterwards,
+per million source characters.
+
 ## Open points for the engine core
 
 - Native-to-script re-entry (`Array.prototype.sort` calling a script comparator, `Proxy` traps, getters) re-enters `Run`
@@ -421,3 +439,27 @@ bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
   references in an `object[]`) is a possible later optimisation that needs the benchmark to justify it.
 - Superinstructions and cached-global shortcuts were only done for compare-and-jump; the call path (callee lookup through
   an environment slot, window clearing) is where bytecode loses to the tree and is the first place to tune.
+
+## Compiled tier
+
+In fast mode, a function that has been called, or has looped, often enough (1,000 times) is translated from its bytecode to IL
+(`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
+where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
+
+- **Same bytecode, same positions.** Compiled code works on the same frames. At any instruction it can write its locals and operand
+  stack into the frame, store the position and return to the interpreter, which carries on there. Instructions it does not implement
+  therefore need no second implementation.
+- **Loops.** A loop that becomes hot while its function runs is entered at the loop header, with a check that the locals assumed to
+  be numbers are numbers.
+- **Numbers.** Locals and operands that are numbers on every path are kept unboxed. Other values are tested where they are used.
+- **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
+  compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
+  does not depend on the thread's stack size.
+- **Limits.** Fuel is charged at the same calls and back-edges and memory at the same allocations as in the interpreter, so a limit
+  stops a script at the same instruction in either tier and in a replay.
+- **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are
+  shared by engines that run identical bytecode.
+- **Not compiled:** generators, async functions, modules, eval code, derived constructors, functions with `try`,
+  `for-of`, `for-in`, direct `eval` or `with`, and very large functions.
+- The IL is verifiable: no pointers, no by-reference arithmetic, every array access is bounds checked.
+

@@ -1,0 +1,441 @@
+namespace RecursiveAI.OneEcma.Jit;
+
+/// <summary>What the compiled code knows about a value without looking at it.</summary>
+internal enum Kind : byte
+{
+    /// <summary>Always a number: kept unboxed in a <see cref="double"/>.</summary>
+    Number,
+
+    /// <summary>Anything: kept as a <see cref="JsValue"/>.</summary>
+    Any,
+}
+
+/// <summary>
+/// The facts the translation needs about one function's bytecode: which instructions are reachable, the operand stack (depth and
+/// kinds) before each of them, which locals always hold numbers, which locals are read later from each loop header, and where the
+/// jump targets and loop entries are.
+/// </summary>
+internal sealed class Analysis
+{
+    /// <summary>Functions larger than this stay interpreted: their native frames would eat the stack headroom kept for callees.</summary>
+    private const int MaxSlots = 400;
+
+    private const int MaxOps = 12_000;
+
+    private readonly FunctionCode _code;
+
+    internal Instr[] Ops { get; }
+
+    /// <summary>The operand stack before each instruction; null when the instruction cannot be reached.</summary>
+    internal Kind[]?[] Stack { get; }
+
+    /// <summary>The operand stack each instruction leaves for the one after it, before any merge there.</summary>
+    internal Kind[]?[] After { get; }
+
+    internal Kind[] Locals { get; }
+
+    internal bool[] IsTarget { get; }
+
+    internal List<int> LoopHeaders { get; } = [];
+
+    private ulong[][] _liveIn = [];
+
+    private Analysis(FunctionCode code, Instr[] ops)
+    {
+        _code = code;
+        Ops = ops;
+        Stack = new Kind[]?[ops.Length];
+        Locals = new Kind[code.NumLocals];
+        IsTarget = new bool[ops.Length];
+        After = new Kind[]?[ops.Length];
+    }
+
+    internal bool LiveIn(int pc, int local) => (_liveIn[pc][local >> 6] & (1UL << local)) != 0;
+
+    /// <summary>The instruction an interpreter shortcut replaced: the shortcuts keep the operands the plain form reads and leave the rest of the sequence in place.</summary>
+    private static Op Plain(Op op) => op switch
+    {
+        Op.FCmpLocalInt or Op.FIncLocal or Op.FAddIntLocal or Op.FAddIntLocalC or Op.FAddLocal => Op.LoadLocal,
+        Op.FCmpSlotInt or Op.FIncSlot or Op.FAddIntSlot => Op.LoadSlot,
+        Op.FLtJf => Op.Lt,
+        Op.FLeJf => Op.Le,
+        Op.FGtJf => Op.Gt,
+        Op.FGeJf => Op.Ge,
+        Op.FStrictEqJf => Op.StrictEq,
+        Op.FStrictNeJf => Op.StrictNe,
+        Op.FStore2 => Op.Dup,
+        Op.FAddConst => Op.PushConst,
+        Op.FGetLength => Op.GetProp,
+        _ => op,
+    };
+
+    /// <summary>Analyses <paramref name="code"/>, or returns null when it uses something only the interpreter does.</summary>
+    internal static Analysis? Of(FunctionCode code)
+    {
+        if (code.IsAsync || code.IsGenerator || code.Ops.Length > MaxOps || code.NumLocals + code.StackSize > MaxSlots
+            || code.Kind is FunctionKind.Module or FunctionKind.Eval or FunctionKind.DerivedConstructor)
+        {
+            return null;
+        }
+
+        var ops = new Instr[code.Ops.Length];
+        for (int i = 0; i < ops.Length; i++)
+        {
+            ops[i] = code.Ops[i];
+            ops[i].Op = Plain(ops[i].Op);
+        }
+
+        var a = new Analysis(code, ops);
+        if (!a.Flow())
+        {
+            return null;
+        }
+
+        a.Liveness();
+
+        // A local read before it is written holds undefined at first, so it is not always a number. Demoting it can change what
+        // other values are known to be, so the flow runs again.
+        bool demoted = false;
+        for (int l = 0; l < a.Locals.Length; l++)
+        {
+            if (a.Locals[l] == Kind.Number && a.LiveIn(0, l))
+            {
+                a.Locals[l] = Kind.Any;
+                demoted = true;
+            }
+        }
+
+        if (demoted)
+        {
+            a.Flow();
+        }
+
+        return a;
+    }
+
+    /// <summary>Whether the translation handles an instruction itself.</summary>
+    private static bool Native(Op op) => op is Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst
+        or Op.Pop or Op.Dup or Op.Dup2 or Op.Swap or Op.Rot3 or Op.Rot4 or Op.DupUnder
+        or Op.LoadLocal or Op.StoreLocal or Op.SetLocal or Op.LoadLocalChecked or Op.StoreLocalChecked or Op.InitLocalTdz or Op.ChargeEnv
+        or Op.LoadSlot or Op.LoadSlotChecked or Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot or Op.LoadGlobal or Op.StoreGlobal
+        or Op.PushScope or Op.PopScope or Op.CopyScope or Op.LoadArg or Op.LoadThis
+        or Op.GetProp or Op.SetProp or Op.GetElem or Op.SetElem or Op.GetMethod or Op.GetElemMethod
+        or Op.NewObject or Op.NewArray or Op.ArrayPush or Op.MakeClosure
+        or Op.Add or Op.Sub or Op.Mul or Op.Div or Op.Mod or Op.BitAnd or Op.BitOr or Op.BitXor or Op.Shl or Op.Shr or Op.UShr
+        or Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge
+        or Op.Neg or Op.Plus or Op.Not or Op.ToNumeric or Op.Inc or Op.Dec
+        or Op.Jmp or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
+        or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.JmpBack
+        or Op.Return or Op.ReturnUndef or Op.Call or Op.New;
+
+    /// <summary>Instructions the compiled code runs through the interpreter's out-of-loop handler: they work on the frame's operand stack and never jump.</summary>
+    internal static bool Shared(Op op) => op is Op.Exp or Op.BitNot or Op.Typeof or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
+        or Op.DefineField or Op.DefineFieldComputed or Op.SetProtoLiteral or Op.CopyDataProps or Op.NewRegExp or Op.TemplateObject
+        or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.In or Op.InstanceOf or Op.TypeofGlobal
+        or Op.LoadNewTarget or Op.LoadFunction or Op.ToPropKey or Op.DefineMethodOp or Op.SetFnNameKey or Op.CollectRest
+        or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction;
+
+    /// <summary>Instructions that always throw: the compiled code leaves for the interpreter, which runs them.</summary>
+    internal static bool Leaves(Op op) => op is Op.Throw or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal;
+
+    private bool Flow()
+    {
+        bool again = true;
+        while (again)
+        {
+            again = false;
+            Array.Clear(Stack);
+            Array.Clear(IsTarget);
+            LoopHeaders.Clear();
+            var work = new Stack<int>();
+            Stack[0] = [];
+            work.Push(0);
+            while (work.Count > 0)
+            {
+                int pc = work.Pop();
+                Instr ins = Ops[pc];
+                Op op = ins.Op;
+                Kind[] s = Stack[pc]!;
+                int d = s.Length;
+                if (Leaves(op))
+                {
+                    continue;
+                }
+
+                if (!Native(op) && !Shared(op))
+                {
+                    return false;
+                }
+
+                switch (op)
+                {
+                    case Op.Return or Op.ReturnUndef:
+                        continue;
+                    case Op.Jmp or Op.JmpBack:
+                        Reach(ins.A, s, work, jump: true);
+                        if (op == Op.JmpBack && !LoopHeaders.Contains(ins.A))
+                        {
+                            LoopHeaders.Add(ins.A);
+                        }
+
+                        continue;
+                    case Op.JmpIfFalse or Op.JmpIfTrue:
+                        Reach(ins.A, s[..(d - 1)], work, jump: true);
+                        FallTo(pc, s[..(d - 1)], work);
+                        continue;
+                    case Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep:
+                        Reach(ins.A, s, work, jump: true);
+                        FallTo(pc, s[..(d - 1)], work);
+                        continue;
+                    case Op.JmpNullishUndef:
+                        Reach(ins.A, [.. s[..(d - 1)], Kind.Any], work, jump: true);
+                        FallTo(pc, s, work);
+                        continue;
+                    case Op.JmpNullishUndef2:
+                        Reach(ins.A, [.. s[..(d - 2)], Kind.Any], work, jump: true);
+                        FallTo(pc, s, work);
+                        continue;
+                    case Op.JmpIfStrictEq:
+                        Reach(ins.A, s[..(d - 2)], work, jump: true);
+                        FallTo(pc, s[..(d - 2)], work);
+                        continue;
+                }
+
+                Kind[] next = new Kind[d + Compiler.Effect(op, ins.A, ins.B)];
+                Array.Copy(s, next, Math.Min(d, next.Length));
+                again |= Step(ins, s, next);
+                FallTo(pc, next, work);
+            }
+        }
+
+        return true;
+    }
+
+    private void FallTo(int from, Kind[] stack, Stack<int> work)
+    {
+        After[from] = stack;
+        Reach(from + 1, stack, work, jump: false);
+    }
+
+    private void Reach(int pc, Kind[] stack, Stack<int> work, bool jump)
+    {
+        IsTarget[pc] |= jump;
+        Kind[]? old = Stack[pc];
+        if (old is null)
+        {
+            Stack[pc] = (Kind[])stack.Clone();
+            work.Push(pc);
+            return;
+        }
+
+        bool changed = false;
+        for (int i = 0; i < old.Length; i++)
+        {
+            if (old[i] == Kind.Number && stack[i] == Kind.Any)
+            {
+                old[i] = Kind.Any;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            work.Push(pc);
+        }
+    }
+
+    /// <summary>Fills the kinds <paramref name="ins"/> leaves in <paramref name="o"/>; returns true when a local stopped being always a number.</summary>
+    private bool Step(Instr ins, Kind[] s, Kind[] o)
+    {
+        int d = s.Length;
+        switch (ins.Op)
+        {
+            case Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse:
+                o[d] = Kind.Any;
+                break;
+            case Op.PushInt:
+                o[d] = Kind.Number;
+                break;
+            case Op.PushConst:
+                o[d] = _code.Consts[ins.A].IsNumber ? Kind.Number : Kind.Any;
+                break;
+            case Op.Dup:
+                o[d] = s[d - 1];
+                break;
+            case Op.DupUnder:
+                o[d] = s[d - 2];
+                break;
+            case Op.Dup2:
+                o[d] = s[d - 2];
+                o[d + 1] = s[d - 1];
+                break;
+            case Op.Swap:
+                (o[d - 1], o[d - 2]) = (s[d - 2], s[d - 1]);
+                break;
+            case Op.Rot3:
+                (o[d - 3], o[d - 2], o[d - 1]) = (s[d - 2], s[d - 1], s[d - 3]);
+                break;
+            case Op.Rot4:
+                (o[d - 4], o[d - 3], o[d - 2], o[d - 1]) = (s[d - 3], s[d - 2], s[d - 1], s[d - 4]);
+                break;
+            case Op.LoadLocal or Op.LoadLocalChecked:
+                o[d] = Locals[ins.A];
+                break;
+            case Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal:
+                return s[d - 1] == Kind.Any && Demote(ins.A);
+            case Op.InitLocalTdz:
+                {
+                    bool any = false;
+                    for (int i = 0; i < ins.B; i++)
+                    {
+                        any |= Demote(ins.A + i);
+                    }
+
+                    return any;
+                }
+
+            case Op.Add:
+                o[d - 2] = s[d - 2] == Kind.Number && s[d - 1] == Kind.Number ? Kind.Number : Kind.Any;
+                break;
+            case Op.Sub or Op.Mul or Op.Div or Op.Mod or Op.BitAnd or Op.BitOr or Op.BitXor or Op.Shl or Op.Shr:
+                // With one number operand the result is a number: mixing a number with a BigInt throws.
+                o[d - 2] = s[d - 2] == Kind.Number || s[d - 1] == Kind.Number ? Kind.Number : Kind.Any;
+                break;
+            case Op.UShr:
+                o[d - 2] = Kind.Number;
+                break;
+            case Op.Plus:
+                o[d - 1] = Kind.Number;
+                break;
+            case Op.Neg or Op.ToNumeric or Op.Inc or Op.Dec:
+                break;
+            case Op.GetMethod:
+                o[d - 1] = Kind.Any;
+                o[d] = s[d - 1];
+                break;
+            case Op.GetElemMethod:
+                (o[d - 2], o[d - 1]) = (Kind.Any, s[d - 2]);
+                break;
+            case Op.SetProp:
+                o[d - 2] = s[d - 1];
+                break;
+            case Op.SetElem:
+                o[d - 3] = s[d - 1];
+                break;
+            default:
+                if (Shared(ins.Op))
+                {
+                    // Anything a shared instruction touches is read back from the frame as an arbitrary value.
+                    Array.Fill(o, Kind.Any);
+                }
+                else
+                {
+                    // Every other instruction leaves its results, if any, on top as arbitrary values.
+                    if (o.Length > 0 && (o.Length > d || Produces(ins.Op)))
+                    {
+                        o[^1] = Kind.Any;
+                    }
+                }
+
+                break;
+        }
+
+        return false;
+    }
+
+    private static bool Produces(Op op) => op is Op.GetProp or Op.GetElem or Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe
+        or Op.Lt or Op.Le or Op.Gt or Op.Ge or Op.Not or Op.Call or Op.New;
+
+    private bool Demote(int local)
+    {
+        if (Locals[local] == Kind.Any)
+        {
+            return false;
+        }
+
+        Locals[local] = Kind.Any;
+        return true;
+    }
+
+    private void Liveness()
+    {
+        int words = (Locals.Length + 63) / 64;
+        _liveIn = new ulong[Ops.Length][];
+        for (int i = 0; i < Ops.Length; i++)
+        {
+            _liveIn[i] = new ulong[words];
+        }
+
+        if (words == 0)
+        {
+            return;
+        }
+
+        var live = new ulong[words];
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            for (int pc = Ops.Length - 1; pc >= 0; pc--)
+            {
+                if (Stack[pc] is null)
+                {
+                    continue;
+                }
+
+                Instr ins = Ops[pc];
+                Array.Clear(live);
+                switch (ins.Op)
+                {
+                    case Op.Return or Op.ReturnUndef or Op.Throw or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal:
+                        break;
+                    case Op.Jmp or Op.JmpBack:
+                        Or(live, ins.A);
+                        break;
+                    case Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
+                        or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq:
+                        Or(live, ins.A);
+                        Or(live, pc + 1);
+                        break;
+                    default:
+                        Or(live, pc + 1);
+                        break;
+                }
+
+                switch (ins.Op)
+                {
+                    case Op.LoadLocal or Op.LoadLocalChecked or Op.ThrowConstAssignLocal:
+                        live[ins.A >> 6] |= 1UL << ins.A;
+                        break;
+                    case Op.StoreLocal or Op.SetLocal:
+                        live[ins.A >> 6] &= ~(1UL << ins.A);
+                        break;
+                    case Op.StoreLocalChecked:
+                        live[ins.A >> 6] |= 1UL << ins.A;
+                        break;
+                    case Op.InitLocalTdz:
+                        for (int i = ins.A; i < ins.A + ins.B; i++)
+                        {
+                            live[i >> 6] &= ~(1UL << i);
+                        }
+
+                        break;
+                }
+
+                if (!live.AsSpan().SequenceEqual(_liveIn[pc]))
+                {
+                    live.CopyTo(_liveIn[pc], 0);
+                    changed = true;
+                }
+            }
+        }
+
+        void Or(ulong[] into, int pc)
+        {
+            for (int w = 0; w < into.Length; w++)
+            {
+                into[w] |= _liveIn[pc][w];
+            }
+        }
+    }
+}

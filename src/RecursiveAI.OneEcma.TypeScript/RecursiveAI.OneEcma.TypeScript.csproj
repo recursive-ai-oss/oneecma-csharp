@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>$(PackagePrefix).OneEcma.TypeScript</AssemblyName>
+    <RootNamespace>$(PackagePrefix).OneEcma.TypeScript</RootNamespace>
+    <PackageId>$(PackagePrefix).OneEcma.TypeScript</PackageId>
+    <Description>A TypeScript front-end for the OneEcma engine: parse, type-check, inspect types and run TypeScript from .NET, lowered straight to syntax trees with no JavaScript text in between.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- Public names follow the TypeScript vocabulary (TypeKind.String, IClassLike.Implements), and the type checker keeps
+         plain fields on its internal-facing records; renaming them would only obscure what they mirror. -->
+    <NoWarn>$(NoWarn);CA1720;CA1716;CA1051</NoWarn>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- Nothing has been published under this id yet, so there is no earlier API to compare with. Set a baseline with the first release. -->
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../PACKAGE.md" Pack="true" PackagePath="/README.md" />
+    <None Include="../../LICENSE-MIT" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE-APACHE" Pack="true" PackagePath="/" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

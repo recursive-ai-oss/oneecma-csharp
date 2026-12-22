@@ -14,6 +14,19 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 2 && args[0] == "micro")
+        {
+            // micro <script-dir> [reps] [name filter]: single scripts on both engines.
+            Environment.ExitCode = MicroRuns.Scripts(args[1], args.Length > 2 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 7, args.Length > 3 ? args[3] : string.Empty);
+            return;
+        }
+
+        if (args.Length >= 1 && args[0] == "micro-regex")
+        {
+            MicroRuns.Patterns(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 7);
+            return;
+        }
+
         // An optional trailing "friendly" selects friendly mode for the `once` and `loop` commands.
         ExecutionMode mode = args.Length > 0 && args[^1] == "friendly" ? ExecutionMode.Friendly : ExecutionMode.Fast;
         if (mode == ExecutionMode.Friendly)
@@ -37,6 +50,13 @@ internal static class Program
             }
 
             Console.WriteLine(result.Length);
+            return;
+        }
+
+        if (args.Length >= 2 && args[0] == "load")
+        {
+            // Load cost of large scripts: load <file>...
+            LoadMeasure.Run(args[1..], 7);
             return;
         }
 

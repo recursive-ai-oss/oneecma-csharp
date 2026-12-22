@@ -519,6 +519,31 @@ the inline caches for that object, because a name can shadow or be shadowed. An 
 prototype chain still answers. Handler answers are not written to the record log: they must come from state that script changes only through
 recorded calls. A .NET exception in a handler becomes an `Error` naming the interface and hook.
 
+### `document.all`: `IsHtmlDda` and `LegacyCaller`
+
+Two options of `JsInterfaceDefinition` make an `HTMLAllCollection`, next to the `LegacyHandler` that answers `all[0]` and `all["id"]`:
+
+```csharp
+var all = realm.DefineInterface(new JsInterfaceDefinition("HTMLAllCollection", new JsBrand("HTMLAllCollection"))
+{
+    LegacyHandler = new AllHandler(),
+    IsHtmlDda = true,                                    // the [[IsHTMLDDA]] internal slot
+    LegacyCaller = (self, args) => NamedOrIndexed(self, args), // all("id")
+});
+```
+
+`IsHtmlDda` gives the instances the `[[IsHTMLDDA]]` internal slot (ECMA-262 B.3.6). Three operations change: `typeof` gives `"undefined"`,
+conversion to boolean gives `false` (`!`, `if`, `&&`, `||`, `?:`, loops, `filter(Boolean)`), and `==` / `!=` treat the object as equal to `null`
+and `undefined`. Nothing else does: `===`, `switch`, `??`, `?.`, default parameters, destructuring defaults and property access see an ordinary
+object.
+
+`LegacyCaller` is the Web IDL legacy caller operation: the instances are callable. The delegate receives the object that was called, whatever
+`this` the call had, so there is no brand check to make. Calls are written to the record log and replayed like operation calls. The instances are
+not constructors, and their prototype chain stays the interface's, so `all.call` is `undefined` while `Function.prototype.call.call(all, …)`
+works. Without `IsHtmlDda`, `typeof` gives `"function"` for them.
+
+Both options apply to the instances of the interface that sets them, not to instances of interfaces that inherit from it.
+
 ### The host-defined global
 
 `ScriptEngineOptions.CreateGlobal` (and `ScriptEngine.CreateRealm(JsGlobalFactory)`, `ReplayOptions.CreateGlobal`) is InitializeHostDefinedRealm
