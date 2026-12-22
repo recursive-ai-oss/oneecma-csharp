@@ -140,7 +140,7 @@ internal static partial class ModuleLoader
                     return existing;
                 }
 
-                return ParseSource(realm, o.Id, o.Text, info, !dynamic);
+                return ParseSource(realm, o.Id, o.Text, info, !dynamic, o.Prepared);
             case LoadKind.Tree:
                 if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? built))
                 {
@@ -223,8 +223,14 @@ internal static partial class ModuleLoader
         return slash >= 0 ? path[(slash + 1)..] : path;
     }
 
-    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency)
-        => Link(realm, id, JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true }), info, dependency);
+    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency, PreparedSource? prepared = null)
+    {
+        // The prepared tree is used only for the very name and text it was made from.
+        ParseResult pr = prepared?.Parsed is { } parsed && parsed.Source.Name == id && ReferenceEquals(parsed.Source.Text, source)
+            ? parsed
+            : JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true });
+        return Link(realm, id, pr, info, dependency);
+    }
 
     private static ModuleRecord ParseTree(Realm realm, string id, Syntax.BuiltUnit unit, ReferrerInfo info, bool dependency)
         => Link(realm, id, Syntax.TreeBinder.Bind(unit.Tree, unit.Source, ParseGoal.Module, default), info, dependency);

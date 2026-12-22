@@ -52,6 +52,9 @@ internal struct OpArgs
 
     internal ReadOnlyMemory<byte> Data;
 
+    /// <summary>For <see cref="OpKind.Eval"/> of a prepared script: saves parsing <see cref="S1"/>. Never written to the log; a replay parses the text.</summary>
+    internal PreparedSource? Prepared;
+
     /// <summary>For <see cref="OpKind.CreateHostRealm"/>: the host's factory. Never written to the log; a replay uses its own.</summary>
     internal JsGlobalFactory? Factory;
 
@@ -292,7 +295,7 @@ public sealed partial class ScriptEngine
             case OpKind.GetPrototypeOf:
                 return Target(a).GetPrototypeOf() is { } proto ? JsValue.FromObject(proto) : JsValue.Null;
             case OpKind.Eval:
-                return EvaluateIn(RealmAt(a.Realm).Inner, a.S1!, a.S2!, token);
+                return EvaluateIn(RealmAt(a.Realm).Inner, a.S1!, a.S2!, token, a.Prepared);
             case OpKind.CreateRealm:
                 {
                     Realm r = Realm.Create(_agent);
