@@ -137,7 +137,7 @@ public sealed partial class Parser
         {
             bool isGet = At("get");
             Next();
-            var name = ParsePropertyName();
+            var name = ParsePropertyName(inClass: true);
             var ps = ParseParameters();
             var ret = ParseReturnTypeOpt();
             Block? body = null;
@@ -155,7 +155,7 @@ public sealed partial class Parser
         else
         {
             bool gen = Eat("*");
-            var name = ParsePropertyName();
+            var name = ParsePropertyName(inClass: true);
             if (name is Identifier { Name: "constructor" } && AtPunct("(") && !gen)
             {
                 var ps = ParseParameters();
