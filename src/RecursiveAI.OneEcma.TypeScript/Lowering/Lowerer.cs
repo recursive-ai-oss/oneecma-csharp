@@ -413,6 +413,9 @@ internal sealed partial class Lowerer
         _ => throw new LoweringException($"bad module export name at line {n.Span.Line}"),
     };
 
+    private bool IsOnlyAType(string specifier, string name) =>
+        _m.Checker.Session.LoadFrom(_m.Path, specifier)?.ResolveExport(name) is { HasValueFacet: false };
+
     private void LowerImport(ImportDeclaration imp, List<Es.Node> into)
     {
         if (imp.IsTypeOnly)
@@ -423,7 +426,9 @@ internal sealed partial class Lowerer
         bool sideEffectOnly = imp.DefaultName is null && imp.NamespaceName is null && !imp.HasNamedClause;
         var def = imp.DefaultName is not null && _file.ValueReferences.Contains(imp.DefaultName.Name) ? imp.DefaultName : null;
         var ns = imp.NamespaceName is not null && _file.ValueReferences.Contains(imp.NamespaceName.Name) ? imp.NamespaceName : null;
-        var named = imp.Named.Where(s => !s.IsTypeOnly && _file.ValueReferences.Contains(s.Local.Name)).ToList();
+        // an interface or alias imported without `type` and passed on has nothing to import at run time
+        var named = imp.Named.Where(s => !s.IsTypeOnly && _file.ValueReferences.Contains(s.Local.Name)
+            && !IsOnlyAType(imp.Source, s.ImportedName is LiteralExpression l ? l.Value : s.Imported!.Name)).ToList();
         if (!sideEffectOnly && def is null && ns is null && named.Count == 0)
         {
             return;
@@ -508,7 +513,7 @@ internal sealed partial class Lowerer
                 continue;
             }
 
-            if (en.Source is { } from && s.Local is Identifier re && _m.Checker.Session.LoadFrom(_m.Path, from)?.ResolveExport(re.Name) is { HasValueFacet: false })
+            if (en.Source is { } from && s.Local is Identifier re && IsOnlyAType(from, re.Name))
             {
                 continue;
             }

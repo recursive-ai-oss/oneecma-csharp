@@ -6,6 +6,9 @@ using RecursiveAI.OneEcma.TypeScript.Syntax;
 using RecursiveAI.OneEcma.TypeScript.Types;
 using Report = RecursiveAI.OneEcma.Diagnostics.Diagnostic;
 using ReportSeverity = RecursiveAI.OneEcma.Diagnostics.Severity;
+using Statement = RecursiveAI.OneEcma.TypeScript.Syntax.Statement;
+using TsParser = RecursiveAI.OneEcma.TypeScript.Syntax.Parser;
+using ImportDeclaration = RecursiveAI.OneEcma.TypeScript.Syntax.ImportDeclaration;
 using TsDiagnostic = RecursiveAI.OneEcma.TypeScript.Syntax.Diagnostic;
 
 namespace RecursiveAI.OneEcma.TypeScript;
@@ -262,6 +265,15 @@ public sealed class TypeScriptRunner
             reports.Add(Convert(source, d.Diagnostic, syntax, ReportSeverity.Error));
         }
 
+        // JavaScript modules are not type checked, but one that does not parse would stop a run
+        foreach (var (file, m) in program.Modules)
+        {
+            if (TypeScriptPaths.IsJavaScript(file))
+            {
+                reports.AddRange(ScriptEngine.Check(m.File.File.Text, new RecursiveAI.OneEcma.Syntax.ParseOptions { Goal = RecursiveAI.OneEcma.Syntax.ParseGoal.Module, FileName = file }, cancellationToken));
+            }
+        }
+
         return new TypeScriptResult(JsValue.Undefined, reports, program.Modules, []);
     }
 
@@ -326,7 +338,7 @@ public sealed class TypeScriptRunner
         if (_options.Modules is { } modules)
         {
             var imports = new List<string>();
-            foreach (Statement s in Parser.Parse(fileName, source, Universe.Extension).Statements)
+            foreach (Statement s in TsParser.Parse(fileName, source, Universe.Extension).Statements)
             {
                 string? specifier = s switch
                 {

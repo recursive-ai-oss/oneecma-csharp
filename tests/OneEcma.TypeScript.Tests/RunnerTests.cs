@@ -40,10 +40,12 @@ public class RunnerTests
         Assert.Equal("undefined", runner.RunScript("typeof a", cancellationToken: Token).Value.ToString());
     }
 
-    [Fact]
-    public void Modules_of_both_languages_import_each_other_by_every_usual_path()
+    [Theory]
+    [InlineData(TypeCheckMode.Report)]
+    [InlineData(TypeCheckMode.Skip)]
+    public void Modules_of_both_languages_import_each_other_by_every_usual_path(TypeCheckMode mode)
     {
-        var runner = Runner(new()
+        var runner = Runner(types: mode, files: new()
         {
             ["main.ts"] = """
                 import { a } from "./a";
@@ -54,6 +56,9 @@ public class RunnerTests
                 import { typed } from "./f.js";
                 export * from "./shapes";
                 export { Point } from "./shapes";
+                import { Point as Local } from "./shapes";
+                export { Local };
+                export const later: number = await Promise.resolve(1);
                 export const all: string = [a, b, c, d, e, typed].join("");
                 """,
             ["a.ts"] = "export const a: string = 'a';",
@@ -70,6 +75,15 @@ public class RunnerTests
         Assert.Empty(result.Diagnostics);
         Assert.Equal("abcdef", Export(runner, result, "all"));
         Assert.Contains("shapes.ts", result.Modules.Keys);
+    }
+
+    [Fact]
+    public void A_file_without_imports_may_await_and_a_check_parses_the_javascript_it_reaches()
+    {
+        var runner = Runner(new() { ["alone.ts"] = "await Promise.resolve(1);", ["main.ts"] = "import './broken.js';", ["broken.js"] = "let = ;" });
+        Assert.Empty(runner.RunModule("alone.ts", Token).Diagnostics);
+        var check = runner.Check("main.ts", Token);
+        Assert.Contains(check.Diagnostics, d => d.Source.Name == "broken.js" && d.Severity == ReportSeverity.Error);
     }
 
     [Fact]
