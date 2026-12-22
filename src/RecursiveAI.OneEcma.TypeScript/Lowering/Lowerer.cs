@@ -19,9 +19,11 @@ internal sealed partial class Lowerer
 
     private readonly CallSiteResolver? _sites;
     private readonly TypeScriptExtension _extension;
+    private readonly LoweringOptions _options;
 
-    public Lowerer(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites = null)
+    public Lowerer(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
     {
+        _options = options;
         _sites = isCell ? sites : null;
         _m = module;
         _cell = isCell;
@@ -41,6 +43,9 @@ internal sealed partial class Lowerer
         {
             // Cells are strict like ES modules; top-level `await` and global declarations come from the engine's cell mode.
             body.Add(F.ExpressionStatement(F.StringLiteral("use strict", default), "use strict", default));
+
+            // or a cell of declarations would complete with the directive's own string
+            body.Add(F.ExpressionStatement(F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, default), default), null, default));
         }
 
         PlanNamespaces(_file.Statements);
@@ -471,6 +476,9 @@ internal sealed partial class Lowerer
         _ => throw new LoweringException($"bad module export name at line {n.Span.Line}"),
     };
 
+    private bool IsOnlyAType(string specifier, string name) =>
+        _m.Checker.Session.LoadFrom(_m.Path, specifier)?.ResolveExport(name) is { HasValueFacet: false };
+
     private void LowerImport(ImportDeclaration imp, List<Es.Node> into)
     {
         if (imp.IsTypeOnly)
@@ -481,7 +489,9 @@ internal sealed partial class Lowerer
         bool sideEffectOnly = imp.DefaultName is null && imp.NamespaceName is null && !imp.HasNamedClause;
         var def = imp.DefaultName is not null && _file.ValueReferences.Contains(imp.DefaultName.Name) ? imp.DefaultName : null;
         var ns = imp.NamespaceName is not null && _file.ValueReferences.Contains(imp.NamespaceName.Name) ? imp.NamespaceName : null;
-        var named = imp.Named.Where(s => !s.IsTypeOnly && _file.ValueReferences.Contains(s.Local.Name)).ToList();
+        // an interface or alias imported without `type` and passed on has nothing to import at run time
+        var named = imp.Named.Where(s => !s.IsTypeOnly && _file.ValueReferences.Contains(s.Local.Name)
+            && !IsOnlyAType(imp.Source, s.ImportedName is LiteralExpression l ? l.Value : s.Imported!.Name)).ToList();
         if (!sideEffectOnly && def is null && ns is null && named.Count == 0)
         {
             return;
@@ -585,7 +595,12 @@ internal sealed partial class Lowerer
                 continue;
             }
 
-            // `export { T }` of an interface or alias has no runtime binding; a re-export (`from`) cannot be judged here and stays.
+            if (en.Source is { } from && s.Local is Identifier re && IsOnlyAType(from, re.Name))
+            {
+                continue;
+            }
+
+            // `export { T }` of an interface or alias has no runtime binding; a re-export of a name the target only has as a type is dropped above.
             if (en.Source is null && s.Local is Identifier li && _m.ValueType(li.Name) is null)
             {
                 continue;

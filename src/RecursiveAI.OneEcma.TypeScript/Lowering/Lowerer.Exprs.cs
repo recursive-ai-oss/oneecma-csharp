@@ -311,6 +311,11 @@ internal sealed partial class Lowerer
     /// </summary>
     private bool NeedsGuard(Expression receiver)
     {
+        if (!_options.AccessGuards)
+        {
+            return false;
+        }
+
         // a bare `this` is typed by its class; `(this as any)` is a cast like any other and goes through the guard
         var bare = receiver;
         while (bare is ParenthesizedExpression or NonNullExpression)

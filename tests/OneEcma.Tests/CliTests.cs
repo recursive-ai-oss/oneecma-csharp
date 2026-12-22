@@ -44,4 +44,39 @@ public sealed class CliTests
             Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public void TypeScriptFilesRunAndCheckWithTheFilesTheyImport()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "oneecma-cli-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string lib = Path.Combine(dir, "lib.mts");
+            string main = Path.Combine(dir, "main.ts");
+            File.WriteAllText(lib, "export const n: number = 'x';\n");
+            File.WriteAllText(main, "import { n } from './lib.mjs';\nif (n.length !== 1) throw new Error('not imported');\n");
+
+            (int exit, string warned) = RunCli("run", main);
+            Assert.Equal(0, exit);
+            Assert.Contains("warning[TS2322]", warned, StringComparison.Ordinal);
+            Assert.Equal(1, RunCli("run", "--types", "require", main).Exit);
+            Assert.Equal((0, ""), RunCli("run", "--types", "skip", main));
+            (int checkExit, string checkErr) = RunCli("check", main);
+            Assert.Equal(1, checkExit);
+            Assert.Contains("lib.mts:1:26", checkErr, StringComparison.Ordinal);
+            Assert.Equal(2, RunCli("run", "--types", "loose", main).Exit);
+
+            File.WriteAllText(lib, "export const n = (u: any): number => u.a.b;\n");
+            File.WriteAllText(main, "import { n } from './lib.mjs';\nn({});\n");
+            (int failed, string report) = RunCli("run", main);
+            Assert.Equal(1, failed);
+            Assert.Contains("lib.mts:1:", report, StringComparison.Ordinal);
+            Assert.Contains("`u.a` is undefined", report, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 }
