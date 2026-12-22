@@ -14,6 +14,7 @@ internal static class Program
           --node <path>           node executable for the node backend (default: node on PATH)
           --suite <dir>           test262 checkout (default: $ONEECMA_TEST262, else $HOME/oneecma/test262/<pinned sha>)
           --mode fast|friendly    execution mode of the engine backend (default fast)
+          --compile-after <n>     engine backend: compile a function after n calls and loop turns (1 = everything at once)
           --parse-only            only parse: negative parse-phase tests and positive parses
           --via-factory           engine backend: parse each script and module, rebuild its tree through SyntaxFactory, and run the built tree
           --oracle                with --via-factory: also check every rebuilt tree against the reference route (write as text, parse) and report agreement
@@ -58,6 +59,7 @@ internal static class Program
                     case "--mode":
                         mode = Next() switch { "fast" => ExecutionMode.Fast, "friendly" => ExecutionMode.Friendly, _ => throw new ArgumentException("--mode is fast or friendly") };
                         break;
+                    case "--compile-after": ScriptEngine.DefaultCompileThreshold = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
                     case "--oracle": FactoryRoute.Oracle = true; viaFactory = true; break;

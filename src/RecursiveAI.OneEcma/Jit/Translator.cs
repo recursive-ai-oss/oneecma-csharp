@@ -1,0 +1,888 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Reflection.Emit;
+
+namespace RecursiveAI.OneEcma.Jit;
+
+/// <summary>
+/// Translates one function's bytecode to IL. The operand stack and the locals live in IL locals (numbers unboxed); the frame is
+/// written only where the interpreter or something called out needs it, and at every exit back to the interpreter. The IL is
+/// verifiable: no pointers, no by-reference tricks, every array access bounds checked.
+/// </summary>
+[RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
+internal sealed class Translator
+{
+    private const BindingFlags Members = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    private static readonly FieldInfo FramePc = typeof(Frame).GetField("Pc", Members)!;
+    private static readonly FieldInfo FrameSp = typeof(Frame).GetField("Sp", Members)!;
+    private static readonly FieldInfo FrameStack = typeof(Frame).GetField("Stack", Members)!;
+    private static readonly FieldInfo FrameCode = typeof(Frame).GetField("Code", Members)!;
+
+    private readonly FunctionCode _code;
+    private readonly Analysis _a;
+    private readonly ILGenerator _il;
+    private readonly LocalBuilder _st;
+    private readonly LocalBuilder _fc;
+    private readonly LocalBuilder[] _locals;
+    private readonly LocalBuilder?[] _numbers;
+    private readonly LocalBuilder?[] _values;
+    private readonly Label[] _labels;
+    private readonly Label _exit;
+
+    private Translator(FunctionCode code, Analysis a, ILGenerator il)
+    {
+        _code = code;
+        _a = a;
+        _il = il;
+        _st = il.DeclareLocal(typeof(JsValue[]));
+        _fc = il.DeclareLocal(typeof(FunctionCode));
+        _locals = new LocalBuilder[a.Locals.Length];
+        for (int i = 0; i < _locals.Length; i++)
+        {
+            _locals[i] = il.DeclareLocal(a.Locals[i] == Kind.Number ? typeof(double) : typeof(JsValue));
+        }
+
+        _numbers = new LocalBuilder?[code.StackSize + 2];
+        _values = new LocalBuilder?[code.StackSize + 2];
+        _labels = new Label[a.Ops.Length];
+        for (int i = 0; i < _labels.Length; i++)
+        {
+            _labels[i] = il.DefineLabel();
+        }
+
+        _exit = il.DefineLabel();
+    }
+
+    /// <summary>The compiled form of <paramref name="code"/>, or null when it stays interpreted.</summary>
+    internal static CompiledCode? Translate(FunctionCode code)
+    {
+        Analysis? a = Analysis.Of(code);
+        if (a is null)
+        {
+            return null;
+        }
+
+        var method = new DynamicMethod("js:" + code.Name, typeof(JsValue), [typeof(Agent), typeof(Frame), typeof(int)], typeof(Translator).Module, skipVisibility: true);
+        new Translator(code, a, method.GetILGenerator()).Body();
+        return method.CreateDelegate<CompiledCode>();
+    }
+
+    private void Body()
+    {
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldfld, FrameStack);
+        _il.Emit(OpCodes.Stloc, _st);
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldfld, FrameCode);
+        _il.Emit(OpCodes.Stloc, _fc);
+
+        // Entry 0 is the start; the others are loop headers, where a running frame's state is taken over.
+        var entries = new List<(int Pc, Label At)> { (0, _il.DefineLabel()) };
+        foreach (int header in _a.LoopHeaders)
+        {
+            if (header != 0)
+            {
+                entries.Add((header, _il.DefineLabel()));
+            }
+        }
+
+        foreach ((int pc, Label at) in entries)
+        {
+            _il.Emit(OpCodes.Ldarg_2);
+            Int(pc);
+            _il.Emit(OpCodes.Beq, at);
+        }
+
+        Call(nameof(Vm.Jit.Exit));
+        _il.Emit(OpCodes.Ret);
+
+        foreach ((int pc, Label at) in entries)
+        {
+            _il.MarkLabel(at);
+            Enter(pc);
+        }
+
+        for (int pc = 0; pc < _a.Ops.Length; pc++)
+        {
+            if (_a.Stack[pc] is { } stack)
+            {
+                _il.MarkLabel(_labels[pc]);
+                pc = Instruction(pc, stack);
+            }
+        }
+
+        // The common exit: the operands, position and stack pointer are already in the frame.
+        _il.MarkLabel(_exit);
+        for (int i = 0; i < _locals.Length; i++)
+        {
+            _il.Emit(OpCodes.Ldloc, _st);
+            Int(i);
+            _il.Emit(OpCodes.Ldloc, _locals[i]);
+            if (_a.Locals[i] == Kind.Number)
+            {
+                Call(nameof(Vm.Jit.Box));
+            }
+
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        }
+
+        Call(nameof(Vm.Jit.Exit));
+        _il.Emit(OpCodes.Ret);
+    }
+
+    private void Enter(int pc)
+    {
+        Kind[] stack = _a.Stack[pc]!;
+        Label refuse = _il.DefineLabel();
+        bool guarded = false;
+        for (int i = 0; i < _locals.Length; i++)
+        {
+            if (_a.Locals[i] == Kind.Number)
+            {
+                // A local nothing reads from here on may hold anything; it starts at zero.
+                if (pc != 0 && _a.LiveIn(pc, i))
+                {
+                    guarded = true;
+                    Guard(i, refuse);
+                    FrameValue(i);
+                    Call(nameof(Vm.Jit.Num));
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldc_R8, 0.0);
+                }
+            }
+            else
+            {
+                FrameValue(i);
+            }
+
+            _il.Emit(OpCodes.Stloc, _locals[i]);
+        }
+
+        for (int d = 0; d < stack.Length; d++)
+        {
+            int slot = _code.NumLocals + d;
+            if (stack[d] == Kind.Number)
+            {
+                guarded = true;
+                Guard(slot, refuse);
+                FrameValue(slot);
+                Call(nameof(Vm.Jit.Num));
+                _il.Emit(OpCodes.Stloc, NumberAt(d));
+            }
+            else
+            {
+                FrameValue(slot);
+                _il.Emit(OpCodes.Stloc, ValueAt(d));
+            }
+        }
+
+        _il.Emit(OpCodes.Br, _labels[pc]);
+        _il.MarkLabel(refuse);
+        if (guarded)
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            Call(nameof(Vm.Jit.Refused));
+            _il.Emit(OpCodes.Ret);
+        }
+    }
+
+    private void Guard(int slot, Label refuse)
+    {
+        FrameValue(slot);
+        Call(nameof(Vm.Jit.IsNumber));
+        _il.Emit(OpCodes.Brfalse, refuse);
+    }
+
+    private void FrameValue(int slot)
+    {
+        _il.Emit(OpCodes.Ldloc, _st);
+        Int(slot);
+        _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+    }
+
+    // ---- operand stack ----
+
+    private LocalBuilder NumberAt(int d) => _numbers[d] ??= _il.DeclareLocal(typeof(double));
+
+    private LocalBuilder ValueAt(int d) => _values[d] ??= _il.DeclareLocal(typeof(JsValue));
+
+    private void LoadNumber(int d) => _il.Emit(OpCodes.Ldloc, NumberAt(d));
+
+    private void StoreNumber(int d) => _il.Emit(OpCodes.Stloc, NumberAt(d));
+
+    private void StoreValue(int d) => _il.Emit(OpCodes.Stloc, ValueAt(d));
+
+    /// <summary>Pushes operand <paramref name="d"/> as a <see cref="JsValue"/>.</summary>
+    private void LoadValue(int d, Kind kind)
+    {
+        if (kind == Kind.Number)
+        {
+            LoadNumber(d);
+            Call(nameof(Vm.Jit.Box));
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldloc, ValueAt(d));
+        }
+    }
+
+    private void Move(int from, Kind kind, int to)
+    {
+        if (kind == Kind.Number)
+        {
+            LoadNumber(from);
+            StoreNumber(to);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldloc, ValueAt(from));
+            StoreValue(to);
+        }
+    }
+
+    /// <summary>Writes operands below <paramref name="depth"/> into the frame.</summary>
+    private void Spill(Kind[] stack, int from, int depth)
+    {
+        for (int d = from; d < depth; d++)
+        {
+            _il.Emit(OpCodes.Ldloc, _st);
+            Int(_code.NumLocals + d);
+            LoadValue(d, stack[d]);
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        }
+    }
+
+    // ---- control flow ----
+
+    /// <summary>True when going to <paramref name="target"/> needs operands converted to the kinds it expects.</summary>
+    private bool Converts(Kind[] have, int target)
+    {
+        Kind[] want = _a.Stack[target]!;
+        for (int d = 0; d < want.Length; d++)
+        {
+            if (want[d] == Kind.Any && have[d] == Kind.Number)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void Convert(Kind[] have, int target)
+    {
+        Kind[] want = _a.Stack[target]!;
+        for (int d = 0; d < want.Length; d++)
+        {
+            if (want[d] == Kind.Any && have[d] == Kind.Number)
+            {
+                LoadNumber(d);
+                Call(nameof(Vm.Jit.Box));
+                StoreValue(d);
+            }
+        }
+    }
+
+    private void Goto(Kind[] have, int target)
+    {
+        Convert(have, target);
+        _il.Emit(OpCodes.Br, _labels[target]);
+    }
+
+    /// <summary>With a bool on the IL stack: goes to <paramref name="target"/> when it equals <paramref name="when"/>.</summary>
+    private void Branch(bool when, Kind[] have, int target)
+    {
+        if (!Converts(have, target))
+        {
+            _il.Emit(when ? OpCodes.Brtrue : OpCodes.Brfalse, _labels[target]);
+            return;
+        }
+
+        Label stay = _il.DefineLabel();
+        _il.Emit(when ? OpCodes.Brfalse : OpCodes.Brtrue, stay);
+        Goto(have, target);
+        _il.MarkLabel(stay);
+    }
+
+    private void Truthy(int d, Kind kind)
+    {
+        LoadValueOrNumber(d, kind);
+        Call(kind == Kind.Number ? nameof(Vm.Jit.TruthyNumber) : nameof(Vm.Jit.Truthy));
+    }
+
+    private void LoadValueOrNumber(int d, Kind kind)
+    {
+        if (kind == Kind.Number)
+        {
+            LoadNumber(d);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldloc, ValueAt(d));
+        }
+    }
+
+    // ---- emitting helpers ----
+
+    private void Int(int v) => _il.Emit(OpCodes.Ldc_I4, v);
+
+    private void Call(string name) =>
+        _il.Emit(OpCodes.Call, typeof(Vm.Jit).GetMethod(name, Members)!);
+
+    private void Position(int pc)
+    {
+        _il.Emit(OpCodes.Ldarg_1);
+        Int(pc);
+        _il.Emit(OpCodes.Stfld, FramePc);
+    }
+
+    private void StackPointer(int depth)
+    {
+        _il.Emit(OpCodes.Ldarg_1);
+        Int(_code.NumLocals + depth);
+        _il.Emit(OpCodes.Stfld, FrameSp);
+    }
+
+    private static bool IsCompare(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge;
+
+    /// <summary>Leaves a comparison of the two top operands on the IL stack as a bool.</summary>
+    private void Compare(Op op, Kind[] s)
+    {
+        int b = s.Length - 1;
+        int a = b - 1;
+        if (s[a] == Kind.Number && s[b] == Kind.Number)
+        {
+            // IEEE comparisons: everything involving NaN is false except inequality.
+            Label yes = _il.DefineLabel();
+            Label done = _il.DefineLabel();
+            LoadNumber(a);
+            LoadNumber(b);
+            _il.Emit(op switch
+            {
+                Op.Lt => OpCodes.Blt,
+                Op.Le => OpCodes.Ble,
+                Op.Gt => OpCodes.Bgt,
+                Op.Ge => OpCodes.Bge,
+                Op.Ne or Op.StrictNe => OpCodes.Bne_Un,
+                _ => OpCodes.Beq,
+            }, yes);
+            Int(0);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(yes);
+            Int(1);
+            _il.MarkLabel(done);
+            return;
+        }
+
+        LoadValue(a, s[a]);
+        LoadValue(b, s[b]);
+        Call(op.ToString());
+    }
+
+    /// <summary>Emits the instruction at <paramref name="pc"/> and returns the last one it covered.</summary>
+    private int Instruction(int pc, Kind[] s)
+    {
+        Instr ins = _a.Ops[pc];
+        Op op = ins.Op;
+        int d = s.Length;
+        if (Analysis.Leaves(op))
+        {
+            Spill(s, 0, d);
+            Position(pc);
+            StackPointer(d);
+            _il.Emit(OpCodes.Br, _exit);
+            return pc;
+        }
+
+        if (Analysis.Shared(op))
+        {
+            Position(pc);
+            Spill(s, 0, d);
+            _il.Emit(OpCodes.Ldarg_0);
+            _il.Emit(OpCodes.Ldarg_1);
+            Int(pc);
+            Int(_code.NumLocals + d);
+            Call(nameof(Vm.Jit.Shared));
+            int left = d + Compiler.Effect(op, ins.A, ins.B);
+            for (int i = 0; i < left; i++)
+            {
+                FrameValue(_code.NumLocals + i);
+                StoreValue(i);
+            }
+
+            return Fall(pc, pc + 1);
+        }
+
+        switch (op)
+        {
+            case Op.Nop or Op.Pop:
+                break;
+            case Op.PushUndef:
+                Call(nameof(Vm.Jit.Undefined));
+                StoreValue(d);
+                break;
+            case Op.PushNull:
+                Call(nameof(Vm.Jit.Null));
+                StoreValue(d);
+                break;
+            case Op.PushTrue or Op.PushFalse:
+                Int(op == Op.PushTrue ? 1 : 0);
+                Call(nameof(Vm.Jit.Boolean));
+                StoreValue(d);
+                break;
+            case Op.PushInt:
+                _il.Emit(OpCodes.Ldc_R8, (double)ins.A);
+                StoreNumber(d);
+                break;
+            case Op.PushConst:
+                if (_code.Consts[ins.A].IsNumber)
+                {
+                    _il.Emit(OpCodes.Ldc_R8, _code.Consts[ins.A].Num);
+                    StoreNumber(d);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldloc, _fc);
+                    Int(ins.A);
+                    Call(nameof(Vm.Jit.Const));
+                    StoreValue(d);
+                }
+
+                break;
+            case Op.Dup:
+                Move(d - 1, s[d - 1], d);
+                break;
+            case Op.DupUnder:
+                Move(d - 2, s[d - 2], d);
+                break;
+            case Op.Dup2:
+                Move(d - 2, s[d - 2], d);
+                Move(d - 1, s[d - 1], d + 1);
+                break;
+            case Op.Swap:
+                Rotate(s, d - 2, 2);
+                break;
+            case Op.Rot3:
+                Rotate(s, d - 3, 3);
+                break;
+            case Op.Rot4:
+                Rotate(s, d - 4, 4);
+                break;
+            case Op.LoadLocal or Op.LoadLocalChecked:
+                if (op == Op.LoadLocalChecked)
+                {
+                    Position(pc);
+                    CheckLocal(ins);
+                }
+
+                _il.Emit(OpCodes.Ldloc, _locals[ins.A]);
+                if (_a.Locals[ins.A] == Kind.Number)
+                {
+                    StoreNumber(d);
+                }
+                else
+                {
+                    StoreValue(d);
+                }
+
+                break;
+            case Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal:
+                if (op == Op.StoreLocalChecked)
+                {
+                    Position(pc);
+                    CheckLocal(ins);
+                }
+
+                if (_a.Locals[ins.A] == Kind.Number)
+                {
+                    LoadNumber(d - 1);
+                }
+                else
+                {
+                    LoadValue(d - 1, s[d - 1]);
+                }
+
+                _il.Emit(OpCodes.Stloc, _locals[ins.A]);
+                break;
+            case Op.InitLocalTdz:
+                for (int i = 0; i < ins.B; i++)
+                {
+                    Call(nameof(Vm.Jit.Tdz));
+                    _il.Emit(OpCodes.Stloc, _locals[ins.A + i]);
+                }
+
+                break;
+            case Op.ChargeEnv:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_0);
+                Int(ins.A);
+                Call(nameof(Vm.Jit.ChargeEnv));
+                break;
+            case Op.LoadSlot or Op.LoadSlotChecked:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                Int(ins.A);
+                Int(ins.B);
+                Call(op == Op.LoadSlot ? nameof(Vm.Jit.LoadSlot) : nameof(Vm.Jit.LoadSlotChecked));
+                StoreValue(d);
+                break;
+            case Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                Int(ins.A);
+                Int(ins.B);
+                LoadValue(d - 1, s[d - 1]);
+                Call(op == Op.StoreSlotChecked ? nameof(Vm.Jit.StoreSlotChecked) : nameof(Vm.Jit.StoreSlot));
+                break;
+            case Op.LoadGlobal:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.LoadGlobal));
+                StoreValue(d);
+                break;
+            case Op.StoreGlobal:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                LoadValue(d - 1, s[d - 1]);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.StoreGlobal));
+                break;
+            case Op.PushScope:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Call(nameof(Vm.Jit.PushScope));
+                break;
+            case Op.PopScope or Op.CopyScope:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                Call(op == Op.PopScope ? nameof(Vm.Jit.PopScope) : nameof(Vm.Jit.CopyScope));
+                break;
+            case Op.LoadArg:
+                _il.Emit(OpCodes.Ldarg_1);
+                Int(ins.A);
+                Call(nameof(Vm.Jit.LoadArg));
+                StoreValue(d);
+                break;
+            case Op.LoadThis:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                Call(nameof(Vm.Jit.LoadThis));
+                StoreValue(d);
+                break;
+            case Op.MakeClosure:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Call(nameof(Vm.Jit.MakeClosure));
+                StoreValue(d);
+                break;
+            case Op.GetProp or Op.GetMethod:
+                Position(pc);
+                if (op == Op.GetMethod)
+                {
+                    Move(d - 1, s[d - 1], d);
+                }
+
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                LoadValue(d - 1, s[d - 1]);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.GetProp));
+                StoreValue(d - 1);
+                break;
+            case Op.SetProp:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.SetProp));
+                Move(d - 1, s[d - 1], d - 2);
+                break;
+            case Op.GetElem:
+                Position(pc);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.GetElem));
+                StoreValue(d - 2);
+                break;
+            case Op.GetElemMethod:
+                Position(pc);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.GetElem));
+                Move(d - 2, s[d - 2], d - 1);
+                StoreValue(d - 2);
+                break;
+            case Op.SetElem:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                LoadValue(d - 3, s[d - 3]);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.SetElem));
+                Move(d - 1, s[d - 1], d - 3);
+                break;
+            case Op.NewObject or Op.NewArray:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldarg_1);
+                Call(op == Op.NewObject ? nameof(Vm.Jit.NewObject) : nameof(Vm.Jit.NewArray));
+                StoreValue(d);
+                break;
+            case Op.ArrayPush:
+                Position(pc);
+                LoadValue(d - 2, s[d - 2]);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.ArrayPush));
+                break;
+            case Op.Add or Op.Sub or Op.Mul or Op.Div or Op.Mod or Op.BitAnd or Op.BitOr or Op.BitXor or Op.Shl or Op.Shr or Op.UShr:
+                Arithmetic(pc, op, s);
+                break;
+            case Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge:
+                if (s[d - 2] != Kind.Number || s[d - 1] != Kind.Number)
+                {
+                    Position(pc);
+                }
+
+                Compare(op, s);
+
+                // A comparison feeding a conditional jump branches on it directly.
+                if (_a.Ops[pc + 1].Op == Op.JmpIfFalse && !_a.IsTarget[pc + 1])
+                {
+                    Kind[] after = _a.Stack[pc + 1]![..(d - 2)];
+                    Branch(false, after, _a.Ops[pc + 1].A);
+                    return Fall(pc + 1, pc + 2);
+                }
+
+                Call(nameof(Vm.Jit.Boolean));
+                StoreValue(d - 2);
+                break;
+            case Op.Neg or Op.ToNumeric or Op.Inc or Op.Dec:
+                if (s[d - 1] == Kind.Number)
+                {
+                    if (op != Op.ToNumeric)
+                    {
+                        LoadNumber(d - 1);
+                        if (op == Op.Neg)
+                        {
+                            _il.Emit(OpCodes.Neg);
+                        }
+                        else
+                        {
+                            _il.Emit(OpCodes.Ldc_R8, 1.0);
+                            _il.Emit(op == Op.Inc ? OpCodes.Add : OpCodes.Sub);
+                        }
+
+                        StoreNumber(d - 1);
+                    }
+                }
+                else
+                {
+                    Position(pc);
+                    LoadValue(d - 1, Kind.Any);
+                    Call(op.ToString());
+                    StoreValue(d - 1);
+                }
+
+                break;
+            case Op.Plus:
+                if (s[d - 1] != Kind.Number)
+                {
+                    Position(pc);
+                    LoadValue(d - 1, Kind.Any);
+                    Call(nameof(Vm.Jit.ToNumber));
+                    StoreNumber(d - 1);
+                }
+
+                break;
+            case Op.Not:
+                Truthy(d - 1, s[d - 1]);
+                Int(0);
+                _il.Emit(OpCodes.Ceq);
+                Call(nameof(Vm.Jit.Boolean));
+                StoreValue(d - 1);
+                break;
+            case Op.Jmp:
+                Goto(s, ins.A);
+                return pc;
+            case Op.JmpBack:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_0);
+                Call(nameof(Vm.Jit.Fuel));
+                Goto(s, ins.A);
+                return pc;
+            case Op.JmpIfFalse or Op.JmpIfTrue:
+                Truthy(d - 1, s[d - 1]);
+                Branch(op == Op.JmpIfTrue, s[..(d - 1)], ins.A);
+                break;
+            case Op.JmpIfFalseKeep or Op.JmpIfTrueKeep:
+                Truthy(d - 1, s[d - 1]);
+                Branch(op == Op.JmpIfTrueKeep, s, ins.A);
+                break;
+            case Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep:
+                LoadValue(d - 1, s[d - 1]);
+                Call(op == Op.JmpIfNotNullishKeep ? nameof(Vm.Jit.IsNullish) : nameof(Vm.Jit.IsUndefined));
+                Branch(false, s, ins.A);
+                break;
+            case Op.JmpNullishUndef or Op.JmpNullishUndef2:
+                {
+                    int at = op == Op.JmpNullishUndef ? d - 1 : d - 2;
+                    Label stay = _il.DefineLabel();
+                    LoadValue(at, s[at]);
+                    Call(nameof(Vm.Jit.IsNullish));
+                    _il.Emit(OpCodes.Brfalse, stay);
+                    Call(nameof(Vm.Jit.Undefined));
+                    StoreValue(at);
+                    Goto([.. s[..at], Kind.Any], ins.A);
+                    _il.MarkLabel(stay);
+                    break;
+                }
+
+            case Op.JmpIfStrictEq:
+                Position(pc);
+                Compare(Op.StrictEq, s);
+                Branch(true, s[..(d - 2)], ins.A);
+                break;
+            case Op.Return or Op.ReturnUndef:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                if (op == Op.Return)
+                {
+                    LoadValue(d - 1, s[d - 1]);
+                }
+                else
+                {
+                    Call(nameof(Vm.Jit.Undefined));
+                }
+
+                Call(nameof(Vm.Jit.Return));
+                _il.Emit(OpCodes.Ret);
+                return pc;
+            case Op.Call or Op.New:
+                Invoke(pc, ins, s);
+                break;
+            default:
+                throw new InvalidOperationException("internal error: no translation for " + op);
+        }
+
+        return Fall(pc, pc + 1);
+    }
+
+    /// <summary>Continues from <paramref name="last"/> to <paramref name="next"/>, which is emitted right after.</summary>
+    private int Fall(int last, int next)
+    {
+        // A join may expect a wider kind than this way in leaves.
+        Convert(_a.After[last]!, next);
+        return last;
+    }
+
+    private void CheckLocal(Instr ins)
+    {
+        if (_a.Locals[ins.A] == Kind.Any)
+        {
+            _il.Emit(OpCodes.Ldloc, _locals[ins.A]);
+            _il.Emit(OpCodes.Ldloc, _fc);
+            Int(ins.B);
+            Call(nameof(Vm.Jit.CheckLocal));
+        }
+    }
+
+    /// <summary>Moves the first of <paramref name="count"/> operands from <paramref name="at"/> to the top of them.</summary>
+    private void Rotate(Kind[] s, int at, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            LoadValueOrNumber(at + i, s[at + i]);
+        }
+
+        for (int i = count - 1; i >= 0; i--)
+        {
+            int to = at + ((i + count - 1) % count);
+            _il.Emit(OpCodes.Stloc, s[at + i] == Kind.Number ? NumberAt(to) : ValueAt(to));
+        }
+    }
+
+    private void Arithmetic(int pc, Op op, Kind[] s)
+    {
+        int b = s.Length - 1;
+        int a = b - 1;
+        bool numbers = s[a] == Kind.Number && s[b] == Kind.Number;
+        if (numbers && op is Op.Add or Op.Sub or Op.Mul or Op.Div or Op.Mod)
+        {
+            LoadNumber(a);
+            LoadNumber(b);
+            if (op == Op.Mod)
+            {
+                Call(nameof(Vm.Jit.Remainder));
+            }
+            else
+            {
+                _il.Emit(op switch { Op.Add => OpCodes.Add, Op.Sub => OpCodes.Sub, Op.Mul => OpCodes.Mul, _ => OpCodes.Div });
+            }
+
+            StoreNumber(a);
+            return;
+        }
+
+        if (!numbers)
+        {
+            Position(pc);
+        }
+
+        if (op == Op.Add)
+        {
+            _il.Emit(OpCodes.Ldarg_0);
+        }
+
+        LoadValue(a, s[a]);
+        LoadValue(b, s[b]);
+        Call(op.ToString());
+        if (op == Op.UShr || (numbers) || (op != Op.Add && (s[a] == Kind.Number || s[b] == Kind.Number)))
+        {
+            Call(nameof(Vm.Jit.Num));
+            StoreNumber(a);
+        }
+        else
+        {
+            StoreValue(a);
+        }
+    }
+
+    private void Invoke(int pc, Instr ins, Kind[] s)
+    {
+        int d = s.Length;
+        int bs = d - ins.A - (ins.Op == Op.Call ? 2 : 1);
+        Position(pc);
+        Spill(s, bs, d);
+        LocalBuilder result = ValueAt(bs);
+        _il.Emit(OpCodes.Ldarg_0);
+        _il.Emit(OpCodes.Ldarg_1);
+        Int(_code.NumLocals + bs);
+        Int(ins.A);
+        Call(ins.Op == Op.Call ? nameof(Vm.Jit.Call) : nameof(Vm.Jit.Construct));
+        _il.Emit(OpCodes.Stloc, result);
+        Label stayed = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, result);
+        Call(nameof(Vm.Jit.IsExit));
+        _il.Emit(OpCodes.Brfalse, stayed);
+
+        // The callee runs in the interpreter and returns into this frame: what is below the call must be there.
+        Spill(s, 0, bs);
+        _il.Emit(OpCodes.Br, _exit);
+        _il.MarkLabel(stayed);
+    }
+}
