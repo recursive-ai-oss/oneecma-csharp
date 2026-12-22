@@ -54,7 +54,20 @@ internal static partial class Vm
             f.NativeCallerThis = savedNativeThis;
             f.NativeCallerNew = savedNativeNew;
             ag.CurrentNative = null;
-            return Run(ag, f);
+            JsValue result = Run(ag, f);
+
+            // A frame that returned normally is finished with, like one a script call returns from.
+            f.IsEntry = false;
+            if (ag.Trace is null)
+            {
+                Frame.Recycle(f);
+            }
+            else
+            {
+                Frame.NoteRecycled(f);
+            }
+
+            return result;
         }
         finally
         {

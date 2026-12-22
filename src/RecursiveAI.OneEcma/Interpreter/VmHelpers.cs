@@ -915,9 +915,22 @@ internal static partial class Vm
 
         for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
         {
-            // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
-            if (hit.Valid(shape) && obj.Extensible && !obj.Lazy && obj.IsPlainStorage)
+            if (!hit.Valid(shape))
             {
+                continue;
+            }
+
+            if (hit.IsAccessor)
+            {
+                if (((AccessorPair)hit.Holder.Slots[hit.Slot].Ref!).Setter is { } setter)
+                {
+                    setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
+                    return;
+                }
+            }
+            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage)
+            {
+                // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
                 obj.ChargeNewProperty();
                 obj.AppendProperty(hit.Next!, v);
                 return;
@@ -935,7 +948,7 @@ internal static partial class Vm
                 return;
             }
         }
-        else if (TryAddByAssignment(obj, key, v, c))
+        else if (TryAssignThroughChain(obj, key, v, c))
         {
             return;
         }
@@ -947,12 +960,13 @@ internal static partial class Vm
     }
 
     /// <summary>
-    /// OrdinarySet (10.1.9.2) for a key the object lacks, when nothing on its prototype chain has the key either: a data property is
-    /// created. Returns false when the general path has to decide. A site cache, when given, remembers the step.
+    /// OrdinarySet (10.1.9.2) for a key the object lacks, when the prototype chain either has no such key (a data property is created)
+    /// or has an accessor with a setter (it is called). Returns false when the general path has to decide. A site cache, when given,
+    /// remembers the walk.
     /// </summary>
-    private static bool TryAddByAssignment(JsObject obj, PropertyKey key, JsValue v, PropCache? c)
+    private static bool TryAssignThroughChain(JsObject obj, PropertyKey key, JsValue v, PropCache? c)
     {
-        if (!obj.Extensible || !obj.IsPlainStorage)
+        if (!obj.IsPlainStorage)
         {
             return false;
         }
@@ -960,29 +974,65 @@ internal static partial class Vm
         // An array holds its index keys and length outside its shape, so it cannot be asked about them through the shape.
         bool arraysAllowed = key.Ref is string name && name != "length" && !(name.Length > 0 && name[0] is >= '0' and <= '9');
         Shape before = obj.Shape;
-        bool remember = c is not null && c.ChainFills < MaxChainFills && !obj.Lazy && !before.IsDictionary;
-        List<JsObject>? walked = remember ? new List<JsObject>(4) : null;
+        int walked = 0;
         for (JsObject? p = before.Proto; p is not null; p = p.Shape.Proto)
         {
-            if (p.OverridesSet || (!p.IsPlainStorage && !(arraysAllowed && p is JsArray)) || p.Shape.Lookup(key, out _) >= 0)
+            if (p.OverridesSet || (!p.IsPlainStorage && !(arraysAllowed && p is JsArray)))
             {
                 return false;
             }
 
-            walked?.Add(p);
+            walked++;
+            int slot = p.Shape.Lookup(key, out PropFlags fl);
+            if (slot < 0)
+            {
+                continue;
+            }
+
+            if ((fl & PropFlags.Accessor) == 0 || ((AccessorPair)p.Slots[slot].Ref!).Setter is not { } setter)
+            {
+                return false;
+            }
+
+            if (CanRemember(c, walked) && !p.Lazy)
+            {
+                RememberWalk(c!, new ChainHit { Receiver = before, ReceiverVersion = before.Version, Holder = p, Slot = slot, IsAccessor = true }, walked);
+            }
+
+            setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
+            return true;
         }
 
+        if (!obj.Extensible)
+        {
+            return false;
+        }
+
+        bool wasLazy = obj.Lazy;
         obj.ChargeNewProperty();
         obj.AddProperty(key, v, PropFlags.Default);
-        if (walked is { Count: <= 8 } && !obj.Shape.IsDictionary)
+        if (CanRemember(c, walked) && !wasLazy && !before.IsDictionary && !obj.Shape.IsDictionary)
         {
-            c!.ChainFills++;
-            var hit = new ChainHit { Receiver = before, Next = obj.Shape };
-            hit.Watch(walked);
-            Remember(c, hit);
+            RememberWalk(c!, new ChainHit { Receiver = before, Next = obj.Shape }, walked);
         }
 
         return true;
+    }
+
+    private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8;
+
+    /// <summary>Records <paramref name="hit"/> with the first <paramref name="walked"/> prototypes of its receiver shape as they are now.</summary>
+    private static void RememberWalk(PropCache c, ChainHit hit, int walked)
+    {
+        var seen = new List<JsObject>(walked);
+        for (JsObject? p = hit.Receiver.Proto; p is not null && seen.Count < walked; p = p.Shape.Proto)
+        {
+            seen.Add(p);
+        }
+
+        c.ChainFills++;
+        hit.Watch(seen);
+        Remember(c, hit);
     }
 
     /// <summary>The own data property of an ordinary object named by a string or number, read without building a descriptor.</summary>
@@ -1134,7 +1184,7 @@ internal static partial class Vm
                     return;
                 }
             }
-            else if (TryAddByAssignment(obj, key, v, null))
+            else if (TryAssignThroughChain(obj, key, v, null))
             {
                 return;
             }

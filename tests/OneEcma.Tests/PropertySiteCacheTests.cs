@@ -68,4 +68,19 @@ public class PropertySiteCacheTests
     [InlineData("var P = [1, 2]; var o = Object.create(P); o[1] = 'own'; o[5] = 'five'; [Object.keys(o).join(''), o[0], o[1], P[1]].join()", "15,1,own,2")]
     [InlineData("var o = Object.freeze({ 0: 'f' }); o[0] = 'x'; o[1] = 'y'; [o[0], o[1]].join()", "f,")]
     public void AddsAndKeyedAccess(string source, string expected) => Assert.Equal(expected, Eval(source));
+
+    // Setters found on a prototype, then changed: the adding and writing site must follow.
+    [Theory]
+    [InlineData("var got = []; var P = { set k(v) { got.push('a' + v); } }; var o = Object.create(P); function w(v) { o.k = v; } w(1); w(2); Object.defineProperty(P, 'k', { set(v) { got.push('b' + v); }, configurable: true }); w(3); delete P.k; w(4); [got.join(), o.k].join()", "a1,a2,b3,4")]
+    [InlineData("var got = []; class A { set k(v) { got.push(v + (this === o ? 'o' : '?')); } } var o = new A(); function w(o, v) { o.k = v; } w(o, 1); w(o, 2); Object.defineProperty(o, 'k', { value: 'own', writable: true }); w(o, 3); [got.join(), o.k].join()", "1o,2o,3")]
+    [InlineData("'use strict'; var P = {}; Object.defineProperty(P, 'k', { get() {}, set(v) {}, configurable: true }); var o = Object.create(P); function w() { o.k = 1; } w(); w(); Object.defineProperty(P, 'k', { set: undefined }); try { w(); 'no' } catch (e) { e.constructor.name }", "TypeError")]
+    public void SettersOnThePrototype(string source, string expected) => Assert.Equal(expected, Eval(source));
+
+    // A function called back from a built-in reuses its frame; each call must start clean.
+    [Theory]
+    [InlineData("[1, 2, 3].map(function (x) { var y; if (x === 1) y = 'set'; return y + ':' + x + ':' + arguments.length; }).join()", "set:1:3,undefined:2:3,undefined:3:3")]
+    [InlineData("var fs = [1, 2, 3].map(function (x) { var y = x * 2; return () => y + x + this.b; }, { b: 1 }); fs.map(f => f()).join()", "4,7,10")]
+    [InlineData("function f(n) { return n === 0 ? 'z' : [n - 1].map(f)[0] + n; } f(3) + f(2)", "z123z12")]
+    [InlineData("var n = 0; function f(a) { n++; if (a === 2) throw new Error('two'); return a; } try { [1, 2].forEach(f); } catch (e) {} [[3, 4].map(f).join(), n].join()", "3,4,4")]
+    public void CallbacksFromBuiltIns(string source, string expected) => Assert.Equal(expected, Eval(source));
 }
