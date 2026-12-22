@@ -121,39 +121,51 @@ internal static class Messages
 /// <summary>Reserved word lookup (ECMA-262 12.7.2).</summary>
 internal static class Keywords
 {
-    private static readonly Dictionary<string, TokenType> Table = new(StringComparer.Ordinal)
+    // A switch rather than a dictionary: it is compiled ahead of time with the assembly, where a dictionary over an enum is
+    // compiled by the runtime in every process.
+    private static TokenType TypeOf(ReadOnlySpan<char> text) => text switch
     {
-        ["break"] = TokenType.Break, ["case"] = TokenType.Case, ["catch"] = TokenType.Catch,
-        ["class"] = TokenType.Class, ["const"] = TokenType.Const, ["continue"] = TokenType.Continue,
-        ["debugger"] = TokenType.Debugger, ["default"] = TokenType.Default, ["delete"] = TokenType.Delete,
-        ["do"] = TokenType.Do, ["else"] = TokenType.Else, ["enum"] = TokenType.Enum,
-        ["export"] = TokenType.Export, ["extends"] = TokenType.Extends, ["false"] = TokenType.False,
-        ["finally"] = TokenType.Finally, ["for"] = TokenType.For, ["function"] = TokenType.Function,
-        ["if"] = TokenType.If, ["import"] = TokenType.Import, ["in"] = TokenType.In,
-        ["instanceof"] = TokenType.Instanceof, ["new"] = TokenType.New, ["null"] = TokenType.Null,
-        ["return"] = TokenType.Return, ["super"] = TokenType.Super, ["switch"] = TokenType.Switch,
-        ["this"] = TokenType.This, ["throw"] = TokenType.Throw, ["true"] = TokenType.True,
-        ["try"] = TokenType.Try, ["typeof"] = TokenType.Typeof, ["var"] = TokenType.Var,
-        ["void"] = TokenType.Void, ["while"] = TokenType.While, ["with"] = TokenType.With,
+        "break" => TokenType.Break, "case" => TokenType.Case, "catch" => TokenType.Catch,
+        "class" => TokenType.Class, "const" => TokenType.Const, "continue" => TokenType.Continue,
+        "debugger" => TokenType.Debugger, "default" => TokenType.Default, "delete" => TokenType.Delete,
+        "do" => TokenType.Do, "else" => TokenType.Else, "enum" => TokenType.Enum,
+        "export" => TokenType.Export, "extends" => TokenType.Extends, "false" => TokenType.False,
+        "finally" => TokenType.Finally, "for" => TokenType.For, "function" => TokenType.Function,
+        "if" => TokenType.If, "import" => TokenType.Import, "in" => TokenType.In,
+        "instanceof" => TokenType.Instanceof, "new" => TokenType.New, "null" => TokenType.Null,
+        "return" => TokenType.Return, "super" => TokenType.Super, "switch" => TokenType.Switch,
+        "this" => TokenType.This, "throw" => TokenType.Throw, "true" => TokenType.True,
+        "try" => TokenType.Try, "typeof" => TokenType.Typeof, "var" => TokenType.Var,
+        "void" => TokenType.Void, "while" => TokenType.While, "with" => TokenType.With,
+        _ => TokenType.EndOfInput,
     };
 
-    private static readonly Dictionary<string, TokenType>.AlternateLookup<ReadOnlySpan<char>> BySpan = Table.GetAlternateLookup<ReadOnlySpan<char>>();
+    private static readonly string[] Words = BuildWords("break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
+        "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null",
+        "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with");
+
+    private static string[] BuildWords(params ReadOnlySpan<string> all)
+    {
+        var words = new string[256];
+        Array.Fill(words, string.Empty);
+        foreach (string word in all)
+        {
+            words[(int)TypeOf(word)] = word;
+        }
+
+        return words;
+    }
 
     /// <summary>Finds a reserved word in the source without making a string; <paramref name="word"/> is the table's own string for it.</summary>
     internal static bool TryLookup(ReadOnlySpan<char> text, out string word, out TokenType type)
     {
-        if (text.Length is >= 2 and <= 10 && BySpan.TryGetValue(text, out word!, out type))
-        {
-            return true;
-        }
-
-        word = string.Empty;
-        type = TokenType.EndOfInput;
-        return false;
+        type = TypeOf(text);
+        word = Words[(int)type];
+        return type != TokenType.EndOfInput;
     }
 
     /// <summary>The token type of a reserved word, or <see cref="TokenType.EndOfInput"/> when <paramref name="name"/> is not one.</summary>
-    internal static TokenType Lookup(string name) => name.Length is >= 2 and <= 10 && Table.TryGetValue(name, out TokenType t) ? t : TokenType.EndOfInput;
+    internal static TokenType Lookup(string name) => TypeOf(name);
 
     /// <summary>True for a reserved word's text.</summary>
     internal static bool IsReserved(string name) => Lookup(name) != TokenType.EndOfInput;

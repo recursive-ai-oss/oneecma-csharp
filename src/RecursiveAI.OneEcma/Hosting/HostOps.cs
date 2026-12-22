@@ -205,6 +205,17 @@ internal static class OpCodec
     }
 }
 
+/// <summary>The inputs of a host operation's guarded body. A type of its own, not a tuple: generic code over a tuple holding
+/// framework structs is not compiled ahead of time, so every process would compile it again.</summary>
+internal readonly struct OpState(ScriptEngine engine, Recorder? recorder, OpKind kind, in OpArgs args, CancellationToken token)
+{
+    internal readonly ScriptEngine Engine = engine;
+    internal readonly Recorder? Recorder = recorder;
+    internal readonly OpKind Kind = kind;
+    internal readonly OpArgs Args = args;
+    internal readonly CancellationToken Token = token;
+}
+
 public sealed partial class ScriptEngine
 {
     private readonly List<JsRealm> _realms = [];
@@ -414,7 +425,7 @@ public sealed partial class ScriptEngine
 
     /// <summary>Performs an operation inside a guarded call, with its inputs passed as state so the call allocates nothing.</summary>
     private JsValue Raw(OpKind kind, in OpArgs a, CancellationToken token)
-        => Guard((this, kind, a, token), static s => s.Item1.Perform(s.kind, s.a, s.token), token, RealmAt(a.Realm).Inner);
+        => Guard(new OpState(this, null, kind, a, token), static s => s.Engine.Perform(s.Kind, s.Args, s.Token), token, RealmAt(a.Realm).Inner);
 
     /// <summary>
     /// Whether the operation needs no event: an object the host made and script never saw is private to the host until it crosses, and
@@ -431,7 +442,7 @@ public sealed partial class ScriptEngine
             case OpKind.WriteBytes or OpKind.Detach:
                 return a.A.Ref is JsObject b && !Recorder.TryGetId(b, out _) && InAgent(b, static o => HostBuffers.IsHostMade(o));
             case OpKind.ToStr or OpKind.ToNum:
-                return !InAgent((rec, a.A), static s => s.rec.Describable(s.A));
+                return !InAgent(new OpState(this, rec, kind, a, default), static s => s.Recorder!.Describable(s.Args.A));
             default:
                 return false;
         }
@@ -458,7 +469,7 @@ public sealed partial class ScriptEngine
             return Raw(kind, a, token);
         }
 
-        bool describable = InAgent((rec, kind, a), static s => OpCodec.Describable(s.rec, s.kind, s.a));
+        bool describable = InAgent(new OpState(this, rec, kind, a, default), static s => OpCodec.Describable(s.Recorder!, s.Kind, s.Args));
         if (alone && !describable)
         {
             NoteNotReplayable("the host called into the engine with an object it made itself that script never received, so the log cannot name it");
@@ -500,10 +511,10 @@ public sealed partial class ScriptEngine
         }
 
         int index = rec.EntryCount++;
-        InAgent((this, rec, kind, a), static s =>
+        InAgent(new OpState(this, rec, kind, a, default), static s =>
         {
-            s.rec.WriteAsyncTail(s.Item1._agent);
-            OpCodec.Write(s.rec, s.kind, s.a);
+            s.Recorder!.WriteAsyncTail(s.Engine._agent);
+            OpCodec.Write(s.Recorder, s.Kind, s.Args);
             return 0;
         });
         bool continuation = _inHostContinuation;

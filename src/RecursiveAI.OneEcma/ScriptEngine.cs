@@ -235,26 +235,27 @@ public sealed partial class ScriptEngine
             return HostOp(OpKind.Eval, new OpArgs { S1 = source, S2 = fileName }, cancellationToken);
         }
 
-        return Entry(LogTag.Eval, source, fileName, (Engine: this, Source: source, FileName: fileName, Token: cancellationToken), static s => s.Engine.EvaluateIn(s.Engine._realm, s.Source, s.FileName, s.Token));
+        return Entry(LogTag.Eval, source, fileName, () => EvaluateIn(_realm, source, fileName, cancellationToken));
     }
 
     internal JsValue EvaluateIn(Realm realm, string source, string fileName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return Guard((Engine: this, Realm: realm, Source: source, FileName: fileName), static s =>
+        // Closures here and in Evaluate, not a tuple of state: a generic method over a tuple holding framework structs is not
+        // compiled ahead of time, so every process would compile it again.
+        return Guard(() =>
         {
-            ScriptEngine e = s.Engine;
-            ParseResult pr = JsParser.Parse(s.Source, new ParseOptions { FileName = s.FileName, LazyBodies = true });
+            ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true });
             if (pr.HasErrors)
             {
-                throw e.SyntaxFailure(pr.Diagnostics[0]);
+                throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
-            e._agent.Sources[s.FileName] = pr.Source;
+            _agent.Sources[fileName] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
-            var frame = new Frame(code, s.Realm) { Env = null, This = JsValue.FromObject(s.Realm.GlobalThis) };
-            JsValue v = Vm.RunEntry(e._agent, frame);
-            e.DrainJobs();
+            var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
+            JsValue v = Vm.RunEntry(_agent, frame);
+            DrainJobs();
             return v;
         }, cancellationToken, realm);
     }

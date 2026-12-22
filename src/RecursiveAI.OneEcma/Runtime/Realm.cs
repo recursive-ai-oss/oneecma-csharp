@@ -5,8 +5,9 @@ namespace RecursiveAI.OneEcma;
 /// <summary>A realm (ECMA-262 9.3): the intrinsics, the global object and the global lexical declarations.</summary>
 internal sealed partial class Realm
 {
-    private Dictionary<(JsObject, int), Shape>? _fnShapes;
-    private Dictionary<(FunctionCode, int), JsArray>? _templates;
+    // Keys are objects and values arrays or objects: the framework has that dictionary code precompiled, unlike one over tuples.
+    private Dictionary<JsObject, Shape?[]>? _fnShapes;
+    private Dictionary<TemplateSite, JsArray>? _templates;
     private Dictionary<string, Cell>? _globalLexicals;
     private Dictionary<string, ModuleRecord>? _modules;
     private IntrinsicTable? _intrinsics;
@@ -131,12 +132,13 @@ internal sealed partial class Realm
     /// <summary>The shape of a new function object: length, name and (variant 1 or 2) prototype, cached per prototype.</summary>
     internal Shape FunctionShape(JsObject proto, int variant)
     {
-        if (_fnShapes is not null && _fnShapes.TryGetValue((proto, variant), out Shape? s))
+        Shape?[]? variants = null;
+        if (_fnShapes is not null && _fnShapes.TryGetValue(proto, out variants) && variants[variant] is { } cached)
         {
-            return s;
+            return cached;
         }
 
-        s = Shape.RootFor(proto).Add("length", PropFlags.Configurable).Add("name", PropFlags.Configurable);
+        Shape s = Shape.RootFor(proto).Add("length", PropFlags.Configurable).Add("name", PropFlags.Configurable);
         if (variant == 1)
         {
             s = s.Add("prototype", PropFlags.Writable);
@@ -152,13 +154,18 @@ internal sealed partial class Realm
             s = s.Add("prototype", PropFlags.Writable | PropFlags.Accessor);
         }
 
-        (_fnShapes ??= new())[(proto, variant)] = s;
+        if (variants is null)
+        {
+            (_fnShapes ??= new())[proto] = variants = new Shape?[4];
+        }
+
+        variants[variant] = s;
         return s;
     }
 
-    internal JsArray GetTemplateObject(FunctionCode code, int site, TemplateSite t)
+    internal JsArray GetTemplateObject(TemplateSite t)
     {
-        if (_templates is not null && _templates.TryGetValue((code, site), out JsArray? a))
+        if (_templates is not null && _templates.TryGetValue(t, out JsArray? a))
         {
             return a;
         }
@@ -174,7 +181,7 @@ internal sealed partial class Realm
         FreezeArray(raw);
         cooked.DefineDirect("raw", JsValue.FromObject(raw), PropFlags.None);
         FreezeArray(cooked);
-        (_templates ??= new())[(code, site)] = cooked;
+        (_templates ??= new())[t] = cooked;
         return cooked;
     }
 

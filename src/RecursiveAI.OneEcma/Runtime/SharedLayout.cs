@@ -16,7 +16,7 @@ internal sealed class SharedLayout
 
     internal readonly PropertyKey[] Keys;
     internal readonly PropFlags[] Flags;
-    private Dictionary<PropertyKey, int>? _index;
+    private Dictionary<object, int>? _index;
 
     internal SharedLayout(PropertyKey[] keys, PropFlags[] flags)
     {
@@ -43,16 +43,16 @@ internal sealed class SharedLayout
     /// <summary>The slot of <paramref name="key"/>, built once per process on the first lookup that needs it.</summary>
     internal bool TryGet(PropertyKey key, out int slot)
     {
-        Dictionary<PropertyKey, int> index = _index ?? BuildIndex();
-        return index.TryGetValue(key, out slot);
+        Dictionary<object, int> index = _index ?? BuildIndex();
+        return index.TryGetValue(key.Ref, out slot);
     }
 
-    private Dictionary<PropertyKey, int> BuildIndex()
+    private Dictionary<object, int> BuildIndex()
     {
-        var m = new Dictionary<PropertyKey, int>(Keys.Length, PropertyKeyComparer.Instance);
+        var m = new Dictionary<object, int>(Keys.Length);
         for (int i = 0; i < Keys.Length; i++)
         {
-            m[Keys[i]] = i;
+            m[Keys[i].Ref] = i;
         }
 
         return Interlocked.CompareExchange(ref _index, m, null) ?? m;
