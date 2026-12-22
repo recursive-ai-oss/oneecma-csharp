@@ -690,7 +690,7 @@ public sealed partial class Parser
                     e = Fin(new MemberExpression { Object = e, Property = prop }, idst);
                 }
 
-                if (AtPunct("<"))
+                if (AtPunct("<") && AfterTypeList(_t) is { } next && next.IsPunct("("))
                 {
                     decTypeArgs = Try(() => { var l = ParseTypeArguments(); return AtPunct("(") ? l : null; }) ?? [];
                 }

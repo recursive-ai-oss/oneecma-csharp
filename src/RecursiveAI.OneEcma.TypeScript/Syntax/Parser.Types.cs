@@ -247,7 +247,7 @@ public sealed partial class Parser
     private TypeNode ParseType(bool noCond = false)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (++_depth > 300)
+        if (++_depth > MaxNesting)
         {
             _depth--;
             Error("Type nesting too deep.");

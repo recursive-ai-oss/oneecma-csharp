@@ -43,6 +43,72 @@ public class TextRegionTests
     [InlineData("a<b<c>> (/>/)", ".........rrr.")]
     public void Regions(string source, string expected) => Assert.Equal(expected, Mask(source));
 
+    // what can stand before a statement that begins with a regular expression
+    [Theory]
+    [InlineData("")]
+    [InlineData("if (a) ")]
+    [InlineData("if(a)")]
+    [InlineData("if (a) // c\n")]
+    [InlineData("if (f(x)) ")]
+    [InlineData("if (a) {} else ")]
+    [InlineData("if (a) x = 1; else ")]
+    [InlineData("while (a) ")]
+    [InlineData("for (;;) ")]
+    [InlineData("for await (const x of y) ")]
+    [InlineData("with (a) ")]
+    [InlineData("do ", " while (c);")]
+    [InlineData("{} ")]
+    [InlineData("if (a) { b() } else { c() } ")]
+    [InlineData("function f() {} ")]
+    [InlineData("function f(): void {} ")]
+    [InlineData("function f(): string | void {} ")]
+    [InlineData("function f(): () => void {} ")]
+    [InlineData("function f(): { a: 1 } {} ")]
+    [InlineData("class A { m(): void {} n() { ", " } }")]
+    [InlineData("switch (x) { default: {} ", " }")]
+    [InlineData("const f = () => {\n}\n")]
+    [InlineData("a.then(() => { if (b) ", " })")]
+    [InlineData("x = `${() => { if (a) ", " }}`")]
+    [InlineData("out: for (;;) { break out\n", " }")]
+    [InlineData("out: for (;;) { continue out\n", " }")]
+    [InlineData("import x from \"y\"\n")]
+    [InlineData("import 'y'\n")]
+    [InlineData("export * from \"y\"\n")]
+    public void A_statement_can_begin_with_a_regular_expression(string before, string after = "")
+    {
+        // the '<' would open a type argument list, and so change the reading, were the '/' a division
+        string source = before + "/</.test(b);" + after;
+        var expected = LexerRegions.Of(source);
+        Assert.NotNull(expected);
+        Assert.Equal(TextRegion.RegularExpression, expected[before.Length + 1]);
+        string letters = string.Concat(expected.Select(Letter));
+        for (int split = 0; split <= source.Length; split++)
+        {
+            var scanner = new TextRegionScanner();
+            scanner.Append(source.AsSpan(0, split));
+
+            // what has arrived is already right, but for a '/' with nothing after it yet
+            for (int i = 0; i < split; i++)
+            {
+                Assert.True((i == split - 1 && source[i] == '/') || scanner.RegionAt(i) == expected[i], $"split {split}, offset {i}: {scanner.RegionAt(i)}");
+            }
+
+            scanner.Append(source.AsSpan(split));
+            Assert.Equal(letters, string.Concat(Enumerable.Range(0, source.Length).Select(i => Letter(scanner.RegionAt(i)))));
+        }
+    }
+
+    // and where a '/' after a bracket or a brace divides
+    [Theory]
+    [InlineData("x = f(a) / 2 / 1;")]
+    [InlineData("x = (a) / 2 / 1;")]
+    [InlineData("x = obj.if(a) / 2 / 1;")]
+    [InlineData("x = {} / 2 / 1;")]
+    [InlineData("x = { a: {} } / 2 / 1;")]
+    [InlineData("x = a.from / 2 / 1;")]
+    [InlineData("x = void {} / 2 / 1;")]
+    public void Division_is_not_a_regular_expression(string source) => Assert.Equal(new string('.', source.Length), Mask(source));
+
     [Theory]
     [InlineData("print(\"", TextRegion.String)]
     [InlineData("print(\"a\")", TextRegion.Code)]

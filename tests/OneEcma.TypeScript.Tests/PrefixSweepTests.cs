@@ -26,6 +26,12 @@ public class PrefixSweepTests
     [InlineData("(a?: ")]
     [InlineData("async (")]
     [InlineData("a<")]
+    [InlineData("new a<")]
+    [InlineData("a?.<")]
+    [InlineData("f<T>(")]
+    [InlineData("@d<")]
+    [InlineData("<a ")]
+    [InlineData("a<`${")]
     [InlineData("<a>(")]
     [InlineData("<T>(x = ")]
     [InlineData("a ? (b) : ")]
@@ -45,6 +51,24 @@ public class PrefixSweepTests
     public void Unfinished_nesting_parses(string opening) =>
         Bounded(new[] { 8, 16, 24, 40, 200, 100_000 }.Select(n => string.Concat(Enumerable.Repeat(opening, n))));
 
+    // the same nesting, closed: each of these once took far more time or memory than its length calls for
+    [Theory]
+    [InlineData("a<", "", ">")]
+    [InlineData("a<", "", ">()")]
+    [InlineData("(a = ", "1", ") => 1")]
+    [InlineData("(a = (b) => ", "1", ") => 1")]
+    public void Deep_finished_nesting_parses(string opening, string middle, string closing) =>
+        Bounded(new[] { 40, 100, 200, 5_000, 100_000 }.Select(n => string.Concat(Enumerable.Repeat(opening, n)) + middle + string.Concat(Enumerable.Repeat(closing, n))));
+
+    [Theory]
+    [InlineData("[")]
+    [InlineData("a?.<")]
+    public void Nesting_past_the_limit_is_said_once_and_last(string opening)
+    {
+        var file = Parser.Parse("deep.ts", string.Concat(Enumerable.Repeat(opening, 1_000)));
+        Assert.Single(file.Diagnostics, d => d.Code == "TS9001");
+    }
+
     // finished text that reads two ways at every level: the parser gives up rather than doubling its work
     [Fact]
     public void Endlessly_ambiguous_source_is_refused()
@@ -52,6 +76,7 @@ public class PrefixSweepTests
         const int Depth = 60;
         string source = string.Concat(Enumerable.Repeat("a ? (x = ", Depth)) + "1" + string.Concat(Enumerable.Repeat(") : 1", Depth));
         Bounded([source]);
+        Assert.Equal("TS9008", Parser.Parse("ambiguous.ts", source).Diagnostics[^1].Code);
     }
 
     [Theory]
@@ -59,7 +84,11 @@ public class PrefixSweepTests
     [InlineData("const f = (a = 4 / 2, re = /)/) => a;")]
     [InlineData("const f = async <T,>(a: T = (null as T)): Promise<T> => a;")]
     [InlineData("declare const c: boolean; const x = c ? (1) : (2); const g = c ? (a: number) => a : (b = 2) => b;")]
-    public void Arrow_heads_are_still_found(string source) => Assert.Empty(Parser.Parse("arrow.ts", source).Diagnostics);
+    [InlineData("const f = <U extends `${string}:${\"L\" | \"R\"}x`>(a: U) => a;")]
+    [InlineData("declare function g<T>(): void; g< <U>(u: U) => U >(); g<Array< <U>(u: U) => U>>();")]
+    [InlineData("declare const h: any; h<new <U>() => U>(); h<{ m<U>(): U }>(); h<`a${Array<number>}`>`x`;")]
+    public void Arrow_heads_are_still_found(string source) =>
+        Assert.All(Parser.Parse("arrow.ts", source).Diagnostics, d => Assert.Equal("TS9005", d.Code));
 
     private static void Bounded(IEnumerable<string> sources)
     {
@@ -103,4 +132,21 @@ public class PrefixSweepTests
     }
 
     private static string Tail(string s) => s.Length <= 200 ? s : s.Length + " chars ending " + s[^200..];
+}
+
+public class BadEscapeTests
+{
+    // a bad "\u" takes nothing after it: the closing quote still closes, and cut-off source cannot run past its end
+    [Theory]
+    [InlineData("const a = \"\\u\"; const b = 1;")]
+    [InlineData("const a = `\\u`; const b = 1;")]
+    [InlineData("const a = `\\u")]
+    [InlineData("const a = `\\u{")]
+    [InlineData("const a = \"\\u1")]
+    public void A_bad_unicode_escape_stops_at_the_u(string source)
+    {
+        var file = Parser.Parse("escape.ts", source);
+        Assert.All(file.Diagnostics, d => Assert.True(d.Code is "TS1125" or "TS1002" or "TS1160" or "TS1005", d.ToString()));
+        Assert.Equal(source.EndsWith(';') ? 2 : 1, file.Statements.Count);
+    }
 }

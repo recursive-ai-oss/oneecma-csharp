@@ -17,28 +17,54 @@ public sealed partial class Parser
             return known;
         }
 
-        var saved = _lx.Save();
-        int diagnostics = _diags.Count;
-        if (open.Start != _t.Start)
+        int paren = open.Start;
+        if (open.IsPunct("<"))
         {
-            Look();
+            paren = AfterTypeList(open) is { } next && next.IsPunct("(") ? next.Start : -1;
+            if (paren >= 0 && !_arrowHeads.ContainsKey(paren))
+            {
+                ReadAhead(AfterTypeList(open)!.Value, MatchParentheses);
+            }
         }
-
-        int paren = open.IsPunct("<") ? SkipTypeParameters() : open.Start;
-        if (paren >= 0 && !_arrowHeads.ContainsKey(paren))
+        else
         {
-            MatchParentheses(paren);
+            ReadAhead(open, MatchParentheses);
         }
 
         bool answer = paren >= 0 && _arrowHeads[paren];
         _arrowHeads[open.Start] = answer;
+        return answer;
+    }
+
+    // for each '<' already matched: the token after its '>', or null when it has none that the parser could reach
+    private readonly Dictionary<int, Token?> _typeLists = [];
+
+    /// <summary>
+    /// The token after the '&gt;' that closes this '&lt;', or null when nothing closes it. Trying type arguments that
+    /// are never closed, or are followed by the wrong token, would read the same text again from every '&lt;' in it.
+    /// </summary>
+    private Token? AfterTypeList(Token open)
+    {
+        if (!_typeLists.ContainsKey(open.Start))
+        {
+            ReadAhead(open, MatchAngles);
+        }
+
+        return _typeLists[open.Start];
+    }
+
+    // runs a match from just past a token, leaving the lexer and the diagnostics as they were
+    private void ReadAhead(Token from, Action<int> match)
+    {
+        var saved = _lx.Save();
+        int diagnostics = _diags.Count;
+        _lx.Restore(new LexerState { Pos = from.End, Line = from.Line, LineStart = from.Start - from.Column + 1 });
+        match(from.Start);
         _lx.Restore(saved);
         if (_diags.Count > diagnostics)
         {
             _diags.RemoveRange(diagnostics, _diags.Count - diagnostics);
         }
-
-        return answer;
     }
 
     // reading ahead counts against the same allowance as reading
@@ -52,22 +78,116 @@ public sealed partial class Parser
         return _lx.Scan();
     }
 
-    // from just past '<' to just past the '(' after its '>'; where that '(' is, or -1
-    private int SkipTypeParameters()
+    // an open '<', bracket or template substitution ('$'), and how many type lists are nested inside it
+    private record struct Nest(char Kind, int Start, int Inside, bool AfterName = false);
+
+    // from just past a '<', recording the answer for it and for every '<' inside it, so no text is matched twice
+    private void MatchAngles(int start)
     {
-        for (int depth = 1; depth > 0;)
+        var open = new List<Nest> { new('<', start, 0, start != _t.Start || _prevWasName) };
+        int closed = -1; // a '<' whose '>' has just been read
+        bool reachable = false;
+        bool argumentsOfAName = false;
+        var previous = new Token { Text = "" };
+        for (; ; )
         {
             var t = Look();
-            if (t.Kind == TokenKind.EOF)
+            if (closed >= 0)
             {
-                return -1;
+                _typeLists[closed] = reachable ? t : null;
+                closed = -1;
+
+                // no type goes on with '(' after its arguments, so the lists around this one cannot be read either
+                while (argumentsOfAName && t.IsPunct("(") && open.Count > 0 && open[^1].Kind == '<')
+                {
+                    Abandon(open);
+                }
             }
 
-            depth += t.IsPunct("<") ? 1 : t.IsPunct("<<") ? 2 : t.IsPunct(">") ? -1 : 0;
+            if (open.Count == 0)
+            {
+                return;
+            }
+
+            // no type holds a '/', and reading one as division could run past what it is part of
+            if (t.Kind == TokenKind.EOF || t.IsPunct("/") || t.IsPunct("/="))
+            {
+                while (open.Count > 0)
+                {
+                    Abandon(open);
+                }
+
+                return;
+            }
+
+            if (t.IsPunct("<"))
+            {
+                // after a name these are its arguments; elsewhere they may be a function type's type parameters
+                bool named = previous.Kind == TokenKind.Identifier && !Reserved.Contains(previous.Text) && previous.Text is not ("is" or "keyof");
+                open.Add(new('<', t.Start, 0, named));
+            }
+            else if (t.IsPunct(">"))
+            {
+                if (open[^1].Kind == '<')
+                {
+                    closed = open[^1].Start;
+                    argumentsOfAName = open[^1].AfterName;
+                    int height = open[^1].Inside + 1;
+
+                    // ParseType refuses to nest further than this, so a deeper list can never be read
+                    reachable = height <= MaxNesting;
+                    Pop(open, height);
+                }
+            }
+            else if (t.IsPunct("(") || t.IsPunct("[") || t.IsPunct("{"))
+            {
+                open.Add(new(t.Text[0], t.Start, 0));
+            }
+            else if (t.Kind == TokenKind.Template && !t.IsTemplateTail)
+            {
+                open.Add(new('$', t.Start, 0));
+            }
+            else if (t.IsPunct(")") || t.IsPunct("]") || t.IsPunct("}") || t.IsPunct(";"))
+            {
+                while (open.Count > 0 && open[^1].Kind == '<')
+                {
+                    Abandon(open);
+                }
+
+                if (open.Count > 0 && !t.IsPunct(";"))
+                {
+                    bool substitution = open[^1].Kind == '$' && t.IsPunct("}");
+                    int inside = open[^1].Inside;
+                    if (substitution && !_lx.ScanTemplateContinuation(t).IsTemplateTail)
+                    {
+                        continue;
+                    }
+
+                    Pop(open, inside);
+                }
+            }
+
+            previous = t;
+        }
+    }
+
+    private void Abandon(List<Nest> open)
+    {
+        if (open[^1].Kind == '<')
+        {
+            _typeLists[open[^1].Start] = null;
         }
 
-        var paren = Look();
-        return paren.IsPunct("(") ? paren.Start : -1;
+        open.RemoveAt(open.Count - 1);
+    }
+
+    private static void Pop(List<Nest> open, int height)
+    {
+        open.RemoveAt(open.Count - 1);
+        if (open.Count > 0 && height > open[^1].Inside)
+        {
+            open[^1] = open[^1] with { Inside = height };
+        }
     }
 
     // from just past a '(', recording the answer for it and for every '(' inside it, so no text is matched twice
@@ -75,7 +195,7 @@ public sealed partial class Parser
     {
         var open = new Stack<int>([start]);
         var braces = new Stack<bool>(); // true for a template substitution
-        var previous = default(Token);
+        var previous = new Token { Text = "" };
         var t = Look();
         while (open.Count > 0)
         {

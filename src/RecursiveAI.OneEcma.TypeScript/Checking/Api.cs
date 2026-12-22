@@ -23,7 +23,10 @@ public interface ISymbolProvider
     bool TreatsKeysAsMembers(TypeSymbol owner) => false;
 }
 
-/// <summary>Where imported modules come from: files, a database, or anything else that has source text by path.</summary>
+/// <summary>
+/// Where imported modules come from: files, a database, or anything else that has source text by path. A program check
+/// reads the modules it imports before it locks the universe, so a host shared between threads must allow that.
+/// </summary>
 public interface IModuleHost
 {
     /// <summary>Resolves an import <c>specifier</c> written in the module at <c>fromPath</c> to a module path.</summary>
@@ -539,22 +542,23 @@ public sealed class ReplEnvironment
     /// </summary>
     internal CellResult CheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
+        // parsed before taking the gate: a slow parse must not hold up the other sessions of the universe
+        name ??= $"cell-{Interlocked.Increment(ref _cellCounter)}.ts";
+        var file = Parser.Parse(name, source, _universe.Extension);
         lock (_universe.Gate)
         {
-            return CheckCellCore(source, name, typeCheck, allowReturn, keepWithErrors, cancellationToken);
+            return CheckCellCore(file, name, typeCheck, allowReturn, keepWithErrors, cancellationToken);
         }
     }
 
-    private CellResult CheckCellCore(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
+    private CellResult CheckCellCore(SourceFileNode file, string name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
-        name ??= $"cell-{++_cellCounter}.ts";
         if (_host is not null && _modules.Any(kv => _host.TryGetSource(kv.Key, out var now) && now != kv.Value.File.File.Text))
         {
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
         var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken, TypeCheck = typeCheck };
-        var file = Parser.Parse(name, source, _universe.Extension);
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true) { AllowsReturn = allowReturn };
         session.Modules[name] = m;
         var module = new CheckedModule(m);
@@ -747,15 +751,52 @@ public static class ProgramChecker
     /// <summary>As the public overload; without <paramref name="typeCheck"/> the graph is only parsed and bound.</summary>
     internal static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
     {
+        string[] roots = [.. entries];
+        var parsed = ParseImports(universe, host, roots, cancellationToken);
         lock (universe.Gate)
         {
-            return CheckCore(universe, host, entries, symbols, typeCheck, cancellationToken);
+            return CheckCore(universe, host, roots, symbols, typeCheck, parsed, cancellationToken);
         }
     }
 
-    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
+    // parses what the entries import and export from before the gate is taken. A module reached some other way
+    // (`import()`), or whose source changes meanwhile, is parsed when the checker gets to it.
+    private static Dictionary<string, SourceFileNode> ParseImports(TypeUniverse universe, IModuleHost host, string[] entries, CancellationToken cancellationToken)
     {
-        var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken, TypeCheck = typeCheck };
+        var parsed = new Dictionary<string, SourceFileNode>();
+        var pending = new Queue<string>(entries);
+        while (pending.TryDequeue(out var path))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (parsed.ContainsKey(path) || !host.TryGetSource(path, out string text))
+            {
+                continue;
+            }
+
+            var file = Parser.Parse(path, text, universe.Extension);
+            parsed[path] = file;
+            foreach (var statement in file.Statements)
+            {
+                string? specifier = statement switch
+                {
+                    ImportDeclaration import => import.Source,
+                    ExportNamedDeclaration export => export.Source,
+                    ExportAllDeclaration all => all.Source,
+                    _ => null,
+                };
+                if (specifier is not null && host.TryResolve(path, specifier, out string resolved))
+                {
+                    pending.Enqueue(resolved);
+                }
+            }
+        }
+
+        return parsed;
+    }
+
+    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, string[] entries, ISymbolProvider? symbols, bool typeCheck, Dictionary<string, SourceFileNode> parsed, CancellationToken cancellationToken)
+    {
+        var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken, TypeCheck = typeCheck, Parsed = parsed };
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)
         {
