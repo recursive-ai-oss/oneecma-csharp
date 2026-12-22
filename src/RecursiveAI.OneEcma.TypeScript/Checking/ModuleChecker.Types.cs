@@ -870,7 +870,8 @@ internal sealed partial class ModuleChecker
                 type = Store.Error;
             }
 
-            if (p.IsRest && !TypeStore.IsRestType(type))
+            // `...args: infer A` stands for whatever the parameters are
+            if (p.IsRest && p.Type is not InferType && !TypeStore.IsRestType(type))
             {
                 Err("TS2370", "A rest parameter must be of an array type.", p);
             }

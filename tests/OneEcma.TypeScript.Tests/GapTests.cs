@@ -58,3 +58,23 @@ public class GapTests
         Assert.Equal("2,3,4,A,C", result.Value.AsString);
     }
 }
+
+public class VoidCallTests
+{
+    [Theory]
+    [InlineData("let open: () => void = () => {};\nnew Promise<void>(r => { open = r; });\nopen();")]
+    [InlineData("new Promise<void>(r => { const f = () => r(); f(); });")]
+    [InlineData("function f(a: number, b: void) {}\nf(1);")]
+    [InlineData("function f(a: number, b: string | void, c?: number) {}\nf(1);")]
+    [InlineData("class Box<T> { set(v: T): void {} }\nnew Box<void>().set();")]
+    public void A_trailing_void_parameter_may_be_left_out(string source) => C.Clean(source);
+
+    [Fact]
+    public void A_rest_parameter_may_be_inferred() => C.Clean("type Args<F> = F extends (...args: infer A) => unknown ? A : never;\nconst a: Args<(x: number) => void> = [1];");
+
+    [Theory]
+    [InlineData("function f(a: void, b: number) {}\nf();", "TS2554", 2)]
+    [InlineData("function f(a: number) {}\nf();", "TS2554", 2)]
+    [InlineData("let open: () => void = () => {};\nconst g: (n: number) => void = n => {};\nopen = g;", "TS2322", 3)]
+    public void Other_parameters_may_not(string source, string code, int line) => C.Fails(source, code, line);
+}
