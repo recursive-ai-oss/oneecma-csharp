@@ -790,6 +790,7 @@ internal sealed partial class ModuleChecker
                         var member = new MemberSymbol(name, () => Run(ctx, () => node.Type is null ? Store.Error : ResolveType(node.Type)))
                         {
                             IsOptional = ps.IsOptional, IsReadonly = ps.IsReadonly, Kind = MemberKind.Property, Doc = MemberDoc(ps.JsDoc, ps.Decorators), Span = ps.Span, Declaration = ps,
+                            OnCircular = () => CircularAnnotation(name, node.Span),
                         };
                         ml.RemoveAll(x => x.Name == name);
                         ml.Add(member);
@@ -866,6 +867,7 @@ internal sealed partial class ModuleChecker
                     gm?.ReturnType is { } rt ? ResolveType(rt) : ((sm?.Parameters is [var head, ..] ? head.Type : null) is { } pt ? ResolveType(pt) : Store.Error)))
                 {
                     Kind = MemberKind.Property, IsReadonly = sm is null, IsOptional = first.IsOptional, Doc = MemberDoc(first.JsDoc, first.Decorators), Span = first.Span, Declaration = first,
+                    OnCircular = () => CircularAnnotation(name, first.Span),
                 };
             }
 
@@ -875,6 +877,12 @@ internal sealed partial class ModuleChecker
 
         _ = at;
         return Store.NewObject(ml, calls, ctors, si, ni, outer);
+    }
+
+    private TypeSymbol CircularAnnotation(string name, SourceSpan span)
+    {
+        Err("TS2502", $"'{name}' is referenced directly or indirectly in its own type annotation.", span);
+        return Store.Error;
     }
 
     private static string? PropertyKeyName(Node name) => name switch

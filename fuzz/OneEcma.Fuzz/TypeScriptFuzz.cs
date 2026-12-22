@@ -3,6 +3,7 @@ using RecursiveAI.OneEcma.TypeScript.BrowserBundle;
 using RecursiveAI.OneEcma.TypeScript.Checking;
 using RecursiveAI.OneEcma.TypeScript.Lowering;
 using RecursiveAI.OneEcma.TypeScript.Schema;
+using RecursiveAI.OneEcma.TypeScript.Syntax;
 using TsParser = RecursiveAI.OneEcma.TypeScript.Syntax.Parser;
 
 namespace RecursiveAI.OneEcma.Fuzz;
@@ -52,6 +53,12 @@ internal static class TypeScriptFuzz
                 text += "\n" + StripFuzz.Mutate(corpus[rng.Next(corpus.Count)], rng);
             }
 
+            // hosts read source that is still arriving, so unfinished text is as common as whole files
+            if (rng.Next(3) == 0)
+            {
+                text = text[..rng.Next(text.Length + 1)];
+            }
+
             _current = text;
             Interlocked.Exchange(ref started, Stopwatch.GetTimestamp());
             // a universe keeps every type it has made, so a long run starts a fresh one now and then
@@ -82,6 +89,11 @@ internal static class TypeScriptFuzz
         long t0 = Stopwatch.GetTimestamp();
         try
         {
+            if (CheckRegions(text) is { } disagreement)
+            {
+                return disagreement;
+            }
+
             var file = TsParser.Parse("fuzz.ts", text);
             if (!file.HasErrors)
             {
@@ -110,6 +122,35 @@ internal static class TypeScriptFuzz
         }
 
         return Stopwatch.GetElapsedTime(t0).TotalSeconds > 10 ? "slow input" : null;
+    }
+
+    // the region scanner must say the same whether the text comes whole or in pieces
+    private static string? CheckRegions(string text)
+    {
+        var whole = new TextRegionScanner();
+        whole.Append(text);
+        var pieces = new TextRegionScanner();
+        for (int at = 0, size = 1; at < text.Length; at += size, size = (size % 7) + 1)
+        {
+            pieces.Append(text.AsSpan(at, Math.Min(size, text.Length - at)));
+
+            // a character settled once stays as it is
+            int settled = pieces.Length - 2;
+            if (settled >= 0 && pieces.RegionAt(settled) != whole.RegionAt(settled))
+            {
+                return $"region at {settled} changed as text arrived";
+            }
+        }
+
+        for (int i = 0; i <= text.Length; i += 1 + (text.Length / 500))
+        {
+            if (pieces.RegionAt(i) != whole.RegionAt(i))
+            {
+                return $"region at {i} differs between pieces and whole";
+            }
+        }
+
+        return null;
     }
 
     private static void Allow<TException>(Action action)

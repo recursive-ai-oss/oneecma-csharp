@@ -142,7 +142,7 @@ public sealed partial class Parser
 
                 Reset(m);
             }
-            else if (ap.IsPunct("(") || ap.IsPunct("<"))
+            else if ((ap.IsPunct("(") || ap.IsPunct("<")) && MayBeArrowHead(ap))
             {
                 return Try(() =>
                 {
@@ -163,11 +163,11 @@ public sealed partial class Parser
             {
                 case 2:
                     return ParseArrowRest(st, false);
-                case 1:
+                case 1 when MayBeArrowHead(_t):
                     return Try(() => ParseArrowRest(st, false));
             }
         }
-        else if (AtPunct("<"))
+        else if (AtPunct("<") && MayBeArrowHead(_t))
         {
             return Try(() => ParseArrowRest(st, false));
         }

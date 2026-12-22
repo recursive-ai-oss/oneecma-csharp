@@ -24,6 +24,8 @@ public sealed partial class Parser
     private bool _inGenerator;
     private bool _awaitKw = true; // `await` is a keyword at top level (REPL cells) and in async functions, an identifier in plain functions
     private int _depth;
+    // how many more tokens may be read; only text that is read over and over again runs out
+    private long _tokensLeft;
 
     private readonly TypeScriptExtension _extension;
 
@@ -33,6 +35,7 @@ public sealed partial class Parser
         _file = file;
         _lx = new Lexer(file.Text, _diags);
         _t = _lx.Scan();
+        _tokensLeft = 100_000 + (64L * file.Text.Length);
     }
 
     /// <summary>Parses a whole .ts file (module or script). Errors are in <see cref="SourceFileNode.Diagnostics"/>; <paramref name="extension"/> may reject syntax.</summary>
@@ -55,8 +58,9 @@ public sealed partial class Parser
         }
         catch (InsufficientExecutionStackException)
         {
-            // nesting deeper than the stack allows: a diagnostic at the token being read, not a crashed host
-            p.Error("The code is nested too deeply to parse.", "TS9001");
+            // nesting deeper than the stack allows, or too much backtracking: a diagnostic at the token being read, not a crashed host
+            p._suppress = 0;
+            p.Error(p._tokensLeft < 0 ? "The code is too ambiguous to parse in reasonable time." : "The code is nested too deeply to parse.", "TS9001");
         }
 
         return new SourceFileNode
@@ -73,6 +77,11 @@ public sealed partial class Parser
 
     private void Next()
     {
+        if (--_tokensLeft < 0)
+        {
+            throw new InsufficientExecutionStackException();
+        }
+
         _prevEnd = _t.End;
         _t = _lx.Scan();
     }

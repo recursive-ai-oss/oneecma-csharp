@@ -95,7 +95,7 @@ internal sealed class Lexer
 
     private static bool IsIdStart(char c) => c is '$' or '_' || char.IsLetter(c) || char.IsSurrogate(c) || (c > 127 && char.GetUnicodeCategory(c) == UnicodeCategory.LetterNumber);
 
-    private static bool IsIdPart(char c) => IsIdStart(c) || char.IsDigit(c) || c == '\u200c' || c == '\u200d' ||
+    internal static bool IsIdPart(char c) => IsIdStart(c) || char.IsDigit(c) || c == '\u200c' || c == '\u200d' ||
         (c > 127 && char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DecimalDigitNumber);
 
     private void Error(string code, string msg, int start, int line, int col) =>
