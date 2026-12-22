@@ -849,7 +849,11 @@ internal static partial class Vm
             return null;
         }
 
-        c.ChainFills++;
+        // Most sites on a loading page run once: the walk is recorded from the second time a site needs it.
+        if (c.ChainFills++ == 0)
+        {
+            return null;
+        }
 
         List<JsObject>? seen = null;
         for (JsObject? p = obj.Shape.Proto; p is not null; p = p.Shape.Proto)
@@ -1132,7 +1136,8 @@ internal static partial class Vm
         return true;
     }
 
-    private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8;
+    /// <summary>Whether an assignment site records this walk. Like a read it starts with the second one, so code that runs once records nothing.</summary>
+    private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8 && c.ChainFills++ > 0;
 
     /// <summary>Records <paramref name="hit"/> with the first <paramref name="walked"/> prototypes of its receiver shape as they are now.</summary>
     private static void RememberWalk(PropCache c, ChainHit hit, int walked)
@@ -1143,7 +1148,6 @@ internal static partial class Vm
             seen.Add(p);
         }
 
-        c.ChainFills++;
         hit.Watch(seen);
         Remember(c, hit);
     }
