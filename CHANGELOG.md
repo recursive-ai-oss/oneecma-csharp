@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **Budgets per host entry.** `ScriptEngine.RunWithBudget` and `RunWithBudgetAsync` run one piece of work with the full fuel and wall-clock limits and, with `freshAllocation`, a new allocation count, then restore what applied before. Long-lived engines no longer die from the lifetime totals. Replay opens the same budgets and stops at the same places (record log tags 36 to 38 and `CallbackEnd` value 2, additive). Hosts that do not call them see no change. See `docs/runtime.md`.
 - **Programs built as syntax trees.** `SyntaxFactory` builds a `Program` from syntactic inputs only; `ScriptEngine.Evaluate(Program, SourceText)`, `EvaluateAsyncBody`, `Check`, `JsRealm.Evaluate` and `HostModule`/`InMemoryModuleHost.Add` with a tree run it with spans in the caller's original text. The engine analyzes the tree directly (scope analysis and every early error run over the tree itself; no JavaScript text is written or parsed) and refuses a malformed one with a report. See `docs/syntax-trees.md`.
 - **Host data** on function, class and class-member nodes (`HostData`), read back with `JsRealm.TryGetHostData` and `JsRealm.TryGetClassMembers`.
 - **Async script cells:** `ScriptEngine.EvaluateCell` (text or tree) runs a cell as an async function body whose declarations persist in the global environment.
