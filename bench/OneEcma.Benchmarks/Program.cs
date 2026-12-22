@@ -40,6 +40,13 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 2 && args[0] == "load")
+        {
+            // Load cost of large scripts: load <file>...
+            LoadMeasure.Run(args[1..], 7);
+            return;
+        }
+
         if (args.Length == 1 && args[0] == "alloc")
         {
             // Bytes allocated by parse, parse + compile and a whole fresh-engine evaluation, per row, after a warm-up.

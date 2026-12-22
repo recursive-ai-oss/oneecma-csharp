@@ -34,7 +34,7 @@ public class ParseCompileBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        _source = Script == "realistic" ? Realistic : Script == "startup" ? "1 + 1;" : BundleWorkloads.All().First(x => x.Name == Script).Source;
+        _source = File.Exists(Script) ? File.ReadAllText(Script) : Script == "realistic" ? Realistic : Script == "startup" ? "1 + 1;" : BundleWorkloads.All().First(x => x.Name == Script).Source;
         Console.WriteLine($"{Script}: {_source.Length} chars");
     }
 

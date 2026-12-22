@@ -10,6 +10,9 @@
 #   Octane              the published benchmark programs only, file by file at a pinned commit;
 #                        their licences are in each file's header
 #
+# Large bundles for measuring how fast source loads (`load` in the benchmark program): monaco-editor
+# 0.52.2 (MIT), mermaid 11.4.1 (MIT), echarts 5.6.0 (Apache-2.0), three 0.160.1 (MIT), d3 7.9.0 (ISC).
+#
 # Destination: $ONEECMA_BENCH_INPUTS if set, else ${ONEECMA_HOME:-$HOME/oneecma}/bench-inputs.
 set -euo pipefail
 dest="${ONEECMA_BENCH_INPUTS:-${ONEECMA_HOME:-$HOME/oneecma}/bench-inputs}"
@@ -22,6 +25,11 @@ entries=(
   "react 19.3.1 56936913918dcf1f7a6fe58784e79df54b18200a88655ce809cf5e9c4ef871aa"
   "react-dom 19.3.1 8b49975821eec6311e00d2b3f4b8337923253c876517388a33f9839c61ab262e"
   "preact 11.0.2 b9dca8d7eb0e758a65fb2f9e41cf284142065b6d6337a3367d15c906a6f892dc"
+  "monaco-editor 0.52.2 c280cdcf0b0c13d1a2bf01af958d4387ed06d7f6c918401d00c4adcae1bc72b6"
+  "mermaid 11.4.1 ec7b61b391aaa24bf666fd20e48d0a626eeb4a95b95bc6b3016a122d7f0bc2af"
+  "echarts 5.6.0 e1b82487dd7f8d9f0438eec1f1433051148e0095ac7a15d4db890afda45cf610"
+  "three 0.160.1 d462f9bb4a53d0a75f5ebba49ec1c69847f166cd1bd6cbfdd98ce0b5b7988609"
+  "d3 7.9.0 7e36605710a2ba54846797c8c6d888911341b215ae53257dc32a49a0b824355e"
   "scheduler 0.28.0 302995d590e3c0a11eeb40d1d0f299c1df1800135d599d85cdd5faeb614f32d6"
   "vue 3.5.48 2c712a9044916d182c210200db6d548ba487c602f6ebb186ef8bc2111aaf85a0"
   "marked 18.4.2 87595069257039c0e0930d33d33db2a85dc94fe90035d3ee177832425b99d9df"
