@@ -112,8 +112,24 @@ internal sealed class Shape
     /// </summary>
     internal Shape Reissue() => new(this);
 
-    /// <summary>On the root shape of a prototype: the most properties an object built from it has been seen to need, to size the next one.</summary>
+    /// <summary>
+    /// On the root shape of a prototype: the length of the longest chain of ordinary shapes grown from it, to size the slots of the next
+    /// object. Object.prototype's and Function.prototype's roots serve unrelated objects, so they remember nothing.
+    /// </summary>
     internal int SlotHint;
+
+    /// <summary>Most slots allocated ahead on the strength of <see cref="SlotHint"/>.</summary>
+    private const int MaxSlotHint = 64;
+
+    private Shape Child(PropertyKey key, PropFlags flags)
+    {
+        if (Count < MaxSlotHint && Proto is { } proto && proto is not (ObjectPrototypeObject or FunctionPrototypeObject) && proto.ChildRoot is { } root && root.SlotHint <= Count)
+        {
+            root.SlotHint = Count + 1;
+        }
+
+        return new Shape(this, key, flags, null, false);
+    }
 
     private string[]? _plain;
     private bool _notPlain;
@@ -467,7 +483,7 @@ internal sealed class Shape
         {
             if (_firstNext is null)
             {
-                return _firstNext = new Shape(this, key, flags, null, false);
+                return _firstNext = Child(key, flags);
             }
 
             if (_firstNext.Flags == flags && _firstNext.Key.Equals(key))
@@ -480,7 +496,7 @@ internal sealed class Shape
 
         if (!_transitions.TryGetValue(key.Ref, out Shape? head))
         {
-            next = new Shape(this, key, flags, null, false);
+            next = Child(key, flags);
             _transitions[key.Ref] = next;
             return next;
         }
@@ -493,7 +509,8 @@ internal sealed class Shape
             }
         }
 
-        next = new Shape(this, key, flags, null, false) { _sameKey = head._sameKey };
+        next = Child(key, flags);
+        next._sameKey = head._sameKey;
         head._sameKey = next;
         return next;
     }

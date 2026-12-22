@@ -432,12 +432,9 @@ public class JsObject
         JsValue.Copy(ref Slots[slot], value);
     }
 
-    /// <summary>Most slots allocated ahead on the strength of <see cref="Shape.SlotHint"/>.</summary>
-    private const int MaxSlotHint = 64;
-
     /// <summary>
-    /// Makes room for slot <paramref name="slot"/>. Objects built by one constructor share a root shape, which remembers how far they
-    /// grew so the next one allocates its slots once. Object.prototype's root serves every unrelated object, so it remembers nothing.
+    /// Makes room for slot <paramref name="slot"/>. Objects built by one constructor share a root shape, which knows how many properties
+    /// the longest of them has reached (see <see cref="Shape.SlotHint"/>), so the next one allocates its slots once and no larger.
     /// </summary>
     private void GrowSlots(int slot, Shape before)
     {
@@ -447,12 +444,7 @@ public class JsObject
             return;
         }
 
-        bool first = Slots.Length == 0;
         Array.Resize(ref Slots, Math.Max(4, Slots.Length * 2));
-        if (!first && !Shape.IsDictionary && Shape.Count <= MaxSlotHint && Shape.Proto is { } proto && proto is not ObjectPrototypeObject && proto.ChildRoot is { } shared)
-        {
-            shared.SlotHint = Math.Max(shared.SlotHint, Math.Min(MaxSlotHint, Slots.Length));
-        }
     }
 
     /// <summary>Overwrites an existing own property with the (complete) descriptor, changing attributes if needed.</summary>
