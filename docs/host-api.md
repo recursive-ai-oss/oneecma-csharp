@@ -244,6 +244,11 @@ it was made under.
 
 - The previous value comes back when a job ends, also when it throws, hits a limit or is interrupted, and when an outermost entry call ends.
 - The host may set `JobContext`, for example around an entry call. Work set up during the call is captured while it is current.
+- A context also flows with .NET's `ExecutionContext`, so code that a script call started (a host method's continuation, a task or timer it
+  created) still has that script's context, and an entry call made there runs under it. Setting `JobContext` replaces it, but only in the
+  .NET flow that sets it: a value set inside an `async` method is not seen by its caller. Set it in the method that makes the entry call,
+  right before the call. A host that enters the engine from such code on its own behalf can wrap the call in
+  `AsyncStackContext.Enter(null)`, which leaves behind everything that flowed in.
 - The hook runs on the engine's thread. It may read `JobContext` and `CaptureStack`. Running script or calling into the engine throws `InvalidOperationException`.
 - If the hook throws, the run ends with a `JsLimitException` of kind `LimitKind.JobContext` that script cannot catch, and the work being set up is discarded. Such a run cannot be replayed.
 - Script cannot see the value. Fuel and memory charges and the record log are the same with and without a hook. A replay has no host: it never calls the hook, and `JobContext` is null there.
@@ -254,7 +259,9 @@ it was made under.
 The value says who set work in motion, not where data came from. A function, a getter or a `then` method that one party installs on a
 shared object (`Object.prototype.then`, say) and another party later calls runs for the party that calls it, as it would synchronously.
 A host capability passed around as a value carries no author, so a registry or a stack of disposers that one party made and another
-fills or runs acts for the one who fills or runs it. Host code that stores a script function and calls it from an event of its own gets
+fills or runs acts for the one who fills or runs it. The same goes for built-ins that keep a function and call it later: `map`, `filter`, `flatMap` and the
+other lazy methods of `Iterator.prototype`, `defer` and `adopt` on `DisposableStack` and `AsyncDisposableStack`, bound functions and `Proxy`
+handlers run for whoever sets them off, not for whoever supplied the function. A host for which that matters has to wrap them. Host code that stores a script function and calls it from an event of its own gets
 the value current at that moment unless it captured one.
 
 ## Host-owned job queue

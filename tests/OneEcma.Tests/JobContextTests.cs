@@ -1,3 +1,8 @@
+using RecursiveAI.OneEcma.Syntax;
+using RecursiveAI.OneEcma.Test262;
+using RecursiveAI.OneEcma.Text;
+using Program = RecursiveAI.OneEcma.Syntax.Program;
+
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>The host's context follows who set asynchronous work in motion (<see cref="ScriptEngineOptions.CaptureJobContext"/>).</summary>
@@ -229,6 +234,32 @@ public sealed class JobContextTests
         var compiled = new World(configure: o => o.CompileThreshold = 1);
         compiled.Run(script);
         Assert.Equal(Sorted(expected), Sorted(compiled.Text));
+    }
+
+    // The program as a host with its own front end hands it over: a tree built in memory, never parsed by the engine that runs it.
+    private static Program Tree(string text, ParseGoal goal)
+    {
+        ParseResult parsed = JsParser.Parse(text, new ParseOptions { Goal = goal, FileName = "tree.ts" }, Ct);
+        Assert.False(parsed.HasErrors);
+        return (Program)TreeCopier.Copy(parsed.Program);
+    }
+
+    [Theory]
+    [MemberData(nameof(Paths))]
+    public void ACellBuiltAsATreeRunsUnderTheSameContexts(string name, string script, string expected)
+    {
+        Assert.NotEmpty(name);
+        foreach (bool hostQueue in new[] { false, true })
+        {
+            foreach (int threshold in new[] { 0, 1 })
+            {
+                var w = new World(hostQueue, o => o.CompileThreshold = threshold);
+                w.Engine.EvaluateCell(Tree(script, ParseGoal.AsyncFunctionBody), new SourceText(script, "cell.ts"), Ct);
+                w.Drain();
+                Assert.Equal(Sorted(expected), Sorted(w.Text));
+                Assert.Null(w.Engine.JobContext);
+            }
+        }
     }
 
     [Fact]
@@ -686,29 +717,34 @@ public sealed class JobContextTests
         export async function plain() { await Promise.resolve(); Promise.resolve().then(() => power('own')); }
         """;
 
+    public static TheoryData<string> Attacks =>
+    [
+        "run('x');",
+        "Promise.resolve('x').then(c => now(c));",
+        "Promise.resolve('x').then(now);",
+        "Promise.resolve().then(now.bind(null, 'x'));",
+        "Promise.resolve('x').then(power);",
+        "Promise.reject('x').catch(power);",
+        "Promise.resolve('x').finally(power.bind(null, 'x'));",
+        "Promise.resolve('x').then(new Proxy(power, {}));",
+        "Promise.prototype.then.call(Promise.resolve('x'), power);",
+        "(async () => { await 0; power('x'); })();",
+        "(async () => { try { await Promise.reject(1); } catch { power('x'); } })();",
+        "function down(n, f) { if (n === 0) f(); else down(n - 1, f); } (async () => { await 0; down(200, () => run('x')); })();",
+        "give(async f => { await 0; f('x'); });",
+        "give(f => Promise.resolve('x').then(f));",
+        "Promise.resolve({ then: power });",
+        "Promise.resolve({ then: power.bind(null, 'x') });",
+        "(async () => ({ then: power.bind(null, 'x') }))();",
+        "(async () => { await { then: power.bind(null, 'x') }; })();",
+        "class P extends Promise { static get [Symbol.species]() { return function (ex) { ex(power.bind(null, 'x'), () => {}); }; } } new P(r => r()).then(() => 1);",
+        "const then = Promise.prototype.then; Promise.prototype.then = function (a, b) { return then.call(this, power.bind(null, 'x'), b); }; chain(Promise.resolve()); Promise.prototype.then = then;",
+        "(async () => { await Array.fromAsync([1], power); })();",
+        "(async () => { for await (const x of ['x']) power(x); })();",
+    ];
+
     [Theory]
-    [InlineData("run('x');")]
-    [InlineData("Promise.resolve('x').then(c => now(c));")]
-    [InlineData("Promise.resolve('x').then(now);")]
-    [InlineData("Promise.resolve().then(now.bind(null, 'x'));")]
-    [InlineData("Promise.resolve('x').then(power);")]
-    [InlineData("Promise.reject('x').catch(power);")]
-    [InlineData("Promise.resolve('x').finally(power.bind(null, 'x'));")]
-    [InlineData("Promise.resolve('x').then(new Proxy(power, {}));")]
-    [InlineData("Promise.prototype.then.call(Promise.resolve('x'), power);")]
-    [InlineData("(async () => { await 0; power('x'); })();")]
-    [InlineData("(async () => { try { await Promise.reject(1); } catch { power('x'); } })();")]
-    [InlineData("function down(n, f) { if (n === 0) f(); else down(n - 1, f); } (async () => { await 0; down(200, () => run('x')); })();")]
-    [InlineData("give(async f => { await 0; f('x'); });")]
-    [InlineData("give(f => Promise.resolve('x').then(f));")]
-    [InlineData("Promise.resolve({ then: power });")]
-    [InlineData("Promise.resolve({ then: power.bind(null, 'x') });")]
-    [InlineData("(async () => ({ then: power.bind(null, 'x') }))();")]
-    [InlineData("(async () => { await { then: power.bind(null, 'x') }; })();")]
-    [InlineData("class P extends Promise { static get [Symbol.species]() { return function (ex) { ex(power.bind(null, 'x'), () => {}); }; } } new P(r => r()).then(() => 1);")]
-    [InlineData("const then = Promise.prototype.then; Promise.prototype.then = function (a, b) { return then.call(this, power.bind(null, 'x'), b); }; chain(Promise.resolve()); Promise.prototype.then = then;")]
-    [InlineData("(async () => { await Array.fromAsync([1], power); })();")]
-    [InlineData("(async () => { for await (const x of ['x']) power(x); })();")]
+    [MemberData(nameof(Attacks))]
     public void NarrowCodeGainsNothingThroughWhatRunsLater(string attack)
     {
         var w = new World();
@@ -725,6 +761,29 @@ public sealed class JobContextTests
         w.Engine.EvaluateModule("m.js", Ct);
         Assert.NotEmpty(used);
         Assert.All(used, parties => Assert.Contains("n", parties.Split(',')));
+    }
+
+    [Theory]
+    [MemberData(nameof(Attacks))]
+    public void NarrowCodeBuiltAsTreesGainsNothingEither(string attack)
+    {
+        foreach (int threshold in new[] { 0, 1 })
+        {
+            var w = new World(configure: o => o.CompileThreshold = threshold) { Capture = Parties };
+            var used = new List<string>();
+            w.Engine.DefineGlobalFunction("power", 1, (_, _) =>
+            {
+                used.Add(Parties(w.Engine));
+                return default;
+            });
+            string narrow = "import { run, now, give, chain } from 'b.js'; export function go() { " + attack + " }";
+            const string Cell = "const { go } = await import('n.js'); go();";
+            w.Host.Add("b.js", Tree(Broad, ParseGoal.Module), new SourceText(Broad, "b.js"))
+                .Add("n.js", Tree(narrow, ParseGoal.Module), new SourceText(narrow, "n.js"));
+            w.Engine.EvaluateCell(Tree(Cell, ParseGoal.AsyncFunctionBody), new SourceText(Cell, "cell.ts"), Ct);
+            Assert.NotEmpty(used);
+            Assert.All(used, parties => Assert.Contains("n", parties.Split(',')));
+        }
     }
 
     // Who resolves a promise does not become the author of what someone else had waiting on it.
