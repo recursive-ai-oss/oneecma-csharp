@@ -998,7 +998,7 @@ internal sealed partial class ModuleChecker
             sym.SetDeclaredType(tp);
             scope.Symbols[tp.Name!] = sym;
             scope.TypeParamsInScope = [.. scope.TypeParamsInScope, tp];
-            var template = m.Type is null ? Store.Any : ResolveType(m.Type);
+            var template = m.Type is null ? Store.Any : Deferred(() => ResolveType(m.Type));
             TypeSymbol? source = keyed;
             if (source is null && constraint.Kind == TypeKind.KeyOf)
             {

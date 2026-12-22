@@ -1169,6 +1169,12 @@ public sealed partial class TypeStore
             return Union(Enumerable.Range(least, obj.Types.Count - least + 1).Select(n => Literal((double)n)));
         }
 
+        if (obj.Kind == TypeKind.Intersection && index.Kind is TypeKind.String or TypeKind.Number)
+        {
+            var values = obj.Types.Select(o => EvaluateIndexedAccess(o, index)).OfType<TypeSymbol>().ToList();
+            return values.Count == 0 ? null : Intersection(values);
+        }
+
         if (index.Kind is TypeKind.StringLiteral)
         {
             var p = FindProperty(obj, (string)index.Value!);
@@ -1286,6 +1292,16 @@ public sealed partial class TypeStore
         return found.Any(p => !own.Contains(p));
     }
 
+    /// <summary>The names of the public properties a type declares, in declaration order.</summary>
+    private static List<string> DeclaredNames(TypeSymbol t)
+    {
+        var parts = t.Kind == TypeKind.Intersection ? t.Types : [t];
+        return parts.Where(p => p.Kind is TypeKind.Object or TypeKind.Interface or TypeKind.Class)
+            .SelectMany(p => AllMembers(p).Values)
+            .Where(m => !m.IsPrivateName && m.Access == AccessLevel.Public && !m.Name.StartsWith("@@", StringComparison.Ordinal))
+            .Select(m => m.Name).Distinct().ToList();
+    }
+
     private TypeSymbol? EvaluateMapped(MappedInfo info, IReadOnlyList<TypeSymbol> outer)
     {
         var constraint = info.Constraint;
@@ -1296,6 +1312,13 @@ public sealed partial class TypeStore
 
         var keys = Constituents(constraint);
         bool remap = info.NameType is not null;
+
+        // `keyof` a type with an index signature is just `string`, but mapping over that type keeps its declared properties too
+        if (info.Source is { IsGeneric: false, Kind: TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Intersection } over
+            && keys.Any(k => k.Kind == TypeKind.String))
+        {
+            keys = [.. DeclaredNames(over).Select(n => Literal(n)), .. keys];
+        }
 
         // homomorphic over an array or tuple: map the elements
         if (!remap && info.Source is { } src && !src.IsGeneric)

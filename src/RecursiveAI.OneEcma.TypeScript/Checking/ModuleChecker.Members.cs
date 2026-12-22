@@ -322,6 +322,12 @@ internal sealed partial class ModuleChecker
             return Store.Any;
         }
 
+        // a branded string or number indexes like the plain one
+        if (i.Kind == TypeKind.Intersection && i.Types.FirstOrDefault(x => x.IsLiteral || x.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral) is { } basic)
+        {
+            i = basic;
+        }
+
         if (i.Kind == TypeKind.StringLiteral && IsMemberKey(o, (string)i.Value!))
         {
             return PropertyOf(o, (string)i.Value!, ea.Index, ea, write: false);
@@ -416,7 +422,7 @@ internal sealed partial class ModuleChecker
                 return np.Type;
             }
         }
-        else if (i.Kind is TypeKind.String)
+        else if (i.Kind is TypeKind.String or TypeKind.TemplateLiteral)
         {
             if (ap.StringIndex is { } si)
             {
