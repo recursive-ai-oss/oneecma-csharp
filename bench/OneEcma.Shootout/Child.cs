@@ -17,9 +17,10 @@ internal sealed class OwnEngine : IEngine
 {
     private readonly ScriptEngine _engine;
 
-    public OwnEngine(ExecutionMode mode) => _engine = new ScriptEngine(new ScriptEngineOptions
+    public OwnEngine(ExecutionMode mode, bool compile = true) => _engine = new ScriptEngine(new ScriptEngineOptions
     {
         Mode = mode,
+        CompileHotCode = compile,
         ExplainErrors = false,
         Limits = new EngineLimits { Fuel = long.MaxValue, MaxAllocatedBytes = long.MaxValue },
     });
@@ -54,6 +55,7 @@ internal static class Child
     internal static IEngine Create(string name) => name switch
     {
         "oneecma" => new OwnEngine(ExecutionMode.Fast),
+        "oneecma-interpreted" => new OwnEngine(ExecutionMode.Fast, compile: false),
         "oneecma-friendly" => new OwnEngine(ExecutionMode.Friendly),
         "jint" => new JintEngine(),
         _ => throw new ArgumentException("unknown engine " + name),

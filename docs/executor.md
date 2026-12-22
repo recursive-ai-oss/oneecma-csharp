@@ -442,7 +442,7 @@ per million source characters.
 
 ## Compiled tier
 
-In fast mode, a function that has been called, or has looped, often enough (1,000 times) is translated from its bytecode to IL
+In fast mode, a function that has been called, or has looped, often enough (10,000 times) is translated from its bytecode to IL
 (`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
 where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
 

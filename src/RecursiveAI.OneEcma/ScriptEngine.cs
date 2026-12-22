@@ -117,7 +117,7 @@ public sealed partial class ScriptEngine
     public const string Version = "1.3.0";
 
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
-    internal static int DefaultCompileThreshold = 1000;
+    internal static int DefaultCompileThreshold = 10_000;
 
     /// <summary>Off in the test tools: compiled code then runs from the moment the threshold is reached.</summary>
     internal static bool DefaultCompileInBackground = true;

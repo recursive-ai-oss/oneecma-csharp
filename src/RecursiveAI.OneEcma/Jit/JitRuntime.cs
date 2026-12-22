@@ -139,7 +139,6 @@ internal static partial class Vm
 
         internal static double ToNumber(JsValue v) => Ops.ToNumber(v);
 
-        [MethodImpl(Inline)]
         internal static JsValue Neg(JsValue a)
         {
             if (a.IsNumber)
@@ -151,18 +150,14 @@ internal static partial class Vm
             return n.IsNumber ? JsValue.FromNumber(-n.Num) : JsValue.FromBigInt(BigMath.Neg((BigInteger)n.Ref!));
         }
 
-        [MethodImpl(Inline)]
         internal static JsValue ToNumeric(JsValue a) => a.IsNumber ? a : Ops.ToNumeric(a);
 
-        [MethodImpl(Inline)]
         internal static JsValue Inc(JsValue a) => a.IsNumber ? JsValue.FromNumber(a.Num + 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, 1));
 
-        [MethodImpl(Inline)]
         internal static JsValue Dec(JsValue a) => a.IsNumber ? JsValue.FromNumber(a.Num - 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
 
         // ---- bindings and scopes ----
 
-        [MethodImpl(Inline)]
         internal static void CheckLocal(JsValue v, FunctionCode fc, int name)
         {
             if (v.IsTdz)
@@ -176,10 +171,8 @@ internal static partial class Vm
         [MethodImpl(Inline)]
         internal static JsValue Tdz() => JsValue.Tdz;
 
-        [MethodImpl(Inline)]
         internal static JsValue LoadSlot(Frame f, int hops, int slot) => SlotRef(f.Env!, hops, slot);
 
-        [MethodImpl(Inline)]
         internal static JsValue LoadSlotChecked(Frame f, int hops, int slot)
         {
             Env e = f.Env!;
@@ -197,10 +190,8 @@ internal static partial class Vm
             return v;
         }
 
-        [MethodImpl(Inline)]
         internal static void StoreSlot(Frame f, int hops, int slot, JsValue v) => SlotRef(f.Env!, hops, slot) = v;
 
-        [MethodImpl(Inline)]
         internal static void StoreSlotChecked(Frame f, int hops, int slot, JsValue v)
         {
             Env e = f.Env!;
@@ -227,10 +218,8 @@ internal static partial class Vm
 
         internal static void CopyScope(Frame f) => f.Env = f.Env!.Copy();
 
-        [MethodImpl(Inline)]
         internal static JsValue LoadArg(Frame f, int i) => i < f.ArgCount ? f.ArgArr![f.ArgOff + i] : default;
 
-        [MethodImpl(Inline)]
         internal static JsValue LoadThis(Frame f)
         {
             JsValue t = f.ThisFrame.This;
@@ -248,7 +237,6 @@ internal static partial class Vm
 
         // ---- objects ----
 
-        [MethodImpl(Inline)]
         internal static JsValue GetProp(Agent ag, FunctionCode fc, JsValue o, int name, int cache)
         {
             if (o.Ref is JsObject obj)
@@ -279,7 +267,6 @@ internal static partial class Vm
             _ => Ops.GetV(o, new PropertyKey(fc.Names[name])),
         };
 
-        [MethodImpl(Inline)]
         internal static void SetProp(FunctionCode fc, JsValue o, JsValue v, int name, int cache)
         {
             if (o.Ref is JsObject obj && !obj.OverridesSet)
@@ -299,7 +286,6 @@ internal static partial class Vm
             }
         }
 
-        [MethodImpl(Inline)]
         internal static JsValue GetElem(JsValue o, JsValue k)
         {
             if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
@@ -472,7 +458,6 @@ internal static partial class Vm
             ag.Realm = f.Realm;
         }
 
-        [MethodImpl(Inline)]
         internal static JsValue Return(Frame f, JsValue rv)
         {
             if (f.IsConstruct)
