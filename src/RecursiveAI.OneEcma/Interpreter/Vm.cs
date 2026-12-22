@@ -817,7 +817,8 @@ internal static partial class Vm
                             break;
                         case Op.NewArray:
                             ag.Alloc(48);
-                            st[sp++] = JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype));
+                            // A is the element count of a literal without spread, else 0.
+                            st[sp++] = JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, ins.A));
                             break;
                         case Op.ArrayPush:
                             {

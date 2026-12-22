@@ -1173,6 +1173,11 @@ internal static partial class Vm
         {
             // The array's own iterator, unchanged: the steps of 23.1.5.2.1 without the iterator and its result objects. Nothing runs between
             // steps except a getter on a hole, so the length is read again each time just as the iterator reads it.
+            if (source.Dense is not null && source.Count == source.Length)
+            {
+                ArrayAlgo.Reserve(target, (long)target.Count + source.Count);
+            }
+
             for (long i = 0; i < source.Length; i++)
             {
                 JsValue element = source.TryGetDense((uint)i, out JsValue dense) ? dense : ArrayAlgo.Get(source, i);

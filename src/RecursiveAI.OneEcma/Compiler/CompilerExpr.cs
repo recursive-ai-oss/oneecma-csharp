@@ -1350,7 +1350,13 @@ internal sealed partial class Compiler
 
     private void ArrayLit(ArrayLiteral al)
     {
-        Emit(Op.NewArray);
+        bool spread = false;
+        foreach (Node? el in al.Elements.Iter())
+        {
+            spread |= el is SpreadElement;
+        }
+
+        Emit(Op.NewArray, spread ? 0 : al.Elements.Count);
         foreach (Node? el in al.Elements.Iter())
         {
             if (el is null)

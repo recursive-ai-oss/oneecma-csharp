@@ -1276,9 +1276,11 @@ internal static class Ops
 
         Agent.Current.Alloc(n * 16);
         var list = new JsValue[n];
+        var array = o as JsArray;
         for (long i = 0; i < n; i++)
         {
-            list[i] = o.Get(new PropertyKey(NumberToStr(i)));
+            // A dense element is an own data property, so it can be read without its key.
+            list[i] = array is not null && array.TryGetDense((uint)i, out JsValue element) ? element : o.Get(new PropertyKey(NumberToStr(i)));
         }
 
         return list;
