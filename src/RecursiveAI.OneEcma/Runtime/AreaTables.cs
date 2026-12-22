@@ -1,5 +1,3 @@
-using System.Collections.Frozen;
-
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -12,8 +10,10 @@ internal static partial class AreaTables
     // The indexes live in their own class so they are built after the generated lists, whatever order the files initialise in.
     private static class Index
     {
-        internal static readonly FrozenDictionary<string, int> GlobalRanks = BuildRanks();
-        internal static readonly FrozenDictionary<string, Area> Intrinsics = BuildIntrinsics();
+        // Values are integers, and the dictionaries ordinary ones: the framework has that code precompiled, while a frozen
+        // dictionary or an enum value is compiled by the runtime in every process.
+        internal static readonly Dictionary<string, int> GlobalRanks = BuildRanks();
+        internal static readonly Dictionary<string, int> Intrinsics = BuildIntrinsics();
     }
 
     /// <summary>The area that defines the global property <paramref name="name"/>.</summary>
@@ -33,13 +33,19 @@ internal static partial class AreaTables
     internal static int GlobalRank(string name) => Index.GlobalRanks.TryGetValue(name, out int rank) ? rank : -1;
 
     /// <summary>The area that creates the intrinsic named <paramref name="name"/> (such as <c>%Map.prototype%</c>).</summary>
-    internal static bool IntrinsicArea(string name, out Area area) => Index.Intrinsics.TryGetValue(name, out area);
+    internal static bool IntrinsicArea(string name, out Area area)
+    {
+        bool found = Index.Intrinsics.TryGetValue(name, out int value);
+        area = (Area)value;
+        return found;
+    }
 
     internal static IReadOnlyList<(string Name, Area Area)> GlobalOrder => GlobalList;
 
-    internal static IEnumerable<KeyValuePair<string, Area>> IntrinsicAreas => Index.Intrinsics;
+    internal static IEnumerable<KeyValuePair<string, Area>> IntrinsicAreas =>
+        Index.Intrinsics.Select(p => KeyValuePair.Create(p.Key, (Area)p.Value));
 
-    private static FrozenDictionary<string, int> BuildRanks()
+    private static Dictionary<string, int> BuildRanks()
     {
         var d = new Dictionary<string, int>(GlobalList.Length, StringComparer.Ordinal);
         for (int i = 0; i < GlobalList.Length; i++)
@@ -47,17 +53,17 @@ internal static partial class AreaTables
             d[GlobalList[i].Name] = i;
         }
 
-        return d.ToFrozenDictionary(StringComparer.Ordinal);
+        return d;
     }
 
-    private static FrozenDictionary<string, Area> BuildIntrinsics()
+    private static Dictionary<string, int> BuildIntrinsics()
     {
-        var d = new Dictionary<string, Area>(IntrinsicList.Length, StringComparer.Ordinal);
+        var d = new Dictionary<string, int>(IntrinsicList.Length, StringComparer.Ordinal);
         foreach ((string name, Area area) in IntrinsicList)
         {
-            d[name] = area;
+            d[name] = (int)area;
         }
 
-        return d.ToFrozenDictionary(StringComparer.Ordinal);
+        return d;
     }
 }

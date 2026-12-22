@@ -395,7 +395,7 @@ internal static partial class Vm
                     st[sp++] = RegExpHook.Create(f.Realm, fc.Names[ins.A], fc.Names[ins.B]);
                     break;
                 case Op.TemplateObject:
-                    st[sp++] = JsValue.FromObject(f.Realm.GetTemplateObject(fc, ins.A, (TemplateSite)fc.Tables[ins.A]));
+                    st[sp++] = JsValue.FromObject(f.Realm.GetTemplateObject((TemplateSite)fc.Tables[ins.A]));
                     break;
                 case Op.SetFnNameKey:
                     SetFunctionNameFromKey(st[sp - 1], st[sp - 2], ins.A);

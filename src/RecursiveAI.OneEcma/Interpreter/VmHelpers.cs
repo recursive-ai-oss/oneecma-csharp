@@ -1894,6 +1894,7 @@ internal static partial class Vm
             PrivateNames = names,
             FileName = f.EvalOrigin(),
             LazyBodies = true,
+            LazySourceMinLength = ag.TreeThreshold(src.Length),
         };
         ParseResult pr = JsParser.Parse(src, opts);
         if (pr.HasErrors)

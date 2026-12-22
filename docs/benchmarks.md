@@ -300,6 +300,19 @@ A self-contained host can go further with `-p:PublishReadyToRunCrossgen2ExtraArg
 | vue | 1182 ms | 889 ms |
 | data-grid | 471 ms | 321 ms |
 
+What the engine still leaves to the runtime in a ReadyToRun process is, above all, framework generics over its own structs (`List<T>`, `Dictionary<K,V>`), which only `--opt-cross-module` compiles ahead. Where the engine could use a form the framework has precompiled (object keys, integer values, a class or its own struct instead of a tuple) it now does, which took a small server-rendering page from 440 to 332 methods compiled at run time. Fresh processes, ReadyToRun, median of 9, ms, indicative (Ryzen 9 7950X3D, 4 processors, shared machine, load about 20, .NET SDK 10.0.403):
+
+| Workload | Before | After | Peak memory before | after |
+|---|---:|---:|---:|---:|
+| react-ssr | 124 | 103 | 66 MB | 64 MB |
+| react-client | 403 | 384 | 151 MB | 147 MB |
+| preact-dom | 484 | 471 | 134 MB | 130 MB |
+| vue | 697 | 653 | 126 MB | 124 MB |
+| a site's 39 scripts, load | 223 | 201 | 102 MB | 101 MB |
+| a site's 54 scripts, load | 254 | 215 | 123 MB | 106 MB |
+
+On pages of many scripts, a sampling profile of the load shows the runtime preparing methods (type loading, binding of precompiled code, compiling) and garbage collection, not the engine's own work, as the largest shares after the engine; a host can lower the first by publishing with `--opt-cross-module` (below).
+
 ## Release 1.3.0 against 1.2.0
 
 Both releases were measured in one benchmark lease, one after the other, on the same machine: Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403 / runtime 10.0.14, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) was 1.4-6.1, sampled every 20 s. Each build ran its own benchmark project. The host API rows come from `HostApiBenchmarks`, which first shipped with 1.3.0. For the 1.2.0 column the same file was compiled against 1.2.0, without the `TryGetData` row, because that API is new. Ratios are against Jint, measured in the same run; lower is better.
