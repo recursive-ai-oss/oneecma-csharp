@@ -125,7 +125,7 @@ public class RunnerTests
     [InlineData(TypeCheckMode.Skip)]
     public void Source_that_does_not_parse_or_cannot_be_lowered_never_runs(TypeCheckMode mode)
     {
-        foreach (string broken in new[] { "export let x = ;", "namespace N { export const a = 1 }\nexport {}" })
+        foreach (string broken in new[] { "export let x = ;", "export let a = 1;\nbreak;" })
         {
             var runner = Runner(new() { ["main.ts"] = "import './lib';\nprint('ran');", ["lib.ts"] = broken }, mode);
             var thrown = Assert.Throws<TypeScriptException>(() => runner.RunModule("main.ts", Token));

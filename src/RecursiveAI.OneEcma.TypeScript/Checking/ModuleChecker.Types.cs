@@ -282,7 +282,11 @@ internal sealed partial class ModuleChecker
                     return Store.Error;
                 }
 
-                if (CurrentScope.LookupValue(id.Name) is { } vs)
+                if (CurrentScope.LookupAny(id.Name)?.Resolved().Namespace is not null)
+                {
+                    Err("TS2709", $"Cannot use namespace '{id.Name}' as a type.", id);
+                }
+                else if (CurrentScope.LookupValue(id.Name) is { } vs)
                 {
                     Err("TS2749", $"'{id.Name}' refers to a value, but is being used as a type here. Did you mean 'typeof {id.Name}'?", r);
                 }
@@ -361,6 +365,17 @@ internal sealed partial class ModuleChecker
             {
                 return null;
             }
+        }
+
+        if (left.Resolved().Namespace is { } space)
+        {
+            if (space.Exports.TryGetValue(qn.Right.Name, out var member))
+            {
+                return member;
+            }
+
+            Err("TS2694", $"Namespace '{left.Name}' has no exported member '{qn.Right.Name}'.", qn.Right);
+            return null;
         }
 
         var module = left.Resolved().NamespaceModule?.Invoke();

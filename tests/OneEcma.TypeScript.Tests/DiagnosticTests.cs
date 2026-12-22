@@ -11,39 +11,6 @@ public class DiagnosticTests
     }
 
     [Fact]
-    public void Namespace_block_is_rejected_with_its_line()
-    {
-        var d = Single("const a = 1;\n\nnamespace Foo.Bar {\n  export const x = 1;\n}\nconst b = 2;", "TS9001");
-        Assert.Equal((3, 1), (d.Line, d.Column));
-        Assert.Contains("namespace", d.Message);
-        Assert.Contains("line 3", d.Message);
-    }
-
-    [Fact]
-    public void Exported_namespace_and_module_blocks_are_rejected()
-    {
-        var f = T.Parse("export namespace A {}\nmodule B { }\ndeclare module 'x' { export const y: number; }\ndeclare module 'z';");
-        Assert.Equal([1, 2, 3, 4], f.Diagnostics.Where(d => d.Code == "TS9001").Select(d => d.Line));
-        Assert.Contains("module", f.Diagnostics[1].Message);
-    }
-
-    [Fact]
-    public void Code_after_a_rejected_namespace_still_parses_and_nothing_inside_leaks_errors()
-    {
-        var f = T.Parse("namespace N { export function f(): void { %%% } }\nlet ok = 1;\nlet bad = ;");
-        Assert.Equal(["TS9001", "TS1109"], f.Diagnostics.Select(d => d.Code));
-        Assert.Equal(3, f.Diagnostics[1].Line);
-    }
-
-    [Fact]
-    public void Declare_global_is_rejected()
-    {
-        var d = Single("export {};\ndeclare global {\n  interface Window { x: number }\n}", "TS9002");
-        Assert.Equal((2, 1), (d.Line, d.Column));
-        Assert.Contains("declare global", d.Message);
-    }
-
-    [Fact]
     public void Infer_in_conditional_type_is_rejected_at_the_infer_keyword()
     {
         var d = Single("type A = 1;\ntype R<T> = T extends Promise<infer U> ? U : never;", "TS9003");
@@ -58,13 +25,6 @@ public class DiagnosticTests
         Assert.Equal(["TS9005", "TS9003"], f.Diagnostics.Select(d => d.Code));
         Assert.Equal([1, 2], f.Diagnostics.Select(d => d.Line));
         Assert.Equal(1, f.Diagnostics.Count(d => d.Code == "TS9005"));
-    }
-
-    [Fact]
-    public void Using_declarations_are_rejected()
-    {
-        var f = T.Parse("using a = b();\nasync function f() { await using c = d(); }\nfor (using e of g) {}");
-        Assert.Equal([1, 2, 3], f.Diagnostics.Where(d => d.Code == "TS9007").Select(d => d.Line));
     }
 
     [Fact]
@@ -87,13 +47,6 @@ public class DiagnosticTests
     {
         var d = Single("type A = 1;\ntype B = `get${string}`;", "TS9005");
         Assert.Equal((2, 10), (d.Line, d.Column));
-    }
-
-    [Fact]
-    public void Commonjs_interop_forms_are_rejected()
-    {
-        var f = T.Parse("export = foo;\nimport x = require('y');\nexport import z = A.B;");
-        Assert.Equal([1, 2, 3], f.Diagnostics.Where(d => d.Code == "TS9006").Select(d => d.Line));
     }
 
     [Fact]

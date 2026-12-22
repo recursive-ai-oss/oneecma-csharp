@@ -50,6 +50,11 @@ internal sealed partial class Lowerer
                     return F.MemberExpression(F.Identifier(_enumName!, Sp(id)), F.StringLiteral(id.Name, Sp(id)), true, false, Sp(id));
                 }
 
+                if (id.NamespaceQualifier is { } space)
+                {
+                    return F.MemberExpression(F.Identifier(space.ObjectName, Sp(id)), F.Identifier(id.Name, Sp(id)), false, false, Sp(id));
+                }
+
                 return F.Identifier(id.Name, Sp(id));
             case LiteralExpression l:
                 return LowerLiteral(l);
@@ -144,6 +149,10 @@ internal sealed partial class Lowerer
                 return F.UnaryExpression(UnaryOpOf(u), Lower(u.Operand), Sp(u), true);
             case AwaitExpression aw:
                 return F.AwaitExpression(Lower(aw.Argument), Sp(aw), true);
+            case BinaryExpression { Operator: "&&" or "||" or "??" } logical:
+                // `??` may only sit beside `||` and `&&` in parentheses
+                var op = logical.Operator == "&&" ? Es.LogicalOp.And : logical.Operator == "||" ? Es.LogicalOp.Or : Es.LogicalOp.Coalesce;
+                return F.LogicalExpression(op, Lower(logical.Left), Lower(logical.Right), Sp(logical), true);
         }
 
         return Lower(pe.Expression);
@@ -379,7 +388,7 @@ internal sealed partial class Lowerer
     private static Es.Expression? GuardKey(Expression index) => StripTypes(index) switch
     {
         LiteralExpression { Kind: LiteralKind.String } l => F.StringLiteral(l.Value, Sp(l)),
-        Identifier id => F.Identifier(id.Name, Sp(id)),
+        Identifier { NamespaceQualifier: null } id => F.Identifier(id.Name, Sp(id)),
         _ => null,
     };
 
@@ -526,7 +535,7 @@ internal sealed partial class Lowerer
                     }
 
                 case ShorthandProperty sh:
-                    props.Add(F.Property(Es.PropertyKind.Init, F.Identifier(sh.Name.Name, Sp(sh.Name)), false, ShorthandValue(sh), _enumMembers is null || !_enumMembers.Contains(sh.Name.Name), Sp(sh)));
+                    props.Add(F.Property(Es.PropertyKind.Init, F.Identifier(sh.Name.Name, Sp(sh.Name)), false, ShorthandValue(sh), sh.Name.NamespaceQualifier is null && (_enumMembers is null || !_enumMembers.Contains(sh.Name.Name)), Sp(sh)));
                     break;
                 case SpreadElement sp:
                     props.Add(F.SpreadElement(Lower(sp.Expression), Sp(sp)));

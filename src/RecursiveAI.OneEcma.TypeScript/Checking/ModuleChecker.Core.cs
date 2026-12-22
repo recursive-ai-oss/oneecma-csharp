@@ -135,12 +135,57 @@ public sealed class CheckSession
 
     internal ModuleChecker? LoadFrom(string fromPath, string specifier)
     {
-        if (Host is null || !Host.TryResolve(fromPath, specifier, out string resolved))
+        var loaded = Host is not null && Host.TryResolve(fromPath, specifier, out string resolved) ? Load(resolved) : null;
+        return loaded ?? FindAmbientModule(specifier);
+    }
+
+    /// <summary>Names declared by <c>declare global</c> and <c>export as namespace</c>, visible to every module of this check.</summary>
+    internal Dictionary<string, Sym> Globals { get; } = [];
+
+    private readonly Dictionary<Scope, Scope> _globalScopes = [];
+
+    internal Scope GlobalsOver(Scope parent)
+    {
+        if (!_globalScopes.TryGetValue(parent, out var scope))
         {
-            return null;
+            _globalScopes[parent] = scope = new Scope(parent, symbols: Globals);
         }
 
-        return Load(resolved);
+        return scope;
+    }
+
+    private readonly Dictionary<string, ModuleChecker> _ambientModules = [];
+
+    internal ModuleChecker AmbientModule(string name)
+    {
+        if (!_ambientModules.TryGetValue(name, out var module))
+        {
+            var file = Parser.Parse(name, "", Universe.Extension);
+            _ambientModules[name] = module = new ModuleChecker(this, file, name, isLib: false, isCell: false);
+        }
+
+        return module;
+    }
+
+    private ModuleChecker? FindAmbientModule(string specifier)
+    {
+        if (_ambientModules.TryGetValue(specifier, out var exact))
+        {
+            return exact;
+        }
+
+        // `declare module "*.css"`
+        foreach (var (pattern, module) in _ambientModules)
+        {
+            int star = pattern.IndexOf('*', StringComparison.Ordinal);
+            if (star >= 0 && specifier.Length >= pattern.Length - 1
+                && specifier.StartsWith(pattern[..star], StringComparison.Ordinal) && specifier.EndsWith(pattern[(star + 1)..], StringComparison.Ordinal))
+            {
+                return module;
+            }
+        }
+
+        return null;
     }
 }
 
@@ -178,7 +223,7 @@ internal sealed partial class ModuleChecker
 
     public IReadOnlyList<Diagnostic> Diagnostics => _diags;
 
-    public Dictionary<string, Sym> ExportMap { get; } = [];
+    public Dictionary<string, Sym> ExportMap { get; private set; } = [];
 
     private readonly List<Func<ModuleChecker?>> _starExports = [];
 
@@ -297,10 +342,18 @@ internal sealed partial class ModuleChecker
         }
 
         _bound = true;
-        ModuleScope = new Scope(parent ?? (IsLib ? null : Session.Universe.GlobalScope), isFunction: true);
+        var outer = parent ?? (IsLib ? null : Session.Universe.GlobalScope);
+        ModuleScope = new Scope(IsLib || IsCell || outer is null ? outer : Session.GlobalsOver(outer), isFunction: true);
         _ctx = new Ctx { Scope = ModuleScope, Flow = Flow.Empty(), This = IsLib ? null : Store.Undefined };
         HoistVars(File.Statements, ModuleScope);
         BindStatements(File.Statements, ModuleScope, topLevel: true);
+        if (!IsCell && !IsLib && IsGlobalDeclarationFile)
+        {
+            foreach (var (name, sym) in ModuleScope.Symbols)
+            {
+                Session.Globals.TryAdd(name, sym);
+            }
+        }
     }
 
     private void BindStatements(IEnumerable<Statement> statements, Scope scope, bool topLevel)
@@ -323,7 +376,19 @@ internal sealed partial class ModuleChecker
         var boundFuncs = new HashSet<string>();
         foreach (var s in list)
         {
-            BindStatement(s, scope, topLevel, funcGroups, boundFuncs);
+            if (s is not NamespaceDeclaration)
+            {
+                BindStatement(s, scope, topLevel, funcGroups, boundFuncs);
+            }
+        }
+
+        // after the rest, so that a namespace finds the class, function or enum it merges with
+        foreach (var s in list)
+        {
+            if (s is NamespaceDeclaration n)
+            {
+                BindNamespaceDeclaration(n, scope, topLevel);
+            }
         }
     }
 
@@ -449,6 +514,15 @@ internal sealed partial class ModuleChecker
 
             case EnumDeclaration ed:
                 BindEnum(ed, scope, topLevel);
+                break;
+            case ImportAliasDeclaration ia:
+                BindImportAlias(ia, scope);
+                break;
+            case ExportAssignment xa:
+                BindExportAssignment(xa, scope);
+                break;
+            case NamespaceExportDeclaration nx:
+                BindNamespaceExport(nx);
                 break;
             case ExportNamedDeclaration en:
                 BindExportNamed(en, scope);
@@ -626,8 +700,8 @@ internal sealed partial class ModuleChecker
                     var sym = Declare(scope, id.Name, SymKind.Variable, declarator, isVar: kind == VariableKind.Var);
                     sym.Span = id.Span;
                     sym.HasValue = true;
-                    sym.IsConst = kind == VariableKind.Const;
-                    sym.Keyword = kind == VariableKind.Var ? "var" : kind == VariableKind.Let ? "let" : "const";
+                    sym.IsConst = kind is not (VariableKind.Var or VariableKind.Let);
+                    sym.Keyword = kind switch { VariableKind.Var => "var", VariableKind.Let => "let", VariableKind.Const => "const", VariableKind.Using => "using", _ => "await using" };
                     sym.Doc = stmt is null ? DocInfo.Empty : DocOf(stmt);
                     var ctx = _ctx with { Scope = scope };
                     sym.ValueThunk = () =>
@@ -846,7 +920,7 @@ internal sealed partial class ModuleChecker
             return Store.ArrayOf(Store.Unknown); // `const xs = []` : elements are unknown until typed
         }
 
-        return kind == VariableKind.Const ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
+        return kind is not (VariableKind.Var or VariableKind.Let) ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
     }
 
     private static TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
