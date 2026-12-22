@@ -1,0 +1,420 @@
+using System.Text;
+
+namespace RecursiveAI.OneEcma.TypeScript.Syntax;
+
+/// <summary>
+/// Recursive-descent TypeScript parser producing the typed AST in Ast.cs. Never throws on bad input: problems become
+/// <see cref="Diagnostic"/>s with line:column, and the parser resynchronises so later errors are reported too.
+/// Out-of-scope constructs (namespace/module, declare global, conditional types with infer, mapped-type key remapping,
+/// template-literal types, import-equals/export=) get a TS9xxx diagnostic naming the construct; they are never silently misparsed.
+/// </summary>
+public sealed partial class Parser
+{
+    private readonly SourceFile _file;
+    private readonly List<Diagnostic> _diags = [];
+    private readonly HashSet<string> _refs = [];
+    // out-of-scope diagnostics raised while speculating: kept if the speculation commits, dropped if it rolls back
+    private readonly List<Diagnostic> _pendingUnsupported = [];
+    private readonly Lexer _lx;
+    private Token _t;
+    private int _prevEnd;
+    private int _lastErrorPos = -1;
+    private int _suppress;
+    private bool _noIn;
+    private bool _inGenerator;
+    private bool _awaitKw = true; // `await` is a keyword at top level (REPL cells) and in async functions, an identifier in plain functions
+    private int _depth;
+
+    private readonly TypeScriptExtension _extension;
+
+    private Parser(SourceFile file, TypeScriptExtension extension)
+    {
+        _extension = extension;
+        _file = file;
+        _lx = new Lexer(file.Text, _diags);
+        _t = _lx.Scan();
+    }
+
+    /// <summary>Parses a whole .ts file (module or script). Errors are in <see cref="SourceFileNode.Diagnostics"/>; <paramref name="extension"/> may reject syntax.</summary>
+    public static SourceFileNode Parse(string path, string text, TypeScriptExtension? extension = null)
+    {
+        var file = new SourceFile(path, text);
+        var p = new Parser(file, extension ?? TypeScriptExtension.None);
+        var stmts = new List<Statement>();
+        try
+        {
+            while (p._t.Kind != TokenKind.EOF)
+            {
+                int before = p._t.Start;
+                stmts.Add(p.ParseStatement());
+                if (p._t.Start == before && p._t.Kind != TokenKind.EOF)
+                {
+                    p.Next();
+                }
+            }
+        }
+        catch (InsufficientExecutionStackException)
+        {
+            // nesting deeper than the stack allows: a diagnostic at the token being read, not a crashed host
+            p.Error("The code is nested too deeply to parse.", "TS9001");
+        }
+
+        return new SourceFileNode
+        {
+            Span = new SourceSpan(0, text.Length, 1, 1),
+            File = file,
+            Statements = stmts,
+            Diagnostics = p._diags.OrderBy(d => d.Span.Start).ToList(),
+            ValueReferences = p._refs,
+        };
+    }
+
+    // ---------- token plumbing ----------
+
+    private void Next()
+    {
+        _prevEnd = _t.End;
+        _t = _lx.Scan();
+    }
+
+    private bool At(string s) => _t.Is(s);
+
+    private bool AtPunct(string s) => _t.Kind == TokenKind.Punct && _t.Text == s;
+
+    private bool Eat(string s)
+    {
+        if (_t.Is(s))
+        {
+            Next();
+            return true;
+        }
+
+        return false;
+    }
+
+    private Token Peek()
+    {
+        var st = _lx.Save();
+        int dc = _diags.Count;
+        var t = _lx.Scan();
+        _lx.Restore(st);
+        if (_diags.Count > dc)
+        {
+            _diags.RemoveRange(dc, _diags.Count - dc);
+        }
+
+        return t;
+    }
+
+    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending);
+
+    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count);
+
+    private void Reset(Mark m)
+    {
+        _lx.Restore(m.Lx);
+        _t = m.T;
+        _prevEnd = m.PrevEnd;
+        if (_diags.Count > m.Diags)
+        {
+            _diags.RemoveRange(m.Diags, _diags.Count - m.Diags);
+        }
+
+        _lastErrorPos = m.LastErr;
+        _suppress = m.Suppress;
+        _noIn = m.NoIn;
+        _inGenerator = m.Gen;
+        _awaitKw = m.AwaitKw;
+        _specFailed = m.SpecFailed;
+        if (_pendingUnsupported.Count > m.Pending)
+        {
+            _pendingUnsupported.RemoveRange(m.Pending, _pendingUnsupported.Count - m.Pending);
+        }
+    }
+
+    /// <summary>Runs <paramref name="f"/> speculatively; on null/errors the parser state is rolled back.</summary>
+    private T? Try<T>(Func<T?> f) where T : class
+    {
+        var m = MarkState();
+        int errs = _diags.Count;
+        _suppress++;
+        _specFailed = false;
+        T? r;
+        try
+        {
+            r = f();
+        }
+        finally
+        {
+            _suppress--;
+        }
+
+        // suppressed parser errors set _specFailed; lexer errors land in _diags directly
+        if (r is null || _diags.Count > errs || _specFailed)
+        {
+            Reset(m);
+            return null;
+        }
+
+        _specFailed = m.SpecFailed;
+        if (_suppress == 0 && _pendingUnsupported.Count > 0)
+        {
+            _diags.AddRange(_pendingUnsupported);
+            _pendingUnsupported.Clear();
+        }
+
+        return r;
+    }
+
+    private bool _specFailed;
+
+    private T Fin<T>(T node, Token start) where T : Node
+    {
+        node.Span = new SourceSpan(start.Start, Math.Max(_prevEnd, start.Start), start.Line, start.Column);
+        return node;
+    }
+
+    private T FinAt<T>(T node, SourceSpan start) where T : Node
+    {
+        node.Span = new SourceSpan(start.Start, Math.Max(_prevEnd, start.Start), start.Line, start.Column);
+        return node;
+    }
+
+    // ---------- diagnostics ----------
+
+    private void Error(string msg, string code = "TS1005") => ErrorAt(_t.Span, msg, code);
+
+    private void ErrorAt(SourceSpan span, string msg, string code = "TS1005")
+    {
+        if (_suppress > 0)
+        {
+            _specFailed = true;
+            return;
+        }
+
+        if (span.Start == _lastErrorPos)
+        {
+            return; // one error per position avoids cascades
+        }
+
+        _lastErrorPos = span.Start;
+        _diags.Add(new Diagnostic(code, msg, span));
+    }
+
+    /// <summary>A construct the front-end does not support: reported with its name and line, unless the host rejects it in its own words.</summary>
+    private void Unsupported(LanguageFeature feature, string code, string construct, SourceSpan span)
+    {
+        var rejection = _extension.RejectFeature(feature, construct, span);
+        AddFeatureDiagnostic(rejection is null
+            ? new Diagnostic(code, $"Unsupported TypeScript construct: {construct} (line {span.Line}).", span)
+            : new Diagnostic(rejection.Code, rejection.Message, span));
+    }
+
+    /// <summary>A construct the front-end supports: an error only if the host rejects it.</summary>
+    private void Supported(LanguageFeature feature, string construct, SourceSpan span)
+    {
+        if (_extension.RejectFeature(feature, construct, span) is { } rejection)
+        {
+            AddFeatureDiagnostic(new Diagnostic(rejection.Code, rejection.Message, span));
+        }
+    }
+
+    private void AddFeatureDiagnostic(Diagnostic diagnostic)
+    {
+        if (_suppress > 0)
+        {
+            _pendingUnsupported.Add(diagnostic);
+            return;
+        }
+
+        _diags.Add(diagnostic);
+    }
+
+    private void Expect(string s)
+    {
+        if (_t.Is(s))
+        {
+            Next();
+            return;
+        }
+
+        Error($"'{s}' expected.");
+    }
+
+    private void ConsumeSemicolon()
+    {
+        if (AtPunct(";"))
+        {
+            Next();
+            return;
+        }
+
+        if (AtPunct("}") || _t.Kind == TokenKind.EOF || _t.NewlineBefore)
+        {
+            return;
+        }
+
+        Error("';' expected.");
+        // resync: skip the rest of the line so one slip does not become a string of errors
+        while (_t.Kind != TokenKind.EOF && !_t.NewlineBefore && !AtPunct("}") && !AtPunct(";"))
+        {
+            Next();
+        }
+
+        if (AtPunct(";"))
+        {
+            Next();
+        }
+    }
+
+    // ---------- identifiers ----------
+
+    private static readonly HashSet<string> Reserved =
+    [
+        "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends",
+        "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null", "return", "super", "switch", "this",
+        "throw", "true", "try", "typeof", "var", "void", "while", "with",
+    ];
+
+    private bool AtIdentifier => _t.Kind == TokenKind.Identifier && (_t.Escaped || !Reserved.Contains(_t.Text));
+
+    private Identifier ParseIdentifier()
+    {
+        var st = _t;
+        if (AtIdentifier)
+        {
+            string n = _t.Text;
+            Next();
+            return Fin(new Identifier { Name = n }, st);
+        }
+
+        Error(_t.Kind == TokenKind.Identifier ? $"'{_t.Text}' is a reserved word; identifier expected." : "Identifier expected.", "TS1003");
+        return Fin(new Identifier { Name = "" }, st);
+    }
+
+    /// <summary>Any IdentifierName including reserved words (after '.', as property keys).</summary>
+    private Identifier ParseIdentifierName()
+    {
+        var st = _t;
+        if (_t.Kind == TokenKind.Identifier)
+        {
+            string n = _t.Text;
+            Next();
+            return Fin(new Identifier { Name = n }, st);
+        }
+
+        Error("Identifier expected.", "TS1003");
+        return Fin(new Identifier { Name = "" }, st);
+    }
+
+    // ---------- JSDoc ----------
+
+    private JsDocComment? DocOf(Token t)
+    {
+        if (t.DocStart < 0)
+        {
+            return null;
+        }
+
+        string raw = _file.Text.Substring(t.DocStart, t.DocEnd - t.DocStart);
+        var (line, col) = (_file.PositionOf(t.DocStart));
+        var span = new SourceSpan(t.DocStart, t.DocEnd, line, col);
+        // strip delimiters and the leading '*' decoration
+        string body = raw[3..^2];
+        var lines = body.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var cleaned = new List<string>(lines.Length);
+        foreach (string l in lines)
+        {
+            string x = l.TrimStart();
+            if (x.StartsWith('*'))
+            {
+                x = x[1..];
+                if (x.StartsWith(' '))
+                {
+                    x = x[1..];
+                }
+            }
+
+            cleaned.Add(x.TrimEnd());
+        }
+
+        var summary = new StringBuilder();
+        var tags = new List<JsDocTag>();
+        string? tagName = null;
+        var tagText = new StringBuilder();
+        void Flush()
+        {
+            if (tagName is null)
+            {
+                return;
+            }
+
+            string text = tagText.ToString().Trim();
+            string? typeText = null, paramName = null;
+            if (text.StartsWith('{'))
+            {
+                int depth = 0, i = 0;
+                for (; i < text.Length; i++)
+                {
+                    if (text[i] == '{')
+                    {
+                        depth++;
+                    }
+                    else if (text[i] == '}' && --depth == 0)
+                    {
+                        break;
+                    }
+                }
+
+                if (i < text.Length)
+                {
+                    typeText = text[1..i].Trim();
+                    text = text[(i + 1)..].TrimStart();
+                }
+            }
+
+            if (tagName is "param" or "property" or "prop" or "template" or "typeParam")
+            {
+                int sp = text.IndexOfAny([' ', '\t', '\n']);
+                string nm = sp < 0 ? text : text[..sp];
+                if (nm.Length > 0)
+                {
+                    paramName = nm.TrimStart('[').TrimEnd(']');
+                    text = sp < 0 ? "" : text[sp..].TrimStart(' ', '\t', '-').TrimStart();
+                }
+            }
+
+            tags.Add(new JsDocTag(tagName, typeText, paramName, text, span));
+            tagName = null;
+            tagText.Clear();
+        }
+
+        foreach (string l in cleaned)
+        {
+            string tl = l.TrimStart();
+            if (tl.StartsWith('@') && tl.Length > 1 && (char.IsLetter(tl[1])))
+            {
+                Flush();
+                int e = 1;
+                while (e < tl.Length && (char.IsLetterOrDigit(tl[e]) || tl[e] == '_' || tl[e] == '-'))
+                {
+                    e++;
+                }
+
+                tagName = tl[1..e];
+                tagText.Append(tl[e..]);
+            }
+            else if (tagName is not null)
+            {
+                tagText.Append('\n').Append(l);
+            }
+            else
+            {
+                summary.Append(l).Append('\n');
+            }
+        }
+
+        Flush();
+        return new JsDocComment { Span = span, Summary = summary.ToString().Trim(), Tags = tags };
+    }
+}

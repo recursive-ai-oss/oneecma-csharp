@@ -520,7 +520,7 @@ internal sealed partial class Compiler
     /// </summary>
     private bool CanTailCall()
     {
-        if (!Agent.CurrentOrNull?.ProperTailCalls ?? true)
+        if (!_tailCalls)
         {
             return false;
         }
@@ -1180,13 +1180,7 @@ internal sealed partial class Compiler
     {
         // bit0 strict, bit1 new.target allowed, bit2 super property allowed, bit3 super call allowed, bit4 in field initializer
         int f = _f.Strict ? 1 : 0;
-        FnState? fs = _f;
-        while (fs is not null && fs.Kind == FunctionKind.Arrow)
-        {
-            fs = fs.Outer;
-        }
-
-        FunctionKind k = fs?.Kind ?? FunctionKind.Script;
+        FunctionKind k = EffectiveKind(_f);
         if (k is FunctionKind.Normal or FunctionKind.Method or FunctionKind.Getter or FunctionKind.Setter or FunctionKind.ClassConstructor or FunctionKind.DerivedConstructor or FunctionKind.FieldInit or FunctionKind.StaticBlock)
         {
             f |= 2;

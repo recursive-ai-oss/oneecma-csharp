@@ -502,6 +502,9 @@ public sealed class FunctionNode : Expression
 
     /// <summary>An opaque value the host attached when it built the function (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the function values this node creates. A class constructor reports the value of its class instead.</summary>
     public object? HostData { get; internal set; }
+
+    /// <summary>Set when the parser left the body out, to be parsed again at the first call.</summary>
+    internal LazyBody? Lazy { get; init; }
 }
 
 /// <summary>A class declaration or expression body.</summary>

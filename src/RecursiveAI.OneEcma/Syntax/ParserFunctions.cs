@@ -424,8 +424,13 @@ internal sealed partial class Parser
         outerFn.HasDirectEval |= fn.HasDirectEval;
         _ = trailingComma;
         _ = inner;
-        _ = bodyIsBlock;
-        return new FunctionNode(start, _prevEnd, null, paramsList, body, isAsync, false, true, FunctionFlavor.Arrow, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
+        LazyBody? lazy = null;
+        if (bodyIsBlock)
+        {
+            body = Defer(start, (BlockStatement)body, fn, scope, simple, out lazy);
+        }
+
+        return new FunctionNode(start, _prevEnd, null, paramsList, body, isAsync, false, true, FunctionFlavor.Arrow, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval) { Lazy = lazy };
     }
 
     // ---- functions -------------------------------------------------------------------------
@@ -595,7 +600,8 @@ internal sealed partial class Parser
         _useStrictStart = savedUseStrictStart;
         PopScope();
         _fn = outer;
-        result = new FunctionNode(start, _prevEnd, id, paramsList, body, isAsync, isGen, false, flavor, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
+        body = Defer(start, body, fn, scope, simple, out LazyBody? lazy);
+        result = new FunctionNode(start, _prevEnd, id, paramsList, body, isAsync, isGen, false, flavor, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval) { Lazy = lazy };
         Leave();
         _ = isExpression;
         return result;
@@ -604,6 +610,11 @@ internal sealed partial class Parser
     /// <summary>Parses <c>{ FunctionBody }</c> including its directive prologue; the caller has set up scope and state.</summary>
     private BlockStatement ParseFunctionBodyBlock(FnState fn)
     {
+        if (SkipBody(fn) is { } skipped)
+        {
+            return skipped;
+        }
+
         int start = _tok.Start;
         Expect(TokenType.LBrace);
         var body = new List<Node>();

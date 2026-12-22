@@ -155,6 +155,12 @@ internal sealed partial class Parser : IEarlyErrorSink
 
     private Diagnostic? Report(string code, string message, int start, int end, bool syntactic = false)
     {
+        if (_reparsing)
+        {
+            // Parsed once already; only what a function alone cannot see, such as an outer class's private names, looks wrong.
+            return null;
+        }
+
         // Errors within a few tokens of a parse failure are its fallout, not new mistakes.
         if (_sinceSyntaxError < ErrorCooldownTokens
             || (_sinceSyntaxError < SameLineCooldownTokens && code != "unexpected-end" && _src.GetPosition(start).Line == _lastSyntaxErrorLine))
