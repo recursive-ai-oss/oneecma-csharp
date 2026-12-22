@@ -30,5 +30,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
+    <ProjectReference Include="../$(PackagePrefix).OneEcma.TypeScript/$(PackagePrefix).OneEcma.TypeScript.csproj" />
   </ItemGroup>
 </Project>

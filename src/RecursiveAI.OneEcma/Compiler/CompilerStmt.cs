@@ -934,10 +934,9 @@ internal sealed partial class Compiler
         {
             case Control.K.Scope:
             case Control.K.With:
+                // A return leaves the environments to the frame: only a finally block on the way out needs them popped.
                 if (!forReturn)
                 {
-                    // A finally block compiled inline after this point runs outside the popped scope, so name
-                    // resolution must not count it (a hop too many reads a missing environment).
                     if (!c.NoEnv)
                     {
                         Emit(Op.PopScope);
@@ -962,6 +961,7 @@ internal sealed partial class Compiler
 
                 if (c.Finalizer is not null)
                 {
+                    LeaveScopesDownTo(c.FinalizerScope);
                     FinallyBlock(c.Finalizer);
                 }
 
@@ -994,6 +994,23 @@ internal sealed partial class Compiler
         }
     }
 
+    /// <summary>
+    /// A finally block copied to a jump out of its try statement still runs in the scope it is written in (ECMA-262 14.15.3): the
+    /// scopes entered since are left first, or its names, and the closures made in it, would see bindings of the blocks jumped out of.
+    /// </summary>
+    private void LeaveScopesDownTo(CScope? outer)
+    {
+        while (_scope is not null && !ReferenceEquals(_scope, outer))
+        {
+            if (!_scope.Elided)
+            {
+                Emit(Op.PopScope);
+            }
+
+            _scope = _scope.Parent;
+        }
+    }
+
     /// <summary>Returns the value on top of the stack, running finally blocks and closing iterators on the way out.</summary>
     private void EmitReturn()
     {
@@ -1016,6 +1033,7 @@ internal sealed partial class Compiler
         Emit(Op.StoreLocal, t);
         List<Control> saved = _f.Controls;
         int savedDepth = _f.Depth;
+        CScope? savedScope = _scope;
         for (int i = saved.Count - 1; i >= 0; i--)
         {
             _f.Controls = saved.GetRange(0, i);
@@ -1024,6 +1042,7 @@ internal sealed partial class Compiler
 
         _f.Controls = saved;
         _f.Depth = savedDepth;
+        _scope = savedScope;
         Emit(Op.LoadLocal, t);
         Emit(Op.Return);
         FreeTemp(t);
@@ -1065,7 +1084,7 @@ internal sealed partial class Compiler
         if (hasFin)
         {
             Jump(Op.TryEnter, finHandler);
-            finCtl = new Control { Kind = Control.K.Try, Finalizer = ts.Finalizer };
+            finCtl = new Control { Kind = Control.K.Try, Finalizer = ts.Finalizer, FinalizerScope = _scope };
             _f.Controls.Add(finCtl);
         }
 

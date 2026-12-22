@@ -99,6 +99,22 @@ public sealed class JsInterfaceDefinition
     /// interface it feeds the named properties object.
     /// </summary>
     public JsLegacyPlatformHandler? LegacyHandler { get; set; }
+
+    /// <summary>
+    /// Instances have the [[IsHTMLDDA]] internal slot of <c>document.all</c> (ECMA-262 B.3.6): <c>typeof</c> gives <c>"undefined"</c>,
+    /// they convert to <see langword="false"/>, and <c>==</c> with <c>null</c> or <c>undefined</c> is <see langword="true"/>. Everything
+    /// else treats them as the objects they are: <c>===</c>, <c>??</c>, <c>?.</c>, default values and property access. Applies to the
+    /// instances of this interface only, not to those of interfaces derived from it. Default false.
+    /// </summary>
+    public bool IsHtmlDda { get; set; }
+
+    /// <summary>
+    /// The legacy caller operation (Web IDL 2.5.2): instances can be called, as <c>document.all("id")</c>. It receives the object that was
+    /// called, whatever <c>this</c> the call had, and the arguments. A call is recorded and replayed like a call of an operation. Instances
+    /// cannot be used with <c>new</c>, and <c>typeof</c> gives <c>"function"</c> for them unless <see cref="IsHtmlDda"/> is set. Applies to
+    /// the instances of this interface only. Default <see langword="null"/>: instances cannot be called.
+    /// </summary>
+    public JsPlatformOperation? LegacyCaller { get; set; }
 }
 
 /// <summary>
@@ -134,6 +150,12 @@ public sealed partial class JsInterface
         Realm = realm;
         _def = def;
         _logged = def.LegacyHandler is { } legacy ? new LoggedHandler(legacy, def.Name) : null;
+        IsHtmlDda = def.IsHtmlDda;
+        if (def.LegacyCaller is { } caller)
+        {
+            LegacyCallerFunction = realm.Inner.Fn(def.Name, 0, HostCalls.Wrap((t, a) => caller((JsHostObject)t.Ref!, a), def.Name + " legacy caller", live: true));
+        }
+
         Parent = def.Parent;
         if (def.Parent is not null && !ReferenceEquals(def.Parent.Realm, realm))
         {
@@ -187,6 +209,11 @@ public sealed partial class JsInterface
 
     /// <summary>The legacy platform object behavior of instances, or <see langword="null"/>.</summary>
     public JsLegacyPlatformHandler? LegacyHandler => _def.LegacyHandler;
+
+    internal bool IsHtmlDda { get; }
+
+    /// <summary>The function behind <see cref="JsInterfaceDefinition.LegacyCaller"/>; script never sees it, the instances are what is called.</summary>
+    internal NativeFunction? LegacyCallerFunction { get; }
 
     internal bool IsUnforgeableName(string name)
     {
