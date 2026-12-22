@@ -228,7 +228,28 @@ internal static partial class Vm
 
     // ---- the dispatch loop ----------------------------------------------------------------------
 
-    internal static JsValue Run(Agent ag, Frame entry) => ag.Trace is null ? Run<NoTrace>(ag, entry) : Run<RecordingTrace>(ag, entry);
+    internal static JsValue Run(Agent ag, Frame entry) => Precompiled
+        ? ag.Trace is null ? RunPrecompiled<NoTrace>(ag, entry) : RunPrecompiled<RecordingTrace>(ag, entry)
+        : ag.Trace is null ? Run<NoTrace>(ag, entry) : Run<RecordingTrace>(ag, entry);
+
+    // The interpreter loop is in this assembly twice. Compiled at run time it needs AggressiveOptimization: without it the first
+    // calls run unoptimised, with a much larger stack frame, until on-stack replacement. ReadyToRun never precompiles a method
+    // marked that way, so every process would start by compiling the whole loop. The build therefore copies the marked method,
+    // without the attribute, to RunPrecompiled, and a process takes the copy when this assembly was compiled ahead of time.
+    private static readonly bool Precompiled = IsPrecompiled();
+
+    private static bool IsPrecompiled()
+    {
+        long before = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
+        CompiledAheadOfTimeProbe();
+        return System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true) == before;
+    }
+
+    // Never called from anywhere else, so calling it compiles it unless that was done ahead of time.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CompiledAheadOfTimeProbe()
+    {
+    }
 
     private static JsException TypeErr(string m) => Errors.Type(m);
 
@@ -243,6 +264,7 @@ internal static partial class Vm
         return ref e.Slots[slot];
     }
 
+    // <interpreter-loop>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static JsValue Run<TTrace>(Agent ag, Frame entry)
         where TTrace : struct, ITracer
@@ -1724,4 +1746,5 @@ internal static partial class Vm
             }
         }
     }
+    // </interpreter-loop>
 }

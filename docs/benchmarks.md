@@ -280,7 +280,16 @@ How these numbers were made, on linux-x64 with the .NET SDK 10.0.403 (`tools/ben
 - The ReadyToRun column is `dotnet publish -c Release -r linux-x64 --self-contained false -p:PublishReadyToRun=true bench/OneEcma.Shootout/OneEcma.Shootout.csproj`, which compiles the runner and the engine assembly ahead of time. The shared framework is precompiled either way. Tiered compilation was left at its defaults in both.
 - Each cell is the median of 3 fresh processes, the two builds started in turn: `dotnet shootout.dll child oneecma <script> 0 0 cold`, adding the reported load and first-run times. Process and runtime start are not in the number.
 
-A host that publishes its own application the same way (`PublishReadyToRun` with a runtime identifier) gets the engine precompiled with it.
+A host that publishes its own application the same way (`PublishReadyToRun` with a runtime identifier) gets the engine precompiled with it. The table predates the second, precompiled copy of the interpreter loop (see `docs/executor.md`).
+
+A self-contained host can go further with `-p:PublishReadyToRunCrossgen2ExtraArgs=--opt-cross-module:*`, which also precompiles the framework's generic code over the engine's own types. Cold start of fresh processes with the precompiled loop, median of 7, indicative (Ryzen 9 7950X3D, 4 processors, shared machine, load about 23, .NET SDK 10.0.403, framework-dependent publish):
+
+| Workload | ReadyToRun | with `--opt-cross-module` |
+|---|---:|---:|
+| richards | 59 ms | 46 ms |
+| react-ssr | 152 ms | 126 ms |
+| preact-dom | 790 ms | 670 ms |
+| mathjs | 651 ms | 552 ms |
 
 | Workload | JIT | ReadyToRun |
 |---|---:|---:|
