@@ -46,8 +46,22 @@ internal static partial class Vm
         ag.NativeDepth++;
         try
         {
-            JsValue[] arr = args.ToArray();
-            Frame f = PrepareFrame(ag, fn, thisValue, arr, 0, arr.Length, newTarget);
+            Frame f;
+            if (newTarget is null && !args.IsEmpty)
+            {
+                // Nothing runs between here and the copy, so the arguments can go into the array the frame keeps for them.
+                f = PrepareFrame(ag, fn, thisValue, [], 0, args.Length, null);
+                JsValue[] own = f.OwnArgs is { } kept && kept.Length >= args.Length ? kept : f.OwnArgs = new JsValue[args.Length];
+                args.CopyTo(own);
+                f.ArgArr = own;
+            }
+            else
+            {
+                // A constructor's field initializers run while its frame is prepared and may change what the arguments were read from.
+                JsValue[] arr = args.ToArray();
+                f = PrepareFrame(ag, fn, thisValue, arr, 0, arr.Length, newTarget);
+            }
+
             f.IsEntry = true;
             f.Caller = savedFrame;
             f.NativeCaller = savedNative;

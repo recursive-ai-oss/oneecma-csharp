@@ -550,6 +550,9 @@ internal sealed class Frame
     internal JsValue[]? ArgArr;
     internal int ArgOff;
     internal int ArgCount;
+
+    /// <summary>The array a call from .NET copies its arguments into, reused with the frame.</summary>
+    internal JsValue[]? OwnArgs;
     internal List<Handler>? Handlers;
     internal bool IsEntry;
     internal bool IsConstruct;
@@ -609,6 +612,11 @@ internal sealed class Frame
 
         Env.Release(f.Env);
         Array.Clear(f.Stack);
+        if (f.OwnArgs is { } own)
+        {
+            Array.Clear(own);
+        }
+
         f.Handlers?.Clear();
         f.Func = null;
         f.Caller = null;
