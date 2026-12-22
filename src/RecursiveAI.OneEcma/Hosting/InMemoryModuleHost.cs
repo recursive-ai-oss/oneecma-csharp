@@ -45,6 +45,19 @@ public class InMemoryModuleHost : DefaultHost
         return this;
     }
 
+    /// <summary>Adds (or replaces) a module prepared with <see cref="PreparedSource.Module"/>, which hosts serving several engines can share.</summary>
+    /// <param name="module">The prepared module; its name is the module id.</param>
+    /// <returns>This host, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="module"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="module"/> is a classic script.</exception>
+    public InMemoryModuleHost Add(PreparedSource module)
+    {
+        var built = new HostModule(module);
+        _trees[built.Id] = built;
+        _modules.Remove(built.Id);
+        return this;
+    }
+
     /// <inheritdoc/>
     public override HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes)
     {

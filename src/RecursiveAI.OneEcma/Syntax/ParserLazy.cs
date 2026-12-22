@@ -4,12 +4,17 @@ namespace RecursiveAI.OneEcma.Syntax;
 
 /// <summary>
 /// A function body left out of the tree: where it is, what the parser knew there that decides how it reads, and what the code
-/// around it needs from it. <paramref name="Known"/> holds every body left out of the same source, by where it starts.
+/// around it needs from it. <paramref name="Known"/> holds every body left out of the same source, by where it starts; it is not
+/// written after the first parse, so engines on different threads may read it at once.
 /// </summary>
 internal sealed record LazyBody(
     int BodyStart, int BodyEnd, bool Module, bool IsAsync, bool IsGenerator, bool IsArrow,
     bool AllowSuperProperty, bool AllowSuperCall, bool AllowNewTarget, bool InClassFieldInit, bool InStaticBlock,
-    bool Strict, bool UsesThis, bool UsesArguments, Dictionary<int, LazyBody> Known);
+    bool Strict, bool UsesThis, bool UsesArguments, Dictionary<int, LazyBody> Known, bool Keep)
+{
+    /// <summary>With <see cref="Keep"/>, the function parsed again, once some engine has called it.</summary>
+    internal FunctionNode? Reparsed;
+}
 
 // Most functions of a large script are never called, so the engine does not keep their bodies. A body is parsed in full the
 // first time, which reports every syntax and early error before anything runs, and again when the function is first called.
@@ -27,10 +32,15 @@ internal sealed partial class Parser
     /// </summary>
     private BlockStatement Defer(int start, BlockStatement body, FnState fn, Scope scope, bool simple, out LazyBody? lazy)
     {
-        if (_reparsing && _lazyBodies!.TryGetValue(body.Start, out lazy))
+        if (_reparsing)
         {
-            // Skipped by <see cref="SkipBody"/>: it is already empty.
-            scope.Forget();
+            // Skipped by <see cref="SkipBody"/> when it was left out before: it is already empty. Nothing is left out for the first
+            // time here, because the table of left-out bodies may be in use on another thread.
+            if (_lazyBodies!.TryGetValue(body.Start, out lazy))
+            {
+                scope.Forget();
+            }
+
             return body;
         }
 
@@ -45,7 +55,7 @@ internal sealed partial class Parser
         lazy = new LazyBody(
             body.Start, body.End, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
             fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
-            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies);
+            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies, _opt.KeepReparsedBodies);
         _lazyBodies[body.Start] = lazy;
         scope.Forget();
         return new BlockStatement(body.Start, body.End, [], null);

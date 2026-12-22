@@ -25,6 +25,9 @@ internal sealed class LoadOutcome
     internal LoadKind Kind;
     internal string Id = string.Empty;
     internal string Text = string.Empty;
+
+    /// <summary>For <see cref="LoadKind.Source"/>: saves parsing <see cref="Text"/>. Never written to the log; a replay parses the text.</summary>
+    internal PreparedSource? Prepared;
     internal string ErrorKind = "Error";
     internal Syntax.BuiltUnit? Unit;
     internal string[] Names = [];

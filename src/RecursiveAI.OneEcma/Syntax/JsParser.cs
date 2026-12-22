@@ -80,6 +80,9 @@ public sealed class ParseOptions
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
     internal bool LazyBodies { get; set; }
 
+    /// <summary>Set for a tree that several engines run: a body parsed again is kept for the engines that follow.</summary>
+    internal bool KeepReparsedBodies { get; init; }
+
     internal ParseOptions Fully()
     {
         var copy = (ParseOptions)MemberwiseClone();
