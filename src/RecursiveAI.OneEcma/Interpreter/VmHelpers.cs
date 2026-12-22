@@ -688,6 +688,8 @@ internal static partial class Vm
             }
         }
 
+        // "length", the elements, the iterator and "callee": sized once, so adding them does not grow the slots step by step.
+        a.Slots = new JsValue[n + 3];
         a.AddProperty("length", JsValue.FromNumber(n), PropFlags.Hidden);
         for (int i = 0; i < n; i++)
         {
