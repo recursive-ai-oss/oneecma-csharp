@@ -39,3 +39,28 @@ public class EvolvingVariableTests
     public void An_array_nothing_is_added_to_has_no_element_type() =>
         C.Fails("function f() {\n  const a = [];\n  return a;\n}", "TS7005", 3);
 }
+
+public class FlowAndContextTests
+{
+    [Theory]
+    [InlineData("function invariant(c: unknown): asserts c {}\nfunction f(s: number[] | null) { invariant(s != null); return s.length; }")]
+    [InlineData("function f(s: 'a' | 'b'): number { switch (s) { case 'a': return 1; case 'b': return 2; } }")]
+    [InlineData("type Id = number & { brand: 'id' }; declare const a: Id; declare const b: Id; const n: number = a - b; const c = a < b;")]
+    [InlineData("function f<T extends number>(a: T, b: T) { return a * b + 1; }")]
+    [InlineData("declare const d: Date; const n: number = +d; const later = d < d; const m = -'1';")]
+    [InlineData("function f(): { a: number } { let extra = null; extra = { b: 1 }; return { a: 1, ...extra }; }")]
+    [InlineData("class C { private v = 1; get p() { return this.v; } set p(x) { this.v = x.valueOf(); } }")]
+    [InlineData("const o = { get p() { return 'a'; }, set p(x) { x.toUpperCase(); } };")]
+    [InlineData("interface G { (c: number): string; (c: number, key: string): number }\nconst g: G = (c, key?) => c.toFixed() as any;")]
+    [InlineData("declare function h(f: (n: number) => void): void; h((...args) => args[0].toFixed());")]
+    [InlineData("declare function tag(s: TemplateStringsArray, f: (x: { a: string }) => string): void; tag`${x => x.a}`;")]
+    [InlineData("declare const s: symbol; const d = (v: any) => v; class C { @((t: any, c: any) => {}) m() {} }")]
+    public void Accepted(string src) => C.Clean(src);
+
+    [Theory]
+    [InlineData("declare const s: symbol; const n = -s;", "TS2469")]
+    [InlineData("const n = +1n;", "TS2736")]
+    [InlineData("function f([a]) {}", "TS7031")]
+    [InlineData("declare const o: { a: number }; declare const p: { a: string }; const b = o < p;", "TS2365")]
+    public void Rejected(string src, string code) => C.Fails(src, code, 1);
+}

@@ -726,7 +726,7 @@ internal sealed partial class ModuleChecker
         return spread ? true : n >= sig.MinArgs;
     }
 
-    private TypeSymbol ResolveCall(IReadOnlyList<SignatureSymbol> sigs, IReadOnlyList<Expression> argNodes, Node call, TypeSymbol calleeType, TypeSymbol? ctxType, IReadOnlyList<TypeNode> typeArgNodes, List<TypeSymbol>? precheckedArgs = null, TypeSymbol? superBase = null)
+    private TypeSymbol ResolveCall(IReadOnlyList<SignatureSymbol> sigs, IReadOnlyList<Expression> argNodes, Node call, TypeSymbol calleeType, TypeSymbol? ctxType, IReadOnlyList<TypeNode> typeArgNodes, List<TypeSymbol?>? precheckedArgs = null, TypeSymbol? superBase = null)
     {
         var args = BuildArgs(argNodes);
         if (precheckedArgs is not null)

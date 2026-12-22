@@ -602,7 +602,8 @@ internal sealed partial class ModuleChecker
             });
             declThunk = () => declType.Value;
             BindPattern(d.Name, declThunk, scope, list.Kind, stmt, topLevel, d);
-            if (!ambient && stmt?.IsExported != true && d.Name is Identifier name && scope.LookupAny(name.Name) is { } sym)
+            // a declaration file only declares, and an export has to have its type where it is declared
+            if (!ambient && stmt?.IsExported != true && !Path.EndsWith(".d.ts", StringComparison.Ordinal) && d.Name is Identifier name && scope.LookupAny(name.Name) is { } sym)
             {
                 sym.Auto = AutoKindOf(d, list.Kind);
             }

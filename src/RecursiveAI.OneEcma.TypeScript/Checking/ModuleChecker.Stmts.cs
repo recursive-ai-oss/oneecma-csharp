@@ -809,7 +809,17 @@ internal sealed partial class ModuleChecker
 
     private void CheckDecorator(Decorator d)
     {
-        CheckExpr(d.Expression, null);
+        // a decorator is called with whatever the declaration kind supplies: parameters of an inline one are not implicit
+        CheckExpr(d.Expression, Unparen(d.Expression) is ArrowFunction or FunctionExpression ? AnyFunctionType : null);
+    }
+
+    private TypeSymbol AnyFunctionType
+    {
+        get
+        {
+            var sig = new SignatureSymbol { Parameters = [new ParameterSymbol("args", Store.ArrayOf(Store.Any), isRest: true)], ReturnType = Store.Any };
+            return Store.NewObject([], [sig], [], null, null, []);
+        }
     }
 
     private void CheckClassBody(ClassState st)

@@ -744,6 +744,16 @@ internal sealed partial class ModuleChecker
             {
                 type = Store.Widen(CheckExpr(p.Initializer, null));
             }
+            else if (p.Name is not Identifier)
+            {
+                // the elements of a pattern are what lack a type; an empty pattern has none
+                foreach (var element in PatternNames(p.Name))
+                {
+                    Err("TS7031", $"Binding element '{element.Name}' implicitly has an 'any' type.", element.Span);
+                }
+
+                type = Store.Error;
+            }
             else
             {
                 Err("TS7006", $"Parameter '{name}' implicitly has an 'any' type.", p.Name.Span);

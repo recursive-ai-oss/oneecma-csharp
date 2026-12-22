@@ -220,11 +220,9 @@ internal sealed partial class ModuleChecker
     {
         var tag = CheckExpr(tt.Tag, null);
         var strings = Store.GlobalType("TemplateStringsArray") ?? Store.Error;
-        var args = new List<(Expression Node, TypeSymbol Type)> { (tt.Template, strings) };
-        foreach (var x in tt.Template.Expressions)
-        {
-            args.Add((x, CheckExpr(x, null)));
-        }
+        // the substitutions are checked against the tag's parameters, so functions among them are contextually typed
+        var args = new List<(Expression Node, TypeSymbol? Type)> { (tt.Template, strings) };
+        args.AddRange(tt.Template.Expressions.Select(x => (x, (TypeSymbol?)null)));
 
         var sigs = CallSignaturesOf(tag, tt.Tag, isNew: false);
         if (sigs is null)
@@ -501,7 +499,8 @@ internal sealed partial class ModuleChecker
                             break;
                         }
 
-                        var info = GetFn(ad, [], ad.Parameters, ad.IsGetter ? ad.ReturnType : null, false, false, DocInfo.Empty, true);
+                        PairAccessors(ol.Properties.OfType<AccessorDeclaration>().Where(x => PropertyKeyName(x.Name) == name));
+                        var info = GetFn(ad, [], ad.Parameters, ad.IsGetter ? ad.ReturnType : null, false, false, DocInfo.Empty, true, SetterContext(ad, _ctx));
                         deferred.Add((info, ad));
                         var existing = members.FirstOrDefault(x => x.Name == name);
                         Func<TypeSymbol> thunk = () => ad.IsGetter ? info.Sig.ReturnType : (info.Sig.Parameters.Count > 0 ? info.Sig.Parameters[0].Type : Store.Error);
@@ -562,7 +561,15 @@ internal sealed partial class ModuleChecker
             return null;
         }
 
-        return sigs.Count == 1 ? sigs[0] : sigs.All(s => s.Parameters.Count == sigs[0].Parameters.Count) ? sigs[0] : null;
+        if (sigs.Count == 1 || sigs.All(s => s.Parameters.Count == sigs[0].Parameters.Count))
+        {
+            return sigs[0];
+        }
+
+        // overloads that only differ by how many parameters they take: the longest one types them all
+        var longest = sigs.MaxBy(s => s.Parameters.Count)!;
+        bool agree = sigs.All(s => s.Parameters.Select((p, i) => ReferenceEquals(p.Type, longest.Parameters[i].Type) && p.IsRest == longest.Parameters[i].IsRest).All(x => x));
+        return agree ? longest : null;
     }
 
     private readonly Dictionary<(Node, string), (FnInfo Info, TypeSymbol Type)> _lambdaCache = [];
@@ -863,7 +870,7 @@ internal sealed partial class ModuleChecker
 
                 // other values are ordered too, as long as the two sides are of related types (two dates, say)
                 if (!IsNumberLike(left) && !IsNumberLike(right) && !IsBigIntLike(left) && !IsBigIntLike(right) && !HasNullish(left) && !HasNullish(right)
-                    && (Store.IsComparable(Store.Widen(left), Store.Widen(right)) || Store.IsComparable(Store.Widen(right), Store.Widen(left))))
+                    && (Store.IsAssignable(Store.Widen(left), Store.Widen(right)) || Store.IsAssignable(Store.Widen(right), Store.Widen(left))))
                 {
                     return Store.Boolean;
                 }

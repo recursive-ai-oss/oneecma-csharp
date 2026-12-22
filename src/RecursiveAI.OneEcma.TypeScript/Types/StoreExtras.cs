@@ -53,7 +53,14 @@ public sealed partial class TypeStore
     {
         if (isRest)
         {
-            return null;
+            // `(...args) => ` takes whatever is left: the contextual rest parameter itself, or the remaining ones as a tuple
+            if (index < contextual.Parameters.Count && contextual.Parameters[index].IsRest)
+            {
+                return contextual.Parameters[index].Type;
+            }
+
+            var rest = contextual.Parameters.Skip(index).ToList();
+            return Tuple(rest.Select(p => p.Type).ToList(), rest.Select(p => new TupleElementInfo(p.Name, p.IsOptional, p.IsRest)).ToList());
         }
 
         return ParamTypeAt(contextual, index);

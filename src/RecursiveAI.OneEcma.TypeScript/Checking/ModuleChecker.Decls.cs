@@ -528,6 +528,7 @@ internal sealed partial class ModuleChecker
                             }
 
                             g.Add(ad);
+                            PairAccessors(g);
                             break;
                         }
 
@@ -899,6 +900,32 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
+    private readonly Dictionary<AccessorDeclaration, AccessorDeclaration> _getterOf = [];
+
+    private void PairAccessors(IEnumerable<AccessorDeclaration> group)
+    {
+        var getter = group.FirstOrDefault(a => a.IsGetter);
+        if (getter is not null)
+        {
+            foreach (var setter in group.Where(a => !a.IsGetter))
+            {
+                _getterOf[setter] = getter;
+            }
+        }
+    }
+
+    /// <summary>A setter with an unannotated value takes the type its getter returns.</summary>
+    private SignatureSymbol? SetterContext(AccessorDeclaration a, Ctx ctx)
+    {
+        if (a.Parameters is not [{ Type: null }] || !_getterOf.TryGetValue(a, out var getter))
+        {
+            return null;
+        }
+
+        var type = AccessorInfo(getter, ctx).Sig.ReturnType;
+        return new SignatureSymbol { Parameters = [new ParameterSymbol("value", type)], ReturnType = Store.Void };
+    }
+
     private FnInfo AccessorInfo(AccessorDeclaration a, Ctx ctx)
     {
         if (_fnInfos.TryGetValue(a, out var existing))
@@ -906,7 +933,8 @@ internal sealed partial class ModuleChecker
             return existing;
         }
 
-        return Run(ctx, () => GetFn(a, [], a.Parameters, a.IsGetter ? a.ReturnType : null, false, false, MemberDoc(a.JsDoc, a.Decorators), true));
+        var contextual = SetterContext(a, ctx);
+        return Run(ctx, () => GetFn(a, [], a.Parameters, a.IsGetter ? a.ReturnType : null, false, false, MemberDoc(a.JsDoc, a.Decorators), true, contextual));
     }
 
     // ---------- interfaces ----------
