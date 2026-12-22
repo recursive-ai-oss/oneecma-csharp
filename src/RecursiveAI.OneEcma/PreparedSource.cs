@@ -15,9 +15,9 @@ namespace RecursiveAI.OneEcma;
 /// exactly what it would throw for the text, when it would.
 /// </para>
 /// <para>
-/// An instance holds the source text and its syntax tree. Bodies of functions in sources of 512K characters or more are parsed again when
-/// first called; a prepared source keeps the result for the engines that follow, so it grows with the set of functions ever called (never
-/// beyond a full tree). Nothing else refers to it: it is released when the host and the engines that ran it drop it.
+/// An instance holds the source text and its syntax tree without the bodies of its functions. A body is parsed again when some engine first
+/// calls the function, and kept for the engines that follow, so an instance grows with the set of functions ever called (never beyond a
+/// full tree). Nothing else refers to it: it is released when the host and the engines that ran it drop it.
 /// </para>
 /// <para>Instances are thread-safe.</para>
 /// </remarks>
@@ -25,7 +25,9 @@ public sealed class PreparedSource
 {
     private PreparedSource(string source, string name, ParseGoal goal, CancellationToken cancellationToken)
     {
-        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = name, LazyBodies = true, KeepReparsedBodies = true }, cancellationToken);
+        // Bodies are left out however small the source is: parsing one again is paid once here, not once per engine, and the bodies
+        // that are never called hold nothing.
+        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = name, LazyBodies = true, KeepReparsedBodies = true, LazySourceMinLength = 0 }, cancellationToken);
         Source = result.Source;
         IsModule = goal == ParseGoal.Module;
         Diagnostics = result.Diagnostics;

@@ -221,6 +221,37 @@ JsValue n = await engine.AwaitAsync(p);           // throws JsException with the
 - **Record and replay.** The call is an entry call of the log (`AsyncBody`), and `Await`/`AwaitAsync` on its promise is logged, so a failure is
   explained like any other: provenance of the failing value, did-you-mean, locals and the async stack, across any host task that was awaited.
 
+## Running one source in many engines
+
+A host that makes a new engine for each page or request would parse the same files again in every one. `PreparedSource` parses a source once;
+any number of engines then run it, on any thread, at the same time or later:
+
+```csharp
+// Once per file, on any thread: while it downloads, or while other scripts run. No engine is needed.
+PreparedSource vendor = PreparedSource.Script(vendorText, "https://example.com/vendor.js");
+PreparedSource app = PreparedSource.Module(appText, "https://example.com/app.js");
+
+// In each engine.
+var engine = new ScriptEngine(new ScriptEngineOptions { Host = new InMemoryModuleHost().Add(app) });
+engine.Evaluate(vendor);                                  // or realm.Evaluate(vendor)
+engine.EvaluateModule("https://example.com/app.js");
+```
+
+A host with its own module loading completes a load with `new HostModule(preparedModule)`.
+
+- **Same behaviour.** Running a prepared source gives the values, errors, reports, `err.stack`, limits, fuel and memory bills and record log
+  that running its text gives. The log holds the text, so a replay needs nothing prepared.
+- **Errors.** Preparing does not throw for a syntax error. `HasErrors` and `Diagnostics` tell the host, and an engine that runs the source
+  throws the same `SyntaxError` at the same moment as for the text (such a source is parsed again by each engine that runs it).
+- **Names.** The name is part of what is prepared (the file name of a script, the id of a module). Prepare a text again to use it under another
+  name. To run a source that needed syntax repair, prepare `RepairResult.Source`.
+- **What engines still do for themselves.** Compiling to bytecode (each function at its first call, as for text), running, and all state:
+  globals, objects, shapes and property caches, regular expression and template objects, module records and compiled code counters.
+- **Memory.** A prepared source holds the text and a syntax tree without function bodies; the body of a function is added, once, when some
+  engine first calls it. For several megabytes of page scripts expect from 1 to 10 MB of tree per million characters, more the more of the
+  code is run, in addition to the text. Nothing else refers to it: it is freed when the host and the engines that ran it drop it. There is
+  no cache by text or name; a host that wants one keeps its own.
+
 ## Modules
 
 Modules come from the host. The simplest host implements `IJsHost.ResolveModule(specifier, referrerId, attributes)`; `engine.EvaluateModule("main.js")` loads the entry and everything it imports through it and returns the namespace object. `InMemoryModuleHost` resolves `./` and `../` specifiers against the importer's slash-separated id:

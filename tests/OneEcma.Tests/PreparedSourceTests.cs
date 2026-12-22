@@ -156,16 +156,26 @@ public sealed class PreparedSourceTests
         }
     }
 
+    // A small source keeps every body as text and none as a prepared source, so this also compares the two ways of compiling.
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public void LimitsStopItAtTheSamePlace(int compileAfter)
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public void LimitsStopItAtTheSamePlace(int compileAfter, bool large)
     {
         string source = $$"""
             var steps = 0, kept = [];
-            function step(i) { {{Padding}} steps++; kept.push({ i, s: 'x' + i }); }
+            function step(i) {
+              {{Padding}}
+              steps++;
+              let a = i;
+              { let b = a; if (i % 3 === 0) kept.push(() => a + b); }
+              for (let j = 0; j < 2; j++) { const inner = () => { {{Padding}} return j; }; inner(); }
+              try { kept.push({ i, s: 'x' + i }); } catch (e) { kept.push(function () { return e; }); }
+            }
             for (let i = 0; i < 100000; i++) step(i);
-            """ + Large;
+            """ + (large ? Large : string.Empty);
         PreparedSource prepared = PreparedSource.Script(source, "spin.js", Ct);
 
         // Another engine has run all of it first, so whatever is kept between engines is there.
