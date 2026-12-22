@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **`document.all` for hosts.** `JsInterfaceDefinition.IsHtmlDda` gives the instances of a platform interface the `[[IsHTMLDDA]]` internal slot (ECMA-262 B.3.6: `typeof` is `"undefined"`, the object is falsy and `== null`), and `JsInterfaceDefinition.LegacyCaller` makes them callable. See `docs/host-api.md`.
 - **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
 - **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
 - The TypeScript parser ends quickly on unfinished and deeply ambiguous source (it could take exponential time on nested unclosed `(`), and the checker reports duplicate class members (TS2300, TS2392, TS2393, TS2804) and prints number literal types as JavaScript writes them.
