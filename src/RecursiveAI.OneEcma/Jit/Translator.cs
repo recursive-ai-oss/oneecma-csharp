@@ -82,6 +82,14 @@ internal sealed class Translator
         _il.Emit(OpCodes.Ldfld, FrameCode);
         _il.Emit(OpCodes.Stloc, _fc);
 
+        // A call enters at the start, with a frame whose locals are all undefined, which is what the method's own locals hold
+        // to begin with: nothing is read from the frame. A loop that begins the function is entered with what it has stored.
+        if (!_a.LoopHeaders.Contains(0))
+        {
+            _il.Emit(OpCodes.Ldarg_3);
+            _il.Emit(OpCodes.Brfalse, _labels[0]);
+        }
+
         Entries();
 
         for (int pc = 0; pc < _a.Ops.Length; pc++)
