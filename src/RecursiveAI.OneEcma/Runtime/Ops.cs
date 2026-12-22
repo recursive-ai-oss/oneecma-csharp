@@ -1312,7 +1312,7 @@ internal static class Ops
     internal static JsObject CreateIterResult(JsValue value, bool done)
     {
         Realm r = CurrentRealm;
-        var o = new JsObject(r.IterResultShape);
+        var o = new JsObject(r.IterResultShape, exactSlots: true);
         o.Slots[0] = value;
         o.Slots[1] = Bool(done);
         return o;

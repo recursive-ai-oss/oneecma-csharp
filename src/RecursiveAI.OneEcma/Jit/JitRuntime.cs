@@ -184,7 +184,15 @@ internal static partial class Vm
         internal static JsValue ForInNext(Agent ag, JsValue state)
         {
             Fuel(ag);
-            return ((ForInState)state.Ref!).Next(out string? key) ? JsValue.FromString(key!) : Exit();
+            var walk = (ForInState)state.Ref!;
+            if (walk.Next(out string? key))
+            {
+                return JsValue.FromString(key!);
+            }
+
+            // As in the interpreter: the slot that holds it is popped next.
+            walk.Release(ag);
+            return Exit();
         }
 
         // ---- bindings and scopes ----

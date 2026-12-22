@@ -26,6 +26,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **`JSON.parse` and `JSON.stringify` allocate less and run faster** on documents with repeated member names and layouts.
 - **Object spread, `Object.assign`, `Object.keys`, `values` and `entries`** read ordinary objects without a lookup per key.
+- **`for-in` loops, `for-of` over arrays, array destructuring and `arguments` objects allocate less.**
 - **ReadyToRun hosts start sooner.** The engine avoids several framework generic types over its own structs and tuples, whose code the runtime compiled again in every process.
 - **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; in sources of 512K characters or more, and in every source once an engine has parsed that much in all, the parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
 - **Regular expressions are much faster.** Searches skip positions that cannot match, branches that cannot continue are not tried, and `test`, `search`, `match`, `split` and `replace` build no intermediate objects while nothing observable about the RegExp is overridden.

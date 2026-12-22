@@ -584,6 +584,12 @@ internal static partial class Vm
                         }
 
                         var it = (JsObject)st[sp - 2].Ref!;
+                        if (Builtins.TryStepDense(st[sp - 1], it, out JsValue element))
+                        {
+                            st[sp++] = element;
+                            break;
+                        }
+
                         JsValue r = Ops.Call(st[sp - 1], JsValue.FromObject(it));
                         if (r.Ref is not JsObject ro)
                         {
@@ -611,6 +617,12 @@ internal static partial class Vm
                         }
 
                         var it = (JsObject)st[sp - 2].Ref!;
+                        if (Builtins.TryStepDense(st[sp - 1], it, out JsValue element))
+                        {
+                            st[sp++] = element;
+                            break;
+                        }
+
                         JsValue r;
                         try
                         {
@@ -681,7 +693,7 @@ internal static partial class Vm
 
                     break;
                 case Op.ForInStart:
-                    st[sp - 1] = new JsValue(new ForInState(st[sp - 1]), 0);
+                    st[sp - 1] = new JsValue(ForInState.Start(ag, st[sp - 1]), 0);
                     break;
                 case Op.ForInNext:
                     {
@@ -698,6 +710,8 @@ internal static partial class Vm
                         else
                         {
                             pc = ins.A;
+                            st[sp - 1] = default;
+                            fi.Release(ag);
                         }
 
                         break;
