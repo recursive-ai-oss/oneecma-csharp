@@ -243,8 +243,31 @@ public sealed class SignatureSymbol
         internal set => _return = value;
     }
 
-    /// <summary>Number of arguments a call must pass.</summary>
-    public int MinArgs => Parameters.Count(p => !p.IsOptional && !p.IsRest);
+    /// <summary>Number of arguments a call must pass. Trailing parameters whose type accepts <c>void</c> may be left out.</summary>
+    public int MinArgs
+    {
+        get
+        {
+            int min = Parameters.Count(p => !p.IsOptional && !p.IsRest);
+            for (int i = Parameters.Count - 1; i >= 0; i--)
+            {
+                var p = Parameters[i];
+                if (p.IsOptional || p.IsRest)
+                {
+                    continue;
+                }
+
+                if (p.Type.Kind != TypeKind.Void && !(p.Type.Kind == TypeKind.Union && p.Type.Types.Any(t => t.Kind == TypeKind.Void)))
+                {
+                    break;
+                }
+
+                min--;
+            }
+
+            return min;
+        }
+    }
 
     /// <summary>Whether the last parameter is a rest parameter.</summary>
     public bool HasRest => Parameters.Count > 0 && Parameters[^1].IsRest;
