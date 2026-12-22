@@ -67,6 +67,7 @@ internal sealed class WeakTracker
     /// <param name="everything">True when script asked (<c>$262.gc()</c>): every unreachable target dies now, however old.</param>
     internal void Collect(Agent agent, bool everything)
     {
+        agent.HoldCodesWeakly();
         IReadOnlyList<long>? replay = agent.Host.ReplayWeakCollection();
         var live = new List<WeakRefObject>();
         foreach (WeakReference<WeakRefObject> w in _refs)
