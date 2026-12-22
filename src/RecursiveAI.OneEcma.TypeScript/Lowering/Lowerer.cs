@@ -19,9 +19,11 @@ internal sealed partial class Lowerer
 
     private readonly CallSiteResolver? _sites;
     private readonly TypeScriptExtension _extension;
+    private readonly LoweringOptions _options;
 
-    public Lowerer(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites = null)
+    public Lowerer(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
     {
+        _options = options;
         _sites = isCell ? sites : null;
         _m = module;
         _cell = isCell;
@@ -41,6 +43,9 @@ internal sealed partial class Lowerer
         {
             // Cells are strict like ES modules; top-level `await` and global declarations come from the engine's cell mode.
             body.Add(F.ExpressionStatement(F.StringLiteral("use strict", default), "use strict", default));
+
+            // or a cell of declarations would complete with the directive's own string
+            body.Add(F.ExpressionStatement(F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, default), default), null, default));
         }
 
         foreach (var s in _file.Statements)
@@ -503,7 +508,12 @@ internal sealed partial class Lowerer
                 continue;
             }
 
-            // `export { T }` of an interface or alias has no runtime binding; a re-export (`from`) cannot be judged here and stays.
+            if (en.Source is { } from && s.Local is Identifier re && _m.Checker.Session.LoadFrom(_m.Path, from)?.ResolveExport(re.Name) is { HasValueFacet: false })
+            {
+                continue;
+            }
+
+            // `export { T }` of an interface or alias has no runtime binding; a re-export of a name the target only has as a type is dropped above.
             if (en.Source is null && s.Local is Identifier li && _m.ValueType(li.Name) is null)
             {
                 continue;

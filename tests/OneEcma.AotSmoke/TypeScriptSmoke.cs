@@ -40,6 +40,27 @@ internal static class TypeScriptSmoke
             Console.Error.WriteLine($"smoke: typescript gave {engine.ToDisplayString(result)}, {schema.ToJsonString()}");
         }
 
+        return ok && RunModules();
+    }
+
+    private static bool RunModules()
+    {
+        var runner = new TypeScriptRunner(new TypeScriptRunnerOptions
+        {
+            Modules = new InMemoryModuleHost(new Dictionary<string, string>
+            {
+                ["main.ts"] = "import { double } from './lib.js'; export const out: number = double(21);",
+                ["lib.ts"] = "export const double = (n: number): number => n * 2;",
+            }),
+        });
+        var result = runner.RunModule("main.ts");
+        var value = runner.Engine.GetProperty(result.Value.AsObject!, "out");
+        bool ok = runner.Engine.ToDisplayString(value) == "42";
+        if (!ok)
+        {
+            Console.Error.WriteLine($"smoke: typescript modules gave {runner.Engine.ToDisplayString(value)}");
+        }
+
         return ok;
     }
 }
