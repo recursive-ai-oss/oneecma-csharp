@@ -219,6 +219,11 @@ internal sealed partial class ModuleChecker
             return;
         }
 
+        if (IsSilenced(span))
+        {
+            return;
+        }
+
         string key = code + ":" + span.Start + ":" + message;
         if (!_diagKeys.Add(key))
         {

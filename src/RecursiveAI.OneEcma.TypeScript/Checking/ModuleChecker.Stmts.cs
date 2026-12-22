@@ -17,12 +17,14 @@ internal sealed partial class ModuleChecker
         }
 
         _diags.InsertRange(0, File.Diagnostics);
+        DeclareGlobalThis();
         Run(_ctx with { Scope = ModuleScope, Flow = Flow.Empty() }, () =>
         {
             CheckStatements(File.Statements);
             return 0;
         });
         ReportCapturedReads();
+        ReportUnusedExpectations();
     }
 
     private void CheckStatements(IEnumerable<Statement> statements)

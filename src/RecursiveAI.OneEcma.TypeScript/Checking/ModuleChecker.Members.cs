@@ -81,6 +81,11 @@ internal sealed partial class ModuleChecker
         }
 
         string name = MemberName(m.Property);
+        if (ReferenceEquals(ot, _globalObject) && Store.FindProperty(ot, name) is null && Session.Symbols?.ResolveGlobal(name) is { } hosted)
+        {
+            return hosted;
+        }
+
         var r = PropertyOf(ot, name, m.Property, m, write: false);
         var t = r;
         if (RefKey(m) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var narrowed))

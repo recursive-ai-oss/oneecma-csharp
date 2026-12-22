@@ -115,3 +115,34 @@ public class SelfReferenceTests
     [Fact]
     public void A_variable_read_in_its_own_initializer_is_still_circular() => C.Fails("function g() { const x: number = 1; const y = y + x; }", "TS7022", 1);
 }
+
+public class CommentDirectiveTests
+{
+    [Theory]
+    [InlineData("// @ts-ignore\nconst n: number = 'a';")]
+    [InlineData("/* @ts-ignore: why */\n// more\n\nconst n: number = 'a';")]
+    [InlineData("// @ts-expect-error because\nconst n: number = 'a';")]
+    [InlineData("// @ts-nocheck\nconst n: number = 'a';\nconst m: string = 1;")]
+    public void Silenced(string src) => C.Clean(src);
+
+    [Fact]
+    public void Only_the_next_line_is_silenced() => C.Fails("// @ts-ignore\nconst a = 1;\nconst n: number = 'a';", "TS2322", 3);
+
+    [Fact]
+    public void An_expectation_with_no_error_is_reported() => C.Fails("// @ts-expect-error\nconst n = 1;", "TS2578", 1);
+
+    [Fact]
+    public void A_directive_in_a_string_does_nothing() => C.Fails("const s = '@ts-ignore';\nconst n: number = 'a';", "TS2322", 2);
+}
+
+public class GlobalThisTests
+{
+    [Theory]
+    [InlineData("var count = 1; const n: number = globalThis.count; const m: number = globalThis.Math.max(1, 2);")]
+    [InlineData("function f() { return 'a'; } const s: string = globalThis.globalThis.f();")]
+    [InlineData("const m: typeof globalThis.Math = Math;")]
+    public void Accepted(string src) => C.Clean(src);
+
+    [Fact]
+    public void A_const_is_not_a_property() => C.Fails("const hidden = 1; globalThis.hidden;", "TS2339", 1);
+}
