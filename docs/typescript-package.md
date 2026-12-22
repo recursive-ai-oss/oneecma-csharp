@@ -90,6 +90,8 @@ reads as code until the next one shows what it starts. `TextRegionScanner.Region
 single question; it reads the source from the start, so keep a scanner when asking repeatedly.
 
 Regular expressions are told from division by the tokens before the `/`, which agrees with the parser on ordinary code.
+The known exception is a statement that begins with a regular expression on the line after a type, with no `;`
+between them (`let x: number` then `/re/.test(s)`): it is read as division.
 
 `Parser.Parse` is also safe on unfinished source: it returns diagnostics. Text that can be read two ways at many levels
 of nesting is refused with TS9008 once the parser has read it too many times over. Expressions and types nested more than 300

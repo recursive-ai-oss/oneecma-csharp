@@ -307,7 +307,11 @@ public sealed class TextRegionScanner
                 if (c == _quote)
                 {
                     _state = State.Code;
+
+                    // nothing divides a module specifier, so a '/' after one starts the next statement
+                    bool specifier = _keyword is "from" or "import" && !_newline;
                     Literal();
+                    _regexAllowed = specifier;
                 }
                 else if (c == '\\')
                 {
@@ -655,17 +659,30 @@ public sealed class TextRegionScanner
             "debugger" => "debugger",
             "as" => "as",
             "satisfies" => "satisfies",
+            "from" => "from",
+            "import" => "import",
             _ => null,
         };
         string? before = _keyword;
+
+        // `void` after ':', '|', '&' or '=>' is a return type, and a '{' after it opens the body
+        bool voidType = keyword == "void" && _previous is ':' or '|' or '&' or Arrow;
+
+        // a label named by `break` or `continue` ends the statement
+        bool label = before is "break" or "continue" && !_newline;
         Literal();
         _keywordBefore = before;
         _keyword = keyword;
         _regexAllowed = keyword switch
         {
-            null or "if" or "while" or "with" or "for" or "as" or "satisfies" => false,
+            null => label,
+            "if" or "while" or "with" or "for" or "as" or "satisfies" or "from" or "import" => false,
             "of" => _open.Count > 0 && _open[^1] == Open.ForParen,
             _ => true,
         };
+        if (voidType)
+        {
+            _keyword = null;
+        }
     }
 }
