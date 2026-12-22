@@ -11,9 +11,6 @@ internal sealed record LazyBody(
 // first time, which reports every syntax and early error before anything runs, and again when the function is first called.
 internal sealed partial class Parser
 {
-    /// <summary>Bodies shorter than this stay in the tree: parsing them again would cost more than keeping them.</summary>
-    private const int LazyThreshold = 128;
-
     private bool _reparsing;
 
     /// <summary>
@@ -23,8 +20,8 @@ internal sealed partial class Parser
     private BlockStatement Defer(int start, BlockStatement body, FnState fn, Scope scope, bool simple, out LazyBody? lazy)
     {
         lazy = null;
-        if (!_opt.LazyBodies || _diags is not null || !simple || body.End - body.Start < LazyThreshold
-            || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || IsRunAtOnce(start))
+        if (!_opt.LazyBodies || _diags is not null || !simple || body.End - body.Start < _opt.LazyBodyMinLength
+            || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start)))
         {
             return body;
         }

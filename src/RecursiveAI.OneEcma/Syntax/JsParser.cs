@@ -79,6 +79,9 @@ public sealed class ParseOptions
 
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
     internal bool LazyBodies { get; init; }
+
+    /// <summary>Bodies shorter than this stay in the tree even then: parsing them again would cost more than keeping them.</summary>
+    internal int LazyBodyMinLength { get; init; } = 128;
 }
 
 /// <summary>The outcome of a parse: a tree and every diagnostic found.</summary>
