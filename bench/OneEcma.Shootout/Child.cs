@@ -17,10 +17,14 @@ internal sealed class OwnEngine : IEngine
 {
     private readonly ScriptEngine _engine;
 
-    public OwnEngine(ExecutionMode mode) => _engine = new ScriptEngine(new ScriptEngineOptions
+    public OwnEngine(ExecutionMode mode, bool compile = true, bool page = false) => _engine = new ScriptEngine(new ScriptEngineOptions
     {
         Mode = mode,
+        CompileHotCode = compile,
         ExplainErrors = false,
+
+        // A browser reports a rejection nobody handled and carries on; it does not fail the script that left it.
+        ThrowOnUnhandledRejection = !page,
         Limits = new EngineLimits { Fuel = long.MaxValue, MaxAllocatedBytes = long.MaxValue },
     });
 
@@ -29,6 +33,69 @@ internal sealed class OwnEngine : IEngine
         JsValue v = _engine.Evaluate(code);
         return v.IsString ? v.AsString : _engine.ToDisplayString(v);
     }
+
+    public void Dispose()
+    {
+    }
+}
+
+internal sealed class NilEngine : IEngine
+{
+    private readonly NiL.JS.Core.Context _context = new();
+
+    public string Evaluate(string code) => _context.Eval(code).ToString()!;
+
+    public void Dispose()
+    {
+    }
+}
+
+internal sealed class YantraEngine : IEngine
+{
+    private readonly Pump _pump = new();
+    private readonly YantraJS.Core.JSContext _context;
+
+    public YantraEngine()
+    {
+        // Its promises post their jobs to the current synchronization context, so the host supplies one and runs what was posted.
+        SynchronizationContext.SetSynchronizationContext(_pump);
+        _context = new();
+    }
+
+    public string Evaluate(string code)
+    {
+        string result = _context.Eval(code).ToString()!;
+        _pump.Run();
+        return result;
+    }
+
+    public void Dispose() => _context.Dispose();
+
+    private sealed class Pump : SynchronizationContext
+    {
+        private readonly Queue<(SendOrPostCallback Callback, object? State)> _posted = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _posted.Enqueue((d, state));
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+
+        public override SynchronizationContext CreateCopy() => this;
+
+        public void Run()
+        {
+            while (_posted.TryDequeue(out var job))
+            {
+                job.Callback(job.State);
+            }
+        }
+    }
+}
+
+internal sealed class JurassicEngine : IEngine
+{
+    private readonly Jurassic.ScriptEngine _engine = new();
+
+    public string Evaluate(string code) => Convert.ToString(_engine.Evaluate(code), CultureInfo.InvariantCulture)!;
 
     public void Dispose()
     {
@@ -51,11 +118,15 @@ internal sealed class JintEngine : IEngine
 /// </summary>
 internal static class Child
 {
-    internal static IEngine Create(string name) => name switch
+    internal static IEngine Create(string name, bool page = false) => name switch
     {
-        "oneecma" => new OwnEngine(ExecutionMode.Fast),
-        "oneecma-friendly" => new OwnEngine(ExecutionMode.Friendly),
+        "oneecma" => new OwnEngine(ExecutionMode.Fast, page: page),
+        "oneecma-interpreted" => new OwnEngine(ExecutionMode.Fast, compile: false, page: page),
+        "oneecma-friendly" => new OwnEngine(ExecutionMode.Friendly, page: page),
         "jint" => new JintEngine(),
+        "niljs" => new NilEngine(),
+        "yantra" => new YantraEngine(),
+        "jurassic" => new JurassicEngine(),
         _ => throw new ArgumentException("unknown engine " + name),
     };
 
@@ -64,6 +135,11 @@ internal static class Child
         var report = new Measurement();
         try
         {
+            if (file.EndsWith(".site", StringComparison.Ordinal))
+            {
+                return RunSite(engineName, File.ReadAllLines(file), report);
+            }
+
             string source = File.ReadAllText(file);
             long allocated = GC.GetTotalAllocatedBytes(precise: true);
             long t0 = Stopwatch.GetTimestamp();
@@ -122,6 +198,43 @@ internal static class Child
             Emit(report);
             return 1;
         }
+    }
+
+    // A page: its scripts run one after another in one realm, and a script that fails does not stop the ones after it, as in a
+    // browser. The first file is the environment stand-in and is not counted.
+    private static int RunSite(string engineName, string[] files, Measurement report)
+    {
+        string[] sources = files.Select(File.ReadAllText).ToArray();
+        using IEngine engine = Create(engineName, page: true);
+        engine.Evaluate(sources[0]);
+        int ran = 0;
+        long ranChars = 0, allChars = 0;
+        var errors = new List<string>();
+        long t0 = Stopwatch.GetTimestamp();
+        for (int i = 1; i < sources.Length; i++)
+        {
+            allChars += sources[i].Length;
+            try
+            {
+                engine.Evaluate(sources[i]);
+                ran++;
+                ranChars += sources[i].Length;
+            }
+            catch (Exception e)
+            {
+                string text = $"#{i}: {e.GetType().Name}: {e.Message}".ReplaceLineEndings(" ");
+                errors.Add(text.Length > 160 ? text[..160] : text);
+            }
+
+            report.LoadMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            report.Result = $"{ran} of {sources.Length - 1} scripts, {100 * ranChars / Math.Max(1, allChars)}% of characters run so far";
+            Emit(report);
+        }
+
+        report.Result = $"{ran} of {sources.Length - 1} scripts, {100 * ranChars / Math.Max(1, allChars)}% of characters | {string.Join(" | ", errors.Take(4))}";
+        report.Done = true;
+        Emit(report);
+        return 0;
     }
 
     private static string Once(IEngine engine)

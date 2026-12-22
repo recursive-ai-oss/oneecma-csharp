@@ -36,6 +36,8 @@ public sealed class DeepNestingTests
 
     private static string Repeat(string s, int n) => string.Concat(Enumerable.Repeat(s, n));
 
+    private static string DeepFunction => "function deep() { var c = -1; return " + Repeat("c === 0 ? 'a' : ", Links) + "'none' } ";
+
     private static string Deep(string shape) => shape switch
     {
         // A table of names written as one conditional per entry.
@@ -75,6 +77,46 @@ public sealed class DeepNestingTests
         });
         Assert.Equal("Cannot read properties of undefined (reading 'name')", error.Report!.Headline);
         Assert.DoesNotContain("explanation unavailable", error.Report.ToString());
+    }
+
+    // A large source keeps no tree for its function bodies: this one is parsed again, and compiled, at its first call.
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void ADeepBodyOfALargeSourceIsParsedAgainFromASmallStack(ExecutionMode mode)
+    {
+        string source = "/*" + new string('.', 600_000) + "*/\n" + DeepFunction + "deep()";
+        string result = OnSmallStack(() =>
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
+            return engine.ToDisplayString(engine.Evaluate(source, "deep.js", Ct));
+        });
+        Assert.Equal("none", result);
+    }
+
+    // The first call, and so the compile, happens with as little host stack left as a recursion can leave it: each level of
+    // `map` enters the engine again, and hot code calls on the host stack until it runs low.
+    [Theory]
+    [InlineData("[n - 1].map(down)[0]", new[] { 10, 40, 80, 110 })]
+    [InlineData("down(n - 1)", new[] { 10, 100, 400, 1600, 3200, 9000 })]
+    public void ADeepBodyFirstCalledAtTheBottomOfARecursionCompiles(string step, int[] recursion)
+    {
+        foreach (int levels in recursion)
+        {
+            string source = DeepFunction + "function down(n) { return n > 0 ? " + step + " : deep() } var r; try { r = down(" + levels + ") } catch (e) { r = e.message } r";
+            string result = OnSmallStack(() =>
+            {
+                var engine = new ScriptEngine();
+                return engine.ToDisplayString(engine.Evaluate(source, "deep.js", Ct));
+            }, 512 * 1024);
+
+            // A thread this small may end the recursion itself; what gets to the bottom compiles the body there.
+            Assert.True(result == "none" || result.StartsWith("Maximum call stack", StringComparison.Ordinal), levels + ": " + result);
+            if (levels <= 10)
+            {
+                Assert.Equal("none", result);
+            }
+        }
     }
 
     // The compiler's own recursion, without a counter: a chain of calls is as deep in the tree as it is long.

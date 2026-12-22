@@ -33,6 +33,11 @@ internal static class ReplayFuzz
         }
 
         public override double CurrentTimeMs() => _now += 13;
+
+        private int _asked;
+
+        // Every other drain is a weak-reference collection point, far more often than a real host asks.
+        public override bool WantsWeakCollection() => ++_asked % 2 == 1;
     }
 
     private static string Outcome(ScriptEngine engine, JsValue value, JsException? error, JsLimitException? limit)

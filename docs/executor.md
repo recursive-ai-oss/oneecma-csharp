@@ -150,7 +150,9 @@ to a flat basic-block form, which is a bytecode compiler plus the interpreter fo
 - The dispatch loop is one very long-running method. Without `MethodImplOptions.AggressiveOptimization` it spends its
   first calls in unoptimised code and on-stack replacement; with it, a single cold run of the bytecode executor dropped
   by 35 to 45% on the scripts tried (fib 76 to 44 ms, loops 92 to 57 ms, informal local timing). It costs
-  about 10 ms of JIT up front on a `1 + 1` script. NativeAOT has no such phase.
+  about 10 ms of JIT up front on a `1 + 1` script. NativeAOT has no such phase. ReadyToRun never precompiles a method
+  with that attribute, so the engine holds the loop twice: the build copies it, without the attribute, to
+  `RunPrecompiled`, which a process uses when the assembly was compiled ahead of time (see `Interpreter/Vm.cs`).
 - The closure tree's many small methods stay in unoptimised code until the runtime's tiering delay passes (100 ms), so
   one-shot scripts shorter than that run unoptimised; marking the loop statements as aggressively optimised did not help.
 
@@ -241,7 +243,7 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   puts back the environments the call created, from the innermost outwards, stopping at the first one that was captured.
 - **What is never reused.**
   - generator, async and module frames (they are suspended and resumed);
-  - entry frames (script, eval, calls from native code);
+  - the entry frames of scripts and eval (a function called from native code is reused once it returns);
   - eval frames, which run in their caller's environment and so do not own it;
   - a frame whose `Escaped` flag is set: creating an arrow function stores its defining frame (the arrow reads `this`,
     `new.target` and `super` through it), so the frame and its `this` frame are marked;
@@ -252,6 +254,17 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
     simply left to the collector.
 - **Traced runs** (`RecordingTrace`) never recycle, because the explainer keeps environments and frames alive for the report.
 - Anything new that stores a `Frame` or an `Env` beyond the call must set `Escaped` / call `MarkCaptured`.
+
+## The arguments object is made on demand
+
+In fast mode a function that only reads `arguments.length` and `arguments[x]`, or passes `arguments` as the second argument
+of a call named `apply`, gets a marker instead of the object. The reads answer from the frame (a mapped one from the
+parameter's environment slot), and `Function.prototype.apply` takes the list from the calling frame. Anything else (a key
+that is not an index in range, or an `apply` that is not the built-in) makes the object then, once per call. Entry bills the
+allocation budget what making the object would, so both modes stop at the same limit. Functions with direct eval, `with`,
+non-simple parameters, arrows that mention `arguments`, generators and async functions always make it.
+
+A frame's argument values are a region of its caller's stack, which therefore has to stay untouched while the callee runs.
 
 Measured effect on `fib(25)` (about 243,000 calls): allocation 139 MB to 0.3 MB per run (what remains is realm setup), and 42 ms to 27 ms.
 
@@ -415,7 +428,8 @@ bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
 Most functions of a large script are never called, so the engine does nothing for them that can wait.
 
 - **Parsing is complete.** Every body is parsed and checked before anything runs, so syntax and early errors are reported as the
-  specification requires (ECMA-262 17). Afterwards the engine's parse drops the body: the tree keeps the function's place,
+  specification requires (ECMA-262 17). In sources of 512K characters or more, the
+  engine's parse then drops the body: the tree keeps the function's place,
   parameters and flags, and what the parser knew there. Bodies that are short, hold a direct `eval` or `with`, or belong to a
   function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
   usually a wrapper called at once.
@@ -442,15 +456,15 @@ per million source characters.
 
 ## Compiled tier
 
-In fast mode, a function that has been called, or has looped, often enough (1,000 times) is translated from its bytecode to IL
+In fast mode, a function that has been called, or has looped, often enough (10,000 times) is translated from its bytecode to IL
 (`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
 where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
 
 - **Same bytecode, same positions.** Compiled code works on the same frames. At any instruction it can write its locals and operand
   stack into the frame, store the position and return to the interpreter, which carries on there. Instructions it does not implement
   therefore need no second implementation.
-- **Loops.** A loop that becomes hot while its function runs is entered at the loop header, with a check that the locals assumed to
-  be numbers are numbers.
+- **Taking over a running frame.** Compiled code is entered at the start of a function, at a loop header and at the instruction after a
+  call, so a loop that becomes hot while its function runs, or a caller whose callee had to be interpreted, gets back to compiled code.
 - **Numbers.** Locals and operands that are numbers on every path are kept unboxed. Other values are tested where they are used.
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
@@ -459,7 +473,9 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   stops a script at the same instruction in either tier and in a replay.
 - **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are
   shared by engines that run identical bytecode.
-- **Not compiled:** generators, async functions, modules, eval code, derived constructors, functions with `try`,
-  `for-of`, `for-in`, direct `eval` or `with`, and very large functions.
+- **Exceptions.** `try` keeps the handler list the interpreter keeps. Locals a handler reads are written through to the frame. A
+  throw that a compiled callee catches is caught at the call into that callee, so its callers keep what they hold.
+- **Not compiled:** generators, async functions, modules, eval code, derived constructors, direct `eval`, `with`, `using`
+  declarations and very large functions.
 - The IL is verifiable: no pointers, no by-reference arithmetic, every array access is bounds checked.
 

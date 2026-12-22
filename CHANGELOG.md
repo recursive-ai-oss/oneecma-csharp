@@ -18,7 +18,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
+- **`JSON.parse` and `JSON.stringify` allocate less and run faster** on documents with repeated member names and layouts.
+- **Object spread, `Object.assign`, `Object.keys`, `values` and `entries`** read ordinary objects without a lookup per key.
+- **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; in sources of 512K characters or more the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
+- **Regular expressions are much faster.** Searches skip positions that cannot match, branches that cannot continue are not tried, and `test`, `search`, `match`, `split` and `replace` build no intermediate objects while nothing observable about the RegExp is overridden.
+- **What regular-expression work costs in fuel changed:** input skipped by a search costs one unit per 16 code units and a branch ruled out by its first character costs nothing, so a run can reach the fuel limit at a different point than before. Replay is exact as before. Some patterns that used to stop at the backtrack-stack limit now run until the fuel limit.
+- **Arrays whose final length is known are allocated once** (literals, rest parameters, `map`, spread, `concat`, `push` with several arguments), and `apply` reads dense arrays without building keys. Allocation-limit accounting for these changed with them.
+- **String wrapper objects share one layout**, one-character strings are shared, and ASCII case mapping writes its result directly.
+- **Weak-reference collection points are much cheaper.** A host-requested point no longer collects the whole heap twice and waits for finalizers: it usually collects the young generations only, and the whole heap once enough has been allocated to pay for it, so a target that has survived a few collections can take until such a point to die. `DefaultHost` now asks after an amount of allocation (32 MiB, or a quarter of the heap when that is more) instead of 8 MiB of growth; `WeakCollectionGrowthBytes` still sets it. No API changes; `$262.gc()` still collects everything.
 
 ### Fixed
 

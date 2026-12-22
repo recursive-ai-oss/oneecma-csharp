@@ -83,10 +83,22 @@ public sealed class ParseOptions
     public RegExpLiteralValidator? RegExpValidator { get; set; } = RecursiveAI.OneEcma.RegExp.RegExpValidator.ValidateLiteral;
 
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
-    internal bool LazyBodies { get; init; }
+    internal bool LazyBodies { get; set; }
+
+    internal ParseOptions Fully()
+    {
+        var copy = (ParseOptions)MemberwiseClone();
+        copy.LazyBodies = false;
+        return copy;
+    }
 
     /// <summary>Bodies shorter than this stay in the tree even then: parsing them again would cost more than keeping them.</summary>
     internal int LazyBodyMinLength { get; init; } = 128;
+
+    /// <summary>
+    /// Shorter sources keep every body: their trees hold little memory, and a body that is dropped and then run is parsed twice.
+    /// </summary>
+    internal int LazySourceMinLength { get; init; } = 512 * 1024;
 }
 
 /// <summary>The outcome of a parse: a tree and every diagnostic found.</summary>
@@ -161,6 +173,15 @@ public static class JsParser
     {
         ArgumentNullException.ThrowIfNull(source);
         options ??= new ParseOptions();
+        ParseResult result = ParseWithStack(source, options, cancellationToken);
+
+        // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse.
+        return options.LazyBodies && result.Diagnostics.Count > 0 ? ParseWithStack(source, options.Fully(), cancellationToken) : result;
+    }
+
+    // Parses here, or again from the start on a large stack when this one is too nearly full for the source.
+    private static ParseResult ParseWithStack(SourceText source, ParseOptions options, CancellationToken cancellationToken)
+    {
         var parser = new Parser(source, options, cancellationToken);
         ParseResult result = parser.Run();
         return parser.StackLow && DeepStack.CanSwitch ? DeepStack.Run(() => new Parser(source, options, cancellationToken).Run()) : result;

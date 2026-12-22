@@ -11,6 +11,10 @@ internal sealed class ForInState
     private JsObject? _current;
     private HashSet<string>? _visited;
     private List<PropertyKey>? _keys;
+
+    // For a plain object the keys come from its shape; while the object keeps that shape they are all still there and enumerable.
+    private string[]? _plain;
+    private Shape? _shape;
     private List<string>? _vanished;
     private int _pos;
 
@@ -23,20 +27,36 @@ internal sealed class ForInState
     {
         while (_current is not null)
         {
-            if (_keys is null)
+            if (_keys is null && _plain is null)
             {
-                _keys = [];
-                _current.OwnKeys(_keys);
+                if (_current.PlainKeys is { } plain)
+                {
+                    _plain = plain;
+                    _shape = _current.Shape;
+                }
+                else
+                {
+                    _keys = [];
+                    _current.OwnKeys(_keys);
+                }
+
                 _pos = 0;
             }
 
-            while (_pos < _keys.Count)
+            while (_pos < (_plain?.Length ?? _keys!.Count))
             {
-                PropertyKey k = _keys[_pos++];
+                PropertyKey k = _plain is not null ? new PropertyKey(_plain[_pos++]) : _keys![_pos++];
                 // Until the walk leaves its first object nothing can have been visited before, so the set is not built yet.
                 if (k.Ref is not string s || (_visited is not null && _visited.Contains(s)))
                 {
                     continue;
+                }
+
+                if (_plain is not null && ReferenceEquals(_current.Shape, _shape))
+                {
+                    _visited?.Add(s);
+                    key = s;
+                    return true;
                 }
 
                 if (!_current.GetOwnProperty(k, out PropertyDescriptor d))
@@ -77,9 +97,10 @@ internal sealed class ForInState
 
                 // The keys this object contributed are those that still existed when their turn came.
                 _visited = new HashSet<string>(StringComparer.Ordinal);
-                foreach (PropertyKey pk in _keys)
+                int count = _plain?.Length ?? _keys!.Count;
+                for (int i = 0; i < count; i++)
                 {
-                    if (pk.Ref is string ks && (_vanished is null || !_vanished.Contains(ks)))
+                    if ((_plain is not null ? _plain[i] : _keys![i].Ref) is string ks && (_vanished is null || !_vanished.Contains(ks)))
                     {
                         _visited.Add(ks);
                     }
@@ -88,6 +109,7 @@ internal sealed class ForInState
 
             _current = next;
             _keys = null;
+            _plain = null;
         }
 
         key = null;
@@ -179,7 +201,7 @@ internal static partial class Builtins
         Realm.Value(h, "global", JsValue.FromObject(r.Global));
         r.Method(h, "gc", 0, (t, a, nt) =>
         {
-            r.Agent.Weak.Collect(r.Agent);
+            r.Agent.Weak.Collect(r.Agent, everything: true);
             return default;
         });
         r.Method(h, "clearKeptObjects", 0, (t, a, nt) =>

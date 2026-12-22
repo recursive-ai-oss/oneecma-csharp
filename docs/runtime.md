@@ -10,7 +10,7 @@ This is the contract for code under `Builtins/`. You can write a built-in area (
 
 ## Values
 
-`JsValue` is a 16-byte readonly struct: an object reference plus a double. Numbers never allocate. The reference says which kind it is.
+`JsValue` is a 16-byte readonly struct: an object reference plus 64 bits. Numbers never allocate. A value that needs no object (undefined, null, boolean, number, and the internal sentinels) has a null reference and keeps its kind in the 64 bits, so storing it costs the garbage collector nothing: a number is its double's bits XOR a NaN pattern that no computation produces, all-zero bits are undefined (so `default` and zeroed arrays are undefined), and a few small values stand for null, false, true and the sentinels. `FromNumber` turns into the ordinary NaN the NaN payloads that would collide with those, the same payloads with the sign bit set, and signalling NaNs, so raw bytes and host doubles cannot forge another kind, neither directly nor through arithmetic on the raw double. To store a value into a heap array on a hot path, `JsValue.Copy` lets the JIT skip the write barrier when there is no reference.
 
 | Kind | Make | Test | Read |
 |---|---|---|---|
@@ -219,7 +219,7 @@ await engine.RunWithBudgetAsync(() => engine.EvaluateAsync(source));
 
 A host runs one engine per agent on its own thread, all in parallel, so nothing under `src/` may keep mutable state that two engines can reach. The audit (every `static` member of the engine) found three kinds, and a new static has to be one of them:
 
-1. **Immutable data built once**: the Unicode and CLDR tables, the case and identifier tables, the keyword table, `RangeSet.Empty`, the `Tag` sentinels of `JsValue`, the well-known symbols (shared by identity, never registered or mutated), `PropertyKeyComparer`. Lazy ones are published under a lock or with `Lazy<T>` (`CldrData`, `TimeZoneData`, `TimeZoneNames`, `Aliases`, `KeywordAliases`, `RegExpUnicode`), and the objects they publish are not modified after construction.
+1. **Immutable data built once**: the Unicode and CLDR tables, the case and identifier tables, the keyword table, `RangeSet.Empty`, the well-known symbols (shared by identity, never registered or mutated), `PropertyKeyComparer`. Lazy ones are published under a lock or with `Lazy<T>` (`CldrData`, `TimeZoneData`, `TimeZoneNames`, `Aliases`, `KeywordAliases`, `RegExpUnicode`), and the objects they publish are not modified after construction.
 2. **Thread-local**: the current agent, the array-join cycle guard, the proxy nesting depth, the marshalling depth and the root collator are `[ThreadStatic]`.
 3. **Per engine, reached through the agent or the realm**: the null-prototype shape root, the symbol registry, the job queue, the wait state of Atomics, the Intl service caches (`ConditionalWeakTable` keyed by realm), the RegExp pattern cache, the token cache (keyed by source text).
 
@@ -263,7 +263,9 @@ Every `WeakRef` and `FinalizationRegistry` target is held strongly until a colle
 - A script calling `$262.gc()` (the conformance host).
 - The host, through `IJsHost.WantsWeakCollection()`. The engine asks it once per job-queue drain (`Agent.RunJobs`, which ends every `Evaluate`, `EvaluateModule` and `RunJobs` entry call), after the last job and the idle hook, and only if a weak target has ever been created. On true it runs a collection point, then drains any cleanup jobs that queued. The interface default is false, so a custom host that does nothing keeps the old behaviour.
 
-`DefaultHost` (so the CLI too) answers true once `GC.GetTotalMemory(false)` has risen by `WeakCollectionGrowthBytes` (protected virtual, default 8 MiB) above the lowest level seen at an earlier question; after a yes it measures again from the next level. A long run that creates weak targets therefore releases them as memory grows and holds them while it does not allocate. The figure is the host's, so it lives in `HostDefaults.cs`.
+`DefaultHost` (so the CLI too) answers true once the process has allocated `WeakCollectionGrowthBytes` since its last yes (protected virtual; default 32 MiB, or a quarter of the managed heap when that is more); its first answer is no and starts the count. A long run that creates weak targets therefore releases them as it allocates and not at all while it does not. The figure is the host's, so it lives in `HostDefaults.cs`.
+
+What a point looks at. Collecting the whole heap blocks for a time in proportion to what is alive, so a host-requested point does that only at an engine's first one and then once the process has allocated, since the last time, 256 MiB or twice what was alive after it, whichever is more. Every other host-requested point collects the young generations only, which is cheap, and leaves targets in the oldest generation alone: a target that dies after it has survived a few collections is found at the next full point, not the next point. So every unreachable target dies, and its registry callbacks run, within a bounded amount of allocation (plus the distance to the host's next point). `$262.gc()` always collects the whole heap. A point with no target it could find runs no collection, and an engine that has made no weak target does nothing at all. Which targets a point finds is recorded, so none of this has to repeat in a replay.
 
 Replay: the question is not logged. A yes is followed by the usual `Weak` event (written by the collection point itself, with the dead ids), and nothing but the tag of the next entry call follows a drain, so a replaying host answers yes exactly when the next event is `Weak`. The record log is version 2 (`docs/record-log.md`); this rule is unchanged.
 

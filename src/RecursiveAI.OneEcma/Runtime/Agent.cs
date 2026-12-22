@@ -319,6 +319,9 @@ internal sealed class Agent
     /// <summary>Fuel left in the current chunk; the hot path decrements this.</summary>
     internal long Fuel;
 
+    /// <summary>Fuel the current budget has left, whether or not it is in the chunk at hand; compared across execution tiers.</summary>
+    internal long FuelRemaining => _fuelTotal + Fuel;
+
     /// <summary>The engine's own job queue; each job remembers the allocation count its slot was charged to.</summary>
     internal readonly Queue<(Action Run, int AllocationBudget)> Jobs = new();
 
@@ -875,7 +878,7 @@ internal sealed class Agent
             // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
             if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
             {
-                Weak.Collect(this);
+                Weak.Collect(this, everything: false);
                 if (Jobs.Count > 0)
                 {
                     continue;

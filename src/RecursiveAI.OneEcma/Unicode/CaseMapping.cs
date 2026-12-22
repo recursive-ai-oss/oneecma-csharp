@@ -34,6 +34,20 @@ internal static class CaseMapping
             return s;
         }
 
+        if (!s.AsSpan(i).ContainsAnyExceptInRange('\0', '\u007f'))
+        {
+            // ASCII keeps its length, so the result can be written in place.
+            return string.Create(s.Length, (s, upper), static (to, state) =>
+            {
+                char first = state.upper ? 'a' : 'A';
+                for (int k = 0; k < to.Length; k++)
+                {
+                    char c = state.s[k];
+                    to[k] = (uint)(c - first) < 26 ? (char)(c ^ 0x20) : c;
+                }
+            });
+        }
+
         var sb = new StringBuilder(s.Length + 8);
         sb.Append(s, 0, i);
         while (i < s.Length)

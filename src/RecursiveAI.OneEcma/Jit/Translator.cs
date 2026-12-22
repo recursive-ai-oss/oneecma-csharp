@@ -80,31 +80,7 @@ internal sealed class Translator
         _il.Emit(OpCodes.Ldfld, FrameCode);
         _il.Emit(OpCodes.Stloc, _fc);
 
-        // Entry 0 is the start; the others are loop headers, where a running frame's state is taken over.
-        var entries = new List<(int Pc, Label At)> { (0, _il.DefineLabel()) };
-        foreach (int header in _a.LoopHeaders)
-        {
-            if (header != 0)
-            {
-                entries.Add((header, _il.DefineLabel()));
-            }
-        }
-
-        foreach ((int pc, Label at) in entries)
-        {
-            _il.Emit(OpCodes.Ldarg_2);
-            Int(pc);
-            _il.Emit(OpCodes.Beq, at);
-        }
-
-        Call(nameof(Vm.Jit.Exit));
-        _il.Emit(OpCodes.Ret);
-
-        foreach ((int pc, Label at) in entries)
-        {
-            _il.MarkLabel(at);
-            Enter(pc);
-        }
+        Entries();
 
         for (int pc = 0; pc < _a.Ops.Length; pc++)
         {
@@ -127,76 +103,103 @@ internal sealed class Translator
                 Call(nameof(Vm.Jit.Box));
             }
 
-            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            Call(nameof(Vm.Jit.Store));
         }
 
         Call(nameof(Vm.Jit.Exit));
         _il.Emit(OpCodes.Ret);
     }
 
-    private void Enter(int pc)
+    /// <summary>
+    /// Where the interpreter can hand a running frame over: the start, loop headers, and the instruction after a call (the callee was
+    /// interpreted, or returned to the interpreter). The frame holds what the analysis says it does, so nothing is checked.
+    /// </summary>
+    private void Entries()
     {
-        Kind[] stack = _a.Stack[pc]!;
-        Label refuse = _il.DefineLabel();
-        bool guarded = false;
+        var entries = new SortedSet<int>(_a.LoopHeaders) { 0 };
+        for (int pc = 0; pc + 1 < _a.Ops.Length; pc++)
+        {
+            if (_a.Stack[pc] is not null && _a.Ops[pc].Op is Op.Call or Op.New)
+            {
+                entries.Add(pc + 1);
+            }
+        }
+
+        // One stub per entry takes over its operands; they share the code that takes over the locals.
+        var stubs = new Label[_a.Ops.Length];
+        Label none = _il.DefineLabel();
+        Label locals = _il.DefineLabel();
+        LocalBuilder target = _il.DeclareLocal(typeof(int));
+        for (int pc = 0; pc < stubs.Length; pc++)
+        {
+            stubs[pc] = entries.Contains(pc) ? _il.DefineLabel() : none;
+        }
+
+        _il.Emit(OpCodes.Ldarg_2);
+        _il.Emit(OpCodes.Switch, stubs);
+        _il.MarkLabel(none);
+        Call(nameof(Vm.Jit.Exit));
+        _il.Emit(OpCodes.Ret);
+
+        var targets = new List<Label>(entries.Count);
+        foreach (int pc in entries)
+        {
+            _il.MarkLabel(stubs[pc]);
+            Kind[] stack = _a.Stack[pc]!;
+            for (int d = 0; d < stack.Length; d++)
+            {
+                Reload(d, stack[d]);
+            }
+
+            Int(targets.Count);
+            _il.Emit(OpCodes.Stloc, target);
+            _il.Emit(OpCodes.Br, locals);
+            targets.Add(_labels[pc]);
+        }
+
+        _il.MarkLabel(locals);
         for (int i = 0; i < _locals.Length; i++)
         {
+            FrameValue(i);
             if (_a.Locals[i] == Kind.Number)
             {
-                // A local nothing reads from here on may hold anything; it starts at zero.
-                if (pc != 0 && _a.LiveIn(pc, i))
-                {
-                    guarded = true;
-                    Guard(i, refuse);
-                    FrameValue(i);
-                    Call(nameof(Vm.Jit.Num));
-                }
-                else
-                {
-                    _il.Emit(OpCodes.Ldc_R8, 0.0);
-                }
-            }
-            else
-            {
-                FrameValue(i);
+                Call(nameof(Vm.Jit.NumberOrZero));
             }
 
             _il.Emit(OpCodes.Stloc, _locals[i]);
         }
 
-        for (int d = 0; d < stack.Length; d++)
-        {
-            int slot = _code.NumLocals + d;
-            if (stack[d] == Kind.Number)
-            {
-                guarded = true;
-                Guard(slot, refuse);
-                FrameValue(slot);
-                Call(nameof(Vm.Jit.Num));
-                _il.Emit(OpCodes.Stloc, NumberAt(d));
-            }
-            else
-            {
-                FrameValue(slot);
-                _il.Emit(OpCodes.Stloc, ValueAt(d));
-            }
-        }
+        _il.Emit(OpCodes.Ldloc, target);
+        _il.Emit(OpCodes.Switch, [.. targets]);
+        Call(nameof(Vm.Jit.Exit));
+        _il.Emit(OpCodes.Ret);
+    }
 
-        _il.Emit(OpCodes.Br, _labels[pc]);
-        _il.MarkLabel(refuse);
-        if (guarded)
+    /// <summary>Reads operand <paramref name="d"/> from the frame.</summary>
+    private void Reload(int d, Kind kind)
+    {
+        FrameValue(_code.NumLocals + d);
+        if (kind == Kind.Number)
         {
-            _il.Emit(OpCodes.Ldarg_1);
-            Call(nameof(Vm.Jit.Refused));
-            _il.Emit(OpCodes.Ret);
+            Call(nameof(Vm.Jit.Num));
+            _il.Emit(OpCodes.Stloc, NumberAt(d));
+        }
+        else
+        {
+            _il.Emit(OpCodes.Stloc, ValueAt(d));
         }
     }
 
-    private void Guard(int slot, Label refuse)
+    /// <summary>Writes a pinned local through to the frame.</summary>
+    private void WriteThrough(int local)
     {
-        FrameValue(slot);
-        Call(nameof(Vm.Jit.IsNumber));
-        _il.Emit(OpCodes.Brfalse, refuse);
+        if (_a.Pinned[local])
+        {
+            _il.Emit(OpCodes.Ldloc, _st);
+            Int(local);
+            _il.Emit(OpCodes.Ldloc, _locals[local]);
+            Call(nameof(Vm.Jit.Store));
+        }
     }
 
     private void FrameValue(int slot)
@@ -254,7 +257,7 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldloc, _st);
             Int(_code.NumLocals + d);
             LoadValue(d, stack[d]);
-            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            Call(nameof(Vm.Jit.Store));
         }
     }
 
@@ -409,11 +412,38 @@ internal sealed class Translator
             Int(pc);
             Int(_code.NumLocals + d);
             Call(nameof(Vm.Jit.Shared));
-            int left = d + Compiler.Effect(op, ins.A, ins.B);
-            for (int i = 0; i < left; i++)
+            for (int i = 0; i < _locals.Length; i++)
             {
-                FrameValue(_code.NumLocals + i);
-                StoreValue(i);
+                if (_a.Pinned[i])
+                {
+                    FrameValue(i);
+                    _il.Emit(OpCodes.Stloc, _locals[i]);
+                }
+            }
+
+            if (Analysis.Jumps(op))
+            {
+                // The handler answers with the next position.
+                Label next = _il.DefineLabel();
+                Int(pc + 1);
+                _il.Emit(OpCodes.Beq, next);
+                for (int i = 0; i < d; i++)
+                {
+                    Reload(i, _a.Stack[ins.A]![i]);
+                }
+
+                _il.Emit(OpCodes.Br, _labels[ins.A]);
+                _il.MarkLabel(next);
+            }
+            else
+            {
+                _il.Emit(OpCodes.Pop);
+            }
+
+            Kind[] after = _a.After[pc]!;
+            for (int i = 0; i < after.Length; i++)
+            {
+                Reload(i, after[i]);
             }
 
             return Fall(pc, pc + 1);
@@ -509,12 +539,14 @@ internal sealed class Translator
                 }
 
                 _il.Emit(OpCodes.Stloc, _locals[ins.A]);
+                WriteThrough(ins.A);
                 break;
             case Op.InitLocalTdz:
                 for (int i = 0; i < ins.B; i++)
                 {
                     Call(nameof(Vm.Jit.Tdz));
                     _il.Emit(OpCodes.Stloc, _locals[ins.A + i]);
+                    WriteThrough(ins.A + i);
                 }
 
                 break;
@@ -643,6 +675,7 @@ internal sealed class Translator
                 Position(pc);
                 _il.Emit(OpCodes.Ldarg_0);
                 _il.Emit(OpCodes.Ldarg_1);
+                Int(ins.A);
                 Call(op == Op.NewObject ? nameof(Vm.Jit.NewObject) : nameof(Vm.Jit.NewArray));
                 StoreValue(d);
                 break;
@@ -759,6 +792,18 @@ internal sealed class Translator
                 Position(pc);
                 Compare(Op.StrictEq, s);
                 Branch(true, s[..(d - 2)], ins.A);
+                break;
+            case Op.TryEnter:
+                // What is below the handler stays as it is for as long as the handler is in place, and must be in the frame for it.
+                Spill(s, 0, d - ins.B);
+                _il.Emit(OpCodes.Ldarg_1);
+                Int(ins.A);
+                Int(_code.NumLocals + d - ins.B);
+                Call(nameof(Vm.Jit.TryEnter));
+                break;
+            case Op.TryLeave:
+                _il.Emit(OpCodes.Ldarg_1);
+                Call(nameof(Vm.Jit.TryLeave));
                 break;
             case Op.Return or Op.ReturnUndef:
                 Position(pc);
