@@ -69,6 +69,9 @@ public class VoidCallTests
     [InlineData("class Box<T> { set(v: T): void {} }\nnew Box<void>().set();")]
     public void A_trailing_void_parameter_may_be_left_out(string source) => C.Clean(source);
 
+    [Fact]
+    public void A_rest_parameter_may_be_inferred() => C.Clean("type Args<F> = F extends (...args: infer A) => unknown ? A : never;\nconst a: Args<(x: number) => void> = [1];");
+
     [Theory]
     [InlineData("function f(a: void, b: number) {}\nf();", "TS2554", 2)]
     [InlineData("function f(a: number) {}\nf();", "TS2554", 2)]
