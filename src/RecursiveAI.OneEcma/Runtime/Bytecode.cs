@@ -227,7 +227,13 @@ internal sealed class Env
                 Array.Clear(e.Slots);
                 e.Parent = null;
                 info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
-                info.FreeEnvs[info.FreeCount++] = e;
+                int n = info.FreeCount;
+                if (!ReferenceEquals(info.FreeEnvs[n], e))
+                {
+                    info.FreeEnvs[n] = e;
+                }
+
+                info.FreeCount = n + 1;
             }
 
             e = parent;
@@ -694,9 +700,21 @@ internal sealed class Frame
         f.NativeCaller = null;
         f.NativeCallerThis = default;
         f.CallReceiver = default;
-        f.ThisFrame = f;
-        c.FreeFrames ??= new Frame[MaxFreePerCode];
-        c.FreeFrames[c.FreeCount++] = f;
+        // Calls nest like a stack, so a frame mostly returns to the slot it was taken from, and a field mostly holds what it
+        // is about to be given; testing first saves the collector's write barrier on every call.
+        if (!ReferenceEquals(f.ThisFrame, f))
+        {
+            f.ThisFrame = f;
+        }
+
+        Frame[] free = c.FreeFrames ??= new Frame[MaxFreePerCode];
+        int n = c.FreeCount;
+        if (!ReferenceEquals(free[n], f))
+        {
+            free[n] = f;
+        }
+
+        c.FreeCount = n + 1;
     }
 
     /// <summary>What <see cref="Recycle"/> would have kept, counted without keeping the frame.</summary>
@@ -717,7 +735,11 @@ internal sealed class Frame
         if (code.FreeCount > 0)
         {
             Frame f = code.FreeFrames![--code.FreeCount];
-            f.Realm = realm;
+            if (!ReferenceEquals(f.Realm, realm))
+            {
+                f.Realm = realm;
+            }
+
             f.Sp = f.Base;
             f.Pc = 0;
             f.State = FrameState.Running;

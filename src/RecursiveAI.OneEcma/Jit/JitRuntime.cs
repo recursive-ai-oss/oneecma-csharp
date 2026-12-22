@@ -419,7 +419,7 @@ internal static partial class Vm
             callee.Caller = caller;
             ag.CallDepth++;
             ag.Frame = callee;
-            ag.Realm = callee.Realm;
+            SetRealm(ag, callee.Realm);
             CompiledCode? code = Compiled(ag, callee.Code);
             if (code is null || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
             {
@@ -442,7 +442,7 @@ internal static partial class Vm
             {
                 ag.CallDepth--;
                 ag.Frame = caller;
-                ag.Realm = caller.Realm;
+                SetRealm(ag, caller.Realm);
                 Frame.Recycle(callee);
             }
 
@@ -480,6 +480,16 @@ internal static partial class Vm
 
             f.State = FrameState.Completed;
             return rv;
+        }
+    }
+
+    /// <summary>Makes <paramref name="realm"/> current; it almost always already is.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SetRealm(Agent ag, Realm realm)
+    {
+        if (!ReferenceEquals(ag.Realm, realm))
+        {
+            ag.Realm = realm;
         }
     }
 
@@ -533,7 +543,7 @@ internal static partial class Vm
 
         Frame caller = f.Caller!;
         ag.Frame = caller;
-        ag.Realm = caller.Realm;
+        SetRealm(ag, caller.Realm);
         caller.Stack[caller.Sp++] = rv;
         caller.Pc++;
         Frame.Recycle(f);
