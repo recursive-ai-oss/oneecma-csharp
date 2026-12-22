@@ -43,7 +43,7 @@ tools/bench-inputs/profile.sh crypto vue            # perf self time of this eng
 **Method** (`bench/OneEcma.Shootout`):
 
 - Each workload is one plain script, assembled from the fetched files and a small driver, so every engine runs the same text. Each engine runs it in its own process with `TZ=UTC`.
-- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks. A failure or a timeout (45 s per process here) is a row saying so.
+- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks. A failure or a timeout (45 s per process here) is a row saying so. `zlib` on this engine timed out in its second run: its first run finished correctly in 20-22 s.
 - *Cold* is engine creation, load and the first run, inside a fresh process: the median of 3 processes. It includes the runtime compiling the engine itself, and excludes process start.
 - *Steady* is the median run in one long-lived engine after at least 2 runs and 2 s of warm-up, measured for 3 s (at least 3 runs).
 - This engine runs in fast mode with recording on (the default) and its fuel and allocation limits lifted, because both are totals over the engine's lifetime. Jint runs with its defaults. `node-jitless` is Node with `--jitless`: a mature pure interpreter.
@@ -226,6 +226,62 @@ Geometric mean, oneecma / other: jint 0.36 (26 rows);
 | data-grid | 19 | 34 |
 
 Geometric mean, oneecma / other: jint 0.80 (23 rows);
+
+### Where the time goes (indicative)
+
+Self time of this engine while it runs each workload repeatedly, sampled with `perf` at 499 Hz (`profile.sh`, then `profile-summary.py`), as percentages of all samples. Ryzen 9 7950X3D, 4 processors, .NET runtime 10.0.14, shared machine. For `zlib` and the other slow programs the window is mostly the first run.
+
+- **dispatch**: the interpreter loop, including whatever is inlined into it (arithmetic, comparisons, stack moves).
+- **barrier**: the garbage collector's write barrier, paid whenever a reference is stored into a heap object; every value pushed on the interpreter stack carries one.
+- **property**: shape lookup, named and indexed property reads and writes, global loads.
+- **gc** includes zeroing memory for new allocations; **calls** is frame setup and teardown; **listed** is the share held by methods above the 0.15% cut-off, so the rest of each row is spread over many small methods.
+
+| workload | dispatch | calls | property | operators | typedarray | builtins | regexp | barrier | gc | compile | netjit | runtime | listed |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| box2d | 60 | 3 | 4 | 1 | 0 | 0 | 0 | 24 | 1 | 0 | 0 | 0 | 95 |
+| code-load | 2 | 0 | 2 | 0 | 0 | 1 | 0 | 2 | 5 | 40 | 0 | 12 | 72 |
+| crypto | 59 | 1 | 29 | 4 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 99 |
+| d3 | 43 | 7 | 7 | 3 | 0 | 3 | 0 | 16 | 3 | 0 | 0 | 1 | 89 |
+| data-grid | 23 | 3 | 19 | 1 | 0 | 3 | 0 | 8 | 4 | 0 | 0 | 8 | 76 |
+| date-fns | 26 | 3 | 14 | 4 | 0 | 6 | 10 | 10 | 6 | 0 | 0 | 1 | 87 |
+| deltablue | 46 | 15 | 8 | 1 | 0 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 98 |
+| earley-boyer | 41 | 7 | 19 | 6 | 0 | 0 | 0 | 16 | 1 | 0 | 0 | 0 | 93 |
+| gameboy | 32 | 2 | 55 | 0 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 98 |
+| highlight | 25 | 4 | 9 | 1 | 0 | 3 | 12 | 10 | 9 | 0 | 0 | 1 | 84 |
+| lodash | 43 | 9 | 7 | 3 | 0 | 1 | 0 | 19 | 2 | 0 | 0 | 1 | 88 |
+| mandreel | 66 | 2 | 15 | 4 | 4 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 99 |
+| marked | 31 | 3 | 6 | 1 | 0 | 0 | 16 | 12 | 9 | 0 | 0 | 1 | 84 |
+| mathjs | 39 | 8 | 13 | 2 | 0 | 1 | 0 | 10 | 4 | 0 | 0 | 1 | 84 |
+| moment | 39 | 7 | 11 | 3 | 0 | 1 | 2 | 14 | 3 | 0 | 0 | 0 | 88 |
+| navier-stokes | 81 | 0 | 7 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 1 | 98 |
+| pdfjs | 53 | 3 | 7 | 4 | 2 | 0 | 0 | 17 | 2 | 0 | 0 | 1 | 92 |
+| preact-dom | 48 | 3 | 12 | 3 | 0 | 0 | 0 | 12 | 1 | 0 | 0 | 0 | 83 |
+| raytrace | 30 | 11 | 20 | 4 | 0 | 0 | 0 | 11 | 6 | 0 | 0 | 1 | 90 |
+| react-client | 56 | 4 | 5 | 3 | 0 | 0 | 0 | 19 | 1 | 0 | 0 | 0 | 91 |
+| react-ssr | 51 | 7 | 5 | 4 | 0 | 1 | 0 | 18 | 2 | 0 | 0 | 0 | 93 |
+| regexp | 10 | 1 | 15 | 1 | 0 | 0 | 53 | 8 | 4 | 0 | 0 | 0 | 94 |
+| richards | 66 | 12 | 3 | 3 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 98 |
+| splay | 46 | 2 | 13 | 2 | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 3 | 84 |
+| three-math | 54 | 6 | 8 | 0 | 0 | 0 | 0 | 24 | 2 | 0 | 0 | 0 | 95 |
+| typescript | 36 | 6 | 23 | 1 | 0 | 0 | 0 | 14 | 1 | 0 | 0 | 1 | 86 |
+| vue | 41 | 6 | 9 | 3 | 0 | 0 | 0 | 14 | 2 | 0 | 0 | 2 | 81 |
+| zlib | 69 | 0 | 9 | 9 | 4 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 99 |
+| **mean** | 43.3 | 4.8 | 12.7 | 2.6 | 0.4 | 0.8 | 3.4 | 13.2 | 2.4 | 1.4 | 0.1 | 1.2 | 90 |
+
+What stands out: dispatch is the largest share almost everywhere. The write barrier is 13% on average and about a quarter on `deltablue`, `box2d` and `three-math`. `gameboy` spends 40% in shape lookup because objects with many properties are in dictionary mode, which the inline caches skip. `regexp`, `marked`, `highlight` and `date-fns` have a visible regular-expression share, and only `code-load` is dominated by parsing and compiling.
+
+### Cold start and ReadyToRun (indicative)
+
+The cold numbers above include the runtime compiling the engine. Publishing the runner with `-p:PublishReadyToRun=true` (median of 3 fresh processes, load plus first run):
+
+| Workload | JIT | ReadyToRun |
+|---|---:|---:|
+| richards | 123 ms | 72 ms |
+| lodash | 398 ms | 254 ms |
+| react-ssr | 251 ms | 145 ms |
+| preact-dom | 1103 ms | 953 ms |
+| vue | 1182 ms | 889 ms |
+| data-grid | 471 ms | 321 ms |
 
 ## Release 1.3.0 against 1.2.0
 
