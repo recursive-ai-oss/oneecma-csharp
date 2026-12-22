@@ -128,15 +128,26 @@ call `ThrowName` when an error escapes them; every return value passes through `
 wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
 
+## Type-level programming
+
+Conditional types with `infer`, template literal types with the `Uppercase`, `Lowercase`, `Capitalize` and `Uncapitalize`
+helpers, mapped types with `as` key remapping, variadic tuples, rest parameters typed by a type parameter, recursive type
+aliases and mixin classes are evaluated. A host can still refuse `infer`, template literal types or key remapping through
+`RejectFeature`.
+
+Known gaps: assignability is less precise than the TypeScript compiler's for some generic `keyof`, indexed access and
+conditional types, and computed property names other than the well-known iterator symbols are not typed.
+
 ## Syntax that is not supported
 
 These are reported as errors (TS9001 to TS9007): `namespace` and `module` blocks, `declare global`, `export =`,
-`import x = require()`, `export as namespace`, `infer`, key remapping in mapped types, template literal types and `using`
-declarations. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
+`import x = require()`, `export as namespace`, and `using` declarations. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
 TS9100 where it cannot type something soundly.
 
 ## Limits on hostile source
 
 Source nested more deeply than the stack allows ends in a diagnostic (TS9001), or in an exception from the printer
 (`InvalidOperationException`), lowering (`LoweringException`) or schema generation (`NotSupportedException`). A type comparison
-that takes more than 200,000 steps is reported as TS9002.
+that takes more than 200,000 steps is reported as TS9002. Instantiation that nests 500 deep (100 for one recursive alias),
+multiplies past 500,000 instantiations at once or creates more than 1,500,000 types in one check is reported as TS2589; a
+template literal type that would expand to 100,000 strings or more is TS2590, and a tuple of more than 1,000 elements TS2799.
