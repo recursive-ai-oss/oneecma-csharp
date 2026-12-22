@@ -18,7 +18,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
+- **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; in sources of 512K characters or more the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
 
 ### Fixed
 
