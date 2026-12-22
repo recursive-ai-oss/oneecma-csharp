@@ -33,6 +33,9 @@ internal enum OpKind : byte
 
     /// <summary>DetachArrayBuffer (25.1.3.5): the buffer and the detach key.</summary>
     Detach,
+
+    /// <summary><see cref="ScriptEngine.ReleaseRealm"/>; the event's realm number is the realm released.</summary>
+    ReleaseRealm,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -78,7 +81,7 @@ internal static class OpCodec
         OpKind.OwnKeys => "AF",
         OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum => "A",
         OpKind.Eval => "12",
-        OpKind.CreateRealm or OpKind.CreateHostRealm => string.Empty,
+        OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm => string.Empty,
         OpKind.PromiseResolve or OpKind.PromiseReject or OpKind.Detach => "AB",
         OpKind.WriteBytes => "AY",
         _ => throw new FormatException("Unknown operation " + (byte)k + " in the record log."),
@@ -221,30 +224,16 @@ internal readonly struct OpState(ScriptEngine engine, Recorder? recorder, OpKind
 
 public sealed partial class ScriptEngine
 {
-    private readonly List<JsRealm> _realms = [];
+    // By realm number. A released realm leaves an empty slot: its number is never used again.
+    private readonly List<JsRealm?> _realms = [];
 
     /// <summary>True while <see cref="ScriptEngineOptions.Configure"/> runs: the same code runs again in a replay, so nothing it does is logged.</summary>
     private bool _configuring;
 
-    internal JsRealm RealmAt(int index) => index >= 0 && index < _realms.Count ? _realms[index] : throw _recorder.Diverged("a realm that exists", LogTag.Callback);
+    internal JsRealm RealmAt(int index)
+        => (index >= 0 && index < _realms.Count ? _realms[index] ?? ReleasedRealm(index) : null) ?? throw _recorder.Diverged("a realm that exists", LogTag.Callback);
 
-    internal int IndexOf(Realm? realm)
-    {
-        if (realm is null)
-        {
-            return 0;
-        }
-
-        for (int i = 0; i < _realms.Count; i++)
-        {
-            if (ReferenceEquals(_realms[i].Inner, realm))
-            {
-                return i;
-            }
-        }
-
-        return 0;
-    }
+    internal static int IndexOf(Realm? realm) => realm?.HostRealm?.Index ?? 0;
 
     private static PropFlags OpFlags(int attributes) => JsRealm.ToFlags((JsAttributes)attributes);
 
@@ -318,6 +307,9 @@ public sealed partial class ScriptEngine
             case OpKind.CreateHostRealm:
                 return CreateHostRealm(a);
 
+            case OpKind.ReleaseRealm:
+                Release(RealmAt(a.Realm));
+                return default;
             case OpKind.WriteBytes:
                 HostBuffers.Write(Target(a), a.Offset, a.Data.Span);
                 return default;
@@ -376,6 +368,7 @@ public sealed partial class ScriptEngine
         Action<JsPromiseState, JsValue>? react = a.OnSettled;
         Recorder rec = _recorder;
         Promises.ThenNative(
+            null,
             (PromiseObject)a.A.Ref!,
             v =>
             {
@@ -400,6 +393,22 @@ public sealed partial class ScriptEngine
     /// host function to run again in a replay, and an entry operation not replayable.
     /// </summary>
     internal JsValue HostOp(OpKind kind, in OpArgs a, CancellationToken token = default)
+    {
+        _hostOps++;
+        try
+        {
+            return HostOpCore(kind, a, token);
+        }
+        finally
+        {
+            if (--_hostOps == 0 && _active == 0)
+            {
+                _keptReleased?.Clear();
+            }
+        }
+    }
+
+    private JsValue HostOpCore(OpKind kind, in OpArgs a, CancellationToken token)
     {
         if (kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get)
         {

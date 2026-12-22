@@ -92,6 +92,10 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | ToStr (16), ToNum (17) | `ToDisplayString`, `ToNumber` of an object | value |
 | WriteBytes (19) | `JsRealm.WriteBytes`; a host function's writable span, logged when the function ends (below) | object, offset, bytes |
 | Detach (20) | `JsRealm.Detach` | buffer, detach key |
+| ReleaseRealm (21) | `ScriptEngine.ReleaseRealm` | none (the event's realm number is the realm released) |
+
+Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
+discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.
 
 Keys are strings. A target must be an object with a number; a plain object the host made and never handed over is private (above) and its operations are not events. `ToStr` and `ToNum` of an object the log cannot name are left out the same way.
 

@@ -12,13 +12,14 @@ namespace RecursiveAI.OneEcma;
 /// <see cref="IJsHost.CanBlock"/> allows), <c>notify</c> wakes waiters of every engine, and a <c>waitAsync</c> promise settles through
 /// the owning engine's event loop.
 /// </summary>
-internal static class AtomicsBuiltin
+internal static partial class AtomicsBuiltin
 {
     internal sealed class Waiter
     {
         internal JsArrayBuffer Buffer = null!;
         internal int ByteIndex;
         internal PromiseObject Promise = null!;
+        internal Realm Realm = null!;
         internal double Deadline;
         internal long Seq;
     }
@@ -351,10 +352,12 @@ internal static class AtomicsBuiltin
             Buffer = buffer,
             ByteIndex = byteIndex,
             Promise = promise,
+            Realm = r,
             Deadline = st.VirtualNow + timeout,
             Seq = st.NextSeq++,
         });
-        r.Agent.IdleHook = () => ExpireOne(r.Agent);
+        Agent owner = r.Agent; // the hook outlives the realm, so it must not capture it
+        owner.IdleHook = () => ExpireOne(owner);
         return Result(r, true, JsValue.FromObject(promise));
     }
 
@@ -392,7 +395,7 @@ internal static class AtomicsBuiltin
             }
 
             double deadline = double.IsPositiveInfinity(timeout) ? double.PositiveInfinity : agent.PollClock() + timeout;
-            waiter = new SharedWaiter(block, byteIndex, agent, promise, deadline);
+            waiter = new SharedWaiter(block, byteIndex, agent, promise, deadline) { Realm = r };
             block.Waiters.Add(waiter);
         }
 

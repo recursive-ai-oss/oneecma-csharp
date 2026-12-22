@@ -50,6 +50,14 @@ public enum JsExtendedAttributes
 
     /// <summary>[LegacyLenientSetter] (attributes): assigning to a read-only attribute does nothing, even in strict code.</summary>
     LenientSetter = 16,
+
+    /// <summary>
+    /// The operation's return type, or the attribute's type, is a promise type: an exception (the wrong <c>this</c>, a missing or
+    /// unconvertible argument, anything the implementation throws) gives a promise of the function's realm rejected with it instead of
+    /// being thrown (Web IDL 3.7.6 and 3.7.7). The implementation returns the promise itself on success. Setters are not affected, and
+    /// resource limits and cancellation still end the run.
+    /// </summary>
+    ReturnsPromise = 32,
 }
 
 /// <summary>Everything the engine needs to create an interface object and its prototype (Web IDL 3.7.1 and 3.7.3).</summary>
@@ -471,19 +479,20 @@ public sealed partial class JsInterface
 
     /// <summary>
     /// Defines a regular operation (3.7.7): a method with { writable, enumerable, configurable } on the prototype, or an own property of instances
-    /// when [Unforgeable] or when the interface is [Global]. A call whose <c>this</c> is not an instance throws <c>Illegal invocation</c>.
+    /// when [Unforgeable] or when the interface is [Global]. A call whose <c>this</c> is not an instance throws <c>Illegal invocation</c>
+    /// (with <see cref="JsExtendedAttributes.ReturnsPromise"/>, returns a promise rejected with it).
     /// </summary>
     /// <param name="name">The operation identifier.</param>
     /// <param name="length">The function's <c>length</c>: the number of required arguments of the shortest overload.</param>
     /// <param name="operation">The implementation.</param>
-    /// <param name="flags">[LegacyUnforgeable] and [Unscopable].</param>
+    /// <param name="flags">[LegacyUnforgeable], [Unscopable] and <see cref="JsExtendedAttributes.ReturnsPromise"/>.</param>
     /// <returns>The function object.</returns>
     public JsObject Operation(string name, int length, JsPlatformOperation operation, JsExtendedAttributes flags = JsExtendedAttributes.None)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
         string member = Name + "." + name;
-        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member, live: true));
+        NativeFunction f = Realm.Inner.Fn(name, length, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member, live: true)));
         Place(new PropertyKey(name), JsValue.FromObject(f), null, null, false, flags);
         return f;
     }
@@ -495,16 +504,17 @@ public sealed partial class JsInterface
     /// <param name="name">The attribute identifier.</param>
     /// <param name="getter">The getter.</param>
     /// <param name="setter">The setter, or <see langword="null"/> for a read-only attribute.</param>
-    /// <param name="flags">[LegacyUnforgeable], [Replaceable], [LegacyLenientThis], [LegacyLenientSetter], [Unscopable].</param>
+    /// <param name="flags">[LegacyUnforgeable], [Replaceable], [LegacyLenientThis], [LegacyLenientSetter], [Unscopable] and
+    /// <see cref="JsExtendedAttributes.ReturnsPromise"/> (for the getter).</param>
     public void Attribute(string name, JsPlatformGetter getter, JsPlatformSetter? setter = null, JsExtendedAttributes flags = JsExtendedAttributes.None)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(getter);
         string member = Name + "." + name;
         bool lenient = (flags & JsExtendedAttributes.LenientThis) != 0;
-        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(
             (t, _) => lenient ? (ReceiveOrNull(t) is { } s ? getter(s) : default) : getter(Receive(t, name)),
-            member, live: true));
+            member, live: true)));
         NativeFunction? s = null;
         if ((flags & JsExtendedAttributes.Replaceable) != 0)
         {
@@ -572,11 +582,21 @@ public sealed partial class JsInterface
     /// <param name="length">The function's <c>length</c>.</param>
     /// <param name="operation">The implementation.</param>
     /// <returns>The function object.</returns>
-    public JsObject StaticOperation(string name, int length, HostFunction operation)
+    public JsObject StaticOperation(string name, int length, HostFunction operation) => StaticOperation(name, length, operation, JsExtendedAttributes.None);
+
+    /// <summary>Defines a static operation that may return a promise; see <see cref="StaticOperation(string, int, HostFunction)"/>.</summary>
+    /// <param name="name">The identifier.</param>
+    /// <param name="length">The function's <c>length</c>.</param>
+    /// <param name="operation">The implementation.</param>
+    /// <param name="flags">None or <see cref="JsExtendedAttributes.ReturnsPromise"/>.</param>
+    /// <returns>The function object.</returns>
+    /// <exception cref="ArgumentException"><paramref name="flags"/> has another flag.</exception>
+    public JsObject StaticOperation(string name, int length, HostFunction operation, JsExtendedAttributes flags)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
-        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name, live: true));
+        JsPlatform.RequireOnlyReturnsPromise(flags);
+        NativeFunction f = Realm.Inner.Fn(name, length, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(operation, Name + "." + name, live: true)));
         Constructor.DefineDirect(name, JsValue.FromObject(f), PropFlags.Default);
         return f;
     }
@@ -585,12 +605,21 @@ public sealed partial class JsInterface
     /// <param name="name">The identifier.</param>
     /// <param name="getter">The getter.</param>
     /// <param name="setter">The setter, or <see langword="null"/> for a read-only attribute.</param>
-    public void StaticAttribute(string name, HostFunction getter, HostFunction? setter = null)
+    public void StaticAttribute(string name, HostFunction getter, HostFunction? setter = null) => StaticAttribute(name, getter, setter, JsExtendedAttributes.None);
+
+    /// <summary>Defines a static attribute that may be of a promise type; see <see cref="StaticAttribute(string, HostFunction, HostFunction?)"/>.</summary>
+    /// <param name="name">The identifier.</param>
+    /// <param name="getter">The getter.</param>
+    /// <param name="setter">The setter, or <see langword="null"/> for a read-only attribute.</param>
+    /// <param name="flags">None or <see cref="JsExtendedAttributes.ReturnsPromise"/> (for the getter).</param>
+    /// <exception cref="ArgumentException"><paramref name="flags"/> has another flag.</exception>
+    public void StaticAttribute(string name, HostFunction getter, HostFunction? setter, JsExtendedAttributes flags)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(getter);
         string member = Name + "." + name;
-        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, member, live: true));
+        JsPlatform.RequireOnlyReturnsPromise(flags);
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(getter, member, live: true)));
         NativeFunction? s = setter is null ? null : Realm.Inner.Fn("set " + name, 1, HostCalls.Wrap(setter, member, live: true));
         Constructor.DefineAccessorDirect(name, g, s, PropFlags.Enumerable | PropFlags.Configurable);
     }

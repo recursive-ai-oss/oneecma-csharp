@@ -140,7 +140,7 @@ public sealed record StackFrameInfo(string Function, SourceText Source, Span Spa
 /// current agent for the calling thread, so abstract operations can find the current realm without threading it
 /// through every call.
 /// </summary>
-internal sealed class Agent
+internal sealed partial class Agent
 {
     [ThreadStatic]
     private static Agent? t_current;
@@ -326,7 +326,7 @@ internal sealed class Agent
     internal long FuelRemaining => _fuelTotal + Fuel;
 
     /// <summary>The engine's own job queue; each job remembers the allocation count its slot was charged to.</summary>
-    internal readonly Queue<(Action Run, int AllocationBudget)> Jobs = new();
+    internal readonly Queue<(Action Run, int AllocationBudget, Realm? Realm)> Jobs = new();
 
     /// <summary>Set when the host owns the job queue (<see cref="IJsJobQueueHost"/>): jobs go to it instead of <see cref="Jobs"/>.</summary>
     internal LoggedJobs? JobHost;
@@ -443,7 +443,7 @@ internal sealed class Agent
     /// <summary>Drops the jobs the engine's own queue still holds, as a browser does when it kills a runaway script; a host-owned queue is the host's to clear.</summary>
     internal void DropJobs()
     {
-        foreach ((Action _, int owner) in Jobs)
+        foreach ((Action _, int owner, Realm? _) in Jobs)
         {
             Release(JobBytes, owner);
         }
@@ -847,18 +847,24 @@ internal sealed class Agent
         }
     }
 
-    internal void EnqueueJob(Action job, bool cleanup = false)
+    internal void EnqueueJob(Action job, Realm? jobRealm = null, bool cleanup = false)
     {
+        // HTML runs no job whose realm belongs to a document that is not fully active; 9.5 leaves when (and so whether) a job runs to the host.
+        if (jobRealm is { IsReleased: true })
+        {
+            return;
+        }
+
         // 9.5 HostEnqueuePromiseJob: a queued job is retained until it runs, so a loop that queues without yielding grows without bound.
         Alloc(JobBytes);
         if (JobHost is { } owner)
         {
             // 9.5, 9.13: the host owns the queue and decides when the job runs.
-            owner.Enqueue(Realm, cleanup ? HostJobKind.FinalizationCleanup : HostJobKind.Promise, job);
+            owner.Enqueue(Realm, cleanup ? HostJobKind.FinalizationCleanup : HostJobKind.Promise, job, jobRealm);
             return;
         }
 
-        Jobs.Enqueue((job, _allocationBudget));
+        Jobs.Enqueue((job, _allocationBudget, jobRealm));
         Host.JobEnqueued();
     }
 
@@ -878,7 +884,7 @@ internal sealed class Agent
             {
                 // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
                 CheckStop();
-                (Action job, int owner) = Jobs.Dequeue();
+                (Action job, int owner, _) = Jobs.Dequeue();
                 Release(JobBytes, owner); // the queue holds a job only until it runs
                 Tick();
                 job();

@@ -418,7 +418,7 @@ internal static partial class ModuleLoader
                 {
                     Promises.Reject(promise, e.Value);
                 }
-            }), e => Promises.Reject(promise, e));
+            }, realm), e => Promises.Reject(promise, e));
         });
     }
 }

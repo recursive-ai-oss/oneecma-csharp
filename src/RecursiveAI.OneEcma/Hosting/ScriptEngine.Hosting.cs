@@ -38,7 +38,7 @@ public sealed partial class ScriptEngine
     public JsRealm CreateRealm()
     {
         HostOp(OpKind.CreateRealm, new OpArgs());
-        return _realms[^1];
+        return _realms[^1]!;
     }
 
     /// <summary>
@@ -51,7 +51,7 @@ public sealed partial class ScriptEngine
     {
         ArgumentNullException.ThrowIfNull(createGlobal);
         HostOp(OpKind.CreateHostRealm, new OpArgs { Factory = createGlobal });
-        return _realms[^1];
+        return _realms[^1]!;
     }
 
     /// <summary>Installs an exported .NET type in the main realm; shorthand for <c>MainRealm.Install(type)</c>.</summary>

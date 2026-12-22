@@ -588,6 +588,7 @@ public sealed partial class ScriptEngine
         finally
         {
             _active--;
+            EndRealmUse();
             _agent.SetCancellation(default);
             Agent.Leave(old);
             Volatile.Write(ref _ownerThread, 0);

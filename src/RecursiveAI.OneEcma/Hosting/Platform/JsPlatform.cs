@@ -162,4 +162,39 @@ public static class JsPlatform
         conv.Missing(expected);
         return conv.ToException();
     }
+
+    internal static void RequireOnlyReturnsPromise(JsExtendedAttributes flags)
+    {
+        if ((flags & ~JsExtendedAttributes.ReturnsPromise) != 0)
+        {
+            throw new ArgumentException("Only ReturnsPromise applies to this member.", nameof(flags));
+        }
+    }
+
+    /// <summary>
+    /// The function of a member with <paramref name="flags"/>: for a promise type, what the body throws becomes a promise of the
+    /// function's realm rejected with it (Web IDL 3.7.7, "create an operation function"; 3.7.6 for getters). It wraps the recorded host
+    /// call, so the log holds a throw and a replay makes the same promise.
+    /// </summary>
+    internal static NativeFn Returning(Realm realm, JsExtendedAttributes flags, NativeFn body)
+    {
+        if ((flags & JsExtendedAttributes.ReturnsPromise) == 0)
+        {
+            return body;
+        }
+
+        return (t, a, nt) =>
+        {
+            try
+            {
+                return body(t, a, nt);
+            }
+            catch (JsException e)
+            {
+                PromiseObject p = Promises.NewPromise(realm);
+                Promises.Reject(p, e.Value);
+                return JsValue.FromObject(p);
+            }
+        };
+    }
 }

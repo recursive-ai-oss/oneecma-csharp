@@ -113,6 +113,9 @@ internal sealed partial class Realm
     /// <summary>The host-side view of this realm (created on first use for realms made by script).</summary>
     internal JsRealm? HostRealm;
 
+    /// <summary>Set by <see cref="ScriptEngine.ReleaseRealm"/>: no further job of this realm runs.</summary>
+    internal bool IsReleased;
+
     private JsObject? _globalThis;
 
     /// <summary>The realm's [[GlobalThisValue]] (9.3): the global object unless the host installed a WindowProxy-like stand-in.</summary>

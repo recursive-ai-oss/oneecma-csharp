@@ -31,11 +31,21 @@ public sealed class JsNamespace
     /// <param name="length">The function's <c>length</c>.</param>
     /// <param name="operation">The implementation.</param>
     /// <returns>The function object.</returns>
-    public JsObject Operation(string name, int length, HostFunction operation)
+    public JsObject Operation(string name, int length, HostFunction operation) => Operation(name, length, operation, JsExtendedAttributes.None);
+
+    /// <summary>Defines an operation that may return a promise; see <see cref="Operation(string, int, HostFunction)"/>.</summary>
+    /// <param name="name">The operation identifier.</param>
+    /// <param name="length">The function's <c>length</c>.</param>
+    /// <param name="operation">The implementation.</param>
+    /// <param name="flags">None or <see cref="JsExtendedAttributes.ReturnsPromise"/>.</param>
+    /// <returns>The function object.</returns>
+    /// <exception cref="ArgumentException"><paramref name="flags"/> has another flag.</exception>
+    public JsObject Operation(string name, int length, HostFunction operation, JsExtendedAttributes flags)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
-        NativeFunction f = Realm.Inner.Fn(name, length, HostCalls.Wrap(operation, Name + "." + name, live: true));
+        JsPlatform.RequireOnlyReturnsPromise(flags);
+        NativeFunction f = Realm.Inner.Fn(name, length, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(operation, Name + "." + name, live: true)));
         ScriptObject.DefineDirect(name, JsValue.FromObject(f), PropFlags.Default);
         return f;
     }
@@ -43,11 +53,19 @@ public sealed class JsNamespace
     /// <summary>Defines a read-only attribute (3.13.2): an accessor with { enumerable, configurable } whose getter is named <c>get name</c>. Namespaces have no writable attributes.</summary>
     /// <param name="name">The attribute identifier.</param>
     /// <param name="getter">The getter.</param>
-    public void Attribute(string name, HostFunction getter)
+    public void Attribute(string name, HostFunction getter) => Attribute(name, getter, JsExtendedAttributes.None);
+
+    /// <summary>Defines a read-only attribute that may be of a promise type; see <see cref="Attribute(string, HostFunction)"/>.</summary>
+    /// <param name="name">The attribute identifier.</param>
+    /// <param name="getter">The getter.</param>
+    /// <param name="flags">None or <see cref="JsExtendedAttributes.ReturnsPromise"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="flags"/> has another flag.</exception>
+    public void Attribute(string name, HostFunction getter, JsExtendedAttributes flags)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(getter);
-        NativeFunction g = Realm.Inner.Fn("get " + name, 0, HostCalls.Wrap(getter, Name + "." + name, live: true));
+        JsPlatform.RequireOnlyReturnsPromise(flags);
+        NativeFunction g = Realm.Inner.Fn("get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(getter, Name + "." + name, live: true)));
         ScriptObject.DefineAccessorDirect(name, g, null, PropFlags.Enumerable | PropFlags.Configurable);
     }
 

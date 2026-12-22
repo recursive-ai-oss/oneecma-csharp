@@ -473,7 +473,26 @@ public sealed partial class ScriptEngine
 
     private const int MaxTrackedPromises = 64;
 
-    private readonly List<(int Index, PromiseObject Promise)> _entryPromises = [];
+    // Each holds a PromiseObject, or, once a realm has been released, a weak reference to one (see ForgetEntryPromises).
+    private readonly List<(int Index, object Promise)> _entryPromises = [];
+
+    private static PromiseObject? Tracked(object entry)
+        => entry as PromiseObject ?? (((WeakReference<PromiseObject>)entry).TryGetTarget(out PromiseObject? p) ? p : null);
+
+    /// <summary>
+    /// A promise is tracked so a host that waits on it can be matched to its entry, and a host can only wait on one it still holds: holding
+    /// them weakly answers the same while keeping no released realm alive. (A replay, which looks promises up by number, releases nothing.)
+    /// </summary>
+    private void ForgetEntryPromises()
+    {
+        for (int i = 0; i < _entryPromises.Count; i++)
+        {
+            if (_entryPromises[i].Promise is PromiseObject p)
+            {
+                _entryPromises[i] = (_entryPromises[i].Index, new WeakReference<PromiseObject>(p));
+            }
+        }
+    }
 
     /// <summary>Remembers the promise an entry call returned, so a later wait on it can be logged by entry number and explained.</summary>
     private void TrackEntryPromise<T>(int index, T value)
@@ -491,11 +510,11 @@ public sealed partial class ScriptEngine
 
     internal PromiseObject? EntryPromise(int index)
     {
-        foreach ((int i, PromiseObject p) in _entryPromises)
+        foreach ((int i, object p) in _entryPromises)
         {
             if (i == index)
             {
-                return p;
+                return Tracked(p);
             }
         }
 
@@ -513,9 +532,9 @@ public sealed partial class ScriptEngine
             return false;
         }
 
-        foreach ((int i, PromiseObject p) in _entryPromises)
+        foreach ((int i, object p) in _entryPromises)
         {
-            if (ReferenceEquals(p, promise))
+            if (ReferenceEquals(Tracked(p), promise))
             {
                 _recorder.Log.Tag(LogTag.Await);
                 _recorder.Log.Varint((ulong)i);
@@ -558,9 +577,9 @@ public sealed partial class ScriptEngine
         }
 
         int entry = -1;
-        foreach ((int i, PromiseObject p) in _entryPromises)
+        foreach ((int i, object p) in _entryPromises)
         {
-            if (ReferenceEquals(p, promise))
+            if (ReferenceEquals(Tracked(p), promise))
             {
                 entry = i;
             }

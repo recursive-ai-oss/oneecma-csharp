@@ -88,6 +88,12 @@ public sealed partial class ScriptEngine
                 return;
             }
 
+            if (request.Realm.IsReleased)
+            {
+                // The module's realm is gone: nothing is evaluated (HTML runs no script for a document that is not fully active).
+                return;
+            }
+
             rec.EntryCount++;
             outcome.Realize(this, request.Realm);
             InAgent(() =>
