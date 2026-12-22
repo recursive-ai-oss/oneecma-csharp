@@ -133,7 +133,7 @@ internal static partial class Vm
     }
 
     /// <summary>Creates the frame for a call (10.2.1 / 10.2.2): this-binding, class-constructor check, arguments view.</summary>
-    internal static Frame PrepareFrame(Agent ag, ScriptFunction fn, JsValue thisValue, JsValue[] args, int off, int argc, JsObject? newTarget)
+    internal static Frame PrepareFrame(Agent ag, ScriptFunction fn, in JsValue thisValue, JsValue[] args, int off, int argc, JsObject? newTarget)
     {
         FunctionCode code = fn.Code;
         if (newTarget is null && fn.IsClassConstructor)
@@ -175,7 +175,7 @@ internal static partial class Vm
         }
         else if (code.Strict)
         {
-            JsValue.Copy(ref f.This, thisValue);
+            JsValue.CopyFields(ref f.This, in thisValue);
         }
         else if (thisValue.IsNullish)
         {
@@ -187,7 +187,7 @@ internal static partial class Vm
         }
         else
         {
-            f.This = thisValue;
+            JsValue.CopyFields(ref f.This, in thisValue);
         }
 
         if (code.IsAsync && !code.IsGenerator)

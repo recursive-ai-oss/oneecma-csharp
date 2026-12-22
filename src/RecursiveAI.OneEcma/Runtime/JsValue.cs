@@ -87,6 +87,23 @@ public readonly partial struct JsValue : IEquatable<JsValue>
         }
     }
 
+    /// <summary>
+    /// <see cref="Copy"/> from a slot, read field by field. A slot just written is written 8 bytes at a time, and the processor
+    /// stalls when it is read back as one 16-byte value, which the JIT does for a whole struct passed by value.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CopyFields(ref JsValue to, ref readonly JsValue from)
+    {
+        if (from.Ref is null)
+        {
+            to = new JsValue(from._bits);
+        }
+        else
+        {
+            to = from;
+        }
+    }
+
     /// <summary>The undefined value.</summary>
     public static JsValue Undefined => default;
 
