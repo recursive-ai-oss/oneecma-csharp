@@ -662,13 +662,25 @@ internal static partial class Vm
     {
         Realm r = f.Realm;
         int n = f.ArgCount;
-        // 10.4.4.6/7: the object, a slot and a key string per argument, and the mapping when mapped.
-        Agent.Current.Alloc(200 + (n * 72L) + (map is null ? 0 : n * 4L));
+        ChargeArguments(n, map is not null);
+        if (map is not null)
+        {
+            f.Env?.MarkCaptured();
+        }
+
+        return NewArguments(f, r, map, f.Env);
+    }
+
+    // 10.4.4.6/7: the object, a slot and a key string per argument, and the mapping when mapped.
+    private static void ChargeArguments(int n, bool mapped) => Agent.Current.Alloc(200 + (n * 72L) + (mapped ? n * 4L : 0));
+
+    private static JsArguments NewArguments(Frame f, Realm r, int[]? map, Env? env)
+    {
+        int n = f.ArgCount;
         JsArguments a = new(r.ObjectPrototype);
         if (map is not null)
         {
-            a.MapEnv = f.Env;
-            f.Env?.MarkCaptured();
+            a.MapEnv = env;
             a.Map = new int[n];
             for (int i = 0; i < n; i++)
             {
@@ -693,6 +705,107 @@ internal static partial class Vm
         }
 
         return a;
+    }
+
+    /// <summary>
+    /// Entry of a function that makes its arguments object on demand. It bills what making it would, and holds on to the parameter
+    /// environment the same way, so both modes stop at the same limit.
+    /// </summary>
+    private static JsValue LazyArguments(Frame f, bool mapped)
+    {
+        ChargeArguments(f.ArgCount, mapped);
+        if (mapped)
+        {
+            f.ArgsEnv = f.Env;
+            f.Env?.MarkCaptured();
+        }
+
+        return JsValue.LazyArguments;
+    }
+
+    private static JsArguments MaterializeArguments(Frame f) =>
+        f.ArgsObject ??= NewArguments(f, f.Realm, f.Code.LazyArgumentsMap, f.ArgsEnv);
+
+    /// <summary>The value of argument <paramref name="i"/> (in range) while there is no object: a mapped one is the parameter's.</summary>
+    private static JsValue LazyArgument(Frame f, int i) =>
+        f.Code.LazyArgumentsMap is { } map && i < map.Length && map[i] >= 0 ? f.ArgsEnv!.Slots[map[i]] : f.ArgArr![f.ArgOff + i];
+
+    private static JsValue ArgumentsLength(Frame f, JsValue value)
+    {
+        if (value.IsLazyArguments)
+        {
+            if (f.ArgsObject is null)
+            {
+                return JsValue.FromNumber(f.ArgCount);
+            }
+
+            value = JsValue.FromObject(f.ArgsObject);
+        }
+
+        return Ops.GetV(value, new PropertyKey("length"));
+    }
+
+    private static JsValue ArgumentsElement(Frame f, JsValue value, JsValue k)
+    {
+        if (value.IsLazyArguments)
+        {
+            if (f.ArgsObject is null && k.IsNumber)
+            {
+                double d = k.Num;
+                if (d >= 0 && d < f.ArgCount && d == (int)d)
+                {
+                    return LazyArgument(f, (int)d);
+                }
+            }
+
+            // Anything else is a property of the object or of its prototypes.
+            value = JsValue.FromObject(MaterializeArguments(f));
+        }
+
+        return GetElem(value, k);
+    }
+
+    /// <summary>CreateListFromArrayLike over an arguments object that was never made, billed as that would be.</summary>
+    internal static JsValue[] LazyArgumentList(Frame f)
+    {
+        if (f.ArgsObject is { } made)
+        {
+            return Ops.ListFromArrayLike(JsValue.FromObject(made));
+        }
+
+        int n = f.ArgCount;
+        if (n > 10_000_000)
+        {
+            throw Errors.Range("Invalid array length");
+        }
+
+        Agent.Current.Alloc(n * 16L);
+        var list = new JsValue[n];
+        for (int i = 0; i < n; i++)
+        {
+            list[i] = LazyArgument(f, i);
+        }
+
+        return list;
+    }
+
+    /// <summary>A literal property. The site remembers the shape step it took, so the next object skips the lookup.</summary>
+    private static void DefineField(JsObject o, string name, JsValue v, PropCache c)
+    {
+        Shape before = o.Shape;
+        if (ReferenceEquals(before, c.Shape) && o.Extensible)
+        {
+            o.AppendProperty(c.HolderShape!, v);
+            return;
+        }
+
+        o.DefineLiteralProperty(new PropertyKey(name), v);
+        Shape after = o.Shape;
+        if (!before.IsDictionary && !after.IsDictionary && after.Count == before.Count + 1)
+        {
+            c.Shape = before;
+            c.HolderShape = after;
+        }
     }
 
     // ---- property access slow paths --------------------------------------------------------------------

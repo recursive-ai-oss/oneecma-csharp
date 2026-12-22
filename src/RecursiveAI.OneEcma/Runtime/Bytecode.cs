@@ -72,6 +72,10 @@ internal enum Op : byte
 
     // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
     DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
+
+    // Fast mode, for a function whose arguments object may never be needed (see Compiler.OnlyReadsArguments): the binding holds a
+    // marker, and these read the arguments from the frame until one of them has to make the object.
+    LazyArguments, ArgsLength, ArgsElem, ArgsForApply,
 }
 
 internal struct Instr
@@ -95,6 +99,30 @@ internal sealed class ScopeInfo
     internal bool IsParamScope;
     internal bool IsStrict;
     private Dictionary<string, int>? _index;
+
+    private sbyte _blank;
+
+    /// <summary>True when every binding starts undefined, so a new or cleared slot array needs nothing copied into it.</summary>
+    internal bool Blank
+    {
+        get
+        {
+            if (_blank == 0)
+            {
+                _blank = 1;
+                foreach (JsValue v in Template)
+                {
+                    if (!v.IsUndefined)
+                    {
+                        _blank = -1;
+                        break;
+                    }
+                }
+            }
+
+            return _blank > 0;
+        }
+    }
 
     internal const int MaxFree = 32;
     internal Env[]? FreeEnvs;
@@ -176,7 +204,11 @@ internal sealed class Env
         {
             Env e = info.FreeEnvs![--info.FreeCount];
             e.Parent = parent;
-            Array.Copy(info.Template, e.Slots, e.Slots.Length);
+            if (!info.Blank)
+            {
+                Array.Copy(info.Template, e.Slots, e.Slots.Length);
+            }
+
             return e;
         }
 
@@ -216,7 +248,12 @@ internal sealed class Env
 
         Parent = parent;
         Info = info;
-        Slots = info.Template.Length == 0 ? [] : (JsValue[])info.Template.Clone();
+        // A plain array and, only when some binding starts otherwise, a copy: cheaper than cloning the template.
+        Slots = info.Template.Length == 0 ? [] : new JsValue[info.Template.Length];
+        if (!info.Blank)
+        {
+            info.Template.CopyTo(Slots, 0);
+        }
     }
 
     internal Env(Env? parent, JsObject withObject)
@@ -351,6 +388,9 @@ internal sealed class FunctionCode
 
     /// <summary>How many of <see cref="NumLocals"/> hold named bindings kept in the frame (fast mode); they are not part of a frame's bill.</summary>
     internal int BindingLocals;
+
+    /// <summary>For a sloppy function that makes its arguments object on demand: the parameter environment slot each index maps to, or -1.</summary>
+    internal int[]? LazyArgumentsMap;
 
     /// <summary>True for the function made from an async function body evaluated by the host: it is the top level of the code, so a report shows it as <c>&lt;top-level&gt;</c>.</summary>
     internal bool IsBody;
@@ -558,6 +598,10 @@ internal sealed class Frame
     internal int ArgOff;
     internal int ArgCount;
 
+    /// <summary>The arguments object of a function that makes it on demand, once made, and the environment it maps its parameters from.</summary>
+    internal JsArguments? ArgsObject;
+    internal Env? ArgsEnv;
+
     /// <summary>The array a call from .NET copies its arguments into, reused with the frame.</summary>
     internal JsValue[]? OwnArgs;
     internal List<Handler>? Handlers;
@@ -636,6 +680,8 @@ internal sealed class Frame
         f.This = default;
         f.NewTarget = null;
         f.ArgArr = null;
+        f.ArgsObject = null;
+        f.ArgsEnv = null;
         f.Owner = null;
         f.Sent = default;
         f.Completion = default;

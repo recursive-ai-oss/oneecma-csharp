@@ -249,6 +249,9 @@ internal sealed partial class Compiler
         internal int CacheCount;
         internal int NumLocals;
         internal int BindingLocals;
+
+        /// <summary>The function makes its arguments object on demand (see <see cref="Op.LazyArguments"/>).</summary>
+        internal bool LazyArguments;
         internal Stack<int>? FreeTemps;
         internal int Depth;
         internal int MaxDepth;
@@ -365,7 +368,7 @@ internal sealed partial class Compiler
             case Op.LoadGlobal: case Op.TypeofGlobal: case Op.LoadDyn: case Op.TypeofDyn: case Op.DeleteDyn:
             case Op.LoadThis: case Op.LoadThisChecked: case Op.LoadNewTarget: case Op.LoadFunction: case Op.LoadArg:
             case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
-            case Op.CreateArguments: case Op.CollectRest: case Op.GetMethod:
+            case Op.CreateArguments: case Op.LazyArguments: case Op.CollectRest: case Op.GetMethod:
             case Op.GetIterator: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
             case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef: case Op.GlobalUnbound:
                 return 1;

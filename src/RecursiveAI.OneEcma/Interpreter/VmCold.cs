@@ -150,6 +150,27 @@ internal static partial class Vm
                 case Op.CreateArguments:
                     st[sp++] = JsValue.FromObject(CreateArguments(f, ins.A < 0 ? null : (int[])fc.Tables[ins.A]));
                     break;
+                case Op.LazyArguments:
+                    st[sp++] = LazyArguments(f, ins.A == 1);
+                    break;
+                case Op.ArgsLength:
+                    st[sp - 1] = ArgumentsLength(f, st[sp - 1]);
+                    break;
+                case Op.ArgsElem:
+                    {
+                        JsValue k = st[--sp];
+                        st[sp - 1] = ArgumentsElement(f, st[sp - 1], k);
+                        break;
+                    }
+
+                case Op.ArgsForApply:
+                    // The stack holds the method, its receiver, the first argument and the marker.
+                    if (st[sp - 1].IsLazyArguments && !(st[sp - 4].Ref is NativeFunction { Fn: var apply } && ReferenceEquals(apply, Builtins.FunctionApply)))
+                    {
+                        st[sp - 1] = JsValue.FromObject(MaterializeArguments(f));
+                    }
+
+                    break;
                 case Op.CollectRest:
                     {
                         var arr = new JsArray(f.Realm.ArrayPrototype);
@@ -308,7 +329,7 @@ internal static partial class Vm
                 case Op.DefineField:
                     {
                         JsValue v = st[--sp];
-                        ((JsObject)st[sp - 1].Ref!).DefineLiteralProperty(new PropertyKey(fc.Names[ins.A]), v);
+                        DefineField((JsObject)st[sp - 1].Ref!, fc.Names[ins.A], v, fc.Caches[ins.B]);
                         break;
                     }
 

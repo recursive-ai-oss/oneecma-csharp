@@ -787,7 +787,11 @@ internal sealed partial class Compiler
                 Expr(x.Property);
                 SetSpan(x.Object);
                 _f.CurP = x.Property.Start;
-                Emit(Op.GetElem);
+                Emit(IsLazyArguments(x.Object) ? Op.ArgsElem : Op.GetElem);
+            }
+            else if (IsLazyArguments(x.Object))
+            {
+                Emit(Op.ArgsLength);
             }
             else
             {
@@ -1169,6 +1173,11 @@ internal sealed partial class Compiler
 
             SetSpan(callSpanS, callSpanE);
             _f.CurP = CallPos(callee);
+            if (_f.LazyArguments && IsApplyOfArguments(call))
+            {
+                Emit(Op.ArgsForApply);
+            }
+
             bool tail = tailRequested && !call.IsOptional;
             Emit(direct ? (tail ? Op.TailCallEval : Op.CallEval) : tail ? Op.TailCall : Op.Call, call.Arguments.Count, direct ? EvalFlags() : textIdx);
         }
@@ -1342,6 +1351,8 @@ internal sealed partial class Compiler
         Emit(tailRequested ? Op.TailCall : Op.Call, tt.Quasi.Expressions.Count + 1, TextConst(tt.Tag));
     }
 
+    private bool IsLazyArguments(Node n) => _f.LazyArguments && n is Identifier { Name: "arguments" };
+
     private void ArrayLit(ArrayLiteral al)
     {
         Emit(Op.NewArray);
@@ -1422,7 +1433,7 @@ internal sealed partial class Compiler
                             ExprNamed(prop.Value, name);
                             _f.ValS = prop.Start;
                             _f.ValE = prop.End;
-                            Emit(Op.DefineField, NameConst(name));
+                            Emit(Op.DefineField, NameConst(name), NewCache());
                             _f.ValS = -1;
                         }
                     }

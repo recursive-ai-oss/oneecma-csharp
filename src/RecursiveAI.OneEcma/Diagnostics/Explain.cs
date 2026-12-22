@@ -54,7 +54,7 @@ internal static partial class Explain
                 for (int i = 0; i < info.Names.Length && i < e.Slots.Length && list.Count < MaxLocals; i++)
                 {
                     string n = info.Names[i];
-                    if (IsUserName(n) && seen.Add(n))
+                    if (IsUserName(n) && !e.Slots[i].IsLazyArguments && seen.Add(n))
                     {
                         list.Add(new LocalInfo(n, e.Slots[i].IsTdz ? "<uninitialized>" : Clip(Preview(e.Slots[i]), MaxPreview)));
                     }

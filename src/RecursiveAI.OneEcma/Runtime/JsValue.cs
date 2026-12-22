@@ -64,6 +64,13 @@ public readonly partial struct JsValue : IEquatable<JsValue>
 
     internal static JsValue Tdz => new(TdzTag, 0);
 
+    private static readonly Tag LazyArgumentsTag = new("arguments");
+
+    /// <summary>What the <c>arguments</c> binding holds while the object has not been needed; never visible to script.</summary>
+    internal static JsValue LazyArguments => new(LazyArgumentsTag, 0);
+
+    internal bool IsLazyArguments => ReferenceEquals(Ref, LazyArgumentsTag);
+
     internal static JsValue Hole => new(HoleTag, 0);
 
     /// <summary>True for undefined.</summary>
