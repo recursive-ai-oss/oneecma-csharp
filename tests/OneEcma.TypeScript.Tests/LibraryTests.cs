@@ -237,6 +237,24 @@ public sealed class LibraryTests
     }
 
     [Fact]
+    public void Built_in_iterators_fit_the_iteration_interfaces() => C.Clean("""
+        const a: IterableIterator<number> = new Map([[1, 2]]).values();
+        const b: Iterable<string> = new Set(["x"]).keys();
+        const c: Iterator<number> = [1, 2][Symbol.iterator]();
+        function* g(): IterableIterator<number> { yield 1; yield* [2, 3]; yield* new Set([4]).values(); }
+        function* h(): Generator<number, void, unknown> { yield* g(); }
+        async function* k(): AsyncIterableIterator<string> { yield "a"; }
+        function* i(): Iterable<number> { yield 1; }
+        const xs: number[] = Array.from(new Map([[1, 2]]).keys());
+        const ys: number[] = [...g(), ...h()];
+        const es: [string, number][] = Array.from(new Map([["a", 1]]).entries());
+        const m = new Map(Object.entries({ a: 1 })); const n: number | undefined = m.get("a");
+        const u = new Uint8Array([1]); const t: number[] = [...u]; const w: ArrayLike<number> = u;
+        for await (const s of k()) s.toUpperCase();
+        const all: number[] = await Promise.all(new Set([Promise.resolve(1)]));
+        """);
+
+    [Fact]
     public void Everyday_standard_library_code_type_checks()
     {
         C.Clean("""
