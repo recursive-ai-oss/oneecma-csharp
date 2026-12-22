@@ -1,7 +1,7 @@
 namespace RecursiveAI.OneEcma.Cli;
 
 /// <summary>The command-line host: modules are files, resolved relative to the importing module.</summary>
-internal sealed class FileHost : DefaultHost
+internal sealed class FileHost : RecursiveAI.OneEcma.TypeScript.TypeScriptModuleHost
 {
     public override HostModule? ResolveModule(string specifier, string? referrerId, IReadOnlyDictionary<string, string> attributes)
     {

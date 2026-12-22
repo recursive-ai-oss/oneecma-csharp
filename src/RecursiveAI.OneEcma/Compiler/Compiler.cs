@@ -97,6 +97,9 @@ internal sealed class Control
     internal JumpLabel? Break;
     internal JumpLabel? Continue;
     internal BlockStatement? Finalizer;
+
+    /// <summary>For a try with a finally block: the scope the try statement is in, which is the scope the finally block is written in.</summary>
+    internal CScope? FinalizerScope;
     internal bool Async;
     internal int StackItems;
 
@@ -353,7 +356,7 @@ internal sealed partial class Compiler
         }
     }
 
-    private static int Effect(Op op, int a, int b)
+    internal static int Effect(Op op, int a, int b)
     {
         switch (op)
         {

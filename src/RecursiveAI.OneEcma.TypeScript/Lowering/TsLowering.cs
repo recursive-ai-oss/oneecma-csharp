@@ -35,6 +35,25 @@ public interface IFixedShape
     string WriteRefused(string name) => $"Cannot add or replace '{name}': only the declared fields of this object can be assigned.";
 }
 
+/// <summary>How <see cref="TsLowering"/> treats what the checker found.</summary>
+public sealed record LoweringOptions
+{
+    /// <summary>
+    /// Whether <c>private</c>, <c>protected</c> and <c>readonly</c> also hold at run time for values the checker could not type (the default).
+    /// TypeScript itself does not enforce them; turn this off for plain TypeScript.
+    /// </summary>
+    public bool AccessGuards { get; init; } = true;
+
+    /// <summary>
+    /// Whether a module or cell with type errors is lowered, as running TypeScript by erasing its types would. Source that does not parse, uses
+    /// syntax that lowering has no meaning for, or is refused by the extension is never lowered. Off by default.
+    /// </summary>
+    public bool AllowTypeErrors { get; init; }
+
+    /// <summary>The default: access guards, checked code only.</summary>
+    public static LoweringOptions Default { get; } = new();
+}
+
 /// <summary>A lowered tree and the original .ts text its spans point into (no JavaScript text exists on this path).</summary>
 public sealed record LoweredProgram(Es.Program Program, SourceText Source);
 
@@ -105,28 +124,50 @@ public static class TsLowering
     public const string IterateName = "__tsIterate";
 
     /// <summary>Lowers a successfully checked cell. Top-level declarations become global <c>var</c>s so later cells can rebind them.</summary>
-    public static LoweredProgram LowerCell(CellResult cell, IModuleHost? modules = null, CallSiteResolver? sites = null)
+    public static LoweredProgram LowerCell(CellResult cell, IModuleHost? modules = null, CallSiteResolver? sites = null) =>
+        LowerCell(cell, modules, sites, LoweringOptions.Default);
+
+    /// <summary>Lowers a cell as <paramref name="options"/> say.</summary>
+    /// <exception cref="InvalidOperationException">The cell has errors the options do not allow.</exception>
+    public static LoweredProgram LowerCell(CellResult cell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
     {
-        if (!cell.Success)
+        ArgumentNullException.ThrowIfNull(cell);
+        ArgumentNullException.ThrowIfNull(options);
+        if (!CanLower(cell.Module, options))
         {
             throw new InvalidOperationException("only a cell that typechecked is lowered");
         }
 
-        return Run(cell.Module, isCell: true, modules, sites);
+        return Run(cell.Module, isCell: true, modules, sites, options);
     }
 
     /// <summary>Lowers a successfully checked module (a real ES module: exports, imports, strict).</summary>
-    public static LoweredProgram LowerModule(CheckedModule module, IModuleHost? modules = null)
+    public static LoweredProgram LowerModule(CheckedModule module, IModuleHost? modules = null) => LowerModule(module, modules, LoweringOptions.Default);
+
+    /// <summary>Lowers a module as <paramref name="options"/> say.</summary>
+    /// <exception cref="InvalidOperationException">The module has errors the options do not allow.</exception>
+    public static LoweredProgram LowerModule(CheckedModule module, IModuleHost? modules, LoweringOptions options)
     {
-        if (!module.Success)
+        ArgumentNullException.ThrowIfNull(module);
+        ArgumentNullException.ThrowIfNull(options);
+        if (!CanLower(module, options))
         {
             throw new InvalidOperationException("only a module that typechecked is lowered");
         }
 
-        return Run(module, isCell: false, modules, null);
+        return Run(module, isCell: false, modules, null, options);
     }
 
-    private static LoweredProgram Run(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites)
+    private static bool CanLower(CheckedModule module, LoweringOptions options) =>
+        options.AllowTypeErrors ? !module.File.Diagnostics.Any(PreventsRunning) : module.Success;
+
+    /// <summary>
+    /// Whether a parser diagnostic means the program cannot run as written. The exceptions are unsupported constructs that only exist in types
+    /// (<c>declare global</c>, <c>infer</c>, key remapping, template literal types).
+    /// </summary>
+    internal static bool PreventsRunning(Syntax.Diagnostic d) => d.Severity == Syntax.Severity.Error && d.Code is not ("TS9002" or "TS9003" or "TS9004" or "TS9005");
+
+    private static LoweredProgram Run(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
     {
         lock (module.Checker.Session.Universe.Gate)
         {
@@ -134,7 +175,7 @@ public static class TsLowering
             var source = new SourceText(file.Text, file.Path);
             try
             {
-                var program = new Lowerer(module, isCell, modules, sites).LowerProgram();
+                var program = new Lowerer(module, isCell, modules, sites, options).LowerProgram();
                 return new LoweredProgram(program, source);
             }
             catch (InsufficientExecutionStackException)

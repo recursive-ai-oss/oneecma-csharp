@@ -8,8 +8,47 @@ internal sealed partial class ModuleChecker
     private readonly List<(string? Label, List<Flow> Flows, bool IsLoop)> _breakTargets = [];
 
     /// <summary>Checks every body in the file (bindings already exist).</summary>
+    /// <summary>A JavaScript module: it is never type checked, and every name imported from it is <c>any</c>.</summary>
+    internal bool IsUntyped { get; init; }
+
+    /// <summary>A body that may <c>return</c>, as an async function body does.</summary>
+    internal bool AllowsReturn { get; init; }
+
+    private readonly Dictionary<string, Sym> _untyped = [];
+
+    /// <summary>Loads what this module statically imports without checking anything.</summary>
+    private void LoadImports()
+    {
+        foreach (var s in File.Statements)
+        {
+            string? specifier = s switch
+            {
+                ImportDeclaration { IsTypeOnly: false } i => i.Source,
+                ExportAllDeclaration { IsTypeOnly: false } a => a.Source,
+                ExportNamedDeclaration { IsTypeOnly: false } n => n.Source,
+                _ => null,
+            };
+            if (specifier is not null)
+            {
+                Session.LoadFrom(Path, specifier);
+            }
+        }
+
+        // what a TypeScript parser makes of a JavaScript file is not reported: the engine judges that file
+        if (!IsUntyped)
+        {
+            _diags.AddRange(File.Diagnostics);
+        }
+    }
+
     public void CheckFile()
     {
+        if (IsUntyped || !Session.TypeCheck)
+        {
+            LoadImports();
+            return;
+        }
+
         if (File.HasErrors || IsLib)
         {
             _diags.InsertRange(0, File.Diagnostics);
@@ -503,7 +542,11 @@ internal sealed partial class ModuleChecker
         var fn = _ctx.Fn;
         if (fn is null)
         {
-            Err("TS1108", "A 'return' statement can only be used within a function body.", r);
+            if (!AllowsReturn)
+            {
+                Err("TS1108", "A 'return' statement can only be used within a function body.", r);
+            }
+
             if (r.Argument is not null)
             {
                 CheckExpr(r.Argument, null);
@@ -1173,6 +1216,16 @@ internal sealed partial class ModuleChecker
     private Sym? ResolveExport(string name, HashSet<ModuleChecker>? seen)
     {
         DeepSource.Check();
+        if (IsUntyped)
+        {
+            if (!_untyped.TryGetValue(name, out var any))
+            {
+                _untyped[name] = any = new Sym(name, SymKind.Import, this) { HasValue = true, ValueThunk = () => Store.Any };
+            }
+
+            return any;
+        }
+
         if (ExportMap.TryGetValue(name, out var s))
         {
             var r = s.Resolved();
@@ -1238,6 +1291,11 @@ internal sealed partial class ModuleChecker
         if (m is null)
         {
             return Store.Error;
+        }
+
+        if (m.IsUntyped)
+        {
+            return Store.Any;
         }
 
         var members = new List<MemberSymbol>();

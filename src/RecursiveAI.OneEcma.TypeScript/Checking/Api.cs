@@ -35,7 +35,7 @@ public interface IModuleHost
 
 /// <summary>
 /// Module host over an in-memory map of path to source text. A relative specifier resolves against the importing module's path; the
-/// result may add <c>.ts</c>, <c>.d.ts</c>, <c>/index.ts</c> or one of the extra extensions.
+/// files tried are those of <see cref="TypeScriptPaths.Candidates"/>, then the extra extensions.
 /// </summary>
 public sealed class InMemoryModuleHost : IModuleHost
 {
@@ -84,8 +84,7 @@ public sealed class InMemoryModuleHost : IModuleHost
             basePath = string.Join("/", parts);
         }
 
-        string noExt = basePath.EndsWith(".js", StringComparison.Ordinal) ? basePath[..^3] : basePath;
-        foreach (var c in new[] { basePath, basePath + ".ts", noExt + ".ts", noExt + ".d.ts", basePath + "/index.ts" }.Concat(_extraExtensions.Select(x => noExt + x)))
+        foreach (var c in TypeScriptPaths.Candidates(fromPath, basePath).Concat(_extraExtensions.Select(x => TypeScriptPaths.WithoutJavaScriptExtension(basePath) + x)))
         {
             if (_files.ContainsKey(c))
             {
@@ -324,6 +323,18 @@ public sealed class ReplEnvironment
         }
     }
 
+    /// <summary>As <see cref="UseCheckedModules"/>, but keeps the modules later cells already share.</summary>
+    internal void AddCheckedModules(ProgramResult checkedModules)
+    {
+        lock (_universe.Gate)
+        {
+            foreach (var (path, module) in checkedModules.Modules)
+            {
+                _modules.TryAdd(path, module.Checker);
+            }
+        }
+    }
+
     /// <summary>Binds a host value in the REPL scope.</summary>
     public void DefineGlobal(string name, TypeSymbol type, bool isConst = true, DocInfo? doc = null)
     {
@@ -469,15 +480,22 @@ public sealed class ReplEnvironment
     /// <param name="name">File name for diagnostics; a numbered <c>cell-N.ts</c> when null.</param>
     /// <param name="cancellationToken">Checked between statements.</param>
     /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
-    public CellResult CheckCell(string source, string? name = null, CancellationToken cancellationToken = default)
+    public CellResult CheckCell(string source, string? name = null, CancellationToken cancellationToken = default) =>
+        CheckCell(source, name, typeCheck: true, allowReturn: false, keepWithErrors: false, cancellationToken);
+
+    /// <summary>
+    /// <see cref="CheckCell(string, string?, CancellationToken)"/> for a runner: without <paramref name="typeCheck"/> the cell is only parsed and
+    /// bound; with <paramref name="keepWithErrors"/> a cell that has type errors still lists its declarations.
+    /// </summary>
+    internal CellResult CheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
         lock (_universe.Gate)
         {
-            return CheckCellCore(source, name, cancellationToken);
+            return CheckCellCore(source, name, typeCheck, allowReturn, keepWithErrors, cancellationToken);
         }
     }
 
-    private CellResult CheckCellCore(string source, string? name, CancellationToken cancellationToken)
+    private CellResult CheckCellCore(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
         name ??= $"cell-{++_cellCounter}.ts";
         if (_host is not null && _modules.Any(kv => _host.TryGetSource(kv.Key, out var now) && now != kv.Value.File.File.Text))
@@ -485,9 +503,9 @@ public sealed class ReplEnvironment
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
-        var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken };
+        var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken, TypeCheck = typeCheck };
         var file = Parser.Parse(name, source, _universe.Extension);
-        var m = new ModuleChecker(session, file, name, isLib: false, isCell: true);
+        var m = new ModuleChecker(session, file, name, isLib: false, isCell: true) { AllowsReturn = allowReturn };
         session.Modules[name] = m;
         var module = new CheckedModule(m);
         var decls = new List<CellDeclaration>();
@@ -497,7 +515,7 @@ public sealed class ReplEnvironment
             BindReachableTypes();
             m.Bind(_scope);
             m.CheckFile();
-            if (module.Success)
+            if (module.Success || keepWithErrors)
             {
                 foreach (var (n, sym) in m.TopLevelDeclared.GroupBy(x => x.Name).Select(g => g.Last()))
                 {
@@ -521,7 +539,12 @@ public sealed class ReplEnvironment
             result = null;
         }
 
-        if (module.Success)
+        foreach (var checkedModule in session.Modules.Values)
+        {
+            checkedModule.Seal();
+        }
+
+        if (typeCheck && (module.Success || keepWithErrors))
         {
             foreach (var (path, loaded) in session.Modules)
             {
@@ -566,6 +589,12 @@ public sealed class ReplEnvironment
             throw new InvalidOperationException("a cell with errors cannot be committed");
         }
 
+        CommitAnyway(result, include);
+    }
+
+    /// <summary>Commits a cell that ran although it has type errors.</summary>
+    internal void CommitAnyway(CellResult result, Func<string, bool>? include = null)
+    {
         lock (_universe.Gate)
         {
             foreach (var (n, sym) in result.Checker.TopLevelDeclared)
@@ -662,17 +691,21 @@ public sealed class ProgramResult
 public static class ProgramChecker
 {
     /// <summary>Parses, binds and typechecks the entry modules and everything they import.</summary>
-    public static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols = null, CancellationToken cancellationToken = default)
+    public static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols = null, CancellationToken cancellationToken = default) =>
+        Check(universe, host, entries, symbols, typeCheck: true, cancellationToken);
+
+    /// <summary>As the public overload; without <paramref name="typeCheck"/> the graph is only parsed and bound.</summary>
+    internal static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
     {
         lock (universe.Gate)
         {
-            return CheckCore(universe, host, entries, symbols, cancellationToken);
+            return CheckCore(universe, host, entries, symbols, typeCheck, cancellationToken);
         }
     }
 
-    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, CancellationToken cancellationToken)
+    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
     {
-        var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken };
+        var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken, TypeCheck = typeCheck };
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)
         {
@@ -707,6 +740,7 @@ public static class ProgramChecker
 
         foreach (var m in session.Modules.Values)
         {
+            m.Seal();
             foreach (var d in m.Diagnostics)
             {
                 diags.Add(new FileDiagnostic(m.Path, d));

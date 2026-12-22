@@ -844,10 +844,12 @@ public sealed partial class Parser
             else if (!AtPunct("}") && !_t.NewlineBefore)
             {
                 Error("';' expected.");
-                if (_t.Start == before)
-                {
-                    Next();
-                }
+            }
+
+            // a member that took no token would be parsed again for ever, on this line or the next
+            if (_t.Start == before && !AtPunct("}"))
+            {
+                Next();
             }
         }
 

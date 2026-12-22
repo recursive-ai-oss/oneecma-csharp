@@ -11,7 +11,7 @@ The engine never uses a host regular-expression library. It implements the patte
 - `program.GroupNames` lists named groups in order of first appearance; a repeated name maps to several group numbers and the caller reports the one that participated. When several matched in one result (only reachable through the nested form below) the highest-numbered one wins.
 - `RegExpValidator.Validate(body, flags)` and `ValidateLiteral(body, flags, literalStart)` return diagnostics only. They are the early-error hook for a parser that finds a regular-expression literal.
 - A start index inside a surrogate pair of a `u`/`v` pattern moves back to the pair's first half.
-- `Exec` allocates scratch per program and reuses it between calls; programs are immutable and safe to share across threads.
+- `Exec` keeps one matcher per program and reuses it between calls; programs are immutable and safe to share across threads.
 
 ### Diagnostics
 
@@ -25,11 +25,21 @@ A `RegExpDiagnostic` is `(Start, Length, Reason, Message, InFlags)`. `Start`/`Le
 - Lookbehind matches backwards: terms evaluate right to left, backreferences read backwards.
 - Repeated group names: ECMA-262 22.2.1.1 forbids two groups of one name unless they sit in different alternatives of one disjunction (MightBothParticipate). The parser registers a named group when it closes, so the error appears at the second group of the pair, before any later error in the pattern.
 
+## What the matcher skips
+
+These change no result. They do change the fuel a match costs, and they are the same in every mode, so a replay stops at the same place.
+
+After compiling, one pass over the program computes for each instruction its *first set*: the code units a match from there on can start with (exact over ASCII or a superset; one answer for all non-ASCII units). A path that can finish without consuming, or that reaches a backreference, a string set or a backward instruction, has no first set.
+
+- **Start positions.** An unsticky search skips to the next occurrence of the pattern's literal prefix, else to the next unit in the program's first set, with the host's vectorised string search; a pattern opening with `^` under `m` skips to the next line start. The skipped distance costs one unit per 16 code units. A sticky match fails at once when the unit at the position is not in the first set.
+- **Branches.** At a `Split` or `LoopSplit`, a side whose first set does not contain the next unit is not entered and no choice point is pushed for it.
+- **Repeats.** A greedy single-character loop gives back at once every position where the rest of the pattern cannot start; a lazy one keeps taking characters until it can. Characters consumed are billed as before.
+
 ## Limits
 
 | Limit | Value | Outcome |
 |---|---|---|
-| Fuel | the `FuelMeter` the caller passes; one unit per instruction step, per backtrack and per character consumed by a repeated single-character atom | `LimitExceeded`/`Fuel` |
+| Fuel | the `FuelMeter` the caller passes; one unit per instruction step, per backtrack, per character consumed by a repeated single-character atom or a `Text` run, and per 16 code units a search skips | `LimitExceeded`/`Fuel` |
 | Backtrack stack | `RegExpLimits.MaxBacktrackBytes`, default 64 MiB; entries are 16 bytes | `LimitExceeded`/`Memory` |
 | Pattern nesting (groups, lookarounds, nested classes under `v`) | 200 | diagnostic `Regular expression too large` |
 
@@ -61,6 +71,7 @@ Programs are arrays of `int`. Each instruction is an opcode followed by operands
 | `Repeat` 19 | kind (0 char, 1 any, 2 set), argument, fl, min, max, greedy | single-character loop in one backtrack entry |
 | `Strings` 20 | trie index, fl | longest-first match over a `v`-mode string set |
 | `Match` 21 | — | success |
+| `Text` 22 | literal table index | a run of case-sensitive forward characters, compared at once and billed one unit per character |
 
 The backtrack stack holds 4-int entries (kind, pc or register, position, extra): choice points, register-undo records and lookaround barriers.
 

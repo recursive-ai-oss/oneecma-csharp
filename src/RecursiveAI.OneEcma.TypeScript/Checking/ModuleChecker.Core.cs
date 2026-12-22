@@ -70,6 +70,9 @@ public sealed class CheckSession
 
     internal CancellationToken CancellationToken { get; init; }
 
+    /// <summary>False when the caller only wants modules loaded and bound: imports are followed, no types are checked.</summary>
+    internal bool TypeCheck { get; init; } = true;
+
     internal Dictionary<string, ModuleChecker> Modules { get; } = [];
 
     /// <summary>Modules loaded by earlier checks of the same REPL, reused as they are (see <see cref="ReplEnvironment"/>).</summary>
@@ -127,7 +130,7 @@ public sealed class CheckSession
         }
 
         var file = Parser.Parse(path, text, Universe.Extension);
-        m = new ModuleChecker(this, file, path, isLib: false, isCell: false);
+        m = new ModuleChecker(this, file, path, isLib: false, isCell: false) { IsUntyped = TypeScriptPaths.IsJavaScript(path) };
         Modules[path] = m;
         m.Bind(Universe.IsBrowserModule(path) ? Universe.DomScope : null);
         return m;
@@ -191,6 +194,12 @@ internal sealed partial class ModuleChecker
     /// Turns an exception the checker could not avoid (a self-referential declaration it did not foresee, nesting past the stack) into an error diagnostic,
     /// so a cell or bundle that trips it fails with a message instead of taking the host down.
     /// </summary>
+    private bool _sealed;
+
+    // Types resolve lazily, so reading a result can still run into an error the check did not. A result that was handed out
+    // as clean must stay clean: its diagnostics are fixed once the check has returned.
+    internal void Seal() => _sealed = true;
+
     internal void ReportInternal(Exception e)
     {
         _speculative = 0;
@@ -230,7 +239,10 @@ internal sealed partial class ModuleChecker
             return;
         }
 
-        _diags.Add(new Diagnostic(code, message, span));
+        if (!_sealed)
+        {
+            _diags.Add(new Diagnostic(code, message, span));
+        }
     }
 
     public void Err(string code, string message, Node node) => Err(code, message, node.Span);

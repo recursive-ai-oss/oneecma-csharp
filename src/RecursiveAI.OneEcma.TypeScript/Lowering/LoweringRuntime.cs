@@ -60,7 +60,7 @@ public static class LoweringRuntime
         TypeSymbol? last = null;
         for (var p = o; p is not null; p = realm.GetPrototypeOf(p))
         {
-            if (!realm.TryGetData(p, "constructor", out var ctor) || ClassOf(ctor) is not { } cls || ReferenceEquals(cls, last))
+            if (!TryGetConstructor(realm, p, out var ctor) || ClassOf(ctor) is not { } cls || ReferenceEquals(cls, last))
             {
                 continue;
             }
@@ -74,6 +74,17 @@ public static class LoweringRuntime
         }
 
         return obj;
+    }
+
+    // TryGetData declines an object that has not crossed to .NET yet on a recording engine; Get is logged and so can hand it over
+    private static bool TryGetConstructor(JsRealm realm, JsObject prototype, out JsValue constructor)
+    {
+        if (!realm.TryGetData(prototype, "constructor", out constructor))
+        {
+            constructor = realm.Get(prototype, "constructor");
+        }
+
+        return !constructor.IsUndefined;
     }
 
     private static TypeSymbol? ClassOf(JsValue v) =>
@@ -132,7 +143,7 @@ public static class LoweringRuntime
         string name = nameV.AsString;
         for (var p = realm.GetPrototypeOf(o); p is not null; p = realm.GetPrototypeOf(p))
         {
-            if (realm.TryGetData(p, "constructor", out var ctor) && ctor.AsObject is { } c && FieldInitializers.TryGetValue(c, out var reg) && reg.TryGetValue(name, out var fns))
+            if (TryGetConstructor(realm, p, out var ctor) && ctor.AsObject is { } c && FieldInitializers.TryGetValue(c, out var reg) && reg.TryGetValue(name, out var fns))
             {
                 foreach (var f in fns)
                 {
