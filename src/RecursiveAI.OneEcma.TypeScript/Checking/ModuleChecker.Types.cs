@@ -1,0 +1,931 @@
+using RecursiveAI.OneEcma.TypeScript.Syntax;
+using RecursiveAI.OneEcma.TypeScript.Types;
+
+namespace RecursiveAI.OneEcma.TypeScript.Checking;
+
+internal sealed class FnInfo
+{
+    public Node Node { get; init; } = null!;
+
+    public SignatureSymbol Sig { get; init; } = null!;
+
+    public Scope Scope { get; init; } = null!;
+
+    public Ctx Ctx { get; init; } = null!;
+
+    public bool Checked { get; set; }
+
+    public bool Resolving { get; set; }
+
+    public TypeSymbol? Inferred { get; set; }
+
+    public bool ReturnAnnotated { get; init; }
+
+    public TypeSymbol? ThisOverride { get; set; }
+
+    /// <summary>Parameter types used when the body is checked (contextually typed arrows differ from the declared signature).</summary>
+    public List<Sym> ParamSyms { get; } = [];
+}
+
+internal sealed partial class ModuleChecker
+{
+    // ---------- type references ----------
+
+    internal TypeSymbol ResolveType(TypeNode n)
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        switch (n)
+        {
+            case KeywordType k:
+                return k.Keyword switch
+                {
+                    "any" => Store.Any,
+                    "unknown" => Store.Unknown,
+                    "never" => Store.Never,
+                    "void" => Store.Void,
+                    "string" => Store.String,
+                    "number" => Store.Number,
+                    "boolean" => Store.Boolean,
+                    "bigint" => Store.BigInt,
+                    "symbol" => Store.Symbol,
+                    "object" => Store.NonPrimitive,
+                    "undefined" => Store.Undefined,
+                    "null" => Store.Null,
+                    "this" => ThisTypeHere(k),
+                    _ => Unsupported($"Type '{k.Keyword}'", k),
+                };
+            case TypeReferenceType r:
+                return ResolveTypeReference(r);
+            case LiteralType l:
+                return LiteralTypeOf(l.Literal);
+            case ArrayType a:
+                return Store.ArrayOf(Deferred(() => ResolveType(a.ElementType)));
+            case TupleType t:
+                return Deferred(() => ResolveTuple(t));
+            case UnionType u:
+                return Store.Union(u.Types.Select(ResolveType).ToList());
+            case IntersectionType i:
+                return Store.Intersection(i.Types.Select(ResolveType).ToList());
+            case ParenthesizedType p:
+                return ResolveType(p.Type);
+            case FunctionType f:
+                return Deferred(() => ResolveFunctionType(f));
+            case TypeLiteral tl:
+                return Deferred(() => ResolveTypeLiteral(tl.Members, tl));
+            case TypeQuery q:
+                return ResolveTypeQuery(q);
+            case TypeOperator op:
+                {
+                    var inner = ResolveType(op.Type);
+                    switch (op.Operator)
+                    {
+                        case "keyof": return Store.KeyOf(inner);
+                        case "unique": return Store.Symbol;
+                        case "readonly":
+                            if (Store.IsArrayReference(inner) && !Store.IsReadonlyArrayReference(inner))
+                            {
+                                return Store.ReadonlyArrayOf(inner.TypeArguments[0]);
+                            }
+
+                            if (inner.Kind == TypeKind.Tuple)
+                            {
+                                return Store.Tuple(inner.Types, inner.TupleElements, true);
+                            }
+
+                            return inner;
+                    }
+
+                    return inner;
+                }
+
+            case IndexedAccessType ia:
+                {
+                    var obj = ResolveType(ia.ObjectType);
+                    var idx = ResolveType(ia.IndexType);
+                    var r = Store.IndexedAccess(obj, idx);
+                    if (!r.IsGeneric && r.Kind == TypeKind.IndexedAccess)
+                    {
+                        Err("TS2536", $"Type '{idx}' cannot be used to index type '{obj}'.", ia);
+                        return Store.Error;
+                    }
+
+                    if (r.Kind == TypeKind.IndexedAccess && !obj.IsGeneric && !idx.IsGeneric)
+                    {
+                        Err("TS2536", $"Type '{idx}' cannot be used to index type '{obj}'.", ia);
+                        return Store.Error;
+                    }
+
+                    return r;
+                }
+
+            case ConditionalType ct:
+                {
+                    var check = ResolveType(ct.CheckType);
+                    var ext = ResolveType(ct.ExtendsType);
+                    var tt = ResolveType(ct.TrueType);
+                    var ft = ResolveType(ct.FalseType);
+                    bool distributive = check.Kind == TypeKind.TypeParameter;
+                    return Store.Conditional(check, ext, tt, ft, distributive);
+                }
+
+            case MappedType m:
+                return ResolveMapped(m);
+            case TypePredicate pr:
+                return Store.Boolean;
+            case ImportType it:
+                return Unsupported("`import(\"...\")` types", it);
+            case InferType or TemplateLiteralType:
+                return Store.Error; // already reported by the parser (TS9003 / TS9005)
+            case ErrorType:
+                return Store.Error;
+        }
+
+        return Unsupported($"Type syntax {n.GetType().Name}", n);
+    }
+
+    private TypeSymbol ThisTypeHere(Node n)
+    {
+        var decl = _ctx.Classes.Count > 0 ? _ctx.Classes[^1] : null;
+        if (decl is null)
+        {
+            Err("TS2526", "A 'this' type is available only in a non-static member of a class or interface.", n);
+            return Store.Error;
+        }
+
+        decl.UsesThisType = true;
+        return Store.ThisParamOf(decl);
+    }
+
+    private TypeSymbol LiteralTypeOf(Expression lit)
+    {
+        switch (lit)
+        {
+            case LiteralExpression { Kind: LiteralKind.String } s: return Store.Literal(s.Value);
+            case LiteralExpression { Kind: LiteralKind.Number } n: return Store.Literal(n.Number);
+            case LiteralExpression { Kind: LiteralKind.True }: return Store.True;
+            case LiteralExpression { Kind: LiteralKind.False }: return Store.False;
+            case LiteralExpression { Kind: LiteralKind.BigInt } b: return Store.BigIntLiteral(b.Raw.TrimEnd('n'));
+            case LiteralExpression { Kind: LiteralKind.Null }: return Store.Null;
+            case UnaryExpression { Operator: "-", Operand: LiteralExpression { Kind: LiteralKind.Number } nn }: return Store.Literal(-nn.Number);
+            case UnaryExpression { Operator: "-", Operand: LiteralExpression { Kind: LiteralKind.BigInt } nb }: return Store.BigIntLiteral("-" + nb.Raw.TrimEnd('n'));
+        }
+
+        return Unsupported("Literal type", lit);
+    }
+
+    private TypeSymbol ResolveTuple(TupleType t)
+    {
+        var elems = new List<TypeSymbol>();
+        var infos = new List<TupleElementInfo>();
+        foreach (var e in t.Elements)
+        {
+            var ty = ResolveType(e.Type);
+            if (e.IsRest)
+            {
+                if (ty.IsArrayLike && ty.Kind != TypeKind.Tuple)
+                {
+                    elems.Add(ty.ArrayElementType!);
+                    infos.Add(new TupleElementInfo(e.Label?.Name, false, true));
+                }
+                else if (ty.Kind == TypeKind.Tuple)
+                {
+                    for (int i = 0; i < ty.Types.Count; i++)
+                    {
+                        elems.Add(ty.Types[i]);
+                        infos.Add(ty.TupleElements[i]);
+                    }
+                }
+                else
+                {
+                    Unsupported("Variadic tuple element of generic type", e);
+                    elems.Add(Store.Error);
+                    infos.Add(new TupleElementInfo(null, false, true));
+                }
+            }
+            else
+            {
+                elems.Add(ty);
+                infos.Add(new TupleElementInfo(e.Label?.Name, e.IsOptional, false));
+            }
+        }
+
+        return Store.Tuple(elems, infos);
+    }
+
+    private TypeSymbol ResolveTypeQuery(TypeQuery q)
+    {
+        if (q.Name is Identifier id)
+        {
+            var sym = CurrentScope.LookupValue(id.Name);
+            if (sym is null)
+            {
+                Err("TS2304", $"Cannot find name '{id.Name}'.", id);
+                return Store.Error;
+            }
+
+            return sym.GetValueType() ?? Store.Error;
+        }
+
+        if (q.Name is QualifiedName qn)
+        {
+            string[] parts = qn.FullName.Split('.');
+            var sym = CurrentScope.LookupValue(parts[0]);
+            if (sym is null)
+            {
+                Err("TS2304", $"Cannot find name '{parts[0]}'.", qn);
+                return Store.Error;
+            }
+
+            var t = sym.GetValueType() ?? Store.Error;
+            for (int i = 1; i < parts.Length; i++)
+            {
+                var p = Store.FindProperty(t, parts[i]);
+                if (p is null)
+                {
+                    Err("TS2339", $"Property '{parts[i]}' does not exist on type '{t}'.", qn);
+                    return Store.Error;
+                }
+
+                t = p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
+            }
+
+            return t;
+        }
+
+        return Store.Error;
+    }
+
+    /// <summary>Resolves a type in a position where a recursive alias may refer to itself (see <see cref="AliasInfo.Placeholder"/>).</summary>
+    private T Deferred<T>(Func<T> resolve)
+    {
+        Session.DeferDepth++;
+        try
+        {
+            return resolve();
+        }
+        finally
+        {
+            Session.DeferDepth--;
+        }
+    }
+
+    private TypeSymbol ResolveTypeReference(TypeReferenceType r)
+    {
+        Sym? sym;
+        if (r.Name is Identifier id)
+        {
+            sym = CurrentScope.LookupType(id.Name);
+            if (sym is null)
+            {
+                if (id.Name == "const")
+                {
+                    return Store.Error;
+                }
+
+                if (CurrentScope.LookupValue(id.Name) is { } vs)
+                {
+                    Err("TS2749", $"'{id.Name}' refers to a value, but is being used as a type here. Did you mean 'typeof {id.Name}'?", r);
+                }
+                else
+                {
+                    Err("TS2304", $"Cannot find name '{id.Name}'.", id);
+                }
+
+                return Store.Error;
+            }
+        }
+        else
+        {
+            var qn = (QualifiedName)r.Name;
+            sym = ResolveQualifiedTypeSym(qn);
+            if (sym is null)
+            {
+                return Store.Error;
+            }
+        }
+
+        var target = sym.Resolved();
+        if (target.Alias is { } alias)
+        {
+            return InstantiateAlias(alias, r);
+        }
+
+        var declType = target.GetDeclaredType();
+        if (declType is null)
+        {
+            return Store.Error;
+        }
+
+        if (target.Kind == SymKind.TypeParameter)
+        {
+            if (r.TypeArguments.Count > 0)
+            {
+                Err("TS2315", $"Type '{r.NameText}' is not generic.", r);
+            }
+
+            return declType;
+        }
+
+        var tps = declType.TypeParameters;
+        if (tps.Count == 0)
+        {
+            if (r.TypeArguments.Count > 0)
+            {
+                Err("TS2315", $"Type '{r.NameText}' is not generic.", r);
+            }
+
+            return declType;
+        }
+
+        var args = Deferred(() => ResolveTypeArguments(tps, r.TypeArguments, r.NameText, r));
+        return Store.Reference(declType, args);
+    }
+
+    private Sym? ResolveQualifiedTypeSym(QualifiedName qn)
+    {
+        Sym? left;
+        if (qn.Left is Identifier li)
+        {
+            left = CurrentScope.LookupAny(li.Name);
+            if (left is null)
+            {
+                Err("TS2503", $"Cannot find namespace '{li.Name}'.", li);
+                return null;
+            }
+        }
+        else
+        {
+            left = ResolveQualifiedTypeSym((QualifiedName)qn.Left);
+            if (left is null)
+            {
+                return null;
+            }
+        }
+
+        var module = left.Resolved().NamespaceModule?.Invoke();
+        if (module is null)
+        {
+            Err("TS2503", $"Cannot find namespace '{(qn.Left is Identifier i2 ? i2.Name : ((QualifiedName)qn.Left).FullName)}'.", qn.Left);
+            return null;
+        }
+
+        var exp = module.ResolveExport(qn.Right.Name);
+        if (exp is null)
+        {
+            Err("TS2694", $"Namespace '{left.Name}' has no exported member '{qn.Right.Name}'.", qn.Right);
+        }
+
+        return exp;
+    }
+
+    private IReadOnlyList<TypeSymbol> ResolveTypeArguments(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeNode> argNodes, string name, Node at)
+    {
+        int required = tps.Count(tp => tp.Default is null);
+        if (argNodes.Count < required || argNodes.Count > tps.Count)
+        {
+            Err("TS2314", required == tps.Count
+                ? $"Generic type '{name}' requires {tps.Count} type argument(s)."
+                : $"Generic type '{name}' requires between {required} and {tps.Count} type arguments.", at);
+        }
+
+        var args = new List<TypeSymbol>();
+        var mapper = TypeMapper.Empty;
+        for (int i = 0; i < tps.Count; i++)
+        {
+            TypeSymbol a;
+            if (i < argNodes.Count)
+            {
+                a = ResolveType(argNodes[i]);
+                if (tps[i].Constraint is { } c && !a.IsError)
+                {
+                    var cons = Store.Substitute(c, new TypeMapper(tps.Take(i).ToList(), args.ToList()));
+                    if (!cons.IsGeneric && !a.IsGeneric && !Store.IsAssignable(a, cons))
+                    {
+                        Err("TS2344", $"Type '{a}' does not satisfy the constraint '{cons}'.", argNodes[i]);
+                    }
+                }
+            }
+            else if (tps[i].Default is { } d)
+            {
+                a = Store.Substitute(d, new TypeMapper(tps.Take(i).ToList(), args.ToList()));
+            }
+            else
+            {
+                a = Store.Error;
+            }
+
+            args.Add(a);
+        }
+
+        _ = mapper;
+        return args;
+    }
+
+    // ---------- aliases ----------
+
+    private TypeSymbol AliasDeclaredType(AliasInfo alias)
+    {
+        // an alias used without arguments
+        var body = AliasBody(alias);
+        return body;
+    }
+
+    private IReadOnlyList<TypeSymbol> AliasTypeParams(AliasInfo alias)
+    {
+        EnsureAlias(alias);
+        return alias.TypeParameters!;
+    }
+
+    private void EnsureAlias(AliasInfo alias)
+    {
+        if (alias.TypeParameters is not null)
+        {
+            return;
+        }
+
+        var scope = new Scope(alias.Scope);
+        var ctx = alias.Owner._ctx with { Scope = scope };
+        alias.Owner.Run(ctx, () =>
+        {
+            alias.TypeParameters = alias.Owner.DeclareTypeParams(alias.Node.TypeParameters, scope);
+            alias.AliasScope = scope;
+            return 0;
+        });
+    }
+
+    private TypeSymbol AliasBody(AliasInfo alias)
+    {
+        EnsureAlias(alias);
+        if (alias.Body is not null)
+        {
+            return alias.Body;
+        }
+
+        if (alias.Resolving)
+        {
+            // a self-reference inside a deferring position is a recursive type (tsc accepts it); anywhere else it is a real cycle
+            if (Session.DeferDepth > alias.DeferAtStart && (alias.TypeParameters?.Count ?? 0) == 0 && !alias.IsIntrinsic)
+            {
+                alias.Placeholder ??= Store.NewPlaceholder(alias.Name);
+                return alias.Placeholder;
+            }
+
+            alias.Owner.Err("TS2456", $"Type alias '{alias.Name}' circularly references itself.", alias.Node.Name.Span);
+            return Store.Error;
+        }
+
+        alias.Resolving = true;
+        alias.DeferAtStart = Session.DeferDepth;
+        try
+        {
+            var ctx = alias.Owner._ctx with { Scope = alias.AliasScope! };
+            alias.Body = alias.Owner.Run(ctx, () =>
+            {
+                if (alias.Node.Type is KeywordType { Keyword: "intrinsic" })
+                {
+                    alias.IsIntrinsic = true;
+                    return Store.Error;
+                }
+
+                var t = alias.Owner.ResolveType(alias.Node.Type);
+                return t;
+            });
+        }
+        finally
+        {
+            alias.Resolving = false;
+        }
+
+        if (alias.TypeParameters!.Count > 0 && !alias.Recursive && MentionsItself(alias))
+        {
+            // members of an object-literal body resolve later than the body, so the self-reference is met after the alias is complete: decide up front
+            alias.Recursive = true;
+        }
+
+        if (alias.Pending.Count > 0)
+        {
+            // the body mentions the generic alias inside itself: each such reference becomes the instantiation of the finished body with its arguments
+            var mapperTps = alias.TypeParameters!;
+            alias.Recursive = true;
+            foreach (var (pending, pargs) in alias.Pending)
+            {
+                var filled = pargs.Zip(mapperTps).All(p => ReferenceEquals(p.First, p.Second)) ? alias.Body! : Store.Substitute(alias.Body!, new TypeMapper(mapperTps, pargs));
+                pending.BecomeCopyOf(filled);
+            }
+
+            alias.Pending.Clear();
+        }
+
+        if (alias.Placeholder is { } ph)
+        {
+            // the body mentions the alias inside itself: from now on the alias IS the placeholder, which stands for the body and prints by name
+            if (ReferenceEquals(alias.Body, ph))
+            {
+                Err("TS2456", $"Type alias '{alias.Name}' circularly references itself.", alias.Node.Name.Span);
+                alias.Body = Store.Error;
+            }
+            else
+            {
+                ph.BecomeCopyOf(alias.Body!);
+                ph.DisplayName = alias.Name;
+                alias.Body = ph;
+            }
+        }
+
+        return alias.Body!;
+    }
+
+    private TypeSymbol InstantiateAlias(AliasInfo alias, TypeReferenceType r)
+    {
+        var tps = AliasTypeParams(alias);
+        if (tps.Count == 0)
+        {
+            if (r.TypeArguments.Count > 0)
+            {
+                Err("TS2315", $"Type '{alias.Name}' is not generic.", r);
+            }
+
+            return AliasBody(alias);
+        }
+
+        var args = ResolveTypeArguments(tps, r.TypeArguments, alias.Name, r);
+        return alias.Owner.InstantiateAliasWith(alias, args);
+    }
+
+    /// <summary>Whether the alias's own text applies the alias by name (`Tree&lt;T&gt;` inside `type Tree&lt;T&gt; = ...`). Conservative: a false positive only names the instances.</summary>
+    private static bool MentionsItself(AliasInfo alias)
+    {
+        var text = alias.Owner.File.File.Slice(alias.Node.Type.Span);
+        return System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<![\w$.])" + System.Text.RegularExpressions.Regex.Escape(alias.Name) + @"\s*<");
+    }
+
+    private static string InstanceName(AliasInfo alias, IReadOnlyList<TypeSymbol> args) => alias.Name + "<" + string.Join(", ", args.Select(a => a.ToString())) + ">";
+
+    private TypeSymbol NewAliasInstance(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
+    {
+        var ph = Store.NewPlaceholder(InstanceName(alias, args));
+        ph.AliasArgs = args;
+        ph.IsGeneric = args.Any(a => a.IsGeneric);
+        ph.AliasInstantiate = a => alias.Owner.InstantiateAliasWith(alias, a);
+        return ph;
+    }
+
+    internal TypeSymbol InstantiateAliasWith(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
+    {
+        if (alias.Resolving && Session.DeferDepth > alias.DeferAtStart && !alias.IsIntrinsic)
+        {
+            // `Tree<T>` inside Tree's own body, in a deferring position: a stand-in that is filled when the body is done
+            string pkey = string.Join(",", args.Select(a => a.Id));
+            if (!alias.Cache.TryGetValue(pkey, out var existing))
+            {
+                existing = NewAliasInstance(alias, args);
+                alias.Cache[pkey] = existing;
+                alias.Pending.Add((existing, args));
+            }
+
+            return existing;
+        }
+
+        var body = AliasBody(alias);
+        if (alias.IsIntrinsic)
+        {
+            return Store.Intrinsic(alias.Name, args[0], args.Count > 1 ? args[1] : null);
+        }
+
+        string key = string.Join(",", args.Select(a => a.Id));
+        if (alias.Cache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        if (alias.Recursive)
+        {
+            // register before substituting: the body names the alias again, and that reference must find this instance
+            if (Session.InstantiationDepth >= 50)
+            {
+                Err("TS2589", $"Type instantiation of '{alias.Name}' is excessively deep and possibly infinite.", alias.Node.Name.Span);
+                return Store.Error;
+            }
+
+            var inst = NewAliasInstance(alias, args);
+            alias.Cache[key] = inst;
+            Session.InstantiationDepth++;
+            try
+            {
+                inst.BecomeCopyOf(Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args)));
+            }
+            finally
+            {
+                Session.InstantiationDepth--;
+            }
+
+            return inst;
+        }
+
+        var t = Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args));
+        alias.Cache[key] = t;
+        return t;
+    }
+
+    // ---------- type parameters ----------
+
+    internal IReadOnlyList<TypeSymbol> DeclareTypeParams(IReadOnlyList<TypeParameter> nodes, Scope scope)
+    {
+        var list = new List<TypeSymbol>();
+        foreach (var n in nodes)
+        {
+            var tp = Store.NewTypeParameter(n.Name.Name);
+            tp.Span = n.Span;
+            list.Add(tp);
+            var sym = new Sym(n.Name.Name, SymKind.TypeParameter, this) { HasType = true, Decl = n, Span = n.Name.Span };
+            sym.SetDeclaredType(tp);
+            scope.Symbols[n.Name.Name] = sym;
+        }
+
+        scope.TypeParamsInScope = [.. scope.TypeParamsInScope, .. list];
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var node = nodes[i];
+            var tp = list[i];
+            var ctx = _ctx with { Scope = scope };
+            Run(ctx, () =>
+            {
+                if (node.Constraint is not null)
+                {
+                    tp.Constraint = ResolveType(node.Constraint);
+                }
+
+                if (node.Default is not null)
+                {
+                    tp.Default = ResolveType(node.Default);
+                }
+
+                return 0;
+            });
+        }
+
+        return list;
+    }
+
+    // ---------- function types and type literals ----------
+
+    private TypeSymbol ResolveFunctionType(FunctionType f)
+    {
+        var scope = NewScope();
+        return InScope(scope, () =>
+        {
+            var tps = DeclareTypeParams(f.TypeParameters, scope);
+            var sig = new SignatureSymbol { TypeParameters = tps, Span = f.Span };
+            sig.Parameters = BuildParameterSymbols(f.Parameters, sig, null);
+            ApplyReturn(sig, f.ReturnType, f.Parameters);
+            var fn = Store.FunctionOf(sig, scope.TypeParamsInScope);
+            if (f.IsConstructor)
+            {
+                return Store.NewObject([], [], [sig], null, null, scope.TypeParamsInScope);
+            }
+
+            return fn;
+        });
+    }
+
+    /// <summary>Sets the signature's return type (and predicate) from an annotation node.</summary>
+    private void ApplyReturn(SignatureSymbol sig, TypeNode? ret, IReadOnlyList<Parameter> ps)
+    {
+        if (ret is TypePredicate pr)
+        {
+            int idx = pr.ParameterName.Name == "this" ? -1 : ps.ToList().FindIndex(p => p.Name is Identifier pi && pi.Name == pr.ParameterName.Name);
+            if (idx < -1 || (idx == -1 && pr.ParameterName.Name != "this"))
+            {
+                Err("TS1225", $"Cannot find parameter '{pr.ParameterName.Name}'.", pr.ParameterName);
+                sig.ReturnType = Store.Boolean;
+                return;
+            }
+
+            // `this` parameters are not counted in Parameters; adjust the index for them
+            if (idx >= 0)
+            {
+                int thisCount = ps.Take(idx).Count(p => p.Name is Identifier { Name: "this" });
+                idx -= thisCount;
+            }
+
+            sig.Predicate = new TypePredicateInfo { ParameterIndex = idx, IsAsserts = pr.IsAsserts, Type = pr.Type is null ? null : ResolveType(pr.Type) };
+            sig.ReturnType = pr.IsAsserts ? Store.Void : Store.Boolean;
+            return;
+        }
+
+        sig.ReturnType = ret is null ? Store.Any : ResolveType(ret);
+    }
+
+    /// <summary>Creates parameter symbols from nodes. Contextual types fill in unannotated parameters.</summary>
+    private IReadOnlyList<ParameterSymbol> BuildParameterSymbols(IReadOnlyList<Parameter> nodes, SignatureSymbol sig, SignatureSymbol? contextual)
+    {
+        var list = new List<ParameterSymbol>();
+        int ci = 0;
+        foreach (var p in nodes)
+        {
+            if (p.Name is Identifier { Name: "this" })
+            {
+                sig.ThisType = p.Type is null ? null : ResolveType(p.Type);
+                continue;
+            }
+
+            string name = p.Name is Identifier id ? id.Name : "arg" + list.Count;
+            TypeSymbol type;
+            if (p.Type is not null)
+            {
+                type = ResolveType(p.Type);
+            }
+            else if (contextual is not null && Store.ParamTypeAtForContext(contextual, ci, p.IsRest) is { } ct)
+            {
+                type = ct;
+            }
+            else if (p.Initializer is not null)
+            {
+                type = Store.Widen(CheckExpr(p.Initializer, null));
+            }
+            else
+            {
+                Err("TS7006", $"Parameter '{name}' implicitly has an 'any' type.", p.Name.Span);
+                type = Store.Error;
+            }
+
+            if (p.IsRest && !type.IsArrayLike && !type.IsError && type.Kind != TypeKind.Any)
+            {
+                Err("TS2370", "A rest parameter must be of an array type.", p);
+            }
+
+            bool optional = p.IsOptional || p.Initializer is not null || (p.Type is null && contextual is not null && ci < contextual.Parameters.Count && contextual.Parameters[ci].IsOptional && false);
+            list.Add(new ParameterSymbol(name, type, optional, p.IsRest, p.JsDoc?.Summary));
+            ci++;
+        }
+
+        return list;
+    }
+
+    private TypeSymbol ResolveTypeLiteral(IReadOnlyList<MemberNode> members, Node at)
+    {
+        var scope = NewScope();
+        var ctx = _ctx with { Scope = scope };
+        var outer = scope.TypeParamsInScope;
+        var ml = new List<MemberSymbol>();
+        var calls = new List<SignatureSymbol>();
+        var ctors = new List<SignatureSymbol>();
+        IndexInfo? si = null, ni = null;
+        var seenMethods = new Dictionary<string, List<MethodSignature>>();
+        foreach (var m in members)
+        {
+            switch (m)
+            {
+                case PropertySignature ps:
+                    {
+                        string? name = PropertyKeyName(ps.Name);
+                        if (name is null)
+                        {
+                            Unsupported("Computed property name in a type", ps);
+                            continue;
+                        }
+
+                        var node = ps;
+                        var member = new MemberSymbol(name, () => Run(ctx, () => node.Type is null ? Store.Error : ResolveType(node.Type)))
+                        {
+                            IsOptional = ps.IsOptional, IsReadonly = ps.IsReadonly, Kind = MemberKind.Property, Doc = MemberDoc(ps.JsDoc, ps.Decorators), Span = ps.Span, Declaration = ps,
+                        };
+                        ml.RemoveAll(x => x.Name == name);
+                        ml.Add(member);
+                        break;
+                    }
+
+                case MethodSignature ms:
+                    {
+                        string? name = PropertyKeyName(ms.Name);
+                        if (name is null)
+                        {
+                            Unsupported("Computed method name in a type", ms);
+                            continue;
+                        }
+
+                        if (!seenMethods.TryGetValue(name, out var group))
+                        {
+                            seenMethods[name] = group = [];
+                        }
+
+                        group.Add(ms);
+                        break;
+                    }
+
+                case CallSignature cs:
+                    {
+                        var node = cs;
+                        var sig = Run(ctx, () => BuildSigFromNodes(node.TypeParameters, node.Parameters, node.ReturnType, node, false, MemberDoc(node.JsDoc, node.Decorators), isMethod: false).Sig);
+                        (cs.IsConstruct ? ctors : calls).Add(sig);
+                        break;
+                    }
+
+                case IndexSignature isg:
+                    {
+                        var keyT = Run(ctx, () => isg.Parameters[0].Type is null ? Store.String : ResolveType(isg.Parameters[0].Type!));
+                        var valT = Run(ctx, () => isg.Type is null ? Store.Error : ResolveType(isg.Type));
+                        if (keyT.Kind == TypeKind.Number)
+                        {
+                            ni = new IndexInfo(keyT, valT, isg.IsReadonly);
+                        }
+                        else
+                        {
+                            si = new IndexInfo(keyT, valT, isg.IsReadonly);
+                        }
+
+                        break;
+                    }
+            }
+        }
+
+        foreach (var (name, group) in seenMethods)
+        {
+            var g = group;
+            var first = g[0];
+            var kind = first.Kind;
+            var member = new MemberSymbol(name, () => Run(ctx, () =>
+            {
+                var sigs = g.Select(x => BuildSigFromNodes(x.TypeParameters, x.Parameters, x.ReturnType, x, false, MemberDoc(x.JsDoc, x.Decorators), isMethod: true).Sig).ToList();
+                return Store.NewObject([], sigs, [], null, null, scope.TypeParamsInScope);
+            }))
+            {
+                IsOptional = first.IsOptional,
+                Kind = kind == MethodKind.Method ? MemberKind.Method : MemberKind.Accessor,
+                Doc = MemberDoc(first.JsDoc, first.Decorators),
+                Span = first.Span,
+                Declaration = first,
+            };
+            if (kind != MethodKind.Method)
+            {
+                // `get x(): T` / `set x(v: T)` in an interface: a property
+                var gm = g.FirstOrDefault(x => x.Kind == MethodKind.Get);
+                var sm = g.FirstOrDefault(x => x.Kind == MethodKind.Set);
+                member = new MemberSymbol(name, () => Run(ctx, () =>
+                    gm?.ReturnType is { } rt ? ResolveType(rt) : (sm?.Parameters.FirstOrDefault()?.Type is { } pt ? ResolveType(pt) : Store.Error)))
+                {
+                    Kind = MemberKind.Property, IsReadonly = sm is null, IsOptional = first.IsOptional, Doc = MemberDoc(first.JsDoc, first.Decorators), Span = first.Span, Declaration = first,
+                };
+            }
+
+            ml.RemoveAll(x => x.Name == name);
+            ml.Add(member);
+        }
+
+        _ = at;
+        return Store.NewObject(ml, calls, ctors, si, ni, outer);
+    }
+
+    private string? PropertyKeyName(Node name) => name switch
+    {
+        Identifier i => i.Name,
+        LiteralExpression { Kind: LiteralKind.String } s => s.Value,
+        LiteralExpression { Kind: LiteralKind.Number } n => n.Raw,
+        PrivateIdentifier p => "#" + p.Name,
+        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "iterator" } } } => "@@iterator",
+        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "asyncIterator" } } } => "@@asyncIterator",
+        ComputedPropertyName { Expression: LiteralExpression { Kind: LiteralKind.String } cs } => cs.Value,
+        _ => null,
+    };
+
+    private TypeSymbol ResolveMapped(MappedType m)
+    {
+        var scope = NewScope();
+        return InScope(scope, () =>
+        {
+            var constraint = ResolveType(m.Parameter.Constraint!);
+            var tp = Store.NewTypeParameter(m.Parameter.Name.Name);
+            tp.Constraint = constraint.Kind is TypeKind.KeyOf ? constraint : null;
+            var sym = new Sym(tp.Name!, SymKind.TypeParameter, this) { HasType = true };
+            sym.SetDeclaredType(tp);
+            scope.Symbols[tp.Name!] = sym;
+            scope.TypeParamsInScope = [.. scope.TypeParamsInScope, tp];
+            var template = m.Type is null ? Store.Any : ResolveType(m.Type);
+            TypeSymbol? source = null;
+            if (constraint.Kind == TypeKind.KeyOf)
+            {
+                source = constraint.Operand;
+            }
+            else if (constraint.Kind == TypeKind.TypeParameter && constraint.Constraint is { Kind: TypeKind.KeyOf } kc)
+            {
+                source = kc.Operand;
+            }
+
+            if (m.NameType is not null)
+            {
+                return Unsupported("Mapped type key remapping", m);
+            }
+
+            var info = new MappedInfo
+            {
+                Parameter = tp,
+                Constraint = constraint,
+                Template = template,
+                ReadonlyModifier = m.ReadonlyModifier,
+                OptionalModifier = m.OptionalModifier,
+                Source = source,
+            };
+            return Store.MappedType(info, scope.TypeParamsInScope.Where(x => !ReferenceEquals(x, tp)).ToList());
+        });
+    }
+}

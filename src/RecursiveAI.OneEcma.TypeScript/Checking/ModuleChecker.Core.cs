@@ -1,0 +1,928 @@
+using RecursiveAI.OneEcma.TypeScript.Syntax;
+using RecursiveAI.OneEcma.TypeScript.Types;
+
+namespace RecursiveAI.OneEcma.TypeScript.Checking;
+
+/// <summary>Everything the checker needs to know about the code being checked besides the file itself.</summary>
+internal sealed record Ctx
+{
+    public Scope Scope { get; init; } = null!;
+
+    public Flow Flow { get; init; } = Flow.Empty();
+
+    public FnCtx? Fn { get; init; }
+
+    /// <summary>Declarations of the classes whose bodies enclose the code (innermost last).</summary>
+    public IReadOnlyList<TypeSymbol> Classes { get; init; } = [];
+
+    /// <summary>Type of `this` (instance side in instance members, static side in static members).</summary>
+    public TypeSymbol? This { get; init; }
+
+    public TypeSymbol? SuperInstance { get; init; }
+
+    public TypeSymbol? SuperStatic { get; init; }
+
+    public bool InConstContext { get; init; }
+}
+
+internal sealed class FnCtx
+{
+    public TypeSymbol? DeclaredReturn { get; init; }
+
+    public TypeSymbol? ContextualReturn { get; init; }
+
+    public bool IsAsync { get; init; }
+
+    public bool IsGenerator { get; init; }
+
+    public List<TypeSymbol> Returns { get; } = [];
+
+    public List<TypeSymbol> Yields { get; } = [];
+
+    public bool HasBareReturn { get; set; }
+
+    public bool IsArrow { get; init; }
+
+    public bool IsConstructor { get; init; }
+}
+
+/// <summary>Per-compilation state shared by all modules: the type store, loaded modules and the module host.</summary>
+public sealed class CheckSession
+{
+    internal CheckSession(TypeUniverse universe, IModuleHost? host, ISymbolProvider? symbols)
+    {
+        Universe = universe;
+        Host = host;
+        Symbols = symbols;
+    }
+
+    internal TypeUniverse Universe { get; }
+
+    internal TypeStore Store => Universe.Store;
+
+    internal IModuleHost? Host { get; }
+
+
+    internal ISymbolProvider? Symbols { get; }
+
+    internal Dictionary<string, ModuleChecker> Modules { get; } = [];
+
+    /// <summary>Modules loaded by earlier checks of the same REPL, reused as they are (see <see cref="ReplEnvironment"/>).</summary>
+    internal Dictionary<string, ModuleChecker>? Shared { get; init; }
+
+    /// <summary>How many deferring type positions (array element, tuple, function, object literal, interface type argument) enclose what is being resolved.</summary>
+    internal int DeferDepth { get; set; }
+
+    /// <summary>Nesting of recursive generic alias instantiations in progress (bounds non-regular recursion such as `type N&lt;T&gt; = T | N&lt;T[]&gt;`).</summary>
+    internal int InstantiationDepth { get; set; }
+
+    private SourceSpan? _faultSpan;
+    private string? _faultPath;
+
+    /// <summary>Exception filter: remembers the innermost statement an exception passed through (the first call wins), so an internal fault can name its line. Always false.</summary>
+    internal bool NoteFault(SourceSpan span, string path)
+    {
+        if (_faultSpan is null)
+        {
+            _faultSpan = span;
+            _faultPath = path;
+        }
+
+        return false;
+    }
+
+    internal (SourceSpan Span, string? Path) TakeFault()
+    {
+        var r = (_faultSpan ?? default, _faultPath);
+        _faultSpan = null;
+        _faultPath = null;
+        return r;
+    }
+
+    /// <summary>Class declaration to its accepted base class instance type, across modules; lets a cyclic `extends` be refused (TS2506) instead of looping.</summary>
+    internal Dictionary<TypeSymbol, TypeSymbol> ClassBases { get; } = [];
+
+    /// <summary>Loads (parses and binds) a module once; null when the host has no such file.</summary>
+    internal ModuleChecker? Load(string path)
+    {
+        if (Modules.TryGetValue(path, out var m))
+        {
+            return m;
+        }
+
+        if (Shared is not null && Shared.TryGetValue(path, out var shared))
+        {
+            Modules[path] = shared;
+            return shared;
+        }
+
+        if (Host is null || !Host.TryGetSource(path, out string text))
+        {
+            return null;
+        }
+
+        var file = Parser.Parse(path, text, Universe.Extension);
+        m = new ModuleChecker(this, file, path, isLib: false, isCell: false);
+        Modules[path] = m;
+        m.Bind(Universe.IsBrowserModule(path) ? Universe.DomScope : null);
+        return m;
+    }
+
+    internal ModuleChecker? LoadFrom(string fromPath, string specifier)
+    {
+        if (Host is null || !Host.TryResolve(fromPath, specifier, out string resolved))
+        {
+            return null;
+        }
+
+        return Load(resolved);
+    }
+}
+
+internal sealed partial class ModuleChecker
+{
+    private readonly List<Diagnostic> _diags = [];
+    private readonly HashSet<string> _diagKeys = [];
+    private Ctx _ctx = null!;
+    private int _speculative;
+    private int _specErrors;
+    private bool _bound;
+
+    public ModuleChecker(CheckSession session, SourceFileNode file, string path, bool isLib, bool isCell)
+    {
+        Session = session;
+        File = file;
+        Path = path;
+        IsLib = isLib;
+        IsCell = isCell;
+    }
+
+    public CheckSession Session { get; }
+
+    public TypeStore Store => Session.Store;
+
+    public SourceFileNode File { get; }
+
+    public string Path { get; }
+
+    public bool IsLib { get; }
+
+    public bool IsCell { get; }
+
+    public Scope ModuleScope { get; private set; } = null!;
+
+    public IReadOnlyList<Diagnostic> Diagnostics => _diags;
+
+    public Dictionary<string, Sym> ExportMap { get; } = [];
+
+    private readonly List<Func<ModuleChecker?>> _starExports = [];
+
+    /// <summary>Ordered top-level declarations a cell adds to the REPL.</summary>
+    public List<(string Name, Sym Sym)> TopLevelDeclared { get; } = [];
+
+    // ---------- diagnostics ----------
+
+    /// <summary>
+    /// Turns an exception the checker could not avoid (a self-referential declaration it did not foresee, nesting past the stack) into an error diagnostic,
+    /// so a cell or bundle that trips it fails with a message instead of taking the host down.
+    /// </summary>
+    internal void ReportInternal(Exception e)
+    {
+        _speculative = 0;
+        var (span, where) = Session.TakeFault();
+        // a fault met while checking another module's statement carries that module's line: say which file
+        string at = where is not null && where != Path ? $" (in {where})" : "";
+        if (e is InsufficientExecutionStackException)
+        {
+            Err("TS9001", "The code is nested too deeply, or a declaration refers to itself, for the typechecker to follow." + at, span);
+        }
+        else if (e is RelationBudgetException)
+        {
+            Err("TS9002", $"These types are too large or too alike to compare: {e.Message}. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.{at}", span);
+        }
+        else
+        {
+            Err("TS9000", $"Internal typechecker error ({e.GetType().Name}): {e.Message}. A declaration probably refers to itself.{at}", span);
+        }
+    }
+
+    public void Err(string code, string message, SourceSpan span)
+    {
+        if (_speculative > 0)
+        {
+            _specErrors++;
+            return;
+        }
+
+        string key = code + ":" + span.Start + ":" + message;
+        if (!_diagKeys.Add(key))
+        {
+            return;
+        }
+
+        _diags.Add(new Diagnostic(code, message, span));
+    }
+
+    public void Err(string code, string message, Node node) => Err(code, message, node.Span);
+
+    /// <summary>Capability the checker cannot type soundly: fail loudly instead of guessing.</summary>
+    private TypeSymbol Unsupported(string what, Node node)
+    {
+        Err("TS9100", $"{what} is not supported by the type checker (line {node.Span.Line}).", node);
+        return Store.Error;
+    }
+
+    public void ReportCircular(Sym s) =>
+        Err("TS7022", $"'{s.Name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", s.Span);
+
+    private T Speculate<T>(Func<T> f)
+    {
+        _speculative++;
+        try
+        {
+            return f();
+        }
+        finally
+        {
+            _speculative--;
+        }
+    }
+
+    private bool Speculating => _speculative > 0;
+
+    // ---------- context ----------
+
+    private T Run<T>(Ctx ctx, Func<T> f)
+    {
+        var saved = _ctx;
+        _ctx = ctx;
+        try
+        {
+            return f();
+        }
+        finally
+        {
+            _ctx = saved;
+        }
+    }
+
+    private Scope CurrentScope => _ctx.Scope;
+
+    private T InScope<T>(Scope scope, Func<T> f) => Run(_ctx with { Scope = scope }, f);
+
+    private Scope NewScope(bool isFunction = false) => new(_ctx.Scope, isFunction);
+
+    // ---------- module binding ----------
+
+    /// <summary>Creates symbols for the file's top-level declarations and exports (no bodies are checked).</summary>
+    public void Bind(Scope? parent = null)
+    {
+        if (_bound)
+        {
+            return;
+        }
+
+        _bound = true;
+        ModuleScope = new Scope(parent ?? (IsLib ? null : Session.Universe.GlobalScope), isFunction: true);
+        _ctx = new Ctx { Scope = ModuleScope, Flow = Flow.Empty(), This = IsLib ? null : Store.Undefined };
+        HoistVars(File.Statements, ModuleScope);
+        BindStatements(File.Statements, ModuleScope, topLevel: true);
+    }
+
+    private void BindStatements(IEnumerable<Statement> statements, Scope scope, bool topLevel)
+    {
+        var list = statements.ToList();
+        var funcGroups = new Dictionary<string, List<FunctionDeclaration>>();
+        foreach (var s in list)
+        {
+            if (s is FunctionDeclaration { Name: { } fname } fd)
+            {
+                if (!funcGroups.TryGetValue(fname.Name, out var g))
+                {
+                    funcGroups[fname.Name] = g = [];
+                }
+
+                g.Add(fd);
+            }
+        }
+
+        var boundFuncs = new HashSet<string>();
+        foreach (var s in list)
+        {
+            BindStatement(s, scope, topLevel, funcGroups, boundFuncs);
+        }
+    }
+
+    /// <summary>An existing symbol that holds only the other facet (a `const Foo` next to an `interface Foo`), so both share one name.</summary>
+    private static Sym? MergeTarget(Scope scope, string name, bool addingType) =>
+        scope.Symbols.TryGetValue(name, out var e) && ((addingType && e.HasValue && !e.HasType) || (!addingType && e.HasType && !e.HasValue)) ? e : null;
+
+    private Sym Declare(Scope scope, string name, SymKind kind, Node decl, bool allowMerge = false, bool isVar = false)
+    {
+        if (kind is SymKind.Variable or SymKind.Function && MergeTarget(scope, name, false) is { } mv)
+        {
+            return mv;
+        }
+
+        if (scope.Symbols.TryGetValue(name, out var existing) && !allowMerge)
+        {
+            bool bothVars = isVar && existing.Keyword == "var";
+            if (!bothVars && !(existing.HasType && !existing.HasValue && kind is SymKind.Variable or SymKind.Function) && !(existing.HasValue && !existing.HasType && kind is SymKind.Interface or SymKind.TypeAlias))
+            {
+                Err("TS2300", $"Duplicate identifier '{name}'.", decl.Span);
+            }
+        }
+
+        var sym = new Sym(name, kind, this) { Decl = decl, Span = NameSpan(decl) };
+        scope.Symbols[name] = sym;
+        return sym;
+    }
+
+    private static SourceSpan NameSpan(Node decl) => decl switch
+    {
+        ClassDeclaration { Name: { } n } => n.Span,
+        FunctionDeclaration { Name: { } n } => n.Span,
+        InterfaceDeclaration i => i.Name.Span,
+        TypeAliasDeclaration t => t.Name.Span,
+        EnumDeclaration e => e.Name.Span,
+        VariableDeclarator { Name: { } n } => n.Span,
+        _ => decl.Span,
+    };
+
+    private void BindStatement(Statement s, Scope scope, bool topLevel, Dictionary<string, List<FunctionDeclaration>> funcGroups, HashSet<string> boundFuncs)
+    {
+        switch (s)
+        {
+            case ImportDeclaration imp:
+                BindImport(imp, scope);
+                break;
+            case VariableStatement vs when vs.List.Kind != VariableKind.Var || vs.IsAmbient && false:
+                BindVariableList(vs.List, scope, vs, topLevel);
+                break;
+            case VariableStatement vs2 when vs2.List.Kind == VariableKind.Var:
+                // `var` was hoisted to the function scope; export registration still happens here
+                if (vs2.IsExported)
+                {
+                    foreach (var d in vs2.List.Declarations)
+                    {
+                        foreach (var n in PatternNames(d.Name))
+                        {
+                            ExportLocal(n, n, scope);
+                        }
+                    }
+                }
+
+                break;
+            case FunctionDeclaration fd:
+                if (fd.Name is null)
+                {
+                    if (fd.IsExported)
+                    {
+                        var dsym = new Sym("default", SymKind.Function, this) { Decl = fd, Span = fd.Span, HasValue = true, Doc = DocOf(fd) };
+                        dsym.ValueThunk = FunctionValueThunk([fd], dsym);
+                        ExportMap["default"] = dsym;
+                    }
+
+                    break;
+                }
+
+                if (boundFuncs.Add(fd.Name.Name))
+                {
+                    var group = funcGroups[fd.Name.Name];
+                    var sym = Declare(scope, fd.Name.Name, SymKind.Function, fd);
+                    sym.HasValue = true;
+                    sym.Doc = DocOf(group.FirstOrDefault(g => g.JsDoc is not null) ?? fd);
+                    sym.ValueThunk = FunctionValueThunk(group, sym);
+                    if (topLevel)
+                    {
+                        TopLevelDeclared.Add((fd.Name.Name, sym));
+                    }
+
+                    if (group.Any(g => g.IsExported))
+                    {
+                        ExportMap[group.Any(g => (g.Modifiers & Modifiers.Default) != 0) ? "default" : fd.Name.Name] = sym;
+                    }
+                }
+
+                break;
+            case ClassDeclaration cd:
+                BindClass(cd, scope, topLevel);
+                break;
+            case InterfaceDeclaration id:
+                BindInterface(id, scope, topLevel);
+                break;
+            case TypeAliasDeclaration ta:
+                {
+                    var sym = MergeTarget(scope, ta.Name.Name, true) ?? Declare(scope, ta.Name.Name, SymKind.TypeAlias, ta);
+                    sym.HasType = true;
+                    sym.Doc = DocOf(ta);
+                    var alias = new AliasInfo(ta.Name.Name, ta, scope, this);
+                    sym.Alias = alias;
+                    sym.TypeThunk = () => AliasDeclaredType(alias);
+                    if (topLevel)
+                    {
+                        TopLevelDeclared.Add((ta.Name.Name, sym));
+                    }
+
+                    if (ta.IsExported)
+                    {
+                        ExportMap[ta.Name.Name] = sym;
+                    }
+
+                    break;
+                }
+
+            case EnumDeclaration ed:
+                BindEnum(ed, scope, topLevel);
+                break;
+            case ExportNamedDeclaration en:
+                BindExportNamed(en, scope);
+                break;
+            case ExportAllDeclaration ea:
+                {
+                    var spec = ea.Source;
+                    if (ea.Alias is null)
+                    {
+                        _starExports.Add(() => Session.LoadFrom(Path, spec));
+                    }
+                    else
+                    {
+                        string name = ea.Alias is Identifier ai ? ai.Name : ((LiteralExpression)ea.Alias).Value;
+                        var sym = new Sym(name, SymKind.Import, this) { Decl = ea, Span = ea.Span, HasValue = true };
+                        sym.NamespaceThunk = () => ModuleNamespaceType(Session.LoadFrom(Path, spec));
+                        sym.ValueThunk = () => Store.Error;
+                        sym.NamespaceModule = () => Session.LoadFrom(Path, spec);
+                        ExportMap[name] = sym;
+                    }
+
+                    break;
+                }
+
+            case ExportDefaultExpression ede:
+                {
+                    var sym = new Sym("default", SymKind.Variable, this) { Decl = ede, Span = ede.Span, HasValue = true, IsConst = true };
+                    var ctx = _ctx with { Scope = scope };
+                    sym.ValueThunk = () => Run(ctx with { Flow = Flow.Empty() }, () => Store.Widen(CheckExpr(ede.Expression, null)));
+                    ExportMap["default"] = sym;
+                    break;
+                }
+
+            case Block or IfStatement or ForStatement or ForInStatement or ForOfStatement or WhileStatement or DoWhileStatement or TryStatement or SwitchStatement or LabeledStatement:
+                break;
+        }
+    }
+
+    private static IEnumerable<Identifier> PatternNames(Expression pattern)
+    {
+        switch (pattern)
+        {
+            case Identifier id:
+                yield return id;
+                break;
+            case ObjectBindingPattern op:
+                foreach (var el in op.Elements)
+                {
+                    foreach (var n in PatternNames(el.Name))
+                    {
+                        yield return n;
+                    }
+                }
+
+                break;
+            case ArrayBindingPattern ap:
+                foreach (var el in ap.Elements)
+                {
+                    if (el is null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var n in PatternNames(el.Name))
+                    {
+                        yield return n;
+                    }
+                }
+
+                break;
+        }
+    }
+
+    private void ExportLocal(Identifier local, Identifier exported, Scope scope)
+    {
+        if (scope.Symbols.TryGetValue(local.Name, out var sym))
+        {
+            ExportMap[exported.Name] = sym;
+        }
+    }
+
+    // ---------- var hoisting ----------
+
+    private void HoistVars(IEnumerable<Statement> statements, Scope fnScope)
+    {
+        foreach (var s in statements)
+        {
+            HoistVarsIn(s, fnScope);
+        }
+    }
+
+    private void HoistVarsIn(Statement s, Scope fnScope)
+    {
+        switch (s)
+        {
+            case VariableStatement { List.Kind: VariableKind.Var } vs:
+                BindVariableList(vs.List, fnScope, vs, ReferenceEquals(fnScope, ModuleScope));
+                break;
+            case Block b: HoistVars(b.Statements, fnScope); break;
+            case IfStatement i:
+                HoistVarsIn(i.Consequent, fnScope);
+                if (i.Alternate is not null) { HoistVarsIn(i.Alternate, fnScope); }
+                break;
+            case ForStatement f:
+                if (f.Init is VariableDeclarationList { Kind: VariableKind.Var } l) { BindVariableDeclarators(l, fnScope, null, false); }
+                HoistVarsIn(f.Body, fnScope);
+                break;
+            case ForInStatement fi:
+                if (fi.Left is VariableDeclarationList { Kind: VariableKind.Var } l2) { BindVariableDeclarators(l2, fnScope, null, false); }
+                HoistVarsIn(fi.Body, fnScope);
+                break;
+            case ForOfStatement fo:
+                if (fo.Left is VariableDeclarationList { Kind: VariableKind.Var } l3) { BindVariableDeclarators(l3, fnScope, null, false); }
+                HoistVarsIn(fo.Body, fnScope);
+                break;
+            case WhileStatement w: HoistVarsIn(w.Body, fnScope); break;
+            case DoWhileStatement d: HoistVarsIn(d.Body, fnScope); break;
+            case LabeledStatement ls: HoistVarsIn(ls.Body, fnScope); break;
+            case TryStatement t:
+                HoistVars(t.Block.Statements, fnScope);
+                if (t.Handler is not null) { HoistVars(t.Handler.Body.Statements, fnScope); }
+                if (t.Finalizer is not null) { HoistVars(t.Finalizer.Statements, fnScope); }
+                break;
+            case SwitchStatement sw:
+                foreach (var c in sw.Cases) { HoistVars(c.Consequent, fnScope); }
+                break;
+        }
+    }
+
+    // ---------- variables ----------
+
+    private void BindVariableList(VariableDeclarationList list, Scope scope, VariableStatement? stmt, bool topLevel)
+    {
+        BindVariableDeclarators(list, scope, stmt, topLevel);
+        if (stmt is { IsExported: true })
+        {
+            foreach (var d in list.Declarations)
+            {
+                foreach (var n in PatternNames(d.Name))
+                {
+                    ExportLocal(n, n, scope);
+                }
+            }
+        }
+    }
+
+    private void BindVariableDeclarators(VariableDeclarationList list, Scope scope, VariableStatement? stmt, bool topLevel)
+    {
+        bool ambient = stmt?.IsAmbient == true || IsLib;
+        foreach (var d in list.Declarations)
+        {
+            var ctx = _ctx with { Scope = scope };
+            Func<TypeSymbol>? declThunk = null;
+            var dnode = d;
+            var declType = new Guarded<TypeSymbol>(() => Run(ctx, () => DeclaratorType(d, list.Kind, ambient)), () =>
+            {
+                Err("TS7022", $"'{(dnode.Name is Identifier di ? di.Name : "binding")}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", dnode.Name.Span);
+                return Store.Error;
+            });
+            declThunk = () => declType.Value;
+            BindPattern(d.Name, declThunk, scope, list.Kind, stmt, topLevel, d);
+        }
+    }
+
+    private void BindPattern(Expression pattern, Func<TypeSymbol> typeOf, Scope scope, VariableKind kind, VariableStatement? stmt, bool topLevel, VariableDeclarator declarator)
+    {
+        switch (pattern)
+        {
+            case Identifier id:
+                {
+                    var sym = Declare(scope, id.Name, SymKind.Variable, declarator, isVar: kind == VariableKind.Var);
+                    sym.Span = id.Span;
+                    sym.HasValue = true;
+                    sym.IsConst = kind == VariableKind.Const;
+                    sym.Keyword = kind == VariableKind.Var ? "var" : kind == VariableKind.Let ? "let" : "const";
+                    sym.Doc = stmt is null ? DocInfo.Empty : DocOf(stmt);
+                    var ctx = _ctx with { Scope = scope };
+                    sym.ValueThunk = () =>
+                    {
+                        var flow = sym.DeclFlow ?? Flow.Empty();
+                        return Run(ctx with { Flow = flow }, typeOf);
+                    };
+                    if (topLevel)
+                    {
+                        TopLevelDeclared.Add((id.Name, sym));
+                    }
+
+                    break;
+                }
+
+            case ObjectBindingPattern op:
+                {
+                    var used = new List<string>();
+                    foreach (var el in op.Elements)
+                    {
+                        var element = el;
+                        if (element.IsRest)
+                        {
+                            var usedSnapshot = used.ToList();
+                            BindPattern(element.Name, () => ObjectRestType(typeOf(), usedSnapshot), scope, kind, stmt, topLevel, declarator);
+                            continue;
+                        }
+
+                        string? key = element.PropertyName switch
+                        {
+                            null => (element.Name as Identifier)?.Name,
+                            Identifier pi => pi.Name,
+                            LiteralExpression le => le.Value,
+                            _ => null,
+                        };
+                        if (key is not null)
+                        {
+                            used.Add(key);
+                        }
+
+                        var ctx = _ctx with { Scope = scope };
+                        BindPattern(element.Name, () => Run(ctx, () => DestructuredPropertyType(typeOf(), key, element)), scope, kind, stmt, topLevel, declarator);
+                    }
+
+                    break;
+                }
+
+            case ArrayBindingPattern ap:
+                {
+                    for (int i = 0; i < ap.Elements.Count; i++)
+                    {
+                        var element = ap.Elements[i];
+                        if (element is null)
+                        {
+                            continue;
+                        }
+
+                        int index = i;
+                        var ctx = _ctx with { Scope = scope };
+                        BindPattern(element.Name, () => Run(ctx, () => DestructuredElementType(typeOf(), index, element)), scope, kind, stmt, topLevel, declarator);
+                    }
+
+                    break;
+                }
+        }
+    }
+
+    private TypeSymbol ObjectRestType(TypeSymbol parent, List<string> used)
+    {
+        if (parent.Kind is TypeKind.Any)
+        {
+            return parent;
+        }
+
+        var members = new List<MemberSymbol>();
+        foreach (var m in Store.AllMembersOf(parent).Values)
+        {
+            if (!used.Contains(m.Name) && m.Access == AccessLevel.Public && m.Kind != MemberKind.Method)
+            {
+                members.Add(m);
+            }
+        }
+
+        return Store.NewObject(members, [], [], null, null, []);
+    }
+
+    private TypeSymbol DestructuredPropertyType(TypeSymbol parent, string? key, BindingElement el)
+    {
+        TypeSymbol t;
+        if (key is null)
+        {
+            t = Unsupported("Destructuring with a computed key", el);
+        }
+        else if (parent.IsError || parent.Kind == TypeKind.Any)
+        {
+            t = parent;
+        }
+        else
+        {
+            var p = Store.FindProperty(parent, key);
+            if (p is null)
+            {
+                Err("TS2339", $"Property '{key}' does not exist on type '{parent}'.", el.PropertyName?.Span ?? el.Name.Span);
+                t = Store.Error;
+            }
+            else
+            {
+                t = p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
+            }
+        }
+
+        if (el.Initializer is not null)
+        {
+            var init = Store.Widen(CheckExpr(el.Initializer, t));
+            var nonUndef = RemoveFromUnion(t, x => x.Kind == TypeKind.Undefined);
+            return Store.Union(nonUndef, init);
+        }
+
+        return t;
+    }
+
+    private TypeSymbol DestructuredElementType(TypeSymbol parent, int index, BindingElement el)
+    {
+        TypeSymbol t;
+        if (parent.IsError || parent.Kind == TypeKind.Any)
+        {
+            t = parent;
+        }
+        else if (parent.Kind == TypeKind.Tuple)
+        {
+            if (el.IsRest)
+            {
+                var rest = parent.Types.Skip(index).ToList();
+                t = Store.Tuple(rest, parent.TupleElements.Skip(index).ToList());
+                if (index < parent.Types.Count && parent.TupleElements.Skip(index).Any(x => x.IsRest))
+                {
+                    t = Store.ArrayOf(Store.Union(rest));
+                }
+            }
+            else if (index < parent.Types.Count)
+            {
+                var e = parent.Types[index];
+                t = parent.TupleElements[index].IsOptional ? Store.Union(e, Store.Undefined) : (parent.TupleElements[index].IsRest ? e : e);
+            }
+            else if (parent.TupleElements.Any(x => x.IsRest))
+            {
+                t = parent.Types[^1];
+            }
+            else
+            {
+                Err("TS2493", $"Tuple type '{parent}' of length '{parent.Types.Count}' has no element at index '{index}'.", el.Name.Span);
+                t = Store.Error;
+            }
+        }
+        else
+        {
+            var elem = Store.IterationElementType(parent);
+            if (elem is null)
+            {
+                Err("TS2488", $"Type '{parent}' must have a '[Symbol.iterator]()' method that returns an iterator.", el.Name.Span);
+                t = Store.Error;
+            }
+            else
+            {
+                t = el.IsRest ? Store.ArrayOf(elem) : elem;
+            }
+        }
+
+        if (el.Initializer is not null)
+        {
+            var init = Store.Widen(CheckExpr(el.Initializer, t));
+            return Store.Union(RemoveFromUnion(t, x => x.Kind == TypeKind.Undefined), init);
+        }
+
+        return t;
+    }
+
+    private TypeSymbol RemoveFromUnion(TypeSymbol t, Func<TypeSymbol, bool> remove) =>
+        t.Kind == TypeKind.Union ? Store.Union(t.Types.Where(x => !remove(x))) : (remove(t) ? Store.Never : t);
+
+    /// <summary>The type a declarator gives its binding: annotation, or the (widened) type of the initializer.</summary>
+    private TypeSymbol DeclaratorType(VariableDeclarator d, VariableKind kind, bool ambient)
+    {
+        if (d.Type is not null)
+        {
+            var declared = ResolveType(d.Type);
+            if (d.Initializer is not null)
+            {
+                var it = CheckExpr(d.Initializer, declared);
+                CheckAssignable(it, declared, d.Initializer);
+            }
+
+            return declared;
+        }
+
+        if (d.Initializer is null)
+        {
+            if (d.Name is not Identifier)
+            {
+                Err("TS1182", "A destructuring declaration must have an initializer.", d.Name.Span);
+                return Store.Error;
+            }
+
+            if (!ambient)
+            {
+                Err("TS7005", $"Variable '{(d.Name as Identifier)?.Name}' implicitly has an 'any' type. Add a type annotation.", d.Name.Span);
+            }
+
+            return Store.Error;
+        }
+
+        TypeSymbol? ctxType = d.Name is ObjectBindingPattern or ArrayBindingPattern ? BindingPatternContextualType(d.Name) : null;
+        var t = CheckExpr(d.Initializer, ctxType);
+        if (d.Initializer is ArrayLiteral { Elements.Count: 0 } && t.IsArrayLike && t.ArrayElementType?.Kind == TypeKind.Never)
+        {
+            return Store.ArrayOf(Store.Unknown); // `const xs = []` : elements are unknown until typed
+        }
+
+        return kind == VariableKind.Const ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
+    }
+
+    private TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
+
+    // ---------- docs ----------
+
+    private DocInfo DocOf(Declaration d) => BuildDoc(d.JsDoc, d.Decorators);
+
+    private DocInfo BuildDoc(JsDocComment? doc, IReadOnlyList<Decorator> decorators)
+    {
+        if (doc is null && decorators.Count == 0)
+        {
+            return DocInfo.Empty;
+        }
+
+        var extension = Session.Universe.Extension;
+        var links = new List<DocLink>();
+        bool transient = false;
+        foreach (var tag in doc?.Tags ?? [])
+        {
+            if (extension.LinkMarkers.Contains(tag.Name) && tag.Text.Length > 0)
+            {
+                links.Add(new DocLink(tag.Name, tag.Text.Split(['\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)[0], tag.Span, null));
+            }
+            else if (extension.TransientMarkers.Contains(tag.Name))
+            {
+                transient = true;
+            }
+        }
+
+        foreach (var dec in decorators)
+        {
+            if (dec.Name is null)
+            {
+                continue;
+            }
+
+            if (extension.TransientMarkers.Contains(dec.Name))
+            {
+                transient = true;
+            }
+            else if (extension.LinkMarkers.Contains(dec.Name))
+            {
+                foreach (var arg in dec.Arguments)
+                {
+                    links.Add(LinkFromArgument(dec.Name, arg, dec.Span));
+                }
+            }
+        }
+
+        return new DocInfo { Summary = doc?.Summary ?? "", Tags = doc?.Tags ?? [], Links = links, IsTransient = transient };
+    }
+
+    private DocLink LinkFromArgument(string marker, Expression arg, SourceSpan span)
+    {
+        string name = arg switch
+        {
+            Identifier i => i.Name,
+            MemberExpression m when DottedName(m) is { } dn => dn,
+            LiteralExpression { Kind: LiteralKind.String } l => l.Value,
+            _ => arg.GetType().Name,
+        };
+        string? summary = null;
+        if (arg is Identifier id && ModuleScope.LookupValue(id.Name)?.Decl is { } decl)
+        {
+            summary = decl switch
+            {
+                ClassDeclaration cd => cd.JsDoc?.Summary,
+                VariableDeclarator vd => FindStatementDoc(vd),
+                _ => null,
+            };
+        }
+
+        return new DocLink(marker, name, span, summary);
+    }
+
+    private string? FindStatementDoc(VariableDeclarator vd)
+    {
+        foreach (var s in File.Statements)
+        {
+            if (s is VariableStatement vs && vs.List.Declarations.Contains(vd))
+            {
+                return vs.JsDoc?.Summary;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? DottedName(Expression e) => e switch
+    {
+        Identifier i => i.Name,
+        MemberExpression { Property: Identifier p } m when DottedName(m.Object) is { } l => l + "." + p.Name,
+        _ => null,
+    };
+
+    private DocInfo MemberDoc(JsDocComment? doc, IReadOnlyList<Decorator> decorators) => BuildDoc(doc, decorators);
+}
