@@ -19,6 +19,8 @@ function runSite(files) {
   run(sources[0]);
   let ran = 0, ranChars = 0, allChars = 0;
   const errors = [];
+  const unhandled = [];
+  process.on('unhandledRejection', (e) => unhandled.push(('unhandled: ' + String(e)).replace(/\n/g, ' ').slice(0, 160)));
   const t0 = now();
   for (let i = 1; i < sources.length; i++) {
     allChars += sources[i].length;
@@ -31,8 +33,15 @@ function runSite(files) {
     }
   }
   const share = Math.floor((100 * ranChars) / Math.max(1, allChars));
-  emit({ loadMs: now() - t0, done: true, result: ran + ' of ' + (sources.length - 1) + ' scripts, ' + share + '% of characters | ' + errors.slice(0, 4).join(' | ') });
-  process.exit(0);
+  const loadMs = now() - t0;
+  // Rejections are reported once the microtasks have run.
+  // Turning the event loop also delivers what the page posted, whose failures are not about loading it.
+  process.on('uncaughtException', () => {});
+  later(() => {
+    const listed = errors.slice(0, 4).concat(unhandled.slice(0, 2));
+    emit({ loadMs, done: true, result: ran + ' of ' + (sources.length - 1) + ' scripts, ' + share + '% of characters | ' + listed.join(' | ') });
+    process.exit(0);
+  });
 }
 
 async function once() {

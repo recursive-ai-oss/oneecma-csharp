@@ -31,6 +31,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Minified code that nests several hundred levels deep, such as a long chain of conditionals, loads: it stopped with `Maximum nesting depth exceeded`. The default `ParseOptions.MaxDepth` is 4096 (was 512), for built syntax trees too.
+- What a script may contain no longer depends on the stack left on the calling thread: parsing and compiling that need more continue on a thread with a large one, so a deep script loads from a 1 MB thread, and a replay of a run does the same.
 - A `finally` block reached by `return` (or a generator's `return()`) from a block inside its `try` statement now runs in the scope it is written in (ECMA-262 14.15.3). It could read and write the bindings of the blocks jumped out of, and in fast mode stopped with an internal error when a function in the `finally` block used such a name.
 
 ## [1.3.0] - 2026-12-06

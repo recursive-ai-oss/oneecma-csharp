@@ -40,7 +40,8 @@ function XMLHttpRequest() {}
 XMLHttpRequest.prototype.open = __noop; XMLHttpRequest.prototype.send = __noop; XMLHttpRequest.prototype.setRequestHeader = __noop; XMLHttpRequest.prototype.addEventListener = __noop;
 function DOMParser() {}
 DOMParser.prototype.parseFromString = function () { return document; };
-var fetch = function () { return new Promise(__noop); };
+// Assigned, not declared: a script's `var` would make the global non-configurable, and pages redefine it.
+globalThis.fetch = function () { return new Promise(__noop); };
 function __element(tag) {
   var e = Object.create(HTMLElement.prototype);
   e.nodeType = 1; e.tagName = e.nodeName = String(tag).toUpperCase(); e.localName = String(tag); e.style = { setProperty: __noop, removeProperty: __noop, getPropertyValue: function () { return ''; } };

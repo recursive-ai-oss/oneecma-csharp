@@ -104,7 +104,7 @@ belong in the shape (flags per key) and in a dictionary-mode fallback.
 - JS call depth: bytecode compares the frame index with `MaxDepth` at the call instruction. Closure tree: the same
   counter, plus `RuntimeHelpers.TryEnsureSufficientExecutionStack` every 8th call as a host guard, which makes the
   effective limit depend on the host thread.
-- Compile-time recursion: the front end bounds nesting at 512 but accepts 100,000-link flat chains of binary
+- Compile-time recursion: the front end bounds nesting (`MaxDepth`, see [ast.md](ast.md)) but accepts 100,000-link flat chains of binary
   operators, member accesses and calls (probe output below). Binary and logical chains are walked iteratively in both
   compilers. Member and call chains are not; every pass has a nesting counter (1,000) and a stack-space check that
   ends in a limit exception, tested at 100,000 links on a 256 KB thread. Without the stack-space check the counter

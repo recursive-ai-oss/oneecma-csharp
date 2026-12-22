@@ -17,11 +17,14 @@ internal sealed class OwnEngine : IEngine
 {
     private readonly ScriptEngine _engine;
 
-    public OwnEngine(ExecutionMode mode, bool compile = true) => _engine = new ScriptEngine(new ScriptEngineOptions
+    public OwnEngine(ExecutionMode mode, bool compile = true, bool page = false) => _engine = new ScriptEngine(new ScriptEngineOptions
     {
         Mode = mode,
         CompileHotCode = compile,
         ExplainErrors = false,
+
+        // A browser reports a rejection nobody handled and carries on; it does not fail the script that left it.
+        ThrowOnUnhandledRejection = !page,
         Limits = new EngineLimits { Fuel = long.MaxValue, MaxAllocatedBytes = long.MaxValue },
     });
 
@@ -115,11 +118,11 @@ internal sealed class JintEngine : IEngine
 /// </summary>
 internal static class Child
 {
-    internal static IEngine Create(string name) => name switch
+    internal static IEngine Create(string name, bool page = false) => name switch
     {
-        "oneecma" => new OwnEngine(ExecutionMode.Fast),
-        "oneecma-interpreted" => new OwnEngine(ExecutionMode.Fast, compile: false),
-        "oneecma-friendly" => new OwnEngine(ExecutionMode.Friendly),
+        "oneecma" => new OwnEngine(ExecutionMode.Fast, page: page),
+        "oneecma-interpreted" => new OwnEngine(ExecutionMode.Fast, compile: false, page: page),
+        "oneecma-friendly" => new OwnEngine(ExecutionMode.Friendly, page: page),
         "jint" => new JintEngine(),
         "niljs" => new NilEngine(),
         "yantra" => new YantraEngine(),
@@ -202,7 +205,7 @@ internal static class Child
     private static int RunSite(string engineName, string[] files, Measurement report)
     {
         string[] sources = files.Select(File.ReadAllText).ToArray();
-        using IEngine engine = Create(engineName);
+        using IEngine engine = Create(engineName, page: true);
         engine.Evaluate(sources[0]);
         int ran = 0;
         long ranChars = 0, allChars = 0;

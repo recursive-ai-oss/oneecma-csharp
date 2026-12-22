@@ -101,7 +101,9 @@ internal sealed partial class Compiler
     }
 
     /// <summary>Compiles the body of a function that has not run yet; the frame about to be made for it needs its bytecode.</summary>
-    internal static void CompilePending(FunctionCode code)
+    internal static void CompilePending(FunctionCode code) => WithStack(() => CompilePendingHere(code));
+
+    private static bool CompilePendingHere(FunctionCode code)
     {
         PendingBody p = code.Pending!;
         if (p.Node.Lazy is not null)
@@ -114,6 +116,7 @@ internal sealed partial class Compiler
 
         // Only now, so that a compile stopped by a very deep tree on a nearly full host stack is tried again at the next call.
         code.Pending = null;
+        return true;
     }
 
     private void CompileBody(FunctionCode code, PendingBody pending, bool cell)
