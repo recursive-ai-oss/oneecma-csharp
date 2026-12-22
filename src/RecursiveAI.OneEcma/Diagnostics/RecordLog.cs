@@ -904,7 +904,14 @@ internal static class Wtf8
     /// <summary>True when every surrogate in the string is half of a pair.</summary>
     internal static bool IsWellFormed(string s)
     {
-        for (int i = 0; i < s.Length; i++)
+        // Nearly all text holds no surrogate at all, which a vectorised search settles; a whole script is checked when it is logged.
+        int first = s.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF');
+        if (first < 0)
+        {
+            return true;
+        }
+
+        for (int i = first; i < s.Length; i++)
         {
             if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
             {

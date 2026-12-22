@@ -594,6 +594,9 @@ internal sealed partial class Compiler
         var names = new List<string>();
         var kinds = new List<byte>();
         var tdz = new List<bool>();
+
+        // A bundle's wrapper function can declare thousands of names, too many to look for one by one.
+        HashSet<string>? many = ast?.Bindings.Count > 16 ? new(ast.Bindings.Count, StringComparer.Ordinal) : null;
         if (ast is not null)
         {
             foreach (Binding b in ast.Bindings.Iter())
@@ -603,7 +606,7 @@ internal sealed partial class Compiler
                     continue;
                 }
 
-                if (names.Contains(b.Name))
+                if (many is null ? names.Contains(b.Name) : !many.Add(b.Name))
                 {
                     continue;
                 }
@@ -625,7 +628,7 @@ internal sealed partial class Compiler
         {
             foreach (string n in extraNames)
             {
-                if (!names.Contains(n))
+                if (many is null ? !names.Contains(n) : many.Add(n))
                 {
                     names.Add(n);
                     bool hiddenDefault = n == "*default*"; // the binding of `export default <expression>` starts uninitialized
