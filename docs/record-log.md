@@ -33,7 +33,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `AsyncBody` (16) | `ScriptEngine.EvaluateAsyncBody` (outermost call) | source, file name |
 | `Await` (17) | `ScriptEngine.Await(Async)` on the promise an earlier entry call returned | index of that entry call (the first is 0) |
 | `Callback` (18) | .NET code asks the engine to do something that can run script: an *operation* (below) | kind byte, realm number, operands |
-| `CallbackEnd` (19) | the operation written as `Callback` inside a host function returned or threw | byte: 0 returned, 1 threw |
+| `CallbackEnd` (19) | the operation written as `Callback` inside a host function returned or threw | byte: 0 returned, 1 threw, 2 ended by a resource limit (see Budgets) |
 | `HostJob` (27) | the host that owns the job queue ran a job (`HostJob.Run`, `ScriptEngine.RunJob`) | job number |
 | `ClearKept` (28) | `ScriptEngine.ClearKeptObjects` | none |
 | `Config` (29) | first event of an engine whose host owns the job queue | flags: 1 owns jobs, 2 tracks rejections |
@@ -42,6 +42,9 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `TreeAsyncBody` (33) | `EvaluateAsyncBody(Program, SourceText)` | tree number, source name |
 | `Cell` (34) | `ScriptEngine.EvaluateCell(string, fileName)` | source, file name |
 | `TreeCell` (35) | `EvaluateCell(Program, SourceText)` | tree number, source name |
+| `Budget` (36) | the host opened a budget (`RunWithBudget`) | flags byte (1 fresh allocation count), fuel (zigzag), wall clock in ms (double), and the allocation limit (zigzag) when flagged |
+| `BudgetEnd` (37) | the innermost open budget closed | none |
+| `Deadline` (38) | the wall clock ran out inside a budget | the number of the deadline poll (varint), the limit in ms (double) |
 
 Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
 
@@ -131,9 +134,17 @@ A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `
 
 When `Interrupt()` or `Terminate()` ends a run, the recording writes a `Stop` event (tag 31) just before that entry call's `EntryEnd`: a varint holding the number of the stop check that fired shifted left by one, low bit set for a termination. Stop checks are counted per engine at every fuel refill, job boundary of the engine's own queue, entry call and polling built-in. A replay is never asked to stop by a thread: at each check it looks at the next event, and when that is a `Stop` whose number has been reached it throws the same limit. A stop that happens inside a host call marks the log not replayable.
 
+### Budgets
+
+A budget opened between entry calls brackets the events of those calls with `Budget` and `BudgetEnd`; a replay opens and closes it at the same points, so fuel and allocation limits are reached at the same instruction. A budget opened by a host function is written inside that call's events, and the function runs again in a replay (outcome 3), like one whose result is not data.
+
+After an engine has opened a budget, a limit can end one call without ending the engine's work, and the host function may catch it. So when a limit leaves an operation made by a host function, the operation ends with `CallbackEnd` byte 2, and that host function's `HostCall` has outcome 3, also when the limit passes on through it.
+
+The wall clock does not follow from the work, so inside a budget the log notes where it ran out. Deadline polls (each fuel refill, and each poll of a long built-in) are counted per engine while a budget is open; a `Deadline` event holds the number of the poll that fired. A replay sets no deadline of its own for a budget and throws at that poll. A limit that runs out while script is blocked in a wait marks the log not replayable.
+
 ## Encoding
 
-Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian (a number that is a whole 32-bit integer and not negative zero is written as value kind 11, `Int`, and a zigzag varint instead, so counts and codes take one or two bytes), strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 35, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
+Header: the four bytes `OERL`, then the version byte. Events follow back to back: one tag byte, then the payload. Integers are LEB128 varints (zigzag for signed), doubles are 8 bytes little-endian (a number that is a whole 32-bit integer and not negative zero is written as value kind 11, `Int`, and a zigzag varint instead, so counts and codes take one or two bytes), strings are a varint (byte count shifted left by one, low bit set when the string holds a lone surrogate) and UTF-8, or WTF-8 (each lone surrogate as its own three bytes) when the low bit is set. Values are copied by structure: undefined, null, booleans, numbers (double), strings (UTF-8), BigInts (decimal text), arrays (length, then index and value of each element, so holes survive), plain objects (key and value pairs in property order) and, inside the operands of operations only, an object number. An object met twice is written once and referred to by its creation index, so cycles and sharing survive. A reader refuses another version, unknown tags (tags 16 to 38, outcomes 5 to 8 and operation kinds 18 to 20 were added without a version change, so a reader from before them refuses logs that use them), truncation and values nested deeper than 64 levels with `FormatException`.
 
 ## Replay
 

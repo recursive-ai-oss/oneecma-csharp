@@ -257,6 +257,7 @@ internal static class HostCalls
         }
 
         rec.Deferring = true;
+        bool written = false;
         rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
         rec.HostFnNotRerun = !site.Live;
@@ -269,6 +270,7 @@ internal static class HostCalls
             }
 
             rec.WriteHostCallValue(site, result);
+            written = true;
             if (!rec.TaskStarted)
             {
                 // The host's answer has entered the engine and the log holds a copy (the log is size-capped): both count. The entry is
@@ -306,6 +308,13 @@ internal static class HostCalls
             }
 
             throw HostErrors.FromException(e, member);
+        }
+        catch (JsLimitException) when (ag.BudgetsUsed && !written)
+        {
+            // A limit passed through the host function. It only ended the run for this caller, so the replay runs the function again.
+            rec.FlushDirty();
+            rec.WriteOpaqueCall(member);
+            throw;
         }
         finally
         {
@@ -409,6 +418,8 @@ internal static class HostCalls
         rec.LiveDepth++;
         List<JsObject>? previousDirty = rec.Dirty;
         rec.Dirty = null;
+        bool previousNotRerun = rec.HostFnNotRerun;
+        rec.HostFnNotRerun = !live; // allocations are charged as the recording charged them
         JsValue v = default;
         Exception? failure = null;
         bool started;
@@ -420,6 +431,10 @@ internal static class HostCalls
         {
             failure = je;
         }
+        catch (JsLimitException le) when (Agent.Current.BudgetsUsed && !TraceState.IsBudget(le))
+        {
+            failure = le;
+        }
         catch (Exception e) when (e is not (JsLimitException or OperationCanceledException or ReplayDivergedException))
         {
             failure = HostErrors.FromException(e, member);
@@ -430,6 +445,7 @@ internal static class HostCalls
             started = rec.TaskStarted;
             rec.CurrentCall = previous;
             rec.TaskStarted = previousTask;
+            rec.HostFnNotRerun = previousNotRerun;
         }
 
         // The writes the function made through spans were logged before its entry; match them.

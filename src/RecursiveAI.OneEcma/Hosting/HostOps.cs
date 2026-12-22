@@ -488,6 +488,11 @@ public sealed partial class ScriptEngine
                 rec.LastCallbackError = e;
                 throw;
             }
+            catch (JsLimitException) when (_agent.BudgetsUsed)
+            {
+                rec.WriteCallbackLimit();
+                throw;
+            }
             finally
             {
                 rec.InHostFn = true;
@@ -610,6 +615,17 @@ public sealed partial class ScriptEngine
         catch (JsException e)
         {
             thrown = e;
+        }
+        catch (JsLimitException) when (rec.Reader!.Peek == LogTag.CallbackEnd)
+        {
+            rec.Reader.Tag();
+            if (rec.Reader.Next() != 2)
+            {
+                rec.Divergence ??= "an operation hit a limit where the recorded run did not";
+                throw new ReplayDivergedException(rec.Divergence);
+            }
+
+            throw;
         }
         finally
         {
