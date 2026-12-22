@@ -162,6 +162,9 @@ internal sealed class Sym
     /// <summary>Declarations that merge into one interface.</summary>
     public List<InterfaceDeclaration> InterfaceDecls { get; } = [];
 
+    /// <summary>The declarations of an enum, which may be written in parts.</summary>
+    public List<EnumDeclaration> EnumDecls { get; } = [];
+
     // ----- import / export forwarding
     public Func<Sym?>? ForwardThunk { get; set; }
 

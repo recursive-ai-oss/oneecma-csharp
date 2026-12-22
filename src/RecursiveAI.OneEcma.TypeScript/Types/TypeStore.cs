@@ -661,6 +661,7 @@ public sealed partial class TypeStore
                 ReturnThunk = () => s.ReturnType,
             }, m2);
             inner.TypeParameters = fresh;
+            inner.CircularFallback = s.CircularFallback;
             return inner;
         }
 
@@ -674,6 +675,7 @@ public sealed partial class TypeStore
             IsAsync = s.IsAsync,
             Doc = s.Doc,
             Span = s.Span,
+            CircularFallback = s.CircularFallback,
         };
         res.ReturnThunk = () => Substitute(s.ReturnType, mapper);
         return res;
@@ -1457,6 +1459,7 @@ public sealed partial class TypeStore
                 Span = srcProp?.Span ?? default,
                 Owner = srcProp?.Owner,
                 Access = srcProp?.Access ?? AccessLevel.Public,
+                OnCircular = () => Error,
             };
             members.Add(member);
         }

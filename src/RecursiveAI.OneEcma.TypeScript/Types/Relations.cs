@@ -1044,7 +1044,7 @@ public sealed partial class TypeStore
         return new SignatureSymbol
         {
             TypeParameters = s.TypeParameters, Parameters = parameters, ThisType = s.ThisType, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
-            Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType,
+            Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType, CircularFallback = s.CircularFallback,
         };
     }
 }

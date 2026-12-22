@@ -341,6 +341,7 @@ public sealed class MemberSymbol
         {
             Access = Access, IsReadonly = IsReadonly, IsOptional = IsOptional, IsStatic = IsStatic, IsAbstract = IsAbstract,
             IsPrivateName = IsPrivateName, Kind = Kind, IsGetterOnly = IsGetterOnly, Doc = Doc, Span = Span, Owner = Owner, Declaration = Declaration,
+            OnCircular = OnCircular,
         };
         return m;
     }

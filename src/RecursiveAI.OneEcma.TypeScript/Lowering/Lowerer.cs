@@ -344,7 +344,7 @@ internal sealed partial class Lowerer
         var saveName = _enumName;
         var saveMembers = _enumMembers;
         _enumName = name;
-        _enumMembers = [.. ed.Members.Select(m => EnumKey(m.Name))];
+        _enumMembers = [.. _enumParts.TryGetValue(ed, out var every) ? every : ed.Members.Select(m => EnumKey(m.Name))];
         object? prev = null;
         bool prevKnown = true;
         string? prevName = null;

@@ -53,7 +53,8 @@ internal sealed partial class ModuleChecker
     }
 
     private static bool IsSymbolConstant(Sym sym) =>
-        sym.Decl is VariableDeclarator { Initializer: CallExpression { Callee: Identifier { Name: "Symbol" } or MemberExpression { Object: Identifier { Name: "Symbol" } } } };
+        sym.Decl is VariableDeclarator { Type: TypeOperator { Operator: "unique" } }
+            or VariableDeclarator { Initializer: CallExpression { Callee: Identifier { Name: "Symbol" } or MemberExpression { Object: Identifier { Name: "Symbol" } } } };
 
     private static string? LiteralKeyName(Node name) => name switch
     {

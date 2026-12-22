@@ -291,13 +291,19 @@ internal sealed partial class ModuleChecker
         if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" } } or Identifier && ConstantKeyName(ea.Index) is { } symbol && symbol.StartsWith("@@", StringComparison.Ordinal))
         {
             var p = Store.FindProperty(ot, symbol);
-            if (p is null && ot.Kind != TypeKind.Any)
+
+            // a type parameter or an index signature may still hold it: those are typed as any other key
+            bool open = ot.Kind == TypeKind.TypeParameter || Store.Apparent(ot)?.StringIndex is not null;
+            if (p is null && !open)
             {
                 Err("TS7053", $"Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type '{ot}'.", ea);
                 return Store.Error;
             }
 
-            return p?.Type ?? ot;
+            if (p is not null || !open)
+            {
+                return p?.Type ?? ot;
+            }
         }
 
         var parts = new List<TypeSymbol>();

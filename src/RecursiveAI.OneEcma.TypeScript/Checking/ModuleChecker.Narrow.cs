@@ -407,7 +407,8 @@ internal sealed partial class ModuleChecker
         }
 
         var objType = TypeUnder(flow, me.Object);
-        if (objType.Kind != TypeKind.Union && objType.Kind != TypeKind.Enum)
+        // a union already narrowed to its last member can still be ruled out
+        if (objType.Kind != TypeKind.Union && objType.Kind != TypeKind.Enum && TypeUnder(Flow.Empty(), me.Object).Kind != TypeKind.Union)
         {
             return flow;
         }

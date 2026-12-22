@@ -161,7 +161,7 @@ public sealed partial class TypeStore
     private static SignatureSymbol WithoutThis(SignatureSymbol s) => new()
     {
         TypeParameters = s.TypeParameters, Parameters = s.Parameters, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
-        Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType,
+        Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType, CircularFallback = s.CircularFallback,
     };
 
     private TypeSymbol Distribute(TypeSymbol arg, Func<TypeSymbol, TypeSymbol> f) => Union(Constituents(arg).Select(f));
