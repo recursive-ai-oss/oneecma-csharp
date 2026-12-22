@@ -54,7 +54,12 @@ internal static class TypeScriptFuzz
 
             _current = text;
             Interlocked.Exchange(ref started, Stopwatch.GetTimestamp());
-            executions++;
+            // a universe keeps every type it has made, so a long run starts a fresh one now and then
+            if (++executions % 2000 == 0)
+            {
+                universe = new TypeUniverse();
+            }
+
             if (RunOne(universe, text) is { } failure)
             {
                 findings++;

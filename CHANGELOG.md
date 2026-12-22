@@ -18,6 +18,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
 
+### Fixed
+
+- A `finally` block reached by `return` (or a generator's `return()`) from a block inside its `try` statement now runs in the scope it is written in (ECMA-262 14.15.3). It could read and write the bindings of the blocks jumped out of, and in fast mode stopped with an internal error when a function in the `finally` block used such a name.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added
