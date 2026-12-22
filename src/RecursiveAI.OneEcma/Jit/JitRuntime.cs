@@ -465,19 +465,16 @@ internal static partial class Vm
     /// <summary>The compiled form of <paramref name="code"/>, compiling it once it has run often enough.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompiledCode? Compiled(Agent ag, FunctionCode code) =>
-        code.Compiled ?? (code.Heat < ag.CompileThreshold && ++code.Heat >= ag.CompileThreshold ? TryCompile(code) : null);
+        code.Compiled ?? (code.Heat < ag.CompileThreshold && ++code.Heat >= ag.CompileThreshold ? TryCompile(ag, code) : null);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static CompiledCode? TryCompile(FunctionCode code)
+    private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
+        // Asked for once: a background compilation fills code.Compiled in when it is done.
+        code.Heat = int.MaxValue;
         if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
         {
-            code.Compiled = RecursiveAI.OneEcma.Jit.Translator.Translate(code);
-        }
-
-        if (code.Compiled is null)
-        {
-            code.Heat = int.MaxValue;
+            RecursiveAI.OneEcma.Jit.CodeCache.Request(code, ag.CompileInBackground);
         }
 
         return code.Compiled;

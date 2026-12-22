@@ -54,15 +54,9 @@ internal sealed class Translator
         _exit = il.DefineLabel();
     }
 
-    /// <summary>The compiled form of <paramref name="code"/>, or null when it stays interpreted.</summary>
-    internal static CompiledCode? Translate(FunctionCode code)
+    /// <summary>The compiled form of <paramref name="code"/>.</summary>
+    internal static CompiledCode Translate(FunctionCode code, Analysis a)
     {
-        Analysis? a = Analysis.Of(code);
-        if (a is null)
-        {
-            return null;
-        }
-
         var method = new DynamicMethod("js:" + code.Name, typeof(JsValue), [typeof(Agent), typeof(Frame), typeof(int)], typeof(Translator).Module, skipVisibility: true);
         new Translator(code, a, method.GetILGenerator()).Body();
         return method.CreateDelegate<CompiledCode>();
@@ -70,6 +64,15 @@ internal sealed class Translator
 
     private void Body()
     {
+        // A negative entry runs nothing and reads no frame: calling it makes the runtime compile the method.
+        Label run = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldarg_2);
+        Int(0);
+        _il.Emit(OpCodes.Bge, run);
+        Call(nameof(Vm.Jit.Exit));
+        _il.Emit(OpCodes.Ret);
+        _il.MarkLabel(run);
+
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldfld, FrameStack);
         _il.Emit(OpCodes.Stloc, _st);

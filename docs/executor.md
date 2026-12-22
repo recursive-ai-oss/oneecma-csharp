@@ -421,3 +421,27 @@ bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
   references in an `object[]`) is a possible later optimisation that needs the benchmark to justify it.
 - Superinstructions and cached-global shortcuts were only done for compare-and-jump; the call path (callee lookup through
   an environment slot, window clearing) is where bytecode loses to the tree and is the first place to tune.
+
+## Compiled tier
+
+In fast mode, a function that has been called, or has looped, often enough (1,000 times) is translated from its bytecode to IL
+(`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
+where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
+
+- **Same bytecode, same positions.** Compiled code works on the same frames. At any instruction it can write its locals and operand
+  stack into the frame, store the position and return to the interpreter, which carries on there. Instructions it does not implement
+  therefore need no second implementation.
+- **Loops.** A loop that becomes hot while its function runs is entered at the loop header, with a check that the locals assumed to
+  be numbers are numbers.
+- **Numbers.** Locals and operands that are numbers on every path are kept unboxed. Other values are tested where they are used.
+- **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
+  compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
+  does not depend on the thread's stack size.
+- **Limits.** Fuel is charged at the same calls and back-edges and memory at the same allocations as in the interpreter, so a limit
+  stops a script at the same instruction in either tier and in a replay.
+- **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are
+  shared by engines that run identical bytecode.
+- **Not compiled:** generators, async functions, modules, eval code, derived constructors, functions with `try`,
+  `for-of`, `for-in`, direct `eval` or `with`, and very large functions.
+- The IL is verifiable: no pointers, no by-reference arithmetic, every array access is bounds checked.
+

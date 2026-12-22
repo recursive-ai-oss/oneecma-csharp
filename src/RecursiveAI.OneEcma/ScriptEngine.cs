@@ -119,6 +119,9 @@ public sealed partial class ScriptEngine
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 1000;
 
+    /// <summary>Off in the test tools: compiled code then runs from the moment the threshold is reached.</summary>
+    internal static bool DefaultCompileInBackground = true;
+
     private readonly Agent _agent;
     private readonly bool _throwOnUnhandled;
     private readonly Realm _realm;
@@ -154,6 +157,7 @@ public sealed partial class ScriptEngine
             if (_agent.FastMode && (options?.CompileHotCode ?? true) && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             {
                 _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold : DefaultCompileThreshold;
+                _agent.CompileInBackground = DefaultCompileInBackground && options?.CompileThreshold is not > 0;
             }
         }
 

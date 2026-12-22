@@ -11,6 +11,7 @@ internal static class CompileThresholdSetup
         if (int.TryParse(Environment.GetEnvironmentVariable("ONEECMA_COMPILE_AFTER"), out int threshold) && threshold > 0)
         {
             ScriptEngine.DefaultCompileThreshold = threshold;
+            ScriptEngine.DefaultCompileInBackground = false;
         }
     }
 }

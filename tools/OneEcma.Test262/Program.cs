@@ -59,7 +59,10 @@ internal static class Program
                     case "--mode":
                         mode = Next() switch { "fast" => ExecutionMode.Fast, "friendly" => ExecutionMode.Friendly, _ => throw new ArgumentException("--mode is fast or friendly") };
                         break;
-                    case "--compile-after": ScriptEngine.DefaultCompileThreshold = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--compile-after":
+                        ScriptEngine.DefaultCompileThreshold = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture);
+                        ScriptEngine.DefaultCompileInBackground = false;
+                        break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
                     case "--oracle": FactoryRoute.Oracle = true; viaFactory = true; break;
