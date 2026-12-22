@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -18,9 +19,18 @@ internal sealed class JsRawJsonObject : JsObject
 /// </summary>
 internal sealed class JsonParser
 {
+    // What ends the run of characters a string literal holds as they are: its quote, an escape, or a control character.
+    private static readonly SearchValues<char> StringStops = SearchValues.Create("\"\\\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f");
+
+    // Member names repeat in most documents; names up to this length are looked up before a new string is made.
+    private const int SharedKeyLength = 64;
+
+    private const int SharedKeyCount = 4096;
+
     private readonly string _s;
     private readonly bool _record;
     private int _pos;
+    private Dictionary<string, string>? _keys;
 
     internal JsonParser(string text, bool record)
     {
@@ -126,6 +136,7 @@ internal sealed class JsonParser
         Realm realm = Agent.Current.Realm;
         Agent agent = Agent.Current;
         var stack = new List<Frame>();
+        var spare = new Stack<Frame>();
         _pos = 0;
         SkipWhite();
         JsValue value;
@@ -165,7 +176,8 @@ internal sealed class JsonParser
 
                         agent.Alloc(64);
                         var obj = realm.NewObject();
-                        var f = new Frame { Container = obj, Start = start, Record = _record ? new ParseRecord { Value = JsValue.FromObject(obj), Start = start, Entries = [] } : null };
+                        Frame f = NewFrame(spare, obj, false, start);
+                        f.Record = _record ? new ParseRecord { Value = JsValue.FromObject(obj), Start = start, Entries = [] } : null;
                         stack.Add(f);
                         ReadMemberKey(f);
                         complete = false;
@@ -185,7 +197,9 @@ internal sealed class JsonParser
                     }
                     else
                     {
-                        stack.Add(new Frame { Container = arr, IsArray = true, Start = start, Record = _record ? new ParseRecord { Value = JsValue.FromObject(arr), Start = start, Elements = [] } : null });
+                        Frame f = NewFrame(spare, arr, true, start);
+                        f.Record = _record ? new ParseRecord { Value = JsValue.FromObject(arr), Start = start, Elements = [] } : null;
+                        stack.Add(f);
                         complete = false;
                     }
 
@@ -249,7 +263,7 @@ internal sealed class JsonParser
                 }
                 else
                 {
-                    top.Container.CreateDataProperty(top.Key!, value);
+                    top.Container.DefineLiteralProperty(top.Key!, value);
                     if (top.Record is not null)
                     {
                         top.Record.Entries![top.Key!] = rec!;
@@ -272,6 +286,7 @@ internal sealed class JsonParser
                     {
                         _pos++;
                         stack.RemoveAt(stack.Count - 1);
+                        spare.Push(top);
                         value = JsValue.FromObject(top.Container);
                         rec = top.Record;
                         if (rec is not null)
@@ -302,6 +317,7 @@ internal sealed class JsonParser
                 {
                     _pos++;
                     stack.RemoveAt(stack.Count - 1);
+                    spare.Push(top);
                     value = JsValue.FromObject(top.Container);
                     rec = top.Record;
                     if (rec is not null)
@@ -317,12 +333,22 @@ internal sealed class JsonParser
         }
     }
 
+    private static Frame NewFrame(Stack<Frame> spare, JsObject container, bool isArray, int start)
+    {
+        Frame f = spare.Count > 0 ? spare.Pop() : new Frame();
+        f.Container = container;
+        f.IsArray = isArray;
+        f.Start = start;
+        f.Key = null;
+        return f;
+    }
+
     private ParseRecord? Prim(JsValue v, int start) => _record ? new ParseRecord { Value = v, Start = start, End = _pos } : null;
 
     /// <summary>Reads <c>"key" :</c> at the current position (which holds the opening quote) and leaves the position at the value.</summary>
     private void ReadMemberKey(Frame f)
     {
-        f.Key = ReadString();
+        f.Key = ReadString(isKey: true);
         SkipWhite();
         if (_pos >= _s.Length || _s[_pos] != ':')
         {
@@ -374,6 +400,19 @@ internal sealed class JsonParser
             }
         }
 
+        // Up to 15 digits are exact in a double, so a plain integer needs no general conversion.
+        if (_pos - start <= 15 && (_pos >= _s.Length || _s[_pos] is not ('.' or 'e' or 'E')))
+        {
+            bool negative = _s[start] == '-';
+            long whole = 0;
+            for (int i = negative ? start + 1 : start; i < _pos; i++)
+            {
+                whole = (whole * 10) + (_s[i] - '0');
+            }
+
+            return negative ? -(double)whole : whole;
+        }
+
         if (_pos < _s.Length && _s[_pos] == '.')
         {
             _pos++;
@@ -410,35 +449,53 @@ internal sealed class JsonParser
         return double.Parse(_s.AsSpan(start, _pos - start), System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo);
     }
 
+    private string SharedKey(int start, int length)
+    {
+        if (length > SharedKeyLength)
+        {
+            return _s.Substring(start, length);
+        }
+
+        _keys ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        ReadOnlySpan<char> text = _s.AsSpan(start, length);
+        if (_keys.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text, out string? known))
+        {
+            return known;
+        }
+
+        string key = text.ToString();
+        if (_keys.Count < SharedKeyCount)
+        {
+            _keys.Add(key, key);
+        }
+
+        return key;
+    }
+
     /// <summary>Reads a string literal; the position is at the opening quote on entry and after the closing quote on exit.</summary>
-    private string ReadString()
+    private string ReadString(bool isKey = false)
     {
         _pos++;
         int start = _pos;
         // Fast path: no escapes.
-        while (_pos < _s.Length)
+        int stop = _s.AsSpan(start).IndexOfAny(StringStops);
+        _pos = stop < 0 ? _s.Length : start + stop;
+        if (_pos < _s.Length)
         {
             char c = _s[_pos];
             if (c == '"')
             {
-                string res = _s.Substring(start, _pos - start);
+                string res = isKey ? SharedKey(start, _pos - start) : _s.Substring(start, _pos - start);
                 _pos++;
                 Agent.Current.Charge(res.Length >> 6);
                 Agent.Current.Alloc((res.Length * 2L) + 24);
                 return res;
             }
 
-            if (c == '\\')
-            {
-                break;
-            }
-
-            if (c < 0x20)
+            if (c != '\\')
             {
                 throw At("Bad control character in string literal");
             }
-
-            _pos++;
         }
 
         var sb = new StringBuilder();
@@ -788,6 +845,7 @@ internal static partial class Builtins
         var sb = new StringBuilder();
         var stack = new List<StringifyFrame>();
         var inStack = new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
+        Dictionary<Shape, List<string>>? keysByShape = null;
         Agent agent = Agent.Current;
         int limit = agent.Limits.MaxStringLength;
         long charged = 0; // characters of the builder already billed to the allocation budget
@@ -840,6 +898,25 @@ internal static partial class Builtins
             return !(v.Ref is JsObject fo && fo.IsCallable);
         }
 
+        // Objects in one document mostly share a few layouts. A layout that is not a dictionary never changes, so the keys
+        // found for it hold for every ordinary object that has it, whatever toJSON and getters do in between.
+        List<string> KeysOf(JsObject obj)
+        {
+            Shape shape = obj.Shape;
+            if (obj.GetType() != typeof(JsObject) || obj.Lazy || shape.IsDictionary)
+            {
+                return EnumerableOwnStringKeys(obj);
+            }
+
+            keysByShape ??= [];
+            if (!keysByShape.TryGetValue(shape, out List<string>? known))
+            {
+                keysByShape[shape] = known = EnumerableOwnStringKeys(obj);
+            }
+
+            return known;
+        }
+
         // Writes a resolved value; containers push a frame.
         void Emit(JsValue v, string indent)
         {
@@ -868,7 +945,7 @@ internal static partial class Builtins
                     }
                     else
                     {
-                        f.Keys = propertyList ?? EnumerableOwnStringKeys(obj);
+                        f.Keys = propertyList ?? KeysOf(obj);
                         sb.Append('{');
                     }
 
@@ -878,7 +955,7 @@ internal static partial class Builtins
                 default:
                     if (v.IsNumber)
                     {
-                        sb.Append(double.IsFinite(v.Num) ? Ops.NumberToStr(v.Num) : "null");
+                        AppendNumber(sb, v.Num);
                     }
                     else
                     {
@@ -997,11 +1074,35 @@ internal static partial class Builtins
         return Ops.Str(sb.ToString());
     }
 
+    private static void AppendNumber(StringBuilder sb, double d)
+    {
+        // An integer in int range prints as its digits (negative zero as "0"), written without making a string.
+        int whole = (int)d;
+        Span<char> digits = stackalloc char[16];
+        if (whole == d && whole.TryFormat(digits, out int written, default, Inv))
+        {
+            sb.Append(digits[..written]);
+        }
+        else
+        {
+            sb.Append(double.IsFinite(d) ? Ops.NumberToStr(d) : "null");
+        }
+    }
+
+    private static readonly SearchValues<char> QuotedEscapes = SearchValues.Create("\"\\\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f");
+
     /// <summary>QuoteJSONString (25.5.4.3): lone surrogates are escaped so the output is well-formed.</summary>
     private static void Quote(StringBuilder sb, string s)
     {
         Cost(s.Length);
         sb.Append('"');
+        ReadOnlySpan<char> text = s;
+        if (!text.ContainsAny(QuotedEscapes) && !text.ContainsAnyInRange('\uD800', '\uDFFF'))
+        {
+            sb.Append(text).Append('"');
+            return;
+        }
+
         int run = 0;
         for (int i = 0; i < s.Length; i++)
         {
