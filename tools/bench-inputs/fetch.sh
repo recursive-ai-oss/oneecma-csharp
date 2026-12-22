@@ -10,6 +10,10 @@
 #   Octane              the published benchmark programs only, file by file at a pinned commit;
 #                        their licences are in each file's header
 #
+#   echarts, plotly.js-dist-min, babylonjs, typescript
+#                        multi-megabyte bundles, to time loading alone
+#   JetStream            seven ES2015+ programs, file by file at a pinned commit; their licences are in each file's header
+#
 # Destination: $ONEECMA_BENCH_INPUTS if set, else ${ONEECMA_HOME:-$HOME/oneecma}/bench-inputs.
 set -euo pipefail
 dest="${ONEECMA_BENCH_INPUTS:-${ONEECMA_HOME:-$HOME/oneecma}/bench-inputs}"
@@ -31,6 +35,10 @@ entries=(
   "moment 2.31.0 efddf549c13aa7cf270f573d9c464978ab0810c0652673ae6af1189bb56ab3f8"
   "date-fns 4.4.0 eb106d1e9276213d6144b221c103e4abb7d92186734f7505f5a3860427b41a06"
   "mathjs 15.3.0 5afde30558803961804d13fdfc9cf2dce914cf57c24fa29852ae1d3fffe4c433"
+  "echarts 6.1.0 681aff88cc1038c3fa941a3a53d1b177a52250b05335efc607d6105ae13be481"
+  "plotly.js-dist-min 4.3.1 ad1696d45cd38eae47fc3a907bc14de86de9a48bbaccc32d73925bb32c1a33bb"
+  "babylonjs 9.40.0 117ca29c5737d01fcc4b087952782830e1f67c423b8885f3a105985523b3f0de"
+  "typescript 5.9.3 10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3"
 )
 
 mkdir -p "$dest"
@@ -87,3 +95,58 @@ for e in "${octane[@]}"; do
   mv "$work/$file" "$octane_dir/$file"
 done
 echo "octane ${octane_commit:0:7} ok"
+
+# JetStream: the programs themselves, one file at a time (the repository holds benchmarks, not an engine).
+jetstream_commit=19027ebd82a40f3a39ab2b3c1ef5ad87118d4147
+jetstream_dir="$dest/jetstream-19027eb"
+jetstream=(
+  "ARES-6/Air/liveness.js 81e52bf063d79e48fa488ec23b9d563d620aa6f0a4ad00efa92ab3b00db06333"
+  "ARES-6/Air/insertion_set.js a7cb3518ad3cfcca078d75a8878ed3202e51f51f6dad6dbb16c6f9456713258e"
+  "ARES-6/Air/allocate_stack.js 0ab0c01c95a7666f3d2682640b13a5b27a4185d857058b8abc3ccf7426b45dc2"
+  "ARES-6/Air/payload-gbemu-executeIteration.js cb57af686185d57ca648ad8aff45a02c960953edfcbab9354ba3777d4bde273d"
+  "ARES-6/Air/payload-imaging-gaussian-blur-gaussianBlur.js 80ca02a4a2fa27a2560930fd41e563f65ce1838001735739d9fc3dc8446e8133"
+  "ARES-6/Air/payload-airjs-ACLj8C.js 913a8cd46be83fd80245a462f852d9ed19e812a1b3bc741785dfda5a26332ea0"
+  "ARES-6/Air/payload-typescript-scanIdentifier.js a87efc1491dfd0ee4f6cdadd7cf5903bda625002848bfcad66ff867224f6cd7f"
+  "ARES-6/Air/benchmark.js 2a7f2a400f346c5dd98defbe39e0dfd09ae41293bf4a0b7eeabfcb93e3edf9bc"
+  "ARES-6/Air/arg.js ddd98b25fb70d0f0857d94263f625210c393f44835e4a522f2d4d344307e1405"
+  "ARES-6/Air/basic_block.js 00a06422b6859026397ea5d77653cfcc37c5eb488866ba517e3198d0ba093f1b"
+  "ARES-6/Air/code.js e007f72755abb205c6968fa38b2754a3b5a2cb3f8f8867f4c4e1274bf6d396dc"
+  "ARES-6/Air/custom.js 2d9d90e80e159a458535ad3c81a1b8b252f18a1d6f965bb4e85f9940c6dfb00c"
+  "ARES-6/Air/frequented_block.js c2ff858e569bbd782a1a339db4a6327e881922e1357bc32d6c852ebad34c4b0d"
+  "ARES-6/Air/inst.js 10a4988e35469cfa035b3a390f386bd30bad7e2caa675c1281ddff2654d56d69"
+  "ARES-6/Air/opcode.js 17f7d6d5d80262abd94f379d76172004ad10bb188a27d22cb9495f81b43510c7"
+  "ARES-6/Air/reg.js 530bba7c406b8d0be83a4e03e42d29508e0a5e0795c4c5938fe5066532c326b9"
+  "ARES-6/Air/stack_slot.js 0e7078e3113280531ee53a8e42823f090feb8c189279f7a18956038bc8fcc737"
+  "ARES-6/Air/symbols.js 3b8fe7565e0f22f2abbf0743fb6767b2faf8683554c7d20deddf2f19ce72f205"
+  "ARES-6/Air/tmp.js 251a6cfdad40edc68e43dc1ab377ce39798aa8028ec0b41754ebe0d5238d36f8"
+  "ARES-6/Air/tmp_base.js 7fe4076e74eaf3bc8b0c91b83610d1cd1813e7bbe59ee4f864fdc19ac998effe"
+  "ARES-6/Air/util.js 3911b86a3adcb1626ca342e1b88d5ba8e2e3a928b96fada9f4f0edd6db1dd991"
+  "ARES-6/Basic/ast.js 74d9ef1e653529fa6ed8af3dead3eef60884b18ac2342baed6a6260b3b069f58"
+  "ARES-6/Basic/basic.js d4e259178479935179ed93e9bd93994d9f9700c2ca4bf79411c0ca0fd2b5e4eb"
+  "ARES-6/Basic/benchmark.js f01ad378dc58c2dceb2ef849c405e81f85dcc29d8d1fbd99285d7b437256c8ba"
+  "ARES-6/Basic/caseless_map.js 066a79a357b78f69fbe957cae2c748dee63e2ec3c5bc170231f3602c8b83a154"
+  "ARES-6/Basic/lexer.js c27e8fbad0a905babc7b0ca2556e29da7b0b07c01c9816a8c2af448d02f1c041"
+  "ARES-6/Basic/number.js 3fc33c6a28f64175a7dc7a75832228a990e3a2b334efbf4565103f238c8a13dd"
+  "ARES-6/Basic/parser.js 1164543f49a46d7b53c3452bfe7119f319b07577b711bfbb2c4cb8cb740af3c6"
+  "ARES-6/Basic/random.js 698e82259e7438a5a6d8ddba1a4db4a43bde5b5d19e9a3e04e059678a77d4600"
+  "ARES-6/Basic/state.js c6bf475060683bb9ffda5cd1e2730f35ab4b94c438e75db93b843e45b60c591f"
+  "ARES-6/ML/benchmark.js 6ec3d2b08069c19c1ec68d7234b602eb5b2a4997ec15c7393d911bf34a1d437b"
+  "ARES-6/ML/index.js 4e7af941450aec5b8e2c76a1aec2cd528d2adaf239efd8017f276c72409ced15"
+  "async-fs/async-file-system.js 616054f7bd12140b942795f81fd103866aa6b654fcb10e11bfa4ade34df5cb06"
+  "hash-map/hash-map.js 9789c4d06f12ee4e4836c669b5515a40c6caaf5e9321c08da548740225fb46fb"
+  "lazy-collections/lazy-collections.js 5d3770b3efb1ecf2f9df6152f9231808a6021f91cf913f68c67a7c5b95ed00eb"
+  "raytrace-private-class-fields/raytrace-private-class-fields.js 9b9871835860f514f3a532d16a527f4de38852cadadf2ea04cf39b1067e32da4"
+)
+for e in "${jetstream[@]}"; do
+  read -r file sha <<<"$e"
+  target="$jetstream_dir/$file"
+  if [ -f "$target" ] && [ "$(sha256sum "$target" | cut -d' ' -f1)" = "$sha" ]; then continue; fi
+  curl -fsSL -o "$work/jetstream.js" "https://raw.githubusercontent.com/WebKit/JetStream/$jetstream_commit/workloads/$file"
+  actual="$(sha256sum "$work/jetstream.js" | cut -d' ' -f1)"
+  if [ "$actual" != "$sha" ]; then
+    echo "jetstream $file: checksum mismatch (expected $sha, got $actual)" >&2; exit 1
+  fi
+  mkdir -p "$(dirname "$target")"
+  mv "$work/jetstream.js" "$target"
+done
+echo "jetstream ${jetstream_commit:0:7} ok"

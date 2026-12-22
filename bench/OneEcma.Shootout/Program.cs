@@ -45,6 +45,8 @@ internal sealed class Row
 
     public string Status { get; set; } = "";
 
+    public long SourceChars { get; set; }
+
     public Measurement Measurement { get; set; } = new();
 
     [JsonIgnore]
@@ -60,7 +62,9 @@ internal static class Program
 {
     private const string Usage = """
         shootout [--engines a,b] [--workloads a,b|octane|npm] [--out dir] [--timeout s] [--reps n] [--warm ms] [--measure ms]
-          engines: oneecma, oneecma-friendly, jint, node, node-jitless
+          engines: oneecma, oneecma-friendly, jint, niljs, yantra, jurassic, node, node-jitless
+          --workloads also takes the groups es (ES2015+ programs) and load (multi-megabyte bundles, load cost only)
+          --sites dir: each subdirectory holds one page's scripts, run in name order (group site)
           inputs: $ONEECMA_BENCH_INPUTS or ~/oneecma/bench-inputs; Node: $ONEECMA_NODE or the pinned install
         """;
 
@@ -82,6 +86,7 @@ internal static class Program
             ["--reps"] = "3",
             ["--warm"] = "2000",
             ["--measure"] = "3000",
+            ["--sites"] = "",
         };
         for (int i = 0; i < args.Length; i += 2)
         {
@@ -115,14 +120,14 @@ internal sealed class Runner(Dictionary<string, string> options)
         string outDir = Path.GetFullPath(options["--out"]);
         Directory.CreateDirectory(Path.Combine(outDir, "scripts"));
         var rows = new List<Row>();
-        foreach (Workload w in Workloads.All)
+        foreach (Workload w in Workloads.All.Concat(Workloads.Sites(options["--sites"])))
         {
-            if (!wanted.Contains(w.Name) && !wanted.Contains(w.Group))
+            if (w.Group != "site" && !wanted.Contains(w.Name) && !wanted.Contains(w.Group))
             {
                 continue;
             }
 
-            string script = Path.Combine(outDir, "scripts", w.Name + ".js");
+            string script = Path.Combine(outDir, "scripts", w.Name + (w.Group == "site" ? ".site" : ".js"));
             try
             {
                 File.WriteAllText(script, w.Build(_inputs));
@@ -138,8 +143,12 @@ internal sealed class Runner(Dictionary<string, string> options)
             foreach (string engine in engines)
             {
                 Row row = Measure(w, engine, script);
+                row.SourceChars = w.Group == "site"
+                    ? File.ReadAllLines(script).Skip(1).Sum(f => new FileInfo(f).Length)
+                    : new FileInfo(script).Length;
                 Measurement m = row.Measurement;
-                if (row.Status == "ok" || row.Status == "partial")
+                // How far a page gets is what is being measured, so there is nothing to compare it with.
+                if (w.Group != "site" && row.Status is "ok" or "partial")
                 {
                     expected ??= m.Result;
                     if (m.Result != expected || (m.SteadyResult is not null && m.SteadyResult != expected))
@@ -150,6 +159,7 @@ internal sealed class Runner(Dictionary<string, string> options)
 
                 rows.Add(row);
                 Console.WriteLine($"{w.Name,-14} {engine,-16} {row.Status,-8} cold {row.ColdMs,9:F1} ms (load {m.LoadMs:F1})  steady {m.SteadyMs,9:F2} ms x{m.Iterations}  rss {m.PeakRssKb / 1024} MB  alloc {m.SteadyAllocBytes / 1048576.0:F1} MB"
+                    + (w.Group == "site" ? "\n    " + m.Result : "")
                     + (m.Error is null ? "" : "\n    " + m.Error.ReplaceLineEndings(" | ")));
                 File.WriteAllText(Path.Combine(outDir, "results.json"), JsonSerializer.Serialize(rows, ShootoutJson.Default.ListRow));
             }
@@ -274,6 +284,17 @@ internal sealed class Runner(Dictionary<string, string> options)
             r => r.Measurement.SteadyAllocBytes / 1048576.0, r => r.Measurement.SteadyMs > 0, "F2");
         Table(s, rows, engines.Where(e => !e.StartsWith("node", StringComparison.Ordinal)).ToArray(), "Garbage collection pauses in steady state (% of time)",
             r => r.Measurement.SteadyGcPercent, r => r.Measurement.SteadyMs > 0, "F0");
+        List<Row> loads = rows.Where(r => r.Group is "load" or "site").ToList();
+        if (loads.Count > 0)
+        {
+            Table(s, loads, engines, "Load: parse, compile and top-level run, ms per million bytes of source",
+                r => r.ColdMs * 1e6 / r.SourceChars, r => r.Measurement.Result is not null, "F0");
+            foreach (Row r in loads.Where(r => r.Group == "site"))
+            {
+                s.Append(CultureInfo.InvariantCulture, $"- {r.Workload} ({r.SourceChars / 1e6:F2} MB), {r.Engine}: {r.Status}: {r.Measurement.Result ?? r.Measurement.Error}\n");
+            }
+        }
+
         return s.ToString();
     }
 

@@ -14,6 +14,27 @@ const emit = (o) => { o.peakRssKb = process.resourceUsage().maxRSS; write('R ' +
 // The script runs in the main context: a vm context would make every global access go through an interceptor.
 const run = (code) => vm.runInThisContext(code);
 
+function runSite(files) {
+  const sources = files.map((f) => fs.readFileSync(f, 'utf8'));
+  run(sources[0]);
+  let ran = 0, ranChars = 0, allChars = 0;
+  const errors = [];
+  const t0 = now();
+  for (let i = 1; i < sources.length; i++) {
+    allChars += sources[i].length;
+    try {
+      run(sources[i]);
+      ran++;
+      ranChars += sources[i].length;
+    } catch (e) {
+      errors.push(('#' + i + ': ' + String(e)).replace(/\n/g, ' ').slice(0, 160));
+    }
+  }
+  const share = Math.floor((100 * ranChars) / Math.max(1, allChars));
+  emit({ loadMs: now() - t0, done: true, result: ran + ' of ' + (sources.length - 1) + ' scripts, ' + share + '% of characters | ' + errors.slice(0, 4).join(' | ') });
+  process.exit(0);
+}
+
 async function once() {
   let result = run('__run()');
   if (result === 'async') {
@@ -24,6 +45,7 @@ async function once() {
 }
 
 (async () => {
+  if (file.endsWith('.site')) return runSite(source.split('\n').filter(Boolean));
   const t0 = now();
   run(source);
   const t1 = now();
