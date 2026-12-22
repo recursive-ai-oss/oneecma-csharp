@@ -917,18 +917,6 @@ internal sealed partial class ModuleChecker
         return Store.NewObject(ml, calls, ctors, si, ni, outer);
     }
 
-    private static string? PropertyKeyName(Node name) => name switch
-    {
-        Identifier i => i.Name,
-        LiteralExpression { Kind: LiteralKind.String } s => s.Value,
-        LiteralExpression { Kind: LiteralKind.Number } n => n.Raw,
-        PrivateIdentifier p => "#" + p.Name,
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "iterator" } } } => "@@iterator",
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "asyncIterator" } } } => "@@asyncIterator",
-        ComputedPropertyName { Expression: LiteralExpression { Kind: LiteralKind.String } cs } => cs.Value,
-        _ => null,
-    };
-
     private TypeSymbol ResolveMapped(MappedType m)
     {
         var scope = NewScope();

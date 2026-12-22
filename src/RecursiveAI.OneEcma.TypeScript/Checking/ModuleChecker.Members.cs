@@ -188,7 +188,7 @@ internal sealed partial class ModuleChecker
         var pool = ot.Kind is TypeKind.Union or TypeKind.Intersection ? ot.Types.SelectMany(t => Store.AllMembersOf(t).Keys).Distinct() : Store.AllMembersOf(ot).Keys;
         foreach (var k in pool)
         {
-            if (k.StartsWith("@@", StringComparison.Ordinal))
+            if (k == name || k.StartsWith("@@", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -237,6 +237,11 @@ internal sealed partial class ModuleChecker
 
         _memberOf[m] = member;
         CheckAccess(member, m.Property, name);
+        if (RefKey(m) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var narrowed))
+        {
+            return narrowed;
+        }
+
         return member.IsOptional ? Store.Union(member.Type, Store.Undefined) : member.Type;
     }
 
@@ -278,16 +283,16 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
-        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier sp } && sp.Name is "iterator" or "asyncIterator")
+        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" } } or Identifier && ConstantKeyName(ea.Index) is { } symbol && symbol.StartsWith("@@", StringComparison.Ordinal))
         {
-            var p = Store.FindProperty(ot, "@@" + sp.Name);
-            if (p is null)
+            var p = Store.FindProperty(ot, symbol);
+            if (p is null && ot.Kind != TypeKind.Any)
             {
                 Err("TS7053", $"Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type '{ot}'.", ea);
                 return Store.Error;
             }
 
-            return p.Type;
+            return p?.Type ?? ot;
         }
 
         var parts = new List<TypeSymbol>();

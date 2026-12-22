@@ -720,9 +720,15 @@ internal sealed partial class ModuleChecker
     private TypeSymbol DestructuredPropertyType(TypeSymbol parent, string? key, BindingElement el)
     {
         TypeSymbol t;
+        if (key is null && el.PropertyName is ComputedPropertyName computed)
+        {
+            CheckKeyExpression(computed);
+            key = ConstantKeyName(computed.Expression);
+        }
+
         if (key is null)
         {
-            t = Unsupported("Destructuring with a computed key", el);
+            t = parent.Kind == TypeKind.Any || parent.IsError ? parent : Store.Apparent(parent)?.StringIndex?.ValueType ?? Store.Any;
         }
         else if (parent.IsError || parent.Kind == TypeKind.Any)
         {

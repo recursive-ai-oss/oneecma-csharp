@@ -855,6 +855,11 @@ internal sealed partial class ModuleChecker
                                 CheckDecorator(dec);
                             }
 
+                            if (pd.Name is ComputedPropertyName fieldKey)
+                            {
+                                CheckKeyExpression(fieldKey);
+                            }
+
                             string? key = PropertyKeyName(pd.Name);
                             var sym = key is null ? null : (pd.IsStatic ? st.Static.OwnMembers : decl.OwnMembers).FirstOrDefault(x => x.Name == key);
                             sym?.Type.ToString();
@@ -879,7 +884,12 @@ internal sealed partial class ModuleChecker
                                 CheckDecorator(dec);
                             }
 
-                            var ctx = (md.IsStatic ? StaticCtx(st) : st.Ctx) with { SuperInstance = st.BaseInstance, SuperStatic = null };
+                            if (md.Name is ComputedPropertyName methodKey)
+                            {
+                                CheckKeyExpression(methodKey);
+                            }
+
+                            var ctx = (md.IsStatic ? StaticCtx(st) : MemberCtx(st)) with { SuperStatic = null };
                             var info = MethodInfo(md, md.IsStatic ? StaticCtx(st) : st.Ctx);
                             if (md.Body is not null)
                             {
@@ -891,7 +901,12 @@ internal sealed partial class ModuleChecker
 
                     case AccessorDeclaration ad:
                         {
-                            var ctx = (ad.IsStatic ? StaticCtx(st) : st.Ctx) with { SuperInstance = st.BaseInstance };
+                            if (ad.Name is ComputedPropertyName accessorKey)
+                            {
+                                CheckKeyExpression(accessorKey);
+                            }
+
+                            var ctx = ad.IsStatic ? StaticCtx(st) : MemberCtx(st);
                             var info = AccessorInfo(ad, ad.IsStatic ? StaticCtx(st) : st.Ctx);
                             if (ad.Body is not null)
                             {
@@ -906,7 +921,7 @@ internal sealed partial class ModuleChecker
                             var info = GetCtorInfo(st, cd);
                             if (cd.Body is not null)
                             {
-                                var ctx = st.Ctx with { SuperInstance = st.BaseInstance, SuperStatic = st.BaseStatic };
+                                var ctx = MemberCtx(st) with { SuperStatic = st.BaseStatic };
                                 CheckFunctionBody(info, ctx, ctx.This, null, isCtor: true);
                                 if (st.BaseInstance is not null && !ContainsSuperCall(cd.Body))
                                 {

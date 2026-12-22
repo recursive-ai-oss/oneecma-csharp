@@ -482,7 +482,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(pd.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed class property name", pd);
+                                Unsupported("Property name", pd);
                                 break;
                             }
 
@@ -496,7 +496,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(md.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed method name", md);
+                                Unsupported("Method name", md);
                                 break;
                             }
 
@@ -516,7 +516,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(ad.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed accessor name", ad);
+                                Unsupported("Accessor name", ad);
                                 break;
                             }
 
@@ -784,7 +784,7 @@ internal sealed partial class ModuleChecker
 
     private MemberSymbol MakeFieldMember(ClassState st, PropertyDeclaration pd, string key)
     {
-        var ctx = pd.IsStatic ? StaticCtx(st) : st.Ctx;
+        var ctx = pd.IsStatic ? StaticCtx(st) : MemberCtx(st);
         var member = new MemberSymbol(key, () => Run(ctx, () =>
         {
             if (pd.Type is not null)
@@ -821,7 +821,10 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
-    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static };
+    // in a static member `super` is the base class itself, elsewhere it is the base instance
+    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static, SuperInstance = st.BaseStatic };
+
+    private static Ctx MemberCtx(ClassState st) => st.Ctx with { SuperInstance = st.BaseInstance };
 
     private MemberSymbol MakeMethodMember(ClassState st, List<MethodDeclaration> group, string key, bool isStatic)
     {

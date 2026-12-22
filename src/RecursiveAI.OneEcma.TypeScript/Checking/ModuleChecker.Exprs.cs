@@ -49,7 +49,7 @@ internal sealed partial class ModuleChecker
             YieldExpression y => CheckYield(y),
             AwaitExpression aw => CheckAwait(aw, ctxType),
             ThisExpression th => CheckThis(th),
-            SuperExpression su => Unsupported("`super` outside a call or property access", su),
+            SuperExpression su => _ctx.SuperInstance ?? Unsupported("`super` outside a class or object", su),
             MetaProperty mp => CheckMeta(mp),
             ImportCall ic => CheckImportCall(ic),
             ParenthesizedExpression p => CheckExpr(p.Expression, ctxType),
@@ -385,32 +385,20 @@ internal sealed partial class ModuleChecker
                 case PropertyAssignment pa:
                     {
                         string? name = PropertyKeyName(pa.Name);
-                        if (pa.Name is ComputedPropertyName cpn && name is null)
-                        {
-                            var kt = CheckExpr(cpn.Expression, null);
-                            var vt0 = CheckExpr(pa.Value, null);
-                            if (kt.Kind == TypeKind.StringLiteral)
-                            {
-                                name = (string)kt.Value!;
-                                Add(new MemberSymbol(name, Store.Widen(vt0)) { Kind = MemberKind.Property, Span = pa.Span });
-                            }
-                            else
-                            {
-                                if (!Store.IsAssignable(kt, Store.Union(Store.String, Store.Number, Store.Symbol)))
-                                {
-                                    Err("TS2464", "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.", cpn.Expression);
-                                }
-
-                                indexValues.Add(Store.Widen(vt0));
-                            }
-
-                            break;
-                        }
-
                         if (name is null)
                         {
                             Unsupported("Property name", pa);
                             break;
+                        }
+
+                        if (pa.Name is ComputedPropertyName computed)
+                        {
+                            CheckKeyExpression(computed);
+                            if (IsDynamicName(name))
+                            {
+                                indexValues.Add(Store.Widen(CheckExpr(pa.Value, ContextualPropertyType(ctxType, name))));
+                                break;
+                            }
                         }
 
                         var cp = ContextualPropertyType(ctxType, name);
@@ -478,8 +466,13 @@ internal sealed partial class ModuleChecker
                         string? name = PropertyKeyName(md.Name);
                         if (name is null)
                         {
-                            Unsupported("Computed method name in an object literal", md);
+                            Unsupported("Method name", md);
                             break;
+                        }
+
+                        if (md.Name is ComputedPropertyName methodKey)
+                        {
+                            CheckKeyExpression(methodKey);
                         }
 
                         var cp = ContextualPropertyType(ctxType, name);
@@ -487,6 +480,12 @@ internal sealed partial class ModuleChecker
                         var info = GetFn(md, md.TypeParameters, md.Parameters, md.ReturnType, md.IsAsync, md.IsGenerator, MemberDoc(md.JsDoc, []), true, ctxSig);
                         deferred.Add((info, md));
                         var fnType = Store.FunctionOf(info.Sig, _ctx.Scope.TypeParamsInScope);
+                        if (IsDynamicName(name))
+                        {
+                            indexValues.Add(fnType);
+                            break;
+                        }
+
                         Add(new MemberSymbol(name, fnType) { Kind = MemberKind.Method, IsGetterOnly = true, Span = md.Name.Span, Doc = MemberDoc(md.JsDoc, []) });
                         break;
                     }
@@ -496,8 +495,13 @@ internal sealed partial class ModuleChecker
                         string? name = PropertyKeyName(ad.Name);
                         if (name is null)
                         {
-                            Unsupported("Computed accessor name in an object literal", ad);
+                            Unsupported("Accessor name", ad);
                             break;
+                        }
+
+                        if (ad.Name is ComputedPropertyName accessorKey)
+                        {
+                            CheckKeyExpression(accessorKey);
                         }
 
                         PairAccessors(ol.Properties.OfType<AccessorDeclaration>().Where(x => PropertyKeyName(x.Name) == name));
@@ -516,6 +520,12 @@ internal sealed partial class ModuleChecker
                         if (existing is not null && !ad.IsGetter)
                         {
                             m = new MemberSymbol(name, () => existing.Type) { Kind = MemberKind.Property, IsReadonly = false, Span = ad.Name.Span };
+                        }
+
+                        if (IsDynamicName(name))
+                        {
+                            indexValues.Add(Store.Any);
+                            break;
                         }
 
                         Add(m);
@@ -550,6 +560,15 @@ internal sealed partial class ModuleChecker
         }
 
         return obj;
+    }
+
+    private void CheckKeyExpression(ComputedPropertyName key)
+    {
+        var type = CheckExpr(key.Expression, null);
+        if (!type.IsError && !Store.IsAssignable(type, Store.Union(Store.String, Store.Number, Store.Symbol)))
+        {
+            Err("TS2464", "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.", key.Expression);
+        }
     }
 
     // ---------- functions ----------

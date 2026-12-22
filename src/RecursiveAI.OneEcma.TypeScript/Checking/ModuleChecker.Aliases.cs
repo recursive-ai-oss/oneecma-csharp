@@ -55,6 +55,20 @@ internal sealed partial class ModuleChecker
         }
     }
 
+    /// <summary>Whether no variable named in the condition is ever reassigned.</summary>
+    private bool IsStable(Node condition)
+    {
+        DeepSource.Check();
+        if (condition is Identifier id && CurrentScope.LookupValue(id.Name)?.Resolved() is { IsConst: false, LastAssignment: > 0 })
+        {
+            return false;
+        }
+
+        bool stable = true;
+        SyntaxWalk.ForEachChild(condition, child => stable &= IsStable(child));
+        return stable;
+    }
+
     /// <summary>The <c>object.key</c> a destructured name stands for, when it can still narrow the object.</summary>
     private MemberExpression? SourceMember(Expression e) =>
         AliasSym(e) is { SourceObject: { } source, SourceKey: { } key } && IsStableRoot(source)
@@ -63,7 +77,7 @@ internal sealed partial class ModuleChecker
 
     private Flow NarrowAliasedCondition(Expression e, bool truthy, Flow flow)
     {
-        if (_aliasDepth >= 5 || AliasSym(e) is not { Condition: { } condition } || !IsStableRoot(e))
+        if (_aliasDepth >= 5 || AliasSym(e) is not { Condition: { } condition } || !IsStable(condition))
         {
             return flow;
         }

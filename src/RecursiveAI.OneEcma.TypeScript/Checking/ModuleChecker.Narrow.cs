@@ -21,6 +21,10 @@ internal sealed partial class ModuleChecker
 
             case ThisExpression:
                 return "this";
+            case SuperExpression:
+                return "super";
+            case AssignmentExpression { Operator: "=" } assignment:
+                return RefKey(assignment.Left);
             case ParenthesizedExpression p:
                 return RefKey(p.Expression);
             case NonNullExpression nn:
@@ -41,6 +45,19 @@ internal sealed partial class ModuleChecker
                 {
                     var b = RefKey(ea2.Object);
                     return b is null ? null : b + "." + nl.Raw;
+                }
+
+            case ElementAccessExpression { Index: TemplateExpression { Expressions.Count: 0, Quasis: [var quasi, ..] } } ea3:
+                {
+                    var b = RefKey(ea3.Object);
+                    return b is null ? null : b + "." + quasi.Cooked;
+                }
+
+            // `obj[key]` is the same reference each time while neither name can change
+            case ElementAccessExpression { Index: Identifier index } ea4 when CurrentScope.LookupValue(index.Name)?.Resolved() is { } key && (key.IsConst || key.LastAssignment == 0):
+                {
+                    var b = RefKey(ea4.Object);
+                    return b is null ? null : b + ".[" + SymKey(key) + "]";
                 }
         }
 

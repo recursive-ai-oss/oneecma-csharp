@@ -83,3 +83,18 @@ public class NarrowingThroughNamesTests
     public void A_reassigned_subject_does_not_narrow_through_an_earlier_test() =>
         C.Fails("declare function g(): string | number;\nfunction f(x: string | number) {\n  x = g();\n  const isText = typeof x === 'string';\n  if (isText) { return x.length; }\n  return 0;\n}", "TS2339", 5);
 }
+
+public class ComputedNameAndSuperTests
+{
+    [Theory]
+    [InlineData("const k = 'name'; class C { [k] = 'a'; ['x' + 1]() {} [Symbol.iterator]() { return 1; } } const n: string = new C().name;")]
+    [InlineData("const sym = Symbol(); const o = { [sym]: 1, get [`q`]() { return 1; } }; const n: number = o[sym] + o.q;")]
+    [InlineData("declare const s: string; const o = { [s]() { return 1; }, [s + 'a']: 2 }; const { [s]: v } = o;")]
+    [InlineData("enum E { A = 'a' } interface I { [E.A]: number } declare const i: I; const n: number = i.a;")]
+    [InlineData("declare const o: Record<string, string | undefined>; function f(k: string) { if (o[k]) { return o[k].toUpperCase(); } return ''; }")]
+    [InlineData("class B { static s() { return 1; } m() { return 2; } } class D extends B { static t = super.s(); static u = super['s'](); static { super.s(); } n() { return super['m']() + super.m(); } static v() { return super.s(); } }")]
+    public void Accepted(string src) => C.Clean(src);
+
+    [Fact]
+    public void A_computed_name_that_cannot_be_a_key_is_rejected() => C.Fails("class C { [{}]() {} }", "TS2464", 1);
+}
