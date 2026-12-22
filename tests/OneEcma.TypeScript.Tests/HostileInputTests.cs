@@ -121,6 +121,85 @@ public class HostileInputTests
         }
     }
 
+    [Theory]
+    [InlineData("interface I {\n=\n}")]
+    [InlineData("interface I { a: number\n) }")]
+    [InlineData("let t: {\n% x };")]
+    [InlineData("type T = {\n@")]
+    public void A_type_member_that_cannot_be_read_does_not_stall_the_parser(string source)
+    {
+        var file = Parser.Parse("bad.ts", source);
+        Assert.True(file.HasErrors);
+    }
+
+    // every place the parser reads a list, opened and then fed something it cannot use
+    private static readonly string[] ListContexts =
+    [
+        "interface I {", "interface I { a: string", "type T = {", "let t: [", "type F = (", "let a: A<", "function f<", "function f(", "f(", "const a = [",
+        "const o = {", "const {", "const [", "class C {", "class C implements", "class C extends B<", "interface I extends", "enum E {", "switch (x) {",
+        "switch (x) { case 1:", "{", "function f() {", "namespace N {", "declare module 'm' {", "import {", "export {", "let a = 1,", "a,", "@d(", "class C { m(",
+        "x = `a${", "type L = `a${", "new C(", "a?.[", "type M = { [K in", "import x = require(", "export =", "for (;;",
+    ];
+
+    private static readonly string[] Junk =
+    [
+        "=", ")", "]", "}", ">", ":", ";", ",", ".", "?", "!", "%", "@", "#", "`", "\"", "\\", "=>", "...", "?.", "*", "&", "|", "<", "+", "-", "/", "^", "~",
+        "case", "default", "extends", "in", "else", "catch", "1", "\u0001",
+    ];
+
+    [Fact]
+    public void No_list_in_the_parser_stalls_on_a_token_it_cannot_use()
+    {
+        var current = "";
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                foreach (var open in ListContexts)
+                {
+                    foreach (var junk in Junk)
+                    {
+                        foreach (var between in new[] { " ", "\n" })
+                        {
+                            current = open + between + junk;
+                            Parser.Parse("bad.ts", current);
+                            current = open + between + junk + between + junk + "\n}";
+                            Parser.Parse("bad.ts", current);
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        }) { IsBackground = true };
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "the parser did not return for: " + current);
+        Assert.True(failure is null, $"{failure?.GetType().Name} for: {current}");
+    }
+
+    [Fact]
+    public void A_checked_cell_stays_checked_when_its_types_are_read_later()
+    {
+        // the second `tag` is only resolved when something reads it
+        var cell = new ReplEnvironment(Shared).CheckCell("class R { readonly tag?: string; n = 1; readonly tag?: s }\nconst r = new R();", cancellationToken: TestContext.Current.CancellationToken);
+        var success = cell.Success;
+        var count = cell.Diagnostics.Count;
+        foreach (var declaration in cell.Declarations)
+        {
+            Allow<NotSupportedException>(() => JsonSchema.From(declaration.Type));
+        }
+
+        Assert.Equal(success, cell.Success);
+        Assert.Equal(count, cell.Diagnostics.Count);
+        if (success)
+        {
+            TsLowering.LowerCell(cell);
+        }
+    }
+
     [Fact]
     public void A_cancelled_check_throws_and_leaves_the_universe_usable()
     {
