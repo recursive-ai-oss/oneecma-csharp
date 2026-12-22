@@ -605,6 +605,12 @@ internal static partial class Builtins
     private static void AssignPlain(JsObject to, JsObject from, string[] keys)
     {
         Shape shape = from.Shape;
+        // An empty {} about to take more properties than its first slot array holds gets its slots once, not by doubling.
+        if (keys.Length > 4 && to.Slots.Length == 0 && to.Shape.Proto is ObjectPrototypeObject && to.GetType() == typeof(JsObject))
+        {
+            to.Slots = new JsValue[keys.Length];
+        }
+
         for (int i = 0; i < keys.Length; i++)
         {
             var key = new PropertyKey(keys[i]);
