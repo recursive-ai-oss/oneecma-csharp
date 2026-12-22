@@ -75,6 +75,26 @@ public class DeclarationFormTests
     }
 
     [Fact]
+    public void An_alias_a_cell_declares_is_there_for_the_next_cell()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { ThrowOnUnhandledRejection = false, ExplainErrors = false });
+        LoweringRuntime.Install(engine.MainRealm);
+        var repl = C.Repl();
+        string Next(string source)
+        {
+            var cell = repl.CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
+            var lowered = TsLowering.LowerCell(cell);
+            var value = engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken));
+            repl.Commit(cell);
+            return value.ToString();
+        }
+
+        Next("namespace A { export const x = 7; } import y = A.x;");
+        Assert.Equal("7", Next("y"));
+    }
+
+    [Fact]
     public void Declare_global_and_ambient_modules_add_names()
     {
         var result = C.Program(

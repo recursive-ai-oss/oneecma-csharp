@@ -146,7 +146,7 @@ internal sealed partial class Lowerer
         }
     }
 
-    private bool KeepsAlias(ImportAliasDeclaration a) => !a.IsAmbient && a.HasRuntimeValue && (a.IsExported || _file.ValueReferences.Contains(a.Name.Name));
+    private bool KeepsAlias(ImportAliasDeclaration a) => !a.IsAmbient && a.HasRuntimeValue && (a.IsExported || _cell || _file.ValueReferences.Contains(a.Name.Name));
 
     private void LowerImportAlias(ImportAliasDeclaration a, List<Es.Node> into, bool topLevel)
     {
