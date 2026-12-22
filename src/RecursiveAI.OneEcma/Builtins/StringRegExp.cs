@@ -215,7 +215,7 @@ internal static partial class RegExpBuiltins
                 for (int i = 0; i < outLen; i++)
                 {
                     ag.Tick();
-                    arr.Push(Ops.Str(s[i].ToString()));
+                    arr.Push(Ops.Str(Ops.CharStr(s[i])));
                 }
 
                 return JsValue.FromObject(arr);
@@ -233,7 +233,7 @@ internal static partial class RegExpBuiltins
             {
                 ag.Tick();
                 ag.Alloc(((j - ii) * 2L) + 24);
-                arr.Push(Ops.Str(s.Substring(ii, j - ii)));
+                arr.Push(Ops.Str(Ops.Slice(s, ii, j - ii)));
                 if (arr.Length == lim)
                 {
                     return JsValue.FromObject(arr);

@@ -140,7 +140,7 @@ internal static partial class RegExpBuiltins
     }
 
     private static JsValue Capture(string s, ReadOnlySpan<int> caps, int group) =>
-        caps[2 * group] < 0 ? default : Ops.Str(s.Substring(caps[2 * group], caps[(2 * group) + 1] - caps[2 * group]));
+        caps[2 * group] < 0 ? default : Ops.Str(Ops.Slice(s, caps[2 * group], caps[(2 * group) + 1] - caps[2 * group]));
 
     private static JsRegExp ThisRegExp(JsValue t, string method)
     {

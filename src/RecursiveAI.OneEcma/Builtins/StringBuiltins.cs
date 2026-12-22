@@ -119,21 +119,6 @@ internal static partial class Builtins
         return Ops.NumberToStr(i);
     }
 
-    private static readonly string[] OneChar = BuildOneChar();
-
-    private static string[] BuildOneChar()
-    {
-        var t = new string[128];
-        for (int i = 0; i < t.Length; i++)
-        {
-            t[i] = ((char)i).ToString();
-        }
-
-        return t;
-    }
-
-    private static string CharStr(char c) => c < 128 ? OneChar[c] : c.ToString();
-
     /// <summary>IsRegExp (7.2.8).</summary>
     internal static bool IsRegExp(JsValue v)
     {
@@ -253,7 +238,7 @@ internal static partial class Builtins
         {
             if (a.Length == 1)
             {
-                return Ops.Str(CharStr((char)(ushort)Ops.ToUint32(a[0])));
+                return Ops.Str(Ops.CharStr((char)(ushort)Ops.ToUint32(a[0])));
             }
 
             Cost(a.Length);
@@ -328,13 +313,13 @@ internal static partial class Builtins
             string s = ThisStr(t, "at");
             double rel = Ops.ToIntegerOrInfinity(A(a, 0));
             double k = rel >= 0 ? rel : s.Length + rel;
-            return k < 0 || k >= s.Length ? default : Ops.Str(CharStr(s[(int)k]));
+            return k < 0 || k >= s.Length ? default : Ops.Str(Ops.CharStr(s[(int)k]));
         });
         r.Method(proto, "charAt", 1, (t, a, nt) =>
         {
             string s = ThisStr(t, "charAt");
             double p = Ops.ToIntegerOrInfinity(A(a, 0));
-            return Ops.Str(p >= 0 && p < s.Length ? CharStr(s[(int)p]) : string.Empty);
+            return Ops.Str(p >= 0 && p < s.Length ? Ops.CharStr(s[(int)p]) : string.Empty);
         });
         r.Method(proto, "charCodeAt", 1, CharCodeAt);
         r.Method(proto, "codePointAt", 1, (t, a, nt) =>
@@ -505,7 +490,7 @@ internal static partial class Builtins
             string s = ThisStr(t, "slice");
             long from = StrRel(A(a, 0), s.Length, 0);
             long to = StrRel(A(a, 1), s.Length, s.Length);
-            return Ops.Str(from < to ? s.Substring((int)from, (int)(to - from)) : string.Empty);
+            return Ops.Str(from < to ? Ops.Slice(s, (int)from, (int)(to - from)) : string.Empty);
         });
         r.Method(proto, "startsWith", 1, (t, a, nt) =>
         {
@@ -525,7 +510,7 @@ internal static partial class Builtins
             string s = ThisStr(t, "substring");
             int from = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 0)), 0, s.Length);
             int to = A(a, 1).IsUndefined ? s.Length : (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
-            return Ops.Str(s.Substring(Math.Min(from, to), Math.Abs(to - from)));
+            return Ops.Str(Ops.Slice(s, Math.Min(from, to), Math.Abs(to - from)));
         });
         r.Method(proto, "substr", 2, (t, a, nt) =>
         {
@@ -535,7 +520,7 @@ internal static partial class Builtins
             double len = A(a, 1).IsUndefined ? s.Length : Ops.ToIntegerOrInfinity(A(a, 1));
             len = Math.Clamp(len, 0, s.Length);
             double end = Math.Min(start + len, s.Length);
-            return Ops.Str(start >= end ? string.Empty : s.Substring((int)start, (int)(end - start)));
+            return Ops.Str(start >= end ? string.Empty : Ops.Slice(s, (int)start, (int)(end - start)));
         });
         r.Method(proto, "toLocaleLowerCase", 0, (t, a, nt) =>
         {
@@ -627,7 +612,7 @@ internal static partial class Builtins
             }
 
             int n = char.IsHighSurrogate(it.Text[it.Pos]) && it.Pos + 1 < it.Text.Length && char.IsLowSurrogate(it.Text[it.Pos + 1]) ? 2 : 1;
-            string cp = n == 1 ? CharStr(it.Text[it.Pos]) : it.Text.Substring(it.Pos, n);
+            string cp = n == 1 ? Ops.CharStr(it.Text[it.Pos]) : it.Text.Substring(it.Pos, n);
             it.Pos += n;
             return JsValue.FromObject(Ops.CreateIterResult(Ops.Str(cp), false));
         });

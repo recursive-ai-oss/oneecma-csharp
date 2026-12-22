@@ -920,7 +920,7 @@ internal static partial class Vm
                 uint i = (uint)d;
                 if (i == d && i < (uint)s.Length)
                 {
-                    return JsValue.FromString(s[(int)i].ToString());
+                    return JsValue.FromString(Ops.CharStr(s[(int)i]));
                 }
             }
         }

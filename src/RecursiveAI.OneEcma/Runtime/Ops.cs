@@ -10,6 +10,25 @@ namespace RecursiveAI.OneEcma;
 internal static class Ops
 {
     private static readonly NumberFormatInfo Inv = NumberFormatInfo.InvariantInfo;
+    // One-character strings are what scanners produce most, so the ASCII ones exist once.
+    private static readonly string[] OneChar = BuildOneChar();
+
+    private static string[] BuildOneChar()
+    {
+        var a = new string[128];
+        for (int i = 0; i < a.Length; i++)
+        {
+            a[i] = ((char)i).ToString();
+        }
+
+        return a;
+    }
+
+    internal static string CharStr(char c) => c < 128 ? OneChar[c] : c.ToString();
+
+    /// <summary>A part of a string, without a new one where an existing instance will do.</summary>
+    internal static string Slice(string s, int start, int length) => length == 1 ? CharStr(s[start]) : s.Substring(start, length);
+
     private static readonly string[] SmallInts = BuildSmallInts();
 
     private static string[] BuildSmallInts()
@@ -258,9 +277,9 @@ internal static class Ops
             case null:
                 throw Errors.Type("Cannot convert undefined or null to object");
             case string s:
-                return new JsStringObject(r.StringPrototype, s);
+                return new JsStringObject(r.StringWrapperShape, s);
             case Rope rp:
-                return new JsStringObject(r.StringPrototype, rp.Flatten());
+                return new JsStringObject(r.StringWrapperShape, rp.Flatten());
             case JsSymbol:
                 return new JsPrimitiveObject(r.SymbolPrototype, v, "Symbol");
             case BigInteger:
@@ -855,7 +874,7 @@ internal static class Ops
 
                 if (PropertyKey.TryParseIndex(ks, out uint i) && i < (uint)s.Length)
                 {
-                    return Str(s[(int)i].ToString());
+                    return Str(CharStr(s[(int)i]));
                 }
             }
         }
