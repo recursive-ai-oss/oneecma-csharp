@@ -41,6 +41,7 @@ public sealed partial class TypeStore
 {
     internal void InferFrom(TypeSymbol source, TypeSymbol target, InferenceContext ctx, bool contra = false, int depth = 0)
     {
+        DeepSource.Check();
         if (depth > 12 || source.IsError)
         {
             return;
@@ -283,6 +284,7 @@ public sealed partial class TypeStore
     /// <summary>Finds the instantiation of <paramref name="decl"/> among the type and its base types.</summary>
     internal TypeSymbol? FindReference(TypeSymbol t, TypeSymbol decl, int depth = 0)
     {
+        DeepSource.Check();
         if (depth > 8)
         {
             return null;
@@ -316,6 +318,7 @@ public sealed partial class TypeStore
     /// <summary>Element type produced by iterating a value (`for (x of v)`, spread), or null when not iterable.</summary>
     public TypeSymbol? IterationElementType(TypeSymbol t, bool isAsync = false)
     {
+        DeepSource.Check();
         if (t.Kind == TypeKind.Union)
         {
             var parts = new List<TypeSymbol>();
@@ -411,6 +414,7 @@ public sealed partial class TypeStore
     /// <summary>`Promise&lt;T&gt;`/`PromiseLike&lt;T&gt;`/thenable → T (one level), else null.</summary>
     public TypeSymbol? AwaitedElement(TypeSymbol t)
     {
+        DeepSource.Check();
         if (t.Kind == TypeKind.Union)
         {
             return Union(t.Types.Select(m => AwaitedElement(m) ?? m));
@@ -448,6 +452,7 @@ public sealed partial class TypeStore
     /// <summary>Recursively unwraps promises: the type of `await x`.</summary>
     public TypeSymbol Awaited(TypeSymbol t, int depth = 0)
     {
+        DeepSource.Check();
         if (depth > 8)
         {
             return t;

@@ -705,7 +705,7 @@ public sealed partial class Parser
         return list;
     }
 
-    private static string? DottedName(Expression e) => e switch
+    private static string? DottedName(Expression e) => DeepSource.Checked(e) switch
     {
         Identifier i => i.Name,
         MemberExpression { Property: Identifier p } m when DottedName(m.Object) is { } l => l + "." + p.Name,

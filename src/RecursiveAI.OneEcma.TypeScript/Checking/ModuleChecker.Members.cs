@@ -423,6 +423,7 @@ internal sealed partial class ModuleChecker
 
     private bool IsContextSensitive(Expression e, int depth = 0)
     {
+        DeepSource.Check();
         switch (e)
         {
             case ArrowFunction af: return af.Parameters.Any(p => p.Type is null) || (af.Body is Expression be && depth < 3 && IsContextSensitive(be, depth + 1));
@@ -973,6 +974,7 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol? ArrayElementViaBases(TypeSymbol t)
     {
+        DeepSource.Check();
         foreach (var b in t.BaseTypes)
         {
             if (Store.IsArrayReference(b))

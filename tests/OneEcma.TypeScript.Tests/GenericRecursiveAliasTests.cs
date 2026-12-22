@@ -51,12 +51,12 @@ public class GenericRecursiveAliasTests
     public void They_work_across_cells_and_modules()
     {
         var repl = C.Repl();
-        var a = repl.CheckCell("type Tree<T> = { value: T; children: Tree<T>[] };");
+        var a = repl.CheckCell("type Tree<T> = { value: T; children: Tree<T>[] };", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(a.Success, string.Join("\n", a.Diagnostics));
         repl.Commit(a);
-        var ok = repl.CheckCell("const t: Tree<number> = { value: 1, children: [{ value: 2, children: [] }] };");
+        var ok = repl.CheckCell("const t: Tree<number> = { value: 1, children: [{ value: 2, children: [] }] };", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(ok.Success, string.Join("\n", ok.Diagnostics));
-        var bad = repl.CheckCell("const x = 1;\nconst t: Tree<number> = { value: 1, children: [{ value: 'z', children: [] }] };");
+        var bad = repl.CheckCell("const x = 1;\nconst t: Tree<number> = { value: 1, children: [{ value: 'z', children: [] }] };", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains(bad.Diagnostics, d => d.Code == "TS2322" && d.Line == 2);
 
         var good = C.Program(new()

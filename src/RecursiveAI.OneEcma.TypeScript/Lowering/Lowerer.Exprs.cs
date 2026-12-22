@@ -33,6 +33,7 @@ internal sealed partial class Lowerer
 
     private Es.Expression Lower(Expression e)
     {
+        DeepSource.Check();
         switch (e)
         {
             case MemberExpression or ElementAccessExpression or CallExpression when IsChain(e):
@@ -136,6 +137,7 @@ internal sealed partial class Lowerer
     /// </summary>
     private Es.Expression LowerParenthesized(ParenthesizedExpression pe)
     {
+        DeepSource.Check();
         switch (StripTypes(pe.Expression))
         {
             case UnaryExpression u:
@@ -231,6 +233,7 @@ internal sealed partial class Lowerer
     /// <summary><paramref name="mode"/>: how the final member is used (<see cref="AccessMode"/>); the receivers below it are always reads.</summary>
     private Es.Expression LowerSpine(Expression e, int mode = AccessMode.Read)
     {
+        DeepSource.Check();
         switch (e)
         {
             case MemberExpression m:
@@ -328,6 +331,7 @@ internal sealed partial class Lowerer
     /// <summary>A receiver that can be lowered twice without running anything twice: names, `this` and member chains of them.</summary>
     private static bool IsSimpleReceiver(Expression e)
     {
+        DeepSource.Check();
         e = StripTypes(e);
         return e switch
         {

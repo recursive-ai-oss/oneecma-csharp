@@ -16,7 +16,7 @@ public class UndeclaredTypeTests
 
     // A private universe per case: a hang must not poison the shared one.
     private static CellResult Cell(string src, ReplEnvironment? repl = null) =>
-        Bounded(() => (repl ?? new ReplEnvironment(new TypeUniverse())).CheckCell(src));
+        Bounded(() => (repl ?? new ReplEnvironment(new TypeUniverse())).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken));
 
     [Theory]
     [InlineData("type A = Root | string;", 1)]
@@ -91,13 +91,13 @@ public class UndeclaredTypeTests
             ["a.ts"] = "import { B } from './b';\nexport type U = B | Root;\n",
             ["b.ts"] = "export interface B { n: number }\n",
         };
-        var r = Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleHost(files), ["a.ts"]));
+        var r = Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleHost(files), ["a.ts"], cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(r.Success);
         Assert.Contains(r.Diagnostics, d => d.Path == "a.ts" && d.Diagnostic.Line == 2 && d.Diagnostic.Message.Contains("Root"));
     }
 
     private static ProgramResult Mods(string a, string b) =>
-        Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleHost(new Dictionary<string, string> { ["a.ts"] = a, ["b.ts"] = b }), ["a.ts"]));
+        Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleHost(new Dictionary<string, string> { ["a.ts"] = a, ["b.ts"] = b }), ["a.ts"], cancellationToken: TestContext.Current.CancellationToken));
 
     // These overflowed the stack (killing the process) before the chain walks were made cycle-safe.
     [Theory]
@@ -150,7 +150,7 @@ public class InternalFaultLineTests
         string src = "const ok = 1;\n\nconst deep = " + string.Concat(Enumerable.Repeat(open, 20000)) + "1" + string.Concat(Enumerable.Repeat(close, 20000)) + ";\n";
         // a thread with a small stack makes the depth deterministic without a huge input
         CellResult? r = null;
-        var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src), 256 * 1024);
+        var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken), 256 * 1024);
         t.Start();
         Assert.True(t.Join(TimeSpan.FromSeconds(30)));
         Assert.False(r!.Success);
@@ -164,7 +164,7 @@ public class InternalFaultLineTests
         // a left-deep chain parses in a loop but the checker recurses once per term: on a small stack the checker, not the parser, gives up
         string src = "const ok = 1;\n\nconst deep = " + string.Join(" + ", Enumerable.Repeat("1", 30000)) + ";\nconst after = 2;\n";
         CellResult? r = null;
-        var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src), 256 * 1024);
+        var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken), 256 * 1024);
         t.Start();
         Assert.True(t.Join(TimeSpan.FromSeconds(30)));
         Assert.False(r!.Success);

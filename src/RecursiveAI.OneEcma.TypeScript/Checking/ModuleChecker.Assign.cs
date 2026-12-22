@@ -218,6 +218,7 @@ internal sealed partial class ModuleChecker
     /// <summary>Validates a write to <paramref name="target"/> (const, readonly, ownership) and that <paramref name="value"/> fits.</summary>
     private void CheckWriteTarget(Expression target, TypeSymbol? value, Node rhs, bool isDelete = false)
     {
+        DeepSource.Check();
         target = Unparen(target);
         switch (target)
         {

@@ -47,6 +47,18 @@ public static class JsonSchema
 
     private static JsonObject Make(TypeSymbol type, bool strict)
     {
+        try
+        {
+            return MakeCore(type, strict);
+        }
+        catch (InsufficientExecutionStackException e)
+        {
+            throw new NotSupportedException(DeepSource.Message, e);
+        }
+    }
+
+    private static JsonObject MakeCore(TypeSymbol type, bool strict)
+    {
         var ctx = new Builder(strict);
         var root = ctx.Build(type);
         if (ctx.Defs.Count > 0)
@@ -73,6 +85,7 @@ public static class JsonSchema
 
         public JsonObject Build(TypeSymbol t)
         {
+            DeepSource.Check();
             switch (t.Kind)
             {
                 case TypeKind.String: return new JsonObject { ["type"] = "string" };

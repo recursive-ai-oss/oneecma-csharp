@@ -414,6 +414,7 @@ public sealed partial class Parser
 
     private TypeNode ParseTypeOperator()
     {
+        DeepSource.Check();
         var st = _t;
         if (At("keyof") || At("unique") || At("readonly"))
         {

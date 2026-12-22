@@ -92,6 +92,7 @@ public sealed partial class TypeStore
 
     private bool Rel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
     {
+        DeepSource.Check();
         if (ReferenceEquals(s, t) || s.IsError || t.IsError)
         {
             return true;
@@ -633,6 +634,7 @@ public sealed partial class TypeStore
 
     internal bool DerivesFrom(TypeSymbol sub, TypeSymbol baseDecl)
     {
+        DeepSource.Check();
         var b = baseDecl.Declaration;
         if (ReferenceEquals(sub.Declaration, b))
         {

@@ -1119,6 +1119,7 @@ internal sealed partial class ModuleChecker
 
     private object? EvalEnumConst(Expression e, Dictionary<string, object> prior, string? enumName = null)
     {
+        DeepSource.Check();
         switch (e)
         {
             case LiteralExpression { Kind: LiteralKind.Number } n: return n.Number;

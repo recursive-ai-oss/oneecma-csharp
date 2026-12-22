@@ -28,9 +28,9 @@ public class LoweringGapTests
     public void An_earlier_cells_name_is_not_a_forward_reference()
     {
         var repl = C.Repl();
-        var a = repl.CheckCell("const base = 1; class Old {}");
+        var a = repl.CheckCell("const base = 1; class Old {}", cancellationToken: TestContext.Current.CancellationToken);
         repl.Commit(a);
-        Assert.True(repl.CheckCell("const next = base + 1; new Old();").Success);
+        Assert.True(repl.CheckCell("const next = base + 1; new Old();", cancellationToken: TestContext.Current.CancellationToken).Success);
     }
 
     // ---------- call sites are tree nodes ----------
@@ -55,7 +55,7 @@ public class LoweringGapTests
     {
         var (engine, repl, sites) = CallSiteRealm();
         const string src = "function inner() { return ask<number>('a'); }\n[ask<string>('x'), plain('y'), inner()].join('|')";
-        var cell = repl.CheckCell(src);
+        var cell = repl.CheckCell(src, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
         var seen = new List<string>();
         int next = 40;
@@ -77,7 +77,7 @@ public class LoweringGapTests
     public void Without_a_resolver_nothing_is_wrapped()
     {
         var (engine, repl, sites) = CallSiteRealm();
-        var cell = repl.CheckCell("ask<number>('a')");
+        var cell = repl.CheckCell("ask<number>('a')", cancellationToken: TestContext.Current.CancellationToken);
         var lowered = TsLowering.LowerCell(cell);
         Assert.Equal("ask@-1", engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken).ToString());
         Assert.Empty(sites);

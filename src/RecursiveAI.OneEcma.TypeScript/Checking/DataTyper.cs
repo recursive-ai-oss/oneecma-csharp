@@ -6,7 +6,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Checking;
 /// <summary>Types a <c>&lt;data&gt;</c> value by its shape.</summary>
 internal static class DataTyper
 {
-    public static TypeSymbol Infer(TypeStore s, object? v) => v switch
+    public static TypeSymbol Infer(TypeStore s, object? v) => DeepSource.Checked(v) switch
     {
         null => s.Null,
         bool => s.Boolean,

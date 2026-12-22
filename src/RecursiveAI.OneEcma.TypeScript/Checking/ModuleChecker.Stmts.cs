@@ -59,6 +59,8 @@ internal sealed partial class ModuleChecker
 
     private void CheckStatement(Statement s)
     {
+        DeepSource.Check();
+        Session.CancellationToken.ThrowIfCancellationRequested();
         try
         {
             CheckStatementCore(s);
@@ -711,6 +713,7 @@ internal sealed partial class ModuleChecker
 
     private static void CollectAssigned(Node n, HashSet<string> names)
     {
+        DeepSource.Check();
         switch (n)
         {
             case AssignmentExpression a:
@@ -733,6 +736,7 @@ internal sealed partial class ModuleChecker
 
     private static void RootNames(Expression e, HashSet<string> names)
     {
+        DeepSource.Check();
         switch (e)
         {
             case Identifier id: names.Add(id.Name); break;
@@ -878,6 +882,7 @@ internal sealed partial class ModuleChecker
 
     private static bool ContainsSuperCall(Node n)
     {
+        DeepSource.Check();
         if (n is CallExpression { Callee: SuperExpression })
         {
             return true;
@@ -1084,6 +1089,7 @@ internal sealed partial class ModuleChecker
     // `seen` breaks `export * from` cycles (a.ts re-exports b.ts which re-exports a.ts): each module is searched once per lookup.
     private Sym? ResolveExport(string name, HashSet<ModuleChecker>? seen)
     {
+        DeepSource.Check();
         if (ExportMap.TryGetValue(name, out var s))
         {
             var r = s.Resolved();
@@ -1122,6 +1128,7 @@ internal sealed partial class ModuleChecker
 
     private IEnumerable<string> ExportNames(HashSet<ModuleChecker>? seen)
     {
+        DeepSource.Check();
         var names = new HashSet<string>(ExportMap.Keys);
         seen ??= [];
         if (!seen.Add(this))

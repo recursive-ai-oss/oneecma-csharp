@@ -63,6 +63,7 @@ internal sealed partial class Lowerer
 
     private void LowerStatement(Statement s, List<Es.Node> into, bool topLevel)
     {
+        DeepSource.Check();
         if (IsErased(s))
         {
             return;
@@ -344,6 +345,7 @@ internal sealed partial class Lowerer
 
     private static object? ConstEval(Expression e, Dictionary<string, object> consts)
     {
+        DeepSource.Check();
         switch (e)
         {
             case LiteralExpression { Kind: LiteralKind.Number } n:

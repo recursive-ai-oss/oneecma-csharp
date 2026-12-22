@@ -11,7 +11,7 @@ public class CheckerGapTests
     {
         var engine = new ScriptEngine(new ScriptEngineOptions { ThrowOnUnhandledRejection = false, ExplainErrors = false });
         LoweringRuntime.Install(engine.MainRealm);
-        var cell = C.Repl().CheckCell(src);
+        var cell = C.Repl().CheckCell(src, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, "typecheck failed:\n" + string.Join("\n", cell.Diagnostics) + "\n" + src);
         var l = TsLowering.LowerCell(cell);
         return engine.Await(engine.EvaluateCell(l.Program, l.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken).ToString();
@@ -81,7 +81,7 @@ public class CheckerGapTests
         var engine = new ScriptEngine(new ScriptEngineOptions { ThrowOnUnhandledRejection = false, ExplainErrors = false });
         LoweringRuntime.Install(engine.MainRealm);
         engine.MainRealm.DefineData(engine.MainRealm.Global, "sleep", JsValue.FromObject(engine.MainRealm.NewFunction("sleep", 1, (_, _) => engine.MainRealm.Get(engine.MainRealm.Global, "Promise").AsObject is { } p ? engine.MainRealm.Call(engine.MainRealm.Get(p, "resolve"), JsValue.FromObject(p)) : default)));
-        var cell = C.Repl().CheckCell("const s: Promise<string> = sleep(1).then(() => 'x');\nconst n = await sleep(1).then(() => 'x').then(v => v.length);\nconst t: number = n;\n[await s, n].join()");
+        var cell = C.Repl().CheckCell("const s: Promise<string> = sleep(1).then(() => 'x');\nconst n = await sleep(1).then(() => 'x').then(v => v.length);\nconst t: number = n;\n[await s, n].join()", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
         var l = TsLowering.LowerCell(cell);
         var v = await engine.AwaitAsync(engine.EvaluateCell(l.Program, l.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);

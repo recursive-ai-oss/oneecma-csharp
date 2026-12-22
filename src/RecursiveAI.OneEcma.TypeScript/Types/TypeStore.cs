@@ -121,6 +121,7 @@ public sealed partial class TypeStore
 
     public TypeSymbol Regular(TypeSymbol t)
     {
+        DeepSource.Check();
         if (!t.IsFresh)
         {
             return t;
@@ -140,6 +141,7 @@ public sealed partial class TypeStore
     /// <summary>Removes literal freshness from a type: `let x = "a"` is `string`; unions widen member-wise.</summary>
     public TypeSymbol Widen(TypeSymbol t)
     {
+        DeepSource.Check();
         if (t.IsFresh)
         {
             return t.Kind switch
@@ -262,6 +264,7 @@ public sealed partial class TypeStore
 
     public TypeSymbol Intersection(IEnumerable<TypeSymbol> types)
     {
+        DeepSource.Check();
         var members = new List<TypeSymbol>();
         void Add(TypeSymbol t)
         {
@@ -517,6 +520,7 @@ public sealed partial class TypeStore
 
     internal SignatureSymbol SubstituteSignature(SignatureSymbol s, TypeMapper mapper)
     {
+        DeepSource.Check();
         var tps = s.TypeParameters;
         if (tps.Count > 0 && !mapper.IsEmpty && tps.Any(tp => (tp.Constraint?.IsGeneric ?? false) || (tp.Default?.IsGeneric ?? false)))
         {
@@ -561,6 +565,7 @@ public sealed partial class TypeStore
     /// <summary>Own and inherited members of an object-like type, own first.</summary>
     internal IReadOnlyDictionary<string, MemberSymbol> AllMembers(TypeSymbol t)
     {
+        DeepSource.Check();
         if (t.AllMembersCache is { } c)
         {
             return c;
@@ -600,6 +605,7 @@ public sealed partial class TypeStore
 
     public TypeSymbol? BaseConstraint(TypeSymbol t, int depth = 0)
     {
+        DeepSource.Check();
         if (depth > 8)
         {
             return null;
@@ -632,6 +638,7 @@ public sealed partial class TypeStore
 
     internal TypeSymbol Substitute(TypeSymbol t, TypeMapper m)
     {
+        DeepSource.Check();
         if (m.IsEmpty || !t.IsGeneric)
         {
             return t;
@@ -745,6 +752,7 @@ public sealed partial class TypeStore
 
     private static void FreeTypeParams(TypeSymbol t, List<TypeSymbol> into, int depth)
     {
+        DeepSource.Check();
         if (depth > 6 || !t.IsGeneric)
         {
             return;
@@ -881,6 +889,7 @@ public sealed partial class TypeStore
 
     private TypeSymbol? EvaluateIndexedAccess(TypeSymbol obj, TypeSymbol index)
     {
+        DeepSource.Check();
         if (obj.Kind == TypeKind.Mapped && obj.Mapped is { } mapped && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
         {
             return Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [index]));
@@ -1126,6 +1135,7 @@ public sealed partial class TypeStore
     /// <summary>Object type that supplies members for a value of type <paramref name="t"/> (primitives use their global interface).</summary>
     public TypeSymbol? Apparent(TypeSymbol t)
     {
+        DeepSource.Check();
         switch (t.Kind)
         {
             case TypeKind.String or TypeKind.StringLiteral: return GlobalType("String");
@@ -1160,6 +1170,7 @@ public sealed partial class TypeStore
     /// <summary>Property of a type (own, inherited, via apparent type, or union/intersection combination); no access checks.</summary>
     public MemberSymbol? FindProperty(TypeSymbol t, string name)
     {
+        DeepSource.Check();
         switch (t.Kind)
         {
             case TypeKind.Union:

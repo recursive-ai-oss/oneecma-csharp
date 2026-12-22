@@ -612,6 +612,7 @@ public static class TypePrinter
 
     internal static string Print(TypeSymbol t, int depth)
     {
+        DeepSource.Check();
         if (t.DisplayName is not null)
         {
             return t.DisplayName;

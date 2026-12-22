@@ -289,15 +289,19 @@ public sealed class ReplEnvironment
         _scope.Symbols.Where(kv => kv.Value.HasTypeFacet && kv.Value.Alias is null).ToDictionary(kv => kv.Key, kv => kv.Value.GetDeclaredType() ?? _universe.Store.Error);
 
     /// <summary>Typechecks a cell against the current bindings. Nothing runs and nothing is bound until <see cref="Commit(CellResult)"/>.</summary>
-    public CellResult CheckCell(string source, string? name = null)
+    /// <param name="source">The TypeScript.</param>
+    /// <param name="name">File name for diagnostics; a numbered <c>cell-N.ts</c> when null.</param>
+    /// <param name="cancellationToken">Checked between statements.</param>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public CellResult CheckCell(string source, string? name = null, CancellationToken cancellationToken = default)
     {
         lock (_universe.Gate)
         {
-            return CheckCellCore(source, name);
+            return CheckCellCore(source, name, cancellationToken);
         }
     }
 
-    private CellResult CheckCellCore(string source, string? name)
+    private CellResult CheckCellCore(string source, string? name, CancellationToken cancellationToken)
     {
         name ??= $"cell-{++_cellCounter}.ts";
         if (_host is not null && _modules.Any(kv => _host.TryGetSource(kv.Key, out var now) && now != kv.Value.File.File.Text))
@@ -305,7 +309,7 @@ public sealed class ReplEnvironment
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
-        var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules };
+        var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken };
         var file = Parser.Parse(name, source, _universe.Extension);
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true);
         session.Modules[name] = m;
@@ -455,7 +459,7 @@ public sealed class ReplEnvironment
         return src[..i] + "declare " + src[i..];
     }
 
-    private static int _hostDecl;
+    private int _hostDecl;
 }
 
 /// <summary>Result of checking a module graph.</summary>
@@ -478,17 +482,17 @@ public sealed class ProgramResult
 public static class ProgramChecker
 {
     /// <summary>Parses, binds and typechecks the entry modules and everything they import.</summary>
-    public static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols = null)
+    public static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols = null, CancellationToken cancellationToken = default)
     {
         lock (universe.Gate)
         {
-            return CheckCore(universe, host, entries, symbols);
+            return CheckCore(universe, host, entries, symbols, cancellationToken);
         }
     }
 
-    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols)
+    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, CancellationToken cancellationToken)
     {
-        var session = new CheckSession(universe, host, symbols);
+        var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken };
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)
         {

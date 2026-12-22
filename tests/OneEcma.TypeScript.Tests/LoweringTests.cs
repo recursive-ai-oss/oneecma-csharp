@@ -17,7 +17,7 @@ public class LoweringTests
     private static string Run(string src, (ScriptEngine Engine, ReplEnvironment Repl)? repl = null)
     {
         var (engine, env) = repl ?? NewRepl();
-        var cell = env.CheckCell(src);
+        var cell = env.CheckCell(src, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, "typecheck failed:\n" + string.Join("\n", cell.Diagnostics) + "\n" + src);
         var lowered = TsLowering.LowerCell(cell);
         var promise = engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken);
@@ -108,7 +108,7 @@ public class LoweringTests
     public void Plain_classes_stay_standard_ts_field_writes_are_only_enforced_for_entity_classes()
     {
         Assert.Equal("2", Run("class Counter { n = 1; } const c = new Counter(); c.n = 2; String(c.n)"));
-        var r = new ReplEnvironment(new TypeUniverse(new OwnEveryClass())).CheckCell("class Counter { n = 1; } const c = new Counter(); c.n = 2;");
+        var r = new ReplEnvironment(new TypeUniverse(new OwnEveryClass())).CheckCell("class Counter { n = 1; } const c = new Counter(); c.n = 2;", cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(r.Success);
     }
 
@@ -166,7 +166,7 @@ public class LoweringTests
     public void Runtime_errors_report_the_ts_line()
     {
         var (engine, env) = NewRepl();
-        var cell = env.CheckCell("const a = 1;\nconst b = 2;\n\nfunction boom(): never {\n  throw new Error('bad');\n}\nboom();");
+        var cell = env.CheckCell("const a = 1;\nconst b = 2;\n\nfunction boom(): never {\n  throw new Error('bad');\n}\nboom();", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success);
         var lowered = TsLowering.LowerCell(cell);
         var p = engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken);
@@ -193,7 +193,7 @@ public class LoweringTests
     public void A_cell_that_fails_to_typecheck_is_never_lowered_or_run()
     {
         var (engine, env) = NewRepl();
-        var cell = env.CheckCell("globalThis.touched = 1;\nconst n: number = 'x';");
+        var cell = env.CheckCell("globalThis.touched = 1;\nconst n: number = 'x';", cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(cell.Success);
         Assert.Throws<InvalidOperationException>(() => TsLowering.LowerCell(cell));
         Assert.True(engine.MainRealm.Get(engine.MainRealm.Global, "touched").IsUndefined);
@@ -208,7 +208,7 @@ public class LoweringTests
             ["lib/use.ts"] = "import Acc, { sq, PI2 } from './math'; import type { } from './math'; export const out = new Acc().add(sq(3)).add(PI2).total;",
         };
         var host = new RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleHost(files);
-        var result = ProgramChecker.Check(C.Universe, host, files.Keys);
+        var result = ProgramChecker.Check(C.Universe, host, files.Keys, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         var es = new RecursiveAI.OneEcma.InMemoryModuleHost();
         foreach (var (path, module) in result.Modules)
@@ -219,7 +219,7 @@ public class LoweringTests
 
         var engine = new ScriptEngine(new ScriptEngineOptions { Host = es, ThrowOnUnhandledRejection = false, ExplainErrors = false });
         LoweringRuntime.Install(engine.MainRealm);
-        var cell = C.Repl(host: host).CheckCell("import { out } from './lib/use'; out");
+        var cell = C.Repl(host: host).CheckCell("import { out } from './lib/use'; out", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
         var lowered = TsLowering.LowerCell(cell, host);
         var v = engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);

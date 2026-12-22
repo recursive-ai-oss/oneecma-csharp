@@ -343,6 +343,7 @@ internal sealed partial class ModuleChecker
 
     private Sym? ResolveQualifiedTypeSym(QualifiedName qn)
     {
+        DeepSource.Check();
         Sym? left;
         if (qn.Left is Identifier li)
         {

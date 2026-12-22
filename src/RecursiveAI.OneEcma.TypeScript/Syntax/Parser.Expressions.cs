@@ -326,6 +326,7 @@ public sealed partial class Parser
 
     private Expression ParseBinary(int minPrec)
     {
+        DeepSource.Check();
         var st = _t;
         var left = ParseUnary();
         while (true)
@@ -454,6 +455,7 @@ public sealed partial class Parser
 
     private Expression ParseNew()
     {
+        DeepSource.Check();
         var st = _t;
         Next(); // new
         if (AtPunct("."))

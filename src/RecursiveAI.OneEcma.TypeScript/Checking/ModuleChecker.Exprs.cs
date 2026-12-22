@@ -314,6 +314,7 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol? ContextualElementType(TypeSymbol ctx)
     {
+        DeepSource.Check();
         var parts = new List<TypeSymbol>();
         foreach (var c in Store.Constituents(ctx))
         {
@@ -694,7 +695,7 @@ internal sealed partial class ModuleChecker
         return IsBigIntLike(t) ? Store.BigInt : Store.Number;
     }
 
-    private static string ExprText(Expression e) => e switch
+    private static string ExprText(Expression e) => DeepSource.Checked(e) switch
     {
         Identifier i => i.Name,
         ThisExpression => "this",
