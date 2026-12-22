@@ -100,6 +100,20 @@ internal sealed class JsArray : JsObject
         CreateDataPropertyOrThrow(new PropertyKey(Length.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)), v);
     }
 
+    /// <summary>
+    /// Stores the element that follows the dense ones and lies below the length. The array must have a dense store, be extensible and
+    /// have a prototype chain that cannot intercept an index.
+    /// </summary>
+    internal void FillNext(JsValue v)
+    {
+        if (Count == Dense!.Length)
+        {
+            GrowDense(Math.Max(4L, Count * 2L));
+        }
+
+        Dense![Count++] = v;
+    }
+
     /// <summary>Reads element i if it is present in the dense store.</summary>
     internal bool TryGetDense(uint i, out JsValue v)
     {

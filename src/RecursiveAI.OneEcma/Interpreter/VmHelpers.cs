@@ -931,6 +931,12 @@ internal static partial class Vm
 
     private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
+        // An array's length is not in its shape, so no cache entry can answer for it.
+        if (obj is JsArray array && name == "length")
+        {
+            return JsValue.FromNumber(array.Length);
+        }
+
         if (!obj.OverridesGet)
         {
             Shape shape = obj.Shape;
@@ -1306,6 +1312,13 @@ internal static partial class Vm
                 if (i == (uint)arr.Count && i == arr.Length && arr.Extensible && arr.LengthWritable && ArrayAlgo.ChainIndexFree(arr))
                 {
                     arr.Push(v);
+                    return;
+                }
+
+                // The same for filling an array made with its length, front to back: without this each write turns the index into a string.
+                if (i == (uint)arr.Count && i < arr.Length && arr.Extensible && ArrayAlgo.ChainIndexFree(arr))
+                {
+                    arr.FillNext(v);
                     return;
                 }
             }
