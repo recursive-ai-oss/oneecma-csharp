@@ -1115,7 +1115,7 @@ internal static class ScriptRunner
 {
     internal static JsValue RunScript(Realm r, string source, string name)
     {
-        ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = name, LazyBodies = true });
+        ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = name, LazyBodies = true, LazySourceMinLength = r.Agent.TreeThreshold(source.Length) });
         if (pr.HasErrors)
         {
             throw Errors.Syntax(pr.Diagnostics[0].Headline);

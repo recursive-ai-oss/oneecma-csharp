@@ -245,7 +245,7 @@ public sealed partial class ScriptEngine
         // compiled ahead of time, so every process would compile it again.
         return Guard(() =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true });
+            ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);
@@ -287,7 +287,7 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(fileName);
         return Entry(LogTag.AsyncBody, source, fileName, () => Guard(() =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true });
+            ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);

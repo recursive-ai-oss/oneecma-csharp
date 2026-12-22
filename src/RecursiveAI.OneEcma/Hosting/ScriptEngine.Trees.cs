@@ -141,7 +141,7 @@ public sealed partial class ScriptEngine
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(fileName);
-        return Entry(LogTag.Cell, source, fileName, () => RunCell(() => JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true }, cancellationToken), cancellationToken));
+        return Entry(LogTag.Cell, source, fileName, () => RunCell(() => JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) }, cancellationToken), cancellationToken));
     }
 
     /// <summary>

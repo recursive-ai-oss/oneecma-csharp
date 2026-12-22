@@ -224,7 +224,7 @@ internal static partial class ModuleLoader
     }
 
     private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency)
-        => Link(realm, id, JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true }), info, dependency);
+        => Link(realm, id, JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) }), info, dependency);
 
     private static ModuleRecord ParseTree(Realm realm, string id, Syntax.BuiltUnit unit, ReferrerInfo info, bool dependency)
         => Link(realm, id, Syntax.TreeBinder.Bind(unit.Tree, unit.Source, ParseGoal.Module, default), info, dependency);
