@@ -241,7 +241,7 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   puts back the environments the call created, from the innermost outwards, stopping at the first one that was captured.
 - **What is never reused.**
   - generator, async and module frames (they are suspended and resumed);
-  - entry frames (script, eval, calls from native code);
+  - the entry frames of scripts and eval (a function called from native code is reused once it returns);
   - eval frames, which run in their caller's environment and so do not own it;
   - a frame whose `Escaped` flag is set: creating an arrow function stores its defining frame (the arrow reads `this`,
     `new.target` and `super` through it), so the frame and its `this` frame are marked;
@@ -252,6 +252,17 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
     simply left to the collector.
 - **Traced runs** (`RecordingTrace`) never recycle, because the explainer keeps environments and frames alive for the report.
 - Anything new that stores a `Frame` or an `Env` beyond the call must set `Escaped` / call `MarkCaptured`.
+
+## The arguments object is made on demand
+
+In fast mode a function that only reads `arguments.length` and `arguments[x]`, or passes `arguments` as the second argument
+of a call named `apply`, gets a marker instead of the object. The reads answer from the frame (a mapped one from the
+parameter's environment slot), and `Function.prototype.apply` takes the list from the calling frame. Anything else (a key
+that is not an index in range, or an `apply` that is not the built-in) makes the object then, once per call. Entry bills the
+allocation budget what making the object would, so both modes stop at the same limit. Functions with direct eval, `with`,
+non-simple parameters, arrows that mention `arguments`, generators and async functions always make it.
+
+A frame's argument values are a region of its caller's stack, which therefore has to stay untouched while the callee runs.
 
 Measured effect on `fib(25)` (about 243,000 calls): allocation 139 MB to 0.3 MB per run (what remains is realm setup), and 42 ms to 27 ms.
 

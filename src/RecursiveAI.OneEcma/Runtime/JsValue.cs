@@ -46,6 +46,7 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     private const ulong TrueBits = (1UL << 32) + 3;
     private const ulong TdzBits = (1UL << 32) + 4;
     private const ulong HoleBits = (1UL << 32) + 5;
+    private const ulong LazyArgumentsBits = (1UL << 32) + 6;
 
     internal readonly object? Ref;
     private readonly ulong _bits;
@@ -99,6 +100,11 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     public static JsValue False => new(FalseBits);
 
     internal static JsValue Tdz => new(TdzBits);
+
+    /// <summary>What the <c>arguments</c> binding holds while the object has not been needed; never visible to script.</summary>
+    internal static JsValue LazyArguments => new(LazyArgumentsBits);
+
+    internal bool IsLazyArguments => _bits == LazyArgumentsBits && Ref is null;
 
     internal static JsValue Hole => new(HoleBits);
 
