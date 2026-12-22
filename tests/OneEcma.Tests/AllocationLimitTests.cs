@@ -4,6 +4,7 @@ namespace RecursiveAI.OneEcma.Tests;
 /// The allocation budget is charged before the engine allocates: a script that asks for, or keeps growing, array storage, typed-array
 /// buffers, collections, strings or property storage ends in a memory-limit report instead of taking the host's memory.
 /// </summary>
+[Collection(nameof(ManagedMemorySensitive))]
 public class AllocationLimitTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

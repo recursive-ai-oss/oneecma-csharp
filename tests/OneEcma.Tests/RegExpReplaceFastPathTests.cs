@@ -1,5 +1,6 @@
 namespace RecursiveAI.OneEcma.Tests;
 
+[Collection(nameof(ManagedMemorySensitive))]
 public sealed class RegExpReplaceFastPathTests
 {
     [Fact]
