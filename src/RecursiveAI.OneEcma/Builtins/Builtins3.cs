@@ -21,6 +21,8 @@ internal sealed class ForInState
     /// <summary>The key list of an earlier walk, empty, for the next one that needs a list.</summary>
     private List<PropertyKey>? _spareKeys;
 
+    private HashSet<string>? _spareVisited;
+
     private const int MaxSpareKeys = 256;
 
     private ForInState()
@@ -47,6 +49,12 @@ internal sealed class ForInState
         {
             _keys.Clear();
             _spareKeys = _keys;
+        }
+
+        if (_visited is { Count: <= MaxSpareKeys })
+        {
+            _visited.Clear();
+            _spareVisited = _visited;
         }
 
         _keys = null;
@@ -131,7 +139,8 @@ internal sealed class ForInState
                 }
 
                 // The keys this object contributed are those that still existed when their turn came.
-                _visited = new HashSet<string>(StringComparer.Ordinal);
+                _visited = _spareVisited ?? new HashSet<string>(StringComparer.Ordinal);
+                _spareVisited = null;
                 int count = _plain?.Length ?? _keys!.Count;
                 for (int i = 0; i < count; i++)
                 {
