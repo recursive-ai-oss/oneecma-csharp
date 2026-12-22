@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
 - **Programs built as syntax trees.** `SyntaxFactory` builds a `Program` from syntactic inputs only; `ScriptEngine.Evaluate(Program, SourceText)`, `EvaluateAsyncBody`, `Check`, `JsRealm.Evaluate` and `HostModule`/`InMemoryModuleHost.Add` with a tree run it with spans in the caller's original text. The engine analyzes the tree directly (scope analysis and every early error run over the tree itself; no JavaScript text is written or parsed) and refuses a malformed one with a report. See `docs/syntax-trees.md`.
 - **Host data** on function, class and class-member nodes (`HostData`), read back with `JsRealm.TryGetHostData` and `JsRealm.TryGetClassMembers`.
 - **Async script cells:** `ScriptEngine.EvaluateCell` (text or tree) runs a cell as an async function body whose declarations persist in the global environment.
