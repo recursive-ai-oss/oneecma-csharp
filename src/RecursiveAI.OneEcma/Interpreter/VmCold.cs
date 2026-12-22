@@ -152,7 +152,7 @@ internal static partial class Vm
                     break;
                 case Op.CollectRest:
                     {
-                        var arr = new JsArray(f.Realm.ArrayPrototype);
+                        var arr = new JsArray(f.Realm.ArrayPrototype, Math.Max(f.ArgCount - ins.A, 0));
                         for (int i = ins.A; i < f.ArgCount; i++)
                         {
                             arr.Push(f.ArgArr![f.ArgOff + i]);

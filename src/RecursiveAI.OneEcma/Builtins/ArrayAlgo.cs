@@ -194,6 +194,21 @@ internal static class ArrayAlgo
 
     // ---- creation --------------------------------------------------------------------------------------------------------
 
+    // Below this an array-like's claimed length is trusted enough to size a result before its elements are read.
+    internal const long TrustedLength = 65536;
+
+    /// <summary>
+    /// Sizes the dense store once for an operation about to fill up to <paramref name="total"/> elements, instead of growing it
+    /// several times. The caller must know that many elements exist, or keep the number small: the store is charged at once.
+    /// </summary>
+    internal static void Reserve(JsArray a, long total)
+    {
+        if (a.Dense is { } dense && total > dense.Length && total < int.MaxValue / 2 && a.Extensible && a.LengthWritable)
+        {
+            a.GrowDense(Math.Max(total, dense.Length * 2L));
+        }
+    }
+
     /// <summary>ArrayCreate (10.4.2.2) with the default prototype of the current realm.</summary>
     internal static JsArray ArrayCreate(long length)
     {

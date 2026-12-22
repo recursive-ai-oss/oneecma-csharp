@@ -25,6 +25,7 @@ public class CompiledTierTests
         "function f() { var q = [3, 1, 2]; for (var k = 0; k < 30; k++) q.sort((x, y) => k % 2 ? x - y : y - x); return q.join(); } f()",
         "function f(o) { return o?.p ?? (o || 'none'); } var out = []; for (var i = 0; i < 30; i++) out.push(f(i % 3 === 0 ? null : i % 3 === 1 ? { p: i } : 0)); out.join()",
         "function f(x) { switch (x % 4) { case 0: return 'a'; case 1: return 'b'; default: return 'c'; } } var s = ''; for (var i = 0; i < 40; i++) s += f(i); s",
+        "function f(i, ...r) { var a = [i, i, i, i, i]; a.push(i, i); return [...a, , ...r].map(x => x).concat(a).length; } var t = 0; for (var i = 0; i < 60; i++) t += f(i, 1, 2); t",
     ];
 
     public static TheoryData<int> Cases()

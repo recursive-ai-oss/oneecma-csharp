@@ -328,10 +328,10 @@ internal static partial class Vm
             return JsValue.FromObject(NewLiteral(f.Realm, slots));
         }
 
-        internal static JsValue NewArray(Agent ag, Frame f)
+        internal static JsValue NewArray(Agent ag, Frame f, int capacity)
         {
             ag.Alloc(48);
-            return JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype));
+            return JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, capacity));
         }
 
         internal static void ArrayPush(JsValue array, JsValue v) => ((JsArray)array.Ref!).Push(v);

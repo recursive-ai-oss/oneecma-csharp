@@ -643,11 +643,7 @@ internal sealed class Translator
                 Position(pc);
                 _il.Emit(OpCodes.Ldarg_0);
                 _il.Emit(OpCodes.Ldarg_1);
-                if (op == Op.NewObject)
-                {
-                    Int(ins.A);
-                }
-
+                Int(ins.A);
                 Call(op == Op.NewObject ? nameof(Vm.Jit.NewObject) : nameof(Vm.Jit.NewArray));
                 StoreValue(d);
                 break;
