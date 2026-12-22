@@ -100,6 +100,11 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
+        if (sym.Resolved().Auto != AutoKind.None)
+        {
+            return ReadEvolving(sym, id);
+        }
+
         if (_ctx.Flow.Narrowed.TryGetValue(SymKey(sym), out var narrowed))
         {
             return narrowed;
@@ -452,7 +457,7 @@ internal sealed partial class ModuleChecker
                                 {
                                     if (m.Access == AccessLevel.Public && !m.IsPrivateName && m.Kind != MemberKind.Method && !m.IsStatic)
                                     {
-                                        Add(new MemberSymbol(m.Name, m.Type) { Kind = MemberKind.Property, IsOptional = m.IsOptional, Span = sp.Span, Doc = m.Doc });
+                                        Add(new MemberSymbol(m.Name, m.Type) { Kind = MemberKind.Property, IsOptional = m.IsOptional, Span = sp.Span, Doc = m.Doc, FromSpread = true });
                                     }
                                 }
                             }
@@ -620,11 +625,29 @@ internal sealed partial class ModuleChecker
 
     // ---------- operators ----------
 
-    private bool IsNumberLike(TypeSymbol t) => t.Kind == TypeKind.Any || t.IsError || Store.Constituents(t).All(x => x.Kind is TypeKind.Number or TypeKind.NumberLiteral or TypeKind.Never || (x.Kind == TypeKind.EnumMember && x.Value is double) || x.Kind == TypeKind.Any);
+    private bool IsNumberLike(TypeSymbol t) => t.Kind == TypeKind.Any || t.IsError || Store.Constituents(t).All(x => EveryPrimitive(x, IsNumberPrimitive));
 
-    private bool IsStringLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => x.Kind is TypeKind.String or TypeKind.StringLiteral || (x.Kind == TypeKind.EnumMember && x.Value is string));
+    private bool IsStringLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => EveryPrimitive(x, IsStringPrimitive));
 
-    private bool IsBigIntLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => x.Kind is TypeKind.BigInt or TypeKind.BigIntLiteral);
+    private bool IsBigIntLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => EveryPrimitive(x, IsBigIntPrimitive));
+
+    private static bool IsNumberPrimitive(TypeSymbol x) => x.Kind is TypeKind.Number or TypeKind.NumberLiteral or TypeKind.Never or TypeKind.Any || (x.Kind == TypeKind.EnumMember && x.Value is double);
+
+    private static bool IsStringPrimitive(TypeSymbol x) => x.Kind is TypeKind.String or TypeKind.StringLiteral || (x.Kind == TypeKind.EnumMember && x.Value is string);
+
+    private static bool IsBigIntPrimitive(TypeSymbol x) => x.Kind is TypeKind.BigInt or TypeKind.BigIntLiteral;
+
+    /// <summary>An operator sees a type parameter as its constraint and a branded primitive (<c>number &amp; { brand }</c>) as the primitive.</summary>
+    private bool EveryPrimitive(TypeSymbol t, Func<TypeSymbol, bool> test)
+    {
+        DeepSource.Check();
+        return t switch
+        {
+            { Kind: TypeKind.TypeParameter, Constraint: { } c } => Store.Constituents(c).All(x => EveryPrimitive(x, test)),
+            { Kind: TypeKind.Intersection } => t.Types.Any(x => EveryPrimitive(x, test)),
+            _ => test(t),
+        };
+    }
 
     private TypeSymbol CheckUnary(UnaryExpression u, TypeSymbol? ctxType)
     {
@@ -664,14 +687,18 @@ internal sealed partial class ModuleChecker
                     return t.IsFresh && t.Kind == TypeKind.BigIntLiteral && u.Operator == "-" ? Store.Fresh(Store.BigIntLiteral("-" + t.Value)) : Store.BigInt;
                 }
 
-                if (!IsNumberLike(t) && t.Kind != TypeKind.Any && !t.IsError)
+                // the operators convert their operand, so any value will do except a symbol, a missing one, or `+` on a bigint
+                if (Store.Constituents(t).Any(x => x.Kind == TypeKind.Symbol))
                 {
-                    if (u.Operator == "+" && (IsStringLike(t) || ReferenceEquals(t, Store.Boolean)))
-                    {
-                        return Store.Number;
-                    }
-
-                    Err("TS2365", $"Operator '{u.Operator}' cannot be applied to type '{t}'.", u);
+                    Err("TS2469", $"The '{u.Operator}' operator cannot be applied to type 'symbol'.", u.Operand);
+                }
+                else if (u.Operator == "+" && t.Kind != TypeKind.Never && IsBigIntLike(t))
+                {
+                    Err("TS2736", $"Operator '+' cannot be applied to type '{t}'.", u.Operand);
+                }
+                else if (t.Kind != TypeKind.Any && HasNullish(t))
+                {
+                    Err("TS18048", $"'{(u.Operand is Identifier i ? i.Name : "value")}' is possibly 'undefined'.", u.Operand);
                 }
 
                 return Store.Number;
@@ -830,6 +857,13 @@ internal sealed partial class ModuleChecker
                 }
 
                 if ((IsNumberLike(left) && IsNumberLike(right)) || (IsStringLike(left) && IsStringLike(right)) || (IsBigIntLike(left) && IsBigIntLike(right)) || (IsBigIntLike(left) && IsNumberLike(right)) || (IsNumberLike(left) && IsBigIntLike(right)))
+                {
+                    return Store.Boolean;
+                }
+
+                // other values are ordered too, as long as the two sides are of related types (two dates, say)
+                if (!IsNumberLike(left) && !IsNumberLike(right) && !IsBigIntLike(left) && !IsBigIntLike(right) && !HasNullish(left) && !HasNullish(right)
+                    && (Store.IsComparable(Store.Widen(left), Store.Widen(right)) || Store.IsComparable(Store.Widen(right), Store.Widen(left))))
                 {
                     return Store.Boolean;
                 }
@@ -1168,7 +1202,8 @@ internal sealed partial class ModuleChecker
             return CheckNestedFresh(fresh, constituents);
         }
 
-        foreach (var m in fresh.OwnMembers)
+        // only properties written in the literal are checked: a spread may bring more than the target asks for
+        foreach (var m in fresh.OwnMembers.Where(m => !m.FromSpread))
         {
             bool known = constituents.Any(c => Store.FindProperty(c, m.Name) is not null);
             if (!known)

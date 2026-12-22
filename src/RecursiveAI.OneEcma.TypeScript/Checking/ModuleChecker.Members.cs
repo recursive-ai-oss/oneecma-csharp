@@ -57,6 +57,11 @@ internal sealed partial class ModuleChecker
             return CheckSuperMember(m);
         }
 
+        if (m.Property is Identifier { Name: "push" or "unshift" or "length" })
+        {
+            _arrayOperands.Add(Unparen(m.Object));
+        }
+
         var ot0 = CheckExpr(m.Object, null);
         bool sc = _shortCircuited.Contains(m.Object);
         var ot = PrepareReceiver(m.Object, ot0, m.IsOptional, ref sc);
@@ -511,6 +516,11 @@ internal sealed partial class ModuleChecker
                 : ResolveCall(sigs, c.Arguments, c, calleeType, ctxType, c.TypeArguments);
         }
 
+        if (c.Callee is MemberExpression { Property: Identifier { Name: "push" or "unshift" } } grow)
+        {
+            GrowEvolvingArray(grow.Object, c.Arguments.Select(SpeculatedElementType));
+        }
+
         if (sc)
         {
             _shortCircuited.Add(c);
@@ -518,6 +528,17 @@ internal sealed partial class ModuleChecker
         }
 
         return result;
+    }
+
+    private TypeSymbol SpeculatedElementType(Expression argument)
+    {
+        if (argument is not SpreadElement spread)
+        {
+            return Speculate(() => CheckExpr(argument, null));
+        }
+
+        var t = Speculate(() => CheckExpr(spread.Expression, null));
+        return t.ArrayElementType ?? Store.IterationElementType(t) ?? Store.Any;
     }
 
     private TypeSymbol CheckArgsOnly(IReadOnlyList<Expression> args)

@@ -260,6 +260,12 @@ internal sealed partial class ModuleChecker
                         string key = SymKey(sym);
                         _ctx.Flow.Invalidate(key);
                         _ctx.Flow.Assigned.Add(key);
+                        if (r.Auto != AutoKind.None)
+                        {
+                            AssignEvolving(r, value, rhs);
+                            return;
+                        }
+
                         var nar = NarrowByAssignment(declared, value);
                         if (!ReferenceEquals(nar, declared))
                         {
@@ -366,6 +372,7 @@ internal sealed partial class ModuleChecker
 
     private void CheckElementWrite(ElementAccessExpression ea, TypeSymbol? value, Node rhs)
     {
+        _arrayOperands.Add(Unparen(ea.Object));
         var ot = CheckExpr(ea.Object, null);
         var idx = CheckExpr(ea.Index, null);
         if (ot.IsError || ot.Kind == TypeKind.Any)
@@ -419,6 +426,7 @@ internal sealed partial class ModuleChecker
         var declared = ElementType(ot, idx, ea);
         if (value is not null)
         {
+            GrowEvolvingArray(ea.Object, [value]);
             CheckAssignable(value, declared, rhs);
             if (RefKey(ea) is { } key)
             {

@@ -22,6 +22,7 @@ internal sealed partial class ModuleChecker
             CheckStatements(File.Statements);
             return 0;
         });
+        ReportCapturedReads();
     }
 
     private void CheckStatements(IEnumerable<Statement> statements)
@@ -196,11 +197,12 @@ internal sealed partial class ModuleChecker
 
             case WhileStatement w:
                 {
+                    var loop = EnterLoop();
                     InvalidateAssignedIn(w);
                     CheckExpr(w.Test, null);
                     var body = NarrowCondition(w.Test, true, _ctx.Flow);
                     var breaks = PushBreak(null, true);
-                    RunBranch(body, w.Body);
+                    var bodyEnd = RunBranch(body, w.Body);
                     PopBreak();
                     var exit = NarrowCondition(w.Test, false, _ctx.Flow);
                     foreach (var bf in breaks)
@@ -208,12 +210,14 @@ internal sealed partial class ModuleChecker
                         exit = Flow.Join(exit, bf, Store);
                     }
 
+                    LeaveLoop(loop, exit, bodyEnd);
                     SetFlow(exit);
                     break;
                 }
 
             case DoWhileStatement dw:
                 {
+                    var loop = EnterLoop();
                     InvalidateAssignedIn(dw);
                     var breaks = PushBreak(null, true);
                     var end = RunBranch(_ctx.Flow, dw.Body);
@@ -226,6 +230,7 @@ internal sealed partial class ModuleChecker
                         exit = Flow.Join(exit, bf, Store);
                     }
 
+                    LeaveLoop(loop, exit, end);
                     SetFlow(exit);
                     break;
                 }
@@ -249,6 +254,7 @@ internal sealed partial class ModuleChecker
                             CheckExpr(ie, null);
                         }
 
+                        var loop = EnterLoop();
                         InvalidateAssignedIn(f);
                         Flow body = _ctx.Flow;
                         if (f.Test is not null)
@@ -258,7 +264,7 @@ internal sealed partial class ModuleChecker
                         }
 
                         var breaks = PushBreak(null, true);
-                        RunBranch(body, f.Body);
+                        var bodyEnd = RunBranch(body, f.Body);
                         PopBreak();
                         if (f.Update is not null)
                         {
@@ -274,6 +280,7 @@ internal sealed partial class ModuleChecker
                             exit = Flow.Join(exit, bf, Store);
                         }
 
+                        LeaveLoop(loop, exit, bodyEnd);
                         SetFlow(exit);
                         return 0;
                     });
@@ -313,6 +320,7 @@ internal sealed partial class ModuleChecker
                     Err("TS1104", "A 'continue' statement can only be used within an enclosing iteration statement.", co);
                 }
 
+                _continueFlows.Add(_ctx.Flow.Clone());
                 _ctx.Flow.Unreachable = true;
                 break;
             case TryStatement tr:
@@ -381,6 +389,12 @@ internal sealed partial class ModuleChecker
 
                 sym.DeclFlow = _ctx.Flow;
                 var t = sym.GetValueType();
+                if (sym.Auto != AutoKind.None)
+                {
+                    DeclareEvolving(sym, d);
+                    continue;
+                }
+
                 // `const x: A | B = v` narrows `x` to the assigned member
                 if (t is not null && d.Type is not null && d.Initializer is not null && d.Name is Identifier && t.Kind == TypeKind.Union)
                 {
@@ -445,6 +459,8 @@ internal sealed partial class ModuleChecker
                     foreach (var n in PatternNames(d.Name))
                     {
                         var sym = CurrentScope.LookupAny(n.Name);
+                        if (sym is not null) { sym.Auto = AutoKind.None; }
+
                         sym?.SetValueType(elem);
                     }
                 }
@@ -463,10 +479,20 @@ internal sealed partial class ModuleChecker
                 CheckWriteTarget(le, elem, right);
             }
 
+            var loop = EnterLoop();
             InvalidateAssignedIn(at);
             var breaks = PushBreak(null, true);
-            RunBranch(_ctx.Flow, body);
+            var bodyEnd = RunBranch(_ctx.Flow, body);
             PopBreak();
+            var exit = _ctx.Flow.Clone();
+            foreach (var bf in breaks)
+            {
+                exit = Flow.Join(exit, bf, Store);
+            }
+
+            exit.Unreachable = _ctx.Flow.Unreachable;
+            LeaveLoop(loop, exit, bodyEnd);
+            SetFlow(exit);
             return 0;
         });
     }
@@ -634,10 +660,25 @@ internal sealed partial class ModuleChecker
 
         if (!hasDefault)
         {
-            exit = Flow.Join(exit, exitNoMatch, Store);
+            // a switch whose cases cover every value of the discriminant has no way past them
+            exit = Flow.Join(exit, IsExhausted(sw.Discriminant, exitNoMatch) ? Unreachable(exitNoMatch) : exitNoMatch, Store);
         }
 
         SetFlow(exit);
+    }
+
+    private bool IsExhausted(Expression discriminant, Flow noMatch)
+    {
+        var d = Unparen(discriminant);
+        var subject = d is UnaryExpression { Operator: "typeof" } u ? Unparen(u.Operand) : d;
+        if (noMatch.Unreachable || RefKey(subject) is null)
+        {
+            return noMatch.Unreachable;
+        }
+
+        // a discriminant property narrows its object, so either may be the one with nothing left
+        return TypeUnder(noMatch, subject).Kind == TypeKind.Never
+            || (subject is MemberExpression m && RefKey(m.Object) is not null && TypeUnder(noMatch, m.Object).Kind == TypeKind.Never);
     }
 
     private Flow NarrowSwitchCase(Expression discriminant, IReadOnlyList<Expression> tests, bool assumeEq, Flow flow)

@@ -667,15 +667,20 @@ internal sealed partial class ModuleChecker
             argExpr = Unparen(me.Object);
         }
 
-        if (argExpr is null || RefKey(argExpr) is null)
+        if (argExpr is null)
         {
             return flow;
         }
 
         if (pr.Type is null)
         {
-            // `asserts x`: the argument is truthy
-            return NarrowTruthiness(argExpr, truthy, flow);
+            // `asserts x`: the argument is true, whatever condition it is
+            return NarrowCondition(argExpr, truthy, flow);
+        }
+
+        if (RefKey(argExpr) is null)
+        {
+            return flow;
         }
 
         var predType = pr.Type;
