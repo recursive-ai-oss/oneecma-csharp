@@ -883,8 +883,7 @@ internal sealed partial class ModuleChecker
         LiteralExpression { Kind: LiteralKind.String } s => s.Value,
         LiteralExpression { Kind: LiteralKind.Number } n => n.Raw,
         PrivateIdentifier p => "#" + p.Name,
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "iterator" } } } => "@@iterator",
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier { Name: "asyncIterator" } } } => "@@asyncIterator",
+        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier symbol } } => "@@" + symbol.Name,
         ComputedPropertyName { Expression: LiteralExpression { Kind: LiteralKind.String } cs } => cs.Value,
         _ => null,
     };

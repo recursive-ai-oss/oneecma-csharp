@@ -273,7 +273,7 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
-        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier sp } && sp.Name is "iterator" or "asyncIterator")
+        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier sp })
         {
             var p = Store.FindProperty(ot, "@@" + sp.Name);
             if (p is null)

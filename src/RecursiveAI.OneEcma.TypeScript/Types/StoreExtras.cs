@@ -135,6 +135,18 @@ public sealed partial class TypeStore
         {
             case "Awaited":
                 return Awaited(arg);
+            case "Uppercase":
+                return MapLiteral(arg, s => s.ToUpperInvariant());
+            case "Lowercase":
+                return MapLiteral(arg, s => s.ToLowerInvariant());
+            case "Capitalize":
+                return MapLiteral(arg, s => s.Length == 0 ? s : s[..1].ToUpperInvariant() + s[1..]);
+            case "Uncapitalize":
+                return MapLiteral(arg, s => s.Length == 0 ? s : s[..1].ToLowerInvariant() + s[1..]);
+            case "ThisParameterType":
+                return Distribute(arg, a => SignatureOfCallable(a, false)?.ThisType ?? Unknown);
+            case "OmitThisParameter":
+                return Distribute(arg, a => SignatureOfCallable(a, false) is { ThisType: not null } s ? FunctionOf(WithoutThis(s)) : a);
             case "ReturnType":
                 return Distribute(arg, a => a.Kind == TypeKind.Any ? a : (SignatureOfCallable(a, false)?.ReturnType ?? Error));
             case "Parameters":
@@ -151,6 +163,15 @@ public sealed partial class TypeStore
 
         return Error;
     }
+
+    private TypeSymbol MapLiteral(TypeSymbol arg, Func<string, string> map) =>
+        Distribute(arg, a => a is { Kind: TypeKind.StringLiteral, Value: string s } ? Literal(map(s)) : a);
+
+    private static SignatureSymbol WithoutThis(SignatureSymbol s) => new()
+    {
+        TypeParameters = s.TypeParameters, Parameters = s.Parameters, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
+        Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType,
+    };
 
     private TypeSymbol Distribute(TypeSymbol arg, Func<TypeSymbol, TypeSymbol> f) => Union(Constituents(arg).Select(f));
 

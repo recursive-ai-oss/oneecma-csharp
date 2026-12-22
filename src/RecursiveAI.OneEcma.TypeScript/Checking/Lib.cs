@@ -1,16 +1,39 @@
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
-/// <summary>The built-in declarations (ES2022 core, no DOM) parsed by the compiler's own parser at universe creation.</summary>
-internal static class LibSource
+/// <summary>
+/// The built-in declarations of the language, written from ECMA-262 and parsed by the front-end's own parser when a universe is
+/// created. What the engine provides is declared here and nothing else: a test compares the two. <c>Intl</c> and <c>Temporal</c>
+/// are parsed on first use, and the things only a host can provide are separate sets (see <see cref="HostApiSet"/>).
+/// </summary>
+internal static partial class LibSource
 {
-    public const string Text = """
+    /// <summary>Everything every module sees.</summary>
+    public static string Text => Language + Collections + Binary + Utilities;
+
+    private const string Language = """
         type PropertyKey = string | number | symbol;
         interface PropertyDescriptor { configurable?: boolean; enumerable?: boolean; value?: any; writable?: boolean; get?(): any; set?(v: any): void; }
+        interface PropertyDescriptorMap { [key: PropertyKey]: PropertyDescriptor; }
+        interface TypedPropertyDescriptor<T> { enumerable?: boolean; configurable?: boolean; writable?: boolean; value?: T; get?: () => T; set?: (value: T) => void; }
         interface ThisType<T> {}
         interface TemplateStringsArray extends ReadonlyArray<string> { readonly raw: readonly string[]; }
 
-        interface Symbol { readonly description: string | undefined; toString(): string; valueOf(): symbol; }
-        interface SymbolConstructor { (description?: string | number): symbol; readonly iterator: symbol; readonly asyncIterator: symbol; for(key: string): symbol; }
+        interface Symbol {
+          readonly description: string | undefined;
+          toString(): string; valueOf(): symbol;
+          [Symbol.toPrimitive](hint: string): symbol;
+          readonly [Symbol.toStringTag]: string;
+        }
+        interface SymbolConstructor {
+          (description?: string | number): symbol;
+          readonly prototype: Symbol;
+          readonly asyncDispose: symbol; readonly asyncIterator: symbol; readonly dispose: symbol; readonly hasInstance: symbol;
+          readonly isConcatSpreadable: symbol; readonly iterator: symbol; readonly match: symbol; readonly matchAll: symbol;
+          readonly replace: symbol; readonly search: symbol; readonly species: symbol; readonly split: symbol;
+          readonly toPrimitive: symbol; readonly toStringTag: symbol; readonly unscopables: symbol;
+          for(key: string): symbol;
+          keyFor(sym: symbol): string | undefined;
+        }
         declare var Symbol: SymbolConstructor;
 
         interface Object {
@@ -25,6 +48,7 @@ internal static class LibSource
         interface ObjectConstructor {
           new (value?: any): Object;
           (value?: any): any;
+          readonly prototype: Object;
           keys(o: object): string[];
           values<T>(o: { [s: string]: T } | ArrayLike<T>): T[];
           values(o: {}): any[];
@@ -32,15 +56,28 @@ internal static class LibSource
           entries(o: {}): [string, any][];
           assign<T extends {}, U>(target: T, source: U): T & U;
           assign<T extends {}, U, V>(target: T, source1: U, source2: V): T & U & V;
+          assign<T extends {}, U, V, W>(target: T, source1: U, source2: V, source3: W): T & U & V & W;
           assign(target: object, ...sources: any[]): any;
+          freeze<T extends Function>(f: T): T;
           freeze<T>(o: T): Readonly<T>;
+          seal<T>(o: T): T;
+          preventExtensions<T>(o: T): T;
+          isFrozen(o: any): boolean;
+          isSealed(o: any): boolean;
+          isExtensible(o: any): boolean;
           fromEntries<T = any>(entries: Iterable<readonly [PropertyKey, T]>): { [k: string]: T };
+          groupBy<K extends PropertyKey, T>(items: Iterable<T>, keySelector: (item: T, index: number) => K): Partial<Record<K, T[]>>;
+          hasOwn(o: object, v: PropertyKey): boolean;
           getPrototypeOf(o: any): any;
           setPrototypeOf(o: any, proto: object | null): any;
           create(o: object | null): any;
-          defineProperty<T>(o: T, p: PropertyKey, attributes: PropertyDescriptor): T;
+          create(o: object | null, properties: PropertyDescriptorMap & ThisType<any>): any;
+          defineProperty<T>(o: T, p: PropertyKey, attributes: PropertyDescriptor & ThisType<any>): T;
+          defineProperties<T>(o: T, properties: PropertyDescriptorMap & ThisType<any>): T;
           getOwnPropertyNames(o: any): string[];
+          getOwnPropertySymbols(o: any): symbol[];
           getOwnPropertyDescriptor(o: any, p: PropertyKey): PropertyDescriptor | undefined;
+          getOwnPropertyDescriptors<T>(o: T): { [P in keyof T]: TypedPropertyDescriptor<T[P]> } & { [x: string]: PropertyDescriptor };
           is(value1: any, value2: any): boolean;
         }
         declare var Object: ObjectConstructor;
@@ -50,18 +87,31 @@ internal static class LibSource
           call(this: Function, thisArg: any, ...argArray: any[]): any;
           bind(this: Function, thisArg: any, ...argArray: any[]): any;
           toString(): string;
+          [Symbol.hasInstance](value: any): boolean;
           readonly length: number;
           readonly name: string;
           prototype: any;
         }
+        interface FunctionConstructor { new (...args: string[]): Function; (...args: string[]): Function; readonly prototype: Function; }
+        declare var Function: FunctionConstructor;
+        interface CallableFunction extends Function {}
+        interface NewableFunction extends Function {}
+        interface IArguments { [index: number]: any; length: number; callee: Function; [Symbol.iterator](): ArrayIterator<any>; }
 
         interface Boolean { valueOf(): boolean; toString(): string; }
-        interface BooleanConstructor { (value?: any): boolean; }
+        interface BooleanConstructor { new (value?: any): Boolean; (value?: any): boolean; readonly prototype: Boolean; }
         declare var Boolean: BooleanConstructor;
 
-        interface Number { toString(radix?: number): string; toFixed(fractionDigits?: number): string; toPrecision(precision?: number): string; toExponential(fractionDigits?: number): string; toLocaleString(locales?: string | string[], options?: object): string; valueOf(): number; }
+        interface Number {
+          toString(radix?: number): string; toFixed(fractionDigits?: number): string; toPrecision(precision?: number): string;
+          toExponential(fractionDigits?: number): string;
+          toLocaleString(locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions): string;
+          valueOf(): number;
+        }
         interface NumberConstructor {
+          new (value?: any): Number;
           (value?: any): number;
+          readonly prototype: Number;
           readonly MAX_SAFE_INTEGER: number; readonly MIN_SAFE_INTEGER: number; readonly EPSILON: number; readonly MAX_VALUE: number; readonly MIN_VALUE: number;
           readonly NaN: number; readonly POSITIVE_INFINITY: number; readonly NEGATIVE_INFINITY: number;
           isFinite(number: unknown): boolean; isInteger(number: unknown): boolean; isNaN(number: unknown): boolean; isSafeInteger(number: unknown): boolean;
@@ -69,8 +119,17 @@ internal static class LibSource
         }
         declare var Number: NumberConstructor;
 
-        interface BigInt { toString(radix?: number): string; valueOf(): bigint; }
-        interface BigIntConstructor { (value: bigint | boolean | number | string): bigint; }
+        interface BigInt {
+          toString(radix?: number): string; valueOf(): bigint;
+          toLocaleString(locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions): string;
+          readonly [Symbol.toStringTag]: string;
+        }
+        interface BigIntConstructor {
+          (value: bigint | boolean | number | string): bigint;
+          readonly prototype: BigInt;
+          asIntN(bits: number, bigint: bigint): bigint;
+          asUintN(bits: number, bigint: bigint): bigint;
+        }
         declare var BigInt: BigIntConstructor;
 
         interface String {
@@ -82,10 +141,12 @@ internal static class LibSource
           startsWith(searchString: string, position?: number): boolean;
           indexOf(searchString: string, position?: number): number;
           lastIndexOf(searchString: string, position?: number): number;
-          localeCompare(that: string): number;
+          localeCompare(that: string, locales?: Intl.LocalesArgument, options?: Intl.CollatorOptions): number;
           match(regexp: string | RegExp): RegExpMatchArray | null;
-          matchAll(regexp: RegExp): IterableIterator<RegExpMatchArray>;
+          matchAll(regexp: string | RegExp): RegExpStringIterator<RegExpExecArray>;
           normalize(form?: string): string;
+          isWellFormed(): boolean;
+          toWellFormed(): string;
           padEnd(maxLength: number, fillString?: string): string;
           padStart(maxLength: number, fillString?: string): string;
           repeat(count: number): string;
@@ -98,267 +159,210 @@ internal static class LibSource
           split(separator: string | RegExp, limit?: number): string[];
           substring(start: number, end?: number): string;
           substr(from: number, length?: number): string;
-          toLowerCase(): string; toUpperCase(): string; toLocaleLowerCase(): string; toLocaleUpperCase(): string;
-          trim(): string; trimStart(): string; trimEnd(): string;
+          toLowerCase(): string; toUpperCase(): string;
+          toLocaleLowerCase(locales?: Intl.LocalesArgument): string; toLocaleUpperCase(locales?: Intl.LocalesArgument): string;
+          trim(): string; trimStart(): string; trimEnd(): string; trimLeft(): string; trimRight(): string;
           at(index: number): string | undefined;
+          anchor(name: string): string; big(): string; blink(): string; bold(): string; fixed(): string; fontcolor(color: string): string;
+          fontsize(size: number | string): string; italics(): string; link(url: string): string; small(): string; strike(): string;
+          sub(): string; sup(): string;
           toString(): string; valueOf(): string;
-          [Symbol.iterator](): IterableIterator<string>;
+          [Symbol.iterator](): StringIterator<string>;
           readonly [index: number]: string;
         }
-        interface StringConstructor { (value?: any): string; fromCharCode(...codes: number[]): string; fromCodePoint(...codePoints: number[]): string; raw(template: TemplateStringsArray, ...substitutions: any[]): string; }
+        interface StringConstructor {
+          new (value?: any): String;
+          (value?: any): string;
+          readonly prototype: String;
+          fromCharCode(...codes: number[]): string;
+          fromCodePoint(...codePoints: number[]): string;
+          raw(template: TemplateStringsArray | { readonly raw: readonly string[] | ArrayLike<string> }, ...substitutions: any[]): string;
+        }
         declare var String: StringConstructor;
 
-        interface RegExpMatchArray extends Array<string> { index?: number; input?: string; groups?: { [key: string]: string }; }
-        interface RegExpExecArray extends Array<string> { index: number; input: string; groups?: { [key: string]: string }; }
+        interface RegExpMatchArray extends Array<string> { index?: number; input?: string; groups?: { [key: string]: string }; indices?: RegExpIndicesArray; 0: string; }
+        interface RegExpExecArray extends Array<string> { index: number; input: string; groups?: { [key: string]: string }; indices?: RegExpIndicesArray; 0: string; }
+        interface RegExpIndicesArray extends Array<[number, number]> { groups?: { [key: string]: [number, number] }; }
         interface RegExp {
           exec(string: string): RegExpExecArray | null; test(string: string): boolean;
-          readonly source: string; readonly flags: string; readonly global: boolean; readonly ignoreCase: boolean; readonly multiline: boolean; lastIndex: number;
+          compile(pattern: string, flags?: string): this;
+          readonly source: string; readonly flags: string; readonly global: boolean; readonly ignoreCase: boolean; readonly multiline: boolean;
+          readonly dotAll: boolean; readonly hasIndices: boolean; readonly sticky: boolean; readonly unicode: boolean; readonly unicodeSets: boolean;
+          lastIndex: number;
+          [Symbol.match](string: string): RegExpMatchArray | null;
+          [Symbol.matchAll](string: string): RegExpStringIterator<RegExpMatchArray>;
+          [Symbol.replace](string: string, replaceValue: string | ((substring: string, ...args: any[]) => string)): string;
+          [Symbol.search](string: string): number;
+          [Symbol.split](string: string, limit?: number): string[];
         }
-        interface RegExpConstructor { new (pattern: RegExp | string, flags?: string): RegExp; (pattern: RegExp | string, flags?: string): RegExp; }
+        interface RegExpConstructor {
+          new (pattern: RegExp | string, flags?: string): RegExp;
+          (pattern: RegExp | string, flags?: string): RegExp;
+          readonly prototype: RegExp;
+          readonly [Symbol.species]: RegExpConstructor;
+          escape(string: string): string;
+          $1: string; $2: string; $3: string; $4: string; $5: string; $6: string; $7: string; $8: string; $9: string;
+          input: string; $_: string; lastMatch: string; "$&": string; lastParen: string; "$+": string;
+          leftContext: string; "$`": string; rightContext: string; "$'": string;
+        }
         declare var RegExp: RegExpConstructor;
 
+        interface ErrorOptions { cause?: unknown; }
         interface Error { name: string; message: string; stack?: string; cause?: unknown; }
-        interface ErrorConstructor { new (message?: string, options?: { cause?: unknown }): Error; (message?: string, options?: { cause?: unknown }): Error; readonly prototype: Error; }
+        // what each error constructor has, its own or inherited from Error
+        interface ErrorStatics { isError(error: unknown): error is Error; stackTraceLimit: number; }
+        interface ErrorConstructor extends ErrorStatics {
+          new (message?: string, options?: ErrorOptions): Error;
+          (message?: string, options?: ErrorOptions): Error;
+          readonly prototype: Error;
+        }
         declare var Error: ErrorConstructor;
         interface TypeError extends Error {}
-        interface TypeErrorConstructor { new (message?: string): TypeError; (message?: string): TypeError; }
+        interface TypeErrorConstructor extends ErrorStatics { new (message?: string, options?: ErrorOptions): TypeError; (message?: string, options?: ErrorOptions): TypeError; readonly prototype: TypeError; }
         declare var TypeError: TypeErrorConstructor;
         interface RangeError extends Error {}
-        interface RangeErrorConstructor { new (message?: string): RangeError; (message?: string): RangeError; }
+        interface RangeErrorConstructor extends ErrorStatics { new (message?: string, options?: ErrorOptions): RangeError; (message?: string, options?: ErrorOptions): RangeError; readonly prototype: RangeError; }
         declare var RangeError: RangeErrorConstructor;
         interface SyntaxError extends Error {}
-        interface SyntaxErrorConstructor { new (message?: string): SyntaxError; (message?: string): SyntaxError; }
+        interface SyntaxErrorConstructor extends ErrorStatics { new (message?: string, options?: ErrorOptions): SyntaxError; (message?: string, options?: ErrorOptions): SyntaxError; readonly prototype: SyntaxError; }
         declare var SyntaxError: SyntaxErrorConstructor;
         interface ReferenceError extends Error {}
-        interface ReferenceErrorConstructor { new (message?: string): ReferenceError; (message?: string): ReferenceError; }
+        interface ReferenceErrorConstructor extends ErrorStatics { new (message?: string, options?: ErrorOptions): ReferenceError; (message?: string, options?: ErrorOptions): ReferenceError; readonly prototype: ReferenceError; }
         declare var ReferenceError: ReferenceErrorConstructor;
+        interface EvalError extends Error {}
+        interface EvalErrorConstructor extends ErrorStatics { new (message?: string, options?: ErrorOptions): EvalError; (message?: string, options?: ErrorOptions): EvalError; readonly prototype: EvalError; }
+        declare var EvalError: EvalErrorConstructor;
+        interface URIError extends Error {}
+        interface URIErrorConstructor extends ErrorStatics { new (message?: string, options?: ErrorOptions): URIError; (message?: string, options?: ErrorOptions): URIError; readonly prototype: URIError; }
+        declare var URIError: URIErrorConstructor;
+        interface AggregateError extends Error { errors: any[]; }
+        interface AggregateErrorConstructor extends ErrorStatics {
+          new (errors: Iterable<any>, message?: string, options?: ErrorOptions): AggregateError;
+          (errors: Iterable<any>, message?: string, options?: ErrorOptions): AggregateError;
+          readonly prototype: AggregateError;
+        }
+        declare var AggregateError: AggregateErrorConstructor;
+        interface SuppressedError extends Error { error: any; suppressed: any; }
+        interface SuppressedErrorConstructor extends ErrorStatics {
+          new (error: any, suppressed: any, message?: string): SuppressedError;
+          (error: any, suppressed: any, message?: string): SuppressedError;
+          readonly prototype: SuppressedError;
+        }
+        declare var SuppressedError: SuppressedErrorConstructor;
 
         interface Math {
           readonly E: number; readonly LN10: number; readonly LN2: number; readonly LOG10E: number; readonly LOG2E: number; readonly PI: number; readonly SQRT1_2: number; readonly SQRT2: number;
-          abs(x: number): number; acos(x: number): number; asin(x: number): number; atan(x: number): number; atan2(y: number, x: number): number; ceil(x: number): number; cos(x: number): number;
-          exp(x: number): number; floor(x: number): number; imul(x: number, y: number): number; log(x: number): number; log10(x: number): number; log2(x: number): number; max(...values: number[]): number; min(...values: number[]): number;
-          pow(x: number, y: number): number; random(): number; round(x: number): number; sign(x: number): number; sin(x: number): number; sqrt(x: number): number; tan(x: number): number; trunc(x: number): number; cbrt(x: number): number; hypot(...values: number[]): number;
+          abs(x: number): number; acos(x: number): number; acosh(x: number): number; asin(x: number): number; asinh(x: number): number;
+          atan(x: number): number; atan2(y: number, x: number): number; atanh(x: number): number; cbrt(x: number): number; ceil(x: number): number;
+          clz32(x: number): number; cos(x: number): number; cosh(x: number): number; exp(x: number): number; expm1(x: number): number;
+          floor(x: number): number; fround(x: number): number; f16round(x: number): number; hypot(...values: number[]): number;
+          imul(x: number, y: number): number; log(x: number): number; log10(x: number): number; log1p(x: number): number; log2(x: number): number;
+          max(...values: number[]): number; min(...values: number[]): number; pow(x: number, y: number): number; random(): number;
+          round(x: number): number; sign(x: number): number; sin(x: number): number; sinh(x: number): number; sqrt(x: number): number;
+          sumPrecise(numbers: Iterable<number>): number; tan(x: number): number; tanh(x: number): number; trunc(x: number): number;
+          readonly [Symbol.toStringTag]: string;
         }
         declare var Math: Math;
 
         interface JSON {
-          parse(text: string, reviver?: (this: any, key: string, value: any) => any): any;
+          parse(text: string, reviver?: (this: any, key: string, value: any, context: { source?: string }) => any): any;
           stringify(value: any, replacer?: ((this: any, key: string, value: any) => any) | (number | string)[] | null, space?: string | number): string;
+          rawJSON(text: string): { readonly rawJSON: string };
+          isRawJSON(value: any): value is { readonly rawJSON: string };
+          readonly [Symbol.toStringTag]: string;
         }
         declare var JSON: JSON;
 
-        interface Date {
-          getTime(): number; getFullYear(): number; getMonth(): number; getDate(): number; getDay(): number; getHours(): number; getMinutes(): number; getSeconds(): number; getMilliseconds(): number;
-          getUTCFullYear(): number; getUTCMonth(): number; getUTCDate(): number; getUTCDay(): number; getUTCHours(): number; getUTCMinutes(): number; getUTCSeconds(): number;
-          setTime(time: number): number; toISOString(): string; toJSON(key?: any): string; toString(): string; toDateString(): string; toLocaleDateString(locales?: string, options?: object): string; toLocaleTimeString(locales?: string, options?: object): string; toLocaleString(locales?: string, options?: object): string; valueOf(): number;
+        interface Reflect {
+          apply(target: Function, thisArgument: any, argumentsList: ArrayLike<any>): any;
+          construct(target: Function, argumentsList: ArrayLike<any>, newTarget?: Function): any;
+          defineProperty(target: object, propertyKey: PropertyKey, attributes: PropertyDescriptor): boolean;
+          deleteProperty(target: object, propertyKey: PropertyKey): boolean;
+          get(target: object, propertyKey: PropertyKey, receiver?: any): any;
+          getOwnPropertyDescriptor(target: object, propertyKey: PropertyKey): PropertyDescriptor | undefined;
+          getPrototypeOf(target: object): object | null;
+          has(target: object, propertyKey: PropertyKey): boolean;
+          isExtensible(target: object): boolean;
+          ownKeys(target: object): (string | symbol)[];
+          preventExtensions(target: object): boolean;
+          set(target: object, propertyKey: PropertyKey, value: any, receiver?: any): boolean;
+          setPrototypeOf(target: object, proto: object | null): boolean;
+          readonly [Symbol.toStringTag]: string;
         }
-        interface DateConstructor { new (): Date; new (value: number | string | Date): Date; new (year: number, monthIndex: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): Date; (): string; now(): number; parse(s: string): number; UTC(year: number, monthIndex?: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): number; }
+        declare var Reflect: Reflect;
+
+        interface ProxyHandler<T extends object> {
+          apply?(target: T, thisArg: any, argArray: any[]): any;
+          construct?(target: T, argArray: any[], newTarget: Function): object;
+          defineProperty?(target: T, property: string | symbol, attributes: PropertyDescriptor): boolean;
+          deleteProperty?(target: T, p: string | symbol): boolean;
+          get?(target: T, p: string | symbol, receiver: any): any;
+          getOwnPropertyDescriptor?(target: T, p: string | symbol): PropertyDescriptor | undefined;
+          getPrototypeOf?(target: T): object | null;
+          has?(target: T, p: string | symbol): boolean;
+          isExtensible?(target: T): boolean;
+          ownKeys?(target: T): ArrayLike<string | symbol>;
+          preventExtensions?(target: T): boolean;
+          set?(target: T, p: string | symbol, newValue: any, receiver: any): boolean;
+          setPrototypeOf?(target: T, v: object | null): boolean;
+        }
+        interface ProxyConstructor {
+          revocable<T extends object>(target: T, handler: ProxyHandler<T>): { proxy: T; revoke: () => void };
+          new <T extends object>(target: T, handler: ProxyHandler<T>): T;
+        }
+        declare var Proxy: ProxyConstructor;
+
+        interface Date {
+          getDate(): number; getDay(): number; getFullYear(): number; getHours(): number; getMilliseconds(): number; getMinutes(): number;
+          getMonth(): number; getSeconds(): number; getTime(): number; getTimezoneOffset(): number; getYear(): number;
+          getUTCDate(): number; getUTCDay(): number; getUTCFullYear(): number; getUTCHours(): number; getUTCMilliseconds(): number;
+          getUTCMinutes(): number; getUTCMonth(): number; getUTCSeconds(): number;
+          setTime(time: number): number; setYear(year: number): number;
+          setMilliseconds(ms: number): number; setUTCMilliseconds(ms: number): number;
+          setSeconds(sec: number, ms?: number): number; setUTCSeconds(sec: number, ms?: number): number;
+          setMinutes(min: number, sec?: number, ms?: number): number; setUTCMinutes(min: number, sec?: number, ms?: number): number;
+          setHours(hours: number, min?: number, sec?: number, ms?: number): number; setUTCHours(hours: number, min?: number, sec?: number, ms?: number): number;
+          setDate(date: number): number; setUTCDate(date: number): number;
+          setMonth(month: number, date?: number): number; setUTCMonth(month: number, date?: number): number;
+          setFullYear(year: number, month?: number, date?: number): number; setUTCFullYear(year: number, month?: number, date?: number): number;
+          toString(): string; toDateString(): string; toTimeString(): string; toUTCString(): string; toGMTString(): string;
+          toISOString(): string; toJSON(key?: any): string;
+          toLocaleString(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions): string;
+          toLocaleDateString(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions): string;
+          toLocaleTimeString(locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions): string;
+          toTemporalInstant(): Temporal.Instant;
+          valueOf(): number;
+          [Symbol.toPrimitive](hint: "default" | "string"): string;
+          [Symbol.toPrimitive](hint: "number"): number;
+          [Symbol.toPrimitive](hint: string): string | number;
+        }
+        interface DateConstructor {
+          new (): Date;
+          new (value: number | string | Date): Date;
+          new (year: number, monthIndex: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): Date;
+          (): string;
+          readonly prototype: Date;
+          now(): number;
+          parse(s: string): number;
+          UTC(year: number, monthIndex?: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): number;
+        }
         declare var Date: DateConstructor;
 
-        interface ConcatArray<T> { readonly length: number; readonly [n: number]: T; join(separator?: string): string; slice(start?: number, end?: number): T[]; }
-        interface ArrayLike<T> { readonly length: number; readonly [n: number]: T; }
-        interface Array<T> {
-          length: number;
-          toString(): string;
-          pop(): T | undefined;
-          push(...items: T[]): number;
-          concat(...items: (T | ConcatArray<T>)[]): T[];
-          join(separator?: string): string;
-          reverse(): T[];
-          shift(): T | undefined;
-          slice(start?: number, end?: number): T[];
-          sort(compareFn?: (a: T, b: T) => number): this;
-          splice(start: number, deleteCount?: number): T[];
-          splice(start: number, deleteCount: number, ...items: T[]): T[];
-          unshift(...items: T[]): number;
-          indexOf(searchElement: T, fromIndex?: number): number;
-          lastIndexOf(searchElement: T, fromIndex?: number): number;
-          every(predicate: (value: T, index: number, array: T[]) => unknown): boolean;
-          some(predicate: (value: T, index: number, array: T[]) => unknown): boolean;
-          forEach(callbackfn: (value: T, index: number, array: T[]) => void): void;
-          map<U>(callbackfn: (value: T, index: number, array: T[]) => U): U[];
-          filter<S extends T>(predicate: (value: T, index: number, array: T[]) => value is S): S[];
-          filter(predicate: (value: T, index: number, array: T[]) => unknown): T[];
-          reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: T[]) => T): T;
-          reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: T[]) => T, initialValue: T): T;
-          reduce<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: T[]) => U, initialValue: U): U;
-          reduceRight(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: T[]) => T): T;
-          reduceRight<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: T[]) => U, initialValue: U): U;
-          find<S extends T>(predicate: (value: T, index: number, obj: T[]) => value is S): S | undefined;
-          find(predicate: (value: T, index: number, obj: T[]) => unknown): T | undefined;
-          findIndex(predicate: (value: T, index: number, obj: T[]) => unknown): number;
-          findLast(predicate: (value: T, index: number, obj: T[]) => unknown): T | undefined;
-          findLastIndex(predicate: (value: T, index: number, obj: T[]) => unknown): number;
-          fill(value: T, start?: number, end?: number): this;
-          includes(searchElement: T, fromIndex?: number): boolean;
-          flat(depth?: number): unknown[];
-          flatMap<U>(callback: (value: T, index: number, array: T[]) => U | ReadonlyArray<U>): U[];
-          at(index: number): T | undefined;
-          entries(): IterableIterator<[number, T]>;
-          keys(): IterableIterator<number>;
-          values(): IterableIterator<T>;
-          [Symbol.iterator](): IterableIterator<T>;
-          [n: number]: T;
-        }
-        interface ReadonlyArray<T> {
-          readonly length: number;
-          toString(): string;
-          concat(...items: (T | ConcatArray<T>)[]): T[];
-          join(separator?: string): string;
-          slice(start?: number, end?: number): T[];
-          indexOf(searchElement: T, fromIndex?: number): number;
-          lastIndexOf(searchElement: T, fromIndex?: number): number;
-          every(predicate: (value: T, index: number, array: readonly T[]) => unknown): boolean;
-          some(predicate: (value: T, index: number, array: readonly T[]) => unknown): boolean;
-          forEach(callbackfn: (value: T, index: number, array: readonly T[]) => void): void;
-          map<U>(callbackfn: (value: T, index: number, array: readonly T[]) => U): U[];
-          filter<S extends T>(predicate: (value: T, index: number, array: readonly T[]) => value is S): S[];
-          filter(predicate: (value: T, index: number, array: readonly T[]) => unknown): T[];
-          reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: readonly T[]) => T): T;
-          reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: readonly T[]) => T, initialValue: T): T;
-          reduce<U>(callbackfn: (previousValue: U, currentValue: T, currentIndex: number, array: readonly T[]) => U, initialValue: U): U;
-          find<S extends T>(predicate: (value: T, index: number, obj: readonly T[]) => value is S): S | undefined;
-          find(predicate: (value: T, index: number, obj: readonly T[]) => unknown): T | undefined;
-          findIndex(predicate: (value: T, index: number, obj: readonly T[]) => unknown): number;
-          includes(searchElement: T, fromIndex?: number): boolean;
-          flatMap<U>(callback: (value: T, index: number, array: readonly T[]) => U | ReadonlyArray<U>): U[];
-          at(index: number): T | undefined;
-          entries(): IterableIterator<[number, T]>;
-          keys(): IterableIterator<number>;
-          values(): IterableIterator<T>;
-          [Symbol.iterator](): IterableIterator<T>;
-          readonly [n: number]: T;
-        }
-        interface ArrayConstructor {
-          new (arrayLength?: number): any[];
-          new <T>(...items: T[]): T[];
-          (arrayLength?: number): any[];
-          <T>(...items: T[]): T[];
-          isArray(arg: any): arg is any[];
-          from<T>(arrayLike: ArrayLike<T> | Iterable<T>): T[];
-          from<T, U>(arrayLike: ArrayLike<T> | Iterable<T>, mapfn: (v: T, k: number) => U): U[];
-          of<T>(...items: T[]): T[];
-        }
-        declare var Array: ArrayConstructor;
-
-        interface IteratorYieldResult<TYield> { done?: false; value: TYield; }
-        interface IteratorReturnResult<TReturn> { done: true; value: TReturn; }
-        type IteratorResult<T, TReturn = any> = IteratorYieldResult<T> | IteratorReturnResult<TReturn>;
-        interface Iterator<T, TReturn = any, TNext = undefined> { next(value?: TNext): IteratorResult<T, TReturn>; return?(value?: TReturn): IteratorResult<T, TReturn>; throw?(e?: any): IteratorResult<T, TReturn>; }
-        interface Iterable<T> { [Symbol.iterator](): Iterator<T>; }
-        interface IterableIterator<T> extends Iterator<T> { [Symbol.iterator](): IterableIterator<T>; }
-        interface Generator<T = unknown, TReturn = any, TNext = unknown> extends Iterator<T, TReturn, TNext> { next(value?: TNext): IteratorResult<T, TReturn>; return(value: TReturn): IteratorResult<T, TReturn>; throw(e: any): IteratorResult<T, TReturn>; [Symbol.iterator](): Generator<T, TReturn, TNext>; }
-        interface AsyncIterator<T, TReturn = any, TNext = undefined> { next(value?: TNext): Promise<IteratorResult<T, TReturn>>; return?(value?: TReturn): Promise<IteratorResult<T, TReturn>>; }
-        interface AsyncIterable<T> { [Symbol.asyncIterator](): AsyncIterator<T>; }
-        interface AsyncIterableIterator<T> extends AsyncIterator<T> { [Symbol.asyncIterator](): AsyncIterableIterator<T>; }
-        interface AsyncGenerator<T = unknown, TReturn = any, TNext = unknown> extends AsyncIterator<T, TReturn, TNext> { next(value?: TNext): Promise<IteratorResult<T, TReturn>>; return(value: TReturn): Promise<IteratorResult<T, TReturn>>; [Symbol.asyncIterator](): AsyncGenerator<T, TReturn, TNext>; }
-
-        interface PromiseLike<T> {
-          then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null): PromiseLike<TResult1 | TResult2>;
-        }
-        interface Promise<T> {
-          then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null): Promise<TResult1 | TResult2>;
-          catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | null): Promise<T | TResult>;
-          finally(onfinally?: (() => void) | null): Promise<T>;
-        }
-        interface PromiseSettledResult<T> { status: "fulfilled" | "rejected"; value?: T; reason?: any; }
-        interface PromiseConstructor {
-          new <T>(executor: (resolve: (value: T | PromiseLike<T>) => void, reject: (reason?: any) => void) => void): Promise<T>;
-          all<T extends readonly unknown[] | []>(values: T): Promise<{ -readonly [P in keyof T]: Awaited<T[P]> }>;
-          race<T extends readonly unknown[] | []>(values: T): Promise<Awaited<T[number]>>;
-          allSettled<T extends readonly unknown[] | []>(values: T): Promise<{ -readonly [P in keyof T]: PromiseSettledResult<Awaited<T[P]>> }>;
-          any<T extends readonly unknown[] | []>(values: T): Promise<Awaited<T[number]>>;
-          resolve(): Promise<void>;
-          resolve<T>(value: T | PromiseLike<T>): Promise<Awaited<T>>;
-          reject<T = never>(reason?: any): Promise<T>;
-        }
-        declare var Promise: PromiseConstructor;
-
-        interface ArrayBuffer { readonly byteLength: number; slice(begin?: number, end?: number): ArrayBuffer; }
-        interface ArrayBufferConstructor { new (byteLength: number): ArrayBuffer; }
-        declare var ArrayBuffer: ArrayBufferConstructor;
-        /** Bytes. C# modules pass a C# byte[] as a Uint8Array. */
-        interface Uint8Array {
-          readonly length: number; readonly byteLength: number; readonly byteOffset: number; readonly buffer: ArrayBuffer;
-          [index: number]: number;
-          fill(value: number, start?: number, end?: number): this;
-          set(array: ArrayLike<number>, offset?: number): void;
-          slice(start?: number, end?: number): Uint8Array;
-          subarray(begin?: number, end?: number): Uint8Array;
-          indexOf(searchElement: number, fromIndex?: number): number;
-          forEach(callbackfn: (value: number, index: number, array: Uint8Array) => void): void;
-          map(callbackfn: (value: number, index: number, array: Uint8Array) => number): Uint8Array;
-          join(separator?: string): string;
-          [Symbol.iterator](): IterableIterator<number>;
-        }
-        interface Uint8ArrayConstructor {
-          new (length: number): Uint8Array;
-          new (array: ArrayLike<number> | Iterable<number>): Uint8Array;
-          new (buffer: ArrayBuffer, byteOffset?: number, length?: number): Uint8Array;
-          from(arrayLike: ArrayLike<number> | Iterable<number>): Uint8Array;
-          of(...items: number[]): Uint8Array;
-        }
-        declare var Uint8Array: Uint8ArrayConstructor;
-        interface Map<K, V> {
-          clear(): void; delete(key: K): boolean; forEach(callbackfn: (value: V, key: K, map: Map<K, V>) => void): void; get(key: K): V | undefined; has(key: K): boolean; set(key: K, value: V): this; readonly size: number;
-          entries(): IterableIterator<[K, V]>; keys(): IterableIterator<K>; values(): IterableIterator<V>; [Symbol.iterator](): IterableIterator<[K, V]>;
-        }
-        interface ReadonlyMap<K, V> {
-          forEach(callbackfn: (value: V, key: K, map: ReadonlyMap<K, V>) => void): void; get(key: K): V | undefined; has(key: K): boolean; readonly size: number;
-          entries(): IterableIterator<[K, V]>; keys(): IterableIterator<K>; values(): IterableIterator<V>; [Symbol.iterator](): IterableIterator<[K, V]>;
-        }
-        interface MapConstructor { new (): Map<any, any>; new <K, V>(entries?: readonly (readonly [K, V])[] | Iterable<readonly [K, V]> | null): Map<K, V>; }
-        declare var Map: MapConstructor;
-        interface Set<T> {
-          add(value: T): this; clear(): void; delete(value: T): boolean; forEach(callbackfn: (value: T, value2: T, set: Set<T>) => void): void; has(value: T): boolean; readonly size: number;
-          entries(): IterableIterator<[T, T]>; keys(): IterableIterator<T>; values(): IterableIterator<T>; [Symbol.iterator](): IterableIterator<T>;
-        }
-        interface ReadonlySet<T> {
-          forEach(callbackfn: (value: T, value2: T, set: ReadonlySet<T>) => void): void; has(value: T): boolean; readonly size: number;
-          entries(): IterableIterator<[T, T]>; keys(): IterableIterator<T>; values(): IterableIterator<T>; [Symbol.iterator](): IterableIterator<T>;
-        }
-        interface SetConstructor { new <T = any>(values?: readonly T[] | Iterable<T> | null): Set<T>; }
-        declare var Set: SetConstructor;
-        interface WeakMap<K extends object, V> { delete(key: K): boolean; get(key: K): V | undefined; has(key: K): boolean; set(key: K, value: V): this; }
-        interface WeakMapConstructor { new <K extends object = object, V = any>(entries?: readonly (readonly [K, V])[] | null): WeakMap<K, V>; }
-        declare var WeakMap: WeakMapConstructor;
-        interface WeakSet<T extends object> { add(value: T): this; delete(value: T): boolean; has(value: T): boolean; }
-        interface WeakSetConstructor { new <T extends object = object>(values?: readonly T[] | null): WeakSet<T>; }
-        declare var WeakSet: WeakSetConstructor;
-
-
-        interface Console { log(...data: any[]): void; error(...data: any[]): void; warn(...data: any[]): void; info(...data: any[]): void; debug(...data: any[]): void; table(data: any): void; dir(item: any): void; assert(condition?: boolean, ...data: any[]): void; }
-        declare var console: Console;
+        declare var globalThis: any;
         declare var undefined: undefined;
         declare var NaN: number;
         declare var Infinity: number;
+        declare function eval(x: string): any;
         declare function parseInt(string: string, radix?: number): number;
         declare function parseFloat(string: string): number;
         declare function isNaN(number: number): boolean;
         declare function isFinite(number: number): boolean;
+        declare function encodeURI(uri: string): string;
+        declare function decodeURI(encodedURI: string): string;
         declare function encodeURIComponent(uriComponent: string | number | boolean): string;
         declare function decodeURIComponent(encodedURIComponent: string): string;
-        declare function setTimeout(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): number;
-        declare function clearTimeout(id: number | undefined): void;
-        declare function setInterval(handler: (...args: any[]) => void, timeout?: number, ...args: any[]): number;
-        declare function clearInterval(id: number | undefined): void;
-        declare function queueMicrotask(callback: () => void): void;
-        declare function structuredClone<T>(value: T): T;
+        declare function escape(string: string): string;
+        declare function unescape(string: string): string;
 
-        interface DecoratorContext { readonly kind: string; readonly name: string | symbol | undefined; readonly static?: boolean; readonly private?: boolean; metadata?: object; addInitializer?(initializer: () => void): void; }
-        type Partial<T> = { [P in keyof T]?: T[P] };
-        type Required<T> = { [P in keyof T]-?: T[P] };
-        type Readonly<T> = { readonly [P in keyof T]: T[P] };
-        type Pick<T, K extends keyof T> = { [P in K]: T[P] };
-        type Record<K extends keyof any, T> = { [P in K]: T };
-        type Exclude<T, U> = T extends U ? never : T;
-        type Extract<T, U> = T extends U ? T : never;
-        type Omit<T, K extends keyof any> = Pick<T, Exclude<keyof T, K>>;
-        type NonNullable<T> = T extends null | undefined ? never : T;
-        type ReturnType<T extends (...args: any) => any> = intrinsic;
-        type Parameters<T extends (...args: any) => any> = intrinsic;
-        type InstanceType<T extends abstract new (...args: any) => any> = intrinsic;
-        type ConstructorParameters<T extends abstract new (...args: any) => any> = intrinsic;
-        type Awaited<T> = intrinsic;
         """;
 }

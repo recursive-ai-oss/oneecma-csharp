@@ -117,7 +117,7 @@ public sealed class TypeUniverse
         Extension = extension ?? TypeScriptExtension.None;
         Store = new TypeStore();
         var session = new CheckSession(this, null, null);
-        var file = Parser.Parse("lib", LibSource.Text + "\n" + Extension.GlobalDeclarations);
+        var file = Parser.Parse("lib", LibSource.Text + HostLibSource.For(Extension.HostApis) + "\n" + Extension.GlobalDeclarations);
         if (file.Diagnostics.Count > 0)
         {
             throw new InvalidOperationException("built-in lib does not parse: " + string.Join("; ", file.Diagnostics));
@@ -126,11 +126,36 @@ public sealed class TypeUniverse
         Lib = new ModuleChecker(session, file, "lib", isLib: true, isCell: false);
         Lib.Bind();
         GlobalScope = Lib.ModuleScope;
+        DeclareNamespace("Intl", "lib.intl", LibSource.Intl);
+        DeclareNamespace("Temporal", "lib.temporal", LibSource.Temporal);
         // taken now, before a host adds globals of its own; marker decorators are not values a script can use
         BuiltInValueNames = GlobalScope.Symbols.Where(pair => pair.Value.HasValueFacet).Select(pair => pair.Key)
             .Where(name => !Extension.LinkMarkers.Contains(name) && !Extension.TransientMarkers.Contains(name))
             .Order(StringComparer.Ordinal).ToArray();
         Store.GlobalType = name => GlobalScope.LookupType(name)?.GetDeclaredType();
+    }
+
+    /// <summary>A library namespace, seen as a module's exports are by <c>import * as name</c> and parsed on first use.</summary>
+    private void DeclareNamespace(string name, string path, string source)
+    {
+        var module = new Lazy<ModuleChecker>(() =>
+        {
+            var file = Parser.Parse(path, source);
+            if (file.Diagnostics.Count > 0)
+            {
+                throw new InvalidOperationException($"built-in {path} does not parse: " + string.Join("; ", file.Diagnostics));
+            }
+
+            var checker = new ModuleChecker(new CheckSession(this, null, null), file, path, isLib: true, isCell: false);
+            checker.Bind(GlobalScope);
+            return checker;
+        }, LazyThreadSafetyMode.None);
+        GlobalScope.Symbols[name] = new Sym(name, SymKind.Global, null)
+        {
+            HasValue = true, IsConst = true, IsReadonlyBinding = true,
+            NamespaceThunk = () => Lib.ModuleNamespaceType(module.Value),
+            NamespaceModule = () => module.Value,
+        };
     }
 
     /// <summary>What the host adds to plain TypeScript.</summary>
@@ -161,7 +186,7 @@ public sealed class TypeUniverse
         {
             if (_domScope is null)
             {
-                var file = Parser.Parse("lib.dom", DomLibSource.Text + "\n" + Extension.BrowserDeclarations);
+                var file = Parser.Parse("lib.dom", HostLibSource.For(HostApiSet.All & ~Extension.HostApis) + DomLibSource.Text + "\n" + Extension.BrowserDeclarations);
                 if (file.Diagnostics.Count > 0) throw new InvalidOperationException("built-in DOM lib does not parse: " + string.Join("; ", file.Diagnostics));
                 var dom = new ModuleChecker(new CheckSession(this, null, null), file, "lib.dom", isLib: true, isCell: false);
                 dom.Bind(GlobalScope);
@@ -380,7 +405,7 @@ public sealed class ReplEnvironment
                         Visit(argument, depth);
                     }
 
-                    if (declaration.ModulePath == "lib" || declaration.Name is not { } name)
+                    if (declaration.ModulePath is "lib" or "lib.intl" or "lib.temporal" || declaration.Name is not { } name)
                     {
                         break;
                     }
