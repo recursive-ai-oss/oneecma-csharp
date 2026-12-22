@@ -6,12 +6,62 @@ namespace RecursiveAI.OneEcma;
 internal sealed partial class Agent
 {
     // Every code that has had a frame here: the places (inline caches, free lists) where code of one realm can hold objects of another.
+    // The table holds them weakly, but costs every engine that has one an allocation and a finalizer, so the first few codes are simply
+    // kept in an array: an engine that runs a little script and goes away pays next to nothing, and one that makes code without end
+    // (eval in a loop) soon has a table, so dead code does not pile up.
+    internal const int MaxHeldCodes = 32;
+    private FunctionCode[]? _heldCodes;
+    private int _heldCount;
     private ConditionalWeakTable<FunctionCode, object?>? _codes;
+
+    /// <summary>How many codes are kept alive by the list of codes itself.</summary>
+    internal int HeldCodeCount => _heldCount;
 
     internal void Track(FunctionCode code)
     {
         code.Tracked = true;
-        (_codes ??= new()).AddOrUpdate(code, null);
+        if (_codes is null)
+        {
+            if (_heldCount < MaxHeldCodes)
+            {
+                if (_heldCodes is null)
+                {
+                    _heldCodes = new FunctionCode[4];
+                }
+                else if (_heldCount == _heldCodes.Length)
+                {
+                    Array.Resize(ref _heldCodes, _heldCount * 2);
+                }
+
+                _heldCodes[_heldCount++] = code;
+                return;
+            }
+
+            HoldCodesWeakly();
+        }
+
+        _codes!.AddOrUpdate(code, null);
+    }
+
+    /// <summary>
+    /// Moves the codes kept so far to the weak table. A release and a weak-reference collection point need this: what dead code
+    /// holds must not stay reachable through the list.
+    /// </summary>
+    internal void HoldCodesWeakly()
+    {
+        if (_codes is not null)
+        {
+            return;
+        }
+
+        _codes = new();
+        for (int i = 0; i < _heldCount; i++)
+        {
+            _codes.AddOrUpdate(_heldCodes![i], null);
+        }
+
+        _heldCodes = null;
+        _heldCount = 0;
     }
 
     /// <summary>
@@ -20,30 +70,32 @@ internal sealed partial class Agent
     /// </summary>
     internal void ForgetCachedReferences()
     {
-        if (_codes is null)
+        // The list would keep the released realm's own code alive, and with it that code's pooled frames, which name the realm.
+        HoldCodesWeakly();
+        foreach ((FunctionCode code, _) in _codes!)
         {
-            return;
+            Forget(code);
+        }
+    }
+
+    private static void Forget(FunctionCode code)
+    {
+        PropCache[] caches = code.Caches;
+        for (int i = 0; i < caches.Length; i++)
+        {
+            caches[i] = new PropCache();
         }
 
-        foreach ((FunctionCode code, _) in _codes)
+        if (code.FreeFrames is { } frames)
         {
-            PropCache[] caches = code.Caches;
-            for (int i = 0; i < caches.Length; i++)
-            {
-                caches[i] = new PropCache();
-            }
+            Array.Clear(frames, code.FreeCount, frames.Length - code.FreeCount);
+        }
 
-            if (code.FreeFrames is { } frames)
+        foreach (ScopeInfo scope in code.Scopes)
+        {
+            if (scope.FreeEnvs is { } envs)
             {
-                Array.Clear(frames, code.FreeCount, frames.Length - code.FreeCount);
-            }
-
-            foreach (ScopeInfo scope in code.Scopes)
-            {
-                if (scope.FreeEnvs is { } envs)
-                {
-                    Array.Clear(envs, scope.FreeCount, envs.Length - scope.FreeCount);
-                }
+                Array.Clear(envs, scope.FreeCount, envs.Length - scope.FreeCount);
             }
         }
     }

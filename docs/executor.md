@@ -33,7 +33,7 @@ conformance suite has to cover.
 
 ## What was built
 
-All of it is BCL only, safe code, no IL emission.
+All of it is BCL only, safe code, no IL emission. (The [compiled tier](#compiled-tier) came later and does emit IL, for hot code only.)
 
 - Shared: `JsValue`, shapes and inline caches, arrays with a dense store, ropes for string building, a realm with
   intrinsics (`Math`, `String.fromCharCode`, a few array and string methods, `Error`), and an analysis pass that
@@ -158,7 +158,7 @@ to a flat basic-block form, which is a bytecode compiler plus the interpreter fo
 
 ## Measured
 
-*These tables are from the executor design spike, before 1.0, comparing two prototype executors; they are not release numbers. Measured rows for each release, including 1.3.0, are in [benchmarks.md](benchmarks.md).*
+*These tables are from the executor design spike, before 1.0, comparing two prototype executors; they are not release numbers. Measured rows for each release are in [benchmarks.md](benchmarks.md).*
 
 Sources: `SpikeScripts` (fib(25); 1,000x1,000 nested loops; property get/set; closures, `map`/`filter` written in script
 and a counter factory; string building with `charCodeAt`; a vector class with `new` and prototype methods; a

@@ -29,7 +29,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageProjectUrl>https://recursiveai.org/oneecma/</PackageProjectUrl>
     <PackageTags>ecmascript;javascript-interpreter;diagnostics;error-reports;nativeaot</PackageTags>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
 

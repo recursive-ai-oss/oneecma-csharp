@@ -1,5 +1,7 @@
 # The TypeScript package
 
+**A preview, not on nuget.org yet: build it from this repository.** The `oneecma` command includes it for `run --check` and `repl --ts`.
+
 `RecursiveAI.OneEcma.TypeScript` is a TypeScript front-end for the engine. It parses and type-checks TypeScript, keeps the types
 for the host to read, and runs the code by building the engine's syntax trees directly from the typed tree. No JavaScript text
 is written or parsed on the way, so errors and stack traces report TypeScript lines and columns. It references only the engine,

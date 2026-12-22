@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary><see cref="ScriptEngine.ReleaseRealm"/>: what goes, what keeps working, and that a replay stays in step.</summary>
+[Collection(nameof(ManagedMemorySensitive))] // one test here reads how much memory the whole process holds
 public sealed class ReleaseRealmTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -281,5 +282,77 @@ public sealed class ReleaseRealmTests
         {
             Assert.Equal(error.Report!.ToString(), replayed.Report!.ToString());
         }
+    }
+
+    // Enough distinct functions that the engine's list of codes changes from its small array to its weak table.
+    private static string ManyFunctions(int count)
+        => string.Concat(Enumerable.Range(0, count).Select(i => $"function f{i}(o) {{ return o.n; }} f{i}({{ n: 1 }});"));
+
+    // Page code that runs, and suspends, while it is the only realm; it sees the frame's objects only afterwards.
+    private const string EarlyScript = """
+        function read(o) { return o.kind + o.method(); }
+        function pooled(o) { let held = o; return held.kind.length; }
+        function* reader() { let o = yield; while (true) { o = yield o && read(o); } }
+        function during() { var w = open(); let sum = ''; for (let i = 0; i < 20; i++) { sum = read(w.proto) + pooled(w.proto); } return sum; }
+        var own = Object.create({ kind: 'own', method() { return 1; } });
+        for (let i = 0; i < 30; i++) { read(own); pooled(own); }
+        var suspended = reader(); suspended.next(); suspended.next(own);
+        """;
+
+    private const string LateFrameScript = "var proto = Object.create({ kind: 'frame', method() { return 2; } });";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference, WeakReference) OpenUseRelease(ScriptEngine engine, List<JsRealm> open)
+    {
+        // The realm is made by a host function while during() is on the stack, then read by code that ran before it existed.
+        engine.Evaluate("during()", "page.js", Ct);
+        JsRealm frame = open[^1];
+        open.Clear();
+        engine.SetProperty(engine.Global, "w", JsValue.FromObject(frame.Global));
+        engine.Evaluate("suspended.next(w.proto); pooled(w.proto); read(w.proto); w = undefined; suspended.next(own);", "page.js", Ct);
+        engine.ReleaseRealm(frame);
+        return (new WeakReference(frame), new WeakReference(frame.Global));
+    }
+
+    [Theory]
+    [InlineData(ExecutionMode.Fast, 0, 0)]
+    [InlineData(ExecutionMode.Fast, 1, 0)]
+    [InlineData(ExecutionMode.Friendly, 0, 0)]
+    [InlineData(ExecutionMode.Fast, 0, 100)]
+    [InlineData(ExecutionMode.Fast, 1, 100)]
+    public void CodeThatRanBeforeTheRealmExistedLetsGoOfIt(ExecutionMode mode, int compileAfter, int otherFunctions)
+    {
+        ScriptEngine engine = Make(mode, compileAfter);
+        var open = new List<JsRealm>();
+        engine.DefineGlobalFunction("open", 0, (_, _) =>
+        {
+            JsRealm frame = engine.CreateRealm();
+            frame.Evaluate(LateFrameScript, "frame.js", Ct);
+            open.Add(frame);
+            return JsValue.FromObject(frame.Global);
+        });
+        engine.Evaluate(ManyFunctions(otherFunctions) + EarlyScript, "early.js", Ct);
+        var made = new List<(WeakReference, WeakReference)> { OpenUseRelease(engine, open) };
+        Assert.Equal(0, Alive(made));
+        Assert.Equal("own1", engine.Evaluate("read(own)", "page.js", Ct).ToString());
+        GC.KeepAlive(engine);
+    }
+
+    [Fact]
+    public void CodeFromEvalIsNotKeptWithoutEnd()
+    {
+        ScriptEngine engine = Make();
+        engine.Evaluate("for (let i = 0; i < 500; i++) { eval('var a' + i + ' = ' + i); Function('return ' + i)(); }", "page.js", Ct);
+        Assert.InRange(engine.AgentInternal.HeldCodeCount, 0, Agent.MaxHeldCodes);
+    }
+
+    [Theory]
+    [InlineData(ExecutionMode.Fast, 1)]
+    [InlineData(ExecutionMode.Friendly, 0)]
+    public void ACacheOfFinishedCodeDoesNotPinAWeakRefTarget(ExecutionMode mode, int compileAfter)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode, CompileThreshold = compileAfter, InstallTest262Host = true });
+        engine.Evaluate("var w; (function () { var p = { x: 1 }, o = Object.create(p); o.x; o.x; w = new WeakRef(p); })();", "page.js", Ct);
+        Assert.Equal("undefined", engine.Evaluate("$262.gc(); typeof w.deref()", "page.js", Ct).ToString());
     }
 }

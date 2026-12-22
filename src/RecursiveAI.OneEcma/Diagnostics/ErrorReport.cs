@@ -23,7 +23,9 @@ internal static class ErrorReport
         }
 
         Diagnostic d = v.Ref is JsError { Preset: { } preset } ? WithStack(preset, frames) : Build(kind, code, headline, frames);
-        if (Agent.CurrentOrNull?.Trace is { } trace && v.Ref is JsError)
+        // A report made where the error was raised (a module that cannot be found or linked) is never explained by a replay, so a traced
+        // one must add nothing to it either: its report has to be the one the recorded run gave.
+        if (Agent.CurrentOrNull?.Trace is { } trace && v.Ref is JsError { Preset: null })
         {
             try
             {
@@ -52,7 +54,8 @@ internal static class ErrorReport
         {
             if (!f.IsNative)
             {
-                script.Add(f);
+                // A traced replay captures each frame's locals, which the recorded run did not.
+                script.Add(f.Locals is null && f.ScopeEnv is null ? f : f with { Locals = null, ScopeEnv = null, ScopeRealm = null });
             }
         }
 

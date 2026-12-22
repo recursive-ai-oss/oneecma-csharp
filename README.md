@@ -102,10 +102,10 @@ it is timed.
 
 | Workload | OneEcma / Jint |
 |---|---:|
-| lodash: grouping, sorting, cloning, templates over 1000 records | 0.48 |
-| React 19 server render of a 300-row table | 0.53 |
-| preact: build and serialize a 300-row table | 0.70 |
-| Start an engine and run `1 + 1` | 0.63 |
+| lodash: grouping, sorting, cloning, templates over 1000 records | 0.39 |
+| React 19 server render of a 300-row table | 0.44 |
+| preact: build and serialize a 300-row table | 0.51 |
+| Start an engine and run `1 + 1` | 0.74 |
 
 [Every row, memory and the method →](docs/benchmarks.md)
 
