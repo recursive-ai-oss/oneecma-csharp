@@ -453,7 +453,7 @@ public sealed class TypeScriptRunner
     {
         int start = Math.Clamp(d.Span.Start, 0, source.Text.Length);
         int end = Math.Clamp(d.Span.End, start, source.Text.Length);
-        return new Report(syntax ? "SyntaxError" : d.Code, d.Code, d.Message, source, new Span(start, end), severity);
+        return new Report(syntax && d.Code != "TS6053" ? "SyntaxError" : d.Code, d.Code, d.Message, source, new Span(start, end), severity);
     }
 
     // ---------- loading ----------

@@ -47,7 +47,7 @@ internal static class TypeScriptSmoke
     {
         var runner = new TypeScriptRunner(new TypeScriptRunnerOptions
         {
-            Modules = new InMemoryModuleHost(new Dictionary<string, string>
+            Modules = new RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleHost(new Dictionary<string, string>
             {
                 ["main.ts"] = "import { double } from './lib.js'; export const out: number = double(21);",
                 ["lib.ts"] = "export const double = (n: number): number => n * 2;",
