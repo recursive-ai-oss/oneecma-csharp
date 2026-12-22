@@ -18,9 +18,43 @@ internal sealed class ForInState
     private List<string>? _vanished;
     private int _pos;
 
-    internal ForInState(JsValue v)
+    /// <summary>The key list of an earlier walk, empty, for the next one that needs a list.</summary>
+    private List<PropertyKey>? _spareKeys;
+
+    private const int MaxSpareKeys = 256;
+
+    private ForInState()
     {
-        _current = v.IsNullish ? null : Ops.ToObject(v);
+    }
+
+    /// <summary>A walk over <paramref name="v"/>, in the object of the last walk that ran to its end when there is one.</summary>
+    internal static ForInState Start(Agent ag, JsValue v)
+    {
+        JsObject? o = v.IsNullish ? null : Ops.ToObject(v);
+        ForInState state = ag.SpareForIn ?? new ForInState();
+        ag.SpareForIn = null;
+        state._current = o;
+        return state;
+    }
+
+    /// <summary>
+    /// Offers a walk that has run to its end to the next one. Only the loop's own stack slot refers to it, and the caller clears
+    /// that; a loop left early keeps its walk until the collector takes it.
+    /// </summary>
+    internal void Release(Agent ag)
+    {
+        if (_keys is { Capacity: <= MaxSpareKeys })
+        {
+            _keys.Clear();
+            _spareKeys = _keys;
+        }
+
+        _keys = null;
+        _plain = null;
+        _shape = null;
+        _visited = null;
+        _vanished = null;
+        ag.SpareForIn = this;
     }
 
     internal bool Next(out string? key)
@@ -36,7 +70,8 @@ internal sealed class ForInState
                 }
                 else
                 {
-                    _keys = [];
+                    _keys = _spareKeys ?? [];
+                    _spareKeys = null;
                     _current.OwnKeys(_keys);
                 }
 
@@ -108,6 +143,12 @@ internal sealed class ForInState
             }
 
             _current = next;
+            if (_keys is { Capacity: <= MaxSpareKeys })
+            {
+                _keys.Clear();
+                _spareKeys = _keys;
+            }
+
             _keys = null;
             _plain = null;
         }

@@ -681,7 +681,7 @@ internal static partial class Vm
 
                     break;
                 case Op.ForInStart:
-                    st[sp - 1] = new JsValue(new ForInState(st[sp - 1]), 0);
+                    st[sp - 1] = new JsValue(ForInState.Start(ag, st[sp - 1]), 0);
                     break;
                 case Op.ForInNext:
                     {
@@ -698,6 +698,8 @@ internal static partial class Vm
                         else
                         {
                             pc = ins.A;
+                            st[sp - 1] = default;
+                            fi.Release(ag);
                         }
 
                         break;
