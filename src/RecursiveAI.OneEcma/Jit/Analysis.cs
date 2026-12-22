@@ -36,6 +36,11 @@ internal sealed class Analysis
 
     internal bool[] IsTarget { get; }
 
+    /// <summary>
+    /// Locals that are kept in the frame as well: an exception handler reads them, or a shared instruction reads or writes them there.
+    /// </summary>
+    internal bool[] Pinned { get; }
+
     internal List<int> LoopHeaders { get; } = [];
 
     private ulong[][] _liveIn = [];
@@ -47,6 +52,7 @@ internal sealed class Analysis
         Stack = new Kind[]?[ops.Length];
         Locals = new Kind[code.NumLocals];
         IsTarget = new bool[ops.Length];
+        Pinned = new bool[code.NumLocals];
         After = new Kind[]?[ops.Length];
     }
 
@@ -92,13 +98,14 @@ internal sealed class Analysis
         }
 
         a.Liveness();
+        a.Pin();
 
-        // A local read before it is written holds undefined at first, so it is not always a number. Demoting it can change what
-        // other values are known to be, so the flow runs again.
+        // A local read before it is written holds undefined at first, so it is not always a number; nor do we assume anything of a
+        // pinned one. Demoting can change what other values are known to be, so the flow runs again.
         bool demoted = false;
         for (int l = 0; l < a.Locals.Length; l++)
         {
-            if (a.Locals[l] == Kind.Number && a.LiveIn(0, l))
+            if (a.Locals[l] == Kind.Number && (a.Pinned[l] || a.LiveIn(0, l)))
             {
                 a.Locals[l] = Kind.Any;
                 demoted = true;
@@ -111,6 +118,30 @@ internal sealed class Analysis
         }
 
         return a;
+    }
+
+    private void Pin()
+    {
+        for (int pc = 0; pc < Ops.Length; pc++)
+        {
+            if (Stack[pc] is null)
+            {
+                continue;
+            }
+
+            Instr ins = Ops[pc];
+            if (ins.Op == Op.TryEnter)
+            {
+                for (int l = 0; l < Pinned.Length; l++)
+                {
+                    Pinned[l] |= LiveIn(ins.A, l);
+                }
+            }
+            else if (ins.Op is Op.IterStep or Op.IterRest or Op.IterCloseIfNotDone or Op.IterCloseSilent && ins.A >= 0)
+            {
+                Pinned[ins.A] = true;
+            }
+        }
     }
 
     /// <summary>Whether the translation handles an instruction itself.</summary>
@@ -126,14 +157,19 @@ internal sealed class Analysis
         or Op.Neg or Op.Plus or Op.Not or Op.ToNumeric or Op.Inc or Op.Dec
         or Op.Jmp or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
         or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.JmpBack
-        or Op.Return or Op.ReturnUndef or Op.Call or Op.New;
+        or Op.TryEnter or Op.TryLeave or Op.Return or Op.ReturnUndef or Op.Call or Op.New;
 
-    /// <summary>Instructions the compiled code runs through the interpreter's out-of-loop handler: they work on the frame's operand stack and never jump.</summary>
+    /// <summary>Instructions the compiled code runs through the interpreter's out-of-loop handler: they work on the frame's operand stack.</summary>
     internal static bool Shared(Op op) => op is Op.Exp or Op.BitNot or Op.Typeof or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
         or Op.DefineField or Op.DefineFieldComputed or Op.SetProtoLiteral or Op.CopyDataProps or Op.NewRegExp or Op.TemplateObject
         or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.In or Op.InstanceOf or Op.TypeofGlobal
         or Op.LoadNewTarget or Op.LoadFunction or Op.ToPropKey or Op.DefineMethodOp or Op.SetFnNameKey or Op.CollectRest
-        or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction;
+        or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction
+        or Op.ForInStart or Op.GetIterator or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
+        or Op.ThrowIfNotObject or Op.CheckObjectCoercibleDestructure or Op.Debugger or Op.CallSpread or Op.NewSpread || Jumps(op);
+
+    /// <summary>Shared instructions that may also go to their target, leaving the operand stack as it was.</summary>
+    internal static bool Jumps(Op op) => op is Op.ForInNext or Op.IterNext;
 
     /// <summary>Instructions that always throw: the compiled code leaves for the interpreter, which runs them.</summary>
     internal static bool Leaves(Op op) => op is Op.Throw or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal;
@@ -170,6 +206,17 @@ internal sealed class Analysis
                 switch (op)
                 {
                     case Op.Return or Op.ReturnUndef:
+                        continue;
+                    case Op.TryEnter:
+                        // The handler starts with the stack cut back and the thrown value on top.
+                        Reach(ins.A, [.. s[..(d - ins.B)], Kind.Any], work, jump: true);
+                        FallTo(pc, s, work);
+                        continue;
+                    case Op.ForInNext or Op.IterNext:
+                        Kind[] any = new Kind[d];
+                        Array.Fill(any, Kind.Any);
+                        Reach(ins.A, any, work, jump: true);
+                        FallTo(pc, [.. any, Kind.Any], work);
                         continue;
                     case Op.Jmp or Op.JmpBack:
                         Reach(ins.A, s, work, jump: true);
@@ -393,7 +440,7 @@ internal sealed class Analysis
                         Or(live, ins.A);
                         break;
                     case Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
-                        or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq:
+                        or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.TryEnter or Op.ForInNext or Op.IterNext:
                         Or(live, ins.A);
                         Or(live, pc + 1);
                         break;

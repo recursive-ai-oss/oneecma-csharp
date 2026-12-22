@@ -449,8 +449,8 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
 - **Same bytecode, same positions.** Compiled code works on the same frames. At any instruction it can write its locals and operand
   stack into the frame, store the position and return to the interpreter, which carries on there. Instructions it does not implement
   therefore need no second implementation.
-- **Loops.** A loop that becomes hot while its function runs is entered at the loop header, with a check that the locals assumed to
-  be numbers are numbers.
+- **Taking over a running frame.** Compiled code is entered at the start of a function, at a loop header and at the instruction after a
+  call, so a loop that becomes hot while its function runs, or a caller whose callee had to be interpreted, gets back to compiled code.
 - **Numbers.** Locals and operands that are numbers on every path are kept unboxed. Other values are tested where they are used.
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
@@ -459,7 +459,9 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   stops a script at the same instruction in either tier and in a replay.
 - **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are
   shared by engines that run identical bytecode.
-- **Not compiled:** generators, async functions, modules, eval code, derived constructors, functions with `try`,
-  `for-of`, `for-in`, direct `eval` or `with`, and very large functions.
+- **Exceptions.** `try` keeps the handler list the interpreter keeps. Locals a handler reads are written through to the frame. A
+  throw that a compiled callee catches is caught at the call into that callee, so its callers keep what they hold.
+- **Not compiled:** generators, async functions, modules, eval code, derived constructors, direct `eval`, `with`, `using`
+  declarations and very large functions.
 - The IL is verifiable: no pointers, no by-reference arithmetic, every array access is bounds checked.
 

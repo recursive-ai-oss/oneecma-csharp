@@ -336,11 +336,15 @@ internal static partial class Vm
         internal static void ArrayPush(JsValue array, JsValue v) => ((JsArray)array.Ref!).Push(v);
 
         /// <summary>Runs an instruction the interpreter keeps outside its loop; the operands are in the frame.</summary>
-        internal static void Shared(Agent ag, Frame f, int pc, int sp)
+        internal static int Shared(Agent ag, Frame f, int pc, int sp)
         {
             FunctionCode fc = f.Code;
-            RunCold(ag, f, f.Stack, fc, fc.Ops[pc], sp, pc + 1);
+            return RunCold(ag, f, f.Stack, fc, fc.Ops[pc], sp, pc + 1).Pc;
         }
+
+        internal static void TryEnter(Frame f, int handler, int sp) => (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = handler, Sp = sp, Env = f.Env });
+
+        internal static void TryLeave(Frame f) => f.Handlers!.RemoveAt(f.Handlers.Count - 1);
 
         // ---- calls ----
 
@@ -424,7 +428,18 @@ internal static partial class Vm
                 return Exit();
             }
 
-            JsValue r = code(ag, callee, 0);
+            JsValue r;
+            try
+            {
+                r = code(ag, callee, 0);
+            }
+            catch (JsException e) when (callee.Handlers is { Count: > 0 })
+            {
+                // Caught here, before the .NET stack of the compiled callers is lost with what they hold.
+                Catch(ag, callee, e.Value);
+                return Exit();
+            }
+
             if (!IsExit(r))
             {
                 ag.CallDepth--;
@@ -436,29 +451,38 @@ internal static partial class Vm
             return r;
         }
 
+        /// <summary>Unwinds to the innermost handler of <paramref name="f"/>, as the interpreter does, leaving it to run the handler.</summary>
+        private static void Catch(Agent ag, Frame f, JsValue thrown)
+        {
+            ag.CurrentNative = null;
+            for (Frame above = ag.Frame!; !ReferenceEquals(above, f); above = above.Caller!)
+            {
+                ag.CallDepth--;
+                above.State = FrameState.Completed;
+            }
+
+            List<Handler> handlers = f.Handlers!;
+            Handler h = handlers[^1];
+            handlers.RemoveAt(handlers.Count - 1);
+            f.Env = h.Env;
+            f.Stack[h.Sp] = thrown;
+            f.Sp = h.Sp + 1;
+            f.Pc = h.Pc;
+            ag.Frame = f;
+            ag.Realm = f.Realm;
+        }
+
         [MethodImpl(Inline)]
         internal static JsValue Return(Frame f, JsValue rv)
         {
             if (f.IsConstruct)
             {
+                f.Handlers?.Clear();
                 rv = ConstructResult(f, rv);
             }
 
             f.State = FrameState.Completed;
             return rv;
-        }
-
-        /// <summary>A loop entry found a local that is not the number the code assumes. Code that keeps failing this is dropped.</summary>
-        internal static JsValue Refused(Frame f)
-        {
-            FunctionCode code = f.Code;
-            if (++code.Refusals > 20)
-            {
-                code.Compiled = null;
-                code.Heat = int.MaxValue;
-            }
-
-            return Exit();
         }
     }
 
@@ -483,12 +507,14 @@ internal static partial class Vm
     /// <summary>
     /// Runs compiled code for the current frame <paramref name="f"/> from <paramref name="entry"/> (its start or a loop header). The frame's
     /// position and stack pointer must be those of the entry. Returns the frame the interpreter continues with, its position and stack
-    /// pointer set, or null when a frame entered from native code returned <paramref name="result"/>.
+    /// pointer set, or null when a frame entered from native code returned <paramref name="result"/>. <paramref name="returned"/> says the call completed
+    /// and the frame given back is its caller, with the value pushed.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Frame? RunCompiled(Agent ag, Frame f, CompiledCode code, int entry, out JsValue result)
+    private static Frame? RunCompiled(Agent ag, Frame f, CompiledCode code, int entry, out JsValue result, out bool returned)
     {
         result = default;
+        returned = false;
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             return f;
@@ -514,6 +540,7 @@ internal static partial class Vm
         caller.Stack[caller.Sp++] = rv;
         caller.Pc++;
         Frame.Recycle(f);
+        returned = true;
         return caller;
     }
 }

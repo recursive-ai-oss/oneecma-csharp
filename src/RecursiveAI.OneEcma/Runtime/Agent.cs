@@ -319,6 +319,9 @@ internal sealed class Agent
     /// <summary>Fuel left in the current chunk; the hot path decrements this.</summary>
     internal long Fuel;
 
+    /// <summary>Fuel the current budget has left, whether or not it is in the chunk at hand; compared across execution tiers.</summary>
+    internal long FuelRemaining => _fuelTotal + Fuel;
+
     /// <summary>The engine's own job queue; each job remembers the allocation count its slot was charged to.</summary>
     internal readonly Queue<(Action Run, int AllocationBudget)> Jobs = new();
 
