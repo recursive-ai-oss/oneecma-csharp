@@ -28,6 +28,8 @@ internal static class TierFuzz
         "function f() { var [a, b = a + 1, ...c] = arguments; return a + b + c.length + arguments.length; } var t = 0; for (var i = 0; i < 30; i++) t += f(i, undefined, 1, 2); t",
         "class A { #n = 0; static m() { return 1; } get v() { return ++this.#n; } } var a = new A(); var t = 0; for (var i = 0; i < 40; i++) t += a.v + A.m(); t",
         "var q = [3, 1, 2]; function g(k) { q.sort(function (x, y) { return k % 2 ? x - y : y - x; }); return q.join(); } var r; for (var k = 0; k < 20; k++) r = g(k); r",
+        "function g() { return arguments.length; } function f(a) { var t = 0; for (var i = 0; i < arguments.length; i++) { arguments[i] += 1; t += a + arguments[i]; } return t + g.apply(this, arguments); } var s = 0; for (var i = 0; i < 30; i++) s += f(i, 2); s",
+        "function P(x, y) { this.x = x; this.y = y; } var a = []; for (var i = 0; i < 30; i++) { var o = i % 2 ? new P(i, 1) : { y: i, x: 2 }; o.z = o.x + o.y; a.push(o.z, [o.x, o.y, i]); } a.join()",
     ];
 
     internal static string? Check(string source, long fuel, long bytes, int threshold)

@@ -6,6 +6,18 @@ namespace RecursiveAI.OneEcma;
 /// <summary>Built-in objects needed by the core and by the conformance harness. Each family has a Setup method called from <see cref="FillArea"/>.</summary>
 internal static partial class Builtins
 {
+    /// <summary><c>Function.prototype.apply</c> (ECMA-262 20.2.3.1), a field so the interpreter can recognise it (see <see cref="Op.ArgsForApply"/>).</summary>
+    internal static readonly NativeFn FunctionApply = static (t, a, nt) =>
+    {
+        if (t.Ref is not JsObject f || !f.IsCallable)
+        {
+            throw Errors.Type("Function.prototype.apply was called on " + Ops.DisplayValue(t) + ", which is " + t.TypeOf + " and not a function");
+        }
+
+        JsValue arr = A(a, 1);
+        return f.Call(A(a, 0), arr.IsNullish ? default : arr.IsLazyArguments ? Vm.LazyArgumentList(Agent.Current.Frame!) : Ops.ListFromArrayLike(arr));
+    };
+
     /// <summary>
     /// Creates one area of the realm's built-ins (see <see cref="Area"/>). The steps inside an area keep the order the whole realm used to be
     /// built in, so the key order of every object is the same however the areas are reached. A step that adds to an object another area
@@ -628,16 +640,7 @@ internal static partial class Builtins
 
             return f.Call(A(a, 0), a.Length > 1 ? a[1..] : default);
         });
-        r.Method(proto, "apply", 2, (t, a, nt) =>
-        {
-            if (t.Ref is not JsObject f || !f.IsCallable)
-            {
-                throw Errors.Type("Function.prototype.apply was called on " + Ops.DisplayValue(t) + ", which is " + t.TypeOf + " and not a function");
-            }
-
-            JsValue arr = A(a, 1);
-            return f.Call(A(a, 0), arr.IsNullish ? default : Ops.ListFromArrayLike(arr));
-        });
+        r.Method(proto, "apply", 2, FunctionApply);
         r.Method(proto, "bind", 1, (t, a, nt) =>
         {
             if (t.Ref is not JsObject target || !target.IsCallable)

@@ -140,7 +140,7 @@ internal sealed class StructuredSerializer
         _agent.Tick();
         switch (v.Ref)
         {
-            case null:
+            case null when v.IsUndefined:
                 _w.Byte(StructuredFormat.Undefined);
                 return;
             case JsSymbol:

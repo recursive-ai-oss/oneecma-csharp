@@ -399,13 +399,54 @@ public class JsObject
         }
 
         int slot = Shape.Count;
+        Shape root = Shape;
         Shape = Shape.Add(key, flags);
         if (slot >= Slots.Length)
         {
-            Array.Resize(ref Slots, Math.Max(4, Slots.Length * 2));
+            GrowSlots(slot, root);
         }
 
-        Slots[slot] = value;
+        JsValue.Copy(ref Slots[slot], value);
+    }
+
+    /// <summary>
+    /// Adds the property that <paramref name="next"/>, a transition of the current ordinary shape, appends. The caller has established
+    /// that this object may add it (see <see cref="ChainHit.Next"/>).
+    /// </summary>
+    internal void AppendProperty(Shape next, JsValue value)
+    {
+        int slot = Shape.Count;
+        Shape root = Shape;
+        Shape = next;
+        if (slot >= Slots.Length)
+        {
+            GrowSlots(slot, root);
+        }
+
+        JsValue.Copy(ref Slots[slot], value);
+    }
+
+    /// <summary>Most slots allocated ahead on the strength of <see cref="Shape.SlotHint"/>.</summary>
+    private const int MaxSlotHint = 64;
+
+    /// <summary>
+    /// Makes room for slot <paramref name="slot"/>. Objects built by one constructor share a root shape, which remembers how far they
+    /// grew so the next one allocates its slots once. Object.prototype's root serves every unrelated object, so it remembers nothing.
+    /// </summary>
+    private void GrowSlots(int slot, Shape before)
+    {
+        if (Slots.Length == 0 && before is { Parent: null, IsDictionary: false, SlotHint: > 0 })
+        {
+            Slots = new JsValue[Math.Max(before.SlotHint, slot + 1)];
+            return;
+        }
+
+        bool first = Slots.Length == 0;
+        Array.Resize(ref Slots, Math.Max(4, Slots.Length * 2));
+        if (!first && !Shape.IsDictionary && Shape.Count <= MaxSlotHint && Shape.Proto is { } proto && proto is not ObjectPrototypeObject && proto.ChildRoot is { } shared)
+        {
+            shared.SlotHint = Math.Max(shared.SlotHint, Math.Min(MaxSlotHint, Slots.Length));
+        }
     }
 
     /// <summary>Overwrites an existing own property with the (complete) descriptor, changing attributes if needed.</summary>
@@ -426,6 +467,7 @@ public class JsObject
             }
 
             Shape.SetFlags(slot, f);
+            Shape = Shape.Reissue();
         }
 
         Slots[slot] = d.IsAccessor ? new JsValue(new AccessorPair(d.Get.AsObject, d.Set.AsObject), 0) : d.Value;
@@ -459,6 +501,7 @@ public class JsObject
             }
 
             Shape.SetFlags(slot, flags);
+            Shape = Shape.Reissue();
         }
 
         Slots[slot] = value;
@@ -488,6 +531,7 @@ public class JsObject
             }
 
             Shape.SetFlags(slot, flags);
+            Shape = Shape.Reissue();
         }
 
         Slots[slot] = pair;
@@ -734,6 +778,9 @@ public class JsObject
 
             Slots = ns;
         }
+
+        // Slots were removed or moved: caches that know the old shape must miss.
+        Shape = Shape.Reissue();
     }
 
     /// <summary>OrdinaryOwnPropertyKeys (10.1.11.1): integer indices ascending, then strings, then symbols, each in creation order.</summary>

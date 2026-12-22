@@ -13,15 +13,16 @@ internal static partial class Vm
     /// <summary>What compiled code returns when the interpreter has to carry on with <see cref="Agent.Frame"/>.</summary>
     internal static class Jit
     {
-        internal static readonly Tag ExitTag = new("exit");
+        /// <summary>The reference of the value that means "exit"; no script value holds it.</summary>
+        private static readonly object ExitMarker = new();
 
         private const MethodImplOptions Inline = MethodImplOptions.AggressiveInlining;
 
         [MethodImpl(Inline)]
-        internal static JsValue Exit() => new(ExitTag, 0);
+        internal static JsValue Exit() => new(ExitMarker);
 
         [MethodImpl(Inline)]
-        internal static bool IsExit(JsValue v) => ReferenceEquals(v.Ref, ExitTag);
+        internal static bool IsExit(JsValue v) => ReferenceEquals(v.Ref, ExitMarker);
 
         [MethodImpl(Inline)]
         internal static bool IsNumber(JsValue v) => v.IsNumber;
@@ -126,7 +127,7 @@ internal static partial class Vm
         internal static bool Ge(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num >= b.Num : Ops.LessThan(a, b, true) == 0;
 
         [MethodImpl(Inline)]
-        internal static bool Truthy(JsValue v) => ReferenceEquals(v.Ref, JsValue.TrueTag) || (!ReferenceEquals(v.Ref, JsValue.FalseTag) && Ops.ToBoolean(v));
+        internal static bool Truthy(JsValue v) => v.IsTrue || (!v.IsBoolean && Ops.ToBoolean(v));
 
         [MethodImpl(Inline)]
         internal static bool TruthyNumber(double d) => d < 0 || d > 0;
@@ -190,7 +191,8 @@ internal static partial class Vm
             return v;
         }
 
-        internal static void StoreSlot(Frame f, int hops, int slot, JsValue v) => SlotRef(f.Env!, hops, slot) = v;
+        [MethodImpl(Inline)]
+        internal static void StoreSlot(Frame f, int hops, int slot, JsValue v) => JsValue.Copy(ref SlotRef(f.Env!, hops, slot), v);
 
         internal static void StoreSlotChecked(Frame f, int hops, int slot, JsValue v)
         {
@@ -205,7 +207,7 @@ internal static partial class Vm
                 Uninitialized(e.Info!.Names[slot]);
             }
 
-            e.Slots[slot] = v;
+            JsValue.Copy(ref e.Slots[slot], v);
         }
 
         internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f, fc.Names[name], fc.Caches[cache]);
@@ -274,7 +276,7 @@ internal static partial class Vm
                 PropCache c = fc.Caches[cache];
                 if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
                 {
-                    obj.Slots[c.Slot] = v;
+                    JsValue.Copy(ref obj.Slots[c.Slot], v);
                     return;
                 }
 
@@ -307,17 +309,27 @@ internal static partial class Vm
 
         internal static void SetElem(FunctionCode fc, JsValue o, JsValue k, JsValue v) => Vm.SetElem(o, k, v, fc.Strict);
 
-        internal static JsValue NewObject(Agent ag, Frame f)
+        internal static JsValue NewObject(Agent ag, Frame f, int slots)
         {
             ag.Alloc(64);
-            return JsValue.FromObject(new JsObject(f.Realm.ObjectPrototype));
+            return JsValue.FromObject(NewLiteral(f.Realm, slots));
         }
 
-        internal static JsValue NewArray(Agent ag, Frame f)
+        internal static JsValue NewArray(Agent ag, Frame f, int capacity)
         {
             ag.Alloc(48);
-            return JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype));
+            return JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, capacity));
         }
+
+        /// <summary>A store into a frame, without the write barrier for a value that holds no reference.</summary>
+        [MethodImpl(Inline)]
+        internal static void Store(JsValue[] st, int i, JsValue v) => JsValue.Copy(ref st[i], v);
+
+        /// <summary>
+        /// A number local taken over from a frame. One that nothing reads again may never have been written, and then holds no number.
+        /// </summary>
+        [MethodImpl(Inline)]
+        internal static double NumberOrZero(JsValue v) => v.IsNumber ? v.Num : 0;
 
         internal static void ArrayPush(JsValue array, JsValue v) => ((JsArray)array.Ref!).Push(v);
 
@@ -530,5 +542,5 @@ internal static partial class Vm
     }
 }
 
-/// <summary>A function translated to IL: runs the frame from instruction <paramref name="entry"/> and returns its completion value or <see cref="Vm.Jit.ExitTag"/>.</summary>
+/// <summary>A function translated to IL: runs the frame from instruction <paramref name="entry"/> and returns its completion value or the value <see cref="Vm.Jit.Exit"/> makes.</summary>
 internal delegate JsValue CompiledCode(Agent ag, Frame f, int entry);

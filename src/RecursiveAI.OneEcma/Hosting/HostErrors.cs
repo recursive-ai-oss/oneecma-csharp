@@ -275,14 +275,14 @@ internal static class HostCalls
             {
                 // The host's answer has entered the engine and the log holds a copy (the log is size-capped): both count. The entry is
                 // written first so that a replay, which reads the entry and then charges, stops at the same call.
-                if (result.Ref is not (null or Tag))
+                if (result.Ref is not null)
                 {
                     ValueCodec.Charge(ag, result);
                 }
             }
 
             // What the host hands back to script is something it may hand to a callback later: it gets a number now.
-            if (result.Ref is not (null or Tag or string))
+            if (result.Ref is not (null or string))
             {
                 rec.Register(result);
             }

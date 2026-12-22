@@ -103,7 +103,7 @@ internal sealed class Translator
                 Call(nameof(Vm.Jit.Box));
             }
 
-            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            Call(nameof(Vm.Jit.Store));
         }
 
         Call(nameof(Vm.Jit.Exit));
@@ -163,7 +163,7 @@ internal sealed class Translator
             FrameValue(i);
             if (_a.Locals[i] == Kind.Number)
             {
-                Call(nameof(Vm.Jit.Num));
+                Call(nameof(Vm.Jit.NumberOrZero));
             }
 
             _il.Emit(OpCodes.Stloc, _locals[i]);
@@ -198,7 +198,7 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldloc, _st);
             Int(local);
             _il.Emit(OpCodes.Ldloc, _locals[local]);
-            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            Call(nameof(Vm.Jit.Store));
         }
     }
 
@@ -257,7 +257,7 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldloc, _st);
             Int(_code.NumLocals + d);
             LoadValue(d, stack[d]);
-            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            Call(nameof(Vm.Jit.Store));
         }
     }
 
@@ -675,6 +675,7 @@ internal sealed class Translator
                 Position(pc);
                 _il.Emit(OpCodes.Ldarg_0);
                 _il.Emit(OpCodes.Ldarg_1);
+                Int(ins.A);
                 Call(op == Op.NewObject ? nameof(Vm.Jit.NewObject) : nameof(Vm.Jit.NewArray));
                 StoreValue(d);
                 break;

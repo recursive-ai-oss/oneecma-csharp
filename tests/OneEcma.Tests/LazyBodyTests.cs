@@ -11,8 +11,12 @@ public sealed class LazyBodyTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Bodies are only left out of large sources; a long comment makes a small one large.
+    private static readonly string Large = "\n//" + new string('.', 600_000);
+
     private static string Run(string source)
     {
+        source += Large;
         var engine = new ScriptEngine();
         return engine.ToDisplayString(engine.Evaluate(source, "lazy.js", Ct));
     }
@@ -21,7 +25,7 @@ public sealed class LazyBodyTests
     public void ABodyIsLeftOutOnlyByTheEnginesParse()
     {
         string source = "function f() { " + Padding + " return 1; }";
-        var deferred = (FunctionDeclaration)JsParser.Parse(source, new ParseOptions { LazyBodies = true }, Ct).Program.Body[0];
+        var deferred = (FunctionDeclaration)JsParser.Parse(source, new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 }, Ct).Program.Body[0];
         var whole = (FunctionDeclaration)JsParser.Parse(source, cancellationToken: Ct).Program.Body[0];
 
         Assert.NotNull(deferred.Function.Lazy);
@@ -59,7 +63,7 @@ public sealed class LazyBodyTests
     [Fact]
     public void AnEarlyErrorInAFunctionThatNeverRunsStopsTheScript()
     {
-        string source = "globalThis.ran = true;\nfunction never() { " + Padding + " let x; let x; }";
+        string source = "globalThis.ran = true;\nfunction never() { " + Padding + " let x; let x; }" + Large;
         var engine = new ScriptEngine();
 
         JsException e = Assert.Throws<JsException>(() => engine.Evaluate(source, "lazy.js", Ct));
@@ -72,7 +76,7 @@ public sealed class LazyBodyTests
     [InlineData(ExecutionMode.Friendly)]
     public void AnErrorInADeferredBodyPointsIntoTheSource(ExecutionMode mode)
     {
-        string source = "function total(order) {\n  " + Padding + "\n  return order.items.length;\n}\ntotal({ lineItems: [] });";
+        string source = "function total(order) {\n  " + Padding + "\n  return order.items.length;\n}\ntotal({ lineItems: [] });" + Large;
         var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
 
         JsException e = Assert.Throws<JsException>(() => engine.Evaluate(source, "lazy.js", Ct));

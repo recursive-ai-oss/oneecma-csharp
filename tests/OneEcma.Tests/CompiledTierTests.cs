@@ -31,6 +31,9 @@ public class CompiledTierTests
         "function f(o) { var out = ''; for (var k in o) { out += k; } for (const v of [o.a, o.b]) { out += v; } var { a, ...rest } = o; var [p, , q = 9] = [a, 2]; return out + p + q + Object.keys(rest); } var r; for (var i = 0; i < 20; i++) r = f({ a: i, b: 's' }); r",
         "function g(x) { if (x === 7) return; for (const y of x === 5 ? 5 : [x]) return y; } var out = []; try { for (var i = 0; i < 12; i++) out.push(g(i)); } catch (e) { out.push(e.message, e.stack); } out.join()",
         "function* gen() { yield 1; yield 2; } function f() { var t = 0, l = 100; for (var i = 0; i < 20; i++) { for (const x of gen()) { if (x === 2) break; t += x + l; } } return t; } f()",
+        "function f(i, ...r) { var a = [i, i, i, i, i]; a.push(i, i); return [...a, , ...r].map(x => x).concat(a).length; } var t = 0; for (var i = 0; i < 60; i++) t += f(i, 1, 2); t",
+        "function g() { return arguments.length + this.k; } function f(a) { var t = arguments.length; for (var i = 0; i < arguments.length; i++) t += arguments[i]; return t + g.apply({ k: a }, arguments) + arguments[9]; } var s = []; for (var i = 0; i < 40; i++) s.push(f(i, 2, 3)); s.join()",
+        "function inner() { return arguments[0].x; } function outer() { return inner.apply(null, arguments); } var t = 0; for (var i = 0; i < 40; i++) t += outer(i < 30 ? { x: i } : undefined); t",
     ];
 
     public static TheoryData<int> Cases()
