@@ -10,7 +10,9 @@ internal static class LibSource
         interface TemplateStringsArray extends ReadonlyArray<string> { readonly raw: readonly string[]; }
 
         interface Symbol { readonly description: string | undefined; toString(): string; valueOf(): symbol; }
-        interface SymbolConstructor { (description?: string | number): symbol; readonly iterator: symbol; readonly asyncIterator: symbol; for(key: string): symbol; }
+        interface SymbolConstructor { (description?: string | number): symbol; readonly iterator: symbol; readonly asyncIterator: symbol; readonly dispose: symbol; readonly asyncDispose: symbol; for(key: string): symbol; }
+        interface Disposable { [Symbol.dispose](): void; }
+        interface AsyncDisposable { [Symbol.asyncDispose](): PromiseLike<void>; }
         declare var Symbol: SymbolConstructor;
 
         interface Object {

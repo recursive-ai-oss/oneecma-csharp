@@ -75,15 +75,14 @@ public sealed partial class Parser
 
         bool hasPrefix = mods != 0 || decs.Count > 0;
         Declaration? decl = null;
-        if (At("await") && Peek() is { NewlineBefore: false } au && au.Is("using"))
+        if (AtAwaitUsing())
         {
-            Unsupported(LanguageFeature.AwaitUsingDeclaration, "TS9007", "'await using' declaration", _t.Span);
-            Next();
+            Supported(LanguageFeature.AwaitUsingDeclaration, "'await using' declaration", _t.Span);
             decl = ParseVariableStatement(st);
         }
-        else if (At("using") && PeekIsNameOnSameLine() && !Peek().Is("in") && !Peek().Is("of"))
+        else if (AtUsing())
         {
-            Unsupported(LanguageFeature.UsingDeclaration, "TS9007", "'using' declaration", _t.Span);
+            Supported(LanguageFeature.UsingDeclaration, "'using' declaration", _t.Span);
             decl = ParseVariableStatement(st);
         }
         else if (At("var") || (At("let") && LetStartsDeclaration()) || (At("const") && !Peek().Is("enum")))
@@ -118,11 +117,11 @@ public sealed partial class Parser
         }
         else if ((At("namespace") && PeekIsNameOnSameLine()) || (At("module") && Peek() is { NewlineBefore: false, Kind: TokenKind.Identifier or TokenKind.String }))
         {
-            decl = ParseUnsupportedModule(st, At("namespace") ? "namespace" : "module");
+            decl = ParseNamespace(st, mods);
         }
-        else if (At("global") && (mods & Modifiers.Declare) != 0 && Peek().IsPunct("{"))
+        else if (At("global") && ((mods & Modifiers.Declare) != 0 || _ambient) && Peek().IsPunct("{"))
         {
-            decl = ParseUnsupportedModule(st, "declare global");
+            decl = ParseNamespace(st, mods);
         }
         else if (hasPrefix)
         {
@@ -134,7 +133,7 @@ public sealed partial class Parser
         {
             decl.JsDoc = doc;
             decl.Decorators = decs;
-            decl.Modifiers |= mods;
+            decl.Modifiers |= mods | (_ambient ? Modifiers.Declare : 0);
             decl.Span = new SourceSpan(st.Start, Math.Max(_prevEnd, st.Start), st.Line, st.Column);
             return decl;
         }
@@ -363,9 +362,14 @@ public sealed partial class Parser
             _noIn = true;
             try
             {
-                if (At("using") && PeekIsNameOnSameLine() && !Peek().Is("of") && !Peek().Is("in"))
+                if (AtAwaitUsing())
                 {
-                    Unsupported(LanguageFeature.UsingDeclaration, "TS9007", "'using' declaration", _t.Span);
+                    Supported(LanguageFeature.AwaitUsingDeclaration, "'await using' declaration", _t.Span);
+                    init = ParseVariableDeclarationList();
+                }
+                else if (AtUsing())
+                {
+                    Supported(LanguageFeature.UsingDeclaration, "'using' declaration", _t.Span);
                     init = ParseVariableDeclarationList();
                 }
                 else if (At("var") || At("const") || (At("let") && LetStartsDeclaration()))
@@ -499,7 +503,12 @@ public sealed partial class Parser
     private VariableDeclarationList ParseVariableDeclarationList()
     {
         var st = _t;
-        var kind = _t.Text switch { "var" => VariableKind.Var, "let" => VariableKind.Let, _ => VariableKind.Const };
+        var kind = _t.Text switch { "var" => VariableKind.Var, "let" => VariableKind.Let, "using" => VariableKind.Using, "await" => VariableKind.AwaitUsing, _ => VariableKind.Const };
+        if (kind == VariableKind.AwaitUsing)
+        {
+            Next();
+        }
+
         Next();
         var decls = new List<VariableDeclarator>();
         do
@@ -825,44 +834,37 @@ public sealed partial class Parser
 
         if (AtPunct("="))
         {
-            Unsupported(LanguageFeature.ExportAssignment, "TS9006", "'export =' (CommonJS interop)", st.Span);
+            Supported(LanguageFeature.ExportAssignment, "'export =' (CommonJS interop)", st.Span);
             Next();
-            ParseAssignAllowIn();
+            var value = ParseAssignAllowIn();
             ConsumeSemicolon();
-            return Fin(new ExportAssignment(), st);
+            return Fin(new ExportAssignment { Expression = value }, st);
         }
 
         if (At("import"))
         {
-            Unsupported(LanguageFeature.ImportAlias, "TS9006", "'export import' alias", st.Span);
-            Next();
-            while (_t.Kind != TokenKind.EOF && !AtPunct(";") && !_t.NewlineBefore)
+            var alias = ParseImport(_t);
+            if (alias is ImportAliasDeclaration exported)
             {
-                Next();
+                exported.Modifiers |= Modifiers.Export | (_ambient ? Modifiers.Declare : 0);
+                exported.Span = new SourceSpan(st.Start, Math.Max(_prevEnd, st.Start), st.Line, st.Column);
+            }
+            else
+            {
+                Error("'=' expected.");
             }
 
-            if (AtPunct(";"))
-            {
-                Next();
-            }
-
-            return Fin(new ExportAssignment(), st);
+            return alias;
         }
 
         if (At("as") && Peek().Is("namespace"))
         {
-            Unsupported(LanguageFeature.NamespaceExport, "TS9001", "'export as namespace'", st.Span);
-            while (_t.Kind != TokenKind.EOF && !AtPunct(";") && !_t.NewlineBefore)
-            {
-                Next();
-            }
-
-            if (AtPunct(";"))
-            {
-                Next();
-            }
-
-            return Fin(new ExportAssignment(), st);
+            Supported(LanguageFeature.NamespaceExport, "'export as namespace'", st.Span);
+            Next();
+            Next();
+            var name = ParseIdentifier();
+            ConsumeSemicolon();
+            return Fin(new NamespaceExportDeclaration { Name = name }, st);
         }
 
         if (AtPunct("@"))
@@ -932,14 +934,7 @@ public sealed partial class Parser
             decl.DefaultName = ParseIdentifier();
             if (AtPunct("="))
             {
-                Unsupported(LanguageFeature.ImportAlias, "TS9006", "'import x = ...' (import alias / require)", st.Span);
-                while (_t.Kind != TokenKind.EOF && !AtPunct(";") && !_t.NewlineBefore)
-                {
-                    Next();
-                }
-
-                ConsumeSemicolon();
-                return Fin(new ExportAssignment(), st);
+                return ParseImportAlias(st, decl.DefaultName, decl.IsTypeOnly);
             }
 
             if (!Eat(","))
@@ -1188,53 +1183,5 @@ public sealed partial class Parser
         Expect("}");
         Supported(LanguageFeature.Enum, "enum declaration", st.Span);
         return new EnumDeclaration { Name = name, Members = members };
-    }
-
-    private UnsupportedDeclaration ParseUnsupportedModule(Token st, string construct)
-    {
-        // The error is reported on the keyword (for `declare global` that is `global`, preceded by `declare`).
-        Unsupported(construct == "declare global" ? LanguageFeature.GlobalAugmentation : construct == "module" ? LanguageFeature.ModuleBlock : LanguageFeature.Namespace, construct == "declare global" ? "TS9002" : "TS9001", construct == "module" ? "'module' block (namespace)" : $"'{construct}'", st.Span);
-        if (construct == "declare global")
-        {
-            Next();
-        }
-        else
-        {
-            Next();
-            if (_t.Kind == TokenKind.String)
-            {
-                Next();
-            }
-            else
-            {
-                ParseIdentifierName();
-                while (Eat("."))
-                {
-                    ParseIdentifierName();
-                }
-            }
-        }
-
-        if (AtPunct("{"))
-        {
-            // parse and discard the body with diagnostics muted, so nested content cannot add confusing errors
-            _suppress++;
-            int pending = _pendingUnsupported.Count;
-            try
-            {
-                ParseBlock();
-            }
-            finally
-            {
-                _suppress--;
-                _pendingUnsupported.RemoveRange(pending, _pendingUnsupported.Count - pending);
-            }
-        }
-        else
-        {
-            ConsumeSemicolon();
-        }
-
-        return new UnsupportedDeclaration { Construct = construct };
     }
 }

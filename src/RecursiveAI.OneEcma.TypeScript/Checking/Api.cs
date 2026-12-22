@@ -241,6 +241,9 @@ public sealed class CheckedModule
 
     /// <summary>Type of a top-level value by name.</summary>
     public TypeSymbol? ValueType(string name) => Checker.ValueOfTopLevel(name);
+
+    /// <summary>Whether the module imported as <paramref name="specifier"/> assigns its exports with <c>export =</c>.</summary>
+    internal bool UsesExportAssignment(string specifier) => Checker.Session.LoadFrom(Checker.Path, specifier)?.HasExportAssignment == true;
 }
 
 /// <summary>What checking one REPL cell produced.</summary>

@@ -7,7 +7,7 @@ namespace RecursiveAI.OneEcma.TypeScript.BrowserBundle;
 /// The only place in this package that produces JavaScript text: it prints a type-stripped ES module to serve to a browser. Running
 /// code in the engine never goes through it; lowering builds syntax trees directly from the typed tree.
 /// </summary>
-public static class BrowserJsPrinter
+public static partial class BrowserJsPrinter
 {
     /// <summary>Prints <paramref name="file"/> as type-stripped ES module JavaScript. The file must have no syntax errors.</summary>
     /// <exception cref="InvalidOperationException">The file has something the printer cannot write, or nests too deeply.</exception>
@@ -78,7 +78,7 @@ public static class BrowserJsPrinter
         };
         """;
 
-    private sealed class Printer
+    private sealed partial class Printer
     {
         private readonly SourceFileNode _file;
         private readonly StringBuilder _sb = new();
@@ -108,6 +108,7 @@ public static class BrowserJsPrinter
 
         public string Run()
         {
+            PlanNamespaces(_file.Statements);
             foreach (var s in _file.Statements)
             {
                 PStmt(s);
@@ -138,9 +139,11 @@ public static class BrowserJsPrinter
 
         // ---------- statements ----------
 
-        private static bool IsErased(Statement s) => s switch
+        private bool IsErased(Statement s) => s switch
         {
-            InterfaceDeclaration or TypeAliasDeclaration or UnsupportedDeclaration or ExportAssignment => true,
+            InterfaceDeclaration or TypeAliasDeclaration or NamespaceExportDeclaration => true,
+            NamespaceDeclaration n => !Runs(n),
+            ImportAliasDeclaration a => !KeepsAlias(a),
             Declaration d when d.IsAmbient => true,
             FunctionDeclaration { Body: null } => true,
             _ => false,
@@ -157,6 +160,21 @@ public static class BrowserJsPrinter
             switch (s)
             {
                 case EmptyStatement:
+                    return;
+                case NamespaceDeclaration ns:
+                    PNamespace(ns);
+                    return;
+                case ImportAliasDeclaration ia:
+                    PImportAlias(ia);
+                    return;
+                case ExportAssignment xa:
+                    W("export default ");
+                    PExpr(xa.Expression);
+                    W(";");
+                    NL();
+                    return;
+                case VariableStatement exported when exported.IsExported && _namespace is not null:
+                    PNamespaceVariables(exported);
                     return;
                 case ExpressionStatement es:
                     {
@@ -183,7 +201,7 @@ public static class BrowserJsPrinter
                     NL();
                     return;
                 case VariableStatement vs:
-                    if (vs.IsExported)
+                    if (Exports(vs))
                     {
                         W("export ");
                     }
@@ -193,7 +211,7 @@ public static class BrowserJsPrinter
                     NL();
                     return;
                 case FunctionDeclaration fd:
-                    if (fd.IsExported)
+                    if (Exports(fd))
                     {
                         W("export ");
                         if ((fd.Modifiers & Modifiers.Default) != 0)
@@ -482,7 +500,7 @@ public static class BrowserJsPrinter
 
         private void PVarList(VariableDeclarationList l)
         {
-            W(l.Kind switch { VariableKind.Var => "var ", VariableKind.Let => "let ", _ => "const " });
+            W(l.Kind switch { VariableKind.Var => "var ", VariableKind.Let => "let ", VariableKind.Using => "using ", VariableKind.AwaitUsing => "await using ", _ => "const " });
             for (int i = 0; i < l.Declarations.Count; i++)
             {
                 if (i > 0)
@@ -630,13 +648,21 @@ public static class BrowserJsPrinter
         private void PEnum(EnumDeclaration ed)
         {
             string name = ed.Name.Name;
-            if (ed.IsExported)
+            if (!_mergedEnums.Contains(ed))
             {
-                W("export ");
+                if (Exports(ed))
+                {
+                    W("export ");
+                }
+
+                W($"var {name};");
+                NL();
+            }
+            else if (_declaring.Contains(ed))
+            {
+                DeclareShared(ed, name);
             }
 
-            W($"var {name};");
-            NL();
             W($"(function ({name}) {{");
             NL();
             _indent++;
@@ -730,6 +756,21 @@ public static class BrowserJsPrinter
                     return s.Value;
                 case ParenthesizedExpression p:
                     return ConstEval(p.Expression, consts);
+                case TemplateExpression t:
+                    {
+                        var text = new StringBuilder(t.Quasis[0].Cooked);
+                        for (int i = 0; i < t.Expressions.Count; i++)
+                        {
+                            if (ConstEval(t.Expressions[i], consts) is not string part)
+                            {
+                                return null;
+                            }
+
+                            text.Append(part).Append(t.Quasis[i + 1].Cooked);
+                        }
+
+                        return text.ToString();
+                    }
                 case Identifier id when consts.TryGetValue(id.Name, out var v):
                     return v;
                 case MemberExpression { Property: Identifier pn } when consts.TryGetValue(pn.Name, out var v2):
@@ -864,7 +905,7 @@ public static class BrowserJsPrinter
             switch (b)
             {
                 case Identifier id:
-                    W(id.Name);
+                    W(Read(id));
                     break;
                 case ObjectBindingPattern op:
                     W("{ ");
@@ -885,6 +926,11 @@ public static class BrowserJsPrinter
                         {
                             PPropName(el.PropertyName);
                             W(": ");
+                        }
+
+                        else if (el.Name is Identifier { NamespaceQualifier: not null } shorthand)
+                        {
+                            W(shorthand.Name + ": ");
                         }
 
                         PBinding(el.Name);
@@ -967,7 +1013,7 @@ public static class BrowserJsPrinter
             bool decorated = HasAnyDecorators(cd);
             if (!decorated)
             {
-                if (cd.IsExported)
+                if (Exports(cd))
                 {
                     W("export ");
                     if (isDefault)
@@ -1323,7 +1369,7 @@ public static class BrowserJsPrinter
                     }
                     else
                     {
-                        W(id.Name);
+                        W(Read(id));
                     }
 
                     return;
@@ -1623,7 +1669,7 @@ public static class BrowserJsPrinter
                         }
                         else
                         {
-                            W(sh.Name.Name);
+                            W(sh.Name.NamespaceQualifier is null ? sh.Name.Name : $"{sh.Name.Name}: {Read(sh.Name)}");
                         }
 
                         if (sh.Initializer is not null)

@@ -128,11 +128,25 @@ call `ThrowName` when an error escapes them; every return value passes through `
 wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
 
+## Namespaces, import and export assignments, `using`
+
+- `namespace` and `module` blocks merge with each other and with a class, function or enum of the same name, and run as the
+  objects TypeScript documents. A namespace holding only types leaves nothing behind.
+- `declare module "name"` (with `*` patterns, or without a body for "anything") and `declare global` add declarations for the
+  whole check, from any file that is part of it. `declare global` can add new names; adding members to a built-in interface
+  is not supported.
+- There is no CommonJS: `export = x` is the module's default export, and a module that uses it imports as `x` through
+  `import x = require("m")`, `import x from "m"` and `import * as x from "m"`, with named imports reading its properties.
+  `import x = require("m")` of an ordinary module is its namespace object. `export as namespace N` declares `N` for the
+  checker only; the host provides the value.
+- The printer cannot see another module, so it writes `import x = require("m")` as the default export, or the namespace when
+  there is none.
+- `using` and `await using` are the engine's own. A cell cannot declare one at its top level, which outlives the cell; a
+  block or a function can.
+
 ## Syntax that is not supported
 
-These are reported as errors (TS9001 to TS9007): `namespace` and `module` blocks, `declare global`, `export =`,
-`import x = require()`, `export as namespace`, `infer`, key remapping in mapped types, template literal types and `using`
-declarations. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
+These are reported as errors (TS9003 to TS9005): `infer`, key remapping in mapped types and template literal types. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
 TS9100 where it cannot type something soundly.
 
 ## Limits on hostile source

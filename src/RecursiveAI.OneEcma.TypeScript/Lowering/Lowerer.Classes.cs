@@ -79,7 +79,7 @@ internal sealed partial class Lowerer
         if (!decorated && !asVar)
         {
             Es.Node decl = F.ClassDeclaration(cls, span);
-            into.Add(cd.IsExported && !_cell ? (isDefault ? F.ExportDefaultDeclaration(decl, span) : F.ExportNamedDeclaration(decl, [], null, [], span)) : decl);
+            into.Add(cd.IsExported && !_cell && _namespace is null ? (isDefault ? F.ExportDefaultDeclaration(decl, span) : F.ExportNamedDeclaration(decl, [], null, [], span)) : decl);
             return;
         }
 
@@ -87,14 +87,15 @@ internal sealed partial class Lowerer
         string name = cd.Name?.Name ?? "__default";
         Es.Expression value = decorated ? DecorateCall(cls, cd, cd) : cls;
         var vd = F.VariableDeclaration(asVar ? Es.VarKind.Var : Es.VarKind.Let, [F.VariableDeclarator(F.Identifier(name, span), value, span)], span);
-        if (cd.IsExported && !_cell && !isDefault)
+        bool exports = cd.IsExported && !_cell && _namespace is null;
+        if (exports && !isDefault)
         {
             into.Add(F.ExportNamedDeclaration(vd, [], null, [], span));
         }
         else
         {
             into.Add(vd);
-            if (cd.IsExported && !_cell && isDefault)
+            if (exports && isDefault)
             {
                 into.Add(F.ExportDefaultDeclaration(F.Identifier(name, span), span));
             }

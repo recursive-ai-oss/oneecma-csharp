@@ -5,8 +5,8 @@ namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 /// <summary>
 /// Recursive-descent TypeScript parser producing the typed AST in Ast.cs. Never throws on bad input: problems become
 /// <see cref="Diagnostic"/>s with line:column, and the parser resynchronises so later errors are reported too.
-/// Out-of-scope constructs (namespace/module, declare global, conditional types with infer, mapped-type key remapping,
-/// template-literal types, import-equals/export=) get a TS9xxx diagnostic naming the construct; they are never silently misparsed.
+/// Out-of-scope constructs (conditional types with infer, mapped-type key remapping, template-literal types) get a TS9xxx
+/// diagnostic naming the construct; they are never silently misparsed.
 /// </summary>
 public sealed partial class Parser
 {
@@ -39,7 +39,7 @@ public sealed partial class Parser
     public static SourceFileNode Parse(string path, string text, TypeScriptExtension? extension = null)
     {
         var file = new SourceFile(path, text);
-        var p = new Parser(file, extension ?? TypeScriptExtension.None);
+        var p = new Parser(file, extension ?? TypeScriptExtension.None) { _ambient = SourceFileNode.IsDeclarationPath(path) };
         var stmts = new List<Statement>();
         try
         {
@@ -57,6 +57,18 @@ public sealed partial class Parser
         {
             // nesting deeper than the stack allows: a diagnostic at the token being read, not a crashed host
             p.Error("The code is nested too deeply to parse.", "TS9001");
+        }
+
+        if (p._hasNamespaces && p._diags.Count == 0)
+        {
+            try
+            {
+                NamespaceResolution.Run(stmts);
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                p.Error("The code is nested too deeply to parse.", "TS9001");
+            }
         }
 
         return new SourceFileNode
@@ -106,9 +118,9 @@ public sealed partial class Parser
         return t;
     }
 
-    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending);
+    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending, bool Ambient);
 
-    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count);
+    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count, _ambient);
 
     private void Reset(Mark m)
     {
@@ -125,6 +137,7 @@ public sealed partial class Parser
         _noIn = m.NoIn;
         _inGenerator = m.Gen;
         _awaitKw = m.AwaitKw;
+        _ambient = m.Ambient;
         _specFailed = m.SpecFailed;
         if (_pendingUnsupported.Count > m.Pending)
         {

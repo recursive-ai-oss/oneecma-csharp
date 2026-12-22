@@ -143,6 +143,9 @@ public sealed class Decorator : Node
 /// <summary>A parsed file: its statements and syntax diagnostics.</summary>
 public sealed class SourceFileNode : Node
 {
+    internal static bool IsDeclarationPath(string path) =>
+        path.EndsWith(".d.ts", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".d.mts", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".d.cts", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The source file.</summary>
     public SourceFile File { get; internal set; } = null!;
 
@@ -169,6 +172,10 @@ public sealed class Identifier : Expression
 {
     /// <summary>The name.</summary>
     public string Name { get; internal set; } = "";
+
+    // Set when the name refers to an export of an enclosing namespace that has no local binding here: it is then read and
+    // written as a property of that namespace object.
+    internal NamespaceDeclaration? NamespaceQualifier { get; set; }
 }
 
 /// <summary>A <c>#name</c>.</summary>
@@ -1164,7 +1171,7 @@ public sealed class VariableDeclarator : Node
     public Expression? Initializer { get; internal set; }
 }
 
-/// <summary><c>var</c>, <c>let</c> or <c>const</c>.</summary>
+/// <summary><c>var</c>, <c>let</c>, <c>const</c>, <c>using</c> or <c>await using</c>.</summary>
 public enum VariableKind
 {
     /// <summary><c>var</c></summary>
@@ -1175,6 +1182,12 @@ public enum VariableKind
 
     /// <summary><c>const</c></summary>
     Const,
+
+    /// <summary><c>using</c></summary>
+    Using,
+
+    /// <summary><c>await using</c></summary>
+    AwaitUsing,
 }
 
 /// <summary>A <c>var</c>, <c>let</c> or <c>const</c> with its declarators.</summary>
@@ -1296,11 +1309,48 @@ public sealed class EnumDeclaration : Declaration
     public bool IsConst => (Modifiers & Modifiers.Const) != 0;
 }
 
-/// <summary>namespace / module / declare global: rejected with a diagnostic; kept so the tree is complete.</summary>
-public sealed class UnsupportedDeclaration : Declaration
+/// <summary>
+/// <c>namespace A { }</c>, <c>module A { }</c>, <c>declare module "name" { }</c> or <c>declare global { }</c>. A dotted name
+/// (<c>namespace A.B { }</c>) is read as <c>A</c> holding an exported <c>B</c>.
+/// </summary>
+public sealed class NamespaceDeclaration : Declaration
 {
-    /// <summary>What was written: <c>namespace</c>, <c>module</c> or <c>declare global</c>.</summary>
-    public string Construct { get; internal set; } = "";
+    /// <summary>The name, or null for a quoted module name and for <c>declare global</c>.</summary>
+    public Identifier? Name { get; internal set; }
+
+    /// <summary>The name of <c>declare module "name"</c>.</summary>
+    public LiteralExpression? ModuleName { get; internal set; }
+
+    /// <summary>Whether it is <c>declare global</c>.</summary>
+    public bool IsGlobalAugmentation { get; internal set; }
+
+    /// <summary>The statements inside, or null for a shorthand <c>declare module "name";</c>.</summary>
+    public IReadOnlyList<Statement>? Body { get; internal set; }
+
+    /// <summary>Whether it holds more than types, so that its name is also a value. An ambient one still emits nothing.</summary>
+    public bool IsInstantiated { get; internal set; }
+
+    /// <summary>The name of the object inside the block: the namespace name unless something in the block takes it.</summary>
+    internal string ObjectName { get; set; } = "";
+}
+
+/// <summary><c>import x = A.B;</c> or <c>import x = require("m");</c>, possibly exported.</summary>
+public sealed class ImportAliasDeclaration : Declaration
+{
+    /// <summary>The local name.</summary>
+    public Identifier Name { get; internal set; } = null!;
+
+    /// <summary>The <see cref="Identifier"/> or <see cref="QualifiedName"/> it names; null for the <c>require</c> form.</summary>
+    public Expression? Reference { get; internal set; }
+
+    /// <summary>The module of the <c>require</c> form.</summary>
+    public LiteralExpression? ModuleSpecifier { get; internal set; }
+
+    /// <summary>Whether it is written <c>import type</c>.</summary>
+    public bool IsTypeOnly { get; internal set; }
+
+    /// <summary>Whether the alias names something with a run-time value, so that lowering and printing keep it.</summary>
+    public bool HasRuntimeValue { get; internal set; }
 }
 
 /// <summary><c>if</c> / <c>else</c>.</summary>
@@ -1575,4 +1625,15 @@ public sealed class ExportDefaultExpression : Statement
 }
 
 /// <summary>`export = x` / `import x = require()`: CommonJS interop, rejected (TS9006).</summary>
-public sealed class ExportAssignment : Statement;
+public sealed class ExportAssignment : Statement
+{
+    /// <summary>The value of <c>export = value</c>.</summary>
+    public Expression Expression { get; internal set; } = null!;
+}
+
+/// <summary><c>export as namespace Name;</c>, which names a declaration file's exports as a global.</summary>
+public sealed class NamespaceExportDeclaration : Statement
+{
+    /// <summary>The global name.</summary>
+    public Identifier Name { get; internal set; } = null!;
+}

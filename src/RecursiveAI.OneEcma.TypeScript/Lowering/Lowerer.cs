@@ -43,6 +43,7 @@ internal sealed partial class Lowerer
             body.Add(F.ExpressionStatement(F.StringLiteral("use strict", default), "use strict", default));
         }
 
+        PlanNamespaces(_file.Statements);
         foreach (var s in _file.Statements)
         {
             LowerStatement(s, body, topLevel: true);
@@ -55,7 +56,8 @@ internal sealed partial class Lowerer
 
     private static bool IsErased(Statement s) => s switch
     {
-        InterfaceDeclaration or TypeAliasDeclaration or UnsupportedDeclaration or ExportAssignment or EmptyStatement => true,
+        InterfaceDeclaration or TypeAliasDeclaration or NamespaceExportDeclaration or EmptyStatement => true,
+        NamespaceDeclaration n => !Runs(n),
         Declaration d when d.IsAmbient => true,
         FunctionDeclaration { Body: null } => true,
         _ => false,
@@ -64,13 +66,26 @@ internal sealed partial class Lowerer
     private void LowerStatement(Statement s, List<Es.Node> into, bool topLevel)
     {
         DeepSource.Check();
-        if (IsErased(s))
+        if (IsErased(s) || (s is ImportAliasDeclaration alias && !KeepsAlias(alias)))
         {
             return;
         }
 
         switch (s)
         {
+            case NamespaceDeclaration ns:
+                LowerNamespace(ns, into, topLevel);
+                return;
+            case ImportAliasDeclaration ia:
+                LowerImportAlias(ia, into, topLevel);
+                return;
+            case ExportAssignment xa:
+                // the module's default export stands for the assigned value; a cell has no exports
+                into.Add(_cell ? F.ExpressionStatement(Lower(xa.Expression), null, Sp(xa)) : F.ExportDefaultDeclaration(Lower(xa.Expression), Sp(xa)));
+                return;
+            case VariableStatement exported when exported.IsExported && _namespace is not null:
+                LowerNamespaceVariables(exported, into);
+                return;
             case VariableStatement vs:
                 {
                     var decl = LowerVarList(vs.List, hoistToGlobal: _cell && topLevel);
@@ -98,7 +113,20 @@ internal sealed partial class Lowerer
                 return;
             case EnumDeclaration ed:
                 {
-                    into.Add(Exported(LowerEnum(ed), ed, Sp(ed)));
+                    if (!_mergedEnums.Contains(ed))
+                    {
+                        into.Add(Exported(LowerEnum(ed), ed, Sp(ed)));
+                        return;
+                    }
+
+                    if (_declaring.Contains(ed))
+                    {
+                        DeclareShared(ed, ed.Name, into, topLevel);
+                    }
+
+                    // the variable exists already: add the members to the object the namespace shares
+                    var whole = LowerEnum(ed).Declarations[0];
+                    into.Add(F.ExpressionStatement(F.AssignmentExpression(Es.AssignOp.Assign, F.Identifier(ed.Name.Name, Sp(ed.Name)), whole.Init!, Sp(ed)), null, Sp(ed)));
                     return;
                 }
 
@@ -201,6 +229,11 @@ internal sealed partial class Lowerer
     private List<Es.Node> LowerList(IEnumerable<Statement> statements)
     {
         var list = new List<Es.Node>();
+        if (statements is IReadOnlyList<Statement> own)
+        {
+            PlanNamespaces(own);
+        }
+
         foreach (var s in statements)
         {
             LowerStatement(s, list, topLevel: false);
@@ -229,13 +262,21 @@ internal sealed partial class Lowerer
     /// Wraps a declaration in an <c>export</c> when the TS declaration is exported (modules only; a cell has no export surface).
     /// </summary>
     private Es.Node Exported(Es.Node declaration, Declaration d, Span span) =>
-        d.IsExported && !_cell ? F.ExportNamedDeclaration(declaration, [], null, [], span) : declaration;
+        d.IsExported && !_cell && _namespace is null ? F.ExportNamedDeclaration(declaration, [], null, [], span) : declaration;
 
     private Es.VariableDeclaration LowerVarList(VariableDeclarationList l, bool hoistToGlobal)
     {
         // Top-level let/const/class of a cell become `var`: a later cell (or a retry after a failed one) may declare the same name again,
         // which a global lexical binding forbids. The checker still enforces const-ness.
-        var kind = hoistToGlobal ? Es.VarKind.Var : l.Kind switch { VariableKind.Var => Es.VarKind.Var, VariableKind.Let => Es.VarKind.Let, _ => Es.VarKind.Const };
+        var kind = l.Kind switch
+        {
+            VariableKind.Using => Es.VarKind.Using,
+            VariableKind.AwaitUsing => Es.VarKind.AwaitUsing,
+            _ when hoistToGlobal => Es.VarKind.Var,
+            VariableKind.Var => Es.VarKind.Var,
+            VariableKind.Let => Es.VarKind.Let,
+            _ => Es.VarKind.Const,
+        };
         var decls = new List<Es.VariableDeclarator>();
         foreach (var d in l.Declarations)
         {
@@ -317,7 +358,7 @@ internal sealed partial class Lowerer
             else
             {
                 Es.Expression num = value is double dv
-                    ? F.NumberLiteral(dv, Sp(m))
+                    ? Number(dv, Sp(m))
                     : m.Initializer is not null
                         ? Lower(m.Initializer)
                         : F.BinaryExpression(Es.BinaryOp.Add, Member(prevName!), F.NumberLiteral(1, Sp(m)), Sp(m));
@@ -340,9 +381,16 @@ internal sealed partial class Lowerer
         _enumMembers = saveMembers;
         body.Add(F.ReturnStatement(E(), span));
         var fn = F.Function(null, [F.Identifier(name, span)], F.BlockStatement(body, span), false, false, false, span, parenthesized: true, hostData: _m.EnumOf(ed));
-        var call = F.CallExpression(fn, [F.ObjectLiteral([], span)], false, span);
+        var call = F.CallExpression(fn, [_mergedEnums.Contains(ed) ? SharedObject(name, span) : F.ObjectLiteral([], span)], false, span);
         return F.VariableDeclaration(_cell ? Es.VarKind.Var : Es.VarKind.Const, [F.VariableDeclarator(F.Identifier(name, Sp(ed.Name)), call, span)], span);
     }
+
+    /// <summary>A number as source could write it: a literal is never negative, and infinity and NaN are names.</summary>
+    private static Es.Expression Number(double value, Span span) =>
+        double.IsNaN(value) ? F.Identifier("NaN", span)
+        : double.IsNegative(value) ? F.UnaryExpression(Es.UnaryOp.Minus, Number(-value, span), span)
+        : double.IsPositiveInfinity(value) ? F.Identifier("Infinity", span)
+        : F.NumberLiteral(value, span);
 
     private static object? ConstEval(Expression e, Dictionary<string, object> consts)
     {
@@ -355,6 +403,21 @@ internal sealed partial class Lowerer
                 return s.Value;
             case ParenthesizedExpression p:
                 return ConstEval(p.Expression, consts);
+            case TemplateExpression t:
+                {
+                    var text = new System.Text.StringBuilder(t.Quasis[0].Cooked);
+                    for (int i = 0; i < t.Expressions.Count; i++)
+                    {
+                        if (ConstEval(t.Expressions[i], consts) is not string part)
+                        {
+                            return null;
+                        }
+
+                        text.Append(part).Append(t.Quasis[i + 1].Cooked);
+                    }
+
+                    return text.ToString();
+                }
             case Identifier id when consts.TryGetValue(id.Name, out var v):
                 return v;
             case MemberExpression { Property: Identifier pn } when consts.TryGetValue(pn.Name, out var v2):
@@ -426,6 +489,25 @@ internal sealed partial class Lowerer
 
         string source = ResolveSpecifier(imp.Source);
         var span = Sp(imp);
+        if (_m.UsesExportAssignment(imp.Source))
+        {
+            // the module's default export stands for the assigned value: `* as ns` is that value and named imports are its properties
+            var assigned = def ?? ns;
+            def = assigned;
+            ns = null;
+            if (!_cell && named.Count > 0)
+            {
+                var holder = def is null ? "__exports_" + imp.Span.Start : def.Name;
+                into.Add(F.ImportDeclaration([F.ImportSpecifier(Es.ImportSpecifierKind.Default, null, F.Identifier(holder, span), span)], F.StringLiteral(source, span), [], span));
+                var picked = named.Select(n =>
+                {
+                    string imported = n.ImportedName is LiteralExpression l ? l.Value : n.Imported!.Name;
+                    return F.Property(Es.PropertyKind.Init, F.StringLiteral(imported, Sp(n)), false, F.Identifier(n.Local.Name, Sp(n.Local)), false, Sp(n));
+                });
+                into.Add(F.VariableDeclaration(Es.VarKind.Const, [F.VariableDeclarator(F.ObjectPattern(picked, span), F.Identifier(holder, span), span)], span));
+                return;
+            }
+        }
         if (_cell)
         {
             // A cell has no static imports: `import {a} from "m"` is `var {a} = await import("m")` (the cell is an async body).

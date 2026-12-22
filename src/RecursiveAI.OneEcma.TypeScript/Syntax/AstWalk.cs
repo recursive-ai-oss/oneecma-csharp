@@ -348,8 +348,23 @@ public static class SyntaxWalk
                 One(n.Name, visit);
                 All(n.Members, visit);
                 break;
-            case UnsupportedDeclaration n:
+            case NamespaceDeclaration n:
                 All(n.Decorators, visit);
+                One(n.Name, visit);
+                One(n.ModuleName, visit);
+                All(n.Body ?? [], visit);
+                break;
+            case ImportAliasDeclaration n:
+                All(n.Decorators, visit);
+                One(n.Name, visit);
+                One(n.Reference, visit);
+                One(n.ModuleSpecifier, visit);
+                break;
+            case ExportAssignment n:
+                One(n.Expression, visit);
+                break;
+            case NamespaceExportDeclaration n:
+                One(n.Name, visit);
                 break;
             case IfStatement n:
                 One(n.Test, visit);
