@@ -59,4 +59,16 @@ public sealed class ReplTests
         (string o, _) = Session("{\n.clear\n7\n.exit\n8\n");
         Assert.Equal("7\n", o);
     }
+
+    [Fact]
+    public void TheTypeScriptReplKeepsDeclarationsAndReportsTypeErrors()
+    {
+        var render = new Diagnostics.RenderOptions();
+        (ScriptEngine engine, IReplLanguage language) = TypeScriptCli.NewRepl(ExecutionMode.Fast, render);
+        var o = new StringWriter();
+        var e = new StringWriter();
+        new Repl(engine, new StringReader("const n: number = 2\nfunction f(a: number) {\n  return a * n;\n}\nf(4)\nlet = ;\n"), o, e, ansi: false, showPrompt: false, language).Run();
+        Assert.Equal("8\n", o.ToString().ReplaceLineEndings("\n"));
+        Assert.Contains("SyntaxError", e.ToString(), StringComparison.Ordinal);
+    }
 }
