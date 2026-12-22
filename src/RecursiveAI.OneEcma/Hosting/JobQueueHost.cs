@@ -34,6 +34,15 @@ public sealed class HostJob
         _action = action;
     }
 
+    /// <summary>
+    /// True once the realm whose code the job would run has been released (<see cref="ScriptEngine.ReleaseRealm"/>): <see cref="Run"/>
+    /// then does nothing, so the host may drop the job without running it.
+    /// </summary>
+    public bool IsDiscarded => JobRealm is { IsReleased: true };
+
+    /// <summary>The realm of the function the job calls, when it calls one (HTML's job realm).</summary>
+    internal Realm? JobRealm { get; init; }
+
     /// <summary>The job's number: jobs are numbered in the order the engine queues them, from 0.</summary>
     public int Id { get; }
 
@@ -141,9 +150,9 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
 
     internal bool Tracks => rec.Replaying ? rec.TracksRejections : inner!.TracksRejections;
 
-    internal void Enqueue(Realm realm, HostJobKind kind, Action action)
+    internal void Enqueue(Realm realm, HostJobKind kind, Action action, Realm? jobRealm)
     {
-        var job = new HostJob(engine, _nextId++, engine.JsRealmOf(realm), kind, action) { AllocationBudget = engine.AgentInternal.AllocationBudget };
+        var job = new HostJob(engine, _nextId++, ScriptEngine.JsRealmOf(realm), kind, action) { AllocationBudget = engine.AgentInternal.AllocationBudget, JobRealm = jobRealm };
         if (rec.Replaying)
         {
             rec.PendingJobs[job.Id] = job;
@@ -161,7 +170,7 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
     internal void EnqueueModuleLoad(Realm realm, long requestId, Action action)
     {
         // Loads are numbered by their request, which a replay's log carries as LoadDone; they take no number from the promise jobs.
-        var job = new HostJob(engine, checked((int)requestId), engine.JsRealmOf(realm), HostJobKind.ModuleLoad, action);
+        var job = new HostJob(engine, checked((int)requestId), ScriptEngine.JsRealmOf(realm), HostJobKind.ModuleLoad, action);
         if (!rec.Replaying)
         {
             inner!.EnqueueModuleLoadJob(job);
@@ -172,7 +181,7 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
     {
         // The function reaches the host here, so it is numbered whether or not a host is present.
         rec.Register(JsValue.FromObject(callback));
-        object? data = rec.Replaying ? null : inner!.MakeJobCallback(callback, engine.JsRealmOf(realm)!);
+        object? data = rec.Replaying ? null : inner!.MakeJobCallback(callback, ScriptEngine.JsRealmOf(realm)!);
         return new HostJobCallback(callback, data);
     }
 
@@ -182,18 +191,7 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
 
 public sealed partial class ScriptEngine
 {
-    internal JsRealm? JsRealmOf(Realm realm)
-    {
-        foreach (JsRealm r in _realms)
-        {
-            if (ReferenceEquals(r.Inner, realm))
-            {
-                return r;
-            }
-        }
-
-        return null;
-    }
+    internal static JsRealm? JsRealmOf(Realm realm) => realm.HostRealm;
 
     /// <summary>
     /// Runs a job a host that owns the job queue (<see cref="IJsJobQueueHost"/>) was handed. It is an entry call like
@@ -224,6 +222,13 @@ public sealed partial class ScriptEngine
         }
 
         job.HasRun = true;
+        if (job.IsDiscarded)
+        {
+            // Nothing runs and nothing is logged, so a replay, which never asks for the job, stays in step.
+            _recorder.PendingJobs.Remove(job.Id);
+            return;
+        }
+
         if (job.Kind == HostJobKind.ModuleLoad)
         {
             // The delivery writes its own LoadDone entry, as when the engine's own pump delivers it.

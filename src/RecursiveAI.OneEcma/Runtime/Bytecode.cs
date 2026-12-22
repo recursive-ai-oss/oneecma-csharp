@@ -332,6 +332,9 @@ internal sealed class FunctionCode
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
 
+    /// <summary>Set once the engine has this code in its list of codes to sweep when a realm is released.</summary>
+    internal bool Tracked;
+
     internal Instr[] Ops = [];
     internal int[] SpanStart = [];
 
@@ -652,6 +655,11 @@ internal sealed class Frame
         if (charge)
         {
             Agent.CurrentOrNull?.Alloc(FrameBytes + (16L * (slots - code.BindingLocals)));
+        }
+
+        if (!code.Tracked)
+        {
+            Agent.CurrentOrNull?.Track(code);
         }
 
         Code = code;

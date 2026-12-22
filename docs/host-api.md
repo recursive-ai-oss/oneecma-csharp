@@ -70,6 +70,39 @@ Realms are numbered in creation order (the engine's first realm is 0), and every
 realms, including a host calling a function of one realm with a function of another. Create the realms a page starts with in
 `ScriptEngineOptions.Configure`; a realm created while script runs (an iframe element) is recorded as a call and replays.
 
+### Releasing a realm
+
+A frame that is removed or navigates should not stay in memory until the engine goes. `engine.ReleaseRealm(realm)` drops everything the engine
+holds of it: global, built-ins, module map, compiled code, inline caches, pooled frames, queued jobs and `Atomics.waitAsync` waiters.
+
+```csharp
+JsRealm frame = engine.CreateRealm();
+frame.Evaluate(frameScript, "frame.js");
+// The frame element is removed, perhaps by a script of the frame itself, through a host function.
+engine.ReleaseRealm(frame);
+frame = null;   // drop the host's own references too: the JsRealm, its Global, values and HostJobs
+```
+
+- **Objects stay usable.** What another realm or the host still references works as before: properties, calls (`JsRealm.Call` too), the
+  realm's own `eval` and `Function`, and errors thrown from them, with the same messages and stacks. Script on the stack runs to its end,
+  also when it released its own realm.
+- **Its jobs never run**, as for a document that is not fully active (HTML skips them; ECMA-262 9.5 leaves the host to schedule jobs).
+  A job's realm is that of the function it calls, so a page's handler on a frame's promise still runs, and a frame's handler on a page's
+  promise does not. Dropped: queued and later promise reactions and `await` continuations, thenable jobs, `FinalizationRegistry`
+  callbacks, module loads not yet delivered. A promise that waits on one of them stays pending, so a page function that awaits inside the
+  released realm's async function never resumes. A `HostJob` the host already holds says `IsDiscarded` and does nothing when run; drop it.
+  Reactions the host registered with `JsPromise.OnSettled` are the host's and still run.
+- **The `JsRealm`** still creates values, errors and platform objects and makes calls (host members of surviving objects need that), and
+  `IsReleased` is true. Its `Evaluate` methods throw `InvalidOperationException`: a released realm takes no new source from the host.
+- The main realm cannot be released (`ArgumentException`). Releasing twice does nothing. The realm's number is not used again.
+- The allocation limit counts what was requested, so releasing gives nothing back.
+
+What can still keep a released realm in memory: a reference from another realm or from the host (including a `HostJob`,
+`ModuleLoadRequest` or `JsRealm`, and `HostData` or platform objects that point at it); a host task that has not completed and will settle
+one of its promises; until `ClearKeptObjects`, a `WeakRef` target in an engine whose host owns the job queue; and an inline cache that
+script fills by using one of its objects after the release, until the site sees something else or another realm is released. A realm made
+by script alone (`$262.createRealm`) has no `JsRealm` to release.
+
 ## Objects that cross, and replay
 
 Every object or function that reaches .NET (a host function's receiver and arguments, the result of `Get`, `Call`, `Construct`, `Evaluate`

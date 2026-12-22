@@ -65,6 +65,9 @@ internal sealed class SharedWaiter
 
     internal Agent Agent { get; }
 
+    /// <summary>The realm that began the wait.</summary>
+    internal Realm? Realm { get; init; }
+
     /// <summary>The promise of an Atomics.waitAsync waiter; null for a blocking Atomics.wait.</summary>
     internal PromiseObject? Promise { get; }
 

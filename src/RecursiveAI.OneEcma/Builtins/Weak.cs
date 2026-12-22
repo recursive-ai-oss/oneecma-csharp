@@ -302,7 +302,7 @@ internal sealed class FinalizationRegistryObject : JsObject
         }
 
         _cleanupQueued = true;
-        agent.EnqueueJob(() => RunCleanup(agent), cleanup: true);
+        agent.EnqueueJob(() => RunCleanup(agent), ScriptEngine.RealmOfCallee(JsValue.FromObject(Callback)), cleanup: true);
     }
 
     private void RunCleanup(Agent agent)

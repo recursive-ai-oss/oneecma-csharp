@@ -30,6 +30,9 @@ internal sealed class Reaction
     internal HostJobCallback? FulfilledJob;
     internal HostJobCallback? RejectedJob;
 
+    /// <summary>For native handlers, the realm that was running when they were registered: the realm of the job that calls them.</summary>
+    internal Realm? NativeRealm;
+
     /// <summary>Bytes billed when this reaction was made; given back when it fires.</summary>
     internal int Charged;
 
@@ -148,7 +151,7 @@ internal static class Promises
             {
                 rej.Call(default, [e.Value]);
             }
-        });
+        }, ScriptEngine.RealmOfCallee(then));
     }
 
     internal static void Fulfill(PromiseObject p, JsValue v)
@@ -194,7 +197,9 @@ internal static class Promises
 
     private static void EnqueueReaction(Reaction r, JsValue arg, bool fulfilled)
     {
-        Agent.Current.EnqueueJob(() => RunReaction(r, arg, fulfilled));
+        // HTML's job realm: the realm of the function the job calls; a reaction with no handler runs no script and has none.
+        Realm? jobRealm = (fulfilled ? r.NativeFulfilled : r.NativeRejected) is not null ? r.NativeRealm : ScriptEngine.RealmOfCallee(fulfilled ? r.OnFulfilled : r.OnRejected);
+        Agent.Current.EnqueueJob(() => RunReaction(r, arg, fulfilled), jobRealm);
     }
 
     /// <summary>PromiseReactionJob (27.2.2.1).</summary>
@@ -203,7 +208,18 @@ internal static class Promises
         Agent.CurrentOrNull?.Release(r.Charged, r.ChargedTo);
         if (fulfilled ? r.NativeFulfilled is not null : r.NativeRejected is not null)
         {
-            (fulfilled ? r.NativeFulfilled : r.NativeRejected)!(arg);
+            Agent agent = Agent.Current;
+            Realm saved = agent.Realm;
+            agent.Realm = r.NativeRealm ?? saved;
+            try
+            {
+                (fulfilled ? r.NativeFulfilled : r.NativeRejected)!(arg);
+            }
+            finally
+            {
+                agent.Realm = saved;
+            }
+
             return;
         }
 
@@ -266,10 +282,13 @@ internal static class Promises
     }
 
     /// <summary>Await's continuation: PerformPromiseThen with native handlers and no result capability.</summary>
-    internal static void ThenNative(PromiseObject p, Action<JsValue> ok, Action<JsValue> err)
+    internal static void ThenNative(PromiseObject p, Action<JsValue> ok, Action<JsValue> err) => ThenNative(Agent.CurrentOrNull?.Realm, p, ok, err);
+
+    /// <summary>A null <paramref name="realm"/> is for the host's own reactions, which are told of the outcome whatever is released.</summary>
+    internal static void ThenNative(Realm? realm, PromiseObject p, Action<JsValue> ok, Action<JsValue> err)
     {
         Agent.CurrentOrNull?.Alloc(ReactionBytes);
-        AddReaction(p, new Reaction { NativeFulfilled = ok, NativeRejected = err, Charged = ReactionBytes, ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0 });
+        AddReaction(p, new Reaction { NativeRealm = realm, NativeFulfilled = ok, NativeRejected = err, Charged = ReactionBytes, ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0 });
     }
 
     private static void AddReaction(PromiseObject p, Reaction r)

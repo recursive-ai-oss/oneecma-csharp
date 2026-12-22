@@ -308,6 +308,8 @@ internal sealed class Recorder
         }
     }
 
+    internal void ForgetNumberedReceiver() => _numberedReceiver = null;
+
     // The last receiver found to have a number already; objects keep their number, so it is not looked at again.
     private object? _numberedReceiver;
 
@@ -442,7 +444,7 @@ internal sealed class Recorder
                 return;
             }
 
-            OpCodec.Write(this, OpKind.WriteBytes, new OpArgs { Realm = Engine!.IndexOf(Agent.Current.Realm), A = JsValue.FromObject(o), Data = new ReadOnlyMemory<byte>(data, start, count) });
+            OpCodec.Write(this, OpKind.WriteBytes, new OpArgs { Realm = ScriptEngine.IndexOf(Agent.Current.Realm), A = JsValue.FromObject(o), Data = new ReadOnlyMemory<byte>(data, start, count) });
             WriteCallbackEnd(false);
         }
     }

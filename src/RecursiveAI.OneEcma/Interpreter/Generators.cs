@@ -259,7 +259,7 @@ internal static class Generators
         catch (JsException e)
         {
             JsValue err = e.Value;
-            Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, err));
+            Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, err), r);
             return;
         }
 

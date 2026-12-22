@@ -119,11 +119,39 @@ public sealed partial class JsRealm
         Engine = engine;
         _realm = realm;
         realm.HostRealm ??= this;
-        Index = index;
+        _index = index;
     }
 
     /// <summary>The realm's number: 0 for the engine's main realm, then in creation order. The record log names realms by it.</summary>
-    internal int Index { get; }
+    internal int Index
+    {
+        get
+        {
+            // A released realm has no slot in the engine's list; the call that is about to name it keeps it findable until it ends.
+            if (_realm.IsReleased)
+            {
+                Engine.KeepReleased(this);
+            }
+
+            return _index;
+        }
+    }
+
+    private readonly int _index;
+
+    /// <summary>The number, for the engine's own look-ups, which must not count as naming the realm.</summary>
+    internal int Number => _index;
+
+    /// <summary>True once <see cref="ScriptEngine.ReleaseRealm"/> has released this realm.</summary>
+    public bool IsReleased => _realm.IsReleased;
+
+    private void RequireNotReleased()
+    {
+        if (_realm.IsReleased)
+        {
+            throw new InvalidOperationException("The realm was released: it takes no new source from the host.");
+        }
+    }
 
     internal Realm Inner => _realm;
 
@@ -145,6 +173,7 @@ public sealed partial class JsRealm
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         RequireReady("Evaluate");
+        RequireNotReleased();
         return Engine.EvaluateFrom(this, source, fileName, cancellationToken);
     }
 
@@ -159,6 +188,7 @@ public sealed partial class JsRealm
     public JsValue Evaluate(PreparedSource script, CancellationToken cancellationToken = default)
     {
         RequireReady("Evaluate");
+        RequireNotReleased();
         return Engine.EvaluateFrom(this, script, cancellationToken);
     }
 
@@ -175,6 +205,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(source);
         RequireReady("Evaluate");
+        RequireNotReleased();
         if (Index == 0)
         {
             return Engine.Evaluate(program, source, cancellationToken);
