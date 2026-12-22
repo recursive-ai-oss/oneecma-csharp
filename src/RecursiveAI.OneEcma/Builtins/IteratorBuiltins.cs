@@ -48,6 +48,29 @@ internal static partial class Builtins
             && !d.IsAccessor && d.Value.Ref is NativeFunction nf && ReferenceEquals(nf.Fn, ArrayIteratorNextFn);
     }
 
+    /// <summary>
+    /// One step of an array iterator over an element an array holds in its dense store, without the result object that
+    /// <c>next()</c> would make for the loop to read and drop. Nothing can observe the difference: reading such an element runs no
+    /// code and cannot throw. Anything else (a hole, the end, another <c>next</c> or target) is left to the call.
+    /// </summary>
+    internal static bool TryStepDense(JsValue next, JsObject iterator, out JsValue value)
+    {
+        if (iterator is ArrayIteratorObject { Target: JsArray { Dense: { } dense } array, Kind: not IterEntries } it
+            && next.Ref is NativeFunction nf && ReferenceEquals(nf.Fn, ArrayIteratorNextFn) && it.Index < array.Count)
+        {
+            int i = (int)it.Index;
+            value = it.Kind == IterKeys ? Ops.Num(i) : dense[i];
+            if (!value.IsHole)
+            {
+                it.Index = i + 1;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
     /// <summary>%ArrayIteratorPrototype%.next (23.1.5.2.1), the body of the CreateArrayIterator closure (23.1.5.1).</summary>
     private static JsValue ArrayIteratorNext(JsValue t, ReadOnlySpan<JsValue> a, JsObject? nt)
     {

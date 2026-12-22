@@ -41,3 +41,21 @@ public sealed class ForInReuseTests
         Assert.Equal(expected, engine.ToDisplayString(engine.Evaluate(source, "forin.js", TestContext.Current.CancellationToken)));
     }
 }
+
+/// <summary>A loop over an array reads its elements without the iterator's result objects, with the same outcome.</summary>
+public sealed class DenseArrayIterationTests
+{
+    [Theory]
+    [InlineData("var a = [1,2,3], s = ''; for (var x of a) { s += x; if (a.length < 5) a.push(x + 3) } s", "12345")]
+    [InlineData("var a = [1,2,3,4], s = ''; for (var x of a) { s += x; a.length = 2 } s", "12")]
+    [InlineData("var a = [1,,3], s = ''; Array.prototype[1] = 'p'; for (var x of a) s += x; delete Array.prototype[1]; s", "1p3")]
+    [InlineData("var s = ''; for (var k of [7,,7].keys()) s += k; s", "012")]
+    [InlineData("var [a, b, c = 'd'] = [1, , ]; a + ':' + b + ':' + c", "1:undefined:d")]
+    [InlineData("var i = [1,2,3].values(), s = ''; for (var x of i) { s += x; break } for (var y of i) s += '+' + y; s", "1+2+3")]
+    [InlineData("var it = Object.getPrototypeOf([].values()), next = it.next, n = 0; it.next = function () { n++; return next.call(this) }; for (var x of [1,2]) ; it.next = next; String(n)", "3")]
+    public void ReadsWhatTheIteratorWould(string source, string expected)
+    {
+        var engine = new ScriptEngine();
+        Assert.Equal(expected, engine.ToDisplayString(engine.Evaluate(source, "forof.js", TestContext.Current.CancellationToken)));
+    }
+}

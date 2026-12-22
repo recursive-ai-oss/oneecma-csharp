@@ -584,6 +584,12 @@ internal static partial class Vm
                         }
 
                         var it = (JsObject)st[sp - 2].Ref!;
+                        if (Builtins.TryStepDense(st[sp - 1], it, out JsValue element))
+                        {
+                            st[sp++] = element;
+                            break;
+                        }
+
                         JsValue r = Ops.Call(st[sp - 1], JsValue.FromObject(it));
                         if (r.Ref is not JsObject ro)
                         {
@@ -611,6 +617,12 @@ internal static partial class Vm
                         }
 
                         var it = (JsObject)st[sp - 2].Ref!;
+                        if (Builtins.TryStepDense(st[sp - 1], it, out JsValue element))
+                        {
+                            st[sp++] = element;
+                            break;
+                        }
+
                         JsValue r;
                         try
                         {
