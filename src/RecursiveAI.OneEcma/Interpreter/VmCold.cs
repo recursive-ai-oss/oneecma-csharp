@@ -283,7 +283,7 @@ internal static partial class Vm
                         JsValue k = st[sp - 1];
                         if (o.Ref is not JsObject io)
                         {
-                            throw Errors.Type("Cannot use 'in' operator to search for '" + (k.IsSymbol ? k.ToString() : Ops.ToStr(k)) + "' in " + (o.IsString ? o.AsString : Ops.DisplayValue(o)));
+                            throw InNonObject(k, o);
                         }
 
                         st[sp - 1] = JsValue.FromBoolean(io.HasProperty(Ops.ToPropertyKey(k)));
@@ -796,4 +796,8 @@ internal static partial class Vm
 
         return (sp, pc);
     }
+
+    /// <summary>The error for <c>in</c> on a value that is not an object (ECMA-262 13.10.1).</summary>
+    private static JsException InNonObject(JsValue k, JsValue o) =>
+        Errors.Type("Cannot use 'in' operator to search for '" + (k.IsSymbol ? k.ToString() : Ops.ToStr(k)) + "' in " + (o.IsString ? o.AsString : Ops.DisplayValue(o)));
 }
