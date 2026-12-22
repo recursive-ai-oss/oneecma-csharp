@@ -1,16 +1,27 @@
 using System.Text;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
-using RecursiveAI.OneEcma.TypeScript;
-using TsParser = RecursiveAI.OneEcma.TypeScript.Syntax.Parser;
 
 namespace RecursiveAI.OneEcma.Cli;
+
+/// <summary>Another language the loop can take in place of JavaScript.</summary>
+internal interface IReplLanguage
+{
+    /// <summary>True when more text could still complete the input.</summary>
+    bool IsIncomplete(string source);
+
+    /// <summary>Runs one entry and returns its value.</summary>
+    JsValue Evaluate(string source, string name);
+
+    /// <summary>Writes the report of an exception that is this language's own; false for any other.</summary>
+    bool TryReport(Exception error, TextWriter output, RenderOptions render);
+}
 
 /// <summary>
 /// The read-eval-print loop. Input that stops in the middle of a construct (an open brace, bracket, string or template) continues on
 /// the next line under a <c>... </c> prompt. <c>await</c> works at the top level: when a line only parses inside an async function, it
 /// runs as one, so a <c>const</c> or <c>let</c> declared that way is local to that line. Errors print as the same reports <c>run</c> prints.
-/// With a TypeScript runner each entry is a script of that runner, so declarations carry over.
+/// With another <see cref="IReplLanguage"/>, entries are in that language.
 /// Commands: <c>.help</c>, <c>.exit</c>, <c>.clear</c> (drops a half-typed entry).
 /// </summary>
 internal sealed class Repl
@@ -24,10 +35,10 @@ internal sealed class Repl
     private readonly TextWriter _err;
     private readonly RenderOptions _render;
     private readonly bool _showPrompt;
-    private readonly TypeScriptRunner? _typeScript;
+    private readonly IReplLanguage? _language;
     private int _entry;
 
-    internal Repl(ScriptEngine engine, TextReader input, TextWriter output, TextWriter error, bool ansi, bool showPrompt, TypeScriptRunner? typeScript = null)
+    internal Repl(ScriptEngine engine, TextReader input, TextWriter output, TextWriter error, bool ansi, bool showPrompt, IReplLanguage? language = null)
     {
         _engine = engine;
         _in = input;
@@ -35,7 +46,7 @@ internal sealed class Repl
         _err = error;
         _render = new RenderOptions { Ansi = ansi };
         _showPrompt = showPrompt;
-        _typeScript = typeScript;
+        _language = language;
     }
 
     /// <summary>Runs until <c>.exit</c> or the end of the input; returns the process exit code (0).</summary>
@@ -99,7 +110,7 @@ internal sealed class Repl
                 continue;
             }
 
-            if (_typeScript is null ? IsIncomplete(source) : IsIncompleteTypeScript(source))
+            if (_language?.IsIncomplete(source) ?? IsIncomplete(source))
             {
                 continue;
             }
@@ -138,13 +149,6 @@ internal sealed class Repl
         return true;
     }
 
-    private static bool IsIncompleteTypeScript(string source)
-    {
-        var errors = TsParser.Parse("repl.ts", source).Diagnostics;
-        int end = source.TrimEnd().Length;
-        return errors.Count > 0 && errors.All(d => d.Span.Start >= end || d.Message.StartsWith("Unterminated template", StringComparison.Ordinal));
-    }
-
     private static string Wrap(string source, bool asExpression) =>
         asExpression ? "(async () => (\n" + source + "\n))()" : "(async () => {\n" + source + "\n})()";
 
@@ -154,9 +158,9 @@ internal sealed class Repl
         try
         {
             JsValue result;
-            if (_typeScript is not null)
+            if (_language is not null)
             {
-                result = _typeScript.RunScript(source, name + ".ts").Value;
+                result = _language.Evaluate(source, name);
             }
             else if (ScriptEngine.Check(source, new ParseOptions { FileName = name }).Count == 0)
             {
@@ -180,10 +184,6 @@ internal sealed class Repl
                 _out.WriteLine(Inspect(result));
             }
         }
-        catch (TypeScriptException e)
-        {
-            _err.Write(DiagnosticRenderer.RenderAll(e.Diagnostics, _render));
-        }
         catch (JsException e)
         {
             _err.Write(e.Report is { } r ? DiagnosticRenderer.Render(r, _render) : e.Message + "\n");
@@ -191,6 +191,9 @@ internal sealed class Repl
         catch (JsLimitException e)
         {
             _err.Write(e.Report is { } r ? DiagnosticRenderer.Render(r, _render) : e.Message + "\n");
+        }
+        catch (Exception e) when (_language?.TryReport(e, _err, _render) == true)
+        {
         }
     }
 

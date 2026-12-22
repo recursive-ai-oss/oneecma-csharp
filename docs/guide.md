@@ -123,17 +123,28 @@ The same reports are available as versioned JSON ([diagnostic-json.md](diagnosti
 ## The command line
 
 ```
-oneecma run [--module] [--locals] [--compact] [--types report|require|skip] <file>
+oneecma run [--module] [--check] [--locals] [--compact] [--mode fast|friendly] <file>
                                          run a script; report on stderr and exit status 1 on an uncaught error;
                                          --locals adds the bindings of each frame (`= locals in f: a = 1, ...`);
                                          --compact prints the short report
 oneecma check [--module] [--compact] [--format text|json] [--source-map <map>] [--repair [--out <path>]] <file>
-oneecma repl [--ts]                      multi-line input, top-level await, .exit; --ts takes TypeScript
+oneecma repl [--ts] [--mode fast|friendly]
+                                         multi-line input, top-level await, .exit; --ts (preview) takes TypeScript
 ```
 
 `check` parses and runs the early errors only.
 
-`.ts` and `.mts` files are TypeScript. `run` loads them as modules, so they can import each other and `.js` files (`./x`, `./x.ts`, `./x.js` meaning `x.ts`, or a directory's `index.ts`); `.js` files run with `--module` can import `.ts` files too. Type errors are reported as warnings and the program runs: `--types require` stops on them and `--types skip` does not check at all. `check` type checks a `.ts` file and everything it imports, and fails on any error. `.tsx` is not supported. Colour is used only on a terminal and never when `NO_COLOR` is set; `--format json` writes the JSON report to stdout.
+### TypeScript files
+
+`.ts` and `.mts` files are TypeScript. `run` erases their types ([typescript.md](typescript.md)) and runs them as modules. **Nothing is type checked and no type error is ever printed.** They can import each other and `.js` files (`./x`, `./x.ts`, `./x.js` meaning `x.ts`, or a directory's `index.ts`), and `.js` files run with `--module` can import `.ts` files. Reports show the lines of the file as you wrote it.
+
+Erasing keeps every import that does not say `type`, so import a type with `import type { User } from './types'` (or `import { type User, load } ...`); a plain import of a type fails to link. Syntax that needs generated code (`enum`, namespaces that contain values, constructor parameter properties, `export =`, `import x = require()`, `<T>x` casts, parameter decorators) is refused with a report before the file runs.
+
+`check` erases the types of the one file it is given and reports what cannot be erased or does not parse. It reads no imports and reports no type errors. `--source-map` and `--repair` are for JavaScript only.
+
+**Type checking (preview).** `run --check` type checks the program and everything it imports with the TypeScript package ([typescript-package.md](typescript-package.md)), reports type errors as warnings and runs it anyway. It also runs `enum`, namespaces and parameter properties. It is a preview: the checker still reports errors in code that is correct, and misses some real ones. On a JavaScript file it needs `--module` (it then checks the `.ts` files the program imports); without it there is nothing to check, and the command says so and exits with status 2. `repl --ts` (also a preview) takes TypeScript and checks each entry.
+
+`.tsx` is not supported. Colour is used only on a terminal and never when `NO_COLOR` is set; `--format json` writes the JSON report to stdout.
 
 `--compact` (also `RenderOptions.Compact`) is for readers with limited context, such as language models: headline, `-->` location, the source line with its underline and label, the origin label when the value's source is known, the single most useful `help:`, and a one-line stack only when there is more than one frame. Blank gutter lines, `...` separators, extra helps and notes, locals and source-line context are dropped, and long lines are cut to about 100 columns.
 

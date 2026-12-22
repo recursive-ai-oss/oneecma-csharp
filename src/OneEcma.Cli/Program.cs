@@ -3,18 +3,19 @@ using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.SourceMaps;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.Text;
-using RecursiveAI.OneEcma.TypeScript;
 
 namespace RecursiveAI.OneEcma.Cli;
 
 internal static class Program
 {
     private const string UsageText =
-        "usage: oneecma run [--module] [--locals] [--compact] [--mode fast|friendly] [--types report|require|skip] <file>\n" +
+        "usage: oneecma run [--module] [--check] [--locals] [--compact] [--mode fast|friendly] <file>\n" +
         "       oneecma check [--module] [--compact] [--format text|json] [--source-map <map>] [--repair [--out <path>]] <file>\n" +
         "       oneecma repl [--ts] [--mode fast|friendly]     (multi-line input, top-level await, .exit)\n" +
-        ".ts and .mts files are TypeScript: run treats them as modules and reports type errors without stopping (--types require stops,\n" +
-        "--types skip does not check); check type checks them and the files they import.\n" +
+        ".ts and .mts files are TypeScript. run erases the types and runs the file as a module, without type checking; check erases\n" +
+        "them and checks the syntax of that one file (--source-map and --repair are for JavaScript only).\n" +
+        "--check (preview) makes run type check the program first; type errors are reported and it still runs.\n" +
+        "--ts (preview) makes repl take TypeScript, type checking each entry.\n" +
         "--mode picks how script runs (default fast); reports are the same in both. check only parses, so it accepts and ignores it.\n";
 
     private static int Check(ScriptEngine engine, string[] args)
@@ -70,7 +71,7 @@ internal static class Program
             return Usage();
         }
 
-        if (TypeScriptCli.IsTypeScript(path))
+        if (FileHost.IsTypeScript(path))
         {
             return repair || mapPath is not null ? Usage() : CheckTypeScript(path, compact, json);
         }
@@ -139,16 +140,12 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>Erases the types of one file and reports what cannot be erased or does not parse; imported files are not read.</summary>
     private static int CheckTypeScript(string path, bool compact, bool json)
     {
-        string full = Path.GetFullPath(path);
-        if (!File.Exists(full))
-        {
-            throw new FileNotFoundException($"Could not find file '{full}'.");
-        }
-
+        string source = File.ReadAllText(path);
+        TypeStripResult result = ScriptEngine.StripTypes(source, new TypeStripOptions { FileName = path });
         var render = Rendering(locals: false, compact);
-        TypeScriptResult result = TypeScriptCli.NewRunner(ExecutionMode.Fast, TypeCheckMode.Require, render).Check(full);
         if (json)
         {
             Console.Out.WriteLine(DiagnosticJson.Render(result.Diagnostics, [], null));
@@ -156,9 +153,19 @@ internal static class Program
         else if (result.Diagnostics.Count > 0)
         {
             Console.Error.Write(DiagnosticRenderer.RenderAll(result.Diagnostics, render));
+            SuggestCheck(result.Diagnostics, path, module: false);
         }
 
         return result.Success ? 0 : 1;
+    }
+
+    // Type checked code is lowered from its syntax tree, so it can run what erasing alone cannot.
+    private static void SuggestCheck(IReadOnlyList<Diagnostic> refusals, string path, bool module)
+    {
+        if (refusals.All(d => d.Code is "ts-enum" or "ts-namespace" or "ts-parameter-property" or "ts-angle-cast" or "ts-export-assignment"))
+        {
+            Console.Error.WriteLine($"oneecma: `oneecma run --check {(module ? "--module " : "")}{path}` can run it (type checking is a preview)");
+        }
     }
 
     private static RenderOptions Rendering(bool locals, bool compact)
@@ -212,12 +219,12 @@ internal static class Program
 
     private static string? ReadFile(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
-    private static int Run(ScriptEngine engine, ExecutionMode mode, string[] args)
+    private static int Run(ScriptEngine engine, FileHost host, ExecutionMode mode, string[] args)
     {
         bool module = false;
         bool locals = false;
         bool compact = false;
-        TypeCheckMode? types = null;
+        bool check = false;
         string? path = null;
         for (int i = 1; i < args.Length; i++)
         {
@@ -226,8 +233,8 @@ internal static class Program
                 case "--module":
                     module = true;
                     break;
-                case "--types" when i + 1 < args.Length && args[i + 1] is "report" or "require" or "skip":
-                    types = args[++i] switch { "require" => TypeCheckMode.Require, "skip" => TypeCheckMode.Skip, _ => TypeCheckMode.Report };
+                case "--check":
+                    check = true;
                     break;
                 case "--locals":
                     locals = true;
@@ -251,24 +258,36 @@ internal static class Program
             return Usage();
         }
 
-        var render = Rendering(locals, compact);
-        bool typeScript = TypeScriptCli.IsTypeScript(path);
+        bool typeScript = FileHost.IsTypeScript(path);
+        if (check && !typeScript && !module)
+        {
+            // A classic script imports nothing statically, so there would be nothing to check; saying nothing would look like a pass.
+            Console.Error.WriteLine("oneecma: --check type checks TypeScript: give it a .ts or .mts file, or --module with a JavaScript file that imports one");
+            return 2;
+        }
 
-        // A module graph may reach .ts files from JavaScript, so it loads through the runner too; a graph without any never builds the type library.
-        TypeScriptRunner? runner = typeScript || module ? TypeScriptCli.NewRunner(mode, types ?? TypeCheckMode.Report, render) : null;
-        engine = runner?.Engine ?? engine;
-        DefineConsole(engine);
+        var render = Rendering(locals, compact);
+        if (!check)
+        {
+            DefineConsole(engine);
+        }
+
         try
         {
-            if (runner is not null)
+            string? full = typeScript || check ? Path.GetFullPath(path) : null;
+            if (full is not null && !File.Exists(full))
             {
-                string full = Path.GetFullPath(path);
-                if (!File.Exists(full))
-                {
-                    throw new FileNotFoundException($"Could not find file '{full}'.");
-                }
+                throw new FileNotFoundException($"Could not find file '{full}'.");
+            }
 
-                runner.RunModule(full);
+            if (check)
+            {
+                return TypeScriptCli.Run(full!, mode, render, DefineConsole) ? 0 : 1;
+            }
+
+            if (module || typeScript)
+            {
+                engine.EvaluateModule(Path.GetFullPath(path));
             }
             else
             {
@@ -277,14 +296,21 @@ internal static class Program
 
             return 0;
         }
-        catch (TypeScriptException e)
+        catch (JsException e) when (host.Refusal(e.Message) is { } refusals)
         {
-            Console.Error.Write(DiagnosticRenderer.RenderAll(e.Diagnostics, render));
+            Console.Error.Write(DiagnosticRenderer.RenderAll(refusals, render));
+            SuggestCheck(refusals, path, module && !typeScript);
             return 1;
         }
         catch (JsException e)
         {
             Console.Error.Write(e.Report is { } r ? DiagnosticRenderer.Render(r, render) : e.Message);
+            // A type imported without `import type` survives erasing and is then missing from the module it names.
+            if (!check && e.Message.Contains("does not provide an export named", StringComparison.Ordinal) && host.ErasedTypes)
+            {
+                Console.Error.WriteLine("oneecma: erasing keeps a plain import; import a type with `import type`, or run with --check");
+            }
+
             return 1;
         }
         catch (JsLimitException e)
@@ -302,10 +328,14 @@ internal static class Program
     private static int RunRepl(ScriptEngine engine, ExecutionMode mode, bool typeScript)
     {
         var render = Rendering(locals: false, compact: false);
-        TypeScriptRunner? runner = typeScript ? TypeScriptCli.NewRunner(mode, TypeCheckMode.Report, render) : null;
-        engine = runner?.Engine ?? engine;
+        IReplLanguage? language = null;
+        if (typeScript)
+        {
+            (engine, language) = TypeScriptCli.NewRepl(mode, render);
+        }
+
         DefineConsole(engine);
-        return new Repl(engine, Console.In, Console.Out, Console.Error, render.Ansi, !Console.IsInputRedirected, runner).Run();
+        return new Repl(engine, Console.In, Console.Out, Console.Error, render.Ansi, !Console.IsInputRedirected, language).Run();
     }
 
     /// <summary>Removes <c>--mode fast|friendly</c> from the arguments wherever it stands; false when its value is missing or unknown.</summary>
@@ -356,13 +386,14 @@ internal static class Program
             return Usage();
         }
 
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = new FileHost(), Mode = mode });
+        var host = new FileHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Mode = mode });
         try
         {
             switch (args[0])
             {
                 case "run" when args.Length >= 2:
-                    return Run(engine, mode, args);
+                    return Run(engine, host, mode, args);
                 case "check" when args.Length >= 2:
                     return Check(engine, args);
                 case "repl" when args.Length == 1 || (args.Length == 2 && args[1] == "--ts"):
