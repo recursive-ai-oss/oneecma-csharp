@@ -284,7 +284,7 @@ internal sealed class Recorder
         // Scalars are screened out with checks against sealed types first: the test for "is an object" is a call, and most receivers repeat.
         bool needed = false;
         object? receiver = thisValue.Ref;
-        if (!ReferenceEquals(receiver, _numberedReceiver) && receiver is not (null or Tag or string) && receiver is JsObject ro)
+        if (!ReferenceEquals(receiver, _numberedReceiver) && receiver is not (null or string) && receiver is JsObject ro)
         {
             if (ro.RecordId == 0)
             {
@@ -299,7 +299,7 @@ internal sealed class Recorder
         for (int i = 0; i < args.Length && !needed; i++)
         {
             object? r = args[i].Ref;
-            needed = r is not (null or Tag or string) && r is JsObject { RecordId: 0 };
+            needed = r is not (null or string) && r is JsObject { RecordId: 0 };
         }
 
         if (needed)
@@ -592,7 +592,7 @@ internal sealed class Recorder
 
     internal void WriteHostCallValue(HostCalls.Site site, JsValue result)
     {
-        if (!TaskStarted && !ForceOpaque && result.Ref is null or Tag or string && !result.IsHole && Log.TryHostScalar(site, result))
+        if (!TaskStarted && !ForceOpaque && result.Ref is null or string && !result.IsHole && Log.TryHostScalar(site, result))
         {
             return;
         }

@@ -39,20 +39,15 @@ internal static class Ops
 
     internal static bool ToBoolean(JsValue v)
     {
-        object? r = v.Ref;
-        if (ReferenceEquals(r, JsValue.TrueTag))
-        {
-            return true;
-        }
-
-        if (r is null || ReferenceEquals(r, JsValue.FalseTag) || ReferenceEquals(r, JsValue.NullTag))
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(r, JsValue.NumberTag))
+        if (v.IsNumber)
         {
             return !(v.Num == 0 || double.IsNaN(v.Num));
+        }
+
+        object? r = v.Ref;
+        if (r is null)
+        {
+            return v.IsTrue;
         }
 
         return r switch
@@ -115,7 +110,7 @@ internal static class Ops
 
         switch (v.Ref)
         {
-            case null:
+            case null when v.IsUndefined:
                 return double.NaN;
             case string s:
                 return NumberConv.StringToNumber(s);
@@ -128,7 +123,7 @@ internal static class Ops
             case JsObject:
                 return ToNumber(ToPrimitive(v, "number"));
             default:
-                return ReferenceEquals(v.Ref, JsValue.TrueTag) ? 1 : 0;
+                return v.IsTrue ? 1 : 0;
         }
     }
 
@@ -210,7 +205,7 @@ internal static class Ops
                 return s;
             case Rope rp:
                 return rp.Flatten();
-            case null:
+            case null when v.IsUndefined:
                 return "undefined";
             case JsSymbol:
                 throw Errors.Type("Cannot convert a Symbol value to a string");
@@ -224,7 +219,7 @@ internal static class Ops
                     return NumberToStr(v.Num);
                 }
 
-                return ReferenceEquals(v.Ref, JsValue.NullTag) ? "null" : ReferenceEquals(v.Ref, JsValue.TrueTag) ? "true" : "false";
+                return v.IsNull ? "null" : v.IsTrue ? "true" : "false";
         }
     }
 
@@ -255,7 +250,7 @@ internal static class Ops
         {
             case JsObject o:
                 return o;
-            case null:
+            case null when v.IsUndefined:
                 throw Errors.Type("Cannot convert undefined or null to object");
             case string s:
                 return new JsStringObject(r.StringPrototype, s);
@@ -385,7 +380,7 @@ internal static class Ops
             return b.Ref is BigInteger y && x == y;
         }
 
-        return ReferenceEquals(a.Ref, b.Ref);
+        return a.Ref is null ? b.Ref is null && a.SameSpecial(b) : ReferenceEquals(a.Ref, b.Ref);
     }
 
     internal static bool StrictEquals(JsValue a, JsValue b)
@@ -430,7 +425,7 @@ internal static class Ops
 
             if (a.IsBoolean && b.IsBoolean)
             {
-                return ReferenceEquals(a.Ref, b.Ref);
+                return a.IsTrue == b.IsTrue;
             }
 
             if (a.IsSymbol && b.IsSymbol)
@@ -1045,7 +1040,7 @@ internal static class Ops
     /// <summary>How V8 names a value in messages from built-ins and the iteration protocol: the type, then the value for primitives.</summary>
     internal static string KindText(JsValue v) => v.Ref switch
     {
-        null => "undefined",
+        null when v.IsUndefined => "undefined",
         JsSymbol => "symbol",
         BigInteger => "bigint",
         JsObject o => o.IsCallable ? "function" : "object",
@@ -1426,7 +1421,7 @@ internal static class Ops
     {
         switch (v.Ref)
         {
-            case null: return "undefined";
+            case null when v.IsUndefined: return "undefined";
             case string s: return "\"" + s + "\"";
             case Rope rp: return "\"" + rp.Flatten() + "\"";
             case JsSymbol sym: return sym.ToString();
