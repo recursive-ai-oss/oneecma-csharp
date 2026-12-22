@@ -14,6 +14,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **`JsRealm.TryGetErrorPosition`** reports where an error value was created, in original-text coordinates.
 - Record log tags 32 to 35 for tree and cell runs (additive).
 
+### Changed
+
+- **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

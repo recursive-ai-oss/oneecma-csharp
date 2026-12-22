@@ -28,6 +28,261 @@ Why a minified-bundle row on preact: jQuery needs a DOM to load, and preact is o
 - Inputs are fetched by `tools/bench-inputs/fetch.sh` at pinned versions with their SHA-256 and never committed. `tools/bench-inputs/run-suite.sh` runs the whole suite and the memory pass and samples the load average and the busiest processes every 20 s into a log.
 - The machine is shared. A timing run takes an exclusive benchmark lock on it, checked atomically at the start of the job, and is repeated if the load log shows an overlapping heavy job. The lock stops other benchmarks, not other people's small jobs, so the load log is part of the record.
 
+## Against other engines on larger programs (indicative)
+
+The page above times small scripts. This section compares the engine with Jint and Node on the Octane programs and on published npm bundles. The numbers are **indicative**: one run on a shared machine that other jobs were using, not an exclusive benchmark lease.
+
+Reproduce it on a Linux machine with the .NET SDK (about 10 minutes):
+
+```
+tools/bench-inputs/shootout.sh                      # everything
+tools/bench-inputs/shootout.sh --workloads vue,octane --engines node,oneecma
+tools/bench-inputs/profile.sh crypto vue            # perf self time of this engine's steady loop, after shootout.sh
+```
+
+**Method** (`bench/OneEcma.Shootout`):
+
+- Each workload is one plain script, assembled from the fetched files and a small driver, so every engine runs the same text. Each engine runs it in its own process with `TZ=UTC`.
+- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks. A failure or a timeout (45 s per process here) is a row saying so. `zlib` on this engine timed out in its second run: its first run finished correctly in 20-22 s.
+- *Cold* is engine creation, load and the first run, inside a fresh process: the median of 3 processes. It includes the runtime compiling the engine itself, and excludes process start.
+- *Steady* is the median run in one long-lived engine after at least 2 runs and 2 s of warm-up, measured for 3 s (at least 3 runs).
+- This engine runs in fast mode with recording on (the default) and its fuel and allocation limits lifted, because both are totals over the engine's lifetime. Jint runs with its defaults. `node-jitless` is Node with `--jitless`: a mature pure interpreter.
+- Peak memory is the process's high-water mark over the whole measurement, so engines that fit more runs into the time can show more.
+- Inputs, all run only and never committed: the Octane programs at commit 570ad1c; lodash 4.18.1, moment 2.31.0, date-fns 4.4.0, d3 7.9.2, three 0.188.0, mathjs 15.3.0, marked 18.4.2, highlight.js 11.13.0, preact 11.0.2, vue 3.5.48, react, react-dom 19.3.1 and scheduler 0.28.0. The UI libraries render into a small DOM stand-in (`workloads/dom.js`).
+
+**This run:** AMD Ryzen 9 7950X3D, 4 processors granted, Linux x64, load average (1 min) 11.1 before and 4.2 after; .NET SDK 10.0.403 / runtime 10.0.14, Jint 4.17.0, Node v24.22.1.
+
+**Cold: engine creation, load and first run (ms)**
+
+| Workload | node | node-jitless | jint | oneecma |
+|---|---:|---:|---:|---:|
+| richards | 4.8 | 5.6 | 252.4 | 154.5 |
+| deltablue | 4.0 | 5.7 | 268.4 | 157.1 |
+| crypto | 10.8 | 70.1 | 1358.6 | 743.6 |
+| raytrace | 9.7 | 21.6 | 619.6 | 376.9 |
+| earley-boyer | 17.9 | 43.0 | 1157.5 | 540.7 |
+| regexp | 38.1 | 76.0 | 1605.4 | 1042.5 |
+| splay | 53.1 | 106.3 | 1089.5 | 1109.0 |
+| navier-stokes | 16.5 | 58.9 | 931.9 | 431.6 |
+| pdfjs | 75.9 | 131.0 | 2176.9 | 1119.8 |
+| mandreel | 265.4 | 2062.8 | timeout | 10134.9 |
+| gameboy | 70.7 | 322.7 | 2991.0 | 2876.6 |
+| code-load | 7.0 | 8.3 | 330.4 | 237.6 |
+| box2d | 76.4 | 214.1 | 1827.6 | 794.7 |
+| zlib | 269.1 | 5546.9 | 2315.2 | timeout |
+| typescript | 740.7 | 1446.6 | 6522.1 | 4002.0 |
+| lodash | 23.6 | 32.8 | 963.8 | 389.9 |
+| moment | 19.5 | 27.6 | 877.0 | 415.3 |
+| date-fns | 11.5 | 14.0 | 395.7 | 275.7 |
+| d3 | 20.0 | 26.0 | 431.5 | 293.8 |
+| three-math | 17.5 | 22.9 | 562.8 | 288.2 |
+| mathjs | 79.8 | 111.7 | 1470.9 | 980.5 |
+| marked | 32.5 | 47.7 | 793.7 | 385.8 |
+| highlight | 29.5 | 36.2 | 1211.2 | 474.7 |
+| preact-dom | 37.5 | 74.9 | 1702.2 | 1081.8 |
+| vue | 52.5 | 92.7 | 2580.8 | 1162.3 |
+| react-client | 43.4 | 93.4 | 1759.4 | 850.3 |
+| react-ssr | 13.1 | 14.1 | 586.2 | 272.9 |
+| data-grid | 16.4 | 34.7 | 977.9 | 611.8 |
+
+Geometric mean, oneecma / other: node 22.46 (27 rows); node-jitless 11.58 (27 rows); jint 0.57 (26 rows);
+
+**Steady state: median run in a warmed, long-lived engine (ms)**
+
+| Workload | node | node-jitless | jint | oneecma |
+|---|---:|---:|---:|---:|
+| richards | 0.05 | 1.45 | 11.59 | 5.19 |
+| deltablue | 0.05 | 2.63 | 20.44 | 10.72 |
+| crypto | 1.82 | 61.26 | 538.09 | 330.80 |
+| raytrace | 0.52 | 12.12 | 99.69 | 70.43 |
+| earley-boyer | 2.57 | 28.98 | 381.11 | 180.55 |
+| regexp | 5.87 | 25.69 | 260.53 | 172.22 |
+| splay | 2.50 | 10.06 | 64.26 | 41.06 |
+| navier-stokes | 2.47 | 55.47 | 375.73 | 148.06 |
+| pdfjs | 11.28 | 80.61 | 562.60 | 310.10 |
+| mandreel | 19.54 | 1064.09 | timeout | 5025.28 |
+| gameboy | 17.86 | 216.33 | 1454.34 | 1412.91 |
+| code-load | 3.38 | 3.37 | 9.64 | 5.69 |
+| box2d | 4.63 | 197.51 | 691.64 | 342.41 |
+| zlib | 103.73 | 5451.78 | 1923.15 | timeout |
+| typescript | 342.93 | 1278.80 | 6459.39 | 3133.25 |
+| lodash | 2.87 | 19.47 | 194.38 | 90.02 |
+| moment | 4.11 | 18.74 | 146.32 | 83.74 |
+| date-fns | 1.87 | 5.42 | 33.88 | 24.21 |
+| d3 | 0.78 | 3.49 | 25.17 | 13.78 |
+| three-math | 0.58 | 7.94 | 59.71 | 24.39 |
+| mathjs | 3.12 | 12.68 | 112.21 | 59.24 |
+| marked | 3.51 | 18.36 | 116.26 | 61.07 |
+| highlight | 4.20 | 13.95 | 110.68 | 76.26 |
+| preact-dom | 10.61 | 58.97 | 706.63 | 408.56 |
+| vue | 13.62 | 72.60 | 794.30 | 413.71 |
+| react-client | 5.60 | 56.73 | 569.37 | 331.58 |
+| react-ssr | 0.66 | 6.90 | 57.64 | 27.34 |
+| data-grid | 4.80 | 19.99 | 155.06 | 159.86 |
+
+Geometric mean, oneecma / other: node 37.31 (27 rows); node-jitless 4.30 (27 rows); jint 0.57 (26 rows);
+
+**Peak resident memory (MB)**
+
+| Workload | node | node-jitless | jint | oneecma |
+|---|---:|---:|---:|---:|
+| richards | 57 | 48 | 80 | 71 |
+| deltablue | 72 | 53 | 114 | 112 |
+| crypto | 61 | 47 | 112 | 68 |
+| raytrace | 91 | 61 | 115 | 113 |
+| earley-boyer | 192 | 178 | 136 | 127 |
+| regexp | 93 | 56 | 129 | 124 |
+| splay | 361 | 400 | 332 | 499 |
+| navier-stokes | 60 | 55 | 117 | 70 |
+| pdfjs | 658 | 292 | 217 | 196 |
+| mandreel | 117 | 97 | timeout | 294 |
+| gameboy | 249 | 153 | 161 | 140 |
+| code-load | 609 | 618 | 561 | 220 |
+| box2d | 199 | 117 | 126 | 125 |
+| zlib | 100 | 100 | 128 | timeout |
+| typescript | 499 | 307 | 579 | 455 |
+| lodash | 198 | 113 | 152 | 141 |
+| moment | 125 | 103 | 127 | 118 |
+| date-fns | 123 | 103 | 129 | 133 |
+| d3 | 283 | 210 | 142 | 136 |
+| three-math | 130 | 182 | 142 | 138 |
+| mathjs | 148 | 104 | 165 | 152 |
+| marked | 196 | 179 | 162 | 133 |
+| highlight | 195 | 181 | 149 | 131 |
+| preact-dom | 261 | 187 | 159 | 148 |
+| vue | 292 | 234 | 180 | 164 |
+| react-client | 200 | 183 | 161 | 133 |
+| react-ssr | 189 | 172 | 138 | 125 |
+| data-grid | 198 | 183 | 139 | 135 |
+
+Geometric mean, oneecma / other: node 0.83 (27 rows); node-jitless 1.05 (27 rows); jint 0.88 (26 rows);
+
+**Allocated per steady run (MB)**
+
+| Workload | jint | oneecma |
+|---|---:|---:|
+| richards | 0.05 | 0.01 |
+| deltablue | 0.69 | 0.86 |
+| crypto | 293.91 | 0.21 |
+| raytrace | 46.34 | 74.94 |
+| earley-boyer | 179.33 | 40.37 |
+| regexp | 62.50 | 131.47 |
+| splay | 9.32 | 3.52 |
+| navier-stokes | 196.70 | 0.01 |
+| pdfjs | 203.91 | 79.50 |
+| mandreel | timeout | 0.03 |
+| gameboy | 332.73 | 13.81 |
+| code-load | 5.01 | 6.35 |
+| box2d | 132.45 | 45.07 |
+| zlib | 1190.68 | timeout |
+| typescript | 614.41 | 427.39 |
+| lodash | 33.03 | 21.42 |
+| moment | 37.82 | 39.77 |
+| date-fns | 14.50 | 28.60 |
+| d3 | 7.39 | 7.72 |
+| three-math | 24.32 | 7.85 |
+| mathjs | 31.77 | 47.32 |
+| marked | 132.10 | 123.57 |
+| highlight | 78.02 | 158.11 |
+| preact-dom | 232.83 | 92.32 |
+| vue | 209.92 | 129.49 |
+| react-client | 52.87 | 41.58 |
+| react-ssr | 12.16 | 7.65 |
+| data-grid | 42.37 | 97.89 |
+
+Geometric mean, oneecma / other: jint 0.36 (26 rows);
+
+**Garbage collection pauses in steady state (% of time)**
+
+| Workload | jint | oneecma |
+|---|---:|---:|
+| richards | 0 | 0 |
+| deltablue | 0 | 0 |
+| crypto | 1 | 0 |
+| raytrace | 0 | 0 |
+| earley-boyer | 6 | 3 |
+| regexp | 0 | 0 |
+| splay | 5 | 10 |
+| navier-stokes | 10 | 0 |
+| pdfjs | 3 | 2 |
+| mandreel | timeout | 0 |
+| gameboy | 0 | 0 |
+| code-load | 41 | 19 |
+| box2d | 8 | 3 |
+| zlib | 1 | timeout |
+| typescript | 11 | 9 |
+| lodash | 4 | 4 |
+| moment | 0 | 0 |
+| date-fns | 0 | 1 |
+| d3 | 1 | 1 |
+| three-math | 4 | 1 |
+| mathjs | 1 | 5 |
+| marked | 8 | 8 |
+| highlight | 5 | 6 |
+| preact-dom | 17 | 15 |
+| vue | 9 | 12 |
+| react-client | 7 | 6 |
+| react-ssr | 5 | 2 |
+| data-grid | 19 | 34 |
+
+Geometric mean, oneecma / other: jint 0.80 (23 rows);
+
+### Where the time goes (indicative)
+
+Self time of this engine while it runs each workload repeatedly, sampled with `perf` at 499 Hz (`profile.sh`, then `profile-summary.py`), as percentages of all samples. Ryzen 9 7950X3D, 4 processors, .NET runtime 10.0.14, shared machine. For `zlib` and the other slow programs the window is mostly the first run.
+
+- **dispatch**: the interpreter loop, including whatever is inlined into it (arithmetic, comparisons, stack moves).
+- **barrier**: the garbage collector's write barrier, paid whenever a reference is stored into a heap object; every value pushed on the interpreter stack carries one.
+- **property**: shape lookup, named and indexed property reads and writes, global loads.
+- **gc** includes zeroing memory for new allocations; **calls** is frame setup and teardown; **listed** is the share held by methods above the 0.15% cut-off, so the rest of each row is spread over many small methods.
+
+| workload | dispatch | calls | property | operators | typedarray | builtins | regexp | barrier | gc | compile | netjit | runtime | listed |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| box2d | 60 | 3 | 4 | 1 | 0 | 0 | 0 | 24 | 1 | 0 | 0 | 0 | 95 |
+| code-load | 2 | 0 | 2 | 0 | 0 | 1 | 0 | 2 | 5 | 40 | 0 | 12 | 72 |
+| crypto | 59 | 1 | 29 | 4 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 99 |
+| d3 | 43 | 7 | 7 | 3 | 0 | 3 | 0 | 16 | 3 | 0 | 0 | 1 | 89 |
+| data-grid | 23 | 3 | 19 | 1 | 0 | 3 | 0 | 8 | 4 | 0 | 0 | 8 | 76 |
+| date-fns | 26 | 3 | 14 | 4 | 0 | 6 | 10 | 10 | 6 | 0 | 0 | 1 | 87 |
+| deltablue | 46 | 15 | 8 | 1 | 0 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 98 |
+| earley-boyer | 41 | 7 | 19 | 6 | 0 | 0 | 0 | 16 | 1 | 0 | 0 | 0 | 93 |
+| gameboy | 32 | 2 | 55 | 0 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 98 |
+| highlight | 25 | 4 | 9 | 1 | 0 | 3 | 12 | 10 | 9 | 0 | 0 | 1 | 84 |
+| lodash | 43 | 9 | 7 | 3 | 0 | 1 | 0 | 19 | 2 | 0 | 0 | 1 | 88 |
+| mandreel | 66 | 2 | 15 | 4 | 4 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 99 |
+| marked | 31 | 3 | 6 | 1 | 0 | 0 | 16 | 12 | 9 | 0 | 0 | 1 | 84 |
+| mathjs | 39 | 8 | 13 | 2 | 0 | 1 | 0 | 10 | 4 | 0 | 0 | 1 | 84 |
+| moment | 39 | 7 | 11 | 3 | 0 | 1 | 2 | 14 | 3 | 0 | 0 | 0 | 88 |
+| navier-stokes | 81 | 0 | 7 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 1 | 98 |
+| pdfjs | 53 | 3 | 7 | 4 | 2 | 0 | 0 | 17 | 2 | 0 | 0 | 1 | 92 |
+| preact-dom | 48 | 3 | 12 | 3 | 0 | 0 | 0 | 12 | 1 | 0 | 0 | 0 | 83 |
+| raytrace | 30 | 11 | 20 | 4 | 0 | 0 | 0 | 11 | 6 | 0 | 0 | 1 | 90 |
+| react-client | 56 | 4 | 5 | 3 | 0 | 0 | 0 | 19 | 1 | 0 | 0 | 0 | 91 |
+| react-ssr | 51 | 7 | 5 | 4 | 0 | 1 | 0 | 18 | 2 | 0 | 0 | 0 | 93 |
+| regexp | 10 | 1 | 15 | 1 | 0 | 0 | 53 | 8 | 4 | 0 | 0 | 0 | 94 |
+| richards | 66 | 12 | 3 | 3 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 98 |
+| splay | 46 | 2 | 13 | 2 | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 3 | 84 |
+| three-math | 54 | 6 | 8 | 0 | 0 | 0 | 0 | 24 | 2 | 0 | 0 | 0 | 95 |
+| typescript | 36 | 6 | 23 | 1 | 0 | 0 | 0 | 14 | 1 | 0 | 0 | 1 | 86 |
+| vue | 41 | 6 | 9 | 3 | 0 | 0 | 0 | 14 | 2 | 0 | 0 | 2 | 81 |
+| zlib | 69 | 0 | 9 | 9 | 4 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 99 |
+| **mean** | 43.3 | 4.8 | 12.7 | 2.6 | 0.4 | 0.8 | 3.4 | 13.2 | 2.4 | 1.4 | 0.1 | 1.2 | 90 |
+
+What stands out: dispatch is the largest share almost everywhere. The write barrier is 13% on average and about a quarter on `deltablue`, `box2d` and `three-math`. `gameboy` spends 40% in shape lookup because objects with many properties are in dictionary mode, which the inline caches skip. `regexp`, `marked`, `highlight` and `date-fns` have a visible regular-expression share, and only `code-load` is dominated by parsing and compiling.
+
+### Cold start and ReadyToRun (indicative)
+
+The cold numbers above include the runtime compiling the engine. Publishing the runner with `-p:PublishReadyToRun=true` (median of 3 fresh processes, load plus first run):
+
+| Workload | JIT | ReadyToRun |
+|---|---:|---:|
+| richards | 123 ms | 72 ms |
+| lodash | 398 ms | 254 ms |
+| react-ssr | 251 ms | 145 ms |
+| preact-dom | 1103 ms | 953 ms |
+| vue | 1182 ms | 889 ms |
+| data-grid | 471 ms | 321 ms |
+
 ## Release 1.3.0 against 1.2.0
 
 Both releases were measured in one benchmark lease, one after the other, on the same machine: Ryzen 9 7950X3D, 16 cores / 32 threads, Linux x64, .NET SDK 10.0.403 / runtime 10.0.14, BenchmarkDotNet 0.15.8, Jint 4.17.0. Load average (1 min) was 1.4-6.1, sampled every 20 s. Each build ran its own benchmark project. The host API rows come from `HostApiBenchmarks`, which first shipped with 1.3.0. For the 1.2.0 column the same file was compiled against 1.2.0, without the `TryGetData` row, because that API is new. Ratios are against Jint, measured in the same run; lower is better.

@@ -60,11 +60,10 @@ internal sealed partial class Compiler
     {
         bool cell = _cellBody;
         _cellBody = false;
-        FnState outerF = _f;
-        CScope? outerScope = _scope;
-        var f = new FnState(_fnPool)
+        var code = new FunctionCode
         {
-            Outer = outerF,
+            Name = name,
+            Length = ExpectedArgs(fn.Params),
             Strict = fn.IsStrict,
             IsAsync = fn.IsAsync,
             IsGenerator = fn.IsGenerator,
@@ -77,6 +76,59 @@ internal sealed partial class Compiler
                 FunctionFlavor.DerivedConstructor => FunctionKind.DerivedConstructor,
                 _ => FunctionKind.Normal,
             },
+            Source = _source,
+            SrcStart = srcStart >= 0 ? srcStart : fn.Start,
+            SrcEnd = srcEnd >= 0 ? srcEnd : fn.End,
+            HasParamExpressions = fn.Scope.HasParameterExpressions,
+        };
+        if (fn.HostData is not null)
+        {
+            code.Host = new HostInfo { Data = fn.HostData };
+        }
+
+        // The bytecode is made at the first call: most functions of a large script are never run. A cell body is called at once.
+        var pending = new PendingBody(fn, _scope, EffectiveKind(_f), _fast, _tailCalls, _evalUnit, _unknownParent);
+        if (cell)
+        {
+            CompileBody(code, pending, cell: true);
+        }
+        else
+        {
+            code.Pending = pending;
+        }
+
+        return code;
+    }
+
+    /// <summary>Compiles the body of a function that has not run yet; the frame about to be made for it needs its bytecode.</summary>
+    internal static void CompilePending(FunctionCode code)
+    {
+        PendingBody p = code.Pending!;
+        if (p.Node.Lazy is not null)
+        {
+            p = p with { Node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded") };
+        }
+
+        var c = new Compiler(code.Source, p.EvalUnit, p.Fast, p.TailCalls) { _unknownParent = p.UnknownParent };
+        c.CompileBody(code, p, cell: false);
+
+        // Only now, so that a compile stopped by a very deep tree on a nearly full host stack is tried again at the next call.
+        code.Pending = null;
+    }
+
+    private void CompileBody(FunctionCode code, PendingBody pending, bool cell)
+    {
+        FunctionNode fn = pending.Node;
+        FnState outerF = _f;
+        CScope? outerScope = _scope;
+        _scope = pending.Scope;
+        var f = new FnState(_fnPool)
+        {
+            EnclosingKind = pending.EnclosingKind,
+            Strict = code.Strict,
+            IsAsync = code.IsAsync,
+            IsGenerator = code.IsGenerator,
+            Kind = code.Kind,
         };
         if (cell)
         {
@@ -217,16 +269,9 @@ internal sealed partial class Compiler
             Emit(Op.Return);
         }
 
-        FunctionCode code = Finish(f, name, ExpectedArgs(fn.Params), srcStart >= 0 ? srcStart : fn.Start, srcEnd >= 0 ? srcEnd : fn.End);
-        code.HasParamExpressions = paramsTdz;
-        if (fn.HostData is not null)
-        {
-            code.Host = new HostInfo { Data = fn.HostData };
-        }
-
+        Finish(f, code);
         _f = outerF;
         _scope = outerScope;
-        return code;
     }
 
     // ---- classes -------------------------------------------------------------------------------
@@ -461,7 +506,7 @@ internal sealed partial class Compiler
     private FunctionCode SyntheticConstructor(string name, bool derived, ClassNode cn)
     {
         FnState outerF = _f;
-        var f = new FnState(_fnPool) { Outer = outerF, Strict = true, Kind = derived ? FunctionKind.DerivedConstructor : FunctionKind.ClassConstructor };
+        var f = new FnState(_fnPool) { EnclosingKind = EffectiveKind(outerF), Strict = true, Kind = derived ? FunctionKind.DerivedConstructor : FunctionKind.ClassConstructor };
         _f = f;
         SetSpan(cn.Start, cn.End);
         if (derived)
@@ -480,7 +525,7 @@ internal sealed partial class Compiler
     {
         FnState outerF = _f;
         CScope? outerScope = _scope;
-        var f = new FnState(_fnPool) { Outer = outerF, Strict = true, Kind = FunctionKind.FieldInit, InClassFieldInit = true };
+        var f = new FnState(_fnPool) { EnclosingKind = EffectiveKind(outerF), Strict = true, Kind = FunctionKind.FieldInit, InClassFieldInit = true };
         _f = f;
         SetSpan(pd.Value!);
         CScope? cs = EnterScope(pd.Scope, true, null, pd.Scope?.ContainsDirectEval ?? false);
@@ -505,7 +550,7 @@ internal sealed partial class Compiler
     {
         FnState outerF = _f;
         CScope? outerScope = _scope;
-        var f = new FnState(_fnPool) { Outer = outerF, Strict = true, Kind = FunctionKind.StaticBlock };
+        var f = new FnState(_fnPool) { EnclosingKind = EffectiveKind(outerF), Strict = true, Kind = FunctionKind.StaticBlock };
         _f = f;
         SetSpan(sb);
         EnterScope(sb.Scope, true, null, sb.Scope.ContainsDirectEval);

@@ -133,12 +133,24 @@ internal sealed partial class Compiler
     /// <summary>Fast mode: bindings nothing can capture live in the frame instead of an environment (docs/executor.md, "Two tiers").</summary>
     private readonly bool _fast;
 
+    /// <summary>ECMA-262 15.10: calls in tail position reuse the frame when the host asked for that.</summary>
+    private readonly bool _tailCalls;
+
     private Compiler(SourceText source, bool evalUnit)
+        : this(source, evalUnit, Agent.CurrentOrNull is { FastMode: true }, Agent.CurrentOrNull is { ProperTailCalls: true })
+    {
+    }
+
+    private Compiler(SourceText source, bool evalUnit, bool fast, bool tailCalls)
     {
         _source = source;
         _evalUnit = evalUnit;
-        _fast = Agent.CurrentOrNull is { FastMode: true };
+        _fast = fast;
+        _tailCalls = tailCalls;
     }
+
+    /// <summary>The kind of the nearest function that is not an arrow, which decides what a direct eval may refer to.</summary>
+    private static FunctionKind EffectiveKind(FnState? f) => f is null ? FunctionKind.Script : f.Kind == FunctionKind.Arrow ? f.EnclosingKind : f.Kind;
 
     /// <summary>Per-function emission state.</summary>
     private sealed class FnState
@@ -242,7 +254,7 @@ internal sealed partial class Compiler
         internal bool Strict;
         internal bool IsAsync;
         internal bool IsGenerator;
-        internal FnState? Outer;
+        internal FunctionKind EnclosingKind = FunctionKind.Script;
         internal int CompletionTemp = -1;
         internal int CurS;
         internal int CurE;
@@ -934,6 +946,24 @@ internal sealed partial class Compiler
 
     private FunctionCode Finish(FnState f, string name, int length, int srcStart, int srcEnd)
     {
+        var code = new FunctionCode
+        {
+            Name = name,
+            Length = length,
+            Strict = f.Strict,
+            IsAsync = f.IsAsync,
+            IsGenerator = f.IsGenerator,
+            Kind = f.Kind,
+            Source = _source,
+            SrcStart = srcStart,
+            SrcEnd = srcEnd,
+        };
+        Finish(f, code);
+        return code;
+    }
+
+    private void Finish(FnState f, FunctionCode code)
+    {
         int n = f.Spans.Count;
         int[] starts = new int[n];
         int[] ends = new int[n];
@@ -946,39 +976,26 @@ internal sealed partial class Compiler
             poses[i] = r.Pos;
         }
 
-        var code = new FunctionCode
-        {
-            Ops = _fast ? Fuse([.. f.Ops], f.Names) : [.. f.Ops],
-            SpanStart = starts,
-            SpanEnd = ends,
-            Pos = poses,
-            ValueSpans = f.ValSpans.Count == 0 ? null : f.ValSpans.ToArray(),
-            Consts = [.. f.Consts],
-            Names = [.. f.Names],
-            LazyText = f.LazyText is { Count: > 0 } ? [.. f.LazyText] : null,
-            Functions = [.. f.Funcs],
-            Scopes = [.. f.Scopes],
-            Tables = [.. f.Tables],
-            Caches = new PropCache[f.CacheCount],
-            Name = name,
-            Length = length,
-            Strict = f.Strict,
-            IsAsync = f.IsAsync,
-            IsGenerator = f.IsGenerator,
-            Kind = f.Kind,
-            NumLocals = f.NumLocals,
-            BindingLocals = f.BindingLocals,
-            StackSize = f.MaxDepth + 8,
-            Source = _source,
-            SrcStart = srcStart,
-            SrcEnd = srcEnd,
-        };
+        code.Ops = _fast ? Fuse([.. f.Ops], f.Names) : [.. f.Ops];
+        code.SpanStart = starts;
+        code.SpanEnd = ends;
+        code.Pos = poses;
+        code.ValueSpans = f.ValSpans.Count == 0 ? null : f.ValSpans.ToArray();
+        code.Consts = [.. f.Consts];
+        code.Names = [.. f.Names];
+        code.LazyText = f.LazyText is { Count: > 0 } ? [.. f.LazyText] : null;
+        code.Functions = [.. f.Funcs];
+        code.Scopes = [.. f.Scopes];
+        code.Tables = [.. f.Tables];
+        code.Caches = new PropCache[f.CacheCount];
+        code.NumLocals = f.NumLocals;
+        code.BindingLocals = f.BindingLocals;
+        code.StackSize = f.MaxDepth + 8;
         for (int i = 0; i < code.Caches.Length; i++)
         {
             code.Caches[i] = new PropCache();
         }
 
         f.Recycle(_fnPool);
-        return code;
     }
 }

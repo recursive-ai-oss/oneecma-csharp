@@ -35,6 +35,13 @@ internal sealed class Lexer
 
     internal int Position => _pos;
 
+    /// <summary>Continues scanning at <paramref name="position"/>, the start of a token inside the source.</summary>
+    internal void SeekTo(int position)
+    {
+        _pos = position;
+        _lineStart = false;
+    }
+
     /// <summary>Scans the token that starts at or after <paramref name="position"/> without moving the lexer or reporting its errors.</summary>
     internal Token ScanAhead(int position)
     {

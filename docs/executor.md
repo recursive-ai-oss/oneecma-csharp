@@ -394,7 +394,7 @@ A small script spends more memory getting ready to run than running, so the fron
   script, so one pool per thread is safe. The three per-instruction span arrays of a finished function are still exact-size.
 - **Value spans** (where a stored value was written, for provenance) are a sorted array searched by instruction index, not a
   dictionary.
-- **Parser tables are made on first use** (error positions, trailing-comma spreads, logical operator positions, export names,
+- **Parser tables are made on first use** (error positions, trailing-comma spreads, export names,
   labels); a script without errors makes none of them. The records the cover grammar needs per assignment expression come from a
   free list.
 - **The lexer shares names and avoids substrings.** Reserved words are looked up on the source slice and use the table's own
@@ -409,6 +409,24 @@ The `ParseCompileBenchmarks` rows and `OneEcma.Benchmarks alloc` report bytes fo
 row. Measured with the same script before and after (warm process, bytes per call): the 402-character mixed script went from
 17,240 to 14,648 for parse and from 56,864 to 30,136 for parse plus compile; the 14 KB minified bundle from 1,525,744 to 904,464
 bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
+
+## Function bodies wait for their first call
+
+Most functions of a large script are never called, so the engine does nothing for them that can wait.
+
+- **Parsing is complete.** Every body is parsed and checked before anything runs, so syntax and early errors are reported as the
+  specification requires (ECMA-262 17). Afterwards the engine's parse drops the body: the tree keeps the function's place,
+  parameters and flags, and what the parser knew there. Bodies that are short, hold a direct `eval` or `with`, or belong to a
+  function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
+  usually a wrapper called at once.
+- **The first call parses the body again and compiles it.** Nothing else of the script is read. Bodies of the functions inside
+  are dropped again.
+- **Bytecode is made at the first call** for every function, from built syntax trees too. The settings that shape it (execution
+  mode, proper tail calls) are the ones in force when the script was compiled.
+- Neither step is billed as fuel or memory, so limits are met at the same instruction in a run and in its replay.
+
+`OneEcma.Benchmarks load <file>...` reports lexing, parsing and compiling time and allocation, and the memory held afterwards,
+per million source characters.
 
 ## Open points for the engine core
 

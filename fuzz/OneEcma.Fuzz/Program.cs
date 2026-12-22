@@ -90,6 +90,12 @@ internal static class Program
             return failure is null ? 0 : 1;
         }
 
+        // lazy <dir>...: every file under the directories, deferred function bodies against a plain parse.
+        if (args.Length >= 2 && args[0] == "lazy")
+        {
+            return LazyCheck.RunFiles(args.Skip(1));
+        }
+
         // tree <seconds> <outdir> [seed] [seeddir...]: seeded mutation fuzzing of syntax trees built through the factory.
         // tree-file <path>: check one input.
         if (args.Length >= 3 && args[0] == "tree")
@@ -321,6 +327,7 @@ internal static class Program
             {
                 var options = new ParseOptions { Goal = mode == 1 ? ParseGoal.Module : ParseGoal.Script, Strict = mode == 2, MaxDepth = 256 };
                 var r = JsParser.Parse(input, options);
+                LazyCheck.Check(input, options);
                 foreach (var d in r.Diagnostics)
                 {
                     if (d.PrimarySpan.Start < 0 || d.PrimarySpan.End > input.Length || d.PrimarySpan.Start > d.PrimarySpan.End)
