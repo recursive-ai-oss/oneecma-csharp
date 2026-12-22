@@ -877,7 +877,7 @@ public sealed partial class TypeStore
         if (ts.HasRest && ts.Parameters[^1].Type is { Kind: TypeKind.Union } shapes && shapes.Types.Any(x => x.Kind == TypeKind.Tuple))
         {
             n = ts.Parameters.Count - 1;
-            if (!Rel(shapes, RestOfSignature(s, Math.Min(n, s.Parameters.Count)), new RelCtx { Depth = c.Depth }, cmp))
+            if (!Rel(shapes, RestOfSignature(s, Math.Min(n, s.Parameters.Count)), Fork(c), cmp))
             {
                 return false;
             }
@@ -892,8 +892,8 @@ public sealed partial class TypeStore
                 continue;
             }
 
-            var sSub = new RelCtx { Depth = c.Depth };
-            var tSub = new RelCtx { Depth = c.Depth };
+            var sSub = Fork(c);
+            var tSub = Fork(c);
             bool ok = Rel(tp, sp, sSub, cmp) || (bivariant && Rel(sp, tp, tSub, cmp));
             if (!ok)
             {
@@ -907,7 +907,7 @@ public sealed partial class TypeStore
             return true;
         }
 
-        return Rel(s.ReturnType, tr, new RelCtx { Depth = c.Depth }, cmp);
+        return Rel(s.ReturnType, tr, Fork(c), cmp);
     }
 
     internal TypeSymbol? ParamTypeAt(SignatureSymbol s, int i)

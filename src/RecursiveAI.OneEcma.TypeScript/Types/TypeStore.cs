@@ -786,7 +786,7 @@ public sealed partial class TypeStore
     private const int InstantiationCountLimit = 500_000;
 
     /// <summary>Most types one check may create before it is stopped, which bounds its memory.</summary>
-    private const int TypesPerCheckLimit = 1_500_000;
+    private const int TypesPerCheckLimit = 800_000;
 
     private int _instDepth;
     private int _instCount;
