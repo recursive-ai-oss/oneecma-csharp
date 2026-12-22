@@ -515,7 +515,7 @@ internal struct PropHit
 }
 
 /// <summary>
-/// A cached walk of the prototype chain, for a read that was found on a prototype or for an assignment that adds a property: the
+/// A cached walk of the prototype chain, for a read that was found on a prototype or nowhere, or for an assignment that adds a property: the
 /// receiver's shape and the prototypes walked, with the shape (and, for a dictionary-mode shape, the version) each had. It is valid
 /// exactly while all of those are unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is
 /// added, removed or reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean
@@ -531,7 +531,8 @@ internal sealed class ChainHit
     internal JsObject[] Objects = [];
     internal Shape[] Shapes = [];
     internal int[] Versions = [];
-    internal JsObject Holder = null!;
+    /// <summary>The object the property was found on. Null for a read of an absent property and for an assignment that adds.</summary>
+    internal JsObject? Holder;
     internal int Slot;
     internal bool IsAccessor;
 

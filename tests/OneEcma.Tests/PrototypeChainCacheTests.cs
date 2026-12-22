@@ -57,6 +57,24 @@ public class PrototypeChainCacheTests
     [InlineData("delete B.zz; warm(o); Object.setPrototypeOf(C, Object.create(null)); warm(o); out.join()", "A,undefined")]
     public void DictionaryModePrototypesAreTracked(string body, string expected) => Assert.Equal(expected, Eval(Prelude + body));
 
+    [Theory]
+    // A read that found nothing is remembered too: the property appearing anywhere on the chain, or a new chain, ends that.
+    [InlineData("warm(o); o.k = 'own'; warm(o); out.join()", "undefined,own")]
+    [InlineData("warm(o); B.k = 'B'; warm(o); delete B.k; warm(o); out.join()", "undefined,B,undefined")]
+    [InlineData("warm(o); Object.prototype.k = 'root'; warm(o); delete Object.prototype.k; warm(o); out.join()", "undefined,root,undefined")]
+    [InlineData("warm(o); Object.defineProperty(C, 'k', { get() { return this === o ? 'recv' : 'other'; }, configurable: true }); warm(o); out.join()", "undefined,recv")]
+    [InlineData("warm(o); Object.setPrototypeOf(B, { k: 'X' }); warm(o); out.join()", "undefined,X")]
+    [InlineData("warm(o); Object.setPrototypeOf(B, new Proxy({}, { get() { return 'trap'; } })); warm(o); out.join()", "undefined,trap")]
+    [InlineData("for (var i = 0; i < 200; i++) B['p' + i] = i; warm(o); B.k = 'late'; warm(o); out.join()", "undefined,late")]
+    [InlineData("var d = Object.create(C); for (var i = 0; i < 200; i++) d['p' + i] = i; warm(d); d.k = 'own'; warm(d); out.join()", "undefined,own")]
+    [InlineData("var n = Object.create(null); warm(n); n.k = 1; warm(n); out.join()", "undefined,1")]
+    [InlineData("var a = [1]; warm(a); Array.prototype.k = 'arr'; warm(a); out.join()", "undefined,arr")]
+    [InlineData("var a = [1]; warm(a); a.k = 'own'; warm(a); out.join()", "undefined,own")]
+    [InlineData("function f() {} warm(f); Function.prototype.k = 'fn'; warm(f); out.join()", "undefined,fn")]
+    [InlineData("var m = new Map(); warm(m); Map.prototype.k = 'map'; warm(m); out.join()", "undefined,map")]
+    public void AbsentPropertiesThatAppearAreSeen(string body, string expected) =>
+        Assert.Equal(expected, Eval(Prelude.Replace("var A = { k: 'A' };", "var A = {};", StringComparison.Ordinal) + body));
+
     // Built-in prototypes keep deferred method slots until the key is first found.
     [Fact]
     public void ABuiltInPrototypeChangeIsSeenByTheCachedSite()
