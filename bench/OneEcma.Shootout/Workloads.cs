@@ -63,7 +63,40 @@ internal static class Workloads
             Driver("react-ssr.js"),
         ]),
         Npm("data-grid", _ => [Driver("dom.js"), Driver("data-grid.js")]),
+
+        Es("air", [.. new[] { "symbols", "tmp_base", "arg", "basic_block", "code", "frequented_block", "inst", "opcode", "reg", "stack_slot", "tmp", "util", "custom", "liveness", "insertion_set", "allocate_stack", "payload-gbemu-executeIteration", "payload-imaging-gaussian-blur-gaussianBlur", "payload-airjs-ACLj8C", "payload-typescript-scanIdentifier", "benchmark" }.Select(f => $"ARES-6/Air/{f}.js")]),
+        Es("basic", [.. new[] { "ast", "basic", "caseless_map", "lexer", "number", "parser", "random", "state", "benchmark" }.Select(f => $"ARES-6/Basic/{f}.js")]),
+        Es("ml", "ARES-6/ML/index.js", "ARES-6/ML/benchmark.js"),
+        Es("hash-map", "hash-map/hash-map.js"),
+        Es("private-fields", "raytrace-private-class-fields/raytrace-private-class-fields.js"),
+        Es("lazy-collections", "lazy-collections/lazy-collections.js"),
+        Es("async-fs", "async-fs/async-file-system.js"),
+
+        Load("echarts", "echarts-6.1.0/dist/echarts.min.js"),
+        Load("plotly", "plotly.js-dist-min-4.3.1/plotly.min.js"),
+        Load("babylonjs", "babylonjs-9.40.0/babylon.js"),
+        Load("typescript-lib", "typescript-5.9.3/lib/typescript.js"),
     ];
+
+    /// <summary>One programme of the JetStream suite: a <c>Benchmark</c> class whose iterations may be asynchronous.</summary>
+    private static Workload Es(string name, params string[] files) => new(name, "es", d =>
+        Join([.. files.Select(f => File(d, "jetstream-19027eb/" + f)), Driver("jetstream.js")]));
+
+    private static Workload Load(string name, string file) => new(name, "load", d =>
+        Join([Driver("page.js"), File(d, file), "function __run() { return 'ok'; }"]));
+
+    /// <summary>One workload per subdirectory of <paramref name="root"/>: a list of the page's script files, after the environment stand-in.</summary>
+    internal static IEnumerable<Workload> Sites(string root)
+    {
+        if (root.Length == 0)
+        {
+            return [];
+        }
+
+        return Directory.GetDirectories(Path.GetFullPath(root)).Order(StringComparer.Ordinal).Select(dir => new Workload(
+            Path.GetFileName(dir), "site",
+            _ => string.Join("\n", new[] { Path.Combine(Here, "page.js") }.Concat(Directory.GetFiles(dir, "*.js").Order(StringComparer.Ordinal)))));
+    }
 
     private static Workload Octane(string name, params string[] files) => new(name, "octane", d =>
     {

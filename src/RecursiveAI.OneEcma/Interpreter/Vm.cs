@@ -1019,21 +1019,24 @@ internal static partial class Vm
                         case Op.Shl:
                             {
                                 JsValue b = st[--sp];
-                                st[sp - 1] = Ops.Arith(BinaryOp.ShiftLeft, st[sp - 1], b);
+                                JsValue a = st[sp - 1];
+                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) << (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.ShiftLeft, a, b);
                                 break;
                             }
 
                         case Op.Shr:
                             {
                                 JsValue b = st[--sp];
-                                st[sp - 1] = Ops.Arith(BinaryOp.ShiftRight, st[sp - 1], b);
+                                JsValue a = st[sp - 1];
+                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.ShiftRight, a, b);
                                 break;
                             }
 
                         case Op.UShr:
                             {
                                 JsValue b = st[--sp];
-                                st[sp - 1] = Ops.Arith(BinaryOp.UnsignedShiftRight, st[sp - 1], b);
+                                JsValue a = st[sp - 1];
+                                st[sp - 1] = a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToUint32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
                                 break;
                             }
 

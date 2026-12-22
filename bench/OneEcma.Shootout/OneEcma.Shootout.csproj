@@ -11,6 +11,9 @@
   <ItemGroup>
     <!-- Comparison targets are only ever run. They must not appear in any project that ships. -->
     <PackageReference Include="Jint" />
+    <PackageReference Include="Jurassic" />
+    <PackageReference Include="NiL.JS" />
+    <PackageReference Include="YantraJS.Core" />
     <ProjectReference Include="../../src/$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -162,12 +162,19 @@ internal static class Ops
             return i;
         }
 
+        // ECMA-262 7.1.6: truncate, then take the value modulo 2^32. Within the range of a long the conversion truncates and the cast
+        // to int keeps the low 32 bits, which is that, without a floating-point remainder.
+        if (d > -9.2e18 && d < 9.2e18)
+        {
+            return unchecked((int)(long)d);
+        }
+
         if (double.IsNaN(d) || double.IsInfinity(d))
         {
             return 0;
         }
 
-        return unchecked((int)(long)(Math.Truncate(d) % 4294967296.0));
+        return unchecked((int)(long)(d % 4294967296.0));
     }
 
     internal static uint ToUint32(JsValue v) => unchecked((uint)ToInt32(v));
