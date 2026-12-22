@@ -116,7 +116,10 @@ public sealed class TypeUniverse
         Extension = extension ?? TypeScriptExtension.None;
         Store = new TypeStore();
         var session = new CheckSession(this, null, null);
-        var file = Parser.Parse("lib", LibSource.Text + "\n" + Extension.GlobalDeclarations);
+        // a part the host adds to must be parsed with its additions, so that the two declarations merge
+        string added = HostLibSource.For(Extension.HostApis) + "\n" + Extension.GlobalDeclarations;
+        var eager = LibSource.LazyParts.Where(part => part.Names.Any(name => Extension.GlobalDeclarations?.Contains("interface " + name, StringComparison.Ordinal) == true)).ToList();
+        var file = Parser.Parse("lib", LibSource.Text + string.Concat(eager.Select(part => part.Source)) + added);
         if (file.Diagnostics.Count > 0)
         {
             throw new InvalidOperationException("built-in lib does not parse: " + string.Join("; ", file.Diagnostics));
@@ -125,11 +128,55 @@ public sealed class TypeUniverse
         Lib = new ModuleChecker(session, file, "lib", isLib: true, isCell: false);
         Lib.Bind();
         GlobalScope = Lib.ModuleScope;
+        DeclareNamespace("Intl", "lib.intl", LibSource.Intl);
+        DeclareNamespace("Temporal", "lib.temporal", LibSource.Temporal);
+        foreach (var part in LibSource.LazyParts.Except(eager))
+        {
+            DeclareLazily(part);
+        }
         // taken now, before a host adds globals of its own; marker decorators are not values a script can use
-        BuiltInValueNames = GlobalScope.Symbols.Where(pair => pair.Value.HasValueFacet).Select(pair => pair.Key)
+        // the lazy parts' values are the names that have a constructor type, and Atomics; asking their symbols would parse them
+        BuiltInValueNames = GlobalScope.Symbols.Where(pair => pair.Value.ForwardThunk is null && pair.Value.HasValueFacet).Select(pair => pair.Key)
+            .Concat(LibSource.LazyParts.Except(eager).SelectMany(part => part.Names.Where(name => name == "Atomics" || part.Names.Contains(name + "Constructor"))))
             .Where(name => !Extension.LinkMarkers.Contains(name) && !Extension.TransientMarkers.Contains(name))
             .Order(StringComparer.Ordinal).ToArray();
         Store.GlobalType = name => GlobalScope.LookupType(name)?.GetDeclaredType();
+    }
+
+    /// <summary>A part of the library in a module of its own, parsed and bound on first use.</summary>
+    private Lazy<ModuleChecker> LibModule(string path, string source) => new(() =>
+    {
+        var file = Parser.Parse(path, source);
+        if (file.Diagnostics.Count > 0)
+        {
+            throw new InvalidOperationException($"built-in {path} does not parse: " + string.Join("; ", file.Diagnostics));
+        }
+
+        var checker = new ModuleChecker(new CheckSession(this, null, null), file, path, isLib: true, isCell: false);
+        checker.Bind(GlobalScope);
+        return checker;
+    }, LazyThreadSafetyMode.None);
+
+    /// <summary>A library namespace, seen as a module's exports are by <c>import * as name</c>.</summary>
+    private void DeclareNamespace(string name, string path, string source)
+    {
+        var module = LibModule(path, source);
+        GlobalScope.Symbols[name] = new Sym(name, SymKind.Global, null)
+        {
+            HasValue = true, IsConst = true, IsReadonlyBinding = true,
+            NamespaceThunk = () => Lib.ModuleNamespaceType(module.Value),
+            NamespaceModule = () => module.Value,
+        };
+    }
+
+    /// <summary>Global names that stand for the declarations of a part parsed when one of them is first looked up.</summary>
+    private void DeclareLazily(LibSource.Part part)
+    {
+        var module = LibModule("lib", part.Source);
+        foreach (var name in part.Names)
+        {
+            GlobalScope.Symbols[name] = new Sym(name, SymKind.Global, null) { ForwardThunk = () => module.Value.ModuleScope.Symbols[name] };
+        }
     }
 
     /// <summary>What the host adds to plain TypeScript.</summary>
@@ -160,7 +207,7 @@ public sealed class TypeUniverse
         {
             if (_domScope is null)
             {
-                var file = Parser.Parse("lib.dom", DomLibSource.Text + "\n" + Extension.BrowserDeclarations);
+                var file = Parser.Parse("lib.dom", HostLibSource.For(HostApiSet.All & ~Extension.HostApis) + DomLibSource.Text + "\n" + Extension.BrowserDeclarations);
                 if (file.Diagnostics.Count > 0) throw new InvalidOperationException("built-in DOM lib does not parse: " + string.Join("; ", file.Diagnostics));
                 var dom = new ModuleChecker(new CheckSession(this, null, null), file, "lib.dom", isLib: true, isCell: false);
                 dom.Bind(GlobalScope);
@@ -391,7 +438,7 @@ public sealed class ReplEnvironment
                         Visit(argument, depth);
                     }
 
-                    if (declaration.ModulePath == "lib" || declaration.Name is not { } name)
+                    if (declaration.ModulePath is "lib" or "lib.intl" or "lib.temporal" || declaration.Name is not { } name)
                     {
                         break;
                     }

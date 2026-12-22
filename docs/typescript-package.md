@@ -133,6 +133,40 @@ providers accept: every property required, optional ones nullable, objects close
 `BrowserJsPrinter.Print(file)` prints a parsed file as type-stripped JavaScript to serve to a browser. It is the only part of
 the package that produces JavaScript text.
 
+## The built-in library
+
+Every module sees declarations for what the engine provides: ECMAScript 2026 with the next-edition features the engine ships,
+`Intl`, `Temporal`, typed arrays, `Atomics`, `Reflect`, `Proxy`, and the utility and decorator types of the TypeScript handbook
+(`Partial`, `Awaited`, `Uppercase`, `ThisParameterType`, `ClassMethodDecoratorContext` and the others). A test compares the
+declarations with the engine's globals and prototypes in both directions. `Intl`, `Temporal`, the buffers and each typed array
+are parsed when a program first names them.
+
+The declarations were written from the specifications, so they are not identical to TypeScript's own: some option strings are
+plain `string`, `globalThis` is `any`, and there is one library whatever the target.
+
+### What the host provides
+
+The engine has no `console`, timers or web APIs; the host installs them and says so with `TypeScriptExtension.HostApis`.
+Declaring something the realm lacks would hide a real error.
+
+| `HostApiSet` | Declares | By default |
+|---|---|---|
+| `Console` | `console` | yes |
+| `Timers` | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | yes |
+| `StructuredClone` | `structuredClone` | yes |
+| `Web` | events, `AbortController`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob`, `File`, `FormData`, streams, `fetch`, `Request`, `Response`, `Headers`, `crypto`, `performance`, `MessageChannel`, `WebSocket` | no |
+
+A browser module (`IsBrowserModule`) sees every set and a hand-written part of the DOM. Anything else a realm has goes in
+`GlobalDeclarations`, which may also add members to built-in interfaces:
+
+```csharp
+sealed class Server : TypeScriptExtension
+{
+    public override HostApiSet HostApis => HostApiSet.Console | HostApiSet.Web;
+    public override string GlobalDeclarations => "declare function readConfig(name: string): string;";
+}
+```
+
 ## Extension points
 
 A host subclasses `TypeScriptExtension` and passes it to `new TypeUniverse(extension)`. Checking and lowering read it from
@@ -140,6 +174,7 @@ there; `Parser.Parse` takes it as an optional argument. With none, you get plain
 
 | Member | What it adds |
 |---|---|
+| `HostApis` | Which sets of host APIs every module and cell sees. |
 | `GlobalDeclarations` | Ambient declarations every module and cell sees. |
 | `IsBrowserModule`, `BrowserDeclarations` | Which modules see the DOM declarations, and what else they see. By default none do. |
 | `LinkMarkers`, `TransientMarkers` | Decorator and JSDoc tag names that become documentation links, or leave a member out of schemas. |
