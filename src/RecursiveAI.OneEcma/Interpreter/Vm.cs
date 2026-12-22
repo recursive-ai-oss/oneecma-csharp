@@ -355,7 +355,7 @@ internal static partial class Vm
             compiled:
                 f.Pc = pc;
                 f.Sp = sp;
-                Frame? resume = RunCompiled(ag, f, fc.Compiled!, hot, out JsValue completion);
+                Frame? resume = RunCompiled(ag, f, fc.Compiled!, hot, out JsValue completion, out bool returned);
                 if (resume is null)
                 {
                     return completion;
@@ -367,6 +367,12 @@ internal static partial class Vm
                 pc = f.Pc;
                 code = f.Code.Ops;
                 fc = f.Code;
+                if (returned && fc.Compiled is not null)
+                {
+                    // The caller has compiled code too: carry on there rather than here.
+                    hot = pc;
+                    goto compiled;
+                }
 
             dispatch:
                 while (true)
@@ -1154,7 +1160,7 @@ internal static partial class Vm
                             }
 
                             pc = ins.A;
-                            if (typeof(TTrace) == typeof(NoTrace) && f.Handlers is null or { Count: 0 } && Compiled(ag, fc) is not null)
+                            if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
                             {
                                 hot = pc;
                                 goto compiled;
@@ -1308,6 +1314,12 @@ internal static partial class Vm
                                 else
                                 {
                                     Frame.NoteRecycled(done);
+                                }
+
+                                if (typeof(TTrace) == typeof(NoTrace) && fc.Compiled is not null)
+                                {
+                                    hot = pc;
+                                    goto compiled;
                                 }
 
                                 break;

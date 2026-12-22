@@ -380,7 +380,7 @@ internal sealed partial class Compiler
             case Op.ArrayPush: case Op.ArraySpread: case Op.SetProtoLiteral: case Op.CopyDataProps: case Op.DefineField:
             case Op.Add: case Op.Sub: case Op.Mul: case Op.Div: case Op.Mod: case Op.Exp: case Op.BitAnd: case Op.BitOr: case Op.BitXor:
             case Op.Shl: case Op.Shr: case Op.UShr: case Op.Eq: case Op.Ne: case Op.StrictEq: case Op.StrictNe: case Op.Lt: case Op.Le: case Op.Gt: case Op.Ge:
-            case Op.In: case Op.InstanceOf: case Op.GetElem: case Op.DeleteElem: case Op.TemplateConcat: case Op.SetProp: case Op.PrivateGet: case Op.PrivateIn:
+            case Op.In: case Op.InstanceOf: case Op.GetElem: case Op.ArgsElem: case Op.DeleteElem: case Op.TemplateConcat: case Op.SetProp: case Op.PrivateGet: case Op.PrivateIn:
             case Op.SetSuperElem: case Op.JmpIfFalseKeep: case Op.JmpIfTrueKeep: case Op.JmpIfNotNullishKeep: case Op.JmpIfNotUndefKeep:
             case Op.NewSpread: case Op.ObjectRest: case Op.RunStaticBlock:
                 return -1;
