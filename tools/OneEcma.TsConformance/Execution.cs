@@ -137,7 +137,8 @@ internal static partial class Execution
             }
             else
             {
-                var checkedProgram = ProgramChecker.Check(universe, checker, sources.Select(f => f.Path));
+                // declaration files are checked too: a global one declares names for the others
+                var checkedProgram = ProgramChecker.Check(universe, checker, test.Files.Where(f => f.IsTypeScript).Select(f => f.Path).Distinct());
                 var programs = sources.Select(f => (Id: Id(f.Path), Lowered: TsLowering.LowerModule(checkedProgram.Modules[f.Path], checker))).ToList();
                 lowered = (engine, host) =>
                 {

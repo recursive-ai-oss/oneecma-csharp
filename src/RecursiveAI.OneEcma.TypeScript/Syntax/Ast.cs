@@ -143,8 +143,13 @@ public sealed class Decorator : Node
 /// <summary>A parsed file: its statements and syntax diagnostics.</summary>
 public sealed class SourceFileNode : Node
 {
-    internal static bool IsDeclarationPath(string path) =>
-        path.EndsWith(".d.ts", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".d.mts", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".d.cts", StringComparison.OrdinalIgnoreCase);
+    // `name.d.ts`, `name.d.mts`, `name.d.cts`, and `name.d.css.ts` for a file that is not script
+    internal static bool IsDeclarationPath(string path)
+    {
+        var name = path.AsSpan(path.LastIndexOf('/') + 1);
+        return name.EndsWith(".d.mts", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".d.cts", StringComparison.OrdinalIgnoreCase)
+            || (name.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) && name.Contains(".d.", StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>The source file.</summary>
     public SourceFile File { get; internal set; } = null!;

@@ -10,7 +10,7 @@ internal sealed class GrammarChecks
     private sealed record Label(string Name, bool IsLoop);
 
     /// <summary>What surrounds the node being visited.</summary>
-    private readonly record struct Context(bool Ambient, bool InFunction, bool Async, bool InLoop, bool InSwitch, int Labels, int FunctionLabels, bool OuterTargets);
+    private readonly record struct Context(bool Ambient, bool InFunction, bool Async, bool InLoop, bool InSwitch, int Labels, int FunctionLabels, bool OuterTargets, bool TopLevel);
 
     private readonly SourceFileNode _file;
     private readonly TypeScriptExtension _extension;
@@ -28,7 +28,7 @@ internal sealed class GrammarChecks
     public static List<Diagnostic> Run(SourceFileNode file, TypeScriptExtension extension)
     {
         var checks = new GrammarChecks(file, extension);
-        var context = new Context(SourceFileNode.IsDeclarationPath(file.File.Path), false, false, false, false, 0, 0, false);
+        var context = new Context(SourceFileNode.IsDeclarationPath(file.File.Path), false, false, false, false, 0, 0, false, true);
         foreach (var s in file.Statements)
         {
             checks.Visit(s, context);
@@ -120,6 +120,12 @@ internal sealed class GrammarChecks
             return;
         }
 
+        if (node is NamespaceDeclaration && !c.TopLevel)
+        {
+            Report("TS1235", "A namespace declaration is only allowed at the top level of a namespace or module.", node);
+        }
+
+        c = c with { TopLevel = node is NamespaceDeclaration };
         if (node is Declaration declaration)
         {
             c = c with { Ambient = c.Ambient || declaration.IsAmbient };

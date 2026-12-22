@@ -55,8 +55,6 @@ public class DeclarationFormTests
     [InlineData("namespace A { export const x = 7; } import y = A.x; y", "7")]
     [InlineData("namespace E { export const n = 1; } enum E { A } E.n + E[0]", "1A")]
     [InlineData("namespace O { enum E { A } namespace E { export const n = 1; } export const v = E[E.A] + E.n; } O.v", "A1")]
-    [InlineData("label: namespace L { export const x = 1; } 'ok'", "ok")]
-    [InlineData("function g() { namespace N { export const v = 3; } return N.v; } g()", "3")]
     [InlineData("const x = 1; namespace A { const x = 2; export function f() { return x; } } A.f() + x", "3")]
     public void Namespaces_run(string src, string expected) => Assert.Equal(expected, Run(src));
 
@@ -207,6 +205,14 @@ public class DeclarationFormTests
         string source = string.Concat(Enumerable.Repeat(open, 5000)) + string.Concat(Enumerable.Repeat(close, 5000));
         Assert.NotEmpty(Parser.Parse("a.ts", source).Diagnostics);
     }
+
+    [Theory]
+    [InlineData("if (1) namespace N { export const a = 1; }")]
+    [InlineData("label: namespace N { export const a = 1; }")]
+    [InlineData("switch (1) { case 1: namespace N { export const a = 1; } }")]
+    [InlineData("function f() { while (1) namespace N {} }")]
+    [InlineData("{ namespace N {} }")]
+    public void A_misplaced_namespace_is_a_diagnostic(string source) => Assert.Contains(T.Parse(source).Diagnostics, d => d.Code == "TS1235");
 
     [Fact]
     public void A_long_dotted_name_and_alias_cycles_end()

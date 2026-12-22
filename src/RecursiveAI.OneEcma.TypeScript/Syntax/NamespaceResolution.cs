@@ -206,7 +206,10 @@ internal sealed class NamespaceResolution
                     // inside a block, an exported namespace is found through the exports, which merge all blocks
                     if (frame.Inside is null || !(n.IsExported || n.IsAmbient))
                     {
-                        frame.Namespaces[n.Name!.Name] = _infos[n];
+                        if (_infos.TryGetValue(n, out var info))
+                        {
+                            frame.Namespaces[n.Name!.Name] = info;
+                        }
                     }
 
                     Bind(frame, n.Name!.Name);
@@ -411,12 +414,6 @@ internal sealed class NamespaceResolution
                 Walk(m.Object, frame);
                 return;
             case LabeledStatement l:
-                if (l.Body is NamespaceDeclaration labeled)
-                {
-                    WalkList([labeled], frame);
-                    return;
-                }
-
                 Walk(l.Body, frame);
                 return;
             case ObjectBindingPattern or ArrayBindingPattern:
@@ -707,6 +704,12 @@ internal sealed class NamespaceResolution
         {
             // `declare global` and quoted modules are ambient: they hold nothing that runs
             return;
+        }
+
+        // a namespace somewhere TypeScript does not allow one was not collected with its siblings
+        if (!_infos.ContainsKey(n))
+        {
+            Collect([n], null);
         }
 
         var exports = new Frame(parent) { Block = n, Exports = _infos[n] };

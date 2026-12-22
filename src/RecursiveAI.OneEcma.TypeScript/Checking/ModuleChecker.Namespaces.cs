@@ -348,7 +348,12 @@ internal sealed partial class ModuleChecker
 
         sym.Decl = a;
         sym.IsTypeOnly = a.IsTypeOnly;
+        sym.IsConst = true;
         scope.Symbols[a.Name.Name] = sym;
+        if (ReferenceEquals(scope, ModuleScope))
+        {
+            TopLevelDeclared.Add((a.Name.Name, sym));
+        }
         if (a.IsExported)
         {
             ExportMap[a.Name.Name] = sym;

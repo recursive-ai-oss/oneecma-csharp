@@ -144,6 +144,13 @@ wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines 
 - `using` and `await using` are the engine's own. A cell cannot declare one at its top level, which outlives the cell; a
   block or a function can.
 
+## Grammar errors
+
+Source that parses but that TypeScript rejects for its form is refused with TypeScript's code and message: misplaced
+modifiers and decorators, implementations and statements in ambient declarations, names reserved in strict code, jumps with
+no target, malformed parameter lists and accessors, duplicate object literal properties and legacy octal literals. Using an
+`import type` name as a value is TS1361. The list is not complete.
+
 ## Syntax that is not supported
 
 These are reported as errors (TS9003 to TS9005): `infer`, key remapping in mapped types and template literal types. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
