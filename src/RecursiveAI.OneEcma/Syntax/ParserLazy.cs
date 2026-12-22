@@ -47,8 +47,11 @@ internal sealed partial class Parser
             fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
             scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies);
         _lazyBodies[body.Start] = lazy;
+        (int from, int to) = (body.Start, body.End);
         scope.Forget();
-        return new BlockStatement(body.Start, body.End, [], null);
+        _spreadWithTrailingComma?.RemoveWhere(literal => literal.Start >= from && literal.End <= to);
+        _new.Release(fn.PoolMark);
+        return _new.BlockStatement(from, to, [], null);
     }
 
     /// <summary>
@@ -70,7 +73,7 @@ internal sealed partial class Parser
         _hasNext = false;
         Advance(); // to the closing brace
         Advance();
-        return new BlockStatement(start, known.BodyEnd, [], null);
+        return _new.BlockStatement(start, known.BodyEnd, [], null);
     }
 
     // A function written after `!`, or after a `(` that only groups (not one that starts an argument list), is usually a wrapper
@@ -158,7 +161,7 @@ internal sealed partial class Parser
         BlockStatement body = ParseFunctionBodyBlock(fn);
         scope.IsStrict = _strict;
         PopScope();
-        return new FunctionNode(
+        return _new.FunctionNode(
             node.Start, node.End, node.Id, node.Params, body, node.IsAsync, node.IsGenerator, node.IsArrow, node.Flavor, node.IsStrict,
             true, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
     }

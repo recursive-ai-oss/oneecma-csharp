@@ -78,7 +78,14 @@ public sealed class ParseOptions
     public RegExpLiteralValidator? RegExpValidator { get; set; } = RecursiveAI.OneEcma.RegExp.RegExpValidator.ValidateLiteral;
 
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
-    internal bool LazyBodies { get; init; }
+    internal bool LazyBodies { get; set; }
+
+    internal ParseOptions Fully()
+    {
+        var copy = (ParseOptions)MemberwiseClone();
+        copy.LazyBodies = false;
+        return copy;
+    }
 
     /// <summary>Bodies shorter than this stay in the tree even then: parsing them again would cost more than keeping them.</summary>
     internal int LazyBodyMinLength { get; init; } = 128;
@@ -155,6 +162,12 @@ public static class JsParser
     public static ParseResult Parse(SourceText source, ParseOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return new Parser(source, options ?? new ParseOptions(), cancellationToken).Run();
+        options ??= new ParseOptions();
+        ParseResult result = new Parser(source, options, cancellationToken).Run();
+
+        // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse, the same as ever.
+        return options.LazyBodies && result.Diagnostics.Count > 0
+            ? new Parser(source, options.Fully(), cancellationToken).Run()
+            : result;
     }
 }

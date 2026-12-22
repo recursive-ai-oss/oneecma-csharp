@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.Text;
 
@@ -14,16 +15,20 @@ internal static class LazyCheck
     {
         var source = new SourceText(input, options.FileName);
         ParseResult full = JsParser.Parse(source, options);
+        var deferring = new ParseOptions { Goal = options.Goal, Strict = options.Strict, MaxDepth = options.MaxDepth, LazyBodies = true, LazyBodyMinLength = 0 };
+        // The parser itself, without the plain parse that <see cref="JsParser"/> falls back to when there is anything to report:
+        // dropping bodies and reusing their nodes must not change a single diagnostic.
+        ParseResult lazy = new Parser(source, deferring, CancellationToken.None).Run();
+        string expected = DiagnosticRenderer.RenderAll(full.Diagnostics);
+        string actual = DiagnosticRenderer.RenderAll(lazy.Diagnostics);
+        if (expected != actual)
+        {
+            throw new InvalidOperationException("diagnostics differ:\n" + expected + "--- deferred:\n" + actual);
+        }
+
         if (full.HasErrors)
         {
             return 0;
-        }
-
-        var deferring = new ParseOptions { Goal = options.Goal, Strict = options.Strict, MaxDepth = options.MaxDepth, LazyBodies = true, LazyBodyMinLength = 0 };
-        ParseResult lazy = JsParser.Parse(source, deferring);
-        if (lazy.HasErrors)
-        {
-            throw new InvalidOperationException("lazy parse reports errors: " + lazy.Diagnostics[0].Headline);
         }
 
         int reparsed = 0;

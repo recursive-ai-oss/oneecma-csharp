@@ -20,6 +20,7 @@ internal sealed partial class Parser : IEarlyErrorSink
     private readonly ParseOptions _opt;
     private readonly CancellationToken _ct;
     private readonly Lexer _lex;
+    private readonly NodePool _new;
     // Most scripts have no errors, so the diagnostic containers are made on the first one.
     private List<Diagnostic>? _diags;
     private HashSet<int>? _errorStarts;
@@ -48,6 +49,7 @@ internal sealed partial class Parser : IEarlyErrorSink
         _module = options.Goal == ParseGoal.Module;
         _lex = new Lexer(_s, _module, LexError);
         _regExpValidator = options.RegExpValidator;
+        _new = new NodePool(options.LazyBodies);
     }
 
     internal ParseResult Run()
@@ -59,9 +61,10 @@ internal sealed partial class Parser : IEarlyErrorSink
         }
         catch (ParseAbortException)
         {
-            program = new Program(0, _s.Length, [], _module, _strict, _scope ?? new Scope(ScopeKind.Global, null, 0));
+            program = _new.Program(0, _s.Length, [], _module, _strict, _scope ?? new Scope(ScopeKind.Global, null, 0));
         }
 
+        _new.Close();
         if (_diags is null)
         {
             return new ParseResult(program, _src, Array.Empty<Diagnostic>(), _asyncBody);
@@ -430,7 +433,7 @@ internal sealed partial class Parser : IEarlyErrorSink
 
     private Scope PushScope(ScopeKind kind, int start)
     {
-        Scope s = ScopeRules.Push(_scope, kind, start, _strict);
+        Scope s = ScopeRules.Push(_scope, kind, start, _strict, _new);
         _scope = s;
         return s;
     }

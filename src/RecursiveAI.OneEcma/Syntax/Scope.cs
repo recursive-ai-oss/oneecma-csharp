@@ -76,16 +76,20 @@ public enum BindingKind
 /// <summary>A name declared in a scope.</summary>
 public sealed class Binding
 {
-    internal Binding(string name, BindingKind kind, Span span, Scope scope)
+    internal Binding(string name, BindingKind kind, Span span, Scope scope) => Reset(name, kind, span, scope);
+
+    internal void Reset(string name, BindingKind kind, Span span, Scope scope)
     {
         Name = name;
         Kind = kind;
         Span = span;
         Scope = scope;
+        AlsoVar = false;
+        FunctionDeclaration = null;
     }
 
     /// <summary>The declared name.</summary>
-    public string Name { get; }
+    public string Name { get; private set; } = "";
 
     /// <summary>What declared it.</summary>
     public BindingKind Kind { get; internal set; }
@@ -94,7 +98,7 @@ public sealed class Binding
     public Span Span { get; internal set; }
 
     /// <summary>The scope holding the binding.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; } = null!;
 
     /// <summary>For a <see cref="BindingKind.Parameter"/>: the body also declares a <c>var</c> or function of the same name (ECMA-262 10.2.11 step 28).</summary>
     internal bool AlsoVar { get; set; }
@@ -124,7 +128,7 @@ public sealed class Scope
     }
 
     /// <summary>The kind.</summary>
-    public ScopeKind Kind { get; }
+    public ScopeKind Kind { get; private set; }
 
     /// <summary>The enclosing scope, or null at the top.</summary>
     public Scope? Parent { get; internal set; }
@@ -207,9 +211,28 @@ public sealed class Scope
         HoistCandidates = null;
     }
 
+    /// <summary>Set on the scopes of a parse that reuses what it drops.</summary>
+    internal NodePool? Pool;
+
+    internal void Reset(ScopeKind kind, Scope? parent, int start)
+    {
+        Forget();
+        Kind = kind;
+        Parent = parent;
+        Start = start;
+        IsStrict = false;
+        ContainsDirectEval = false;
+        ContainsWith = false;
+        _privateNames = null;
+        ClosuresBelow = null;
+        SimpleCatchParameter = false;
+        IsArrowFunction = false;
+        HasParameterExpressions = false;
+    }
+
     internal Binding Add(string name, BindingKind kind, Span span)
     {
-        var b = new Binding(name, kind, span, this);
+        Binding b = Pool is null ? new Binding(name, kind, span, this) : Pool.Binding(name, kind, span, this);
         _bindings.Add(b);
         if (_map is not null)
         {

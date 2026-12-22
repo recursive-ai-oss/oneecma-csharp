@@ -534,7 +534,7 @@ internal sealed class Lexer
             h = (h * 31) + c;
         }
 
-        string?[] names = _names ??= new string?[(int)Math.Clamp(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)_s.Length / 16), 16u, 1024u)];
+        string?[] names = _names ??= new string?[(int)Math.Clamp(System.Numerics.BitOperations.RoundUpToPowerOf2((uint)_s.Length / 16), 16u, 8192u)];
         ref string? slot = ref names[(int)(h & (uint)(names.Length - 1))];
         if (slot is { } hit && slice.SequenceEqual(hit))
         {

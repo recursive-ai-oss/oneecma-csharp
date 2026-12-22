@@ -40,6 +40,13 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 4 && args[0] == "loadloop")
+        {
+            // Lexes or parses one file again and again, for a profiler: loadloop lex|parse <file> <rounds>.
+            LoadMeasure.Loop(args[1], args[2], int.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
+            return;
+        }
+
         if (args.Length >= 2 && args[0] == "load")
         {
             // Load cost of large scripts: load <file>...

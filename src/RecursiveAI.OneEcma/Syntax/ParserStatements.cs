@@ -41,18 +41,18 @@ internal sealed partial class Parser
         _fn = fn;
         Scope scope = PushScope(ScopeKind.Function, 0);
         Advance();
-        var body = new List<Node>();
+        var body = _new.Nodes();
         _topLevel = false;
         ParseStatementsWithPrologue(body, TokenType.EndOfInput);
         bool strictNow = _strict;
         scope.IsStrict = strictNow;
         PopScope();
         _fn = outer;
-        _asyncBody = new FunctionNode(0, _s.Length, null, [], new BlockStatement(0, _s.Length, body, null), true, false, false, FunctionFlavor.Normal, strictNow, true, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
+        _asyncBody = _new.FunctionNode(0, _s.Length, null, [], _new.BlockStatement(0, _s.Length, body, null), true, false, false, FunctionFlavor.Normal, strictNow, true, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
         top.IsStrict = false;
         PopScope();
         ResolvePrivateNamesAtEnd();
-        return new Program(0, _s.Length, body, false, strictNow, top);
+        return _new.Program(0, _s.Length, body, false, strictNow, top);
     }
 
     private Program ParseProgram()
@@ -84,7 +84,7 @@ internal sealed partial class Parser
         ScopeKind kind = _module ? ScopeKind.Module : _opt.Goal == ParseGoal.Eval ? ScopeKind.Eval : ScopeKind.Global;
         Scope top = PushScope(kind, 0);
         Advance();
-        var body = new List<Node>();
+        var body = _new.Nodes();
         _topLevel = true;
         ParseStatementsWithPrologue(body, TokenType.EndOfInput);
         Program program = new(0, _s.Length, body, _module, _strict, top);
@@ -191,7 +191,7 @@ internal sealed partial class Parser
                 return ParseBlock(newScope: true);
             case TokenType.Semicolon:
                 Advance();
-                return new EmptyStatement(start, _prevEnd);
+                return _new.EmptyStatement(start, _prevEnd);
             case TokenType.Var:
                 {
                     Advance();
@@ -247,7 +247,7 @@ internal sealed partial class Parser
             case TokenType.Debugger:
                 Advance();
                 ConsumeSemicolon();
-                return new DebuggerStatement(start, _prevEnd);
+                return _new.DebuggerStatement(start, _prevEnd);
             case TokenType.Import:
                 {
                     Token next = PeekToken();
@@ -275,7 +275,7 @@ internal sealed partial class Parser
         NoteSkipped(d, _tok.Start, _tok.End);
         Advance();
         // Carry on with the declaration as if it were allowed, so its own errors still surface.
-        return new ErrorStatement(start, _prevEnd);
+        return _new.ErrorStatement(start, _prevEnd);
     }
 
     private Node ParseIdentifierStatement(StmtCtx ctx, bool single)
@@ -449,7 +449,7 @@ internal sealed partial class Parser
         }
 
         ConsumeSemicolon();
-        return new ExpressionStatement(start, Math.Max(_prevEnd, e.End), e, directive);
+        return _new.ExpressionStatement(start, Math.Max(_prevEnd, e.End), e, directive);
     }
 
     private BlockStatement ParseBlock(bool newScope)
@@ -462,7 +462,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.LBrace);
-        var body = new List<Node>();
+        var body = _new.Nodes();
         ParseBlockBody(body);
         int end = _tok.End;
         if (!Expect(TokenType.RBrace))
@@ -475,7 +475,7 @@ internal sealed partial class Parser
             PopScope();
         }
 
-        return new BlockStatement(start, end, body, scope);
+        return _new.BlockStatement(start, end, body, scope);
     }
 
     private void ParseBlockBody(List<Node> body)
@@ -495,7 +495,7 @@ internal sealed partial class Parser
 
     private VariableDeclaration ParseVariableDeclarations(VarKind kind, int start, bool noIn, bool forHead)
     {
-        var list = new List<VariableDeclarator>();
+        var list = _new.Declarators();
         do
         {
             int dstart = _tok.Start;
@@ -534,10 +534,10 @@ internal sealed partial class Parser
                 }
             }
 
-            list.Add(new VariableDeclarator(dstart, Math.Max(_prevEnd, id.End), id, init));
+            list.Add(_new.VariableDeclarator(dstart, Math.Max(_prevEnd, id.End), id, init));
         }
         while (Eat(TokenType.Comma));
-        return new VariableDeclaration(start, _prevEnd, kind, list);
+        return _new.VariableDeclaration(start, _prevEnd, kind, list);
     }
 
     private Node ParseFunctionDeclarationStatement(StmtCtx ctx, int start, bool isAsync)
@@ -587,7 +587,7 @@ internal sealed partial class Parser
             Scope blockScope = PushScope(ScopeKind.Block, start);
             FunctionDeclaration d = ParseFunctionDeclaration(start, isAsync);
             PopScope();
-            return new BlockStatement(start, d.End, [d], blockScope);
+            return _new.BlockStatement(start, d.End, [d], blockScope);
         }
 
         return ParseFunctionDeclaration(start, isAsync);
@@ -615,7 +615,7 @@ internal sealed partial class Parser
             alt = ParseStatement(StmtCtx.IfBody);
         }
 
-        return new IfStatement(start, _prevEnd, test, cons, alt);
+        return _new.IfStatement(start, _prevEnd, test, cons, alt);
     }
 
     private void MarkLoopLabels(int statementStart)
@@ -654,7 +654,7 @@ internal sealed partial class Parser
         Advance();
         Expression test = ParseParenthesizedCondition();
         Node body = ParseLoopBody();
-        return new WhileStatement(start, _prevEnd, test, body);
+        return _new.WhileStatement(start, _prevEnd, test, body);
     }
 
     private DoWhileStatement ParseDoWhile()
@@ -667,7 +667,7 @@ internal sealed partial class Parser
         Expression test = ParseParenthesizedCondition();
         // 12.10.1: a semicolon after do-while is inserted if missing, even without a line break.
         Eat(TokenType.Semicolon);
-        return new DoWhileStatement(start, _prevEnd, body, test);
+        return _new.DoWhileStatement(start, _prevEnd, body, test);
     }
 
     private Node ParseFor()
@@ -741,7 +741,7 @@ internal sealed partial class Parser
                     }
                     else
                     {
-                        e = new Identifier(asyncTok.Start, asyncTok.End, "async");
+                        e = _new.Identifier(asyncTok.Start, asyncTok.End, "async");
                     }
                 }
                 else
@@ -806,7 +806,7 @@ internal sealed partial class Parser
             Expression? update = Is(TokenType.RParen) ? null : ParseExpression(noIn: false);
             ExpectCloseParenResync();
             Node body = ParseLoopBody();
-            return new ForStatement(start, _prevEnd, init, test, update, body, lexicalHead ? forScope : null);
+            return _new.ForStatement(start, _prevEnd, init, test, update, body, lexicalHead ? forScope : null);
         }
         finally
         {
@@ -845,10 +845,10 @@ internal sealed partial class Parser
         Scope? scope = lexicalHead ? forScope : null;
         if (isOf)
         {
-            return new ForOfStatement(start, _prevEnd, left, right, body, isAwait, scope);
+            return _new.ForOfStatement(start, _prevEnd, left, right, body, isAwait, scope);
         }
 
-        return new ForInStatement(start, _prevEnd, left, right, body, scope);
+        return _new.ForInStatement(start, _prevEnd, left, right, body, scope);
     }
 
     private Node ParseBreakContinue(bool isBreak)
@@ -889,8 +889,8 @@ internal sealed partial class Parser
         }
 
         return isBreak
-            ? new BreakStatement(start, _prevEnd, label)
-            : new ContinueStatement(start, _prevEnd, label);
+            ? _new.BreakStatement(start, _prevEnd, label)
+            : _new.ContinueStatement(start, _prevEnd, label);
     }
 
     private Identifier ParseLabelReference()
@@ -898,7 +898,7 @@ internal sealed partial class Parser
         Token t = _tok;
         CheckIdentifierReference(t);
         Advance();
-        return new Identifier(t.Start, t.End, t.Text!);
+        return _new.Identifier(t.Start, t.End, t.Text!);
     }
 
     private ReturnStatement ParseReturn()
@@ -918,7 +918,7 @@ internal sealed partial class Parser
         }
 
         ConsumeSemicolon();
-        return new ReturnStatement(start, _prevEnd, arg);
+        return _new.ReturnStatement(start, _prevEnd, arg);
     }
 
     private WithStatement ParseWith()
@@ -940,7 +940,7 @@ internal sealed partial class Parser
         }
 
         Node body = ParseStatement(StmtCtx.Single);
-        return new WithStatement(start, _prevEnd, obj, body);
+        return _new.WithStatement(start, _prevEnd, obj, body);
     }
 
     private ThrowStatement ParseThrow()
@@ -954,7 +954,7 @@ internal sealed partial class Parser
 
         Expression arg = ParseExpression(noIn: false);
         ConsumeSemicolon();
-        return new ThrowStatement(start, _prevEnd, arg);
+        return _new.ThrowStatement(start, _prevEnd, arg);
     }
 
     private SwitchStatement ParseSwitch()
@@ -995,7 +995,7 @@ internal sealed partial class Parser
             }
 
             Expect(TokenType.Colon);
-            var body = new List<Node>();
+            var body = _new.Nodes();
             while (!Is(TokenType.Case) && !Is(TokenType.Default) && !Is(TokenType.RBrace) && !Is(TokenType.EndOfInput))
             {
                 int before = _tok.Start;
@@ -1006,13 +1006,13 @@ internal sealed partial class Parser
                 }
             }
 
-            cases.Add(new SwitchCase(cstart, _prevEnd, test, body));
+            cases.Add(_new.SwitchCase(cstart, _prevEnd, test, body));
         }
 
         _fn.BreakDepth--;
         Expect(TokenType.RBrace);
         PopScope();
-        return new SwitchStatement(start, _prevEnd, disc, cases, scope);
+        return _new.SwitchStatement(start, _prevEnd, disc, cases, scope);
     }
 
     private TryStatement ParseTry()
@@ -1039,7 +1039,7 @@ internal sealed partial class Parser
             // The block's declarations live in the catch scope so they clash with the parameter (14.15.1).
             int bstart = _tok.Start;
             Expect(TokenType.LBrace);
-            var body = new List<Node>();
+            var body = _new.Nodes();
             ParseBlockBody(body);
             int bend = _tok.End;
             if (!Expect(TokenType.RBrace))
@@ -1048,7 +1048,7 @@ internal sealed partial class Parser
             }
 
             PopScope();
-            handler = new CatchClause(cstart, _prevEnd, param, new BlockStatement(bstart, bend, body, null), scope);
+            handler = _new.CatchClause(cstart, _prevEnd, param, _new.BlockStatement(bstart, bend, body, null), scope);
         }
 
         if (Is(TokenType.Finally))
@@ -1065,7 +1065,7 @@ internal sealed partial class Parser
         }
 
         _ = kw;
-        return new TryStatement(start, _prevEnd, block, handler, finalizer);
+        return _new.TryStatement(start, _prevEnd, block, handler, finalizer);
     }
 
     private LabeledStatement ParseLabeled(StmtCtx ctx)
@@ -1076,7 +1076,7 @@ internal sealed partial class Parser
         CheckIdentifierReference(t);
         Advance();
         Advance(); // ':'
-        var labelNode = new Identifier(t.Start, t.End, t.Text!);
+        var labelNode = _new.Identifier(t.Start, t.End, t.Text!);
         foreach (LabelInfo l in _fn.Labels ?? [])
         {
             if (l.Name == t.Text)
@@ -1099,6 +1099,6 @@ internal sealed partial class Parser
         }
 
         _fn.Labels.Remove(info);
-        return new LabeledStatement(start, _prevEnd, labelNode, body);
+        return _new.LabeledStatement(start, _prevEnd, labelNode, body);
     }
 }
