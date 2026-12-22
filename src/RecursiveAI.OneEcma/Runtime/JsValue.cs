@@ -33,11 +33,14 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     //   2^33 and above  a number: the bits of the double XOR NumberKey
     // NumberKey is a quiet NaN with a payload no arithmetic produces, so every double, +0 included, maps to 2^33 or
     // above. The doubles that would not are NaNs that only raw bytes or a host can supply; FromNumber replaces them
-    // with the ordinary NaN, so no script can forge another kind of value out of a number.
+    // with the ordinary NaN, so no script can forge another kind of value out of a number. So that arithmetic on a raw
+    // double cannot produce one either, it also replaces signalling NaNs (arithmetic quiets them) and the same payloads
+    // with the sign bit set (negation clears it): every NaN a number holds stays allowed under both.
     // A value with a reference has bits below 2^32 (0, except where a slot keeps a small integer beside its object),
     // so the number test needs no look at the reference.
     private const ulong NumberKey = 0x7FFC_0000_0000_0000UL;
     private const int NumberShift = 33;
+    private const ulong QuietNaN = 0x7FF8_0000_0000_0000UL;
     private const ulong NullBits = (1UL << 32) + 1;
     private const ulong FalseBits = (1UL << 32) + 2;
     private const ulong TrueBits = (1UL << 32) + 3;
@@ -149,13 +152,17 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JsValue FromNumber(double d)
     {
-        ulong bits = (ulong)BitConverter.DoubleToInt64Bits(d) ^ NumberKey;
-        if ((bits >> NumberShift) == 0)
+        ulong raw = (ulong)BitConverter.DoubleToInt64Bits(d);
+        if (double.IsNaN(d))
         {
-            bits = (ulong)BitConverter.DoubleToInt64Bits(double.NaN) ^ NumberKey;
+            ulong magnitude = raw & long.MaxValue;
+            if (magnitude < QuietNaN || ((magnitude ^ NumberKey) >> NumberShift) == 0)
+            {
+                raw = (ulong)BitConverter.DoubleToInt64Bits(double.NaN);
+            }
         }
 
-        return new(bits);
+        return new(raw ^ NumberKey);
     }
 
     /// <summary>Creates a boolean.</summary>

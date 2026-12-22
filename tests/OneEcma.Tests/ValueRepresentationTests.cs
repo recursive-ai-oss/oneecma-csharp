@@ -25,6 +25,9 @@ public sealed class ValueRepresentationTests
         0x7FF8_0000_0000_0000L,
         unchecked((long)0xFFF8_0000_0000_0000UL),
         unchecked((long)0xFFFC_0000_0000_0000UL),
+        0x7FF4_0000_0000_0000L,
+        0x7FF0_0000_0000_0001L,
+        unchecked((long)0xFFF4_0000_0001_0001UL),
         -1L,
     ];
 
@@ -53,6 +56,31 @@ public sealed class ValueRepresentationTests
             slots.map(x => [typeof x, x !== x, x === undefined, x === null, 0 in slots, String(x)].join()).join(';')
             """;
         Assert.Equal("number,true,false,false,true,NaN;number,true,false,false,true,NaN", engine.Evaluate(script, cancellationToken: TestContext.Current.CancellationToken).AsString);
+    }
+
+    // Compiled code keeps raw doubles between operations, where the interpreter makes a value of each result.
+    [Theory]
+    [MemberData(nameof(NaNPatterns))]
+    public void ArithmeticOnANaNGivesTheSameBitsCompiledAndInterpreted(long bits)
+    {
+        string script = $$"""
+            const bytes = new DataView(new ArrayBuffer(8));
+            const out = new DataView(new ArrayBuffer(8));
+            function f(n) {
+                let seen = '';
+                for (let i = 0; i < n; i++) {
+                    const x = bytes.getFloat64(0);
+                    out.setFloat64(0, -(x * 1)); seen = out.getBigUint64(0).toString(16);
+                    out.setFloat64(0, -(-(x + i))); seen += ',' + out.getBigUint64(0).toString(16);
+                }
+                return seen;
+            }
+            bytes.setBigUint64(0, {{unchecked((ulong)bits)}}n);
+            f(50)
+            """;
+        string Run(bool compile) => new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compile, CompileThreshold = compile ? 1 : 0 })
+            .Evaluate(script, cancellationToken: TestContext.Current.CancellationToken).AsString;
+        Assert.Equal(Run(false), Run(true));
     }
 
     [Fact]

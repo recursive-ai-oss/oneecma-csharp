@@ -907,7 +907,7 @@ internal static partial class Vm
             {
                 if (ReferenceEquals(other.Shape, shape))
                 {
-                    obj.Slots[other.Slot] = v;
+                    JsValue.Copy(ref obj.Slots[other.Slot], v);
                     return;
                 }
             }
@@ -944,7 +944,7 @@ internal static partial class Vm
             if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
             {
                 c.Fill(obj.Shape, slot, null, null);
-                obj.Slots[slot] = v;
+                JsValue.Copy(ref obj.Slots[slot], v);
                 return;
             }
         }
@@ -1181,7 +1181,7 @@ internal static partial class Vm
             {
                 if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
                 {
-                    obj.Slots[slot] = v;
+                    JsValue.Copy(ref obj.Slots[slot], v);
                     return;
                 }
             }

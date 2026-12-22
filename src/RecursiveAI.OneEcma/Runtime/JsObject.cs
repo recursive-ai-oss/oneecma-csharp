@@ -406,7 +406,7 @@ public class JsObject
             GrowSlots(slot, root);
         }
 
-        Slots[slot] = value;
+        JsValue.Copy(ref Slots[slot], value);
     }
 
     /// <summary>
@@ -423,7 +423,7 @@ public class JsObject
             GrowSlots(slot, root);
         }
 
-        Slots[slot] = value;
+        JsValue.Copy(ref Slots[slot], value);
     }
 
     /// <summary>Most slots allocated ahead on the strength of <see cref="Shape.SlotHint"/>.</summary>
