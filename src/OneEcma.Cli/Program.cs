@@ -3,15 +3,18 @@ using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.SourceMaps;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.Text;
+using RecursiveAI.OneEcma.TypeScript;
 
 namespace RecursiveAI.OneEcma.Cli;
 
 internal static class Program
 {
     private const string UsageText =
-        "usage: oneecma run [--module] [--locals] [--compact] [--mode fast|friendly] <file>\n" +
+        "usage: oneecma run [--module] [--locals] [--compact] [--mode fast|friendly] [--types report|require|skip] <file>\n" +
         "       oneecma check [--module] [--compact] [--format text|json] [--source-map <map>] [--repair [--out <path>]] <file>\n" +
-        "       oneecma repl [--mode fast|friendly]     (multi-line input, top-level await, .exit)\n" +
+        "       oneecma repl [--ts] [--mode fast|friendly]     (multi-line input, top-level await, .exit)\n" +
+        ".ts and .mts files are TypeScript: run treats them as modules and reports type errors without stopping (--types require stops,\n" +
+        "--types skip does not check); check type checks them and the files they import.\n" +
         "--mode picks how script runs (default fast); reports are the same in both. check only parses, so it accepts and ignores it.\n";
 
     private static int Check(ScriptEngine engine, string[] args)
@@ -65,6 +68,11 @@ internal static class Program
         if (path is null || (outPath is not null && !repair))
         {
             return Usage();
+        }
+
+        if (TypeScriptCli.IsTypeScript(path))
+        {
+            return repair || mapPath is not null ? Usage() : CheckTypeScript(path, compact, json);
         }
 
         string source = File.ReadAllText(path);
@@ -131,6 +139,50 @@ internal static class Program
         return 0;
     }
 
+    private static int CheckTypeScript(string path, bool compact, bool json)
+    {
+        string full = Path.GetFullPath(path);
+        if (!File.Exists(full))
+        {
+            throw new FileNotFoundException($"Could not find file '{full}'.");
+        }
+
+        var render = Rendering(locals: false, compact);
+        TypeScriptResult result = TypeScriptCli.NewRunner(ExecutionMode.Fast, TypeCheckMode.Require, render).Check(full);
+        if (json)
+        {
+            Console.Out.WriteLine(DiagnosticJson.Render(result.Diagnostics, [], null));
+        }
+        else if (result.Diagnostics.Count > 0)
+        {
+            Console.Error.Write(DiagnosticRenderer.RenderAll(result.Diagnostics, render));
+        }
+
+        return result.Success ? 0 : 1;
+    }
+
+    private static RenderOptions Rendering(bool locals, bool compact)
+    {
+        bool ansi = !Console.IsErrorRedirected && Environment.GetEnvironmentVariable("NO_COLOR") is null;
+        return new RenderOptions { Ansi = ansi, ShowLocals = locals, Compact = compact };
+    }
+
+    private static void DefineConsole(ScriptEngine engine)
+    {
+        engine.DefineGlobalFunction("print", 1, (_, a) =>
+        {
+            var parts = new string[a.Length];
+            for (int i = 0; i < a.Length; i++)
+            {
+                parts[i] = engine.ToDisplayString(a[i]);
+            }
+
+            Console.Out.WriteLine(string.Join(' ', parts));
+            return JsValue.Undefined;
+        });
+        engine.Evaluate("globalThis.console = { log: print, error: print, warn: print, info: print, debug: print };");
+    }
+
     /// <summary>
     /// Moves diagnostics about generated code to the original source when a source map is given with --source-map or the file
     /// ends with a sourceMappingURL comment (a data: URL, or a file next to it). A map that cannot be used adds warnings, never errors.
@@ -160,11 +212,12 @@ internal static class Program
 
     private static string? ReadFile(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
-    private static int Run(ScriptEngine engine, string[] args)
+    private static int Run(ScriptEngine engine, ExecutionMode mode, string[] args)
     {
         bool module = false;
         bool locals = false;
         bool compact = false;
+        TypeCheckMode? types = null;
         string? path = null;
         for (int i = 1; i < args.Length; i++)
         {
@@ -172,6 +225,9 @@ internal static class Program
             {
                 case "--module":
                     module = true;
+                    break;
+                case "--types" when i + 1 < args.Length && args[i + 1] is "report" or "require" or "skip":
+                    types = args[++i] switch { "require" => TypeCheckMode.Require, "skip" => TypeCheckMode.Skip, _ => TypeCheckMode.Report };
                     break;
                 case "--locals":
                     locals = true;
@@ -195,25 +251,24 @@ internal static class Program
             return Usage();
         }
 
-        bool ansi = !Console.IsErrorRedirected && Environment.GetEnvironmentVariable("NO_COLOR") is null;
-        var render = new RenderOptions { Ansi = ansi, ShowLocals = locals, Compact = compact };
-        engine.DefineGlobalFunction("print", 1, (_, a) =>
-        {
-            var parts = new string[a.Length];
-            for (int i = 0; i < a.Length; i++)
-            {
-                parts[i] = engine.ToDisplayString(a[i]);
-            }
+        var render = Rendering(locals, compact);
+        bool typeScript = TypeScriptCli.IsTypeScript(path);
 
-            Console.Out.WriteLine(string.Join(' ', parts));
-            return JsValue.Undefined;
-        });
-        engine.Evaluate("globalThis.console = { log: print, error: print, warn: print, info: print, debug: print };");
+        // A module graph may reach .ts files from JavaScript, so it loads through the runner too; a graph without any never builds the type library.
+        TypeScriptRunner? runner = typeScript || module ? TypeScriptCli.NewRunner(mode, types ?? TypeCheckMode.Report, render) : null;
+        engine = runner?.Engine ?? engine;
+        DefineConsole(engine);
         try
         {
-            if (module)
+            if (runner is not null)
             {
-                engine.EvaluateModule(Path.GetFullPath(path));
+                string full = Path.GetFullPath(path);
+                if (!File.Exists(full))
+                {
+                    throw new FileNotFoundException($"Could not find file '{full}'.");
+                }
+
+                runner.RunModule(full);
             }
             else
             {
@@ -221,6 +276,11 @@ internal static class Program
             }
 
             return 0;
+        }
+        catch (TypeScriptException e)
+        {
+            Console.Error.Write(DiagnosticRenderer.RenderAll(e.Diagnostics, render));
+            return 1;
         }
         catch (JsException e)
         {
@@ -239,23 +299,13 @@ internal static class Program
         }
     }
 
-    private static int RunRepl(ScriptEngine engine)
+    private static int RunRepl(ScriptEngine engine, ExecutionMode mode, bool typeScript)
     {
-        engine.DefineGlobalFunction("print", 1, (_, a) =>
-        {
-            var parts = new string[a.Length];
-            for (int i = 0; i < a.Length; i++)
-            {
-                parts[i] = engine.ToDisplayString(a[i]);
-            }
-
-            Console.Out.WriteLine(string.Join(' ', parts));
-            return JsValue.Undefined;
-        });
-        engine.Evaluate("globalThis.console = { log: print, error: print, warn: print, info: print, debug: print };");
-        bool terminal = !Console.IsInputRedirected;
-        bool ansi = !Console.IsErrorRedirected && Environment.GetEnvironmentVariable("NO_COLOR") is null;
-        return new Repl(engine, Console.In, Console.Out, Console.Error, ansi, terminal).Run();
+        var render = Rendering(locals: false, compact: false);
+        TypeScriptRunner? runner = typeScript ? TypeScriptCli.NewRunner(mode, TypeCheckMode.Report, render) : null;
+        engine = runner?.Engine ?? engine;
+        DefineConsole(engine);
+        return new Repl(engine, Console.In, Console.Out, Console.Error, render.Ansi, !Console.IsInputRedirected, runner).Run();
     }
 
     /// <summary>Removes <c>--mode fast|friendly</c> from the arguments wherever it stands; false when its value is missing or unknown.</summary>
@@ -312,11 +362,11 @@ internal static class Program
             switch (args[0])
             {
                 case "run" when args.Length >= 2:
-                    return Run(engine, args);
+                    return Run(engine, mode, args);
                 case "check" when args.Length >= 2:
                     return Check(engine, args);
-                case "repl" when args.Length == 1:
-                    return RunRepl(engine);
+                case "repl" when args.Length == 1 || (args.Length == 2 && args[1] == "--ts"):
+                    return RunRepl(engine, mode, args.Length == 2);
                 default:
                     return Usage();
             }

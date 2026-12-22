@@ -35,6 +35,15 @@ public sealed class ScriptEngineOptions
     /// </summary>
     public ExecutionMode Mode { get; set; } = ExecutionMode.Fast;
 
+    /// <summary>
+    /// When true (the default), fast mode compiles functions and loops that run often to IL, where the runtime supports dynamic code (not
+    /// under NativeAOT). Nothing a script or a report can observe changes; only speed does.
+    /// </summary>
+    public bool CompileHotCode { get; set; } = true;
+
+    /// <summary>Overrides how often code must run before it is compiled (0 keeps the default); tests compile everything at once.</summary>
+    internal int CompileThreshold { get; set; }
+
     /// <summary>The host the engine reaches the outside world through. Default: <see cref="DefaultHost"/> (system clock, no modules).</summary>
     public IJsHost? Host { get; set; }
 
@@ -107,6 +116,12 @@ public sealed partial class ScriptEngine
     /// <summary>The library version, as a constant so reading it needs no reflection.</summary>
     public const string Version = "1.3.0";
 
+    /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
+    internal static int DefaultCompileThreshold = 1000;
+
+    /// <summary>Off in the test tools: compiled code then runs from the moment the threshold is reached.</summary>
+    internal static bool DefaultCompileInBackground = true;
+
     private readonly Agent _agent;
     private readonly bool _throwOnUnhandled;
     private readonly Realm _realm;
@@ -139,6 +154,11 @@ public sealed partial class ScriptEngine
         else
         {
             _agent.FastMode = (options?.Mode ?? ExecutionMode.Fast) == ExecutionMode.Fast;
+            if (_agent.FastMode && (options?.CompileHotCode ?? true) && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            {
+                _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold : DefaultCompileThreshold;
+                _agent.CompileInBackground = DefaultCompileInBackground && options?.CompileThreshold is not > 0;
+            }
         }
 
         _agent.Engine = this;

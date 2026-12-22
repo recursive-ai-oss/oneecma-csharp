@@ -1,0 +1,522 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using RecursiveAI.OneEcma.Syntax;
+
+namespace RecursiveAI.OneEcma;
+
+/// <summary>
+/// What compiled code calls, and the calling convention between compiled code and the interpreter. Each operation does exactly what
+/// the interpreter's case for it does, including what it bills.
+/// </summary>
+internal static partial class Vm
+{
+    /// <summary>What compiled code returns when the interpreter has to carry on with <see cref="Agent.Frame"/>.</summary>
+    internal static class Jit
+    {
+        internal static readonly Tag ExitTag = new("exit");
+
+        private const MethodImplOptions Inline = MethodImplOptions.AggressiveInlining;
+
+        [MethodImpl(Inline)]
+        internal static JsValue Exit() => new(ExitTag, 0);
+
+        [MethodImpl(Inline)]
+        internal static bool IsExit(JsValue v) => ReferenceEquals(v.Ref, ExitTag);
+
+        [MethodImpl(Inline)]
+        internal static bool IsNumber(JsValue v) => v.IsNumber;
+
+        [MethodImpl(Inline)]
+        internal static double Num(JsValue v) => v.Num;
+
+        [MethodImpl(Inline)]
+        internal static JsValue Box(double d) => JsValue.FromNumber(d);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Boolean(bool b) => JsValue.FromBoolean(b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Undefined() => default;
+
+        [MethodImpl(Inline)]
+        internal static JsValue Null() => JsValue.Null;
+
+        [MethodImpl(Inline)]
+        internal static JsValue Const(FunctionCode fc, int i) => fc.Consts[i];
+
+        [MethodImpl(Inline)]
+        internal static void Fuel(Agent ag)
+        {
+            if (--ag.Fuel < 0)
+            {
+                ag.Tick();
+            }
+        }
+
+        // ---- operators ----
+
+        [MethodImpl(Inline)]
+        internal static JsValue Add(Agent ag, JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num + b.Num) : AddSlow(ag, a, b);
+
+        private static JsValue AddSlow(Agent ag, JsValue a, JsValue b)
+        {
+            if (a.IsString && b.IsString)
+            {
+                return Ops.Concat(ag, a, b);
+            }
+
+            return a.IsString && b.IsNumber ? Ops.Concat(ag, a, JsValue.FromString(Ops.NumberToStr(b.Num))) : Ops.Add(a, b);
+        }
+
+        [MethodImpl(Inline)]
+        internal static JsValue Sub(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num - b.Num) : Ops.Arith(BinaryOp.Subtract, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Mul(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num * b.Num) : Ops.Arith(BinaryOp.Multiply, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Div(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num / b.Num) : Ops.Arith(BinaryOp.Divide, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Mod(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.Remainder(a.Num, b.Num)) : Ops.Arith(BinaryOp.Remainder, a, b);
+
+        [MethodImpl(Inline)]
+        internal static double Remainder(double a, double b) => Ops.Remainder(a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue BitAnd(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) & Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue BitOr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) | Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseOr, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue BitXor(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) ^ Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseXor, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Shl(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) << (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.ShiftLeft, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Shr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.ShiftRight, a, b);
+
+        [MethodImpl(Inline)]
+        internal static JsValue UShr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber((uint)Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
+
+        [MethodImpl(Inline)]
+        internal static bool Eq(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num == b.Num : Ops.LooseEquals(a, b);
+
+        [MethodImpl(Inline)]
+        internal static bool Ne(JsValue a, JsValue b) => !Eq(a, b);
+
+        [MethodImpl(Inline)]
+        internal static bool StrictEq(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num == b.Num : Ops.StrictEquals(a, b);
+
+        [MethodImpl(Inline)]
+        internal static bool StrictNe(JsValue a, JsValue b) => !StrictEq(a, b);
+
+        [MethodImpl(Inline)]
+        internal static bool Lt(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num < b.Num : Ops.LessThan(a, b, true) == 1;
+
+        [MethodImpl(Inline)]
+        internal static bool Gt(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num > b.Num : Ops.LessThan(b, a, false) == 1;
+
+        [MethodImpl(Inline)]
+        internal static bool Le(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num <= b.Num : Ops.LessThan(b, a, false) == 0;
+
+        [MethodImpl(Inline)]
+        internal static bool Ge(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num >= b.Num : Ops.LessThan(a, b, true) == 0;
+
+        [MethodImpl(Inline)]
+        internal static bool Truthy(JsValue v) => ReferenceEquals(v.Ref, JsValue.TrueTag) || (!ReferenceEquals(v.Ref, JsValue.FalseTag) && Ops.ToBoolean(v));
+
+        [MethodImpl(Inline)]
+        internal static bool TruthyNumber(double d) => d < 0 || d > 0;
+
+        [MethodImpl(Inline)]
+        internal static bool IsNullish(JsValue v) => v.IsNullish;
+
+        [MethodImpl(Inline)]
+        internal static bool IsUndefined(JsValue v) => v.IsUndefined;
+
+        internal static double ToNumber(JsValue v) => Ops.ToNumber(v);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Neg(JsValue a)
+        {
+            if (a.IsNumber)
+            {
+                return JsValue.FromNumber(-a.Num);
+            }
+
+            JsValue n = Ops.ToNumeric(a);
+            return n.IsNumber ? JsValue.FromNumber(-n.Num) : JsValue.FromBigInt(BigMath.Neg((BigInteger)n.Ref!));
+        }
+
+        [MethodImpl(Inline)]
+        internal static JsValue ToNumeric(JsValue a) => a.IsNumber ? a : Ops.ToNumeric(a);
+
+        [MethodImpl(Inline)]
+        internal static JsValue Inc(JsValue a) => a.IsNumber ? JsValue.FromNumber(a.Num + 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, 1));
+
+        [MethodImpl(Inline)]
+        internal static JsValue Dec(JsValue a) => a.IsNumber ? JsValue.FromNumber(a.Num - 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
+
+        // ---- bindings and scopes ----
+
+        [MethodImpl(Inline)]
+        internal static void CheckLocal(JsValue v, FunctionCode fc, int name)
+        {
+            if (v.IsTdz)
+            {
+                Uninitialized(fc.Names[name]);
+            }
+        }
+
+        private static void Uninitialized(string name) => throw Errors.Reference("Cannot access '" + name + "' before initialization");
+
+        [MethodImpl(Inline)]
+        internal static JsValue Tdz() => JsValue.Tdz;
+
+        [MethodImpl(Inline)]
+        internal static JsValue LoadSlot(Frame f, int hops, int slot) => SlotRef(f.Env!, hops, slot);
+
+        [MethodImpl(Inline)]
+        internal static JsValue LoadSlotChecked(Frame f, int hops, int slot)
+        {
+            Env e = f.Env!;
+            for (; hops > 0; hops--)
+            {
+                e = e.Parent!;
+            }
+
+            JsValue v = e.Slots[slot];
+            if (v.IsTdz)
+            {
+                Uninitialized(e.Info!.Names[slot]);
+            }
+
+            return v;
+        }
+
+        [MethodImpl(Inline)]
+        internal static void StoreSlot(Frame f, int hops, int slot, JsValue v) => SlotRef(f.Env!, hops, slot) = v;
+
+        [MethodImpl(Inline)]
+        internal static void StoreSlotChecked(Frame f, int hops, int slot, JsValue v)
+        {
+            Env e = f.Env!;
+            for (; hops > 0; hops--)
+            {
+                e = e.Parent!;
+            }
+
+            if (e.Slots[slot].IsTdz)
+            {
+                Uninitialized(e.Info!.Names[slot]);
+            }
+
+            e.Slots[slot] = v;
+        }
+
+        internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f, fc.Names[name], fc.Caches[cache]);
+
+        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int strict) => Vm.StoreGlobal(f, fc.Names[name], v, strict != 0);
+
+        internal static void PushScope(Frame f, FunctionCode fc, int scope) => f.Env = Env.Obtain(f.Env, fc.Scopes[scope]);
+
+        internal static void PopScope(Frame f) => f.Env = f.Env!.Parent;
+
+        internal static void CopyScope(Frame f) => f.Env = f.Env!.Copy();
+
+        [MethodImpl(Inline)]
+        internal static JsValue LoadArg(Frame f, int i) => i < f.ArgCount ? f.ArgArr![f.ArgOff + i] : default;
+
+        [MethodImpl(Inline)]
+        internal static JsValue LoadThis(Frame f)
+        {
+            JsValue t = f.ThisFrame.This;
+            if (t.IsTdz)
+            {
+                throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+            }
+
+            return t;
+        }
+
+        internal static JsValue MakeClosure(Frame f, FunctionCode fc, int i) => JsValue.FromObject(Vm.MakeClosure(f, fc.Functions[i]));
+
+        internal static void ChargeEnv(Agent ag, int bytes) => ag.Alloc(bytes);
+
+        // ---- objects ----
+
+        [MethodImpl(Inline)]
+        internal static JsValue GetProp(Agent ag, FunctionCode fc, JsValue o, int name, int cache)
+        {
+            if (o.Ref is JsObject obj)
+            {
+                PropCache c = fc.Caches[cache];
+                if (ReferenceEquals(obj.Shape, c.Shape))
+                {
+                    if (c.Holder is null)
+                    {
+                        return obj.Slots[c.Slot];
+                    }
+
+                    if (ReferenceEquals(c.Holder.Shape, c.HolderShape))
+                    {
+                        return c.Holder.Slots[c.Slot];
+                    }
+                }
+
+                return GetPropSlow(ag, obj, o, fc.Names[name], c);
+            }
+
+            return GetPropOfPrimitive(ag, fc, o, name, cache);
+        }
+
+        private static JsValue GetPropOfPrimitive(Agent ag, FunctionCode fc, JsValue o, int name, int cache) => o.Ref switch
+        {
+            string or Rope => GetStringProp(ag.Realm, o, fc.Names[name], fc.Caches[cache]),
+            _ => Ops.GetV(o, new PropertyKey(fc.Names[name])),
+        };
+
+        [MethodImpl(Inline)]
+        internal static void SetProp(FunctionCode fc, JsValue o, JsValue v, int name, int cache)
+        {
+            if (o.Ref is JsObject obj && !obj.OverridesSet)
+            {
+                PropCache c = fc.Caches[cache];
+                if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
+                {
+                    obj.Slots[c.Slot] = v;
+                    return;
+                }
+
+                SetPropSlow(obj, fc.Names[name], v, c, fc.Strict);
+            }
+            else
+            {
+                Ops.SetV(o, new PropertyKey(fc.Names[name]), v, fc.Strict);
+            }
+        }
+
+        [MethodImpl(Inline)]
+        internal static JsValue GetElem(JsValue o, JsValue k)
+        {
+            if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
+            {
+                double d = k.Num;
+                uint i = (uint)d;
+                if (i == d && i < (uint)arr.Count)
+                {
+                    JsValue v = dense[i];
+                    if (!v.IsHole)
+                    {
+                        return v;
+                    }
+                }
+            }
+
+            return Vm.GetElem(o, k);
+        }
+
+        internal static void SetElem(FunctionCode fc, JsValue o, JsValue k, JsValue v) => Vm.SetElem(o, k, v, fc.Strict);
+
+        internal static JsValue NewObject(Agent ag, Frame f)
+        {
+            ag.Alloc(64);
+            return JsValue.FromObject(new JsObject(f.Realm.ObjectPrototype));
+        }
+
+        internal static JsValue NewArray(Agent ag, Frame f, int capacity)
+        {
+            ag.Alloc(48);
+            return JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, capacity));
+        }
+
+        internal static void ArrayPush(JsValue array, JsValue v) => ((JsArray)array.Ref!).Push(v);
+
+        /// <summary>Runs an instruction the interpreter keeps outside its loop; the operands are in the frame.</summary>
+        internal static void Shared(Agent ag, Frame f, int pc, int sp)
+        {
+            FunctionCode fc = f.Code;
+            RunCold(ag, f, f.Stack, fc, fc.Ops[pc], sp, pc + 1);
+        }
+
+        // ---- calls ----
+
+        /// <summary>The callee, receiver and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the call.</summary>
+        internal static JsValue Call(Agent ag, Frame f, int bs, int argc)
+        {
+            JsValue[] st = f.Stack;
+            JsValue fv = st[bs];
+            if (fv.Ref is ScriptFunction sf)
+            {
+                Fuel(ag);
+                if (ag.CallDepth >= ag.Limits.MaxCallDepth)
+                {
+                    throw Errors.Range("Maximum call stack size exceeded");
+                }
+
+                return Invoke(ag, f, PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null), bs);
+            }
+
+            if (fv.Ref is NativeFunction nfn)
+            {
+                Fuel(ag);
+                JsValue cv = st[bs + 1];
+                JsValue c0 = argc == 1 ? st[bs + 2] : default;
+                string? cs;
+                if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && (cs = cv.Ref as string ?? (cv.Ref is Rope crp ? crp.Flatten() : null)) is not null && c0.Num >= 0 && c0.Num < cs.Length)
+                {
+                    return JsValue.FromNumber(cs[(int)c0.Num]);
+                }
+
+                return nfn.Call(ag, cv, new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+            }
+
+            if (fv.Ref is JsObject fo && fo.IsCallable)
+            {
+                Fuel(ag);
+                return fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+            }
+
+            throw Errors.Type(f.Code.NameAt(f.Code.Ops[f.Pc].B) + " is not a function");
+        }
+
+        /// <summary>The constructor and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the <c>new</c>.</summary>
+        internal static JsValue Construct(Agent ag, Frame f, int bs, int argc)
+        {
+            JsValue[] st = f.Stack;
+            JsValue cv = st[bs];
+            if (cv.Ref is ScriptFunction sf && sf.IsConstructor)
+            {
+                Fuel(ag);
+                if (ag.CallDepth >= ag.Limits.MaxCallDepth)
+                {
+                    throw Errors.Range("Maximum call stack size exceeded");
+                }
+
+                return Invoke(ag, f, PrepareFrame(ag, sf, default, st, bs + 1, argc, sf), bs);
+            }
+
+            if (cv.Ref is JsObject co && co.IsConstructor)
+            {
+                return co.Construct(new ReadOnlySpan<JsValue>(st, bs + 1, argc), co);
+            }
+
+            throw Errors.Type(f.Code.NameAt(f.Code.Ops[f.Pc].B) + " is not a constructor");
+        }
+
+        /// <summary>
+        /// Enters a callee from compiled code. When the callee is not compiled, or the host stack is running low, the prepared frame is left
+        /// current and every compiled caller returns to the interpreter, which uses no host stack for script calls.
+        /// </summary>
+        private static JsValue Invoke(Agent ag, Frame caller, Frame callee, int bs)
+        {
+            caller.Sp = bs;
+            callee.Caller = caller;
+            ag.CallDepth++;
+            ag.Frame = callee;
+            ag.Realm = callee.Realm;
+            CompiledCode? code = Compiled(ag, callee.Code);
+            if (code is null || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            {
+                return Exit();
+            }
+
+            JsValue r = code(ag, callee, 0);
+            if (!IsExit(r))
+            {
+                ag.CallDepth--;
+                ag.Frame = caller;
+                ag.Realm = caller.Realm;
+                Frame.Recycle(callee);
+            }
+
+            return r;
+        }
+
+        [MethodImpl(Inline)]
+        internal static JsValue Return(Frame f, JsValue rv)
+        {
+            if (f.IsConstruct)
+            {
+                rv = ConstructResult(f, rv);
+            }
+
+            f.State = FrameState.Completed;
+            return rv;
+        }
+
+        /// <summary>A loop entry found a local that is not the number the code assumes. Code that keeps failing this is dropped.</summary>
+        internal static JsValue Refused(Frame f)
+        {
+            FunctionCode code = f.Code;
+            if (++code.Refusals > 20)
+            {
+                code.Compiled = null;
+                code.Heat = int.MaxValue;
+            }
+
+            return Exit();
+        }
+    }
+
+    /// <summary>The compiled form of <paramref name="code"/>, compiling it once it has run often enough.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CompiledCode? Compiled(Agent ag, FunctionCode code) =>
+        code.Compiled ?? (code.Heat < ag.CompileThreshold && ++code.Heat >= ag.CompileThreshold ? TryCompile(ag, code) : null);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
+    {
+        // Asked for once: a background compilation fills code.Compiled in when it is done.
+        code.Heat = int.MaxValue;
+        if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+        {
+            RecursiveAI.OneEcma.Jit.CodeCache.Request(code, ag.CompileInBackground);
+        }
+
+        return code.Compiled;
+    }
+
+    /// <summary>
+    /// Runs compiled code for the current frame <paramref name="f"/> from <paramref name="entry"/> (its start or a loop header). The frame's
+    /// position and stack pointer must be those of the entry. Returns the frame the interpreter continues with, its position and stack
+    /// pointer set, or null when a frame entered from native code returned <paramref name="result"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Frame? RunCompiled(Agent ag, Frame f, CompiledCode code, int entry, out JsValue result)
+    {
+        result = default;
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return f;
+        }
+
+        JsValue rv = code(ag, f, entry);
+        if (Jit.IsExit(rv))
+        {
+            return ag.Frame;
+        }
+
+        ag.CallDepth--;
+        if (f.IsEntry)
+        {
+            ag.Frame = f.Caller;
+            result = rv;
+            return null;
+        }
+
+        Frame caller = f.Caller!;
+        ag.Frame = caller;
+        ag.Realm = caller.Realm;
+        caller.Stack[caller.Sp++] = rv;
+        caller.Pc++;
+        Frame.Recycle(f);
+        return caller;
+    }
+}
+
+/// <summary>A function translated to IL: runs the frame from instruction <paramref name="entry"/> and returns its completion value or <see cref="Vm.Jit.ExitTag"/>.</summary>
+internal delegate JsValue CompiledCode(Agent ag, Frame f, int entry);

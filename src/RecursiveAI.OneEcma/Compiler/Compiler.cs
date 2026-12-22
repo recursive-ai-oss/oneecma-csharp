@@ -356,7 +356,7 @@ internal sealed partial class Compiler
         }
     }
 
-    private static int Effect(Op op, int a, int b)
+    internal static int Effect(Op op, int a, int b)
     {
         switch (op)
         {

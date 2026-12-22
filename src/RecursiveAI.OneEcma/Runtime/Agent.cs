@@ -287,6 +287,12 @@ internal sealed class Agent
     /// <summary>True for a run in fast mode: code is compiled with frame-slot bindings. Never set together with <see cref="Trace"/>.</summary>
     internal bool FastMode;
 
+    /// <summary>Calls plus loop back-edges after which a function is compiled to IL; 0 keeps everything interpreted.</summary>
+    internal int CompileThreshold;
+
+    /// <summary>Whether compilation runs on a pool thread while the interpreter carries on; tests turn it off so compiled code surely runs.</summary>
+    internal bool CompileInBackground;
+
     /// <summary>The traced-replay state, or null for a normal run.</summary>
     internal TraceState? Trace;
 
