@@ -11,6 +11,32 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+  <!-- The second copy of the interpreter loop (see Interpreter/Vm.cs): the text between the markers, renamed, without
+       AggressiveOptimization, with the usings of the original. -->
+  <Target Name="CopyInterpreterLoop" BeforeTargets="BeforeCompile;CoreCompile">
+    <PropertyGroup>
+      <_Vm>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/Interpreter/Vm.cs'))</_Vm>
+      <_Usings>$(_Vm.Substring(0, $(_Vm.IndexOf('namespace '))))</_Usings>
+      <_From>$(_Vm.IndexOf('// &lt;interpreter-loop&gt;'))</_From>
+      <_To>$(_Vm.IndexOf('// &lt;/interpreter-loop&gt;'))</_To>
+      <_Loop>$(_Vm.Substring($(_From), $([MSBuild]::Subtract($(_To), $(_From)))))</_Loop>
+      <_Loop>$(_Loop.Replace('[MethodImpl(MethodImplOptions.AggressiveOptimization)]', '').Replace('internal static JsValue Run&lt;TTrace&gt;', 'private static JsValue RunPrecompiled&lt;TTrace&gt;'))</_Loop>
+      <_Copy>#nullable enable
+$(_Usings)namespace $(RootNamespace)%3B
+
+internal static partial class Vm
+{
+    $(_Loop)
+}</_Copy>
+      <_CopyFile>$(IntermediateOutputPath)Vm.Precompiled.g.cs</_CopyFile>
+    </PropertyGroup>
+    <Error Condition="$(_From) &lt; 0 Or $(_To) &lt; 0" Text="Interpreter/Vm.cs has lost its interpreter-loop markers." />
+    <WriteLinesToFile File="$(_CopyFile)" Lines="$([MSBuild]::Escape($(_Copy)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(_CopyFile)" />
+      <FileWrites Include="$(_CopyFile)" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <InternalsVisibleTo Include="OneEcma.Tests" />
     <InternalsVisibleTo Include="OneEcma.AotSmoke" />
