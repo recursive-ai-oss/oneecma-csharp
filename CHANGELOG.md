@@ -17,6 +17,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Weak-reference collection points are much cheaper.** A host-requested point no longer collects the whole heap twice and waits for finalizers: it usually collects the young generations only, and the whole heap once enough has been allocated to pay for it, so a target that has survived a few collections can take until such a point to die. `DefaultHost` now asks after an amount of allocation (32 MiB, or a quarter of the heap when that is more) instead of 8 MiB of growth; `WeakCollectionGrowthBytes` still sets it. No API changes; `$262.gc()` still collects everything.
 - **Large scripts load much faster and hold much less memory.** Function bodies are compiled at their first call; the engine's parse keeps no syntax tree for most of them and parses a body again when it is first needed. Every syntax and early error is still reported before anything runs.
 
 ### Fixed

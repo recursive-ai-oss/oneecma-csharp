@@ -175,6 +175,15 @@ public sealed class HostOwnedJobQueueTests
         Assert.Empty(host.Tasks);
         engine.ClearKeptObjects();
         engine.RunJobs(Ct);
+
+        // The target has survived collections by now, so it goes at a point that collects the whole heap, which comes once enough
+        // has been allocated.
+        for (int i = 0; host.Tasks.Count == 0 && i < 4096; i++)
+        {
+            GC.KeepAlive(new byte[1 << 20]);
+            engine.RunJobs(Ct);
+        }
+
         Assert.Single(host.Tasks);
         Assert.Equal("", Eval(engine, "log.join()"));
         host.Tasks.Dequeue()();
