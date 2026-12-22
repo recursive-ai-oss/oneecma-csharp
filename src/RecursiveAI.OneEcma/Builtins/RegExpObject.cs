@@ -58,7 +58,7 @@ internal sealed class RegExpRealmData
     internal (int Slot, object? Value, JsObject? Getter)[]? Pristine;
 
     /// <summary>The same for %RegExp%[@@species].</summary>
-    internal (int Slot, AccessorPair? Pair, JsObject? Getter) PristineSpecies;
+    internal (AccessorPair? Pair, JsObject? Getter) PristineSpecies;
 
     // Annex B legacy static properties (legacy RegExp features): all of them read as "empty" (TypeError) until a match by a
     // legacy-enabled instance of this realm fills them in.

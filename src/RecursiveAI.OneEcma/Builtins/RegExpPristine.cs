@@ -124,6 +124,7 @@ internal static partial class RegExpBuiltins
     // position finds the same next match.
     private static JsValue SplitPristine(JsRegExp rx, Agent ag, string s, JsValue limit)
     {
+        PristineSplits++;
         var arr = new JsArray(ag.Realm.ArrayPrototype);
         uint lim = limit.IsUndefined ? uint.MaxValue : Ops.ToUint32(limit);
         if (lim == 0)

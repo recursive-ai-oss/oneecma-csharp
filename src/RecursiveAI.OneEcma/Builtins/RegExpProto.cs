@@ -365,6 +365,9 @@ internal static partial class RegExpBuiltins
     /// <summary>How many replaces took the direct path; tests use it to prove the path is reachable on a fresh engine.</summary>
     internal static int PristineReplaces;
 
+    /// <summary>The same for split, whose conditions are stricter.</summary>
+    internal static int PristineSplits;
+
     private static readonly PropertyKey[] ObservedMembers =
     [
         new("exec"), new("flags"), new("global"), new("hasIndices"), new("ignoreCase"), new("multiline"), new("dotAll"), new("unicode"), new("unicodeSets"),
@@ -393,20 +396,23 @@ internal static partial class RegExpBuiltins
         }
 
         d.Pristine = [.. list];
-        int species = d.Constructor is { } ctor ? ctor.Shape.Lookup(new PropertyKey(WellKnown.Species), out _) : -1;
-        if (species >= 0 && d.Constructor!.Slots[species].Ref is AccessorPair { Getter: { } speciesGetter } pair)
+        if (SpeciesPair(d) is { Getter: { } speciesGetter } pair)
         {
-            d.PristineSpecies = (species, pair, speciesGetter);
+            d.PristineSpecies = (pair, speciesGetter);
         }
     }
 
-    /// <summary>True while %RegExp%[@@species] is the original getter.</summary>
-    private static bool IsSpeciesPristine(RegExpRealmData d)
+    // %RegExp% has too many properties to keep a fixed layout, so the slot is looked up each time.
+    private static AccessorPair? SpeciesPair(RegExpRealmData d)
     {
-        (int slot, AccessorPair? pair, JsObject? getter) = d.PristineSpecies;
         JsObject ctor = d.Constructor;
-        return pair is not null && !ctor.Shape.IsDictionary && slot < ctor.Slots.Length && ReferenceEquals(ctor.Slots[slot].Ref, pair) && ReferenceEquals(pair.Getter, getter);
+        int slot = ctor.Shape.Lookup(new PropertyKey(WellKnown.Species), out _);
+        return slot < 0 ? null : ctor.Slots[slot].Ref as AccessorPair;
     }
+
+    /// <summary>True while %RegExp%[@@species] is the original getter.</summary>
+    private static bool IsSpeciesPristine(RegExpRealmData d) =>
+        SpeciesPair(d) is { } pair && ReferenceEquals(pair, d.PristineSpecies.Pair) && ReferenceEquals(pair.Getter, d.PristineSpecies.Getter);
 
     /// <summary>
     /// True when nothing a replace would observe can differ from the built-in algorithm: the object is a plain RegExp with only its
