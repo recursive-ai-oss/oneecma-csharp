@@ -634,6 +634,11 @@ internal sealed partial class ModuleChecker
                         TopLevelDeclared.Add((id.Name, sym));
                     }
 
+                    if (declarator.Name is Identifier)
+                    {
+                        RecordAlias(sym, declarator, null);
+                    }
+
                     break;
                 }
 
@@ -664,6 +669,10 @@ internal sealed partial class ModuleChecker
 
                         var ctx = _ctx with { Scope = scope };
                         BindPattern(element.Name, () => Run(ctx with { Flow = _ctx.Flow }, () => DestructuredPropertyType(typeOf(), key, element)), scope, kind, stmt, topLevel, declarator);
+                        if (ReferenceEquals(pattern, declarator.Name) && element.Initializer is null && element.Name is Identifier bound && key is not null && scope.LookupAny(bound.Name) is { } boundSym)
+                        {
+                            RecordAlias(boundSym, declarator, key);
+                        }
                     }
 
                     break;

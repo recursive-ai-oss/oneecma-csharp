@@ -64,3 +64,22 @@ public class FlowAndContextTests
     [InlineData("declare const o: { a: number }; declare const p: { a: string }; const b = o < p;", "TS2365")]
     public void Rejected(string src, string code) => C.Fails(src, code, 1);
 }
+
+public class NarrowingThroughNamesTests
+{
+    private const string Shape = "type S = { kind: 'c'; r: number } | { kind: 's'; side: number };\n";
+
+    [Theory]
+    [InlineData(Shape + "function f(s: S) { const { kind } = s; if (kind === 'c') return s.r; return s.side; }")]
+    [InlineData(Shape + "function f(s: S) { const isC = s.kind === 'c'; if (isC) return s.r; return s.side; }")]
+    [InlineData("function f(x: string | number) { const isText = typeof x === 'string'; return isText ? x.length : x.toFixed(); }")]
+    [InlineData("type R = { ok: true; v: string } | { ok: false; e: Error };\nfunction f(r: R) { const { ok } = r; if (!ok) return r.e.message; return r.v; }")]
+    [InlineData("function f(x: string | undefined) { switch (true) { case x !== undefined: return x.length; default: return 0; } }")]
+    [InlineData("function f(a: { b?: { c: string } }) { if (a?.b?.c !== undefined) { return a.b.c; } if (a.b?.c === 'x') { return a.b.c; } return ''; }")]
+    [InlineData("function f(e: unknown) { if (e && typeof e === 'object' && 'm' in e && typeof e.m === 'string') { return e.m.length; } return 0; }")]
+    public void Accepted(string src) => C.Clean(src);
+
+    [Fact]
+    public void A_reassigned_subject_does_not_narrow_through_an_earlier_test() =>
+        C.Fails("declare function g(): string | number;\nfunction f(x: string | number) {\n  x = g();\n  const isText = typeof x === 'string';\n  if (isText) { return x.length; }\n  return 0;\n}", "TS2339", 5);
+}

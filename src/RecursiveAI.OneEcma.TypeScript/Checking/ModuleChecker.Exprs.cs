@@ -110,7 +110,7 @@ internal sealed partial class ModuleChecker
             return narrowed;
         }
 
-        return t;
+        return NarrowedThroughSource(sym) ?? t;
     }
 
     /// <summary>
@@ -369,6 +369,7 @@ internal sealed partial class ModuleChecker
         bool isConst = _ctx.InConstContext;
         var members = new List<MemberSymbol>();
         var indexValues = new List<TypeSymbol>();
+        var setters = new List<AccessorDeclaration>();
         var deferred = new List<(FnInfo Info, Node Node)>();
         bool spreadAny = false;
         void Add(MemberSymbol m)
@@ -500,7 +501,14 @@ internal sealed partial class ModuleChecker
                         }
 
                         PairAccessors(ol.Properties.OfType<AccessorDeclaration>().Where(x => PropertyKeyName(x.Name) == name));
-                        var info = GetFn(ad, [], ad.Parameters, ad.IsGetter ? ad.ReturnType : null, false, false, DocInfo.Empty, true, SetterContext(ad, _ctx));
+                        if (_getterOf.ContainsKey(ad) && ad.Parameters is [{ Type: null }])
+                        {
+                            // its value takes the getter's type, which needs the finished object as `this`
+                            setters.Add(ad);
+                            break;
+                        }
+
+                        var info = GetFn(ad, [], ad.Parameters, ad.IsGetter ? ad.ReturnType : null, false, false, DocInfo.Empty, true);
                         deferred.Add((info, ad));
                         var existing = members.FirstOrDefault(x => x.Name == name);
                         Func<TypeSymbol> thunk = () => ad.IsGetter ? info.Sig.ReturnType : (info.Sig.Parameters.Count > 0 ? info.Sig.Parameters[0].Type : Store.Error);
@@ -532,6 +540,13 @@ internal sealed partial class ModuleChecker
         foreach (var (info, _) in deferred)
         {
             CheckFunctionBody(info, info.Ctx, info.ThisOverride);
+        }
+
+        foreach (var setter in setters)
+        {
+            var info = GetFn(setter, [], setter.Parameters, null, false, false, DocInfo.Empty, true, SetterContext(setter, _ctx));
+            info.ThisOverride = obj;
+            CheckFunctionBody(info, info.Ctx, obj);
         }
 
         return obj;

@@ -197,7 +197,7 @@ internal sealed partial class ModuleChecker
 
             case WhileStatement w:
                 {
-                    var loop = EnterLoop();
+                    var loop = EnterLoop(w);
                     InvalidateAssignedIn(w);
                     CheckExpr(w.Test, null);
                     var body = NarrowCondition(w.Test, true, _ctx.Flow);
@@ -217,7 +217,7 @@ internal sealed partial class ModuleChecker
 
             case DoWhileStatement dw:
                 {
-                    var loop = EnterLoop();
+                    var loop = EnterLoop(dw);
                     InvalidateAssignedIn(dw);
                     var breaks = PushBreak(null, true);
                     var end = RunBranch(_ctx.Flow, dw.Body);
@@ -254,7 +254,7 @@ internal sealed partial class ModuleChecker
                             CheckExpr(ie, null);
                         }
 
-                        var loop = EnterLoop();
+                        var loop = EnterLoop(f);
                         InvalidateAssignedIn(f);
                         Flow body = _ctx.Flow;
                         if (f.Test is not null)
@@ -479,7 +479,7 @@ internal sealed partial class ModuleChecker
                 CheckWriteTarget(le, elem, right);
             }
 
-            var loop = EnterLoop();
+            var loop = EnterLoop(at);
             InvalidateAssignedIn(at);
             var breaks = PushBreak(null, true);
             var bodyEnd = RunBranch(_ctx.Flow, body);
@@ -708,6 +708,12 @@ internal sealed partial class ModuleChecker
     private Flow NarrowSwitchEq(Expression discriminant, Expression test, bool assumeEq, Flow flow)
     {
         var d = Unparen(discriminant);
+        if (d is LiteralExpression { Kind: LiteralKind.True or LiteralKind.False } constant)
+        {
+            // `switch (true)` runs the first case whose condition holds
+            return NarrowCondition(test, assumeEq == (constant.Kind == LiteralKind.True), flow);
+        }
+
         var synth = new BinaryExpression { Operator = "===", Left = d, Right = test, Span = test.Span };
         if (d is UnaryExpression { Operator: "typeof" })
         {

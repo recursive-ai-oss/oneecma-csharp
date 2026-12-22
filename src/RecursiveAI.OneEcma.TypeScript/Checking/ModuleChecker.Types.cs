@@ -747,7 +747,7 @@ internal sealed partial class ModuleChecker
             else if (p.Name is not Identifier)
             {
                 // the elements of a pattern are what lack a type; an empty pattern has none
-                foreach (var element in PatternNames(p.Name))
+                foreach (var element in NamesWithoutDefault(p.Name))
                 {
                     Err("TS7031", $"Binding element '{element.Name}' implicitly has an 'any' type.", element.Span);
                 }
@@ -760,7 +760,8 @@ internal sealed partial class ModuleChecker
                 type = Store.Error;
             }
 
-            if (p.IsRest && !type.IsArrayLike && !type.IsError && type.Kind != TypeKind.Any)
+            var restType = type is { Kind: TypeKind.TypeParameter, Constraint: { } constraint } ? constraint : type;
+            if (p.IsRest && !restType.IsArrayLike && !restType.IsError && restType.Kind != TypeKind.Any)
             {
                 Err("TS2370", "A rest parameter must be of an array type.", p);
             }
@@ -771,6 +772,35 @@ internal sealed partial class ModuleChecker
         }
 
         return list;
+    }
+
+    /// <summary>The names in a pattern that nothing gives a type: those without a default, outside a pattern that collects a rest.</summary>
+    private static IEnumerable<Identifier> NamesWithoutDefault(Expression pattern)
+    {
+        DeepSource.Check();
+        var elements = pattern switch
+        {
+            ObjectBindingPattern o => o.Elements,
+            ArrayBindingPattern a when !a.Elements.Any(e => e?.IsRest == true) => a.Elements.OfType<BindingElement>(),
+            _ => [],
+        };
+        foreach (var element in elements)
+        {
+            if (element.Initializer is not null)
+            {
+                continue;
+            }
+
+            if (element.Name is Identifier id)
+            {
+                yield return id;
+            }
+
+            foreach (var nested in NamesWithoutDefault(element.Name))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private TypeSymbol ResolveTypeLiteral(IReadOnlyList<MemberNode> members, Node at)

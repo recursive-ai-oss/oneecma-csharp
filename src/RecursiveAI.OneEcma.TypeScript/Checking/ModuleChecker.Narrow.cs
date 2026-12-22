@@ -170,7 +170,7 @@ internal sealed partial class ModuleChecker
             case CallExpression call:
                 return NarrowCall(call, truthy, flow);
             default:
-                return NarrowTruthiness(e, truthy, flow);
+                return NarrowTruthiness(e, truthy, NarrowAliasedCondition(e, truthy, flow));
         }
     }
 
@@ -189,12 +189,18 @@ internal sealed partial class ModuleChecker
 
         var t = TypeUnder(result, e);
         var n = truthy ? TruthyNarrow(t) : FalsyNarrow(t);
-        return WithNarrowed(result, e, n);
+        result = WithNarrowed(result, e, n);
+        return NarrowTruthyDiscriminant(SourceMember(e) ?? e, truthy, result);
     }
 
     private TypeSymbol TruthyNarrow(TypeSymbol t)
     {
-        if (t.Kind is TypeKind.Any or TypeKind.Unknown || t.IsError)
+        if (t.Kind == TypeKind.Unknown)
+        {
+            return TruthyUnknown;
+        }
+
+        if (t.Kind == TypeKind.Any || t.IsError)
         {
             return t;
         }
@@ -217,14 +223,14 @@ internal sealed partial class ModuleChecker
     {
         // `a?.b` or `a?.()` being truthy proves `a` is not nullish
         var cur = e;
-        Expression? baseRef = null;
+        var bases = new List<Expression>();
         while (true)
         {
             switch (cur)
             {
-                case MemberExpression { IsOptional: true } m: baseRef = m.Object; cur = m.Object; continue;
-                case ElementAccessExpression { IsOptional: true } ea: baseRef = ea.Object; cur = ea.Object; continue;
-                case CallExpression { IsOptional: true } c: baseRef = c.Callee; cur = c.Callee; continue;
+                case MemberExpression { IsOptional: true } m: bases.Add(m.Object); cur = m.Object; continue;
+                case ElementAccessExpression { IsOptional: true } ea: bases.Add(ea.Object); cur = ea.Object; continue;
+                case CallExpression { IsOptional: true } c: bases.Add(c.Callee); cur = c.Callee; continue;
                 case MemberExpression m2: cur = m2.Object; continue;
                 case ElementAccessExpression ea2: cur = ea2.Object; continue;
                 case CallExpression c2: cur = c2.Callee; continue;
@@ -235,13 +241,16 @@ internal sealed partial class ModuleChecker
             break;
         }
 
-        if (baseRef is null || RefKey(baseRef) is null)
+        // the innermost base first, so that the ones built on it are read through its narrowed type
+        for (int i = bases.Count - 1; i >= 0; i--)
         {
-            return flow;
+            if (RefKey(bases[i]) is not null)
+            {
+                flow = WithNarrowed(flow, bases[i], RemoveNullish(TypeUnder(flow, bases[i])));
+            }
         }
 
-        var t = TypeUnder(flow, baseRef);
-        return WithNarrowed(flow, baseRef, RemoveNullish(t));
+        return flow;
     }
 
     // ---------- equality ----------
@@ -265,6 +274,7 @@ internal sealed partial class ModuleChecker
     {
         var l = Unparen(b.Left);
         var r = Unparen(b.Right);
+        flow = NarrowChainByEquality(r, l, assumeEq, NarrowChainByEquality(l, r, assumeEq, flow));
 
         // typeof x === "string"
         if (l is UnaryExpression { Operator: "typeof" } tl && r is LiteralExpression { Kind: LiteralKind.String } rs)
@@ -297,6 +307,16 @@ internal sealed partial class ModuleChecker
         // discriminant: x.kind === "a" narrows x
         result = NarrowDiscriminant(l, rt, assumeEq, result);
         result = NarrowDiscriminant(r, lt, assumeEq, result);
+        if (SourceMember(l) is { } leftSource)
+        {
+            result = NarrowDiscriminant(leftSource, rt, assumeEq, result);
+        }
+
+        if (SourceMember(r) is { } rightSource)
+        {
+            result = NarrowDiscriminant(rightSource, lt, assumeEq, result);
+        }
+
         return result;
     }
 
@@ -442,7 +462,8 @@ internal sealed partial class ModuleChecker
             return WithNarrowed(result, target, Store.Union(kept));
         }
 
-        result = WithNarrowed(result, target, Store.Union(cs.Where(c => !Matches(c))));
+        // `unknown` that is not null can be told apart by `typeof` like any other value
+        result = WithNarrowed(result, target, t.Kind == TypeKind.Unknown && (loose || isNullLiteral) ? TruthyUnknown : Store.Union(cs.Where(c => !Matches(c))));
         return result;
     }
 
@@ -462,6 +483,13 @@ internal sealed partial class ModuleChecker
         var kept = new List<TypeSymbol>();
         foreach (var c in Store.Constituents(t))
         {
+            if (ReferenceEquals(c, _truthyUnknown))
+            {
+                var tagged = assumeEq ? TypeForTag(tag) : null;
+                kept.Add(tagged is null ? c : RemoveNullish(tagged));
+                continue;
+            }
+
             switch (c.Kind)
             {
                 case TypeKind.Any:
@@ -621,6 +649,13 @@ internal sealed partial class ModuleChecker
             {
                 kept.Add(c);
             }
+        }
+
+        if (kept.Count == 0 && truthy && t.Kind != TypeKind.Never)
+        {
+            // no member of the type has the property, so the test adds it
+            var added = Store.NewObject([new MemberSymbol(lit.Value, Store.Unknown) { Kind = MemberKind.Property }], [], [], null, null, []);
+            kept.AddRange(Store.Constituents(t).Select(c => Store.Intersection(c, added)));
         }
 
         return kept.Count == 0 ? flow : WithNarrowed(flow, right, Store.Union(kept));

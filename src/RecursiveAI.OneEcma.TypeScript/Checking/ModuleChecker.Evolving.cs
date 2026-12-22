@@ -178,7 +178,7 @@ internal sealed partial class ModuleChecker
     private sealed record LoopEntry(List<(string Key, TypeSymbol Type)> Types, List<Flow> OuterContinues);
 
     /// <summary>Call before a loop's assignments are forgotten.</summary>
-    private LoopEntry EnterLoop()
+    private LoopEntry EnterLoop(Node loop)
     {
         var types = new List<(string, TypeSymbol)>();
         foreach (var key in _ctx.Flow.Evolving)
@@ -189,9 +189,38 @@ internal sealed partial class ModuleChecker
             }
         }
 
+        // an array the loop adds to may hold elements on any later pass, so reading it in the loop is not reading an empty one
+        var grown = new HashSet<string>();
+        CollectGrown(loop, grown);
+        foreach (var name in grown)
+        {
+            if (CurrentScope.LookupValue(name) is { } sym && sym.Resolved().Auto != AutoKind.None
+                && _ctx.Flow.Narrowed.TryGetValue(SymKey(sym), out var t) && IsEmptyEvolvingArray(t))
+            {
+                _ctx.Flow.Narrowed.Remove(SymKey(sym));
+            }
+        }
+
         var entry = new LoopEntry(types, _continueFlows);
         _continueFlows = [];
         return entry;
+    }
+
+    private static void CollectGrown(Node n, HashSet<string> names)
+    {
+        DeepSource.Check();
+        var target = n switch
+        {
+            CallExpression { Callee: MemberExpression { Property: Identifier { Name: "push" or "unshift" } } m } => m.Object,
+            AssignmentExpression { Left: ElementAccessExpression e } => e.Object,
+            _ => null,
+        };
+        if (target is Identifier id)
+        {
+            names.Add(id.Name);
+        }
+
+        SyntaxWalk.ForEachChild(n, child => CollectGrown(child, names));
     }
 
     /// <summary>After a loop a variable holds what it held on entry or what any way through the body left in it.</summary>

@@ -615,6 +615,13 @@ internal sealed partial class ModuleChecker
     private IReadOnlyList<SignatureSymbol>? CallSignaturesOf(TypeSymbol t, Node at, bool isNew)
     {
         var parts = Store.Constituents(t);
+        // a value typed `Function` can be called, without any checking of the arguments
+        var function = Store.GlobalType("Function");
+        if (!isNew && function is not null && parts.Contains(function) && parts.All(p => ReferenceEquals(p, function) || p.CallSignatures.Count > 0))
+        {
+            return null;
+        }
+
         var lists = new List<IReadOnlyList<SignatureSymbol>>();
         foreach (var p in parts)
         {

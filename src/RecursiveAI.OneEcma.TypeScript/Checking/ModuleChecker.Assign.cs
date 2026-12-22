@@ -254,6 +254,11 @@ internal sealed partial class ModuleChecker
                     }
 
                     var declared = sym.GetValueType() ?? Store.Error;
+                    if (!Speculating)
+                    {
+                        r.LastAssignment = Math.Max(r.LastAssignment, target.Span.Start + 1);
+                    }
+
                     if (value is not null)
                     {
                         CheckAssignable(value, declared, rhs);
