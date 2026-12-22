@@ -288,7 +288,7 @@ internal sealed partial class Lowerer
     /// <c>var E = (function (E) { E[E["A"] = 0] = "A"; ... return E; })({});</c> as a tree. String-valued members have no reverse mapping;
     /// numeric constants fold, anything else evaluates at run time (const enums are regular enums, like the browser printer).
     /// </summary>
-    private Es.Node LowerEnum(EnumDeclaration ed)
+    private Es.VariableDeclaration LowerEnum(EnumDeclaration ed)
     {
         var span = Sp(ed);
         string name = ed.Name.Name;

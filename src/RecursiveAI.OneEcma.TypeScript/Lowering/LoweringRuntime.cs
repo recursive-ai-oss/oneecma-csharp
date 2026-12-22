@@ -11,6 +11,7 @@ public static class LoweringRuntime
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, Dictionary<string, List<JsValue>>> FieldInitializers = new();
 
+    /// <summary>Defines the access guard and decorator functions lowered trees call, as globals of <paramref name="realm"/>.</summary>
     public static void Install(JsRealm realm)
     {
         Define(realm, TsLowering.AccessGuardName, 4, (_, a) => Access(realm, a[0], a[1], a[2], a.Length > 3 ? (int)a[3].AsNumber : AccessMode.Read));

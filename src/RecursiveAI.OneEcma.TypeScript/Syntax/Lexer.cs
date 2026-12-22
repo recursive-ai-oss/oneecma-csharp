@@ -3,7 +3,7 @@ using System.Text;
 
 namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
-public enum TokenKind
+internal enum TokenKind
 {
     EOF,
     Identifier,   // includes keywords; the parser decides by Text (contextual keywords are common in TS)
@@ -17,7 +17,7 @@ public enum TokenKind
     Invalid,
 }
 
-public struct Token
+internal struct Token
 {
     public TokenKind Kind;
     public int Start;
@@ -40,7 +40,7 @@ public struct Token
     public readonly SourceSpan Span => new(Start, End, Line, Column);
 }
 
-public struct LexerState
+internal struct LexerState
 {
     public int Pos;
     public int Line;
@@ -48,7 +48,7 @@ public struct LexerState
 }
 
 /// <summary>On-demand scanner. The parser drives re-scans for regex, template continuation and '&gt;' splitting.</summary>
-public sealed class Lexer
+internal sealed class Lexer
 {
     private readonly string _s;
     private readonly List<Diagnostic> _diags;

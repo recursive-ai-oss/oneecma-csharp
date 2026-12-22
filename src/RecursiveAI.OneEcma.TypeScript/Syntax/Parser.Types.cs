@@ -4,7 +4,7 @@ public sealed partial class Parser
 {
     // ---------- type parameters / arguments ----------
 
-    private IReadOnlyList<TypeParameter> ParseTypeParametersOpt()
+    private List<TypeParameter> ParseTypeParametersOpt()
     {
         if (!AtPunct("<"))
         {
@@ -72,7 +72,7 @@ public sealed partial class Parser
         return Fin(new TypeParameter { Name = name, Constraint = constraint, Default = def, IsConst = isConst, Variance = variance }, st);
     }
 
-    private IReadOnlyList<TypeNode> ParseTypeArguments()
+    private List<TypeNode> ParseTypeArguments()
     {
         Expect("<");
         var list = new List<TypeNode>();
@@ -98,7 +98,7 @@ public sealed partial class Parser
 
     // ---------- parameters ----------
 
-    private IReadOnlyList<Parameter> ParseParameters()
+    private List<Parameter> ParseParameters()
     {
         var list = new List<Parameter>();
         if (!AtPunct("("))
@@ -345,7 +345,7 @@ public sealed partial class Parser
         }
     }
 
-    private TypeNode ParseFunctionType(Token st, bool isCtor)
+    private FunctionType ParseFunctionType(Token st, bool isCtor)
     {
         bool isAbstract = false;
         if (isCtor)
@@ -604,7 +604,7 @@ public sealed partial class Parser
         return e;
     }
 
-    private TypeNode ParseImportType(Token st)
+    private ImportType ParseImportType(Token st)
     {
         Next(); // import
         Expect("(");
@@ -634,7 +634,7 @@ public sealed partial class Parser
         return Fin(new ImportType { Argument = arg, Qualifier = q, TypeArguments = args }, st);
     }
 
-    private TypeNode ParseTemplateLiteralType()
+    private TemplateLiteralType ParseTemplateLiteralType()
     {
         var st = _t;
         var texts = new List<string>();
@@ -663,7 +663,7 @@ public sealed partial class Parser
         return Fin(new TemplateLiteralType { Texts = texts, Types = types }, st);
     }
 
-    private TypeNode ParseTupleType()
+    private TupleType ParseTupleType()
     {
         var st = _t;
         Next();
@@ -760,7 +760,7 @@ public sealed partial class Parser
         }
     }
 
-    private TypeNode ParseMappedType()
+    private MappedType ParseMappedType()
     {
         var st = _t;
         Next(); // {
@@ -820,14 +820,14 @@ public sealed partial class Parser
         return Fin(new MappedType { ReadonlyModifier = ro, Parameter = param, NameType = nameType, OptionalModifier = opt, Type = type }, st);
     }
 
-    private TypeNode ParseTypeLiteral()
+    private TypeLiteral ParseTypeLiteral()
     {
         var st = _t;
         var members = ParseTypeMembers();
         return Fin(new TypeLiteral { Members = members }, st);
     }
 
-    private IReadOnlyList<MemberNode> ParseTypeMembers()
+    private List<MemberNode> ParseTypeMembers()
     {
         var list = new List<MemberNode>();
         Expect("{");

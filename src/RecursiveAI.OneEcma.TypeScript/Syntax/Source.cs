@@ -6,20 +6,33 @@ namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 /// </summary>
 public readonly record struct SourceSpan(int Start, int End, int Line, int Column)
 {
+    /// <summary>Number of UTF-16 units.</summary>
     public int Length => End - Start;
 
+    /// <summary><c>line:column</c>.</summary>
     public override string ToString() => $"{Line}:{Column}";
 }
 
-public enum Severity { Error, Warning }
+/// <summary>How serious a diagnostic is.</summary>
+public enum Severity
+{
+    /// <summary>The code must not run.</summary>
+    Error,
+
+    /// <summary>Worth knowing; the code can run.</summary>
+    Warning,
+}
 
 /// <summary>A compile-time problem. Codes: TS1xxx syntax errors, TS9xxx out-of-scope constructs.</summary>
 public sealed record Diagnostic(string Code, string Message, SourceSpan Span, Severity Severity = Severity.Error)
 {
+    /// <summary>1-based line.</summary>
     public int Line => Span.Line;
 
+    /// <summary>1-based column in UTF-16 units.</summary>
     public int Column => Span.Column;
 
+    /// <summary>Position, severity, code and message on one line.</summary>
     public override string ToString() => $"{Span.Line}:{Span.Column}: {Severity.ToString().ToLowerInvariant()} {Code}: {Message}";
 }
 
@@ -28,6 +41,7 @@ public sealed class SourceFile
 {
     private readonly List<int> _lineStarts = [0];
 
+    /// <summary>Wraps the text of the file at <paramref name="path"/>.</summary>
     public SourceFile(string path, string text)
     {
         Path = path;
@@ -51,10 +65,13 @@ public sealed class SourceFile
         }
     }
 
+    /// <summary>The path diagnostics report.</summary>
     public string Path { get; }
 
+    /// <summary>The whole source.</summary>
     public string Text { get; }
 
+    /// <summary>Number of lines.</summary>
     public int LineCount => _lineStarts.Count;
 
     /// <summary>1-based line and column of an offset.</summary>
@@ -69,7 +86,9 @@ public sealed class SourceFile
         return (idx + 1, offset - _lineStarts[idx] + 1);
     }
 
+    /// <summary>Line and column just past <paramref name="span"/>.</summary>
     public (int Line, int Column) EndOf(SourceSpan span) => PositionOf(span.End);
 
+    /// <summary>The text of <paramref name="span"/>.</summary>
     public string Slice(SourceSpan span) => Text.Substring(span.Start, span.Length);
 }

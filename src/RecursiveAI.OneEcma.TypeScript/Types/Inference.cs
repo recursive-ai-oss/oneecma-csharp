@@ -255,7 +255,7 @@ public sealed partial class TypeStore
     private bool IsAssignableIgnoringGenerics(TypeSymbol s, TypeSymbol g) =>
         g.Target is not null && FindReference(s, g.Target) is not null;
 
-    private void InferFromMapped(TypeSymbol source, TypeSymbol target, InferenceContext ctx, bool contra, int depth)
+    private static void InferFromMapped(TypeSymbol source, TypeSymbol target, InferenceContext ctx, bool contra, int depth)
     {
         // { [K in keyof T]: X } from an object: T is the object (homomorphic reverse inference), shallowly
         var mi = target.Mapped!;
@@ -371,7 +371,7 @@ public sealed partial class TypeStore
             return null;
         }
 
-        var sig = iterFn.Type.CallSignatures.FirstOrDefault();
+        var sig = iterFn.Type.CallSignatures is [var first, ..] ? first : null;
         if (sig is null)
         {
             return null;
@@ -379,7 +379,7 @@ public sealed partial class TypeStore
 
         var iter = sig.ReturnType;
         var next = FindProperty(iter, "next");
-        var nextSig = next?.Type.CallSignatures.FirstOrDefault();
+        var nextSig = next?.Type.CallSignatures is [var firstNext, ..] ? firstNext : null;
         if (nextSig is null)
         {
             return null;
@@ -433,12 +433,12 @@ public sealed partial class TypeStore
         if (t.Kind is TypeKind.Object or TypeKind.Interface or TypeKind.Class)
         {
             var then = FindProperty(t, "then");
-            var sig = then?.Type.CallSignatures.FirstOrDefault();
+            var sig = then?.Type.CallSignatures is [var firstThen, ..] ? firstThen : null;
             if (sig is not null && sig.Parameters.Count > 0)
             {
                 var cb = sig.Parameters[0].Type;
                 var cbNonNull = Constituents(cb).FirstOrDefault(x => x.CallSignatures.Count > 0);
-                var cbSig = cbNonNull?.CallSignatures.FirstOrDefault();
+                var cbSig = cbNonNull?.CallSignatures is [var firstCallback, ..] ? firstCallback : null;
                 if (cbSig is not null && cbSig.Parameters.Count > 0)
                 {
                     return cbSig.Parameters[0].Type;

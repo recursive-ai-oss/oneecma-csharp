@@ -1126,7 +1126,7 @@ internal sealed partial class ModuleChecker
 
     public IEnumerable<string> ExportNames() => ExportNames(null);
 
-    private IEnumerable<string> ExportNames(HashSet<ModuleChecker>? seen)
+    private HashSet<string> ExportNames(HashSet<ModuleChecker>? seen)
     {
         DeepSource.Check();
         var names = new HashSet<string>(ExportMap.Keys);

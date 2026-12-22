@@ -61,6 +61,7 @@ public sealed partial class TypeStore
 
     internal TypeSymbol? ThisParamOfIfAny(TypeSymbol decl) => _thisParams.TryGetValue(decl.Id, out var tp) ? tp : null;
 
+    /// <summary>The <c>Generator</c> or <c>AsyncGenerator</c> type with the given yield, return and next types.</summary>
     public TypeSymbol GeneratorOf(TypeSymbol yield, TypeSymbol ret, TypeSymbol next, bool isAsync) =>
         Reference(GlobalOrThrow(isAsync ? "AsyncGenerator" : "Generator"), [yield, ret, next]);
 
@@ -71,7 +72,7 @@ public sealed partial class TypeStore
         return c;
     }
 
-    internal bool IsArrayLikeForView(TypeSymbol t) => (IsArrayReference(t) && !IsReadonlyArrayReference(t)) || (t.Kind == TypeKind.Tuple && !t.IsReadonlyTuple);
+    internal static bool IsArrayLikeForView(TypeSymbol t) => (IsArrayReference(t) && !IsReadonlyArrayReference(t)) || (t.Kind == TypeKind.Tuple && !t.IsReadonlyTuple);
 
     /// <summary>`readonly T[]` view of an owned field read from outside its class.</summary>
     internal TypeSymbol ReadonlyView(TypeSymbol t) =>

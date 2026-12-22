@@ -8,19 +8,33 @@ public sealed partial class TypeStore
     private int _nextId = 1;
     private readonly Dictionary<string, TypeSymbol> _intern = [];
 
+    /// <summary>The <c>any</c> type.</summary>
     public TypeSymbol Any { get; }
+    /// <summary>The <c>unknown</c> type.</summary>
     public TypeSymbol Unknown { get; }
+    /// <summary>The <c>never</c> type.</summary>
     public TypeSymbol Never { get; }
+    /// <summary>The <c>void</c> type.</summary>
     public TypeSymbol Void { get; }
+    /// <summary>The <c>undefined</c> type.</summary>
     public TypeSymbol Undefined { get; }
+    /// <summary>The <c>null</c> type.</summary>
     public TypeSymbol Null { get; }
+    /// <summary>The <c>string</c> type.</summary>
     public TypeSymbol String { get; }
+    /// <summary>The <c>number</c> type.</summary>
     public TypeSymbol Number { get; }
+    /// <summary>The <c>bigint</c> type.</summary>
     public TypeSymbol BigInt { get; }
+    /// <summary>The <c>symbol</c> type.</summary>
     public TypeSymbol Symbol { get; }
+    /// <summary>The <c>object</c> type.</summary>
     public TypeSymbol NonPrimitive { get; }
+    /// <summary>The <c>true</c> type.</summary>
     public TypeSymbol True { get; }
+    /// <summary>The <c>false</c> type.</summary>
     public TypeSymbol False { get; }
+    /// <summary>The <c>boolean</c> type.</summary>
     public TypeSymbol Boolean { get; }
 
     /// <summary>Result of an expression that already produced a diagnostic; assignable both ways so errors do not cascade.</summary>
@@ -32,6 +46,7 @@ public sealed partial class TypeStore
     /// <summary>Resolves a global interface or class by name (set by the universe once the lib is bound).</summary>
     internal Func<string, TypeSymbol?> GlobalType { get; set; } = _ => null;
 
+    /// <summary>Creates a store with the primitive types.</summary>
     public TypeStore()
     {
         Any = Prim(TypeKind.Any);
@@ -59,12 +74,16 @@ public sealed partial class TypeStore
 
     // ---------- literals ----------
 
+    /// <summary>The literal type of a value.</summary>
     public TypeSymbol Literal(string s, bool fresh = false) => InternLiteral(TypeKind.StringLiteral, "s:" + s, s, fresh);
 
+    /// <summary>The literal type of a value.</summary>
     public TypeSymbol Literal(double d, bool fresh = false) => InternLiteral(TypeKind.NumberLiteral, "n:" + d.ToString("R", System.Globalization.CultureInfo.InvariantCulture), d, fresh);
 
+    /// <summary>The literal type of a value.</summary>
     public TypeSymbol Literal(bool b, bool fresh = false) => InternLiteral(TypeKind.BooleanLiteral, b ? "b:1" : "b:0", b, fresh);
 
+    /// <summary>The literal type of a bigint.</summary>
     public TypeSymbol BigIntLiteral(string digits, bool fresh = false) => InternLiteral(TypeKind.BigIntLiteral, "g:" + digits, digits, fresh);
 
     private TypeSymbol InternLiteral(TypeKind kind, string key, object value, bool fresh)
@@ -119,6 +138,7 @@ public sealed partial class TypeStore
 
     private readonly Dictionary<int, TypeSymbol> _regularOf = [];
 
+    /// <summary>The non-fresh form of a literal or object literal type.</summary>
     public TypeSymbol Regular(TypeSymbol t)
     {
         DeepSource.Check();
@@ -177,6 +197,7 @@ public sealed partial class TypeStore
 
     // ---------- unions & intersections ----------
 
+    /// <summary>The union of the types, normalized.</summary>
     public TypeSymbol Union(IEnumerable<TypeSymbol> types)
     {
         var flat = new List<TypeSymbol>();
@@ -260,8 +281,10 @@ public sealed partial class TypeStore
     /// <summary>An empty stand-in for a recursive alias; <see cref="TypeSymbol.BecomeCopyOf"/> fills it once the alias body exists.</summary>
     internal TypeSymbol NewPlaceholder(string name) => new(this, _nextId++, TypeKind.Union) { DisplayName = name };
 
+    /// <summary>The union of the types, normalized.</summary>
     public TypeSymbol Union(params TypeSymbol[] types) => Union((IEnumerable<TypeSymbol>)types);
 
+    /// <summary>The intersection of the types, normalized.</summary>
     public TypeSymbol Intersection(IEnumerable<TypeSymbol> types)
     {
         DeepSource.Check();
@@ -341,6 +364,7 @@ public sealed partial class TypeStore
         return r;
     }
 
+    /// <summary>The intersection of the types, normalized.</summary>
     public TypeSymbol Intersection(params TypeSymbol[] types) => Intersection((IEnumerable<TypeSymbol>)types);
 
     /// <summary>The members of a union or enum, or the type itself.</summary>
@@ -353,6 +377,7 @@ public sealed partial class TypeStore
 
     // ---------- tuples, arrays, promises ----------
 
+    /// <summary>A tuple type.</summary>
     public TypeSymbol Tuple(IReadOnlyList<TypeSymbol> elements, IReadOnlyList<TupleElementInfo>? infos = null, bool isReadonly = false)
     {
         infos ??= elements.Select(_ => new TupleElementInfo(null, false, false)).ToList();
@@ -368,15 +393,18 @@ public sealed partial class TypeStore
 
     private TypeSymbol GlobalOrThrow(string name) => GlobalType(name) ?? throw new InvalidOperationException($"built-in type '{name}' is not available");
 
+    /// <summary><c>T[]</c>.</summary>
     public TypeSymbol ArrayOf(TypeSymbol element) => Reference(GlobalOrThrow("Array"), [element]);
 
+    /// <summary><c>readonly T[]</c>.</summary>
     public TypeSymbol ReadonlyArrayOf(TypeSymbol element) => Reference(GlobalOrThrow("ReadonlyArray"), [element]);
 
+    /// <summary><c>Promise&lt;T&gt;</c>.</summary>
     public TypeSymbol PromiseOf(TypeSymbol t) => Reference(GlobalOrThrow("Promise"), [t]);
 
-    internal bool IsArrayReference(TypeSymbol t) => t.Target is { Name: "Array" or "ReadonlyArray" } && t.TypeArguments.Count == 1 && t.Target.ModulePath == "lib";
+    internal static bool IsArrayReference(TypeSymbol t) => t.Target is { Name: "Array" or "ReadonlyArray" } && t.TypeArguments.Count == 1 && t.Target.ModulePath == "lib";
 
-    internal bool IsReadonlyArrayReference(TypeSymbol t) => t.Target is { Name: "ReadonlyArray" } && t.Target.ModulePath == "lib";
+    internal static bool IsReadonlyArrayReference(TypeSymbol t) => t.Target is { Name: "ReadonlyArray" } && t.Target.ModulePath == "lib";
 
     // ---------- references ----------
 
@@ -426,6 +454,7 @@ public sealed partial class TypeStore
 
     // ---------- object types ----------
 
+    /// <summary>An anonymous object type, for host-provided values.</summary>
     public TypeSymbol NewObject(IReadOnlyList<MemberSymbol> members, IReadOnlyList<SignatureSymbol> calls, IReadOnlyList<SignatureSymbol> ctors, IndexInfo? stringIndex, IndexInfo? numberIndex, IReadOnlyList<TypeSymbol> outerTypeParams)
     {
         var t = new TypeSymbol(this, _nextId++, TypeKind.Object)
@@ -436,14 +465,17 @@ public sealed partial class TypeStore
         return t;
     }
 
+    /// <summary>A function type with one signature.</summary>
     public TypeSymbol FunctionOf(SignatureSymbol sig, IReadOnlyList<TypeSymbol>? outer = null) => NewObject([], [sig], [], null, null, outer ?? []);
 
+    /// <summary>A new type parameter.</summary>
     public TypeSymbol NewTypeParameter(string name, bool isThis = false)
     {
         var t = new TypeSymbol(this, _nextId++, TypeKind.TypeParameter) { Name = name, IsGeneric = true, IsThisType = isThis };
         return t;
     }
 
+    /// <summary><c>keyof T</c>.</summary>
     public TypeSymbol KeyOf(TypeSymbol operand)
     {
         var ev = EvaluateKeyOf(operand);
@@ -462,6 +494,7 @@ public sealed partial class TypeStore
         return t;
     }
 
+    /// <summary><c>T[K]</c>.</summary>
     public TypeSymbol IndexedAccess(TypeSymbol obj, TypeSymbol index)
     {
         var ev = EvaluateIndexedAccess(obj, index);
@@ -480,6 +513,7 @@ public sealed partial class TypeStore
         return t;
     }
 
+    /// <summary><c>C extends E ? A : B</c>.</summary>
     public TypeSymbol Conditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive)
     {
         var ev = EvaluateConditional(check, ext, whenTrue, whenFalse, distributive);
@@ -563,7 +597,7 @@ public sealed partial class TypeStore
     }
 
     /// <summary>Own and inherited members of an object-like type, own first.</summary>
-    internal IReadOnlyDictionary<string, MemberSymbol> AllMembers(TypeSymbol t)
+    internal static IReadOnlyDictionary<string, MemberSymbol> AllMembers(TypeSymbol t)
     {
         DeepSource.Check();
         if (t.AllMembersCache is { } c)
@@ -603,6 +637,7 @@ public sealed partial class TypeStore
 
     // ---------- type parameters ----------
 
+    /// <summary>What a type parameter is known to be.</summary>
     public TypeSymbol? BaseConstraint(TypeSymbol t, int depth = 0)
     {
         DeepSource.Check();
@@ -632,7 +667,8 @@ public sealed partial class TypeStore
         return null;
     }
 
-    public bool ContainsTypeParameter(TypeSymbol t) => t.IsGeneric;
+    /// <summary>Whether the type still depends on a type parameter.</summary>
+    public static bool ContainsTypeParameter(TypeSymbol t) => t.IsGeneric;
 
     // ---------- substitution ----------
 

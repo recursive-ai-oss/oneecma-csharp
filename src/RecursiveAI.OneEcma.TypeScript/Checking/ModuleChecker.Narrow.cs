@@ -310,7 +310,7 @@ internal sealed partial class ModuleChecker
         return e;
     }
 
-    private bool IsUnitLiteral(TypeSymbol t) => t.Kind is TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral or TypeKind.Null or TypeKind.Undefined or TypeKind.EnumMember;
+    private static bool IsUnitLiteral(TypeSymbol t) => t.Kind is TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral or TypeKind.Null or TypeKind.Undefined or TypeKind.EnumMember;
 
     private Flow NarrowByUnit(Expression target, TypeSymbol targetType, TypeSymbol otherType, bool assumeEq, Flow flow)
     {
@@ -511,7 +511,7 @@ internal sealed partial class ModuleChecker
         _ => null,
     };
 
-    private string? TypeofTag(TypeSymbol c)
+    private static string? TypeofTag(TypeSymbol c)
     {
         switch (c.Kind)
         {

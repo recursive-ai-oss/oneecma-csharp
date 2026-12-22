@@ -14,8 +14,11 @@ public delegate int? CallSiteResolver(CheckedModule module, CallExpression call)
 /// <summary>How a guarded member is used (the last argument of the access guard; omitted for a read).</summary>
 public static class AccessMode
 {
+    /// <summary>The member is read.</summary>
     public const int Read = 0;
+    /// <summary>The member is assigned.</summary>
     public const int Write = 1;
+    /// <summary>The member is deleted.</summary>
     public const int Delete = 2;
 }
 

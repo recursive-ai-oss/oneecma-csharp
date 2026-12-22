@@ -9,8 +9,9 @@
     <IsTrimmable>true</IsTrimmable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
-    <AnalysisMode>Default</AnalysisMode>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <!-- Public names follow the TypeScript vocabulary (TypeKind.String, IClassLike.Implements), and the type checker keeps
+         plain fields on its internal-facing records; renaming them would only obscure what they mirror. -->
+    <NoWarn>$(NoWarn);CA1720;CA1716;CA1051</NoWarn>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <!-- Nothing has been published under this id yet, so there is no earlier API to compare with. Set a baseline with the first release. -->
     <PackageValidationBaselineVersion></PackageValidationBaselineVersion>

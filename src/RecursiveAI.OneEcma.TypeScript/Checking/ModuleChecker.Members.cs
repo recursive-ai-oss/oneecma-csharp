@@ -48,7 +48,7 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol RemoveUndefinedOnly(TypeSymbol t) => t.Kind == TypeKind.Undefined ? t : Store.Union(Store.Constituents(t).Where(x => x.Kind != TypeKind.Undefined));
 
-    private string MemberName(Expression prop) => prop is PrivateIdentifier p ? "#" + p.Name : ((Identifier)prop).Name;
+    private static string MemberName(Expression prop) => prop is PrivateIdentifier p ? "#" + p.Name : ((Identifier)prop).Name;
 
     private TypeSymbol CheckMember(MemberExpression m)
     {
@@ -125,7 +125,7 @@ internal sealed partial class ModuleChecker
             type = Store.Union(type, Store.Undefined);
         }
 
-        if (!write && member.Owner is { } owner && owner.Kind == TypeKind.Class && Store.IsArrayLikeForView(type) && Session.Universe.Extension.HasOwnedFields(owner) && !_ctx.Classes.Any(c => Store.DerivesFrom(c, owner)))
+        if (!write && member.Owner is { } owner && owner.Kind == TypeKind.Class && TypeStore.IsArrayLikeForView(type) && Session.Universe.Extension.HasOwnedFields(owner) && !_ctx.Classes.Any(c => TypeStore.DerivesFrom(c, owner)))
         {
             type = Store.ReadonlyView(type);
         }
@@ -156,7 +156,7 @@ internal sealed partial class ModuleChecker
         }
         else if (m.Access == AccessLevel.Protected)
         {
-            if (!_ctx.Classes.Any(c => Store.DerivesFrom(c, m.Owner)))
+            if (!_ctx.Classes.Any(c => TypeStore.DerivesFrom(c, m.Owner)))
             {
                 Err("TS2445", $"Property '{name}' is protected and only accessible within class '{m.Owner.Declaration.Name}' and its subclasses.", at);
             }
@@ -355,7 +355,7 @@ internal sealed partial class ModuleChecker
 
         if (i.Kind is TypeKind.Number or TypeKind.NumberLiteral || (i.Kind == TypeKind.EnumMember && i.Value is double) || (i.Kind == TypeKind.Enum && IsNumberLike(i)))
         {
-            if (Store.IsArrayReference(ap))
+            if (TypeStore.IsArrayReference(ap))
             {
                 return ap.TypeArguments[0];
             }
@@ -421,7 +421,7 @@ internal sealed partial class ModuleChecker
         public bool ContextSensitive { get; init; }
     }
 
-    private bool IsContextSensitive(Expression e, int depth = 0)
+    private static bool IsContextSensitive(Expression e, int depth = 0)
     {
         DeepSource.Check();
         switch (e)
@@ -551,7 +551,7 @@ internal sealed partial class ModuleChecker
             {
                 Err("TS2673", $"Constructor of class '{inst.Declaration.Name}' is private and only accessible within the class declaration.", n);
             }
-            else if (access == AccessLevel.Protected && !_ctx.Classes.Any(cl => Store.DerivesFrom(cl, inst.Declaration)))
+            else if (access == AccessLevel.Protected && !_ctx.Classes.Any(cl => TypeStore.DerivesFrom(cl, inst.Declaration)))
             {
                 Err("TS2674", $"Constructor of class '{inst.Declaration.Name}' is protected and only accessible within the class declaration.", n);
             }
@@ -668,7 +668,7 @@ internal sealed partial class ModuleChecker
         return list;
     }
 
-    private bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
+    private static bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
     {
         int n = args.Count;
         bool spread = args.Any(a => a.IsSpreadRest);
@@ -784,7 +784,7 @@ internal sealed partial class ModuleChecker
     }
 
     /// <summary>Checks the arguments against one signature, inferring type parameters; true when every argument is assignable.</summary>
-    private bool ApplyCandidate(SignatureSymbol sig, List<ArgInfo> args, IReadOnlyList<TypeSymbol>? explicitArgs, TypeSymbol? ctxType, Node call, bool report, out TypeSymbol result)
+    private bool ApplyCandidate(SignatureSymbol sig, List<ArgInfo> args, List<TypeSymbol>? explicitArgs, TypeSymbol? ctxType, Node call, bool report, out TypeSymbol result)
     {
         var s = sig;
         var types = new TypeSymbol?[args.Count];
@@ -972,12 +972,12 @@ internal sealed partial class ModuleChecker
         }
     }
 
-    private TypeSymbol? ArrayElementViaBases(TypeSymbol t)
+    private static TypeSymbol? ArrayElementViaBases(TypeSymbol t)
     {
         DeepSource.Check();
         foreach (var b in t.BaseTypes)
         {
-            if (Store.IsArrayReference(b))
+            if (TypeStore.IsArrayReference(b))
             {
                 return b.TypeArguments[0];
             }

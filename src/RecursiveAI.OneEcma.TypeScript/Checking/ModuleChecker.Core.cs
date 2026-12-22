@@ -837,7 +837,7 @@ internal sealed partial class ModuleChecker
         return kind == VariableKind.Const ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
     }
 
-    private TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
+    private static TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
 
     // ---------- docs ----------
 

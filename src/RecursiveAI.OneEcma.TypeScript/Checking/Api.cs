@@ -16,10 +16,13 @@ public interface ISymbolProvider
     TypeSymbol? ResolveMember(TypeSymbol owner, string memberName, MemberSymbol? declared);
 }
 
+/// <summary>Where imported modules come from: files, a database, or anything else that has source text by path.</summary>
 public interface IModuleHost
 {
+    /// <summary>Resolves an import <c>specifier</c> written in the module at <c>fromPath</c> to a module path.</summary>
     bool TryResolve(string fromPath, string specifier, out string resolvedPath);
 
+    /// <summary>Gets the source text of the module at a resolved path.</summary>
     bool TryGetSource(string path, out string text);
 }
 
@@ -33,14 +36,17 @@ public sealed class InMemoryModuleHost : IModuleHost
 
     private readonly string[] _extraExtensions;
 
+    /// <summary>Creates a host over <paramref name="files"/> (path to source). A relative import may also resolve by adding one of <paramref name="extraExtensions"/>.</summary>
     public InMemoryModuleHost(IReadOnlyDictionary<string, string> files, params string[] extraExtensions)
     {
         _files = files;
         _extraExtensions = extraExtensions;
     }
 
+    /// <summary>Gets the source text stored under <paramref name="path"/>.</summary>
     public bool TryGetSource(string path, out string text) => _files.TryGetValue(path, out text!);
 
+    /// <summary>Resolves a specifier against the stored paths.</summary>
     public bool TryResolve(string fromPath, string specifier, out string resolvedPath)
     {
         string basePath = specifier;
@@ -86,14 +92,19 @@ public sealed class InMemoryModuleHost : IModuleHost
     }
 }
 
+/// <summary>A diagnostic and the module it is in.</summary>
+/// <param name="Path">Module path.</param>
+/// <param name="Diagnostic">The diagnostic.</param>
 public sealed record FileDiagnostic(string Path, Diagnostic Diagnostic)
 {
+    /// <summary>The path, position, code and message on one line.</summary>
     public override string ToString() => $"{Path}:{Diagnostic}";
 }
 
 /// <summary>The built-in lib and the shared type store. Create one and reuse it for every check (it is not thread-safe).</summary>
 public sealed class TypeUniverse
 {
+    /// <summary>Parses and binds the built-in library plus the declarations of <paramref name="extension"/> (null for plain TypeScript).</summary>
     public TypeUniverse(TypeScriptExtension? extension = null)
     {
         Extension = extension ?? TypeScriptExtension.None;
@@ -114,6 +125,7 @@ public sealed class TypeUniverse
     /// <summary>What the host adds to plain TypeScript.</summary>
     public TypeScriptExtension Extension { get; }
 
+    /// <summary>Creates and relates the types of this universe.</summary>
     public TypeStore Store { get; }
 
     /// <summary>Entry points lock this: a universe (type store and lib) is not safe for concurrent use.</summary>
@@ -158,6 +170,13 @@ public sealed class TypeUniverse
     public TypeSymbol? GlobalType(string name) => Store.GlobalType(name);
 }
 
+/// <summary>A top-level declaration a cell adds.</summary>
+/// <param name="Name">Its name.</param>
+/// <param name="Keyword"><c>const</c>, <c>let</c>, <c>function</c>, <c>class</c>, <c>interface</c>, <c>type</c> or <c>enum</c>.</param>
+/// <param name="Type">Its type.</param>
+/// <param name="IsTypeOnly">Whether it exists only for the type checker.</param>
+/// <param name="Doc">Its documentation.</param>
+/// <param name="Span">Where it is declared.</param>
 public sealed record CellDeclaration(string Name, string Keyword, TypeSymbol Type, bool IsTypeOnly, DocInfo Doc, SourceSpan Span);
 
 /// <summary>A parsed and checked file: the AST plus everything lowering needs from the checker.</summary>
@@ -167,12 +186,16 @@ public sealed class CheckedModule
 
     internal ModuleChecker Checker { get; }
 
+    /// <summary>The module path.</summary>
     public string Path => Checker.Path;
 
+    /// <summary>The syntax tree.</summary>
     public SourceFileNode File => Checker.File;
 
+    /// <summary>Syntax and type errors of this module.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics => Checker.Diagnostics;
 
+    /// <summary>Whether there is no error; only then can it be lowered.</summary>
     public bool Success => !Checker.Diagnostics.Any(d => d.Severity == Severity.Error);
 
     /// <summary>Static type of every checked expression.</summary>
@@ -184,21 +207,26 @@ public sealed class CheckedModule
     /// <summary>Class declaration/expression to its runtime type.</summary>
     public TypeSymbol? ClassOf(Node classNode) => Checker.ClassOf(classNode);
 
+    /// <summary>The type an interface declaration names.</summary>
     public TypeSymbol? InterfaceOf(InterfaceDeclaration node) => Checker.TypeOfTopLevel(node.Name.Name);
 
+    /// <summary>The type an enum declaration names.</summary>
     public TypeSymbol? EnumOf(EnumDeclaration node) => Checker.TypeOfTopLevel(node.Name.Name);
 
     /// <summary>Exported names to their value types.</summary>
     public IReadOnlyDictionary<string, TypeSymbol> ExportedValues => Checker.ExportedValues();
 
+    /// <summary>Exported names to their types.</summary>
     public IReadOnlyDictionary<string, TypeSymbol> ExportedTypes => Checker.ExportedTypes();
 
     /// <summary>Type declared by name at the top level of the file (class instance type, interface, alias, enum).</summary>
     public TypeSymbol? DeclaredType(string name) => Checker.TypeOfTopLevel(name);
 
+    /// <summary>Type of a top-level value by name.</summary>
     public TypeSymbol? ValueType(string name) => Checker.ValueOfTopLevel(name);
 }
 
+/// <summary>What checking one REPL cell produced.</summary>
 public sealed class CellResult
 {
     internal CellResult(CheckedModule module, IReadOnlyList<CellDeclaration> declarations, TypeSymbol? resultType, ModuleChecker checker)
@@ -211,8 +239,10 @@ public sealed class CellResult
 
     internal ModuleChecker Checker { get; }
 
+    /// <summary>The checked cell.</summary>
     public CheckedModule Module { get; }
 
+    /// <summary>Errors found before anything ran.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics => Module.Diagnostics;
 
     /// <summary>False when the cell has any error; then it must not run.</summary>
@@ -240,6 +270,7 @@ public sealed class ReplEnvironment
     /// </summary>
     private readonly Dictionary<string, ModuleChecker> _modules = [];
 
+    /// <summary>Creates an empty REPL scope over <paramref name="universe"/>. <paramref name="modules"/> resolves imports and <paramref name="symbols"/> supplies types only the host knows.</summary>
     public ReplEnvironment(TypeUniverse universe, IModuleHost? modules = null, ISymbolProvider? symbols = null)
     {
         _universe = universe;
@@ -331,7 +362,7 @@ public sealed class ReplEnvironment
                     }
                 }
 
-                if (file.Statements.LastOrDefault() is ExpressionStatement es && m.ExprTypes.TryGetValue(es.Expression, out var rt))
+                if (file.Statements is [.., ExpressionStatement es] && m.ExprTypes.TryGetValue(es.Expression, out var rt))
                 {
                     result = rt;
                 }
@@ -471,14 +502,17 @@ public sealed class ProgramResult
         Diagnostics = diagnostics;
     }
 
+    /// <summary>The checked modules by path.</summary>
     public IReadOnlyDictionary<string, CheckedModule> Modules { get; }
 
+    /// <summary>All diagnostics, with their module paths.</summary>
     public IReadOnlyList<FileDiagnostic> Diagnostics { get; }
 
     /// <summary>False when any file has an error; then none of them should be used.</summary>
     public bool Success => !Diagnostics.Any(d => d.Diagnostic.Severity == Severity.Error);
 }
 
+/// <summary>Checks a graph of modules.</summary>
 public static class ProgramChecker
 {
     /// <summary>Parses, binds and typechecks the entry modules and everything they import.</summary>
