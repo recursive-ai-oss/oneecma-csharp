@@ -162,10 +162,10 @@ public static class TsLowering
         options.AllowTypeErrors ? !module.File.Diagnostics.Any(PreventsRunning) : module.Success;
 
     /// <summary>
-    /// Whether a parser diagnostic means the program cannot run as written. The exceptions are unsupported constructs that only exist in types
-    /// (<c>declare global</c>, <c>infer</c>, key remapping, template literal types).
+    /// Whether a parser diagnostic means the program cannot run as written: every error does. The code is never consulted, because a
+    /// host's rejection of a feature carries whatever code the host chose.
     /// </summary>
-    internal static bool PreventsRunning(Syntax.Diagnostic d) => d.Severity == Syntax.Severity.Error && d.Code is not ("TS9002" or "TS9003" or "TS9004" or "TS9005");
+    internal static bool PreventsRunning(Syntax.Diagnostic d) => d.Severity == Syntax.Severity.Error;
 
     private static LoweredProgram Run(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
     {

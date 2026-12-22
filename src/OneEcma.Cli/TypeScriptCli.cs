@@ -26,7 +26,15 @@ internal static class TypeScriptCli
     /// <summary>What the command line adds to the global object, as declarations.</summary>
     private sealed class CliGlobals : TypeScriptExtension
     {
-        public override string GlobalDeclarations => "declare function print(...values: unknown[]): void;";
+        // the console declared here has the methods the commands define and no others, so that a call to a missing one is found
+        public override string GlobalDeclarations => """
+            declare function print(...values: unknown[]): void;
+            interface Console {
+              log(...values: unknown[]): void; error(...values: unknown[]): void; warn(...values: unknown[]): void;
+              info(...values: unknown[]): void; debug(...values: unknown[]): void;
+            }
+            declare var console: Console;
+            """;
     }
 
     /// <summary>Modules are files, resolved relative to the importing file.</summary>

@@ -15,6 +15,8 @@ internal sealed class SampleExtension : TypeScriptExtension
 
     public const string BaseClass = "Entity";
 
+    public override HostApiSet HostApis => HostApiSet.Console | HostApiSet.Timers | HostApiSet.StructuredClone;
+
     public override string GlobalDeclarations => """
         /** Writes values to the output. */
         declare function print(...values: unknown[]): void;

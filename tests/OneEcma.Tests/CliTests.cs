@@ -73,6 +73,14 @@ public sealed class CliTests
             Assert.Equal(1, failed);
             Assert.Contains("lib.mts:1:", report, StringComparison.Ordinal);
             Assert.Contains("`u.a` is undefined", report, StringComparison.Ordinal);
+
+            // the checker knows the console the commands define, and only the methods it has
+            File.WriteAllText(main, "console.log('a'); console.warn('b'); print('c');\n");
+            Assert.Equal((0, ""), RunCli("check", main));
+            File.WriteAllText(main, "console.table([]);\n");
+            (int missing, string unknown) = RunCli("check", main);
+            Assert.Equal(1, missing);
+            Assert.Contains("TS2339", unknown, StringComparison.Ordinal);
         }
         finally
         {

@@ -89,6 +89,14 @@ token, checked between statements.
 its source is, so modules can come from a database as easily as from files; `InMemoryModuleHost` serves a dictionary.
 `TsLowering.LowerModule` turns each checked module into an ES module tree for the engine's module loader.
 
+A REPL's cells can import what a program check already checked, so that both see the same classes and enums:
+`repl.UseCheckedModules(result)` replaces what the environment holds with the result's modules, and
+`repl.AddCheckedModules(result)` adds to it. A module already held is kept, and a module of the new result that has syntax
+errors, or that imports (directly or not) a module held as another copy, left out, or missing from the result, is left out too:
+the next cell that needs it checks it again against what is held. Both refuse a result from another `TypeUniverse` with
+`ArgumentException`. Check results with the same `ISymbolProvider` as the environment uses. Held modules are all dropped when
+the module host's source for one of them changes.
+
 ### Host functions and values
 
 Declare what the realm provides so that checked code can use it:
@@ -174,15 +182,19 @@ plain `string`, `globalThis` is `any`, and there is one library whatever the tar
 
 ### What the host provides
 
-The engine has no `console`, timers or web APIs; the host installs them and says so with `TypeScriptExtension.HostApis`.
-Declaring something the realm lacks would hide a real error.
+The engine has no `console`, timers or web APIs. A host that installs them says so with `TypeScriptExtension.HostApis`;
+by default none is declared, so that `console.log` in a realm without a console is reported while checking and not only when it
+throws. `DefineGlobal` in the realm installs a value; it declares nothing to the checker.
 
-| `HostApiSet` | Declares | By default |
-|---|---|---|
-| `Console` | `console` | yes |
-| `Timers` | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | yes |
-| `StructuredClone` | `structuredClone` | yes |
-| `Web` | events, `AbortController`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob`, `File`, `FormData`, streams, `fetch`, `Request`, `Response`, `Headers`, `crypto`, `performance`, `MessageChannel`, `WebSocket` | no |
+| `HostApiSet` | Declares |
+|---|---|
+| `Console` | `console`, with all its usual methods |
+| `Timers` | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` |
+| `StructuredClone` | `structuredClone` |
+| `Web` | events, `AbortController`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob`, `File`, `FormData`, streams, `fetch`, `Request`, `Response`, `Headers`, `crypto`, `performance`, `MessageChannel`, `WebSocket` |
+
+A host whose console has only some of the methods declares those in `GlobalDeclarations` and leaves `Console` out, as the
+`oneecma` commands do.
 
 A browser module (`IsBrowserModule`) sees every set and a hand-written part of the DOM. Anything else a realm has goes in
 `GlobalDeclarations`, which may also add members to built-in interfaces:
@@ -206,7 +218,7 @@ there; `Parser.Parse` takes it as an optional argument. With none, you get plain
 | `GlobalDeclarations` | Ambient declarations every module and cell sees. |
 | `IsBrowserModule`, `BrowserDeclarations` | Which modules see the DOM declarations, and what else they see. By default none do. |
 | `LinkMarkers`, `TransientMarkers` | Decorator and JSDoc tag names that become documentation links, or leave a member out of schemas. |
-| `RejectFeature` | Refuses a piece of syntax with the host's own diagnostic, whether or not the front-end supports it. |
+| `RejectFeature` | Refuses a piece of syntax with the host's own diagnostic, whether or not the front-end supports it. Source with a rejected construct does not run, whatever code the diagnostic has (imported declaration files never run, so there it stops a run only when type errors do). |
 | `CheckClass` | Extra rules per class. |
 | `HasOwnedFields`, `OwnedFieldWrite` | Classes whose properties only their own code writes; arrays read from outside are read-only. |
 | `Instrument` | Activation tracking for methods, and fields stored by the host. |

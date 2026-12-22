@@ -930,7 +930,7 @@ public static class TypePrinter
             case TypeKind.Class:
                 {
                     string name = (t.Target ?? t).Name ?? "(anonymous)";
-                    if (t.Target is not null && t.TypeArguments.Count > 0)
+                    if (t.Target is not null && t.TypeArguments.Count > 0 && !IsTypedArrayOverAnyBuffer(t))
                     {
                         if (name == "Array" && t.TypeArguments.Count == 1)
                         {
@@ -954,6 +954,11 @@ public static class TypePrinter
 
         return "?";
     }
+
+    // `Uint8Array` is how the default is written; spelling out the union of buffers everywhere only adds noise
+    private static bool IsTypedArrayOverAnyBuffer(TypeSymbol t) =>
+        t.Target is { ModulePath: "lib", TypeParameters: [{ Name: "TArrayBuffer", Default: { } usual }] }
+        && t.TypeArguments is [var buffer] && ReferenceEquals(buffer, usual);
 
     private static string Wrap(TypeSymbol t, int depth, bool forOperator)
     {
