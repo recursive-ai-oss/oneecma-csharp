@@ -72,6 +72,9 @@ public sealed class CheckSession
     /// <summary>Modules loaded by earlier checks of the same REPL, reused as they are (see <see cref="ReplEnvironment"/>).</summary>
     internal Dictionary<string, ModuleChecker>? Shared { get; init; }
 
+    /// <summary>Modules parsed before the session started, by path.</summary>
+    internal Dictionary<string, SourceFileNode>? Parsed { get; init; }
+
     /// <summary>How many deferring type positions (array element, tuple, function, object literal, interface type argument) enclose what is being resolved.</summary>
     internal int DeferDepth { get; set; }
 
@@ -123,7 +126,9 @@ public sealed class CheckSession
             return null;
         }
 
-        var file = Parser.Parse(path, text, Universe.Extension);
+        var file = Parsed is not null && Parsed.TryGetValue(path, out var ready) && ready.File.Text == text
+            ? ready
+            : Parser.Parse(path, text, Universe.Extension);
         m = new ModuleChecker(this, file, path, isLib: false, isCell: false);
         Modules[path] = m;
         m.Bind(Universe.IsBrowserModule(path) ? Universe.DomScope : null);

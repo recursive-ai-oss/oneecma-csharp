@@ -472,10 +472,10 @@ internal sealed class Lexer
                         _diags.RemoveRange(before, _diags.Count - before);
                     }
 
+                    // a bad escape leaves the position after "\u", and the rest is read as ordinary characters
                     if (cp < 0)
                     {
                         valid = false;
-                        _pos += 2;
                     }
                     else
                     {
@@ -488,7 +488,6 @@ internal sealed class Lexer
                     if (cp < 0)
                     {
                         valid = false;
-                        _pos += 2;
                     }
                     else
                     {

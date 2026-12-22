@@ -46,6 +46,7 @@ public class TypeScriptExtension
     /// <summary>
     /// Rejects a piece of syntax. Return a diagnostic to report at the construct, or null to leave it to the front-end. This is
     /// asked whether or not the front-end supports the feature, so a rejection keeps holding when support is added.
+    /// Parsing takes no lock, so sessions that share a universe may call this from several threads at once.
     /// </summary>
     /// <param name="feature">The feature the parser met.</param>
     /// <param name="construct">The construct as the front-end names it in its own messages.</param>

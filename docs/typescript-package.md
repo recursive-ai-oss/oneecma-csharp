@@ -38,7 +38,8 @@ var result = engine.Await(engine.EvaluateCell(program.Program, program.Source));
 repl.Commit(cell);                              // later cells now see `items`
 ```
 
-A universe is not thread-safe; the checking entry points lock it. `CheckCell` and `ProgramChecker.Check` take a cancellation
+A universe is not thread-safe; the checking entry points lock it. They parse first, without the lock, so one slow parse
+does not hold up other sessions; an extension's `RejectFeature` can therefore be called from several threads at once. `CheckCell` and `ProgramChecker.Check` take a cancellation
 token, checked between statements.
 
 ### Modules
@@ -91,7 +92,8 @@ single question; it reads the source from the start, so keep a scanner when aski
 Regular expressions are told from division by the tokens before the `/`, which agrees with the parser on ordinary code.
 
 `Parser.Parse` is also safe on unfinished source: it returns diagnostics. Text that can be read two ways at many levels
-of nesting is refused with TS9001 once the parser has read it too many times over.
+of nesting is refused with TS9008 once the parser has read it too many times over. Expressions and types nested more than 300
+deep end the parse with TS9001.
 
 ## Types at run time
 

@@ -18,12 +18,14 @@ public sealed partial class Parser
     private readonly Lexer _lx;
     private Token _t;
     private int _prevEnd;
+    private bool _prevWasName;
     private int _lastErrorPos = -1;
     private int _suppress;
     private bool _noIn;
     private bool _inGenerator;
     private bool _awaitKw = true; // `await` is a keyword at top level (REPL cells) and in async functions, an identifier in plain functions
     private int _depth;
+    private const int MaxNesting = 300; // of expressions and types, counted together
     // how many more tokens may be read; only text that is read over and over again runs out
     private long _tokensLeft;
 
@@ -60,7 +62,15 @@ public sealed partial class Parser
         {
             // nesting deeper than the stack allows, or too much backtracking: a diagnostic at the token being read, not a crashed host
             p._suppress = 0;
-            p.Error(p._tokensLeft < 0 ? "The code is too ambiguous to parse in reasonable time." : "The code is nested too deeply to parse.", "TS9001");
+            p._lastErrorPos = -1; // said even where another error already is: the rest of the file was not read
+            if (p._tokensLeft < 0)
+            {
+                p.Error("The code is too ambiguous to parse in reasonable time.", "TS9008");
+            }
+            else
+            {
+                p.Error("The code is nested too deeply to parse.", "TS9001");
+            }
         }
 
         return new SourceFileNode
@@ -83,6 +93,7 @@ public sealed partial class Parser
         }
 
         _prevEnd = _t.End;
+        _prevWasName = _t.Kind == TokenKind.Identifier && !Reserved.Contains(_t.Text);
         _t = _lx.Scan();
     }
 
@@ -115,15 +126,16 @@ public sealed partial class Parser
         return t;
     }
 
-    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending);
+    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending, bool PrevWasName);
 
-    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count);
+    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count, _prevWasName);
 
     private void Reset(Mark m)
     {
         _lx.Restore(m.Lx);
         _t = m.T;
         _prevEnd = m.PrevEnd;
+        _prevWasName = m.PrevWasName;
         if (_diags.Count > m.Diags)
         {
             _diags.RemoveRange(m.Diags, _diags.Count - m.Diags);

@@ -55,11 +55,12 @@ public sealed partial class Parser
 
     private Expression ParseAssign()
     {
-        if (++_depth > 300)
+        // ends the parse, as running out of stack does: as a mere error it would make every enclosing arrow or type
+        // argument attempt fail and read the same text again, doubling the work at each level
+        if (++_depth > MaxNesting)
         {
             _depth--;
-            Error("Expression nesting too deep.");
-            return new ErrorExpression { Span = _t.Span };
+            throw new InsufficientExecutionStackException();
         }
 
         try
@@ -468,12 +469,12 @@ public sealed partial class Parser
         Expression callee = At("new") ? ParseNew() : ParsePrimary();
         callee = ParseCallTail(callee, allowCall: false, allowTypeArgs: false);
         IReadOnlyList<TypeNode> targs = [];
-        if (AtPunct("<"))
+        if (AtPunct("<") && AfterTypeList(_t) is { } next && CanFollowTypeArguments(next))
         {
             var ta = Try(() =>
             {
                 var l = ParseTypeArguments();
-                return CanFollowTypeArguments() ? l : null;
+                return CanFollowTypeArguments(_t) ? l : null;
             });
             if (ta is not null)
             {
@@ -492,9 +493,9 @@ public sealed partial class Parser
         return Fin(new NewExpression { Callee = callee, TypeArguments = targs, Arguments = args, HasArguments = has }, st);
     }
 
-    private bool CanFollowTypeArguments() =>
-        AtPunct("(") || _t.Kind == TokenKind.Template || _t.Kind == TokenKind.EOF || _t.NewlineBefore ||
-        (_t.Kind == TokenKind.Punct && _t.Text is ")" or "]" or "}" or "," or ";" or ":" or "=" or "==" or "===" or "!=" or "!==" or "&&" or "||" or "??" or "?" or "." or "?.");
+    private static bool CanFollowTypeArguments(Token t) =>
+        t.IsPunct("(") || t.Kind == TokenKind.Template || t.Kind == TokenKind.EOF || t.NewlineBefore ||
+        (t.Kind == TokenKind.Punct && t.Text is ")" or "]" or "}" or "," or ";" or ":" or "=" or "==" or "===" or "!=" or "!==" or "&&" or "||" or "??" or "?" or "." or "?.");
 
     private Expression ParseCallTail(Expression e, bool allowCall, bool allowTypeArgs)
     {
@@ -563,7 +564,7 @@ public sealed partial class Parser
                 var tpl = ParseTemplate();
                 e = FinAt(new TaggedTemplateExpression { Tag = e, Template = tpl }, startSpan);
             }
-            else if (AtPunct("<") && allowTypeArgs)
+            else if (AtPunct("<") && allowTypeArgs && AfterTypeList(_t) is { } next && (next.IsPunct("(") || next.Kind == TokenKind.Template))
             {
                 var m = MarkState();
                 var res = Try(() =>
