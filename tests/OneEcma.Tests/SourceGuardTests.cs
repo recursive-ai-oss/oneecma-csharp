@@ -10,6 +10,9 @@ public class SourceGuardTests
 {
     private const string AllowedFile = "HostDefaults.cs";
 
+    // The compiled tier is the one place that may emit IL.
+    private const string EmitDirectory = "Jit";
+
     private static readonly (string Name, Regex Pattern)[] Forbidden =
     [
         ("unsafe", new Regex(@"\bunsafe\b")),
@@ -44,7 +47,8 @@ public class SourceGuardTests
             {
                 foreach (var (name, pattern) in Forbidden)
                 {
-                    if (pattern.IsMatch(lines[i]))
+                    bool emits = name is "Reflection.Emit" or "DynamicMethod" && Path.GetRelativePath(dir, file).StartsWith(EmitDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+                    if (!emits && pattern.IsMatch(lines[i]))
                     {
                         hits.Add($"{Path.GetRelativePath(dir, file)}:{i + 1}: {name}");
                     }

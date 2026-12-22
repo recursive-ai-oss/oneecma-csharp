@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace RecursiveAI.OneEcma.RegExp;
 
 /// <summary>Raised inside the matcher when the backtrack stack would pass its byte limit; never leaves <see cref="RegExpProgram.Exec"/>.</summary>
@@ -22,40 +24,37 @@ internal sealed class Matcher
     private const int EntryLazy = 6;         // a = pc of the Repeat op, b = position, c = iterations so far
     private const int EntryStrings = 7;      // a = pc of the Strings op, b = start position, c = longest length still allowed
 
+    private static readonly SearchValues<char> LineTerminators = SearchValues.Create("\n\r\u2028\u2029");
+
+    // A caller that skips ahead over the input pays one unit per this many units passed over.
+    private const int SkippedPerUnit = 16;
+
     private readonly CompiledProgram _p;
-    private readonly string _s;
-    private readonly int _n;
     private readonly bool _unicode;
     private readonly char[]? _canon;
-    private readonly FuelMeter _fuel;
-    private readonly int _maxStackInts;
     private readonly CompiledProgram.Scratch _scratch;
     private readonly int[] _regs;
+    private string _s = string.Empty;
+    private int _n;
+    private FuelMeter _fuel = null!;
+    private int _maxStackInts;
     private int[] _stk;
     private int _sp;
     private long _budget;
     private RegExpLimitKind _limit;
 
-    internal Matcher(CompiledProgram program, string input, FuelMeter fuel, RegExpLimits limits, CompiledProgram.Scratch scratch)
+    internal Matcher(CompiledProgram program, CompiledProgram.Scratch scratch)
     {
         _p = program;
-        _s = input;
-        _n = input.Length;
         _unicode = program.Unicode;
         _canon = program.UsesIgnoreCase ? RegExpUnicode.CanonicalizeTable(program.Unicode) : null;
-        _fuel = fuel;
-        long ints = Math.Clamp(limits.MaxBacktrackBytes / 4, 1024, 1L << 30);
-        _maxStackInts = (int)(ints & ~3L);
         _scratch = scratch;
-        if (scratch.Regs.Length < program.RegCount)
-        {
-            scratch.Regs = new int[program.RegCount];
-        }
-
-        _regs = scratch.Regs;
-        Array.Fill(_regs, -1, 0, program.RegCount);
+        _regs = new int[program.RegCount];
         _stk = scratch.Stack;
     }
+
+    /// <summary>Capture positions of the last successful search, two per group.</summary>
+    internal ReadOnlySpan<int> Captures => _regs.AsSpan(0, 2 * (_p.GroupCount + 1));
 
     private static bool IsHigh(int c) => c is >= 0xD800 and <= 0xDBFF;
 
@@ -63,16 +62,27 @@ internal sealed class Matcher
 
     private static bool IsLineTerminator(int c) => c is '\n' or '\r' or 0x2028 or 0x2029;
 
-    internal RegExpExecResult Search(int start, bool sticky)
+    /// <summary>Searches from <paramref name="start"/>; after a match its positions are in <see cref="Captures"/>.</summary>
+    internal RegExpOutcome Search(string input, int start, bool sticky, FuelMeter fuel, RegExpLimits limits, out RegExpLimitKind limit)
     {
+        _s = input;
+        _n = input.Length;
+        _fuel = fuel;
+        long ints = Math.Clamp(limits.MaxBacktrackBytes / 4, 1024, 1L << 30);
+        _maxStackInts = (int)(ints & ~3L);
+        _budget = 0;
+        _limit = RegExpLimitKind.None;
+        Array.Fill(_regs, -1);
         try
         {
-            _budget = 0;
-            return SearchCore(start, sticky);
+            RegExpOutcome outcome = SearchCore(start, sticky);
+            limit = _limit;
+            return outcome;
         }
         catch (StackLimitException)
         {
-            return new RegExpExecResult(RegExpOutcome.LimitExceeded, RegExpLimitKind.Memory, null);
+            limit = RegExpLimitKind.Memory;
+            return RegExpOutcome.LimitExceeded;
         }
         finally
         {
@@ -82,11 +92,18 @@ internal sealed class Matcher
             }
 
             // Do not keep a very large stack alive between calls.
-            _scratch.Stack = _stk.Length > (1 << 16) ? new int[256] : _stk;
+            if (_stk.Length > (1 << 16))
+            {
+                _stk = new int[256];
+            }
+
+            _scratch.Stack = _stk;
+            _s = string.Empty;
+            _fuel = null!;
         }
     }
 
-    private RegExpExecResult SearchCore(int start, bool sticky)
+    private RegExpOutcome SearchCore(int start, bool sticky)
     {
         int[] code = _p.Code;
         string str = _s;
@@ -96,23 +113,70 @@ internal sealed class Matcher
             i--;
         }
 
-        // Cheap start-position filters: a pattern that opens with ^ (without m) can only match at 0, and one that
-        // opens with a literal BMP character can skip to the next occurrence of it.
+        // Start-position filters: a pattern that opens with ^ (without m) can only match at 0, one that opens with a
+        // literal can skip to its next occurrence, and one whose first unit is from a known set can skip to such a unit.
         bool anchoredAtStart = code[0] == Op.Bol && code[1] == 0;
-        bool literalFirst = code[0] == Op.Char && code[2] == 0 && code[1] <= 0xFFFF && !(_unicode && code[1] is >= 0xD800 and <= 0xDFFF);
+        string prefix = _p.Prefix;
+        FirstSet? first = _p.First[0];
+        bool lineStart = code[0] == Op.Bol && code[1] != 0 && !sticky;
         while (true)
         {
-            if (anchoredAtStart && i > 0)
+            if (lineStart && i > 0 && i <= _n && !IsLineTerminator(str[i - 1]))
             {
-                return new RegExpExecResult(RegExpOutcome.NoMatch, RegExpLimitKind.None, null);
+                // ^ with m can only match at the start of a line: go to the next one.
+                int end = str.AsSpan(i).IndexOfAny(LineTerminators);
+                _budget -= (end < 0 ? _n - i : end) / SkippedPerUnit;
+                if (_budget < 0 && !Refill())
+                {
+                    return RegExpOutcome.LimitExceeded;
+                }
+
+                if (end < 0)
+                {
+                    return RegExpOutcome.NoMatch;
+                }
+
+                i += end + 1;
             }
 
-            if (literalFirst && !sticky)
+            if (anchoredAtStart && i > 0)
             {
-                int idx = i < _n ? str.IndexOf((char)code[1], i) : -1;
+                return RegExpOutcome.NoMatch;
+            }
+
+            if (sticky)
+            {
+                if (first is not null && (i >= _n || !first.Test(str[i])))
+                {
+                    return RegExpOutcome.NoMatch;
+                }
+            }
+            else if (first is not null || prefix.Length > 0)
+            {
+                int idx;
+                if (prefix.Length > 1)
+                {
+                    idx = str.AsSpan(i).IndexOf(prefix, StringComparison.Ordinal);
+                    idx = idx < 0 ? -1 : idx + i;
+                }
+                else if (prefix.Length == 1)
+                {
+                    idx = str.IndexOf(prefix[0], i);
+                }
+                else
+                {
+                    idx = first!.IndexIn(str, i);
+                }
+
+                _budget -= ((idx < 0 ? _n : idx) - i) / SkippedPerUnit;
+                if (_budget < 0 && !Refill())
+                {
+                    return RegExpOutcome.LimitExceeded;
+                }
+
                 if (idx < 0)
                 {
-                    return new RegExpExecResult(RegExpOutcome.NoMatch, RegExpLimitKind.None, null);
+                    return RegExpOutcome.NoMatch;
                 }
 
                 i = idx;
@@ -121,26 +185,24 @@ internal sealed class Matcher
             int r = Run(i);
             if (r == 1)
             {
-                int[] caps = new int[2 * (_p.GroupCount + 1)];
-                Array.Copy(_regs, caps, caps.Length);
-                return new RegExpExecResult(RegExpOutcome.Match, RegExpLimitKind.None, new RegExpMatch(caps));
+                return RegExpOutcome.Match;
             }
 
             if (r == 2)
             {
-                return new RegExpExecResult(RegExpOutcome.LimitExceeded, _limit, null);
+                return RegExpOutcome.LimitExceeded;
             }
 
             if (sticky)
             {
-                return new RegExpExecResult(RegExpOutcome.NoMatch, RegExpLimitKind.None, null);
+                return RegExpOutcome.NoMatch;
             }
 
             // AdvanceStringIndex: by code point with u or v, else by code unit.
             i += _unicode && i + 1 < _n && IsHigh(str[i]) && IsLow(str[i + 1]) ? 2 : 1;
             if (i > _n)
             {
-                return new RegExpExecResult(RegExpOutcome.NoMatch, RegExpLimitKind.None, null);
+                return RegExpOutcome.NoMatch;
             }
         }
     }
@@ -329,11 +391,69 @@ internal sealed class Matcher
         return length > 0;
     }
 
+    // How many of the next 'limit' units from 'from' a single-character atom takes, without u or v.
+    private int ScanUnits(int kind, int arg, int fl, int from, int limit)
+    {
+        string s = _s;
+        int count = 0;
+        if (kind == Op.KindAny)
+        {
+            if ((fl & Op.FlagDotAll) != 0)
+            {
+                return limit;
+            }
+
+            int end = s.AsSpan(from, limit).IndexOfAny(LineTerminators);
+            return end < 0 ? limit : end;
+        }
+
+        if (kind == Op.KindSet)
+        {
+            CharClass set = _p.Classes[arg];
+            while (count < limit && set.Matches(s[from + count], _canon, false))
+            {
+                count++;
+            }
+
+            return count;
+        }
+
+        while (count < limit && MatchOne(kind, arg, fl, s[from + count]))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    // The last position in [min, pos] at which the rest of the pattern could start, or -1.
+    private int BackToFollow(FirstSet follow, int min, int pos)
+    {
+        string s = _s;
+        while (pos >= _n || !follow.Test(s[pos]))
+        {
+            if (pos <= min)
+            {
+                return -1;
+            }
+
+            pos--;
+            if (_unicode && pos > min && IsLow(s[pos]) && IsHigh(s[pos - 1]))
+            {
+                pos--;
+            }
+        }
+
+        return pos;
+    }
+
     // Returns 1 for a match (captures are in _regs), 0 for none from this start, 2 when a limit stopped the run.
     private int Run(int start)
     {
         int[] code = _p.Code;
         int[] regs = _regs;
+        FirstSet?[] first = _p.First;
+        CharClass[] classes = _p.Classes;
         string s = _s;
         int n = _n;
         int pc = 0;
@@ -350,7 +470,7 @@ internal sealed class Matcher
             switch (code[pc])
             {
                 case Op.Char:
-                    if (Step(Op.KindChar, code[pc + 1], code[pc + 2], ref pos))
+                    if (code[pc + 2] == 0 && !_unicode ? pos < n && s[pos++] == code[pc + 1] : Step(Op.KindChar, code[pc + 1], code[pc + 2], ref pos))
                     {
                         pc += 3;
                     }
@@ -372,7 +492,9 @@ internal sealed class Matcher
 
                     break;
                 case Op.Set:
-                    if (Step(Op.KindSet, code[pc + 1], code[pc + 2], ref pos))
+                    if ((code[pc + 2] & Op.FlagBack) == 0 && !_unicode
+                        ? pos < n && classes[code[pc + 1]].Matches(s[pos++], _canon, false)
+                        : Step(Op.KindSet, code[pc + 1], code[pc + 2], ref pos))
                     {
                         pc += 3;
                     }
@@ -382,6 +504,24 @@ internal sealed class Matcher
                     }
 
                     break;
+                case Op.Text:
+                {
+                    // Billed as the single characters it stands for.
+                    string text = _p.Texts[code[pc + 1]];
+                    _budget -= text.Length - 1;
+                    if (s.AsSpan(pos).StartsWith(text, StringComparison.Ordinal))
+                    {
+                        pos += text.Length;
+                        pc += 2;
+                    }
+                    else
+                    {
+                        fail = true;
+                    }
+
+                    break;
+                }
+
                 case Op.Bol:
                     if (pos == 0 || (code[pc + 1] != 0 && IsLineTerminator(s[pos - 1])))
                     {
@@ -421,9 +561,27 @@ internal sealed class Matcher
                 }
 
                 case Op.Split:
-                    Push(EntryChoice, code[pc + 1], pos, 0);
-                    pc += 2;
+                {
+                    // A branch that cannot start with the next unit would only fail, so it is not entered or remembered.
+                    FirstSet? other = first[code[pc + 1]];
+                    FirstSet? next = first[pc + 2];
+                    if (other is not null && (pos >= n || !other.Test(s[pos])))
+                    {
+                        pc += 2;
+                    }
+                    else if (next is not null && (pos >= n || !next.Test(s[pos])))
+                    {
+                        pc = code[pc + 1];
+                    }
+                    else
+                    {
+                        Push(EntryChoice, code[pc + 1], pos, 0);
+                        pc += 2;
+                    }
+
                     break;
+                }
+
                 case Op.Jmp:
                     pc = code[pc + 1];
                     break;
@@ -563,6 +721,14 @@ internal sealed class Matcher
                     {
                         pc = code[pc + 5];
                     }
+                    else if (first[pc + 6] is { } body && (pos >= n || !body.Test(s[pos])))
+                    {
+                        pc = code[pc + 5];
+                    }
+                    else if (first[code[pc + 5]] is { } exit && (pos >= n || !exit.Test(s[pos])))
+                    {
+                        pc += 6;
+                    }
                     else if (code[pc + 4] != 0)
                     {
                         Push(EntryChoice, code[pc + 5], pos, 0);
@@ -618,14 +784,25 @@ internal sealed class Matcher
                     int count = 0;
                     int p = pos;
                     int minPos = pos;
+                    FirstSet? follow = back ? null : first[pc + 7];
                     if (code[pc + 6] != 0)
                     {
-                        while (count < max && Step(kind, arg, fl, ref p))
+                        if (!back && !_unicode)
                         {
-                            count++;
-                            if (count == min)
+                            // One unit per character, so the positions are arithmetic.
+                            count = ScanUnits(kind, arg, fl, pos, Math.Min(max, n - pos));
+                            p = pos + count;
+                            minPos = pos + Math.Min(min, count);
+                        }
+                        else
+                        {
+                            while (count < max && Step(kind, arg, fl, ref p))
                             {
-                                minPos = p;
+                                count++;
+                                if (count == min)
+                                {
+                                    minPos = p;
+                                }
                             }
                         }
 
@@ -636,13 +813,21 @@ internal sealed class Matcher
                         }
                         else
                         {
-                            if (count > min)
+                            // Give back at once whatever leaves the rest of the pattern on a unit it cannot start with.
+                            if (follow is not null && (p = BackToFollow(follow, minPos, p)) < 0)
                             {
-                                Push(back ? EntryRepeatBack : EntryRepeatFwd, pc + 7, minPos, p);
+                                fail = true;
                             }
+                            else
+                            {
+                                if (back ? count > min : p > minPos)
+                                {
+                                    Push(back ? EntryRepeatBack : EntryRepeatFwd, pc + 7, minPos, p);
+                                }
 
-                            pos = p;
-                            pc += 7;
+                                pos = p;
+                                pc += 7;
+                            }
                         }
                     }
                     else
@@ -652,14 +837,23 @@ internal sealed class Matcher
                             count++;
                         }
 
+                        if (count == min && follow is not null)
+                        {
+                            // Take iterations without remembering them while the rest of the pattern cannot start here.
+                            while (count < max && (p >= n || !follow.Test(s[p])) && Step(kind, arg, fl, ref p))
+                            {
+                                count++;
+                            }
+                        }
+
                         _budget -= count;
-                        if (count < min)
+                        if (count < min || (follow is not null && (p >= n || !follow.Test(s[p]))))
                         {
                             fail = true;
                         }
                         else
                         {
-                            if (max > min)
+                            if (max > count)
                             {
                                 Push(EntryLazy, pc, p, count);
                             }
@@ -748,6 +942,11 @@ internal sealed class Matcher
                         cur--;
                     }
 
+                    if (first[stk[sp + 1]] is { } follow && (cur = BackToFollow(follow, minPos, cur)) < 0)
+                    {
+                        continue;
+                    }
+
                     if (cur > minPos)
                     {
                         stk[sp + 3] = cur;
@@ -783,10 +982,21 @@ internal sealed class Matcher
                     int rpc = stk[sp + 1];
                     int p = stk[sp + 2];
                     int count = stk[sp + 3];
-                    if (Step(code[rpc + 1], code[rpc + 2], code[rpc + 3], ref p))
+                    FirstSet? follow = (code[rpc + 3] & Op.FlagBack) != 0 ? null : first[rpc + 7];
+                    bool took = false;
+                    while (count < code[rpc + 5] && Step(code[rpc + 1], code[rpc + 2], code[rpc + 3], ref p))
                     {
                         count++;
                         _budget--;
+                        if (follow is null || (p < n && follow.Test(s[p])))
+                        {
+                            took = true;
+                            break;
+                        }
+                    }
+
+                    if (took)
+                    {
                         if (count < code[rpc + 5])
                         {
                             stk[sp + 2] = p;
