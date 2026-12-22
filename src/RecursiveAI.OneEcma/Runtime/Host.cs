@@ -189,8 +189,9 @@ public interface IJsHost
     /// Asked once the job queue has drained (the end of a macrotask) and the script has created a <c>WeakRef</c> or a
     /// <c>FinalizationRegistry</c> target at some point: whether to run a weak-reference collection point now. Until a collection point,
     /// every weak target is held strongly, so a long run that never reaches one keeps all of them alive; the host decides how often one
-    /// is worth it, for example once enough has been allocated. Such a point usually looks at recently created targets only; the engine
-    /// collects the whole heap, and so reaches older ones, at its first point and then each time enough more has been allocated. The answer is recorded, so a replay reaches the same points
+    /// is worth it, for example once enough has been allocated. A point collects the young generations at most and never blocks on
+    /// the whole heap: older targets are reclaimed by the runtime's own collections, or by a background collection the engine asks for once
+    /// enough has been allocated, and are declared dead at a later point or by the <c>deref()</c> that finds them gone. The answer is recorded, so a replay reaches the same points
     /// whatever the live host would say. The default is false (collection points only where a script asks, as <c>$262.gc()</c> does).
     /// </summary>
     /// <returns>True to run a collection point; the engine then calls <see cref="WeakTargetsCollected"/> with the dead targets.</returns>
@@ -203,6 +204,26 @@ public interface IJsHost
     /// </summary>
     /// <returns>The recorded ids, or null.</returns>
     IReadOnlyList<long>? ReplayWeakCollection() => null;
+
+    /// <summary>
+    /// Called when a <c>deref()</c> between collection points finds that the runtime has reclaimed its target, which is dead from then on.
+    /// Only a host that runs collection points (<see cref="WantsWeakCollection"/> or <c>$262.gc()</c>) sees it. Recording hosts log both
+    /// numbers. The default does nothing.
+    /// </summary>
+    /// <param name="deref">Which <c>WeakRef.prototype.deref</c> call of the engine found it, counting from 1.</param>
+    /// <param name="id">The creation-order id of the dead weak target.</param>
+    void WeakTargetDerefCollected(long deref, long id)
+    {
+    }
+
+    /// <summary>
+    /// Replay hook for <see cref="WeakTargetDerefCollected"/>, asked at every <c>deref()</c> of a live target: true when the recorded
+    /// run found this target dead at this call. The default is false.
+    /// </summary>
+    /// <param name="deref">The number of this <c>deref()</c> call.</param>
+    /// <param name="id">The creation-order id of the target.</param>
+    /// <returns>Whether the target is to be dead from this call on.</returns>
+    bool ReplayWeakDeref(long deref, long id) => false;
 
     /// <summary>
     /// Whether <c>Atomics.wait</c> may suspend the running agent ([[CanBlock]], ECMA-262 9.7). Each engine is one agent, so each host answers

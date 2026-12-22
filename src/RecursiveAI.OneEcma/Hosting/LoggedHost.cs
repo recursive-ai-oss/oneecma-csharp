@@ -1188,5 +1188,36 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         return ids;
     }
 
+    public void WeakTargetDerefCollected(long deref, long id)
+    {
+        if (rec.Replaying)
+        {
+            return;
+        }
+
+        rec.Log.Tag(LogTag.WeakDeref);
+        rec.Log.Varint((ulong)deref);
+        rec.Log.Varint((ulong)id);
+        inner.WeakTargetDerefCollected(deref, id);
+    }
+
+    public bool ReplayWeakDeref(long deref, long id)
+    {
+        if (!rec.Replaying)
+        {
+            return inner.ReplayWeakDeref(deref, id);
+        }
+
+        if (rec.Reader!.Peek != LogTag.WeakDeref || rec.Reader.PeekVarintAfterTag() != deref)
+        {
+            return false;
+        }
+
+        LogReader r = rec.Expect(LogTag.WeakDeref);
+        r.Varint();
+        r.Varint();
+        return true;
+    }
+
     public bool CanBlock => inner.CanBlock;
 }

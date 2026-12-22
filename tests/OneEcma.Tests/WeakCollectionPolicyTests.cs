@@ -127,7 +127,7 @@ public class WeakCollectionPolicyTests
     public void AnOldTargetDiesWithinABoundedAmountOfAllocationAndTheRunReplays()
     {
         var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
-        e.Evaluate("globalThis.first = new WeakRef({});", "a.js", Ct); // the first point of an engine collects everything
+        e.Evaluate("globalThis.first = new WeakRef({});", "a.js", Ct); // gives the engine its first weak target
         e.Evaluate("globalThis.log = []; globalThis.reg = new FinalizationRegistry((v) => log.push(v));"
             + "(function () { globalThis.held = { a: 1 }; globalThis.old = new WeakRef(held); reg.register(held, 'gone'); })();", "b.js", Ct);
         Age();
@@ -148,6 +148,41 @@ public class WeakCollectionPolicyTests
         ReplayResult rep = ScriptEngine.Replay(RecordLog.FromArray(e.RecordLog.ToArray()), new ReplayOptions { Trace = false }, Ct);
         Assert.Null(rep.Divergence);
         Assert.Equal(original, rep.Engine.ToDisplayString(rep.Value));
+    }
+
+    [Fact]
+    public void ADerefThatFindsItsTargetReclaimedIsReplayedAtThatCall()
+    {
+        var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
+        e.Evaluate("globalThis.held = { a: 1 }; globalThis.r = new WeakRef(held);", "a.js", Ct);
+        Age();
+        const string Look = "[r.deref() !== undefined, r.deref() !== undefined].join()";
+        Assert.Equal("true,true", e.ToDisplayString(e.Evaluate(Look, "b.js", Ct)));
+        // The point after this entry collects the young generations only, so the old target is still there when it ends.
+        e.Evaluate("held = null", "c.js", Ct);
+        // A collection of the runtime's own, between two entry calls.
+        GC.Collect();
+        Assert.Equal("false,false", e.ToDisplayString(e.Evaluate(Look, "d.js", Ct)));
+
+        var log = RecordLog.FromArray(e.RecordLog.ToArray());
+        ReplayResult rep = ScriptEngine.Replay(log, new ReplayOptions { Trace = false }, Ct);
+        Assert.Null(rep.Divergence);
+        Assert.Equal("false,false", rep.Engine.ToDisplayString(rep.Value));
+    }
+
+    [Fact]
+    public void APointNeverCollectsTheWholeHeapWhileTheThreadsWait()
+    {
+        var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
+        e.Evaluate("globalThis.held = []; globalThis.refs = [];", "a.js", Ct);
+        int before = GC.CollectionCount(GC.MaxGeneration);
+        for (int i = 0; i < 40; i++)
+        {
+            e.Evaluate("held.push({}); refs.push(new WeakRef(held[held.length - 1])); refs.push(new WeakRef({}));", "b.js", Ct);
+        }
+
+        // The runtime may collect the whole heap on its own meanwhile, but not once for every point.
+        Assert.True(GC.CollectionCount(GC.MaxGeneration) - before < 10);
     }
 
     [Fact]

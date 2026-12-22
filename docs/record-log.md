@@ -28,6 +28,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `HostCall` (11) | a host function returned or threw | member name (see Member names), outcome |
 | `Settle` (12) | a host task settled | call id, outcome |
 | `Weak` (13) | a weak-reference collection point | count, ids |
+| `WeakDeref` (41) | a `WeakRef.prototype.deref` found its target reclaimed between collection points | which `deref` call of the engine it was (the first is 1), the target id |
 | `EntryEnd` (14) | an entry call ended | 0, or 1 and the headline of the error |
 | `DefineFn` (15) | `DefineGlobalFunction` | name, length |
 | `AsyncBody` (16) | `ScriptEngine.EvaluateAsyncBody` (outermost call) | source, file name |
