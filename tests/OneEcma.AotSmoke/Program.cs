@@ -16,6 +16,11 @@ if (hit?.Match is null || hit.Match.End != 4)
     return 1;
 }
 
+if (!RecursiveAI.OneEcma.AotSmoke.TypeScriptSmoke.Run())
+{
+    return 1;
+}
+
 var engine = new ScriptEngine();
 if (ScriptEngine.Check("let a = 1; function f(x) { return x + a; }").Count != 0)
 {

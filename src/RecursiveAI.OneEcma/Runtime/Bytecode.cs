@@ -279,9 +279,16 @@ internal enum FunctionKind : byte
 /// <summary>Where the value stored by one instruction was written in the source.</summary>
 internal readonly record struct ValueSpan(int Pc, int Start, int End);
 
+/// <summary>A function body that has not been compiled: its tree, the scopes around it and the settings it is to be compiled with.</summary>
+internal sealed record PendingBody(
+    Syntax.FunctionNode Node, CScope? Scope, FunctionKind EnclosingKind, bool Fast, bool TailCalls, bool EvalUnit, bool UnknownParent);
+
 /// <summary>Compiled code of one function, script, module or eval body.</summary>
 internal sealed class FunctionCode
 {
+    /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
+    internal PendingBody? Pending;
+
     internal Instr[] Ops = [];
     internal int[] SpanStart = [];
 
@@ -508,6 +515,11 @@ internal sealed class Frame
 
     internal Frame(FunctionCode code, Realm realm, bool charge = true)
     {
+        if (code.Pending is not null)
+        {
+            Compiler.CompilePending(code);
+        }
+
         // An activation record is billed when it is created; frames reused from a code's free list are not new memory. Generator and
         // async frames are never reused, so each suspended one is billed here.
         // The bill is the same however the compiler lays out locals: it counts the temporaries and the operand stack only.

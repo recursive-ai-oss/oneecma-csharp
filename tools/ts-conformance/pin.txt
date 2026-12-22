@@ -1,0 +1,2 @@
+050880ce59e30b356b686bd3144efe24f875ebc8
+# First line: the pinned commit of microsoft/TypeScript (tag v6.0.3). Read by fetch.sh and the runner.

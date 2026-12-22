@@ -1,0 +1,14 @@
+# name\trepository\tcommit\tlicence\tdirectories (space separated)
+zod	colinhacks/zod	b500a2ee95134f81d74da7911d7378dd2853d042	MIT	packages/zod/src
+date-fns	date-fns/date-fns	cd53d2538cfa318404eff7ade6449b49bf34562e	MIT	pkgs/core/src
+rxjs	ReactiveX/rxjs	e5351d02e225e275ac0e497c7b66eaa5f0c88791	Apache-2.0	src
+immer	immerjs/immer	d279d5d74cdf0f6ddf24761dcc3914130b3594dd	MIT	src
+zustand	pmndrs/zustand	9fed2eb2f3af672da9f7bf694b996df3831fc207	MIT	src
+hono	honojs/hono	c84ce26f8092ad2ce8678fd7c233b96cf0021760	MIT	src
+neverthrow	supermacro/neverthrow	1d4cc19ed2e6ba882e296385fe0175d642ec8c5d	MIT	src
+type-fest	sindresorhus/type-fest	fb6bf5f00ee658e1dacc91cb9cd12d5abbbc499f	MIT-or-CC0-1.0	source
+ky	sindresorhus/ky	253f2974a1c8e61f885a62206471e4e3972518b5	MIT	source
+fp-ts	gcanti/fp-ts	669cd3ed7cb5726024331a7a1cf35125669feb30	MIT	src
+query-core	TanStack/query	4d8da1e29e97ad5b0c151822d4962849515b4478	MIT	packages/query-core/src
+excalidraw	excalidraw/excalidraw	a2ec2889babf7d2295469c6d90ebe77fae57df84	MIT	excalidraw-app packages/excalidraw packages/math packages/utils
+angular-realworld	gothinkster/angular-realworld-example-app	a7a19c511b0b25aab1d929a4c0fe6ba55aaeff5c	MIT	src
