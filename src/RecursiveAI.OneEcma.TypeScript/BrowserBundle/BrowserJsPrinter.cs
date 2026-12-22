@@ -666,7 +666,7 @@ public static partial class BrowserJsPrinter
             W($"(function ({name}) {{");
             NL();
             _indent++;
-            var members = new HashSet<string>(ed.Members.Select(m => EnumKey(m.Name)));
+            var members = new HashSet<string>(_enumParts.TryGetValue(ed, out var every) ? every : ed.Members.Select(m => EnumKey(m.Name)));
             var consts = new Dictionary<string, object>();
             object? prev = null; // double | string | null when unknown
             bool prevKnown = true; // false after a non-constant initializer

@@ -53,7 +53,8 @@ internal sealed partial class TestCase
                 return;
             }
 
-            files.Add(new SourceUnit(current, string.Join('\n', lines)));
+            // the compiler's baselines number lines from the first one that is not blank
+            files.Add(new SourceUnit(current, string.Join('\n', lines.SkipWhile(string.IsNullOrWhiteSpace))));
             lines.Clear();
         }
 

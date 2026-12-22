@@ -238,6 +238,18 @@ public sealed class CliTests
     }
 
     [Fact]
+    public void TheCheckerKnowsTheConsoleTheCommandsDefineAndOnlyItsMethods()
+    {
+        using var files = new Files();
+        string main = files.Write("main.ts", "console.log('a'); console.info('b'); print('c');\n");
+        Assert.Equal((0, "a\nb\nc\n", ""), Cli("run", "--check", main));
+        files.Write("main.ts", "console.table([]);\n");
+        (int exit, _, string err) = Cli("run", "--check", main);
+        Assert.Equal(1, exit);
+        Assert.Contains("TS2339", err, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheImportCandidatesAreThoseOfTheTypeScriptPackage()
     {
         foreach (string path in (string[])["/a/x", "/a/x.js", "/a/x.mjs", "/a/x.cjs", "/a/x.ts", "/a/x.json"])

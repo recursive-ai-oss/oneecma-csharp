@@ -311,7 +311,7 @@ internal static partial class Execution
             dump.Append("try { __seen.push('").Append(name).Append("=' + __show(").Append(name).Append(", 0, [])); } catch (e) { __seen.push('").Append(name).Append("!' + e.name); }\n");
         }
 
-        dump.Append("var __m = globalThis.__modules || []; for (var i = 0; i < __m.length; i++) { try { __seen.push('module ' + __show(Object.assign({}, __m[i]), 0, [])); } catch (e) { __seen.push('module!' + e.name); } }\n");
+        dump.Append("var __m = globalThis.__modules || []; for (var __i = 0; __i < __m.length; __i++) { try { __seen.push('module ' + __show(Object.assign({}, __m[__i]), 0, [])); } catch (e) { __seen.push('module!' + e.name); } }\n");
         dump.Append("__out.concat(__seen).join('\\n')");
         try
         {

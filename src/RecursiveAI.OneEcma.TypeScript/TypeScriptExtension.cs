@@ -44,9 +44,9 @@ public class TypeScriptExtension
     /// <summary>
     /// The APIs outside the language that the realm provides, so that every module and cell sees their declarations. The engine has
     /// none of its own: name what the host installs, because declaring something the realm does not have hides a real error. The
-    /// default is <c>console</c>, the timers and <c>structuredClone</c>. Browser modules see every set.
+    /// default is <see cref="HostApiSet.None"/>. Browser modules see every set.
     /// </summary>
-    public virtual HostApiSet HostApis => HostApiSet.Console | HostApiSet.Timers | HostApiSet.StructuredClone;
+    public virtual HostApiSet HostApis => HostApiSet.None;
 
     /// <summary>
     /// Ambient declarations every module and cell sees, appended to the built-in library (their declarations report

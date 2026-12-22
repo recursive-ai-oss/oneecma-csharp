@@ -10,21 +10,28 @@ public class DiagnosticTests
         return Assert.Single(f.Diagnostics, d => d.Code == code);
     }
 
-    [Fact]
-    public void Infer_in_conditional_type_is_rejected_at_the_infer_keyword()
+    private sealed class NoTypeComputation : TypeScriptExtension
     {
-        var d = Single("type A = 1;\ntype R<T> = T extends Promise<infer U> ? U : never;", "TS9003");
-        Assert.Equal((2, 31), (d.Line, d.Column));
-        Assert.Contains("infer", d.Message);
+        public override ExtensionDiagnostic? RejectFeature(LanguageFeature feature, string construct, SourceSpan span) =>
+            feature is LanguageFeature.InferType or LanguageFeature.TemplateLiteralType or LanguageFeature.MappedKeyRemapping ? new("APP001", construct) : null;
+    }
+
+    [Theory]
+    [InlineData("type R<T> = T extends Promise<infer U> ? U : never;", 31)]
+    [InlineData("type B = `get${string}`;", 10)]
+    [InlineData("type M<T> = { [K in keyof T as Exclude<K, 'a'>]: T[K] };", 29)]
+    public void Type_level_syntax_is_supported_and_a_host_can_still_reject_it(string source, int column)
+    {
+        T.Ok(source);
+        var d = Assert.Single(Parser.Parse("test.ts", source, new NoTypeComputation()).Diagnostics);
+        Assert.Equal(("APP001", column), (d.Code, d.Column));
     }
 
     [Fact]
-    public void Out_of_scope_types_inside_speculative_type_arguments_are_still_reported()
+    public void Rejections_inside_speculative_type_arguments_are_still_reported_once()
     {
-        var f = T.Parse("expectType<`a${string}`>();\nconst x = foo<T extends U ? infer V : never>(1);");
-        Assert.Equal(["TS9005", "TS9003"], f.Diagnostics.Select(d => d.Code));
+        var f = Parser.Parse("test.ts", "expectType<`a${string}`>();\nconst x = foo<T extends U ? infer V : never>(1);", new NoTypeComputation());
         Assert.Equal([1, 2], f.Diagnostics.Select(d => d.Line));
-        Assert.Equal(1, f.Diagnostics.Count(d => d.Code == "TS9005"));
     }
 
     [Fact]
@@ -33,21 +40,6 @@ public class DiagnosticTests
         T.Ok("type C<T> = T extends string ? 'a' : 'b';");
     }
 
-    [Fact]
-    public void Mapped_type_key_remapping_is_rejected_at_as()
-    {
-        var f = T.Parse("type M<T> = {\n  [K in keyof T as Exclude<K, 'a'>]: T[K];\n};");
-        var d = Assert.Single(f.Diagnostics);
-        Assert.Equal("TS9004", d.Code);
-        Assert.Equal((2, 17), (d.Line, d.Column));
-    }
-
-    [Fact]
-    public void Template_literal_types_are_rejected()
-    {
-        var d = Single("type A = 1;\ntype B = `get${string}`;", "TS9005");
-        Assert.Equal((2, 10), (d.Line, d.Column));
-    }
 
     [Fact]
     public void Syntax_errors_report_line_and_column_and_recover()

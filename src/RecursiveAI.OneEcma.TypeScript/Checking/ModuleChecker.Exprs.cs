@@ -49,7 +49,7 @@ internal sealed partial class ModuleChecker
             YieldExpression y => CheckYield(y),
             AwaitExpression aw => CheckAwait(aw, ctxType),
             ThisExpression th => CheckThis(th),
-            SuperExpression su => Unsupported("`super` outside a call or property access", su),
+            SuperExpression su => _ctx.SuperInstance ?? Unsupported("`super` outside a class or object", su),
             MetaProperty mp => CheckMeta(mp),
             ImportCall ic => CheckImportCall(ic),
             ParenthesizedExpression p => CheckExpr(p.Expression, ctxType),
@@ -113,12 +113,17 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
+        if (sym.Resolved().Auto != AutoKind.None)
+        {
+            return ReadEvolving(sym, id);
+        }
+
         if (_ctx.Flow.Narrowed.TryGetValue(SymKey(sym), out var narrowed))
         {
             return narrowed;
         }
 
-        return t;
+        return NarrowedThroughSource(sym) ?? t;
     }
 
     /// <summary>
@@ -136,7 +141,7 @@ internal sealed partial class ModuleChecker
         {
             Err("TS2449", $"Class '{id.Name}' used before its declaration.", id);
         }
-        else if (sym.Kind == SymKind.Variable && sym.Keyword is "let" or "const" && sym.Decl is VariableDeclarator vd)
+        else if (sym.Kind == SymKind.Variable && sym.Keyword is "let" or "const" && !sym.IsAmbient && sym.Decl is VariableDeclarator vd)
         {
             bool inOwnInitializer = vd.Initializer is { } init && id.Span.Start >= init.Span.Start && id.Span.End <= init.Span.End;
             if (id.Span.Start < sym.Span.Start || inOwnInitializer)
@@ -221,17 +226,26 @@ internal sealed partial class ModuleChecker
             }
         }
 
-        return Store.String;
+        // with nothing substituted it is a string literal like any other
+        return te.Expressions.Count == 0 && te.Quasis is [{ Cooked: { } text }] ? Store.Literal(text, fresh: true) : Store.String;
     }
 
     private TypeSymbol CheckTagged(TaggedTemplateExpression tt)
     {
         var tag = CheckExpr(tt.Tag, null);
         var strings = Store.GlobalType("TemplateStringsArray") ?? Store.Error;
-        var args = new List<(Expression Node, TypeSymbol Type)> { (tt.Template, strings) };
-        foreach (var x in tt.Template.Expressions)
+        // the substitutions are checked against the tag's parameters, so functions among them are contextually typed
+        var args = new List<(Expression Node, TypeSymbol? Type)> { (tt.Template, strings) };
+        args.AddRange(tt.Template.Expressions.Select(x => (x, (TypeSymbol?)null)));
+
+        if (tag.Kind == TypeKind.Any)
         {
-            args.Add((x, CheckExpr(x, null)));
+            foreach (var x in tt.Template.Expressions)
+            {
+                CheckExpr(x, null);
+            }
+
+            return tag;
         }
 
         var sigs = CallSignaturesOf(tag, tt.Tag, isNew: false);
@@ -298,7 +312,7 @@ internal sealed partial class ModuleChecker
                 continue;
             }
 
-            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? ctxTuple.Types[i] : ctxElem;
+            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? (ctxTuple.TupleElements[i].IsVariadic ? null : ctxTuple.Types[i]) : ctxElem;
             var t = CheckExpr(el, ec);
             types.Add(t);
             infos.Add(new TupleElementInfo(null, false, false));
@@ -379,6 +393,7 @@ internal sealed partial class ModuleChecker
         bool isConst = _ctx.InConstContext;
         var members = new List<MemberSymbol>();
         var indexValues = new List<TypeSymbol>();
+        var setters = new List<AccessorDeclaration>();
         var deferred = new List<(FnInfo Info, Node Node)>();
         bool spreadAny = false;
         void Add(MemberSymbol m)
@@ -394,32 +409,20 @@ internal sealed partial class ModuleChecker
                 case PropertyAssignment pa:
                     {
                         string? name = PropertyKeyName(pa.Name);
-                        if (pa.Name is ComputedPropertyName cpn && name is null)
-                        {
-                            var kt = CheckExpr(cpn.Expression, null);
-                            var vt0 = CheckExpr(pa.Value, null);
-                            if (kt.Kind == TypeKind.StringLiteral)
-                            {
-                                name = (string)kt.Value!;
-                                Add(new MemberSymbol(name, Store.Widen(vt0)) { Kind = MemberKind.Property, Span = pa.Span });
-                            }
-                            else
-                            {
-                                if (!Store.IsAssignable(kt, Store.Union(Store.String, Store.Number, Store.Symbol)))
-                                {
-                                    Err("TS2464", "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.", cpn.Expression);
-                                }
-
-                                indexValues.Add(Store.Widen(vt0));
-                            }
-
-                            break;
-                        }
-
                         if (name is null)
                         {
                             Unsupported("Property name", pa);
                             break;
+                        }
+
+                        if (pa.Name is ComputedPropertyName computed)
+                        {
+                            CheckKeyExpression(computed);
+                            if (IsDynamicName(name))
+                            {
+                                indexValues.Add(Store.Widen(CheckExpr(pa.Value, ContextualPropertyType(ctxType, name))));
+                                break;
+                            }
                         }
 
                         var cp = ContextualPropertyType(ctxType, name);
@@ -465,7 +468,7 @@ internal sealed partial class ModuleChecker
                                 {
                                     if (m.Access == AccessLevel.Public && !m.IsPrivateName && m.Kind != MemberKind.Method && !m.IsStatic)
                                     {
-                                        Add(new MemberSymbol(m.Name, m.Type) { Kind = MemberKind.Property, IsOptional = m.IsOptional, Span = sp.Span, Doc = m.Doc });
+                                        Add(new MemberSymbol(m.Name, m.Type) { Kind = MemberKind.Property, IsOptional = m.IsOptional, Span = sp.Span, Doc = m.Doc, FromSpread = true });
                                     }
                                 }
                             }
@@ -487,8 +490,13 @@ internal sealed partial class ModuleChecker
                         string? name = PropertyKeyName(md.Name);
                         if (name is null)
                         {
-                            Unsupported("Computed method name in an object literal", md);
+                            Unsupported("Method name", md);
                             break;
+                        }
+
+                        if (md.Name is ComputedPropertyName methodKey)
+                        {
+                            CheckKeyExpression(methodKey);
                         }
 
                         var cp = ContextualPropertyType(ctxType, name);
@@ -496,6 +504,12 @@ internal sealed partial class ModuleChecker
                         var info = GetFn(md, md.TypeParameters, md.Parameters, md.ReturnType, md.IsAsync, md.IsGenerator, MemberDoc(md.JsDoc, []), true, ctxSig);
                         deferred.Add((info, md));
                         var fnType = Store.FunctionOf(info.Sig, _ctx.Scope.TypeParamsInScope);
+                        if (IsDynamicName(name))
+                        {
+                            indexValues.Add(fnType);
+                            break;
+                        }
+
                         Add(new MemberSymbol(name, fnType) { Kind = MemberKind.Method, IsGetterOnly = true, Span = md.Name.Span, Doc = MemberDoc(md.JsDoc, []) });
                         break;
                     }
@@ -505,7 +519,20 @@ internal sealed partial class ModuleChecker
                         string? name = PropertyKeyName(ad.Name);
                         if (name is null)
                         {
-                            Unsupported("Computed accessor name in an object literal", ad);
+                            Unsupported("Accessor name", ad);
+                            break;
+                        }
+
+                        if (ad.Name is ComputedPropertyName accessorKey)
+                        {
+                            CheckKeyExpression(accessorKey);
+                        }
+
+                        PairAccessors(ol.Properties.OfType<AccessorDeclaration>().Where(x => PropertyKeyName(x.Name) == name));
+                        if (_getterOf.ContainsKey(ad) && ad.Parameters is [{ Type: null }])
+                        {
+                            // its value takes the getter's type, which needs the finished object as `this`
+                            setters.Add(ad);
                             break;
                         }
 
@@ -517,6 +544,12 @@ internal sealed partial class ModuleChecker
                         if (existing is not null && !ad.IsGetter)
                         {
                             m = new MemberSymbol(name, () => existing.Type) { Kind = MemberKind.Property, IsReadonly = false, Span = ad.Name.Span };
+                        }
+
+                        if (IsDynamicName(name))
+                        {
+                            indexValues.Add(Store.Any);
+                            break;
                         }
 
                         Add(m);
@@ -543,7 +576,23 @@ internal sealed partial class ModuleChecker
             CheckFunctionBody(info, info.Ctx, info.ThisOverride);
         }
 
+        foreach (var setter in setters)
+        {
+            var info = GetFn(setter, [], setter.Parameters, null, false, false, DocInfo.Empty, true, SetterContext(setter, _ctx));
+            info.ThisOverride = obj;
+            CheckFunctionBody(info, info.Ctx, obj);
+        }
+
         return obj;
+    }
+
+    private void CheckKeyExpression(ComputedPropertyName key)
+    {
+        var type = CheckExpr(key.Expression, null);
+        if (!type.IsError && !Store.IsAssignable(type, Store.Union(Store.String, Store.Number, Store.Symbol)))
+        {
+            Err("TS2464", "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.", key.Expression);
+        }
     }
 
     // ---------- functions ----------
@@ -570,7 +619,15 @@ internal sealed partial class ModuleChecker
             return null;
         }
 
-        return sigs.Count == 1 ? sigs[0] : sigs.All(s => s.Parameters.Count == sigs[0].Parameters.Count) ? sigs[0] : null;
+        if (sigs.Count == 1 || sigs.All(s => s.Parameters.Count == sigs[0].Parameters.Count))
+        {
+            return sigs[0];
+        }
+
+        // overloads that only differ by how many parameters they take: the longest one types them all
+        var longest = sigs.MaxBy(s => s.Parameters.Count)!;
+        bool agree = sigs.All(s => s.Parameters.Select((p, i) => ReferenceEquals(p.Type, longest.Parameters[i].Type) && p.IsRest == longest.Parameters[i].IsRest).All(x => x));
+        return agree ? longest : null;
     }
 
     private readonly Dictionary<(Node, string), (FnInfo Info, TypeSymbol Type)> _lambdaCache = [];
@@ -628,16 +685,34 @@ internal sealed partial class ModuleChecker
         var name = ce.Name?.Name ?? "(Anonymous class)";
         var st = CreateClassState(ce, name, _ctx.Scope, BuildDoc(null, ce.Decorators));
         CheckClassBody(st);
-        return st.Static;
+        return ClassValueType(st.Decl, st.Static);
     }
 
     // ---------- operators ----------
 
-    private bool IsNumberLike(TypeSymbol t) => t.Kind == TypeKind.Any || t.IsError || Store.Constituents(t).All(x => x.Kind is TypeKind.Number or TypeKind.NumberLiteral or TypeKind.Never || (x.Kind == TypeKind.EnumMember && x.Value is double) || x.Kind == TypeKind.Any);
+    private bool IsNumberLike(TypeSymbol t) => t.Kind == TypeKind.Any || t.IsError || Store.Constituents(t).All(x => EveryPrimitive(x, IsNumberPrimitive));
 
-    private bool IsStringLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => x.Kind is TypeKind.String or TypeKind.StringLiteral || (x.Kind == TypeKind.EnumMember && x.Value is string));
+    private bool IsStringLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => EveryPrimitive(x, IsStringPrimitive));
 
-    private bool IsBigIntLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => x.Kind is TypeKind.BigInt or TypeKind.BigIntLiteral);
+    private bool IsBigIntLike(TypeSymbol t) => t.Kind != TypeKind.Any && Store.Constituents(t).All(x => EveryPrimitive(x, IsBigIntPrimitive));
+
+    private static bool IsNumberPrimitive(TypeSymbol x) => x.Kind is TypeKind.Number or TypeKind.NumberLiteral or TypeKind.Never or TypeKind.Any || (x.Kind == TypeKind.EnumMember && x.Value is double);
+
+    private static bool IsStringPrimitive(TypeSymbol x) => x.Kind is TypeKind.String or TypeKind.StringLiteral || (x.Kind == TypeKind.EnumMember && x.Value is string);
+
+    private static bool IsBigIntPrimitive(TypeSymbol x) => x.Kind is TypeKind.BigInt or TypeKind.BigIntLiteral;
+
+    /// <summary>An operator sees a type parameter as its constraint and a branded primitive (<c>number &amp; { brand }</c>) as the primitive.</summary>
+    private bool EveryPrimitive(TypeSymbol t, Func<TypeSymbol, bool> test)
+    {
+        DeepSource.Check();
+        return t switch
+        {
+            { Kind: TypeKind.TypeParameter, Constraint: { } c } => Store.Constituents(c).All(x => EveryPrimitive(x, test)),
+            { Kind: TypeKind.Intersection } => t.Types.Any(x => EveryPrimitive(x, test)),
+            _ => test(t),
+        };
+    }
 
     private TypeSymbol CheckUnary(UnaryExpression u, TypeSymbol? ctxType)
     {
@@ -677,14 +752,18 @@ internal sealed partial class ModuleChecker
                     return t.IsFresh && t.Kind == TypeKind.BigIntLiteral && u.Operator == "-" ? Store.Fresh(Store.BigIntLiteral("-" + t.Value)) : Store.BigInt;
                 }
 
-                if (!IsNumberLike(t) && t.Kind != TypeKind.Any && !t.IsError)
+                // the operators convert their operand, so any value will do except a symbol, a missing one, or `+` on a bigint
+                if (Store.Constituents(t).Any(x => x.Kind == TypeKind.Symbol))
                 {
-                    if (u.Operator == "+" && (IsStringLike(t) || ReferenceEquals(t, Store.Boolean)))
-                    {
-                        return Store.Number;
-                    }
-
-                    Err("TS2365", $"Operator '{u.Operator}' cannot be applied to type '{t}'.", u);
+                    Err("TS2469", $"The '{u.Operator}' operator cannot be applied to type 'symbol'.", u.Operand);
+                }
+                else if (u.Operator == "+" && t.Kind != TypeKind.Never && IsBigIntLike(t))
+                {
+                    Err("TS2736", $"Operator '+' cannot be applied to type '{t}'.", u.Operand);
+                }
+                else if (t.Kind != TypeKind.Any && HasNullish(t))
+                {
+                    Err("TS18048", $"'{(u.Operand is Identifier i ? i.Name : "value")}' is possibly 'undefined'.", u.Operand);
                 }
 
                 return Store.Number;
@@ -843,6 +922,13 @@ internal sealed partial class ModuleChecker
                 }
 
                 if ((IsNumberLike(left) && IsNumberLike(right)) || (IsStringLike(left) && IsStringLike(right)) || (IsBigIntLike(left) && IsBigIntLike(right)) || (IsBigIntLike(left) && IsNumberLike(right)) || (IsNumberLike(left) && IsBigIntLike(right)))
+                {
+                    return Store.Boolean;
+                }
+
+                // other values are ordered too, as long as the two sides are of related types (two dates, say)
+                if (!IsNumberLike(left) && !IsNumberLike(right) && !IsBigIntLike(left) && !IsBigIntLike(right) && !HasNullish(left) && !HasNullish(right)
+                    && (Store.IsAssignable(Store.Widen(left), Store.Widen(right)) || Store.IsAssignable(Store.Widen(right), Store.Widen(left))))
                 {
                     return Store.Boolean;
                 }
@@ -1115,6 +1201,11 @@ internal sealed partial class ModuleChecker
     private TypeSymbol CheckNonNull(NonNullExpression nn)
     {
         var t = CheckExpr(nn.Expression, null);
+        if (t.Kind is TypeKind.Null or TypeKind.Undefined)
+        {
+            return Store.Never;
+        }
+
         var r = RemoveNullish(t);
         if (_ctx.Flow.Narrowed.Count >= 0 && RefKey(nn.Expression) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var nar))
         {
@@ -1181,7 +1272,8 @@ internal sealed partial class ModuleChecker
             return CheckNestedFresh(fresh, constituents);
         }
 
-        foreach (var m in fresh.OwnMembers)
+        // only properties written in the literal are checked: a spread may bring more than the target asks for
+        foreach (var m in fresh.OwnMembers.Where(m => !m.FromSpread))
         {
             bool known = constituents.Any(c => Store.FindProperty(c, m.Name) is not null);
             if (!known)

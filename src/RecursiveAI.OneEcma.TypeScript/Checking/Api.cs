@@ -357,10 +357,17 @@ public sealed class ReplEnvironment
 
     /// <summary>
     /// Makes cells import from the modules <paramref name="checkedModules"/> already checked instead of checking their own copy, so a
-    /// class reached by import and one reached through the symbol provider are the same type.
+    /// class reached by import and one reached through the symbol provider are the same type. Replaces the modules held so far;
+    /// null only drops them. <see cref="AddCheckedModules"/> keeps them.
     /// </summary>
+    /// <exception cref="ArgumentException">The result was checked in another <see cref="TypeUniverse"/>.</exception>
     public void UseCheckedModules(ProgramResult? checkedModules)
     {
+        if (checkedModules is not null)
+        {
+            RequireSameUniverse(checkedModules);
+        }
+
         lock (_universe.Gate)
         {
             _modules.Clear();
@@ -376,15 +383,122 @@ public sealed class ReplEnvironment
         }
     }
 
-    /// <summary>As <see cref="UseCheckedModules"/>, but keeps the modules later cells already share.</summary>
-    internal void AddCheckedModules(ProgramResult checkedModules)
+    /// <summary>
+    /// Adds modules of <paramref name="checkedModules"/> to those this environment holds, so that later cells check against the same
+    /// types. A module already held is kept. A module of the result is left out, for a later cell to check again against what is
+    /// held, when it has syntax errors, or when something it imports (directly or not) is held as another copy, is left out, or is
+    /// not part of the result. Two results checked apart therefore never give a cell two copies of a class or enum they share.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Type errors do not keep a module out: <see cref="ProgramResult.Diagnostics"/> says what they are, and a cell that imports
+    /// from such a module is checked against its types as declared. Every held module is dropped by the next cell check that finds
+    /// the module host's source of one of them changed. An environment without a module host cannot import them.
+    /// </para>
+    /// <para>
+    /// Check the result with the same <see cref="ISymbolProvider"/> as this environment uses: that is not verified, and types the
+    /// provider resolved stay as they were. Types read from <paramref name="checkedModules"/> itself still belong to its own copy of a
+    /// module that was left out, which matters to a symbol provider that hands them to cells. It takes <see cref="TypeUniverse.Gate"/>,
+    /// so other sessions may be using the universe; calls on one environment must not overlap.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentException">The result was checked in another <see cref="TypeUniverse"/>.</exception>
+    public void AddCheckedModules(ProgramResult checkedModules)
     {
+        ArgumentNullException.ThrowIfNull(checkedModules);
+        RequireSameUniverse(checkedModules);
         lock (_universe.Gate)
         {
-            foreach (var (path, module) in checkedModules.Modules)
+            var incoming = checkedModules.Modules;
+            var importers = new Dictionary<string, List<string>>();
+            var leftOut = new HashSet<string>();
+            foreach (var (path, module) in incoming)
             {
-                _modules.TryAdd(path, module.Checker);
+                var checker = module.Checker;
+                if (checker.File.HasErrors || (_modules.TryGetValue(path, out var held) && held != checker))
+                {
+                    leftOut.Add(path);
+                }
+
+                foreach (string specifier in ImportedSpecifiers(checker.File))
+                {
+                    if (checker.Session.Host is not { } host || !host.TryResolve(path, specifier, out string target))
+                    {
+                        continue;
+                    }
+
+                    if (incoming.ContainsKey(target))
+                    {
+                        if (!importers.TryGetValue(target, out var list))
+                        {
+                            importers[target] = list = [];
+                        }
+
+                        list.Add(path);
+                    }
+                    else if (host.TryGetSource(target, out _))
+                    {
+                        // loaded later, it would be a copy of its own
+                        leftOut.Add(path);
+                    }
+                }
             }
+
+            var pending = new Stack<string>(leftOut);
+            while (pending.TryPop(out string? path))
+            {
+                foreach (string importer in importers.GetValueOrDefault(path) ?? [])
+                {
+                    if (leftOut.Add(importer))
+                    {
+                        pending.Push(importer);
+                    }
+                }
+            }
+
+            foreach (var (path, module) in incoming)
+            {
+                if (!leftOut.Contains(path))
+                {
+                    _modules.TryAdd(path, module.Checker);
+                }
+            }
+        }
+    }
+
+    private void RequireSameUniverse(ProgramResult checkedModules)
+    {
+        if (!ReferenceEquals(checkedModules.Universe, _universe))
+        {
+            // the two number their types independently, so mixing them would give wrong answers without any sign of it
+            throw new ArgumentException("the modules were checked in another TypeUniverse than this environment's", nameof(checkedModules));
+        }
+    }
+
+    // every place in a file that names another module, the ones inside types and function bodies included
+    private static IEnumerable<string> ImportedSpecifiers(SourceFileNode file)
+    {
+        var pending = new Stack<Node>();
+        pending.Push(file);
+        while (pending.TryPop(out var node))
+        {
+            string? specifier = node switch
+            {
+                ImportDeclaration n => n.Source,
+                ExportNamedDeclaration n => n.Source,
+                ExportAllDeclaration n => n.Source,
+                ImportAliasDeclaration n => n.ModuleSpecifier?.Value as string,
+                NamespaceDeclaration n => n.ModuleName?.Value as string,
+                ImportType n => n.Argument,
+                ImportCall { Argument: LiteralExpression { Kind: LiteralKind.String } literal } => literal.Value as string,
+                _ => null,
+            };
+            if (specifier is not null)
+            {
+                yield return specifier;
+            }
+
+            SyntaxWalk.ForEachChild(node, pending.Push);
         }
     }
 
@@ -558,6 +672,7 @@ public sealed class ReplEnvironment
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
+        _universe.Store.BeginCheck();
         var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken, TypeCheck = typeCheck };
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true) { AllowsReturn = allowReturn };
         session.Modules[name] = m;
@@ -725,8 +840,11 @@ public sealed class ReplEnvironment
 /// <summary>Result of checking a module graph.</summary>
 public sealed class ProgramResult
 {
-    internal ProgramResult(IReadOnlyDictionary<string, CheckedModule> modules, IReadOnlyList<FileDiagnostic> diagnostics)
+    internal TypeUniverse Universe { get; }
+
+    internal ProgramResult(TypeUniverse universe, IReadOnlyDictionary<string, CheckedModule> modules, IReadOnlyList<FileDiagnostic> diagnostics)
     {
+        Universe = universe;
         Modules = modules;
         Diagnostics = diagnostics;
     }
@@ -796,6 +914,7 @@ public static class ProgramChecker
 
     private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, string[] entries, ISymbolProvider? symbols, bool typeCheck, Dictionary<string, SourceFileNode> parsed, CancellationToken cancellationToken)
     {
+        universe.Store.BeginCheck();
         var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken, TypeCheck = typeCheck, Parsed = parsed };
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)
@@ -838,6 +957,6 @@ public static class ProgramChecker
             }
         }
 
-        return new ProgramResult(session.Modules.ToDictionary(kv => kv.Key, kv => new CheckedModule(kv.Value)), diags);
+        return new ProgramResult(universe, session.Modules.ToDictionary(kv => kv.Key, kv => new CheckedModule(kv.Value)), diags);
     }
 }

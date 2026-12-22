@@ -15,6 +15,7 @@ internal sealed partial class Lowerer
     /// <summary>Namespace blocks that have to declare the variable holding their object.</summary>
     private readonly HashSet<Declaration> _declaring = [];
     private readonly HashSet<EnumDeclaration> _mergedEnums = [];
+    private readonly Dictionary<EnumDeclaration, List<string>> _enumParts = [];
 
     private static bool Runs(NamespaceDeclaration n) => !n.IsAmbient && n.IsInstantiated && n.Name is not null && n.Body is not null;
 
@@ -25,6 +26,18 @@ internal sealed partial class Lowerer
     private void PlanNamespaces(IReadOnlyList<Statement> statements)
     {
         var namespaces = statements.OfType<NamespaceDeclaration>().Where(Runs).Select(n => n.Name!.Name).ToHashSet();
+        // an enum written in parts shares one object the same way, and a part may name the members of another
+        var parts = statements.OfType<EnumDeclaration>().Where(e => !e.IsAmbient).GroupBy(e => e.Name.Name).Where(g => g.Count() > 1).ToList();
+        foreach (var group in parts)
+        {
+            var all = group.SelectMany(e => e.Members).Select(m => EnumKey(m.Name)).ToList();
+            foreach (var part in group)
+            {
+                _enumParts[part] = all;
+            }
+        }
+
+        namespaces.UnionWith(parts.Select(g => g.Key));
         if (namespaces.Count == 0)
         {
             return;

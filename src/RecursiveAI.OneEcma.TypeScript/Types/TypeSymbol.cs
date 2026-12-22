@@ -84,6 +84,9 @@ public enum TypeKind
 
     /// <summary>A mapped type, unresolved.</summary>
     Mapped,
+
+    /// <summary>A template literal type such as <c>`on${string}`</c>.</summary>
+    TemplateLiteral,
 }
 
 /// <summary>Declared access of a member.</summary>
@@ -267,6 +270,9 @@ public sealed class MemberSymbol
     /// <summary>The name; <c>#x</c> for a private name.</summary>
     public string Name { get; }
 
+    /// <summary>The property came from a spread in an object literal.</summary>
+    internal bool FromSpread { get; init; }
+
     /// <summary>Its type.</summary>
     public TypeSymbol Type
     {
@@ -335,6 +341,7 @@ public sealed class MemberSymbol
         {
             Access = Access, IsReadonly = IsReadonly, IsOptional = IsOptional, IsStatic = IsStatic, IsAbstract = IsAbstract,
             IsPrivateName = IsPrivateName, Kind = Kind, IsGetterOnly = IsGetterOnly, Doc = Doc, Span = Span, Owner = Owner, Declaration = Declaration,
+            OnCircular = OnCircular,
         };
         return m;
     }
@@ -399,7 +406,11 @@ public readonly record struct IndexInfo(TypeSymbol KeyType, TypeSymbol ValueType
 /// <param name="Name">The label, if any.</param>
 /// <param name="IsOptional">Whether it may be absent.</param>
 /// <param name="IsRest">Whether it is a rest element.</param>
-public readonly record struct TupleElementInfo(string? Name, bool IsOptional, bool IsRest);
+public readonly record struct TupleElementInfo(string? Name, bool IsOptional, bool IsRest)
+{
+    /// <summary>A spread of a generic type (<c>...T</c>), replaced by the elements of <c>T</c> once it is known.</summary>
+    public bool IsVariadic { get; init; }
+}
 
 /// <summary>
 /// The runtime type model and single source of truth: produced by the checker, read by lowering (attached as HostData),
@@ -470,6 +481,9 @@ public sealed class TypeSymbol
 
     internal Func<IReadOnlyList<TypeSymbol>, TypeSymbol>? AliasInstantiate { get; set; }
 
+    /// <summary>A stand-in for a recursive alias whose body is still being resolved: nothing may be concluded from it yet.</summary>
+    internal bool IsUnfilled => Kind == TypeKind.Union && Types.Count == 0;
+
     internal TypeSymbol? Origin { get; set; }
 
     internal TypeMapper? Mapper { get; set; }
@@ -500,6 +514,12 @@ public sealed class TypeSymbol
     public bool IsDistributive { get; internal set; }
     internal MappedInfo? Mapped { get; set; }
 
+    /// <summary>The literal chunks of a template literal type; <see cref="Types"/> holds what goes between them.</summary>
+    internal IReadOnlyList<string> Texts { get; set; } = [];
+
+    /// <summary>The type parameters a conditional type declares with <c>infer</c>.</summary>
+    internal IReadOnlyList<TypeSymbol> InferParameters { get; set; } = [];
+
     // declaration data
     /// <summary>Its documentation.</summary>
     public DocInfo Doc { get; internal set; } = DocInfo.Empty;
@@ -526,6 +546,9 @@ public sealed class TypeSymbol
     public bool IsStaticSide => InstanceType is not null;
 
     internal bool UsesThisType { get; set; }
+
+    /// <summary>For a class that extends a constructor of a type parameter's type (a mixin), that type parameter.</summary>
+    internal TypeSymbol? MixinBase { get; set; }
 
     internal string? IntrinsicName { get; set; }
 
@@ -580,6 +603,8 @@ public sealed class TypeSymbol
         FalseType = body.FalseType;
         IsDistributive = body.IsDistributive;
         Mapped = body.Mapped;
+        Texts = body.Texts;
+        InferParameters = body.InferParameters;
         Doc = body.Doc;
         Span = body.Span;
         ModulePath = body.ModulePath;
@@ -773,6 +798,7 @@ internal sealed class MappedInfo
     public TypeSymbol Parameter { get; init; } = null!;       // the K in [K in C]
     public TypeSymbol Constraint { get; init; } = null!;      // C
     public TypeSymbol Template { get; init; } = null!;
+    public TypeSymbol? NameType { get; init; }                // the `as` clause
     public string? ReadonlyModifier { get; init; }            // "readonly" | "+readonly" | "-readonly"
     public string? OptionalModifier { get; init; }            // "?" | "+?" | "-?"
 
@@ -786,6 +812,14 @@ public static class TypePrinter
     /// <summary>The text of <paramref name="t"/>.</summary>
     public static string Print(TypeSymbol t) => Print(t, 0);
 
+    // A type is a graph that can be exponentially larger written out than held in memory, so what is written is bounded.
+    private const int MaxDepth = 8;
+    private const int MaxNodes = 1_000;
+    private const int MaxMembers = 40;
+
+    [ThreadStatic] private static int _nodes;
+    [ThreadStatic] private static int _nesting;
+
     internal static string Print(TypeSymbol t, int depth)
     {
         DeepSource.Check();
@@ -794,6 +828,32 @@ public static class TypePrinter
             return t.DisplayName;
         }
 
+        if (_nesting == 0)
+        {
+            _nodes = 0;
+        }
+
+        if (depth > MaxDepth || ++_nodes > MaxNodes || _nesting > MaxDepth)
+        {
+            return "...";
+        }
+
+        _nesting++;
+        try
+        {
+            return PrintKind(t, depth);
+        }
+        finally
+        {
+            _nesting--;
+        }
+    }
+
+    private static IEnumerable<string> Capped(IReadOnlyList<TypeSymbol> types, Func<TypeSymbol, string> print) =>
+        types.Count <= MaxMembers ? types.Select(print) : types.Take(MaxMembers - 1).Select(print).Append($"... {types.Count - MaxMembers + 1} more ...").Append(print(types[^1]));
+
+    private static string PrintKind(TypeSymbol t, int depth)
+    {
         switch (t.Kind)
         {
             case TypeKind.Any: return "any";
@@ -812,6 +872,17 @@ public static class TypePrinter
             case TypeKind.BooleanLiteral: return (bool)t.Value! ? "true" : "false";
             case TypeKind.BigIntLiteral: return t.Value + "n";
             case TypeKind.TypeParameter: return t.Name ?? "T";
+            case TypeKind.TemplateLiteral:
+                {
+                    var sb = new StringBuilder("`").Append(t.Texts[0]);
+                    for (int i = 0; i < t.Types.Count; i++)
+                    {
+                        sb.Append("${").Append(Print(t.Types[i], depth + 1)).Append('}').Append(t.Texts[i + 1]);
+                    }
+
+                    return sb.Append('`').ToString();
+                }
+
             case TypeKind.EnumMember: return (t.Target?.Name is { } en ? en + "." : "") + t.Name;
             case TypeKind.Enum: return t.Name ?? "enum";
             case TypeKind.KeyOf: return "keyof " + Wrap(t.Operand!, depth, forOperator: true);
@@ -820,7 +891,7 @@ public static class TypePrinter
             case TypeKind.Mapped:
                 {
                     var m = t.Mapped!;
-                    return $"{{ {(m.ReadonlyModifier is not null ? "readonly " : "")}[{m.Parameter.Name} in {Print(m.Constraint, depth + 1)}]{(m.OptionalModifier is not null ? "?" : "")}: {Print(m.Template, depth + 1)} }}";
+                    return $"{{ {(m.ReadonlyModifier is not null ? "readonly " : "")}[{m.Parameter.Name} in {Print(m.Constraint, depth + 1)}{(m.NameType is { } n ? " as " + Print(n, depth + 1) : "")}]{(m.OptionalModifier is not null ? "?" : "")}: {Print(m.Template, depth + 1)} }}";
                 }
 
             case TypeKind.Union:
@@ -829,7 +900,7 @@ public static class TypePrinter
                     bool hasT = members.Any(x => x.Kind == TypeKind.BooleanLiteral && (bool)x.Value!), hasF = members.Any(x => x.Kind == TypeKind.BooleanLiteral && !(bool)x.Value!);
                     var plain = (hasT && hasF ? members.Where(x => x.Kind != TypeKind.BooleanLiteral) : members).ToList();
                     var ordered = plain.Where(x => x.Kind is not (TypeKind.Null or TypeKind.Undefined)).Concat(plain.Where(x => x.Kind is TypeKind.Null or TypeKind.Undefined));
-                    var parts = ordered.Select(x => x.IsFunction && x.DisplayName is null && x.Kind == TypeKind.Object ? "(" + Print(x, depth + 1) + ")" : Print(x, depth + 1)).ToList();
+                    var parts = Capped(ordered.ToList(), x => x.IsFunction && x.DisplayName is null && x.Kind == TypeKind.Object ? "(" + Print(x, depth + 1) + ")" : Print(x, depth + 1)).ToList();
                     if (hasT && hasF)
                     {
                         int at = plain.Count(x => x.Kind is not (TypeKind.Null or TypeKind.Undefined));
@@ -840,7 +911,7 @@ public static class TypePrinter
                 }
 
             case TypeKind.Intersection:
-                return string.Join(" & ", t.Types.Select(x => x.Kind == TypeKind.Union || x.IsFunction ? "(" + Print(x, depth + 1) + ")" : Print(x, depth + 1)));
+                return string.Join(" & ", Capped(t.Types, x => x.Kind == TypeKind.Union || x.IsFunction ? "(" + Print(x, depth + 1) + ")" : Print(x, depth + 1)));
             case TypeKind.Tuple:
                 {
                     var parts = new List<string>();
@@ -848,7 +919,7 @@ public static class TypePrinter
                     {
                         var e = t.TupleElements[i];
                         string ty = Print(t.Types[i], depth + 1);
-                        string s = e.Name is not null ? $"{(e.IsRest ? "..." : "")}{e.Name}{(e.IsOptional ? "?" : "")}: {(e.IsRest ? ty + "[]" : ty)}" : e.IsRest ? $"...{ty}[]" : e.IsOptional ? ty + "?" : ty;
+                        string s = e.Name is not null ? $"{(e.IsRest || e.IsVariadic ? "..." : "")}{e.Name}{(e.IsOptional ? "?" : "")}: {(e.IsRest ? ty + "[]" : ty)}" : e.IsRest ? $"...{ty}[]" : e.IsVariadic ? "..." + ty : e.IsOptional ? ty + "?" : ty;
                         parts.Add(s);
                     }
 
@@ -859,7 +930,7 @@ public static class TypePrinter
             case TypeKind.Class:
                 {
                     string name = (t.Target ?? t).Name ?? "(anonymous)";
-                    if (t.Target is not null && t.TypeArguments.Count > 0)
+                    if (t.Target is not null && t.TypeArguments.Count > 0 && !IsTypedArrayOverAnyBuffer(t))
                     {
                         if (name == "Array" && t.TypeArguments.Count == 1)
                         {
@@ -884,12 +955,23 @@ public static class TypePrinter
         return "?";
     }
 
+    // `Uint8Array` is how the default is written; spelling out the union of buffers everywhere only adds noise
+    private static bool IsTypedArrayOverAnyBuffer(TypeSymbol t) =>
+        t.Target is { ModulePath: "lib", TypeParameters: [{ Name: "TArrayBuffer", Default: { } usual }] }
+        && t.TypeArguments is [var buffer] && ReferenceEquals(buffer, usual);
+
     private static string Wrap(TypeSymbol t, int depth, bool forOperator)
     {
         string s = Print(t, depth + 1);
         bool needs = t.DisplayName is null && (t.Kind is TypeKind.Union or TypeKind.Intersection or TypeKind.Conditional or TypeKind.KeyOf || (t.Kind == TypeKind.Object && t.IsFunction));
         return forOperator && needs ? "(" + s + ")" : s;
     }
+
+    // a member named by a symbol reads as the computed name it was written with
+    private static string Key(string name) =>
+        name.StartsWith("@@symbol:", StringComparison.Ordinal) || name.StartsWith("@@dynamic:", StringComparison.Ordinal) ? "[symbol]"
+        : name.StartsWith("@@", StringComparison.Ordinal) ? $"[Symbol.{name[2..]}]"
+        : name;
 
     private static string PrintObject(TypeSymbol t, int depth)
     {
@@ -943,12 +1025,12 @@ public static class TypePrinter
             {
                 foreach (var s in m.Type.CallSignatures)
                 {
-                    parts.Add(m.Name + (m.IsOptional ? "?" : "") + Signature(s, ": "));
+                    parts.Add(Key(m.Name) + (m.IsOptional ? "?" : "") + Signature(s, ": "));
                 }
             }
             else
             {
-                parts.Add($"{(m.IsReadonly ? "readonly " : "")}{m.Name}{(m.IsOptional ? "?" : "")}: {Print(m.Type, depth + 1)}");
+                parts.Add($"{(m.IsReadonly ? "readonly " : "")}{Key(m.Name)}{(m.IsOptional ? "?" : "")}: {Print(m.Type, depth + 1)}");
             }
         }
 

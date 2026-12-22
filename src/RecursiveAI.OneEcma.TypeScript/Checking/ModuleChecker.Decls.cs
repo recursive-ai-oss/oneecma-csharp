@@ -145,6 +145,7 @@ internal sealed partial class ModuleChecker
                 else if (bodyNode is Expression expr)
                 {
                     var declared = fn.DeclaredReturn;
+                    fn.InReturn = declared is null;
                     var exprType = CheckExpr(expr, isAsync && declared is not null ? Store.AwaitedElement(declared) ?? declared : (declared ?? contextualReturn));
                     if (declared is not null)
                     {
@@ -207,6 +208,13 @@ internal sealed partial class ModuleChecker
 
     private void BindParamSyms(FnInfo info, IReadOnlyList<Parameter> paramNodes)
     {
+        if (info.Node is not ArrowFunction)
+        {
+            var arguments = new Sym("arguments", SymKind.Variable, this) { HasValue = true, IsConst = true };
+            arguments.SetValueType(Store.Any);
+            info.Scope.Symbols.TryAdd(arguments.Name, arguments);
+        }
+
         int pi = 0;
         foreach (var p in paramNodes)
         {
@@ -337,6 +345,12 @@ internal sealed partial class ModuleChecker
 
         if (info.Resolving)
         {
+            // a call that is not part of a returned expression says nothing about the return type being worked out
+            if (_ctx.Fn is { InReturn: false })
+            {
+                return Store.Error;
+            }
+
             var name = info.Node switch { FunctionDeclaration f => f.Name?.Name, MethodDeclaration m => PropertyKeyName(m.Name), _ => null } ?? "function";
             Err("TS7023", $"'{name}' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.", info.Node.Span);
             return Store.Error;
@@ -361,6 +375,9 @@ internal sealed partial class ModuleChecker
 
         public bool Resolved { get; set; }
 
+        /// <summary>Interfaces of the same name, whose members the instance also has.</summary>
+        public List<InterfaceDeclaration> Interfaces { get; set; } = [];
+
         /// <summary>The namespace the class merges with, if any.</summary>
         public Func<NamespaceInfo?>? Namespace { get; set; }
 
@@ -379,7 +396,19 @@ internal sealed partial class ModuleChecker
     {
         string name = cd.Name?.Name ?? "default";
         Sym sym;
-        if (cd.Name is not null)
+        if (cd.Name is not null && scope.Symbols.TryGetValue(name, out var declared) && declared.Kind == SymKind.Interface && !declared.HasValue)
+        {
+            // an interface of the same name adds its members to the class
+            sym = new Sym(name, SymKind.Class, this) { Decl = cd, Span = cd.Name.Span };
+            sym.InterfaceDecls.AddRange(declared.InterfaceDecls);
+            scope.Symbols[name] = sym;
+            TopLevelDeclared.RemoveAll(x => ReferenceEquals(x.Item2, declared));
+            foreach (string exported in ExportMap.Where(x => ReferenceEquals(x.Value, declared)).Select(x => x.Key).ToList())
+            {
+                ExportMap[exported] = sym;
+            }
+        }
+        else if (cd.Name is not null)
         {
             sym = Declare(scope, name, SymKind.Class, cd);
         }
@@ -396,6 +425,7 @@ internal sealed partial class ModuleChecker
         {
             var created = CreateClassState(cd, name, scope, sym.Doc);
             created.Namespace = () => sym.Namespace;
+            created.Interfaces = sym.InterfaceDecls;
             return created;
         }), () => throw new InvalidOperationException($"class '{name}' is being created while it is created"));
         sym.TypeThunk = () => state.Value.Decl;
@@ -490,7 +520,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(pd.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed class property name", pd);
+                                Unsupported("Property name", pd);
                                 break;
                             }
 
@@ -504,7 +534,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(md.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed method name", md);
+                                Unsupported("Method name", md);
                                 break;
                             }
 
@@ -524,7 +554,7 @@ internal sealed partial class ModuleChecker
                             string? key = PropertyKeyName(ad.Name);
                             if (key is null)
                             {
-                                Unsupported("Computed accessor name", ad);
+                                Unsupported("Accessor name", ad);
                                 break;
                             }
 
@@ -536,6 +566,7 @@ internal sealed partial class ModuleChecker
                             }
 
                             g.Add(ad);
+                            PairAccessors(g);
                             break;
                         }
 
@@ -643,8 +674,33 @@ internal sealed partial class ModuleChecker
                 m.Owner = decl;
             }
 
+            List<TypeSymbol> bases = st.BaseInstance is null ? [] : [st.BaseInstance];
+            if (st.Interfaces.Count > 0)
+            {
+                foreach (var inherited in st.Interfaces.SelectMany(d => d.Extends))
+                {
+                    var extended = ResolveType(inherited);
+                    if (!extended.IsError)
+                    {
+                        bases.Add(extended);
+                    }
+                }
+
+                var merged = ResolveTypeLiteral([.. st.Interfaces.SelectMany(d => d.Members)], st.Interfaces[0]);
+                var own = instMembers.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+                foreach (var m in merged.OwnMembersRaw.Where(m => !own.Contains(m.Name)))
+                {
+                    m.Owner = decl;
+                    instMembers.Add(m);
+                }
+
+                decl.CallSigsRaw = merged.CallSigsRaw;
+                stringIndex ??= merged.StringIndexRaw;
+                numberIndex ??= merged.NumberIndexRaw;
+            }
+
             decl.OwnMembersRaw = instMembers;
-            decl.BaseTypesRaw = st.BaseInstance is null ? [] : [st.BaseInstance];
+            decl.BaseTypesRaw = bases;
             decl.StringIndexRaw = stringIndex;
             decl.NumberIndexRaw = numberIndex;
             var staticSide = st.Static;
@@ -655,6 +711,10 @@ internal sealed partial class ModuleChecker
             return 0;
         });
     }
+
+    // a mixin class is also everything its type-parameter base turns out to be
+    private TypeSymbol ClassValueType(TypeSymbol cls, TypeSymbol staticSide) =>
+        cls.MixinBase is { } mixed ? Store.Intersection(staticSide, mixed) : staticSide;
 
     private static AccessLevel ToAccess(Modifiers access) => access switch
     {
@@ -732,6 +792,13 @@ internal sealed partial class ModuleChecker
         }
 
         // constructor-typed values (mixins, lib classes declared as `declare var X: XConstructor`)
+        TypeSymbol? mixed = null;
+        if (baseType.Kind == TypeKind.TypeParameter && baseType.Constraint is { ConstructSignatures.Count: > 0 } bound)
+        {
+            mixed = baseType;
+            baseType = bound;
+        }
+
         var sigs = baseType.ConstructSignatures;
         if (sigs.Count == 0)
         {
@@ -749,6 +816,7 @@ internal sealed partial class ModuleChecker
 
         st.BaseInstance = ret;
         st.BaseStatic = baseType;
+        st.Decl.MixinBase = mixed;
     }
 
     private List<TypeSymbol> ResolveTypeArgumentsFromTypes(IReadOnlyList<TypeSymbol> tps, IReadOnlyList<TypeSymbol> given, Node at)
@@ -791,7 +859,7 @@ internal sealed partial class ModuleChecker
 
     private MemberSymbol MakeFieldMember(ClassState st, PropertyDeclaration pd, string key)
     {
-        var ctx = pd.IsStatic ? StaticCtx(st) : st.Ctx;
+        var ctx = pd.IsStatic ? StaticCtx(st) : MemberCtx(st);
         var member = new MemberSymbol(key, () => Run(ctx, () =>
         {
             if (pd.Type is not null)
@@ -828,7 +896,10 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
-    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static };
+    // in a static member `super` is the base class itself, elsewhere it is the base instance
+    private static Ctx StaticCtx(ClassState st) => st.Ctx with { This = st.Static, SuperInstance = st.BaseStatic };
+
+    private static Ctx MemberCtx(ClassState st) => st.Ctx with { SuperInstance = st.BaseInstance };
 
     private MemberSymbol MakeMethodMember(ClassState st, List<MethodDeclaration> group, string key, bool isStatic)
     {
@@ -907,6 +978,32 @@ internal sealed partial class ModuleChecker
         return member;
     }
 
+    private readonly Dictionary<AccessorDeclaration, AccessorDeclaration> _getterOf = [];
+
+    private void PairAccessors(IEnumerable<AccessorDeclaration> group)
+    {
+        var getter = group.FirstOrDefault(a => a.IsGetter);
+        if (getter is not null)
+        {
+            foreach (var setter in group.Where(a => !a.IsGetter))
+            {
+                _getterOf[setter] = getter;
+            }
+        }
+    }
+
+    /// <summary>A setter with an unannotated value takes the type its getter returns.</summary>
+    private SignatureSymbol? SetterContext(AccessorDeclaration a, Ctx ctx)
+    {
+        if (a.Parameters is not [{ Type: null }] || !_getterOf.TryGetValue(a, out var getter))
+        {
+            return null;
+        }
+
+        var type = AccessorInfo(getter, ctx).Sig.ReturnType;
+        return new SignatureSymbol { Parameters = [new ParameterSymbol("value", type)], ReturnType = Store.Void };
+    }
+
     private FnInfo AccessorInfo(AccessorDeclaration a, Ctx ctx)
     {
         if (_fnInfos.TryGetValue(a, out var existing))
@@ -914,7 +1011,8 @@ internal sealed partial class ModuleChecker
             return existing;
         }
 
-        return Run(ctx, () => GetFn(a, [], a.Parameters, a.IsGetter ? a.ReturnType : null, false, false, MemberDoc(a.JsDoc, a.Decorators), true));
+        var contextual = SetterContext(a, ctx);
+        return Run(ctx, () => GetFn(a, [], a.Parameters, a.IsGetter ? a.ReturnType : null, false, false, MemberDoc(a.JsDoc, a.Decorators), true, contextual));
     }
 
     // ---------- interfaces ----------
@@ -923,7 +1021,18 @@ internal sealed partial class ModuleChecker
     {
         string name = id.Name.Name;
         Sym sym;
-        if (scope.Symbols.TryGetValue(name, out var existing) && existing.InterfaceDecls.Count > 0)
+        if (scope.Symbols.TryGetValue(name, out var existing) && existing.Kind == SymKind.Class)
+        {
+            existing.InterfaceDecls.Add(id);
+            if (id.IsExported)
+            {
+                ExportMap[(id.Modifiers & Modifiers.Default) != 0 ? "default" : name] = existing;
+            }
+
+            return;
+        }
+
+        if (existing is { InterfaceDecls.Count: > 0 })
         {
             sym = existing;
             sym.InterfaceDecls.Add(id);
@@ -1003,19 +1112,36 @@ internal sealed partial class ModuleChecker
 
     private void BindEnum(EnumDeclaration ed, Scope scope, bool topLevel)
     {
+        if (scope.Symbols.TryGetValue(ed.Name.Name, out var first) && first.Kind == SymKind.Enum && first.EnumDecls.Count > 0)
+        {
+            if (first.EnumDecls[0].IsConst != ed.IsConst)
+            {
+                Err("TS2473", "Enum declarations can only merge with namespace or other enum declarations.", ed.Name.Span);
+            }
+
+            first.EnumDecls.Add(ed);
+            if (ed.IsExported)
+            {
+                ExportMap[ed.Name.Name] = first;
+            }
+
+            return;
+        }
+
         var sym = Declare(scope, ed.Name.Name, SymKind.Enum, ed);
+        sym.EnumDecls.Add(ed);
         sym.HasType = true;
         sym.HasValue = true;
         sym.IsReadonlyBinding = true;
         sym.Doc = DocOf(ed);
         var ctx = _ctx with { Scope = scope };
-        var lazy = new Guarded<TypeSymbol>(() => Run(ctx with { Flow = Flow.Empty() }, () => CreateEnum(ed, sym.Doc)), () =>
+        var lazy = new Guarded<TypeSymbol>(() => Run(ctx with { Flow = Flow.Empty() }, () => CreateEnum(sym.EnumDecls, sym.Doc)), () =>
         {
             Err("TS2651", $"Enum '{ed.Name.Name}' has members that circularly reference each other.", ed.Name.Span);
             return Store.Error;
         });
         sym.TypeThunk = () => lazy.Value;
-        sym.ValueThunk = () => lazy.Value.StaticSide ?? Store.Error;
+        sym.ValueThunk = () => lazy.Value is var cls && cls.StaticSide is { } side ? ClassValueType(cls, side) : Store.Error;
         if (topLevel)
         {
             TopLevelDeclared.Add((ed.Name.Name, sym));
@@ -1027,8 +1153,9 @@ internal sealed partial class ModuleChecker
         }
     }
 
-    private TypeSymbol CreateEnum(EnumDeclaration ed, DocInfo doc)
+    private TypeSymbol CreateEnum(List<EnumDeclaration> parts, DocInfo doc)
     {
+        var ed = parts[0];
         var en = Store.Create(TypeKind.Enum);
         en.Name = ed.Name.Name;
         en.Span = ed.Span;
@@ -1038,78 +1165,92 @@ internal sealed partial class ModuleChecker
         var members = new List<TypeSymbol>();
         var memberSyms = new List<MemberSymbol>();
         var values = new Dictionary<string, object>();
-        double next = 0;
-        bool nextKnown = true;
         bool anyNumeric = false;
-        foreach (var m in ed.Members)
+        bool omitted = false;
+        foreach (var part in parts)
         {
-            string key = m.Name is Identifier i ? i.Name : ((LiteralExpression)m.Name).Value;
-            object value;
-            if (m.Initializer is not null)
+            double next = 0;
+            bool nextKnown = true;
+            if (part.Members.Count > 0 && part.Members[0].Initializer is null)
             {
-                var ev = EvalEnumConst(m.Initializer, values, ed.Name.Name);
-                // earlier members are in scope by bare name inside later initializers (`C = A | B`); constants need no further check
-                TypeSymbol? it = null;
-                if (ev is null)
+                if (omitted)
                 {
-                    var initScope = new Scope(_ctx.Scope);
-                    foreach (var pm in memberSyms)
-                    {
-                        var psym = new Sym(pm.Name, SymKind.Variable, this) { HasValue = true, IsConst = true };
-                        psym.SetValueType(pm.Type);
-                        initScope.Symbols[pm.Name] = psym;
-                    }
-
-                    it = InScope(initScope, () => CheckExpr(m.Initializer, null));
+                    Err("TS2432", "In an enum with multiple declarations, only one declaration can omit an initializer for its first enum element.", part.Members[0]);
                 }
 
-                if (ev is not null)
+                omitted = true;
+            }
+
+            foreach (var m in part.Members)
+            {
+                string key = m.Name is Identifier i ? i.Name : ((LiteralExpression)m.Name).Value;
+                object value;
+                if (m.Initializer is not null)
                 {
-                    value = ev;
-                    nextKnown = ev is double;
-                    if (ev is double dv)
+                    var ev = EvalEnumConst(m.Initializer, values, ed.Name.Name);
+                    // earlier members are in scope by bare name inside later initializers (`C = A | B`); constants need no further check
+                    TypeSymbol? it = null;
+                    if (ev is null)
                     {
-                        next = dv + 1;
+                        var initScope = new Scope(_ctx.Scope);
+                        foreach (var pm in memberSyms)
+                        {
+                            var psym = new Sym(pm.Name, SymKind.Variable, this) { HasValue = true, IsConst = true };
+                            psym.SetValueType(pm.Type);
+                            initScope.Symbols[pm.Name] = psym;
+                        }
+
+                        it = InScope(initScope, () => CheckExpr(m.Initializer, null));
+                    }
+
+                    if (ev is not null)
+                    {
+                        value = ev;
+                        nextKnown = ev is double;
+                        if (ev is double dv)
+                        {
+                            next = dv + 1;
+                        }
+                    }
+                    else
+                    {
+                        if (it is not null && !Store.IsAssignable(it, Store.Number) && !Store.IsAssignable(it, Store.String))
+                        {
+                            Err("TS2553", "Computed values are not permitted in an enum with string valued members.", m.Initializer);
+                        }
+
+                        value = (double)members.Count;
+                        nextKnown = false;
+                        next = members.Count + 1;
                     }
                 }
                 else
                 {
-                    if (it is not null && !Store.IsAssignable(it, Store.Number) && !Store.IsAssignable(it, Store.String))
+                    if (!nextKnown)
                     {
-                        Err("TS2553", "Computed values are not permitted in an enum with string valued members.", m.Initializer);
+                        Err("TS1061", "Enum member must have initializer.", m);
                     }
 
-                    value = (double)members.Count;
-                    nextKnown = false;
-                    next = members.Count + 1;
+                    value = next;
+                    next += 1;
                 }
-            }
-            else
-            {
-                if (!nextKnown)
+
+                if (value is not string)
                 {
-                    Err("TS1061", "Enum member must have initializer.", m);
+                    anyNumeric = true;
                 }
 
-                value = next;
-                next += 1;
+                values[key] = value;
+                var mt = Store.Create(TypeKind.EnumMember);
+                mt.Name = key;
+                mt.Value = value;
+                mt.Target = en;
+                mt.Span = m.Span;
+                mt.Doc = BuildDoc(m.JsDoc, []);
+                members.Add(mt);
+                var captured = mt;
+                memberSyms.Add(new MemberSymbol(key, Store.Fresh(captured)) { IsReadonly = true, Kind = MemberKind.Property, Doc = mt.Doc, Span = m.Span, Declaration = m });
             }
-
-            if (value is not string)
-            {
-                anyNumeric = true;
-            }
-
-            values[key] = value;
-            var mt = Store.Create(TypeKind.EnumMember);
-            mt.Name = key;
-            mt.Value = value;
-            mt.Target = en;
-            mt.Span = m.Span;
-            mt.Doc = BuildDoc(m.JsDoc, []);
-            members.Add(mt);
-            var captured = mt;
-            memberSyms.Add(new MemberSymbol(key, Store.Fresh(captured)) { IsReadonly = true, Kind = MemberKind.Property, Doc = mt.Doc, Span = m.Span, Declaration = m });
         }
 
         en.Types = members;

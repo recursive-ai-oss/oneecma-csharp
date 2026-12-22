@@ -57,6 +57,11 @@ internal sealed partial class ModuleChecker
             return CheckSuperMember(m);
         }
 
+        if (m.Property is Identifier { Name: "push" or "unshift" or "length" })
+        {
+            _arrayOperands.Add(Unparen(m.Object));
+        }
+
         var ot0 = CheckExpr(m.Object, null);
         bool sc = _shortCircuited.Contains(m.Object);
         var ot = PrepareReceiver(m.Object, ot0, m.IsOptional, ref sc);
@@ -76,6 +81,11 @@ internal sealed partial class ModuleChecker
         }
 
         string name = MemberName(m.Property);
+        if (ReferenceEquals(ot, _globalObject) && Store.FindProperty(ot, name) is null && Session.Symbols?.ResolveGlobal(name) is { } hosted)
+        {
+            return hosted;
+        }
+
         var r = PropertyOf(ot, name, m.Property, m, write: false);
         var t = r;
         if (RefKey(m) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var narrowed))
@@ -116,6 +126,12 @@ internal sealed partial class ModuleChecker
         {
             var lenMember = Store.FindProperty(Store.Apparent(ot)!, "length");
             return lenMember?.Type ?? Store.Number;
+        }
+
+        // a private name means the one the enclosing class declares, even where a subclass has its own of the same spelling
+        if (member is { IsPrivateName: true, Owner: { } owns } && _ctx.Classes.LastOrDefault(c => TypeStore.DerivesFrom(owns, c) && c.OwnMembers.Any(x => x.Name == name)) is { } lexical)
+        {
+            member = lexical.OwnMembers.First(x => x.Name == name);
         }
 
         if (member is null)
@@ -183,7 +199,7 @@ internal sealed partial class ModuleChecker
         var pool = ot.Kind is TypeKind.Union or TypeKind.Intersection ? ot.Types.SelectMany(t => Store.AllMembersOf(t).Keys).Distinct() : Store.AllMembersOf(ot).Keys;
         foreach (var k in pool)
         {
-            if (k.StartsWith("@@", StringComparison.Ordinal))
+            if (k == name || k.StartsWith("@@", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -232,6 +248,11 @@ internal sealed partial class ModuleChecker
 
         _memberOf[m] = member;
         CheckAccess(member, m.Property, name);
+        if (RefKey(m) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var narrowed))
+        {
+            return narrowed;
+        }
+
         return member.IsOptional ? Store.Union(member.Type, Store.Undefined) : member.Type;
     }
 
@@ -273,16 +294,22 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
-        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier sp })
+        if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" } } or Identifier && ConstantKeyName(ea.Index) is { } symbol && symbol.StartsWith("@@", StringComparison.Ordinal))
         {
-            var p = Store.FindProperty(ot, "@@" + sp.Name);
-            if (p is null)
+            var p = Store.FindProperty(ot, symbol);
+
+            // a type parameter or an index signature may still hold it: those are typed as any other key
+            bool open = ot.Kind == TypeKind.TypeParameter || Store.Apparent(ot)?.StringIndex is not null;
+            if (p is null && !open)
             {
                 Err("TS7053", $"Element implicitly has an 'any' type because expression of type 'symbol' can't be used to index type '{ot}'.", ea);
                 return Store.Error;
             }
 
-            return p.Type;
+            if (p is not null || !open)
+            {
+                return p?.Type ?? ot;
+            }
         }
 
         var parts = new List<TypeSymbol>();
@@ -320,6 +347,12 @@ internal sealed partial class ModuleChecker
         if (i.Kind == TypeKind.Any)
         {
             return Store.Any;
+        }
+
+        // a branded string or number indexes like the plain one
+        if (i.Kind == TypeKind.Intersection && i.Types.FirstOrDefault(x => x.IsLiteral || x.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral) is { } basic)
+        {
+            i = basic;
         }
 
         if (i.Kind == TypeKind.StringLiteral && IsMemberKey(o, (string)i.Value!))
@@ -416,7 +449,7 @@ internal sealed partial class ModuleChecker
                 return np.Type;
             }
         }
-        else if (i.Kind is TypeKind.String)
+        else if (i.Kind is TypeKind.String or TypeKind.TemplateLiteral)
         {
             if (ap.StringIndex is { } si)
             {
@@ -427,6 +460,13 @@ internal sealed partial class ModuleChecker
         {
             Err("TS2538", $"Type '{i}' cannot be used as an index type.", ea.Index);
             return Store.Error;
+        }
+
+        // index signatures of an intersection's members
+        if (ap.Kind == TypeKind.Intersection && i.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral
+            && Store.IndexedAccess(ap, i.Kind == TypeKind.Number ? Store.Number : Store.String) is { Kind: not TypeKind.IndexedAccess } found)
+        {
+            return found;
         }
 
         Err("TS7053", $"Element implicitly has an 'any' type because expression of type '{Store.Widen(wholeIndex)}' can't be used to index type '{wholeObject}'.\n  No index signature with a parameter of type '{(i.Kind is TypeKind.Number or TypeKind.NumberLiteral ? "number" : "string")}' was found on type '{o}'.", ea);
@@ -511,6 +551,11 @@ internal sealed partial class ModuleChecker
                 : ResolveCall(sigs, c.Arguments, c, calleeType, ctxType, c.TypeArguments);
         }
 
+        if (c.Callee is MemberExpression { Property: Identifier { Name: "push" or "unshift" } } grow)
+        {
+            GrowEvolvingArray(grow.Object, c.Arguments.Select(SpeculatedElementType));
+        }
+
         if (sc)
         {
             _shortCircuited.Add(c);
@@ -518,6 +563,17 @@ internal sealed partial class ModuleChecker
         }
 
         return result;
+    }
+
+    private TypeSymbol SpeculatedElementType(Expression argument)
+    {
+        if (argument is not SpreadElement spread)
+        {
+            return Speculate(() => CheckExpr(argument, null));
+        }
+
+        var t = Speculate(() => CheckExpr(spread.Expression, null));
+        return t.ArrayElementType ?? Store.IterationElementType(t) ?? Store.Any;
     }
 
     private TypeSymbol CheckArgsOnly(IReadOnlyList<Expression> args)
@@ -591,15 +647,44 @@ internal sealed partial class ModuleChecker
         return ResolveCall(sigs, n.Arguments, n, calleeType, ctxType, n.TypeArguments);
     }
 
+    /// <summary>Constructing a mixin applied to a class takes the class's arguments and gives both instance types.</summary>
+    private List<SignatureSymbol>? MixinSignatures(TypeSymbol t)
+    {
+        var mixin = t.Types.FirstOrDefault(x => x.InstanceType?.Declaration.MixinBase is not null && x.ConstructSignatures.Count > 0);
+        if (mixin is null)
+        {
+            return null;
+        }
+
+        var added = mixin.ConstructSignatures[0].ReturnType;
+        var result = t.Types.Where(x => !ReferenceEquals(x, mixin)).SelectMany(x => x.ConstructSignatures).Select(s => new SignatureSymbol
+        {
+            TypeParameters = s.TypeParameters, Parameters = s.Parameters, Span = s.Span, ReturnThunk = () => Store.Intersection(s.ReturnType, added),
+        }).ToList();
+        return result.Count == 0 ? null : result;
+    }
+
     private IReadOnlyList<SignatureSymbol>? CallSignaturesOf(TypeSymbol t, Node at, bool isNew)
     {
         var parts = Store.Constituents(t);
+        // a value typed `Function` can be called, without any checking of the arguments
+        var function = Store.GlobalType("Function");
+        if (!isNew && function is not null && parts.Contains(function) && parts.All(p => ReferenceEquals(p, function) || p.CallSignatures.Count > 0))
+        {
+            return null;
+        }
+
         var lists = new List<IReadOnlyList<SignatureSymbol>>();
         foreach (var p in parts)
         {
             var ap = p.Kind == TypeKind.TypeParameter ? (p.Constraint ?? Store.Unknown) : p;
             var target = Store.Apparent(ap) is { } a && ap.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class) ? a : ap;
             var sigs = isNew ? target.ConstructSignatures : target.CallSignatures;
+            if (isNew && target.Kind == TypeKind.Intersection && MixinSignatures(target) is { } mixed)
+            {
+                sigs = mixed;
+            }
+
             if (sigs.Count == 0 && target.Kind == TypeKind.Intersection)
             {
                 sigs = target.Types.SelectMany(x => isNew ? x.ConstructSignatures : x.CallSignatures).ToList();
@@ -674,7 +759,7 @@ internal sealed partial class ModuleChecker
                 }
                 else
                 {
-                    var el = st.Kind == TypeKind.Any ? st : Store.IterationElementType(st);
+                    var el = st.Kind == TypeKind.Any ? st : st.Kind == TypeKind.TypeParameter && TypeStore.IsRestType(st) ? Store.IndexedAccess(st, Store.Number) : Store.IterationElementType(st);
                     if (el is null)
                     {
                         Err("TS2488", $"Type '{st}' must have a '[Symbol.iterator]()' method that returns an iterator.", sp.Expression);
@@ -693,8 +778,9 @@ internal sealed partial class ModuleChecker
         return list;
     }
 
-    private static bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
+    private bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
     {
+        sig = Store.ExpandRest(sig);
         int n = args.Count;
         bool spread = args.Any(a => a.IsSpreadRest);
         if (!sig.HasRest && n > sig.Parameters.Count && !(spread && n - 1 <= sig.Parameters.Count))
@@ -705,7 +791,7 @@ internal sealed partial class ModuleChecker
         return spread ? true : n >= sig.MinArgs;
     }
 
-    private TypeSymbol ResolveCall(IReadOnlyList<SignatureSymbol> sigs, IReadOnlyList<Expression> argNodes, Node call, TypeSymbol calleeType, TypeSymbol? ctxType, IReadOnlyList<TypeNode> typeArgNodes, List<TypeSymbol>? precheckedArgs = null, TypeSymbol? superBase = null)
+    private TypeSymbol ResolveCall(IReadOnlyList<SignatureSymbol> sigs, IReadOnlyList<Expression> argNodes, Node call, TypeSymbol calleeType, TypeSymbol? ctxType, IReadOnlyList<TypeNode> typeArgNodes, List<TypeSymbol?>? precheckedArgs = null, TypeSymbol? superBase = null)
     {
         var args = BuildArgs(argNodes);
         if (precheckedArgs is not null)
@@ -795,6 +881,7 @@ internal sealed partial class ModuleChecker
 
     private void ReportArity(SignatureSymbol sig, List<ArgInfo> args, Node call)
     {
+        sig = Store.ExpandRest(sig);
         int min = sig.MinArgs;
         int max = sig.HasRest ? int.MaxValue : sig.Parameters.Count;
         string expected = max == int.MaxValue ? $"at least {min}" : (min == max ? min.ToString() : $"{min}-{max}");
@@ -869,10 +956,39 @@ internal sealed partial class ModuleChecker
                     }
                 }
 
+                // `...args: T` takes the remaining arguments together, as a tuple
+                int gathered = TypeStore.GenericRestIndex(sig);
+                if (gathered >= 0 && args.Count >= gathered && !args.Skip(gathered).Any(a => a.ContextSensitive))
+                {
+                    var restType = sig.Parameters[^1].Type;
+                    var rest = args.Skip(gathered).ToList();
+                    if (rest is [{ IsSpreadRest: true, Pre: { Kind: TypeKind.IndexedAccess, Operand: { } whole } }])
+                    {
+                        Store.InferFrom(whole, restType, ictx);
+                    }
+                    else if (!rest.Any(a => a.IsSpreadRest))
+                    {
+                        var elements = new List<TypeSymbol>();
+                        for (int i = gathered; i < args.Count; i++)
+                        {
+                            var t = args[i].Pre ?? CheckExpr(args[i].Node, Store.Substitute(Store.ParamTypeAt(sig, i)!, Store.PartialMapper(ictx)));
+                            types[i] = t;
+                            elements.Add(Store.KeepsLiterals(restType) ? t : Store.Widen(t));
+                        }
+
+                        Store.InferFrom(Store.Tuple(elements), restType, ictx);
+                    }
+                }
+
                 for (int i = 0; i < args.Count; i++)
                 {
                     var a = args[i];
                     var p = Store.ParamTypeAt(sig, i);
+                    if (types[i] is not null)
+                    {
+                        continue;
+                    }
+
                     if (a.Pre is not null)
                     {
                         types[i] = a.Pre;
@@ -889,7 +1005,8 @@ internal sealed partial class ModuleChecker
                         continue;
                     }
 
-                    var partial = Store.Substitute(p, Store.PartialMapper(ictx));
+                    // `[...T]` asks for a tuple, which the contextual type has to keep saying
+                    var partial = p.Kind == TypeKind.Tuple && p.TupleElements.Any(e => e.IsVariadic) ? p : Store.Substitute(p, Store.PartialMapper(ictx));
                     var t = CheckExpr(a.Node, partial);
                     types[i] = t;
                     Store.InferFrom(t, p, ictx);
@@ -917,6 +1034,19 @@ internal sealed partial class ModuleChecker
                 s = Store.SubstituteSignature(sig, finalMapper);
                 s.TypeParameters = [];
             }
+        }
+
+        // a rest parameter that turned out to be a tuple has the tuple's arity
+        var expanded = Store.ExpandRest(s);
+        if (!ReferenceEquals(expanded, s) && !ArityOk(expanded, args))
+        {
+            if (report)
+            {
+                ReportArity(expanded, args, call);
+            }
+
+            result = s.ReturnType;
+            return false;
         }
 
         bool ok = true;

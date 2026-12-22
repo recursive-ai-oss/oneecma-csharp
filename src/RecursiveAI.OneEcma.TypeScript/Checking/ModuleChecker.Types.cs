@@ -119,28 +119,86 @@ internal sealed partial class ModuleChecker
                 }
 
             case ConditionalType ct:
-                {
-                    var check = ResolveType(ct.CheckType);
-                    var ext = ResolveType(ct.ExtendsType);
-                    var tt = ResolveType(ct.TrueType);
-                    var ft = ResolveType(ct.FalseType);
-                    bool distributive = check.Kind == TypeKind.TypeParameter;
-                    return Store.Conditional(check, ext, tt, ft, distributive);
-                }
-
+                return ResolveConditional(ct);
             case MappedType m:
                 return ResolveMapped(m);
             case TypePredicate pr:
                 return Store.Boolean;
             case ImportType it:
                 return Unsupported("`import(\"...\")` types", it);
-            case InferType or TemplateLiteralType:
-                return Store.Error; // already reported by the parser (TS9003 / TS9005)
+            case InferType inf:
+                {
+                    // declared by the conditional type whose `extends` clause it is in
+                    if (CurrentScope.LookupType(inf.TypeParameter.Name.Name)?.GetDeclaredType() is { Kind: TypeKind.TypeParameter } declared)
+                    {
+                        return declared;
+                    }
+
+                    Err("TS1338", "'infer' declarations are only permitted in the 'extends' clause of a conditional type.", inf);
+                    return Store.Error;
+                }
+
+            case TemplateLiteralType tl:
+                return Store.TemplateType(tl.Texts, tl.Types.Select(x => Deferred(() => ResolveType(x))).ToList());
             case ErrorType:
                 return Store.Error;
         }
 
         return Unsupported($"Type syntax {n.GetType().Name}", n);
+    }
+
+    private TypeSymbol ResolveConditional(ConditionalType ct)
+    {
+        var check = ResolveType(ct.CheckType);
+        bool distributive = check.Kind == TypeKind.TypeParameter;
+        var declared = new List<TypeParameter>();
+        CollectInfer(ct.ExtendsType, declared);
+
+        // a branch may name the alias being declared: the reference is only followed once a branch is taken
+        TypeSymbol Branch(TypeNode n) => IsSameInstance(n) ? ResolveType(n) : Deferred(() => ResolveType(n));
+        if (declared.Count == 0)
+        {
+            var ext = ResolveType(ct.ExtendsType);
+            var tt = Branch(ct.TrueType);
+            return Store.Conditional(check, ext, tt, Branch(ct.FalseType), distributive);
+        }
+
+        var scope = NewScope();
+        var (e, t, infer) = InScope(scope, () =>
+        {
+            var unique = declared.GroupBy(d => d.Name.Name).Select(g => g.FirstOrDefault(d => d.Constraint is not null) ?? g.First()).ToList();
+            var tps = DeclareTypeParams(unique, scope);
+            var ext = Deferred(() => ResolveType(ct.ExtendsType));
+            return (ext, Branch(ct.TrueType), tps);
+        });
+        return Store.Conditional(check, e, t, Branch(ct.FalseType), distributive, infer);
+    }
+
+    /// <summary>Whether a type names the alias being resolved with its own parameters, which makes a branch that is nothing else circular.</summary>
+    private bool IsSameInstance(TypeNode n) =>
+        n is TypeReferenceType { Name: Identifier id } r
+        && CurrentScope.LookupType(id.Name)?.Resolved().Alias is { Resolving: true, TypeParameters: { } tps } alias
+        && r.TypeArguments.Count == tps.Count
+        && r.TypeArguments.Select((a, i) => a is TypeReferenceType { Name: Identifier an, TypeArguments.Count: 0 } && an.Name == alias.Node.TypeParameters[i].Name.Name).All(b => b);
+
+    private static void CollectInfer(Node n, List<TypeParameter> into)
+    {
+        DeepSource.Check();
+        if (n is InferType inf)
+        {
+            into.Add(inf.TypeParameter);
+        }
+
+        if (n is ConditionalType nested)
+        {
+            // a nested `extends` clause declares for its own conditional type
+            CollectInfer(nested.CheckType, into);
+            CollectInfer(nested.TrueType, into);
+            CollectInfer(nested.FalseType, into);
+            return;
+        }
+
+        SyntaxWalk.ForEachChild(n, child => CollectInfer(child, into));
     }
 
     private TypeSymbol ThisTypeHere(Node n)
@@ -195,11 +253,20 @@ internal sealed partial class ModuleChecker
                         infos.Add(ty.TupleElements[i]);
                     }
                 }
+                else if (ty.IsGeneric)
+                {
+                    elems.Add(ty);
+                    infos.Add(new TupleElementInfo(e.Label?.Name, false, false) { IsVariadic = true });
+                }
                 else
                 {
-                    Unsupported("Variadic tuple element of generic type", e);
-                    elems.Add(Store.Error);
-                    infos.Add(new TupleElementInfo(null, false, true));
+                    if (ty.Kind != TypeKind.Any && !ty.IsError)
+                    {
+                        Err("TS2574", "A rest element type must be an array type.", e);
+                    }
+
+                    elems.Add(ty.Kind == TypeKind.Any ? ty : Store.Error);
+                    infos.Add(new TupleElementInfo(e.Label?.Name, false, true));
                 }
             }
             else
@@ -301,6 +368,12 @@ internal sealed partial class ModuleChecker
         else
         {
             var qn = (QualifiedName)r.Name;
+            if (qn.Left is Identifier el && CurrentScope.LookupType(el.Name)?.Resolved().GetDeclaredType() is { Kind: TypeKind.Enum } en
+                && en.Types.FirstOrDefault(m => m.Name == qn.Right.Name) is { } member)
+            {
+                return member;
+            }
+
             sym = ResolveQualifiedTypeSym(qn);
             if (sym is null)
             {
@@ -525,7 +598,9 @@ internal sealed partial class ModuleChecker
             alias.Recursive = true;
             foreach (var (pending, pargs) in alias.Pending)
             {
-                var filled = pargs.Zip(mapperTps).All(p => ReferenceEquals(p.First, p.Second)) ? alias.Body! : Store.Substitute(alias.Body!, new TypeMapper(mapperTps, pargs));
+                // a generic conditional or mapped type stays as written: unfolding it now would not end
+                bool asIs = pargs.Zip(mapperTps).All(p => ReferenceEquals(p.First, p.Second)) || (alias.Body!.Kind is TypeKind.Conditional or TypeKind.Mapped && pargs.Any(a => a.IsGeneric));
+                var filled = asIs ? alias.Body! : Store.Substitute(alias.Body!, new TypeMapper(mapperTps, pargs));
                 pending.BecomeCopyOf(filled);
             }
 
@@ -617,7 +692,7 @@ internal sealed partial class ModuleChecker
         if (alias.Recursive)
         {
             // register before substituting: the body names the alias again, and that reference must find this instance
-            if (Session.InstantiationDepth >= 50)
+            if (Session.InstantiationDepth >= 100)
             {
                 Err("TS2589", $"Type instantiation of '{alias.Name}' is excessively deep and possibly infinite.", alias.Node.Name.Span);
                 return Store.Error;
@@ -628,7 +703,27 @@ internal sealed partial class ModuleChecker
             Session.InstantiationDepth++;
             try
             {
-                inst.BecomeCopyOf(Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args)));
+                if (body.Kind is TypeKind.Conditional or TypeKind.Mapped && Session.InstantiationDepth > 3 && inst.IsGeneric)
+                {
+                    // keeps its arguments, so it is instantiated again once they are known
+                    inst.BecomeCopyOf(body);
+                    return inst;
+                }
+
+                var filled = Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args));
+                if (ReferenceEquals(filled, inst))
+                {
+                    Err("TS2456", $"Type alias '{alias.Name}' circularly references itself.", alias.Node.Name.Span);
+                    return Store.Error;
+                }
+
+                inst.BecomeCopyOf(filled);
+                if (filled.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Union or TypeKind.Intersection or TypeKind.Tuple or TypeKind.Conditional or TypeKind.Mapped))
+                {
+                    // a recursion that ends in a plain type is that type, not a copy of it
+                    alias.Cache[key] = filled;
+                    return filled;
+                }
             }
             finally
             {
@@ -759,13 +854,23 @@ internal sealed partial class ModuleChecker
             {
                 type = Store.Widen(CheckExpr(p.Initializer, null));
             }
+            else if (p.Name is not Identifier)
+            {
+                // the elements of a pattern are what lack a type; an empty pattern has none
+                foreach (var element in NamesWithoutDefault(p.Name))
+                {
+                    Err("TS7031", $"Binding element '{element.Name}' implicitly has an 'any' type.", element.Span);
+                }
+
+                type = Store.Error;
+            }
             else
             {
                 Err("TS7006", $"Parameter '{name}' implicitly has an 'any' type.", p.Name.Span);
                 type = Store.Error;
             }
 
-            if (p.IsRest && !type.IsArrayLike && !type.IsError && type.Kind != TypeKind.Any)
+            if (p.IsRest && !TypeStore.IsRestType(type))
             {
                 Err("TS2370", "A rest parameter must be of an array type.", p);
             }
@@ -776,6 +881,35 @@ internal sealed partial class ModuleChecker
         }
 
         return list;
+    }
+
+    /// <summary>The names in a pattern that nothing gives a type: those without a default, outside a pattern that collects a rest.</summary>
+    private static IEnumerable<Identifier> NamesWithoutDefault(Expression pattern)
+    {
+        DeepSource.Check();
+        var elements = pattern switch
+        {
+            ObjectBindingPattern o => o.Elements,
+            ArrayBindingPattern a when !a.Elements.Any(e => e?.IsRest == true) => a.Elements.OfType<BindingElement>(),
+            _ => [],
+        };
+        foreach (var element in elements)
+        {
+            if (element.Initializer is not null)
+            {
+                continue;
+            }
+
+            if (element.Name is Identifier id)
+            {
+                yield return id;
+            }
+
+            foreach (var nested in NamesWithoutDefault(element.Name))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private TypeSymbol ResolveTypeLiteral(IReadOnlyList<MemberNode> members, Node at)
@@ -900,50 +1034,39 @@ internal sealed partial class ModuleChecker
         return Store.Error;
     }
 
-    private static string? PropertyKeyName(Node name) => name switch
-    {
-        Identifier i => i.Name,
-        LiteralExpression { Kind: LiteralKind.String } s => s.Value,
-        LiteralExpression { Kind: LiteralKind.Number } n => n.Raw,
-        PrivateIdentifier p => "#" + p.Name,
-        ComputedPropertyName { Expression: MemberExpression { Object: Identifier { Name: "Symbol" }, Property: Identifier symbol } } => "@@" + symbol.Name,
-        ComputedPropertyName { Expression: LiteralExpression { Kind: LiteralKind.String } cs } => cs.Value,
-        _ => null,
-    };
-
     private TypeSymbol ResolveMapped(MappedType m)
     {
         var scope = NewScope();
         return InScope(scope, () =>
         {
-            var constraint = ResolveType(m.Parameter.Constraint!);
+            // `[K in keyof X]` keeps X, so modifiers, arrays and tuples carry over even when X is already known
+            TypeSymbol? keyed = m.Parameter.Constraint is TypeOperator { Operator: "keyof" } op ? ResolveType(op.Type) : null;
+            var constraint = keyed is not null ? Store.KeyOf(keyed) : ResolveType(m.Parameter.Constraint!);
             var tp = Store.NewTypeParameter(m.Parameter.Name.Name);
-            tp.Constraint = constraint.Kind is TypeKind.KeyOf ? constraint : null;
+            tp.Constraint = constraint;
             var sym = new Sym(tp.Name!, SymKind.TypeParameter, this) { HasType = true };
             sym.SetDeclaredType(tp);
             scope.Symbols[tp.Name!] = sym;
             scope.TypeParamsInScope = [.. scope.TypeParamsInScope, tp];
-            var template = m.Type is null ? Store.Any : ResolveType(m.Type);
-            TypeSymbol? source = null;
-            if (constraint.Kind == TypeKind.KeyOf)
+            var template = m.Type is null ? Store.Any : Deferred(() => ResolveType(m.Type));
+            TypeSymbol? source = keyed;
+            if (source is null && constraint.Kind == TypeKind.KeyOf)
             {
                 source = constraint.Operand;
             }
-            else if (constraint.Kind == TypeKind.TypeParameter && constraint.Constraint is { Kind: TypeKind.KeyOf } kc)
+            else if (source is null && constraint.Kind == TypeKind.TypeParameter && constraint.Constraint is { Kind: TypeKind.KeyOf } kc)
             {
                 source = kc.Operand;
             }
 
-            if (m.NameType is not null)
-            {
-                return Unsupported("Mapped type key remapping", m);
-            }
+            var nameType = m.NameType is null ? null : ResolveType(m.NameType);
 
             var info = new MappedInfo
             {
                 Parameter = tp,
                 Constraint = constraint,
                 Template = template,
+                NameType = nameType,
                 ReadonlyModifier = m.ReadonlyModifier,
                 OptionalModifier = m.OptionalModifier,
                 Source = source,

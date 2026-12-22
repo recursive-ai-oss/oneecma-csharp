@@ -219,6 +219,8 @@ internal static partial class LibSource
           withResolvers<T>(): PromiseWithResolvers<T>;
         }
         declare var Promise: PromiseConstructor;
+        type PromiseConstructorLike = new <T>(
+          executor: (resolve: (value: T | PromiseLike<T>) => void, reject: (reason?: any) => void) => void) => PromiseLike<T>;
 
         interface ReadonlySetLike<T> { keys(): Iterator<T>; has(value: T): boolean; readonly size: number; }
         interface Map<K, V> {

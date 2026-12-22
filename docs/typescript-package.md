@@ -89,6 +89,14 @@ token, checked between statements.
 its source is, so modules can come from a database as easily as from files; `InMemoryModuleHost` serves a dictionary.
 `TsLowering.LowerModule` turns each checked module into an ES module tree for the engine's module loader.
 
+A REPL's cells can import what a program check already checked, so that both see the same classes and enums:
+`repl.UseCheckedModules(result)` replaces what the environment holds with the result's modules, and
+`repl.AddCheckedModules(result)` adds to it. A module already held is kept, and a module of the new result that has syntax
+errors, or that imports (directly or not) a module held as another copy, left out, or missing from the result, is left out too:
+the next cell that needs it checks it again against what is held. Both refuse a result from another `TypeUniverse` with
+`ArgumentException`. Check results with the same `ISymbolProvider` as the environment uses. Held modules are all dropped when
+the module host's source for one of them changes.
+
 ### Host functions and values
 
 Declare what the realm provides so that checked code can use it:
@@ -174,15 +182,19 @@ plain `string`, `globalThis` is `any`, and there is one library whatever the tar
 
 ### What the host provides
 
-The engine has no `console`, timers or web APIs; the host installs them and says so with `TypeScriptExtension.HostApis`.
-Declaring something the realm lacks would hide a real error.
+The engine has no `console`, timers or web APIs. A host that installs them says so with `TypeScriptExtension.HostApis`;
+by default none is declared, so that `console.log` in a realm without a console is reported while checking and not only when it
+throws. `DefineGlobal` in the realm installs a value; it declares nothing to the checker.
 
-| `HostApiSet` | Declares | By default |
-|---|---|---|
-| `Console` | `console` | yes |
-| `Timers` | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | yes |
-| `StructuredClone` | `structuredClone` | yes |
-| `Web` | events, `AbortController`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob`, `File`, `FormData`, streams, `fetch`, `Request`, `Response`, `Headers`, `crypto`, `performance`, `MessageChannel`, `WebSocket` | no |
+| `HostApiSet` | Declares |
+|---|---|
+| `Console` | `console`, with all its usual methods |
+| `Timers` | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` |
+| `StructuredClone` | `structuredClone` |
+| `Web` | events, `AbortController`, `URL`, `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob`, `File`, `FormData`, streams, `fetch`, `Request`, `Response`, `Headers`, `crypto`, `performance`, `MessageChannel`, `WebSocket` |
+
+A host whose console has only some of the methods declares those in `GlobalDeclarations` and leaves `Console` out, as the
+`oneecma` commands do.
 
 A browser module (`IsBrowserModule`) sees every set and a hand-written part of the DOM. Anything else a realm has goes in
 `GlobalDeclarations`, which may also add members to built-in interfaces:
@@ -206,7 +218,7 @@ there; `Parser.Parse` takes it as an optional argument. With none, you get plain
 | `GlobalDeclarations` | Ambient declarations every module and cell sees. |
 | `IsBrowserModule`, `BrowserDeclarations` | Which modules see the DOM declarations, and what else they see. By default none do. |
 | `LinkMarkers`, `TransientMarkers` | Decorator and JSDoc tag names that become documentation links, or leave a member out of schemas. |
-| `RejectFeature` | Refuses a piece of syntax with the host's own diagnostic, whether or not the front-end supports it. |
+| `RejectFeature` | Refuses a piece of syntax with the host's own diagnostic, whether or not the front-end supports it. Source with a rejected construct does not run, whatever code the diagnostic has (imported declaration files never run, so there it stops a run only when type errors do). |
 | `CheckClass` | Extra rules per class. |
 | `HasOwnedFields`, `OwnedFieldWrite` | Classes whose properties only their own code writes; arrays read from outside are read-only. |
 | `Instrument` | Activation tracking for methods, and fields stored by the host. |
@@ -232,10 +244,29 @@ call `ThrowName` when an error escapes them; every return value passes through `
 wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
 
+## Inference and narrowing
+
+As in the compiler with `strict` on:
+
+- `let x;`, `let x = null` and `const a = []` take their type from what is assigned or pushed, point by point through the code.
+- Callbacks, object members and setters take parameter types from where they are written: the expected type, a getter, a tag
+  function or a rest parameter.
+- Conditions narrow through `const` aliases, destructured discriminants, optional chains, `switch (true)`, assertion functions,
+  `in` and exhaustive switches.
+- Arithmetic and comparison accept branded numbers and type parameters constrained to numbers or strings.
+- Computed property names that are literals, `const` values of a literal type or symbols name members; other computed names in
+  object literals become an index signature.
+- `super` in static members and static blocks, `globalThis`, and self references that do not feed their own type are typed.
+- `// @ts-ignore`, `// @ts-expect-error` and `// @ts-nocheck` silence type errors. An `@ts-expect-error` that silences nothing is
+  not reported, since this checker does not find every error the compiler does.
+
+Where the checker cannot follow a variable's assignments (some loop and callback positions) it types a read as `any`.
+
 ## Namespaces, import and export assignments, `using`
 
 - `namespace` and `module` blocks merge with each other and with a class, function or enum of the same name, and run as the
   objects TypeScript documents. A namespace holding only types leaves nothing behind.
+- An `enum` written in several parts is one enum, and an `interface` with the name of a class adds its members to the class.
 - `declare module "name"` (with `*` patterns, or without a body for "anything") and `declare global` add declarations for the
   whole check, from any file that is part of it. `declare global` can add new names; adding members to a built-in interface
   is not supported.
@@ -255,13 +286,25 @@ modifiers and decorators, implementations and statements in ambient declarations
 no target, malformed parameter lists and accessors, duplicate object literal properties and legacy octal literals. Using an
 `import type` name as a value is TS1361. The list is not complete.
 
-## Syntax that is not supported
+## Type-level programming
 
-These are reported as errors (TS9003 to TS9005): `infer`, key remapping in mapped types and template literal types. The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
+Conditional types with `infer`, template literal types with the `Uppercase`, `Lowercase`, `Capitalize` and `Uncapitalize`
+helpers, mapped types with `as` key remapping, variadic tuples, rest parameters typed by a type parameter, recursive type
+aliases and mixin classes are evaluated. A host can still refuse `infer`, template literal types or key remapping through
+`RejectFeature`.
+
+Known gaps: assignability is less precise than the TypeScript compiler's for some generic `keyof`, indexed access and
+conditional types.
+
+## What the checker is
+
+The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
 TS9100 where it cannot type something soundly.
 
 ## Limits on hostile source
 
 Source nested more deeply than the stack allows ends in a diagnostic (TS9001), or in an exception from the printer
 (`InvalidOperationException`), lowering (`LoweringException`) or schema generation (`NotSupportedException`). A type comparison
-that takes more than 200,000 steps is reported as TS9002.
+that takes more than 200,000 steps is reported as TS9002. Instantiation that nests 500 deep (100 for one recursive alias),
+multiplies past 500,000 instantiations at once or creates more than 800,000 types in one check is reported as TS2589; a
+template literal type that would expand to 100,000 strings or more is TS2590, and a tuple of more than 1,000 elements TS2799.

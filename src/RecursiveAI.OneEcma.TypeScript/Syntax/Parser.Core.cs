@@ -248,15 +248,6 @@ public sealed partial class Parser
         _diags.Add(new Diagnostic(code, msg, span));
     }
 
-    /// <summary>A construct the front-end does not support: reported with its name and line, unless the host rejects it in its own words.</summary>
-    private void Unsupported(LanguageFeature feature, string code, string construct, SourceSpan span)
-    {
-        var rejection = _extension.RejectFeature(feature, construct, span);
-        AddFeatureDiagnostic(rejection is null
-            ? new Diagnostic(code, $"Unsupported TypeScript construct: {construct} (line {span.Line}).", span)
-            : new Diagnostic(rejection.Code, rejection.Message, span));
-    }
-
     /// <summary>A construct the front-end supports: an error only if the host rejects it.</summary>
     private void Supported(LanguageFeature feature, string construct, SourceSpan span)
     {
