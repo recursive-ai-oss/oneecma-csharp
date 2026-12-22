@@ -625,7 +625,9 @@ internal sealed partial class Compiler
             return null;
         }
 
-        if (_fast && canElide && ast is not null && filter is null && !forceMaterialize && !_evalUnit && !dynamic && CanKeepInFrame(ast, extraNames))
+        // The scopes of eval code itself keep their environments: an eval can declare names at run time. A function written inside eval
+        // code is as closed as any other, so its bindings can live in its frame.
+        if (_fast && canElide && ast is not null && filter is null && !forceMaterialize && _f.Kind != FunctionKind.Eval && !dynamic && CanKeepInFrame(ast, extraNames))
         {
             return EnterElidedScope(ast, names, kinds, tdz, functionTop);
         }
