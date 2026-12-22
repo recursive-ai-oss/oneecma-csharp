@@ -198,6 +198,7 @@ internal sealed partial class ModuleChecker
                 && _ctx.Flow.Narrowed.TryGetValue(SymKey(sym), out var t) && IsEmptyEvolvingArray(t))
             {
                 _ctx.Flow.Narrowed.Remove(SymKey(sym));
+                types.RemoveAll(x => x.Item1 == SymKey(sym));
             }
         }
 

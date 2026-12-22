@@ -21,6 +21,7 @@ public class EvolvingVariableTests
     [InlineData("let x; x = 1; [1].map(() => x);")]
     [InlineData("function f() { let found; [1, 2].forEach(n => { found = n; }); if (found) { return found + 1; } return 0; }")]
     [InlineData("const out = []; [1].forEach(n => out.push(n));")]
+    [InlineData("function f(xs: string[]) { const out = []; for (const x of xs) { if (x && out.length > 0) { out.pop(); } else { out.push(x); } } return out.join('/'); }")]
     public void Ordinary_programs_are_accepted(string src)
     {
         var errors = C.Errors(src).Where(e => e.Code is not ("TS7005" or "TS7034" or "TS2304")).ToList();
