@@ -11,6 +11,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Schema;
 public static class JsonSchema
 {
     /// <summary>JSON Schema (draft 2020-12 subset) for <paramref name="type"/>: methods, transient and non-public members are left out.</summary>
+    /// <exception cref="NotSupportedException">The type has no schema (a function, for example) or nests too deeply.</exception>
     public static JsonObject From(TypeSymbol type) => Make(type, strict: false);
 
     /// <summary>
