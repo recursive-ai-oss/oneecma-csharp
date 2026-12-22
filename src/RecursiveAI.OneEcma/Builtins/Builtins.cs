@@ -324,6 +324,12 @@ internal static partial class Builtins
                 }
 
                 JsObject from = Ops.ToObject(a[i]);
+                if (OwnSlots.TryGet(from, out OwnSlots own))
+                {
+                    AssignOwn(to, from, own);
+                    continue;
+                }
+
                 var keys = new List<PropertyKey>();
                 from.OwnKeys(keys);
                 foreach (PropertyKey k in keys)
@@ -520,9 +526,73 @@ internal static partial class Builtins
         }
     }
 
+    // Object.assign from an ordinary object. A setter on the target may change the source, after which each remaining key
+    // is looked up again, as the specification does for every key.
+    private static void AssignOwn(JsObject to, JsObject from, OwnSlots own)
+    {
+        foreach (OwnSlots.Entry e in own.Entries)
+        {
+            if (e.IsData && own.Holds(from))
+            {
+                if (e.Enumerable)
+                {
+                    to.SetOrThrow(e.Key, from.Slots[e.Slot]);
+                }
+            }
+            else if (from.GetOwnProperty(e.Key, out PropertyDescriptor d) && d.Enumerable)
+            {
+                to.SetOrThrow(e.Key, from.Get(e.Key));
+            }
+        }
+    }
+
+    // Object.keys, values and entries of an ordinary object without enumerable accessors: nothing runs while they are read.
+    private static JsArray? OwnList(Realm r, JsObject o, int kind)
+    {
+        if (!OwnSlots.TryGet(o, out OwnSlots own))
+        {
+            return null;
+        }
+
+        int count = 0;
+        foreach (OwnSlots.Entry e in own.Entries)
+        {
+            if (e.Enumerable && !e.Key.IsSymbol)
+            {
+                if (kind != 1 && !e.IsData)
+                {
+                    return null;
+                }
+
+                count++;
+            }
+        }
+
+        var res = new JsArray(r.ArrayPrototype, count);
+        foreach (OwnSlots.Entry e in own.Entries)
+        {
+            if (e.Enumerable && !e.Key.IsSymbol)
+            {
+                res.Push(kind switch
+                {
+                    1 => e.Key.ToValue(),
+                    2 => o.Slots[e.Slot],
+                    _ => JsValue.FromObject(Ops.CreateArray([e.Key.ToValue(), o.Slots[e.Slot]])),
+                });
+            }
+        }
+
+        return res;
+    }
+
     /// <summary>EnumerableOwnProperties (7.3.23) and own key listing. kind: 0 names/symbols, 1 keys, 2 values, 3 entries.</summary>
     private static JsValue KeysArray(Realm r, JsObject o, bool symbols, bool strings, int kind, bool enumerableOnly = false)
     {
+        if (enumerableOnly && strings && !symbols && OwnList(r, o, kind) is { } listed)
+        {
+            return JsValue.FromObject(listed);
+        }
+
         var keys = new List<PropertyKey>();
         o.OwnKeys(keys);
         var res = new JsArray(r.ArrayPrototype);

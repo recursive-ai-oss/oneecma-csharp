@@ -1397,6 +1397,27 @@ internal static partial class Vm
         }
 
         JsObject from = Ops.ToObject(source);
+        if (excluded is null && OwnSlots.TryGet(from, out OwnSlots own))
+        {
+            // Defining on the fresh target runs no script, so only a getter on the source can change the source.
+            foreach (OwnSlots.Entry e in own.Entries)
+            {
+                if (e.IsData && own.Holds(from))
+                {
+                    if (e.Enumerable)
+                    {
+                        target.DefineLiteralProperty(e.Key, from.Slots[e.Slot]);
+                    }
+                }
+                else if (from.GetOwnProperty(e.Key, out PropertyDescriptor d) && d.Enumerable)
+                {
+                    target.CreateDataPropertyOrThrow(e.Key, from.Get(e.Key, JsValue.FromObject(from)));
+                }
+            }
+
+            return;
+        }
+
         var keys = new List<PropertyKey>();
         from.OwnKeys(keys);
         foreach (PropertyKey k in keys)
