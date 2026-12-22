@@ -8,7 +8,48 @@ and works with trimming and NativeAOT.
 To only remove type annotations without checking anything, the engine's `ScriptEngine.StripTypes` is enough; see
 [typescript.md](typescript.md).
 
-## Check and run
+## Run it
+
+`TypeScriptRunner` owns an engine and runs scripts, async bodies and module graphs on it.
+
+```csharp
+using RecursiveAI.OneEcma.TypeScript;
+using RecursiveAI.OneEcma.TypeScript.Checking;
+
+var files = new Dictionary<string, string>
+{
+    ["main.ts"] = "import { area } from './shapes'; export const out: number = area(2);",
+    ["shapes.ts"] = "export const area = (r: number): number => 3 * r * r;",
+};
+var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { Modules = new InMemoryModuleHost(files) });
+
+TypeScriptResult module = runner.RunModule("main.ts");             // Value is the module namespace
+TypeScriptResult script = runner.RunScript("let total: number = 2\ntotal * 21"); // later scripts see `total`
+TypeScriptResult body = runner.RunAsyncBody("return await Promise.resolve(1);");
+TypeScriptResult checkedOnly = runner.Check("main.ts");             // nothing runs
+```
+
+| Option | Meaning |
+|---|---|
+| `TypeCheck` | `Report` (default): type errors are warnings and the program runs. `Require`: any type error stops the run before anything executes, so only checked code runs. `Skip`: no checking, faster to start. |
+| `EnforceAccess` | With `LoweringOptions.AccessGuards` (the default of `TsLowering`; off in the runner), `private`, `protected` and `readonly` also hold at run time for untyped values. Off by default, as in TypeScript. |
+| `Modules` | An `IModuleHost`. TypeScript and `.js` modules import each other; a `.js` module is not type-checked and its exports are `any`. |
+| `Universe`, `Extension` | Share a type universe, or extend TypeScript (below). |
+| `ConfigureEngine` | Limits, execution mode, globals and the host (derive it from `TypeScriptModuleHost` when `Modules` is set). |
+| `OnDiagnostics` | Receives the warnings before the code runs. They are also in `TypeScriptResult.Diagnostics`. |
+
+Source that does not parse, or uses syntax that is not supported (below), never runs, in any mode: the run throws
+`TypeScriptException` with the reports. A script that throws gives the engine's usual `JsException`, whose report points into the
+`.ts` source and adds what the checker knows: a type error on the failing line, or the declared type of the value that turned out
+to be `undefined`. Type errors use the same report style, with the TypeScript code as their kind (`warning[TS2322]`).
+
+Top-level declarations of a script stay visible to later scripts of the same runner. Declare host functions for the checker with
+`TypeScriptExtension.GlobalDeclarations`, and define them on `runner.Engine`.
+
+`TypeScriptPaths` says which files an import path can mean; a custom `IModuleHost` can use it to resolve the same way. The rest of
+this page is the public low-level API the runner is built from.
+
+## Check and run by hand
 
 ```csharp
 using RecursiveAI.OneEcma;

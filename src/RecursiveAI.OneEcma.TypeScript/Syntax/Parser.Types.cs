@@ -846,8 +846,8 @@ public sealed partial class Parser
                 Error("';' expected.");
             }
 
-            // a member that consumed nothing (a stray token on its own line) must not be parsed again for ever
-            if (_t.Start == before)
+            // a member that took no token would be parsed again for ever, on this line or the next
+            if (_t.Start == before && !AtPunct("}"))
             {
                 Next();
             }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.TypeScript.BrowserBundle;
 using RecursiveAI.OneEcma.TypeScript.Checking;
 using RecursiveAI.OneEcma.TypeScript.Lowering;
@@ -9,7 +10,7 @@ namespace RecursiveAI.OneEcma.Fuzz;
 
 /// <summary>
 /// TypeScript front-end fuzzing. Seeds are the stripper snippets plus any .ts files under the given directories; every mutant is
-/// parsed, printed, checked and, when clean, lowered and its declarations turned into JSON Schema. A finding is any undocumented
+/// parsed, printed, checked and lowered (with type errors too); a clean one also has its declarations turned into JSON Schema. A finding is any undocumented
 /// exception, an internal checker error (TS9000), or an input that takes longer than ten seconds.
 /// usage: ts &lt;seconds&gt; &lt;outdir&gt; [seed] [seeddir...]; ts-file &lt;path&gt; checks one input.
 /// </summary>
@@ -54,7 +55,12 @@ internal static class TypeScriptFuzz
 
             _current = text;
             Interlocked.Exchange(ref started, Stopwatch.GetTimestamp());
-            executions++;
+            // a universe keeps every type it has made, so a long run starts a fresh one now and then
+            if (++executions % 2000 == 0)
+            {
+                universe = new TypeUniverse();
+            }
+
             if (RunOne(universe, text) is { } failure)
             {
                 findings++;
@@ -97,6 +103,15 @@ internal static class TypeScriptFuzz
                 }
 
                 TsLowering.LowerCell(cell);
+            }
+            else if (!file.HasErrors)
+            {
+                // code with type errors is run too: lowering may refuse it, and the engine judges the tree
+                Allow<LoweringException>(() => Allow<ArgumentException>(() =>
+                {
+                    var lowered = TsLowering.LowerCell(cell, null, null, new LoweringOptions { AllowTypeErrors = true, AccessGuards = false });
+                    ScriptEngine.Check(lowered.Program, lowered.Source, ParseGoal.AsyncFunctionBody);
+                }));
             }
         }
         catch (Exception e)

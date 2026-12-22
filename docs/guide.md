@@ -123,15 +123,17 @@ The same reports are available as versioned JSON ([diagnostic-json.md](diagnosti
 ## The command line
 
 ```
-oneecma run [--module] [--locals] [--compact] <file>
+oneecma run [--module] [--locals] [--compact] [--types report|require|skip] <file>
                                          run a script; report on stderr and exit status 1 on an uncaught error;
                                          --locals adds the bindings of each frame (`= locals in f: a = 1, ...`);
                                          --compact prints the short report
 oneecma check [--module] [--compact] [--format text|json] [--source-map <map>] [--repair [--out <path>]] <file>
-oneecma repl                             multi-line input, top-level await, .exit
+oneecma repl [--ts]                      multi-line input, top-level await, .exit; --ts takes TypeScript
 ```
 
-`check` parses and runs the early errors only. Colour is used only on a terminal and never when `NO_COLOR` is set; `--format json` writes the JSON report to stdout.
+`check` parses and runs the early errors only.
+
+`.ts` and `.mts` files are TypeScript. `run` loads them as modules, so they can import each other and `.js` files (`./x`, `./x.ts`, `./x.js` meaning `x.ts`, or a directory's `index.ts`); `.js` files run with `--module` can import `.ts` files too. Type errors are reported as warnings and the program runs: `--types require` stops on them and `--types skip` does not check at all. `check` type checks a `.ts` file and everything it imports, and fails on any error. `.tsx` is not supported. Colour is used only on a terminal and never when `NO_COLOR` is set; `--format json` writes the JSON report to stdout.
 
 `--compact` (also `RenderOptions.Compact`) is for readers with limited context, such as language models: headline, `-->` location, the source line with its underline and label, the origin label when the value's source is known, the single most useful `help:`, and a one-line stack only when there is more than one frame. Blank gutter lines, `...` separators, extra helps and notes, locals and source-line context are dropped, and long lines are cut to about 100 columns.
 
@@ -168,7 +170,16 @@ Each rule, with examples, is in [docs/repair-table.md](repair-table.md).
 
 ## TypeScript
 
-`ScriptEngine.StripTypes` runs `.ts` files that use only erasable syntax. It blanks annotations, generics, `as`/`satisfies`/`!`, `interface`/`type`/`declare` declarations, overload signatures, `implements`, access modifiers and `import type`/inline `type` specifiers, and keeps every other character where it was, so reports and `err.stack` point at the original line and column with no source map:
+The `RecursiveAI.OneEcma.TypeScript` package type-checks and runs TypeScript, enums and parameter properties included:
+
+```csharp
+using RecursiveAI.OneEcma.TypeScript;
+
+var runner = new TypeScriptRunner();
+TypeScriptResult result = runner.RunScript("const n: number = 21\nn * 2");
+```
+
+See [typescript-package.md](typescript-package.md). Without that package, `ScriptEngine.StripTypes` runs `.ts` files that use only erasable syntax. It blanks annotations, generics, `as`/`satisfies`/`!`, `interface`/`type`/`declare` declarations, overload signatures, `implements`, access modifiers and `import type`/inline `type` specifiers, and keeps every other character where it was, so reports and `err.stack` point at the original line and column with no source map:
 
 ```csharp
 using RecursiveAI.OneEcma.Syntax;   // TypeStripOptions, TypeStripResult
