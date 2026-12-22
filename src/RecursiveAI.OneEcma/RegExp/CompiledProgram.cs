@@ -24,6 +24,7 @@ internal static class Op
     internal const int Repeat = 19;
     internal const int Strings = 20;
     internal const int Match = 21;
+    internal const int Text = 22;
 
     // Flag bits of the 'fl' operand of the character-consuming opcodes.
     internal const int FlagBack = 1;
@@ -34,31 +35,48 @@ internal static class Op
     internal const int KindChar = 0;
     internal const int KindAny = 1;
     internal const int KindSet = 2;
+
+    /// <summary>Ints an instruction occupies, opcode included.</summary>
+    internal static int Length(int op) => op switch
+    {
+        Match => 1,
+        Any or Bol or Eol or Split or Jmp or Mark or LookEnd or EmptyCheck or Text => 2,
+        Char or Set or WordBoundary or Clear or Backref or LookStart or SetReg or Strings => 3,
+        EndGroup => 4,
+        LoopEnd => 5,
+        LoopSplit => 6,
+        Repeat => 7,
+        _ => throw new InvalidOperationException("Corrupt RegExp program."),
+    };
 }
 
 /// <summary>A compiled character set with the flags that decide how a character is tested against it.</summary>
 internal sealed class CharClass
 {
-    private readonly ulong _lo;
-    private readonly ulong _hi;
-
-    internal CharClass(RangeSet set, bool invert, bool ignoreCase)
+    internal CharClass(RangeSet set, bool invert, bool ignoreCase, bool unicode = false)
     {
         Set = set;
         Invert = invert;
         IgnoreCase = ignoreCase;
-        for (int c = 0; c < 64; c++)
+        ulong lo = 0;
+        ulong hi = 0;
+        for (int c = 0; c < 128; c++)
         {
-            if (set.Contains(c))
+            if (set.Contains(ignoreCase ? RegExpUnicode.Canonicalize(c, unicode) : c) != invert)
             {
-                _lo |= 1UL << c;
-            }
-
-            if (set.Contains(c + 64))
-            {
-                _hi |= 1UL << c;
+                if (c < 64)
+                {
+                    lo |= 1UL << c;
+                }
+                else
+                {
+                    hi |= 1UL << (c - 64);
+                }
             }
         }
+
+        AsciiLow = lo;
+        AsciiHigh = hi;
     }
 
     internal RangeSet Set { get; }
@@ -67,16 +85,35 @@ internal sealed class CharClass
 
     internal bool IgnoreCase { get; }
 
+    /// <summary>Which of the units 0 to 63 match, with canonicalization and invert already applied.</summary>
+    internal ulong AsciiLow { get; }
+
+    /// <summary>The same for units 64 to 127.</summary>
+    internal ulong AsciiHigh { get; }
+
+    /// <summary>False only when no unit or code point from 128 up can match.</summary>
+    internal bool MayMatchNonAscii(bool unicode) =>
+        Invert || (IgnoreCase && unicode) || (!Set.IsEmpty && Set.Last(Set.RangeCount - 1) >= 128);
+
     /// <summary>CharacterSetMatcher steps k-n (22.2.2.7.1): canonicalize, look up, apply invert.</summary>
     internal bool Matches(int c, char[]? canon, bool unicode)
     {
+        if (c < 64)
+        {
+            return ((AsciiLow >> c) & 1) != 0;
+        }
+
+        if (c < 128)
+        {
+            return ((AsciiHigh >> (c - 64)) & 1) != 0;
+        }
+
         if (IgnoreCase)
         {
             c = c <= 0xFFFF ? canon![c] : (unicode ? RegExpUnicode.Canonicalize(c, true) : c);
         }
 
-        bool found = c < 64 ? ((_lo >> c) & 1) != 0 : c < 128 ? ((_hi >> (c - 64)) & 1) != 0 : Set.Contains(c);
-        return found != Invert;
+        return Set.Contains(c) != Invert;
     }
 }
 
@@ -162,9 +199,12 @@ internal sealed class StringTrie
 /// <summary>The immutable result of compilation: bytecode plus the tables it refers to.</summary>
 internal sealed class CompiledProgram
 {
-    internal CompiledProgram(int[] code, CharClass[] classes, StringTrie[] tries, int[][] backrefs, int regCount, int groupCount, bool unicode, bool usesIgnoreCase)
+    internal CompiledProgram(int[] code, string[] texts, CharClass[] classes, StringTrie[] tries, int[][] backrefs, int regCount, int groupCount, bool unicode, bool usesIgnoreCase)
     {
         Code = code;
+        Texts = texts;
+        First = FirstSet.Analyze(code, classes, texts, unicode);
+        Prefix = FirstSet.Prefix(code, texts);
         Classes = classes;
         Tries = tries;
         Backrefs = backrefs;
@@ -175,6 +215,15 @@ internal sealed class CompiledProgram
     }
 
     internal int[] Code { get; }
+
+    /// <summary>The literal runs the Text instructions compare.</summary>
+    internal string[] Texts { get; }
+
+    /// <summary>For the instruction at each index, what a match from there on can start with; null when unknown.</summary>
+    internal FirstSet?[] First { get; }
+
+    /// <summary>Literal text every match starts with; may be empty.</summary>
+    internal string Prefix { get; }
 
     internal CharClass[] Classes { get; }
 
@@ -195,8 +244,6 @@ internal sealed class CompiledProgram
     /// <summary>Reusable buffers, so repeated matching does not allocate its stack every call.</summary>
     internal sealed class Scratch
     {
-        internal int[] Regs { get; set; } = [];
-
         internal int[] Stack { get; set; } = new int[256];
     }
 }

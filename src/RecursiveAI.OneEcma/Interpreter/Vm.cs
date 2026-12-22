@@ -253,6 +253,10 @@ internal static partial class Vm
             }
         }
 
+        // Where compiled code takes over: the start of a function or a loop header.
+        int hot = 0;
+        bool enterCompiled = typeof(TTrace) == typeof(NoTrace) && !hasThrown && f.State == FrameState.Running && pc == 0 && Compiled(ag, fc) is not null;
+
         while (true)
         {
             if (hasThrown)
@@ -315,6 +319,29 @@ internal static partial class Vm
 
             try
             {
+                if (!enterCompiled)
+                {
+                    goto dispatch;
+                }
+
+                enterCompiled = false;
+            compiled:
+                f.Pc = pc;
+                f.Sp = sp;
+                Frame? resume = RunCompiled(ag, f, fc.Compiled!, hot, out JsValue completion);
+                if (resume is null)
+                {
+                    return completion;
+                }
+
+                f = resume;
+                st = f.Stack;
+                sp = f.Sp;
+                pc = f.Pc;
+                code = f.Code.Ops;
+                fc = f.Code;
+
+            dispatch:
                 while (true)
                 {
                     Instr ins = code[pc];
@@ -1024,6 +1051,12 @@ internal static partial class Vm
                             }
 
                             pc = ins.A;
+                            if (typeof(TTrace) == typeof(NoTrace) && f.Handlers is null or { Count: 0 } && Compiled(ag, fc) is not null)
+                            {
+                                hot = pc;
+                                goto compiled;
+                            }
+
                             break;
                         case Op.JmpIfFalse:
                             {
@@ -1207,6 +1240,12 @@ internal static partial class Vm
                                     pc = 0;
                                     code = f.Code.Ops;
                                     fc = f.Code;
+                                    if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
+                                    {
+                                        hot = 0;
+                                        goto compiled;
+                                    }
+
                                     break;
                                 }
 
@@ -1319,6 +1358,12 @@ internal static partial class Vm
                                     pc = 0;
                                     code = f.Code.Ops;
                                     fc = f.Code;
+                                    if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
+                                    {
+                                        hot = 0;
+                                        goto compiled;
+                                    }
+
                                     break;
                                 }
 
@@ -1549,6 +1594,8 @@ internal static partial class Vm
             }
             catch (JsException ex)
             {
+                // Compiled code may have thrown from a frame it entered itself: unwinding starts there.
+                f = ag.Frame!;
                 ag.CurrentNative = null;
                 thrown = ex.Value;
                 hasThrown = true;

@@ -1,0 +1,117 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+
+namespace RecursiveAI.OneEcma.Jit;
+
+/// <summary>
+/// Compiled methods by the bytecode they were made from. A translation depends on nothing else (names, constants and caches are
+/// read from the running frame), so engines that run the same code, such as one page script loaded again, share it and pay for
+/// compiling once.
+/// </summary>
+internal static class CodeCache
+{
+    // Bounds what a long-lived process keeps; compiled methods no entry refers to are collected.
+    private const int Capacity = 4096;
+
+    private static readonly ConcurrentDictionary<Key, CompiledCode> Methods = new();
+
+    /// <summary>Sets <see cref="FunctionCode.Compiled"/>, now or from a pool thread, unless the code stays interpreted.</summary>
+    [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
+    internal static void Request(FunctionCode code, bool background)
+    {
+        var key = Key.Of(code);
+        if (Methods.TryGetValue(key, out CompiledCode? known))
+        {
+            code.Compiled = known;
+            return;
+        }
+
+        Analysis? analysis = Analysis.Of(code);
+        if (analysis is null)
+        {
+            return;
+        }
+
+        if (!background)
+        {
+            Compile(code, analysis, key);
+            return;
+        }
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                Compile(code, analysis, key);
+            }
+            // An exception escaping a pool thread ends the process; the code just stays interpreted.
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+            }
+        });
+    }
+
+    [RequiresDynamicCode("Emits IL.")]
+    private static void Compile(FunctionCode code, Analysis analysis, Key key)
+    {
+        CompiledCode compiled = Translator.Translate(code, analysis);
+
+        // The runtime compiles the IL at the first call; make that call here, so a script does not wait for it.
+        compiled(null!, null!, -1);
+        if (Methods.Count >= Capacity)
+        {
+            Methods.Clear();
+        }
+
+        code.Compiled = Methods.GetOrAdd(key, compiled);
+    }
+
+    private sealed class Key : IEquatable<Key>
+    {
+        private readonly long[] _words;
+        private readonly int _hash;
+
+        private Key(long[] words)
+        {
+            _words = words;
+            var hash = default(HashCode);
+            foreach (long w in words)
+            {
+                hash.Add(w);
+            }
+
+            _hash = hash.ToHashCode();
+        }
+
+        internal static Key Of(FunctionCode code)
+        {
+            var words = new List<long>((code.Ops.Length * 2) + 8)
+            {
+                code.NumLocals,
+                code.StackSize,
+                (long)code.Kind,
+                (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0),
+            };
+            foreach (Instr ins in code.Ops)
+            {
+                words.Add((long)ins.Op | ((long)ins.A << 8));
+                words.Add(ins.B);
+                if (ins.Op is Op.PushConst or Op.FAddConst)
+                {
+                    // A number constant is part of the compiled code; anything else is read from the running code.
+                    JsValue constant = code.Consts[ins.A];
+                    words.Add(constant.IsNumber ? 1 : 0);
+                    words.Add(constant.IsNumber ? BitConverter.DoubleToInt64Bits(constant.Num) : 0);
+                }
+            }
+
+            return new Key([.. words]);
+        }
+
+        public bool Equals(Key? other) => other is not null && _words.AsSpan().SequenceEqual(other._words);
+
+        public override bool Equals(object? obj) => Equals(obj as Key);
+
+        public override int GetHashCode() => _hash;
+    }
+}

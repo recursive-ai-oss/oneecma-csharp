@@ -92,7 +92,7 @@ public sealed class RegExpExecResult
 public sealed class RegExpProgram
 {
     private readonly CompiledProgram _code;
-    private CompiledProgram.Scratch? _scratch;
+    private Matcher? _matcher;
 
     private RegExpProgram(string pattern, string flags, CompiledProgram code, RegExpGroupName[] names)
     {
@@ -167,19 +167,45 @@ public sealed class RegExpProgram
         ArgumentNullException.ThrowIfNull(input);
         ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(startIndex, input.Length);
-        fuel ??= FuelMeter.Unlimited;
-        limits ??= RegExpLimits.Default;
-        CompiledProgram.Scratch scratch = Interlocked.Exchange(ref _scratch, null) ?? new CompiledProgram.Scratch();
+        Matcher m = Rent();
         try
         {
-            var m = new Matcher(_code, input, fuel, limits, scratch);
-            return m.Search(startIndex, sticky);
+            RegExpOutcome outcome = m.Search(input, startIndex, sticky, fuel ?? FuelMeter.Unlimited, limits ?? RegExpLimits.Default, out RegExpLimitKind limit);
+            return new RegExpExecResult(outcome, limit, outcome == RegExpOutcome.Match ? new RegExpMatch(m.Captures.ToArray()) : null);
         }
         finally
         {
-            _scratch = scratch;
+            Return(m);
         }
     }
+
+    /// <summary>
+    /// <see cref="Exec"/> without a result object, for callers that only need positions: on a match they are written to
+    /// <paramref name="captures"/>, two per group, when it is not empty.
+    /// </summary>
+    internal RegExpOutcome Find(string input, int startIndex, bool sticky, FuelMeter fuel, Span<int> captures, out RegExpLimitKind limit)
+    {
+        Matcher m = Rent();
+        try
+        {
+            RegExpOutcome outcome = m.Search(input, startIndex, sticky, fuel, RegExpLimits.Default, out limit);
+            if (outcome == RegExpOutcome.Match && captures.Length > 0)
+            {
+                m.Captures.CopyTo(captures);
+            }
+
+            return outcome;
+        }
+        finally
+        {
+            Return(m);
+        }
+    }
+
+    // One idle matcher is kept per program; a second caller at the same time makes its own.
+    private Matcher Rent() => Interlocked.Exchange(ref _matcher, null) ?? new Matcher(_code, new CompiledProgram.Scratch());
+
+    private void Return(Matcher m) => _matcher = m;
 
     // The messages mimic V8's: 'Invalid regular expression: /<pattern>/<flags>: <reason>'.
     // V8 prints the flags in its fixed order (dgimsuvy), whatever order they were written in.

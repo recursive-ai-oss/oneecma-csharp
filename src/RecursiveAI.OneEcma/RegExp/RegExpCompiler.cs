@@ -18,6 +18,7 @@ internal sealed class RegExpCompiler
     ]);
 
     private readonly List<int> _code = [];
+    private readonly List<string> _texts = [];
     private readonly List<CharClass> _classes = [];
     private readonly List<StringTrie> _tries = [];
     private readonly List<int[]> _backrefs = [];
@@ -43,7 +44,7 @@ internal sealed class RegExpCompiler
         var c = new RegExpCompiler(parsed.GroupCount, unicode, unicodeSets);
         c.Emit(parsed.Root!, mode, false);
         c._code.Add(Op.Match);
-        return new CompiledProgram([.. c._code], [.. c._classes], [.. c._tries], [.. c._backrefs], c._regCount, parsed.GroupCount, c._unicode, c._usesIgnoreCase);
+        return new CompiledProgram([.. c._code], [.. c._texts], [.. c._classes], [.. c._tries], [.. c._backrefs], c._regCount, parsed.GroupCount, c._unicode, c._usesIgnoreCase);
     }
 
     private int NewReg() => _regCount++;
@@ -178,15 +179,44 @@ internal sealed class RegExpCompiler
                 }
                 else
                 {
-                    foreach (Node n in seq.Items)
-                    {
-                        Emit(n, m, back);
-                    }
+                    EmitForward(seq.Items, m);
                 }
 
                 break;
             default:
                 throw new InvalidOperationException("Unknown pattern node.");
+        }
+    }
+
+    // A run of literal characters that need no case mapping becomes one instruction. Surrogates stay single so that
+    // the matcher never splits or joins a pair.
+    private void EmitForward(List<Node> items, ModeFlags m)
+    {
+        bool ic = (m & ModeFlags.IgnoreCase) != 0;
+        bool Literal(Node n) => n is CharNode c && c.Cp <= 0xFFFF && !char.IsSurrogate((char)c.Cp) && !(ic && RegExpUnicode.HasCaseVariants(c.Cp, _unicode));
+        for (int i = 0; i < items.Count; i++)
+        {
+            int end = i;
+            while (end < items.Count && Literal(items[end]))
+            {
+                end++;
+            }
+
+            if (end - i < 2)
+            {
+                Emit(items[i], m, false);
+                continue;
+            }
+
+            var sb = new System.Text.StringBuilder(end - i);
+            for (; i < end; i++)
+            {
+                sb.Append((char)((CharNode)items[i]).Cp);
+            }
+
+            _texts.Add(sb.ToString());
+            Add(Op.Text, _texts.Count - 1);
+            i--;
         }
     }
 
@@ -238,7 +268,7 @@ internal sealed class RegExpCompiler
             }
         }
 
-        _classes.Add(new CharClass(set, invert, ic));
+        _classes.Add(new CharClass(set, invert, ic, _unicode));
         return _classes.Count - 1;
     }
 
