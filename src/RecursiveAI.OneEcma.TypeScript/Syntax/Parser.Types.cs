@@ -430,7 +430,7 @@ public sealed partial class Parser
 
         if (At("infer") && Peek().Kind == TokenKind.Identifier)
         {
-            Unsupported(LanguageFeature.InferType, "TS9003", "'infer' in a conditional type", st.Span);
+            Supported(LanguageFeature.InferType, "'infer' in a conditional type", st.Span);
             Next();
             var tpst = _t;
             var name = ParseIdentifier();
@@ -639,7 +639,7 @@ public sealed partial class Parser
         var st = _t;
         var texts = new List<string>();
         var types = new List<TypeNode>();
-        Unsupported(LanguageFeature.TemplateLiteralType, "TS9005", "template literal type", st.Span);
+        Supported(LanguageFeature.TemplateLiteralType, "template literal type", st.Span);
         while (true)
         {
             texts.Add(_t.Text ?? "");
@@ -786,7 +786,7 @@ public sealed partial class Parser
         TypeNode? nameType = null;
         if (At("as"))
         {
-            Unsupported(LanguageFeature.MappedKeyRemapping, "TS9004", "mapped type with 'as' key remapping", _t.Span);
+            Supported(LanguageFeature.MappedKeyRemapping, "mapped type with 'as' key remapping", _t.Span);
             Next();
             nameType = ParseType();
         }

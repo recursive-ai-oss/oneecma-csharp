@@ -53,7 +53,7 @@ public sealed partial class TypeStore
     {
         if (isRest)
         {
-            return null;
+            return RestOfSignature(contextual, index);
         }
 
         return ParamTypeAt(contextual, index);
@@ -133,16 +133,10 @@ public sealed partial class TypeStore
 
         switch (name)
         {
+            case "Uppercase" or "Lowercase" or "Capitalize" or "Uncapitalize":
+                return StringMapping(name, arg);
             case "Awaited":
                 return Awaited(arg);
-            case "Uppercase":
-                return MapLiteral(arg, s => s.ToUpperInvariant());
-            case "Lowercase":
-                return MapLiteral(arg, s => s.ToLowerInvariant());
-            case "Capitalize":
-                return MapLiteral(arg, s => s.Length == 0 ? s : s[..1].ToUpperInvariant() + s[1..]);
-            case "Uncapitalize":
-                return MapLiteral(arg, s => s.Length == 0 ? s : s[..1].ToLowerInvariant() + s[1..]);
             case "ThisParameterType":
                 return Distribute(arg, a => SignatureOfCallable(a, false)?.ThisType ?? Unknown);
             case "OmitThisParameter":
@@ -163,9 +157,6 @@ public sealed partial class TypeStore
 
         return Error;
     }
-
-    private TypeSymbol MapLiteral(TypeSymbol arg, Func<string, string> map) =>
-        Distribute(arg, a => a is { Kind: TypeKind.StringLiteral, Value: string s } ? Literal(map(s)) : a);
 
     private static SignatureSymbol WithoutThis(SignatureSymbol s) => new()
     {

@@ -298,7 +298,7 @@ internal sealed partial class ModuleChecker
                 continue;
             }
 
-            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? ctxTuple.Types[i] : ctxElem;
+            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? (ctxTuple.TupleElements[i].IsVariadic ? null : ctxTuple.Types[i]) : ctxElem;
             var t = CheckExpr(el, ec);
             types.Add(t);
             infos.Add(new TupleElementInfo(null, false, false));
@@ -628,7 +628,7 @@ internal sealed partial class ModuleChecker
         var name = ce.Name?.Name ?? "(Anonymous class)";
         var st = CreateClassState(ce, name, _ctx.Scope, BuildDoc(null, ce.Decorators));
         CheckClassBody(st);
-        return st.Static;
+        return ClassValueType(st.Decl, st.Static);
     }
 
     // ---------- operators ----------
@@ -1115,6 +1115,11 @@ internal sealed partial class ModuleChecker
     private TypeSymbol CheckNonNull(NonNullExpression nn)
     {
         var t = CheckExpr(nn.Expression, null);
+        if (t.Kind is TypeKind.Null or TypeKind.Undefined)
+        {
+            return Store.Never;
+        }
+
         var r = RemoveNullish(t);
         if (_ctx.Flow.Narrowed.Count >= 0 && RefKey(nn.Expression) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var nar))
         {
