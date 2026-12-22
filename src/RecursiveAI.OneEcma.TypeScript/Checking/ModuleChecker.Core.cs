@@ -43,6 +43,9 @@ internal sealed class FnCtx
 
     public bool IsArrow { get; init; }
 
+    /// <summary>A returned expression is being checked and the return type is inferred from it.</summary>
+    public bool InReturn { get; set; }
+
     public bool IsConstructor { get; init; }
 }
 
@@ -234,8 +237,16 @@ internal sealed partial class ModuleChecker
         return Store.Error;
     }
 
-    public void ReportCircular(Sym s) =>
+    public void ReportCircular(Sym s)
+    {
+        // used inside a function body the initializer contains, the name does not feed its own type unless it is returned
+        if (s.Kind == SymKind.Variable && _ctx.Fn is { InReturn: false } && !ReferenceEquals(_ctx.Fn, s.DeclaringFunction))
+        {
+            return;
+        }
+
         Err("TS7022", $"'{s.Name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", s.Span);
+    }
 
     private T Speculate<T>(Func<T> f)
     {
@@ -597,6 +608,12 @@ internal sealed partial class ModuleChecker
             // the flow is the one at the point of the declaration, which the symbol passes in
             var declType = new Guarded<TypeSymbol>(() => Run(ctx with { Flow = _ctx.Flow }, () => DeclaratorType(d, list.Kind, ambient)), () =>
             {
+                // used inside a function body the initializer contains, the name does not feed its own type unless it is returned
+                if (_ctx.Fn is { InReturn: false } && !ReferenceEquals(_ctx.Fn, ctx.Fn))
+                {
+                    return Store.Error;
+                }
+
                 Err("TS7022", $"'{(dnode.Name is Identifier di ? di.Name : "binding")}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", dnode.Name.Span);
                 return Store.Error;
             });
@@ -619,6 +636,7 @@ internal sealed partial class ModuleChecker
                 {
                     var sym = Declare(scope, id.Name, SymKind.Variable, declarator, isVar: kind == VariableKind.Var);
                     sym.Span = id.Span;
+                    sym.DeclaringFunction = _ctx.Fn;
                     sym.HasValue = true;
                     sym.IsConst = kind == VariableKind.Const;
                     sym.Keyword = kind == VariableKind.Var ? "var" : kind == VariableKind.Let ? "let" : "const";

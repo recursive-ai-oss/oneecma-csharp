@@ -98,3 +98,20 @@ public class ComputedNameAndSuperTests
     [Fact]
     public void A_computed_name_that_cannot_be_a_key_is_rejected() => C.Fails("class C { [{}]() {} }", "TS2464", 1);
 }
+
+public class SelfReferenceTests
+{
+    [Theory]
+    [InlineData("const task = new Promise<number>((resolve) => { setTimeout(() => { if (task) resolve(1); }, 1); });")]
+    [InlineData("const o = { m() { const x = this.m(); return 1; } };")]
+    [InlineData("const table = { a: 1, f(): void { const n: number = table.a; } };")]
+    [InlineData("function f() { return arguments.length; }")]
+    [InlineData("declare const tag: any; tag`x${(v: number) => v}`;")]
+    public void Accepted(string src) => C.Clean(src);
+
+    [Fact]
+    public void A_returned_self_reference_is_still_circular() => C.Fails("function f() { return f(); }", "TS7023", 1);
+
+    [Fact]
+    public void A_variable_read_in_its_own_initializer_is_still_circular() => C.Fails("function g() { const x: number = 1; const y = y + x; }", "TS7022", 1);
+}

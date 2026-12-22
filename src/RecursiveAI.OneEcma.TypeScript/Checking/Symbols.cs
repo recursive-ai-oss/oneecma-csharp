@@ -118,6 +118,9 @@ internal sealed class Sym
     /// <summary>The variable's type follows its assignments.</summary>
     public AutoKind Auto { get; set; }
 
+    /// <summary>The function whose body declares a variable.</summary>
+    public FnCtx? DeclaringFunction { get; set; }
+
     /// <summary>The initializer of a `const` whose truth says something about other references.</summary>
     public Expression? Condition { get; set; }
 

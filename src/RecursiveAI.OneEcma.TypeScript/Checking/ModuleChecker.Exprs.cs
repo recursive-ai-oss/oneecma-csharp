@@ -224,6 +224,16 @@ internal sealed partial class ModuleChecker
         var args = new List<(Expression Node, TypeSymbol? Type)> { (tt.Template, strings) };
         args.AddRange(tt.Template.Expressions.Select(x => (x, (TypeSymbol?)null)));
 
+        if (tag.Kind == TypeKind.Any)
+        {
+            foreach (var x in tt.Template.Expressions)
+            {
+                CheckExpr(x, null);
+            }
+
+            return tag;
+        }
+
         var sigs = CallSignaturesOf(tag, tt.Tag, isNew: false);
         if (sigs is null)
         {

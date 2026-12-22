@@ -145,6 +145,7 @@ internal sealed partial class ModuleChecker
                 else if (bodyNode is Expression expr)
                 {
                     var declared = fn.DeclaredReturn;
+                    fn.InReturn = declared is null;
                     var exprType = CheckExpr(expr, isAsync && declared is not null ? Store.AwaitedElement(declared) ?? declared : (declared ?? contextualReturn));
                     if (declared is not null)
                     {
@@ -207,6 +208,13 @@ internal sealed partial class ModuleChecker
 
     private void BindParamSyms(FnInfo info, IReadOnlyList<Parameter> paramNodes)
     {
+        if (info.Node is not ArrowFunction)
+        {
+            var arguments = new Sym("arguments", SymKind.Variable, this) { HasValue = true, IsConst = true };
+            arguments.SetValueType(Store.Any);
+            info.Scope.Symbols.TryAdd(arguments.Name, arguments);
+        }
+
         int pi = 0;
         foreach (var p in paramNodes)
         {
@@ -337,6 +345,12 @@ internal sealed partial class ModuleChecker
 
         if (info.Resolving)
         {
+            // a call that is not part of a returned expression says nothing about the return type being worked out
+            if (_ctx.Fn is { InReturn: false })
+            {
+                return Store.Error;
+            }
+
             var name = info.Node switch { FunctionDeclaration f => f.Name?.Name, MethodDeclaration m => PropertyKeyName(m.Name), _ => null } ?? "function";
             Err("TS7023", $"'{name}' implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions.", info.Node.Span);
             return Store.Error;

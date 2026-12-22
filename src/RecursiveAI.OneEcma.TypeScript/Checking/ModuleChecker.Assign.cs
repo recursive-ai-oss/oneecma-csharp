@@ -131,7 +131,11 @@ internal sealed partial class ModuleChecker
                             {
                                 string? name = PropertyKeyName(pa.Name);
                                 TypeSymbol pt = Store.Error;
-                                if (name is not null && !value.IsError && value.Kind != TypeKind.Any)
+                                if (name is not null && IsDynamicName(name) && !value.IsError)
+                                {
+                                    pt = Store.Apparent(value)?.StringIndex?.ValueType ?? Store.Any;
+                                }
+                                else if (name is not null && !value.IsError && value.Kind != TypeKind.Any)
                                 {
                                     var m = Store.FindProperty(value, name);
                                     if (m is null)

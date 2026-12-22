@@ -533,7 +533,17 @@ internal sealed partial class ModuleChecker
             expected = declared?.Target is { ModulePath: "lib" } && declared.TypeArguments.Count > 1 ? declared.TypeArguments[1] : null;
         }
 
-        var t = CheckExpr(r.Argument, expected);
+        fn.InReturn = declared is null;
+        TypeSymbol t;
+        try
+        {
+            t = CheckExpr(r.Argument, expected);
+        }
+        finally
+        {
+            fn.InReturn = false;
+        }
+
         if (fn.IsConstructor)
         {
             return;
@@ -857,7 +867,7 @@ internal sealed partial class ModuleChecker
 
                             if (pd.Name is ComputedPropertyName fieldKey)
                             {
-                                CheckKeyExpression(fieldKey);
+                                Run(MemberCtx(st), () => { CheckKeyExpression(fieldKey); return 0; });
                             }
 
                             string? key = PropertyKeyName(pd.Name);
@@ -886,7 +896,7 @@ internal sealed partial class ModuleChecker
 
                             if (md.Name is ComputedPropertyName methodKey)
                             {
-                                CheckKeyExpression(methodKey);
+                                Run(MemberCtx(st), () => { CheckKeyExpression(methodKey); return 0; });
                             }
 
                             var ctx = (md.IsStatic ? StaticCtx(st) : MemberCtx(st)) with { SuperStatic = null };
@@ -903,7 +913,7 @@ internal sealed partial class ModuleChecker
                         {
                             if (ad.Name is ComputedPropertyName accessorKey)
                             {
-                                CheckKeyExpression(accessorKey);
+                                Run(MemberCtx(st), () => { CheckKeyExpression(accessorKey); return 0; });
                             }
 
                             var ctx = ad.IsStatic ? StaticCtx(st) : MemberCtx(st);
