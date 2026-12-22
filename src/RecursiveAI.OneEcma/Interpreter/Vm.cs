@@ -175,7 +175,7 @@ internal static partial class Vm
         }
         else if (code.Strict)
         {
-            f.This = thisValue;
+            JsValue.Copy(ref f.This, thisValue);
         }
         else if (thisValue.IsNullish)
         {
@@ -339,7 +339,7 @@ internal static partial class Vm
 
                         f = f.Caller!;
                         ag.Frame = f;
-                        ag.Realm = f.Realm;
+                        SetRealm(ag, f.Realm);
                         st = f.Stack;
                         sp = f.Sp;
                         pc = f.Pc + 1;
@@ -357,7 +357,7 @@ internal static partial class Vm
 
                     f = f.Caller!;
                     ag.Frame = f;
-                    ag.Realm = f.Realm;
+                    SetRealm(ag, f.Realm);
                     st = f.Stack;
                     sp = f.Sp;
                     pc = f.Pc;
@@ -1322,7 +1322,7 @@ internal static partial class Vm
                                 Frame done = f;
                                 f = f.Caller!;
                                 ag.Frame = f;
-                                ag.Realm = f.Realm;
+                                SetRealm(ag, f.Realm);
                                 st = f.Stack;
                                 sp = f.Sp;
                                 pc = f.Pc + 1;
@@ -1371,7 +1371,7 @@ internal static partial class Vm
                                     f = nf;
                                     ag.CallDepth++;
                                     ag.Frame = f;
-                                    ag.Realm = f.Realm;
+                                    SetRealm(ag, f.Realm);
                                     st = f.Stack;
                                     sp = f.Sp;
                                     pc = 0;
@@ -1449,7 +1449,7 @@ internal static partial class Vm
                                     nf.IsEntry = f.IsEntry;
                                     f = nf;
                                     ag.Frame = f;
-                                    ag.Realm = f.Realm;
+                                    SetRealm(ag, f.Realm);
                                     st = f.Stack;
                                     sp = f.Sp;
                                     pc = 0;
@@ -1489,7 +1489,7 @@ internal static partial class Vm
                                     f = nf;
                                     ag.CallDepth++;
                                     ag.Frame = f;
-                                    ag.Realm = f.Realm;
+                                    SetRealm(ag, f.Realm);
                                     st = f.Stack;
                                     sp = f.Sp;
                                     pc = 0;
@@ -1628,7 +1628,7 @@ internal static partial class Vm
 
                                 f = f.Caller!;
                                 ag.Frame = f;
-                                ag.Realm = f.Realm;
+                                SetRealm(ag, f.Realm);
                                 st = f.Stack;
                                 sp = f.Sp;
                                 pc = f.Pc + 1;
@@ -1709,7 +1709,7 @@ internal static partial class Vm
                                 f = f.Caller!;
                                 callee.Caller = null;
                                 ag.Frame = f;
-                                ag.Realm = f.Realm;
+                                SetRealm(ag, f.Realm);
                                 st = f.Stack;
                                 sp = f.Sp;
                                 pc = f.Pc + 1;

@@ -21,6 +21,13 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 4 && args[0] == "prepared")
+        {
+            // prepared <rounds> <prelude.js or -> <file or directory>...: later engines from text and from prepared sources.
+            PreparedMeasure.Run(int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture), args[2] == "-" ? null : args[2], args[3..]);
+            return;
+        }
+
         if (args.Length >= 1 && args[0] == "micro-regex")
         {
             MicroRuns.Patterns(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 7);

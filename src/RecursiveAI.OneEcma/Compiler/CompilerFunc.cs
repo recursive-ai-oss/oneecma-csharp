@@ -101,12 +101,24 @@ internal sealed partial class Compiler
     }
 
     /// <summary>Compiles the body of a function that has not run yet; the frame about to be made for it needs its bytecode.</summary>
-    internal static void CompilePending(FunctionCode code)
+    internal static void CompilePending(FunctionCode code) => WithStack(() => CompilePendingHere(code));
+
+    private static bool CompilePendingHere(FunctionCode code)
     {
         PendingBody p = code.Pending!;
-        if (p.Node.Lazy is not null)
+        if (p.Node.Lazy is { } lazy)
         {
-            p = p with { Node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded") };
+            FunctionNode? node = Volatile.Read(ref lazy.Reparsed);
+            if (node is null)
+            {
+                node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded");
+                if (lazy.Keep)
+                {
+                    node = Interlocked.CompareExchange(ref lazy.Reparsed, node, null) ?? node;
+                }
+            }
+
+            p = p with { Node = node };
         }
 
         var c = new Compiler(code.Source, p.EvalUnit, p.Fast, p.TailCalls) { _unknownParent = p.UnknownParent };
@@ -114,6 +126,7 @@ internal sealed partial class Compiler
 
         // Only now, so that a compile stopped by a very deep tree on a nearly full host stack is tried again at the next call.
         code.Pending = null;
+        return true;
     }
 
     private void CompileBody(FunctionCode code, PendingBody pending, bool cell)

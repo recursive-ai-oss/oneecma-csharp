@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Syntax;
@@ -15,7 +16,7 @@ namespace RecursiveAI.OneEcma.Syntax;
 internal sealed partial class TreeAnalyzer : IEarlyErrorSink
 {
     /// <summary>The nesting depth where analysis stops, the parser's default.</summary>
-    private const int MaxDepth = 512;
+    private const int MaxDepth = ParseOptions.DefaultMaxDepth;
 
     private const int MaxErrors = 100;
 
@@ -57,6 +58,7 @@ internal sealed partial class TreeAnalyzer : IEarlyErrorSink
     private bool _useStrictFound;
     private int _useStrictStart = -1;
     private int _depth;
+    private bool _stackLow;
 
     /// <summary>True while the parameters of an arrow function written with parentheses are visited: the parser reads them as an expression first, so a parameter named <c>arguments</c> counts as a use of it.</summary>
     private bool _coverParams;
@@ -85,6 +87,11 @@ internal sealed partial class TreeAnalyzer : IEarlyErrorSink
         }
         catch (AbortException)
         {
+        }
+
+        if (a._stackLow && DeepStack.CanSwitch)
+        {
+            return DeepStack.Run(() => Run(tree, source, goal, ct));
         }
 
         if (a._diags.Count > 0 || analyzed is null)
@@ -151,7 +158,7 @@ internal sealed partial class TreeAnalyzer : IEarlyErrorSink
             _ct.ThrowIfCancellationRequested();
         }
 
-        if (++_depth > MaxDepth || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (++_depth > MaxDepth || (_stackLow = !RuntimeHelpers.TryEnsureSufficientExecutionStack()))
         {
             Report("depth-limit", Messages.DepthLimit, n.Start, Math.Max(n.End, n.Start + 1));
             throw new AbortException();

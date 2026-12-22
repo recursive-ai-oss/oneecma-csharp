@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.Text;
 
@@ -289,10 +290,7 @@ internal sealed partial class Compiler
 
     /// <summary>Compiles a script (ECMA-262 16.1.7 GlobalDeclarationInstantiation is performed by the DeclareGlobals instruction).</summary>
     internal static FunctionCode CompileScript(Syntax.Program program, SourceText source)
-    {
-        var c = new Compiler(source, false);
-        return c.RunScript(program);
-    }
+        => WithStack(() => new Compiler(source, false).RunScript(program));
 
     /// <summary>
     /// Compiles the result of parsing with <see cref="Syntax.ParseGoal.AsyncFunctionBody"/> as a script whose value is the async function
@@ -303,29 +301,34 @@ internal sealed partial class Compiler
         Syntax.FunctionNode fn = parsed.AsyncBody ?? throw new InvalidOperationException("The parse result is not an async function body.");
         Syntax.Program p = parsed.Program;
         var wrapper = new Syntax.Program(p.Start, p.End, [new Syntax.ExpressionStatement(fn.Start, fn.End, fn, null)], false, false, p.Scope);
-        var c = new Compiler(parsed.Source, false);
-        return c.RunScript(wrapper);
+        return WithStack(() => new Compiler(parsed.Source, false).RunScript(wrapper));
     }
 
     /// <summary>Compiles the result of parsing with <see cref="Syntax.ParseGoal.AsyncFunctionBody"/> as an async script cell: the script returns the async body, whose top-level declarations are global.</summary>
     internal static FunctionCode CompileCell(Syntax.ParseResult parsed)
     {
         Syntax.FunctionNode fn = parsed.AsyncBody ?? throw new InvalidOperationException("The parse result is not an async function body.");
-        var c = new Compiler(parsed.Source, false);
-        return c.RunCell(parsed.Program, fn);
+        return WithStack(() => new Compiler(parsed.Source, false).RunCell(parsed.Program, fn));
     }
 
     /// <summary>Compiles eval code; <paramref name="direct"/> is true for a direct eval call.</summary>
     internal static FunctionCode CompileEval(Syntax.Program program, SourceText source, bool direct)
-    {
-        var c = new Compiler(source, true);
-        return c.RunEval(program, direct);
-    }
+        => WithStack(() => new Compiler(source, true).RunEval(program, direct));
 
     internal static FunctionCode CompileModule(Syntax.Program program, SourceText source, string moduleId)
+        => WithStack(() => new Compiler(source, false).RunModule(program, moduleId));
+
+    /// <summary>Compiles here, or from the start on a large stack when this one is too nearly full for the tree.</summary>
+    private static T WithStack<T>(Func<T> compile)
     {
-        var c = new Compiler(source, false);
-        return c.RunModule(program, moduleId);
+        try
+        {
+            return compile();
+        }
+        catch (DeepStack.Needed)
+        {
+            return DeepStack.Run(compile);
+        }
     }
 
     // ---- emission helpers --------------------------------------------------------------------

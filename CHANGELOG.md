@@ -6,12 +6,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A compiled tier.** In fast mode, functions that run hot are translated to IL and compiled by the .NET runtime, so loops and calls run several times faster; the interpreter still runs cold code, every traced replay and everything under NativeAOT. Fuel, memory, depth limits, errors and the record log are the same in both tiers, and `ScriptEngineOptions.CompileHotCode = false` turns it off. See `docs/executor.md`.
 - **`document.all` for hosts.** `JsInterfaceDefinition.IsHtmlDda` gives the instances of a platform interface the `[[IsHTMLDDA]]` internal slot (ECMA-262 B.3.6: `typeof` is `"undefined"`, the object is falsy and `== null`), and `JsInterfaceDefinition.LegacyCaller` makes them callable. See `docs/host-api.md`.
 - **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. It runs namespaces and module blocks, `declare global`, `import x =`, `export =` and `using`, and reports TypeScript's grammar errors. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
 - **Run `.ts` files.** `TypeScriptRunner` runs TypeScript scripts, async bodies and module graphs (mixed with `.js`) in one call; type errors are reported and the program still runs unless the host requires checked code. `oneecma run` and `oneecma check` take `.ts` and `.mts` files, `run --types report|require|skip` chooses what type errors do, and `oneecma repl --ts` takes TypeScript.
 - **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
 - The TypeScript parser ends quickly on unfinished and deeply ambiguous source (it could take exponential time on nested unclosed `(`, and far more memory than the text calls for on nested `<`) and no longer throws on a truncated `\u` escape; sessions that share a universe parse without waiting for each other; and the checker reports duplicate class members (TS2300, TS2392, TS2393, TS2804) and prints number literal types as JavaScript writes them.
 - **Budgets per host entry.** `ScriptEngine.RunWithBudget` and `RunWithBudgetAsync` run one piece of work with the full fuel and wall-clock limits and, with `freshAllocation`, a new allocation count, then restore what applied before. Long-lived engines no longer die from the lifetime totals. Replay opens the same budgets and stops at the same places (record log tags 36 to 38 and `CallbackEnd` value 2, additive). Hosts that do not call them see no change. See `docs/runtime.md`.
+- **Parse once, run in many engines.** `PreparedSource.Script` and `PreparedSource.Module` parse a source on any thread without an engine;
+  `ScriptEngine.Evaluate(PreparedSource)`, `JsRealm.Evaluate`, `new HostModule(PreparedSource)` and `InMemoryModuleHost.Add` run it in any number of
+  engines, at once or later, with the same behaviour, bills and record log as the text.
 - **Programs built as syntax trees.** `SyntaxFactory` builds a `Program` from syntactic inputs only; `ScriptEngine.Evaluate(Program, SourceText)`, `EvaluateAsyncBody`, `Check`, `JsRealm.Evaluate` and `HostModule`/`InMemoryModuleHost.Add` with a tree run it with spans in the caller's original text. The engine analyzes the tree directly (scope analysis and every early error run over the tree itself; no JavaScript text is written or parsed) and refuses a malformed one with a report. See `docs/syntax-trees.md`.
 - **Host data** on function, class and class-member nodes (`HostData`), read back with `JsRealm.TryGetHostData` and `JsRealm.TryGetClassMembers`.
 - **Async script cells:** `ScriptEngine.EvaluateCell` (text or tree) runs a cell as an async function body whose declarations persist in the global environment.
@@ -33,6 +37,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Minified code that nests several hundred levels deep, such as a long chain of conditionals, loads: it stopped with `Maximum nesting depth exceeded`. The default `ParseOptions.MaxDepth` is 4096 (was 512), for built syntax trees too.
+- What a script may contain no longer depends on the stack left on the calling thread: parsing and compiling that need more continue on a thread with a large one, so a deep script loads from a 1 MB thread, and a replay of a run does the same.
 - A `finally` block reached by `return` (or a generator's `return()`) from a block inside its `try` statement now runs in the scope it is written in (ECMA-262 14.15.3). It could read and write the bindings of the blocks jumped out of, and in fast mode stopped with an internal error when a function in the `finally` block used such a name.
 
 ## [1.3.0] - 2026-12-06

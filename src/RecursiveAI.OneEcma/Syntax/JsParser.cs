@@ -1,4 +1,5 @@
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Syntax;
@@ -45,10 +46,14 @@ public sealed class ParseOptions
 
     /// <summary>
     /// Maximum nesting depth of statements, expressions, patterns and functions before the parser stops with a
-    /// <c>depth-limit</c> diagnostic. Default 512; the parser also stops early if the thread's stack runs low, so the
-    /// process never overflows its stack whatever the input.
+    /// <c>depth-limit</c> diagnostic. Default 4096. A source too deep for the calling thread's stack is parsed on a thread
+    /// with a larger one (<see cref="RegExpValidator"/> then runs there, and may see a literal twice), and the parser stops
+    /// before that stack runs out too, so the process never overflows its stack whatever the input.
     /// </summary>
-    public int MaxDepth { get; set; } = 512;
+    public int MaxDepth { get; set; } = DefaultMaxDepth;
+
+    /// <summary>Real minified code needs several hundred levels: a chain of conditionals nests once per link.</summary>
+    internal const int DefaultMaxDepth = 4096;
 
     /// <summary>Stop after this many diagnostics. Default 100.</summary>
     public int MaxErrors { get; set; } = 100;
@@ -79,6 +84,9 @@ public sealed class ParseOptions
 
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
     internal bool LazyBodies { get; set; }
+
+    /// <summary>Set for a tree that several engines run: a body parsed again is kept for the engines that follow.</summary>
+    internal bool KeepReparsedBodies { get; init; }
 
     internal ParseOptions Fully()
     {
@@ -171,11 +179,17 @@ public static class JsParser
     {
         ArgumentNullException.ThrowIfNull(source);
         options ??= new ParseOptions();
-        ParseResult result = new Parser(source, options, cancellationToken).Run();
+        ParseResult result = ParseWithStack(source, options, cancellationToken);
 
         // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse.
-        return options.LazyBodies && result.Diagnostics.Count > 0
-            ? new Parser(source, options.Fully(), cancellationToken).Run()
-            : result;
+        return options.LazyBodies && result.Diagnostics.Count > 0 ? ParseWithStack(source, options.Fully(), cancellationToken) : result;
+    }
+
+    // Parses here, or again from the start on a large stack when this one is too nearly full for the source.
+    private static ParseResult ParseWithStack(SourceText source, ParseOptions options, CancellationToken cancellationToken)
+    {
+        var parser = new Parser(source, options, cancellationToken);
+        ParseResult result = parser.Run();
+        return parser.StackLow && DeepStack.CanSwitch ? DeepStack.Run(() => new Parser(source, options, cancellationToken).Run()) : result;
     }
 }

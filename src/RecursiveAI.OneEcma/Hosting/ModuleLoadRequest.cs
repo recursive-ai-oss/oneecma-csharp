@@ -98,7 +98,7 @@ public sealed class ModuleLoadRequest
             return;
         }
 
-        Finish(new LoadOutcome { Kind = LoadKind.Source, Id = module.Id, Text = module.Source });
+        Finish(new LoadOutcome { Kind = LoadKind.Source, Id = module.Id, Text = module.Source, Prepared = module.Prepared });
     }
 
     /// <summary>

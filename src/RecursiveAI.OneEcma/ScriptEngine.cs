@@ -238,14 +238,45 @@ public sealed partial class ScriptEngine
         return Entry(LogTag.Eval, source, fileName, () => EvaluateIn(_realm, source, fileName, cancellationToken));
     }
 
-    internal JsValue EvaluateIn(Realm realm, string source, string fileName, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs a prepared classic script, then drains the job queue. It is <see cref="Evaluate(string, string, CancellationToken)"/> for the
+    /// script's text and name, without the parse; the record log holds the text, so a replay needs no prepared source.
+    /// </summary>
+    /// <param name="script">The script, from <see cref="PreparedSource.Script"/>. Other engines may be running it at the same time.</param>
+    /// <param name="cancellationToken">Cancels the run; the call then throws <see cref="OperationCanceledException"/>.</param>
+    /// <returns>The completion value of the script.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="script"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="script"/> is a module.</exception>
+    /// <exception cref="JsException">The script has a syntax error or threw; <see cref="JsException.Report"/> explains it.</exception>
+    /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    public JsValue Evaluate(PreparedSource script, CancellationToken cancellationToken = default)
+    {
+        ThrowIfNotScript(script);
+        if (_active > 0 && !_configuring)
+        {
+            return HostOp(OpKind.Eval, new OpArgs { S1 = script.Source.Text, S2 = script.Source.Name, Prepared = script }, cancellationToken);
+        }
+
+        return Entry(LogTag.Eval, script.Source.Text, script.Source.Name, () => EvaluateIn(_realm, script.Source.Text, script.Source.Name, cancellationToken, script));
+    }
+
+    private static void ThrowIfNotScript(PreparedSource script)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        if (script.IsModule)
+        {
+            throw new ArgumentException("A module is run by importing it: the host returns it as a HostModule.", nameof(script));
+        }
+    }
+
+    internal JsValue EvaluateIn(Realm realm, string source, string fileName, CancellationToken cancellationToken, PreparedSource? prepared = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         // Closures here and in Evaluate, not a tuple of state: a generic method over a tuple holding framework structs is not
         // compiled ahead of time, so every process would compile it again.
         return Guard(() =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
+            ParseResult pr = prepared?.Parsed ?? JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);
