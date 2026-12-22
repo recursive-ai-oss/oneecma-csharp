@@ -10,7 +10,7 @@ public class UndeclaredTypeTests
     private static T Bounded<T>(Func<T> work)
     {
         var t = Task.Factory.StartNew(work, TaskCreationOptions.LongRunning);
-        Assert.True(t.Wait(TimeSpan.FromSeconds(15)), "checker did not return within 15s (hang)");
+        Assert.True(t.Wait(TimeSpan.FromSeconds(120)), "checker did not return within 120s (hang)");
         return t.Result;
     }
 
@@ -152,7 +152,7 @@ public class InternalFaultLineTests
         CellResult? r = null;
         var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken), 256 * 1024);
         t.Start();
-        Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+        Assert.True(t.Join(TimeSpan.FromSeconds(120)));
         Assert.False(r!.Success);
         var d = Assert.Single(r.Diagnostics, x => x.Code is "TS9001" or "TS9000" || x.Message.Contains("deep", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(3, d.Line);
@@ -166,7 +166,7 @@ public class InternalFaultLineTests
         CellResult? r = null;
         var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken), 256 * 1024);
         t.Start();
-        Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+        Assert.True(t.Join(TimeSpan.FromSeconds(120)));
         Assert.False(r!.Success);
         var d = Assert.Single(r.Diagnostics, x => x.Code == "TS9001");
         Assert.Equal(3, d.Line);

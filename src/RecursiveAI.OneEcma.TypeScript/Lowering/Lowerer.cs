@@ -158,7 +158,8 @@ internal sealed partial class Lowerer
                 into.Add(F.DoWhileStatement(Body(dw.Body), Lower(dw.Test), Sp(dw)));
                 return;
             case ReturnStatement rs:
-                into.Add(F.ReturnStatement(rs.Argument is null ? null : Lower(rs.Argument), Sp(rs)));
+                var returned = rs.Argument is null ? null : Lower(rs.Argument);
+                into.Add(F.ReturnStatement(_frame ? Returned(returned, Sp(rs)) : returned, Sp(rs)));
                 return;
             case BreakStatement bs:
                 into.Add(F.BreakStatement(bs.Label is null ? null : F.Identifier(bs.Label.Name, Sp(bs.Label)), Sp(bs)));

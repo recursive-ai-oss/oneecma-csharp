@@ -70,11 +70,27 @@ public static class TsLowering
     /// <summary>With host-stored fields: <c>f(this, name, thunk)</c>, called by the init method once per field.</summary>
     public const string FieldInitName = "__tsFieldInit";
 
-    /// <summary>With activations: <c>f(this)</c> starts an activation and returns the token the other functions take.</summary>
+    /// <summary>
+    /// With activations: <c>f(this)</c> starts an activation and returns the token the other functions take. For a method that
+    /// is not private or protected and has a fixed name it is <c>f(this, name)</c>.
+    /// </summary>
     public const string EnterName = "__tsEnter";
 
-    /// <summary>With activations: <c>f(token)</c> ends it.</summary>
+    /// <summary>With activations: <c>f(token)</c> ends it; it runs however the body is left.</summary>
     public const string LeaveName = "__tsLeave";
+
+    /// <summary>
+    /// With activations: <c>f(token, value)</c> sees the value of every <c>return</c> (and of an arrow's expression body) and
+    /// must return it unchanged. A <c>finally</c> can override an earlier return, so the value that counts is the last one seen
+    /// when <see cref="LeaveName"/> runs.
+    /// </summary>
+    public const string ReturnName = "__tsReturn";
+
+    /// <summary>
+    /// With activations: <c>f(token)</c> says an error is escaping a method that <see cref="EnterName"/> was given a name for,
+    /// after the method's own <c>catch</c> and <c>finally</c>. It is not given the error, which is rethrown as it is.
+    /// </summary>
+    public const string ThrowName = "__tsThrow";
 
     /// <summary>With activations: <c>f(token)</c> at the start of a <c>catch</c> or <c>finally</c> block, which a rejected await reaches without resuming.</summary>
     public const string ReenterName = "__tsReenter";

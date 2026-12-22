@@ -56,7 +56,15 @@ repl.DeclareHost("declare function fetchOrder(id: string): Promise<{ total: numb
 repl.DefineData("request", new Dictionary<string, object?> { ["id"] = "A-7" });   // typed from its shape
 ```
 
-An `ISymbolProvider` answers for types only the host knows while checking, such as the concrete class of a stored object.
+An `ISymbolProvider` answers for types only the host knows while checking, such as the concrete class of a stored object. A
+member only the provider knows can be read but not assigned (TS2540), and one that refines a declared member keeps the
+declared access rules. A literal key (`x["name"]`) follows the same rules as `x.name` when the provider answers for the name, or
+for receivers where `TreatsKeysAsMembers` is true.
+
+A cell may name, in annotations, any class, interface or enum outside the library that its bindings reach, so `let r: Result =
+job.run()` checks when only `job` was declared. A name two reachable types share is left out. `IsConstant` says whether a
+binding is constant, `TypeUniverse.BuiltInValueNames` lists the library's values, and `TypeStore.InstanceView` gives a host a
+distinct type object for one live receiver.
 
 Pass a `CallSiteResolver` to `LowerCell` to learn the type arguments of chosen calls (`ask<Answer>(...)`): lowering wraps the
 callee as `__s(site, callee)`, and the host defines `__s`.
@@ -114,8 +122,10 @@ sealed class AuditedModels : TypeScriptExtension
 }
 ```
 
-With `TracksActivations`, the host defines `TsLowering.EnterName`, `LeaveName`, `ReenterName`, `SuspendName`, `ResumeName` and
-`IterateName` as realm globals. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
+With `TracksActivations`, the host defines `TsLowering.EnterName`, `LeaveName`, `ReturnName`, `ThrowName`, `ReenterName`,
+`SuspendName`, `ResumeName` and `IterateName` as realm globals. Public methods with a fixed name pass it to `EnterName`, and
+call `ThrowName` when an error escapes them; every return value passes through `ReturnName`, so the host can see which value
+wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
 
 ## Syntax that is not supported

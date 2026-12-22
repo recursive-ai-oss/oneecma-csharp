@@ -408,6 +408,19 @@ public sealed partial class TypeStore
 
     // ---------- references ----------
 
+    /// <summary>
+    /// A distinct type object with the same members and declaration as <paramref name="type"/> (a class or interface instance
+    /// type), keeping its generic arguments, so a host can tell one live receiver from another during member lookup.
+    /// </summary>
+    public TypeSymbol InstanceView(TypeSymbol type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var view = Create(type.Kind);
+        view.BecomeCopyOf(type);
+        view.Target = type.Declaration;
+        return view;
+    }
+
     /// <summary>`Target&lt;args&gt;` for a generic interface or class. A non-generic declaration is returned as is.</summary>
     public TypeSymbol Reference(TypeSymbol target, IReadOnlyList<TypeSymbol> args)
     {

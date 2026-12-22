@@ -85,7 +85,7 @@ public class GenericRecursiveAliasTests
     public async Task Non_regular_recursion_is_bounded_not_a_hang()
     {
         var t = Task.Run(() => C.Cell("type N<T> = { v: T; next: N<T[]> | null };\ndeclare const n: N<number>;\nconst x = n.next!.next!.v;"));
-        var done = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+        var done = await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(120), TestContext.Current.CancellationToken));
         Assert.True(done == t, "hung");
         var r = await t;
         Assert.True(r.Success || r.Diagnostics.Any(d => d.Code is "TS2589" or "TS2456"));

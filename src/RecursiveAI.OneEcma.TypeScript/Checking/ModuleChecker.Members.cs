@@ -101,6 +101,13 @@ internal sealed partial class ModuleChecker
             var child = symbols.ResolveMember(ot, name, member);
             if (child is not null)
             {
+                // a refined member still has the access its class declared
+                if (member is not null)
+                {
+                    _memberOf[at] = member;
+                    CheckAccess(member, nameNode, name);
+                }
+
                 return child;
             }
         }
@@ -290,6 +297,19 @@ internal sealed partial class ModuleChecker
         return Store.Union(parts);
     }
 
+    // whether `x["name"]` goes by the rules of `x.name` because of the symbol provider
+    private bool IsMemberKey(TypeSymbol receiver, string name)
+    {
+        if (Session.Symbols is not { } symbols || receiver.Kind is not (TypeKind.Class or TypeKind.Interface))
+        {
+            return false;
+        }
+
+        var declared = Store.FindProperty(receiver, name);
+        return symbols.ResolveMember(receiver, name, declared) is not null
+            || (symbols.TreatsKeysAsMembers(receiver) && (declared is not null || Store.Apparent(receiver)?.StringIndex is null));
+    }
+
     private TypeSymbol ElementOf(TypeSymbol o, TypeSymbol i, ElementAccessExpression ea, TypeSymbol wholeObject, TypeSymbol wholeIndex)
     {
         if (o.IsError || i.IsError || o.Kind == TypeKind.Any)
@@ -300,6 +320,11 @@ internal sealed partial class ModuleChecker
         if (i.Kind == TypeKind.Any)
         {
             return Store.Any;
+        }
+
+        if (i.Kind == TypeKind.StringLiteral && IsMemberKey(o, (string)i.Value!))
+        {
+            return PropertyOf(o, (string)i.Value!, ea.Index, ea, write: false);
         }
 
         if (o.Kind == TypeKind.Tuple && i.Kind == TypeKind.NumberLiteral)

@@ -127,7 +127,7 @@ internal sealed partial class Lowerer
                     }
 
                     var (k, comp) = PropKey(md.Name);
-                    var fn = F.Function(null, LowerParams(md.Parameters), InstanceBody(md.Body, md.IsStatic, framed: true, asyncGen: md.IsAsync && md.IsGenerator), md.IsAsync, md.IsGenerator, false, Sp(md), false, _m.SignatureOf(md));
+                    var fn = F.Function(null, LowerParams(md.Parameters), InstanceBody(md.Body, md.IsStatic, framed: true, asyncGen: md.IsAsync && md.IsGenerator, method: PublicName(md)), md.IsAsync, md.IsGenerator, false, Sp(md), false, _m.SignatureOf(md));
                     into.Add(F.MethodDefinition(Es.ClassMemberKind.Method, k, comp, md.IsStatic, fn, Sp(md)));
                     return;
                 }
@@ -259,11 +259,20 @@ internal sealed partial class Lowerer
     private bool _asyncGen;   // the framed function is an async generator: its `yield*` delegates to async iterators
 
     private const string FrameVar = "__f";
+    private const string CaughtVar = "__caught";
+
+    private static string? PublicName(MethodDeclaration method) => (method.Modifiers & (Modifiers.Private | Modifiers.Protected)) != 0
+        ? null
+        : method.Name switch { Identifier id => id.Name, LiteralExpression literal => literal.Value, _ => null };
+
+    // inside an activation every returned value passes through the host, which hands it back
+    private static Es.CallExpression Returned(Es.Expression? value, Span span) =>
+        Rt(TsLowering.ReturnName, span, F.Identifier(FrameVar, span), value ?? F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, span), span));
 
     private static Es.CallExpression Rt(string name, Span span, params Es.Node[] args) => F.CallExpression(F.Identifier(name, span), args, false, span);
 
     /// <summary>Body of an instance method or setter of a tracked class, wrapped in an activation; any other body lowers unchanged.</summary>
-    private Es.BlockStatement InstanceBody(Block body, bool isStatic, bool framed, bool asyncGen = false)
+    private Es.BlockStatement InstanceBody(Block body, bool isStatic, bool framed, bool asyncGen = false, string? method = null)
     {
         if (_instrumentation is not { TracksActivations: true } || isStatic)
         {
@@ -276,7 +285,7 @@ internal sealed partial class Lowerer
         _asyncGen = asyncGen;
         try
         {
-            return framed ? Framed(LowerList(body.Statements), Sp(body)) : LowerBlock(body);
+            return framed ? Framed(LowerList(body.Statements), Sp(body), method) : LowerBlock(body);
         }
         finally
         {
@@ -284,11 +293,19 @@ internal sealed partial class Lowerer
         }
     }
 
-    private static Es.BlockStatement Framed(List<Es.Node> statements, Span span)
+    private static Es.BlockStatement Framed(List<Es.Node> statements, Span span, string? method = null)
     {
-        var enter = F.VariableDeclaration(Es.VarKind.Const, [F.VariableDeclarator(F.Identifier(FrameVar, span), Rt(TsLowering.EnterName, span, F.ThisExpression(span)), span)], span);
+        var enter = F.VariableDeclaration(Es.VarKind.Const, [F.VariableDeclarator(F.Identifier(FrameVar, span), method is null
+            ? Rt(TsLowering.EnterName, span, F.ThisExpression(span))
+            : Rt(TsLowering.EnterName, span, F.ThisExpression(span), F.StringLiteral(method, span)), span)], span);
         var leave = F.BlockStatement([F.ExpressionStatement(Rt(TsLowering.LeaveName, span, F.Identifier(FrameVar, span)), null, span)], span);
-        return F.BlockStatement([enter, F.TryStatement(F.BlockStatement(statements, span), null, leave, span)], span);
+
+        // an observed method reports an error that gets past its own handlers, and rethrows it untouched
+        var failed = method is null ? null : F.CatchClause(F.Identifier(CaughtVar, span), F.BlockStatement([
+            F.ExpressionStatement(Rt(TsLowering.ThrowName, span, F.Identifier(FrameVar, span)), null, span),
+            F.ThrowStatement(F.Identifier(CaughtVar, span), span),
+        ], span), span);
+        return F.BlockStatement([enter, F.TryStatement(F.BlockStatement(statements, span), failed, leave, span)], span);
     }
 
     private static Es.ExpressionStatement ReenterStatement(Span span) => F.ExpressionStatement(Rt(TsLowering.ReenterName, span, F.Identifier(FrameVar, span)), null, span);

@@ -14,6 +14,13 @@ public interface ISymbolProvider
     /// declared one. <paramref name="declared"/> is the declared member, or null when the type has none of that name.
     /// </summary>
     TypeSymbol? ResolveMember(TypeSymbol owner, string memberName, MemberSymbol? declared);
+
+    /// <summary>
+    /// Whether <c>x["name"]</c> on a value of this class or interface is checked exactly like <c>x.name</c>: a missing name is an
+    /// error (unless there is a string index signature) and declared access applies. Names <see cref="ResolveMember"/> answers for
+    /// are checked that way regardless.
+    /// </summary>
+    bool TreatsKeysAsMembers(TypeSymbol owner) => false;
 }
 
 /// <summary>Where imported modules come from: files, a database, or anything else that has source text by path.</summary>
@@ -119,11 +126,21 @@ public sealed class TypeUniverse
         Lib = new ModuleChecker(session, file, "lib", isLib: true, isCell: false);
         Lib.Bind();
         GlobalScope = Lib.ModuleScope;
+        // taken now, before a host adds globals of its own; marker decorators are not values a script can use
+        BuiltInValueNames = GlobalScope.Symbols.Where(pair => pair.Value.HasValueFacet).Select(pair => pair.Key)
+            .Where(name => !Extension.LinkMarkers.Contains(name) && !Extension.TransientMarkers.Contains(name))
+            .Order(StringComparer.Ordinal).ToArray();
         Store.GlobalType = name => GlobalScope.LookupType(name)?.GetDeclaredType();
     }
 
     /// <summary>What the host adds to plain TypeScript.</summary>
     public TypeScriptExtension Extension { get; }
+
+    /// <summary>
+    /// Names of the values the built-in library declares, the extension's global declarations included (but not its marker
+    /// decorators, DOM declarations or globals added with <see cref="DefineGlobal"/>), in ordinal order.
+    /// </summary>
+    public IReadOnlyList<string> BuiltInValueNames { get; }
 
     /// <summary>Creates and relates the types of this universe.</summary>
     public TypeStore Store { get; }
@@ -262,6 +279,9 @@ public sealed class ReplEnvironment
     private readonly IModuleHost? _host;
     private ISymbolProvider? _symbols;
     private readonly Scope _scope;
+
+    // type names reachable from the bindings, rebuilt before every check; a child of the globals, so the cell and its predecessors shadow them
+    private readonly Scope _reachable;
     private int _cellCounter;
 
     /// <summary>
@@ -276,7 +296,8 @@ public sealed class ReplEnvironment
         _universe = universe;
         _host = modules;
         _symbols = symbols;
-        _scope = new Scope(universe.GlobalScope, isFunction: true);
+        _reachable = new Scope(universe.GlobalScope);
+        _scope = new Scope(_reachable, isFunction: true);
     }
 
     /// <summary>Replaces the provider that cells resolve host types through.</summary>
@@ -309,6 +330,130 @@ public sealed class ReplEnvironment
         var sym = new Sym(name, SymKind.Global, null) { HasValue = true, IsConst = isConst, Doc = doc ?? DocInfo.Empty };
         sym.SetValueType(type);
         _scope.Symbols[name] = sym;
+    }
+
+    /// <summary>Whether <paramref name="name"/> is bound in the REPL scope as a constant.</summary>
+    public bool IsConstant(string name)
+    {
+        lock (_universe.Gate)
+        {
+            return _scope.Symbols.TryGetValue(name, out var symbol) && symbol.IsConst;
+        }
+    }
+
+    /// <summary>
+    /// Lets a cell name, in annotations, the classes, interfaces and enums outside the library that its bindings reach through
+    /// public members, signatures and type arguments. A name two different types share is left out.
+    /// </summary>
+    private void BindReachableTypes()
+    {
+        var found = new Dictionary<string, TypeSymbol?>(StringComparer.Ordinal);
+        var best = new Dictionary<int, int>();
+        void Visit(TypeSymbol? t, int depth)
+        {
+            DeepSource.Check();
+            if (t is null || t.IsError || depth > 4 || (best.TryGetValue(t.Id, out var seen) && seen <= depth))
+            {
+                return;
+            }
+
+            best[t.Id] = depth;
+            if (t.InstanceType is { } instance)
+            {
+                Visit(instance, depth);
+                return;
+            }
+
+            switch (t.Kind)
+            {
+                case TypeKind.Union or TypeKind.Intersection or TypeKind.Tuple:
+                    foreach (var part in t.Types)
+                    {
+                        Visit(part, depth);
+                    }
+
+                    break;
+                case TypeKind.Class or TypeKind.Interface or TypeKind.Enum:
+                    var declaration = t.Target ?? t;
+                    foreach (var argument in t.TypeArguments)
+                    {
+                        Visit(argument, depth);
+                    }
+
+                    if (declaration.ModulePath == "lib" || declaration.Name is not { } name)
+                    {
+                        break;
+                    }
+
+                    if (!found.TryGetValue(name, out var other))
+                    {
+                        found[name] = declaration;
+                    }
+                    else if (!ReferenceEquals(other, declaration))
+                    {
+                        found[name] = null;
+                    }
+
+                    if (declaration.Kind != TypeKind.Enum)
+                    {
+                        foreach (var baseType in declaration.BaseTypes)
+                        {
+                            Visit(baseType, depth);
+                        }
+
+                        Members(declaration, depth);
+                    }
+
+                    break;
+                case TypeKind.Object:
+                    foreach (var signature in t.CallSignatures)
+                    {
+                        foreach (var parameter in signature.Parameters)
+                        {
+                            Visit(parameter.Type, depth + 1);
+                        }
+
+                        Visit(signature.ReturnType, depth + 1);
+                    }
+
+                    Members(t, depth);
+                    foreach (var argument in t.TypeArguments)
+                    {
+                        Visit(argument, depth);
+                    }
+
+                    break;
+            }
+        }
+
+        void Members(TypeSymbol t, int depth)
+        {
+            foreach (var member in t.Members.Values.Where(m => m.Access == AccessLevel.Public && !m.IsPrivateName))
+            {
+                Visit(member.Type, depth + 1);
+            }
+        }
+
+        foreach (var symbol in _scope.Symbols.Values.ToList())
+        {
+            if (symbol.HasValueFacet)
+            {
+                Visit(symbol.GetValueType(), 0);
+            }
+        }
+
+        _reachable.Symbols.Clear();
+        foreach (var (name, declaration) in found)
+        {
+            if (declaration is null || _universe.GlobalScope.LookupType(name) is not null)
+            {
+                continue;
+            }
+
+            var symbol = new Sym(name, SymKind.Global, null) { HasType = true };
+            symbol.SetDeclaredType(declaration);
+            _reachable.Symbols[name] = symbol;
+        }
     }
 
     /// <summary>Names currently bound in the REPL scope with their value types (host globals and committed declarations).</summary>
@@ -349,6 +494,7 @@ public sealed class ReplEnvironment
         TypeSymbol? result = null;
         try
         {
+            BindReachableTypes();
             m.Bind(_scope);
             m.CheckFile();
             if (module.Success)

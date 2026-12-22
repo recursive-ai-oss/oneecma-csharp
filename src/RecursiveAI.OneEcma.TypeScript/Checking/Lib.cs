@@ -40,6 +40,7 @@ internal static class LibSource
           create(o: object | null): any;
           defineProperty<T>(o: T, p: PropertyKey, attributes: PropertyDescriptor): T;
           getOwnPropertyNames(o: any): string[];
+          getOwnPropertyDescriptor(o: any, p: PropertyKey): PropertyDescriptor | undefined;
           is(value1: any, value2: any): boolean;
         }
         declare var Object: ObjectConstructor;
@@ -135,7 +136,7 @@ internal static class LibSource
         interface Math {
           readonly E: number; readonly LN10: number; readonly LN2: number; readonly LOG10E: number; readonly LOG2E: number; readonly PI: number; readonly SQRT1_2: number; readonly SQRT2: number;
           abs(x: number): number; acos(x: number): number; asin(x: number): number; atan(x: number): number; atan2(y: number, x: number): number; ceil(x: number): number; cos(x: number): number;
-          exp(x: number): number; floor(x: number): number; log(x: number): number; log10(x: number): number; log2(x: number): number; max(...values: number[]): number; min(...values: number[]): number;
+          exp(x: number): number; floor(x: number): number; imul(x: number, y: number): number; log(x: number): number; log10(x: number): number; log2(x: number): number; max(...values: number[]): number; min(...values: number[]): number;
           pow(x: number, y: number): number; random(): number; round(x: number): number; sign(x: number): number; sin(x: number): number; sqrt(x: number): number; tan(x: number): number; trunc(x: number): number; cbrt(x: number): number; hypot(...values: number[]): number;
         }
         declare var Math: Math;
@@ -148,7 +149,7 @@ internal static class LibSource
 
         interface Date {
           getTime(): number; getFullYear(): number; getMonth(): number; getDate(): number; getDay(): number; getHours(): number; getMinutes(): number; getSeconds(): number; getMilliseconds(): number;
-          getUTCFullYear(): number; getUTCMonth(): number; getUTCDate(): number; getUTCHours(): number; getUTCMinutes(): number; getUTCSeconds(): number;
+          getUTCFullYear(): number; getUTCMonth(): number; getUTCDate(): number; getUTCDay(): number; getUTCHours(): number; getUTCMinutes(): number; getUTCSeconds(): number;
           setTime(time: number): number; toISOString(): string; toJSON(key?: any): string; toString(): string; toDateString(): string; toLocaleDateString(locales?: string, options?: object): string; toLocaleTimeString(locales?: string, options?: object): string; toLocaleString(locales?: string, options?: object): string; valueOf(): number;
         }
         interface DateConstructor { new (): Date; new (value: number | string | Date): Date; new (year: number, monthIndex: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): Date; (): string; now(): number; parse(s: string): number; UTC(year: number, monthIndex?: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number): number; }

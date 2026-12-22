@@ -311,10 +311,10 @@ internal sealed partial class ModuleChecker
         string name = MemberName(m.Property);
         var member = Store.FindProperty(ot, name);
         TypeSymbol declared;
-        if (member is null && Session.Symbols?.ResolveMember(ot, name, null) is { } provided)
+        if (member is null && Session.Symbols?.ResolveMember(ot, name, null) is not null)
         {
-            declared = provided;
-            member = null;
+            Err("TS2540", $"Cannot assign to '{name}' because it is a read-only property.", m.Property);
+            return;
         }
         else if (member is null)
         {
@@ -356,6 +356,14 @@ internal sealed partial class ModuleChecker
         }
     }
 
+    private void CheckAccessIfMemberKey(TypeSymbol receiver, MemberSymbol member, ElementAccessExpression ea)
+    {
+        if (IsMemberKey(receiver, member.Name))
+        {
+            CheckAccess(member, ea.Index, member.Name);
+        }
+    }
+
     private void CheckElementWrite(ElementAccessExpression ea, TypeSymbol? value, Node rhs)
     {
         var ot = CheckExpr(ea.Object, null);
@@ -380,7 +388,22 @@ internal sealed partial class ModuleChecker
             }
 
             _memberOf[ea] = member;
+            CheckAccessIfMemberKey(ot, member, ea);
             CheckFieldOwnership(ea, member);
+        }
+        else if (idx.Kind == TypeKind.StringLiteral && IsMemberKey(ot, (string)idx.Value!))
+        {
+            var name = (string)idx.Value!;
+            if (Session.Symbols!.ResolveMember(ot, name, null) is not null)
+            {
+                Err("TS2540", $"Cannot assign to '{name}' because it is a read-only property.", ea.Index);
+            }
+            else
+            {
+                ReportMissingProperty(ot, name, ea.Index);
+            }
+
+            return;
         }
         else
         {

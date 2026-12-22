@@ -181,7 +181,7 @@ internal sealed partial class Lowerer
             var span = Sp(af);
             Es.Node body = af.Body is Block block
                 ? Framed(LowerList(block.Statements), Sp(block))
-                : Framed([F.ReturnStatement(Lower((Expression)af.Body), span)], span);
+                : Framed([F.ReturnStatement(Returned(Lower((Expression)af.Body), span), span)], span);
             return F.Function(null, LowerParams(af.Parameters), body, af.IsAsync, false, true, span, false, _m.SignatureOf(af));
         }
         finally
