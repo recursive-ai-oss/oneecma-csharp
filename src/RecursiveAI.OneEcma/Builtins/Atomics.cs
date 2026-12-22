@@ -416,7 +416,7 @@ internal static class AtomicsBuiltin
                 while (!waiter.Notified)
                 {
                     // Termination, cancellation and the wall clock end a blocked wait like any other run.
-                    agent.CheckInterrupts();
+                    agent.CheckInterrupts(waiting: true);
                     double left = waiter.Deadline - agent.PollClock();
                     if (left <= 0)
                     {
