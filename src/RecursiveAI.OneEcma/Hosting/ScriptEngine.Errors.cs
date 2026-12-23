@@ -29,6 +29,7 @@ public sealed partial class ScriptEngine
         {
             frames = Guard(() => _agent.CaptureFrames(max, null, applySourceMaps), default);
         }
+
         // The native function on top is the host function that asks; under a guard it is the built-in making the change.
         if (frames.Count > 0 && frames[0].IsNative && !_agent.AskingGuard)
         {

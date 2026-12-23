@@ -38,7 +38,7 @@ public enum JsMutationKind
     /// <summary>A <c>Date</c> gets a new time value. No key.</summary>
     SetTime,
 
-    /// <summary><c>RegExp.prototype.compile</c> (or the constructor's initialization) replaces a <c>RegExp</c>'s pattern. No key.</summary>
+    /// <summary><c>RegExp.prototype.compile</c> replaces a <c>RegExp</c>'s pattern. No key.</summary>
     Recompile,
 }
 
