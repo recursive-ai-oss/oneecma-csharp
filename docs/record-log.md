@@ -14,7 +14,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Clock` (4) | `IJsHost.CurrentTimeMs` | kind byte; 0 = zigzag varint difference from the previous reading, 1 = raw double |
 | `Mono` (5) | `IJsHost.MonotonicMs` read by script (`performance.now`) | double. Limit polling is not recorded: how often it runs depends on fuel, not on the script. |
 | `Random` (6) | `IJsHost.NextRandom` | double |
-| `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale` | string |
+| `ZoneId` (7), `Locale` (8) | first read of `TimeZoneId`, `DefaultLocale`, and the first read of each after a `HostDefaultsChanged` operation | string |
 | `ZoneTransition` (40) | `TryGetTimeZoneTransition` | flags byte (1 known, 2 has a transition), then the transition instant as a double when flagged |
 | `ZoneOffset` (9) | `TryGetTimeZoneOffset` | zigzag varint offset in ms, flags byte (1 known, 2 daylight) |
 | `Resolve` (10) | a module load request finished before `HostLoadImportedModule` returned (the default host's `ResolveModule` is one) | the load outcome: a kind byte, then its fields. 0 not found; 1 source (id, source text); 2 JSON module (id, JSON text); 3 synthetic module (id, count, then name and value per export); 4 failed (error kind, message); 5 failed with a value; 6 not data (the log is marked not replayable); 7 a module built as a syntax tree (id, the tree's number in the log's tree list). Kinds 0 and 1 are the original `ResolveModule` payload |
@@ -94,6 +94,7 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | WriteBytes (19) | `JsRealm.WriteBytes`; a host function's writable span, logged when the function ends (below) | object, offset, bytes |
 | Detach (20) | `JsRealm.Detach` | buffer, detach key |
 | ReleaseRealm (21) | `ScriptEngine.ReleaseRealm` | none (the event's realm number is the realm released) |
+| HostDefaultsChanged (22) | `ScriptEngine.ReloadHostDefaults` | none (it applies to every realm; the event's realm number is 0) |
 
 Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
 discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.

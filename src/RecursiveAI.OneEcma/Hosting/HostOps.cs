@@ -36,6 +36,9 @@ internal enum OpKind : byte
 
     /// <summary><see cref="ScriptEngine.ReleaseRealm"/>; the event's realm number is the realm released.</summary>
     ReleaseRealm,
+
+    /// <summary><see cref="ScriptEngine.ReloadHostDefaults"/>: no operands.</summary>
+    HostDefaultsChanged,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -81,7 +84,7 @@ internal static class OpCodec
         OpKind.OwnKeys => "AF",
         OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum => "A",
         OpKind.Eval => "12",
-        OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm => string.Empty,
+        OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm or OpKind.HostDefaultsChanged => string.Empty,
         OpKind.PromiseResolve or OpKind.PromiseReject or OpKind.Detach => "AB",
         OpKind.WriteBytes => "AY",
         _ => throw new FormatException("Unknown operation " + (byte)k + " in the record log."),
@@ -309,6 +312,9 @@ public sealed partial class ScriptEngine
 
             case OpKind.ReleaseRealm:
                 Release(RealmAt(a.Realm));
+                return default;
+            case OpKind.HostDefaultsChanged:
+                ((LoggedHost)_agent.Host).ForgetDefaults();
                 return default;
             case OpKind.WriteBytes:
                 HostBuffers.Write(Target(a), a.Offset, a.Data.Span);

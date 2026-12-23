@@ -96,6 +96,31 @@ public sealed partial class ScriptEngine
         }
     }
 
+    /// <summary>
+    /// Tells the engine that <see cref="IJsHost.TimeZoneId"/> or <see cref="IJsHost.DefaultLocale"/> may now answer differently.
+    /// The engine reads each when script first needs it and keeps the answer; after this call it asks again at the next use, in every
+    /// realm. A host that never calls this keeps the first answers for the life of the engine.
+    /// <para>
+    /// From then on <c>Date</c> (objects made earlier too, since a date holds only an instant), <c>Temporal.Now</c>, the
+    /// <c>toLocale*</c> methods and newly made <c>Intl</c> objects use the new values. What fixed a zone or locale when it was made, such
+    /// as an <c>Intl.DateTimeFormat</c> (ECMA-402 11.1.2) or a <c>Temporal.ZonedDateTime</c>, keeps it.
+    /// </para>
+    /// <para>
+    /// Call it between calls into the engine, or from a host function, where the running script sees the new values at its next use.
+    /// It runs no script and no jobs. It is an operation of the record log, so a replay changes over at the same point; the replay reads
+    /// the values from the log. Called while script runs from code that is not a host function (a job callback, a promise reaction, an
+    /// <see cref="IJsHost"/> member), it takes effect but the run can no longer be replayed.
+    /// </para>
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The engine is in use on another thread, or the caller is the job context hook.</exception>
+    /// <exception cref="JsLimitException">The engine was interrupted or one of its limits is already spent, as for any call into it.</exception>
+    public void ReloadHostDefaults()
+    {
+        // A refused call must leave no trace in the log.
+        CheckThread();
+        HostOp(OpKind.HostDefaultsChanged, new OpArgs());
+    }
+
     internal void BeginHostOperation() => _pendingHostOps++;
 
     internal void EndHostOperation() => _pendingHostOps--;

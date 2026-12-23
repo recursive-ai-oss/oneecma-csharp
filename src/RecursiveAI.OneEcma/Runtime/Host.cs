@@ -66,10 +66,16 @@ public interface IJsHost
     /// <summary>A value in [0, 1) for Math.random.</summary>
     double NextRandom();
 
-    /// <summary>The BCP 47 tag used when a locale is not given.</summary>
+    /// <summary>
+    /// The BCP 47 tag used when a locale is not given. The engine keeps the first answer until the host calls
+    /// <see cref="ScriptEngine.ReloadHostDefaults"/>.
+    /// </summary>
     string DefaultLocale { get; }
 
-    /// <summary>The IANA time zone id used for local time.</summary>
+    /// <summary>
+    /// The IANA time zone id used for local time. The engine keeps the first answer until the host calls
+    /// <see cref="ScriptEngine.ReloadHostDefaults"/>.
+    /// </summary>
     string TimeZoneId { get; }
 
     /// <summary>
