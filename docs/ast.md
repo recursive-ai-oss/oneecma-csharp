@@ -13,7 +13,7 @@ It never throws for malformed input; every problem is a `Diagnostic`. `ParseOpti
 | `Goal` | `Script` | `Script`, `Module` (always strict, top-level `await`) or `Eval` |
 | `Strict` | false | start in strict mode |
 | `FileName` | `<anonymous>` | name shown in reports |
-| `MaxDepth` | 4096 | nesting limit; exceeding it reports `depth-limit` and stops |
+| `MaxDepth` | 4096 | nesting limit, in parser levels: most constructs use more than one each (see [Limits](#limits-and-hostile-input)); exceeding it reports `depth-limit` and stops |
 | `MaxErrors` | 100 | parsing stops after this many errors |
 | `AllowReturnOutsideFunction`, `AllowNewTarget`, `AllowSuperProperty`, `AllowSuperCall`, `InClassFieldInitializer`, `PrivateNames` | off | context for direct `eval` code and hosts that wrap source in a function body |
 | `RegExpValidator` | the engine's `RegExpValidator.ValidateLiteral` | `(body, flags, bodyStart) -> IReadOnlyList<RegExpDiagnostic>`: problems with source-offset spans, empty when valid; the first becomes the SyntaxError (headline = its V8 message, span = its token); null accepts all patterns |
@@ -93,6 +93,9 @@ duplicates rules, `for (var x = 1 in y)` (sloppy), labelled function declaration
   the calling thread's stack nearly full starts again on a thread with a 32 MB stack while the caller waits. What loads,
   and what a replay does, therefore does not depend on how much stack the host had left. Where there are no threads
   (browser and WASI) the calling thread's stack is the bound.
+- `MaxDepth` counts the parser's own levels, not brackets. A block, an `if`, a unary operator or a link of a conditional chain uses one; a
+  parenthesis, a call argument, an array, an arrow function or a template substitution uses two; an object literal in parentheses uses four and a
+  function expression that is called on the spot six. At the default, about 4,090 nested blocks fit, 2,046 parentheses and 682 such functions.
 - Reaching `MaxDepth`, or running out of the large stack, reports the `depth-limit` diagnostic ("Maximum nesting depth
   exceeded") and ends the parse. A compile that runs out of the large stack (a chain of many thousands of calls, which
   the parser reads in a loop) throws the RangeError "Maximum call stack size exceeded". Tested with 100,000 nested `(`,
