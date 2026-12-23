@@ -78,7 +78,7 @@ tools/bench-inputs/profile.sh crypto vue            # perf self time of this eng
 **Method** (`bench/OneEcma.Shootout`):
 
 - Each workload is one plain script, assembled from the fetched files and a small driver, so every engine runs the same text. Each engine runs it in its own process with `TZ=UTC`.
-- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks. A failure or a timeout (45 s per process here) is a row saying so.
+- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks, which for `zlib` check nothing about its result. A failure or a timeout (45 s per process here) is a row saying so.
 - *Cold* is engine creation, load and the first run, inside a fresh process: the median of 3 processes. It includes the runtime compiling the engine itself, and excludes process start.
 - *Steady* is the median run in one long-lived engine after at least 2 runs and 2 s of warm-up, measured for 3 s (at least 3 runs).
 - This engine runs in fast mode with recording on (the default) and its fuel and allocation limits lifted, because both are totals over the engine's lifetime. Jint runs with its defaults. `node-jitless` is Node with `--jitless`: a mature pure interpreter.
@@ -87,7 +87,9 @@ tools/bench-inputs/profile.sh crypto vue            # perf self time of this eng
 
 **This run:** the 1.4.0 release candidate before that fix, AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux x64, nothing else running; .NET SDK 10.0.403 / runtime 10.0.14, Jint 4.17.0, Node v24.22.1.
 
-In the geometric mean this engine takes 0.51 of Jint's time for the first run and 0.31 once warm. Node, which compiles to machine code in several tiers, is about 19 times faster in both. **`zlib` is the exception:** this engine is much slower than Jint on it, 10.1 s against 2.1 s for the first run and 9.6 s against 1.3 s warm.
+In the geometric mean this engine takes 0.47 of Jint's time for the first run and 0.28 once warm, over the 27 programs both complete. Node, which compiles to machine code in several tiers, is about 19 times faster in both.
+
+**Jint has no valid `zlib` row.** It ends that program early and without an error, after 124 thousand loop turns where Node and this engine both run 30.7 million (counted with counters added to the program). The program's output is discarded and its own checks don't notice, so the runner reported success. An earlier version of this page took Jint's time as real and called this engine slower on `zlib`.
 
 **Cold: engine creation, load and first run (ms)**
 
@@ -106,7 +108,7 @@ In the geometric mean this engine takes 0.51 of Jint's time for the first run an
 | gameboy | 62.2 | 269.9 | 2569.1 | 1063.3 |
 | code-load | 5.7 | 6.2 | 232.1 | 184.4 |
 | box2d | 39.7 | 84.3 | 1166.5 | 374.8 |
-| zlib | 169.8 | 4898.1 | 2132.4 | 10131.5 |
+| zlib | 169.8 | 4898.1 | incomplete | 10131.5 |
 | typescript | 290.0 | 744.8 | 5720.8 | 2559.8 |
 | lodash | 22.2 | 32.7 | 913.7 | 371.6 |
 | moment | 17.8 | 27.7 | 859.1 | 337.8 |
@@ -122,7 +124,7 @@ In the geometric mean this engine takes 0.51 of Jint's time for the first run an
 | react-ssr | 11.4 | 13.7 | 432.6 | 232.3 |
 | data-grid | 19.1 | 24.9 | 804.0 | 328.2 |
 
-Geometric mean, oneecma / other: node 19.27 (28 rows); node-jitless 9.40 (28 rows); jint 0.51 (28 rows);
+Geometric mean, oneecma / other: node 19.27 (28 rows); node-jitless 9.40 (28 rows); jint 0.47 (27 rows);
 
 **Steady state: median run in a warmed, long-lived engine (ms)**
 
@@ -141,7 +143,7 @@ Geometric mean, oneecma / other: node 19.27 (28 rows); node-jitless 9.40 (28 row
 | gameboy | 14.59 | 184.54 | 1229.04 | 275.17 |
 | code-load | 2.76 | 2.74 | 5.32 | 3.17 |
 | box2d | 2.43 | 67.50 | 396.35 | 71.76 |
-| zlib | 90.57 | 4629.78 | 1298.49 | 9643.17 |
+| zlib | 90.57 | 4629.78 | incomplete | 9643.17 |
 | typescript | 124.56 | 687.55 | 5019.10 | 1586.17 |
 | lodash | 2.65 | 18.18 | 177.99 | 41.70 |
 | moment | 3.73 | 16.68 | 136.63 | 47.77 |
@@ -157,7 +159,7 @@ Geometric mean, oneecma / other: node 19.27 (28 rows); node-jitless 9.40 (28 row
 | react-ssr | 0.54 | 5.35 | 45.04 | 12.76 |
 | data-grid | 3.35 | 13.25 | 109.86 | 47.24 |
 
-Geometric mean, oneecma / other: node 19.19 (28 rows); node-jitless 2.07 (28 rows); jint 0.31 (28 rows);
+Geometric mean, oneecma / other: node 19.19 (28 rows); node-jitless 2.07 (28 rows); jint 0.28 (27 rows);
 
 **Peak resident memory (MB)**
 
@@ -176,7 +178,7 @@ Geometric mean, oneecma / other: node 19.19 (28 rows); node-jitless 2.07 (28 row
 | gameboy | 265 | 154 | 162 | 164 |
 | code-load | 742 | 733 | 581 | 380 |
 | box2d | 201 | 202 | 126 | 142 |
-| zlib | 97 | 97 | 129 | 95 |
+| zlib | 97 | 97 | incomplete | 95 |
 | typescript | 503 | 308 | 580 | 555 |
 | lodash | 200 | 116 | 152 | 150 |
 | moment | 126 | 118 | 128 | 139 |
@@ -192,7 +194,7 @@ Geometric mean, oneecma / other: node 19.19 (28 rows); node-jitless 2.07 (28 row
 | react-ssr | 191 | 174 | 141 | 154 |
 | data-grid | 197 | 183 | 141 | 129 |
 
-Geometric mean, oneecma / other: node 0.91 (28 rows); node-jitless 1.10 (28 rows); jint 0.96 (28 rows);
+Geometric mean, oneecma / other: node 0.91 (28 rows); node-jitless 1.10 (28 rows); jint 0.97 (27 rows);
 
 **Allocated per steady run (MB)**
 
@@ -211,7 +213,7 @@ Geometric mean, oneecma / other: node 0.91 (28 rows); node-jitless 1.10 (28 rows
 | gameboy | 332.73 | 13.86 |
 | code-load | 5.01 | 4.35 |
 | box2d | 132.45 | 7.15 |
-| zlib | 1190.68 | 0.33 |
+| zlib | incomplete | 0.33 |
 | typescript | 614.41 | 173.77 |
 | lodash | 33.03 | 15.33 |
 | moment | 37.82 | 18.16 |
@@ -227,7 +229,7 @@ Geometric mean, oneecma / other: node 0.91 (28 rows); node-jitless 1.10 (28 rows
 | react-ssr | 12.16 | 4.42 |
 | data-grid | 42.37 | 25.57 |
 
-Geometric mean, oneecma / other: jint 0.11 (28 rows);
+Geometric mean, oneecma / other: jint 0.13 (27 rows);
 
 **Garbage collection pauses in steady state (% of time)**
 
@@ -246,7 +248,7 @@ Geometric mean, oneecma / other: jint 0.11 (28 rows);
 | gameboy | 0 | 0 |
 | code-load | 43 | 20 |
 | box2d | 3 | 0 |
-| zlib | 0 | 0 |
+| zlib | incomplete | 0 |
 | typescript | 7 | 13 |
 | lodash | 4 | 7 |
 | moment | 0 | 1 |
@@ -262,7 +264,7 @@ Geometric mean, oneecma / other: jint 0.11 (28 rows);
 | react-ssr | 3 | 1 |
 | data-grid | 10 | 9 |
 
-Geometric mean, oneecma / other: jint 0.84 (23 rows);
+Geometric mean, oneecma / other: jint 1.04 (15 rows);
 
 ### Where the time went before the compiled tier (indicative)
 
