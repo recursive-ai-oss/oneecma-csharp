@@ -712,6 +712,11 @@ internal static partial class Explain
             d.PrimaryLabel = "`" + name + "` is a class and needs `new`";
             d.Help.Add("write `new " + name + "(...)`");
         }
+        else if (headline == "Class constructors cannot be invoked without 'new'")
+        {
+            d.PrimaryLabel = "this is a class and needs `new`";
+            d.Help.Add("put `new` before the call");
+        }
         else if (headline.EndsWith(" is not a constructor", StringComparison.Ordinal))
         {
             NotAConstructor(d, frame, trace, headline[..^" is not a constructor".Length], expr);
