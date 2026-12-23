@@ -48,6 +48,7 @@ public class WeakCollectionPolicyTests
         var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
         e.Evaluate(Make, "a.js", Ct);
         e.RunJobs(Ct);
+        GC.Collect(); // a point collects the young generations only, which can leave a target that a dead older object names
         Assert.Equal("true,true", e.ToDisplayString(e.Evaluate("[r.deref() === undefined, k.deref() === held].join()", "c.js", Ct)));
     }
 
@@ -89,6 +90,7 @@ public class WeakCollectionPolicyTests
         var e = new ScriptEngine(new ScriptEngineOptions { Host = new EagerHost() });
         e.Evaluate(Make, "a.js", Ct);
         e.RunJobs(Ct);
+        GC.Collect(); // a point collects the young generations only, which can leave a target that a dead older object names
         string original = e.ToDisplayString(e.Evaluate("[r.deref() === undefined, k.deref() === held].join()", "c.js", Ct));
         Assert.Equal("true,true", original);
         Assert.True(e.RecordLog.IsReplayable);
