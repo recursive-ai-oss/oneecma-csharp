@@ -402,7 +402,7 @@ internal static partial class Builtins
 
     private sealed class JsWeakMap : JsObject
     {
-        internal readonly ConditionalWeakTable<object, WeakValue> Table = new();
+        internal readonly WeakKeyTable<WeakValue> Table = new();
 
         internal JsWeakMap(JsObject? proto)
             : base(proto)
@@ -414,7 +414,7 @@ internal static partial class Builtins
 
     private sealed class JsWeakSet : JsObject
     {
-        internal readonly ConditionalWeakTable<object, WeakValue> Table = new();
+        internal readonly WeakKeyTable<WeakValue> Table = new();
 
         internal JsWeakSet(JsObject? proto)
             : base(proto)

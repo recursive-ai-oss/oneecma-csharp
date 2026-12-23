@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **`ScriptEngine.ReleaseWrappers`.** A .NET object that was wrapped keeps its whole engine in memory for as long as the object lives. Call this when done with an engine that wrapped objects which outlive it.
 - **A host can say that the time zone or default locale changed.** `ScriptEngine.ReloadHostDefaults` makes the engine ask `IJsHost.TimeZoneId` and `IJsHost.DefaultLocale` again at their next use, so `Date` (old objects too), `Temporal.Now` and new `Intl` objects follow the user's setting. It is logged, and a replay changes over at the same point (operation 22, additive).
 - **Object guards.** `JsRealm.GuardObject(obj, guard)` asks the host before script changes the object: its properties, prototype and extensibility by every route, the entries of a `Map`, `Set`, `WeakMap` or `WeakSet`, a `Date`'s time and a `RegExp`'s pattern. A change the guard refuses by throwing is not made, and script gets the error. Objects without a guard cost nothing, and a run with refusals replays exactly (record log tag 42, operation 23, additive). Buffer contents are not covered. See `docs/host-api.md`.
 - **Where a value was thrown.** `JsException.ThrowSite` gives the file, line, column and span where an exception left script, for thrown
@@ -27,6 +28,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Large bundles load faster.** Compiling a scope with thousands of declarations, as a bundle's wrapper function has, took time quadratic in their number; finding line starts and checking a logged source for lone surrogates use vectorised searches.
 - **A weak-reference collection point no longer blocks on a full garbage collection.** Targets are reclaimed by the runtime's own or a background collection, and a replay reproduces the exact `deref()` that saw one gone (record log tag 41, additive).
 - **Objects take less memory and time:** slots are sized from earlier objects of the same constructor, `delete` no longer builds a key index up front, reads of missing properties are cached, `Object.assign` into an empty object and `toFixed` allocate less.
+
+### Fixed
+
+- **A released realm no longer stays in memory while an object wrapped in it lives.** After `ReleaseRealm`, wrappers already held keep working, and `Wrap` through that realm returns a new object on each call.
+- A `WeakMap` entry under a well-known symbol (`Symbol.iterator` and the like) no longer keeps the engine in memory for the rest of the process.
+- Calling an anonymous class without `new` says `Class constructors cannot be invoked without 'new'`, as Node does.
 
 ## [1.4.0] - 2026-12-22
 

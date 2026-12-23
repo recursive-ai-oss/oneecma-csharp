@@ -1575,4 +1575,13 @@ internal static class WellKnown
     internal static readonly JsSymbol ToPrimitive = new("Symbol.toPrimitive");
     internal static readonly JsSymbol ToStringTag = new("Symbol.toStringTag");
     internal static readonly JsSymbol Unscopables = new("Symbol.unscopables");
+
+    // Declared last: static initializers run in textual order.
+    private static readonly HashSet<object> All =
+    [
+        AsyncDispose, AsyncIterator, Dispose, HasInstance, IsConcatSpreadable, Iterator, Match, MatchAll, Replace, Search, Species,
+        Split, ToPrimitive, ToStringTag, Unscopables,
+    ];
+
+    internal static bool Contains(object symbol) => All.Contains(symbol);
 }

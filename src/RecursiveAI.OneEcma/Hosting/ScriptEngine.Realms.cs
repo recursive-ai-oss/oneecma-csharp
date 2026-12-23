@@ -27,6 +27,18 @@ public sealed partial class ScriptEngine
     /// whose host function made this call, runs to its end. The realm's number is not used again. Nothing is given back to the
     /// allocation limit, which counts what was requested. Releasing a released realm does nothing.
     /// </para>
+    /// <para>
+    /// The realm forgets which wrappers stand for which .NET objects, so that an object that lives on does not keep the realm with it.
+    /// Wrappers that script or the host holds stay as they are, members and added properties included, but
+    /// <see cref="JsRealm.Wrap"/> through the released realm returns a new object on every call, also for a target wrapped before, and
+    /// no new wrapper is remembered: <see cref="JsRealm.GetWrapper"/> runs its factory on every call and <see cref="JsRealm.TryGetWrapper"/>
+    /// returns false. A host that needs one object for a target keeps it itself.
+    /// </para>
+    /// <para>
+    /// One case is out of the engine's reach: a <c>WeakMap</c> of the released realm whose value refers back to the map (any object of the
+    /// realm does, if a variable of the realm holds the map) stays in memory, with its realm, for as long as its key is alive in another
+    /// realm.
+    /// </para>
     /// </summary>
     /// <param name="realm">The realm; not the main realm.</param>
     /// <exception cref="ArgumentNullException"><paramref name="realm"/> is <see langword="null"/>.</exception>
@@ -55,6 +67,29 @@ public sealed partial class ScriptEngine
         HostOp(OpKind.ReleaseRealm, new OpArgs { Realm = realm.Index });
     }
 
+    /// <summary>
+    /// Makes the engine forget which wrappers stand for which .NET objects, in every realm. Call it when you are done with an engine
+    /// that wrapped objects which live on (a service shared by many engines, say): until then each such object keeps the whole engine
+    /// in memory, even when nothing else refers to the engine.
+    /// <para>
+    /// Wrappers already made keep working. From now on <see cref="JsRealm.Wrap"/> returns a new object on every call, and a run that
+    /// wraps one afterwards can no longer be replayed (<see cref="RecordLog.NotReplayableReason"/>). Calling it again does nothing.
+    /// </para>
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The engine is in use on another thread.</exception>
+    public void ReleaseWrappers()
+    {
+        CheckThread();
+        WrappersReleased = true;
+        foreach (JsRealm? realm in _realms)
+        {
+            realm?.ForgetWrappers();
+        }
+    }
+
+    /// <summary>Set by <see cref="ReleaseWrappers"/>: no realm remembers a wrapper any more.</summary>
+    internal bool WrappersReleased { get; private set; }
+
     /// <summary>The realm and name of a built-in error prototype, or no name.</summary>
     internal (int Realm, string? Name) ErrorTypeOf(JsObject prototype)
     {
@@ -81,6 +116,8 @@ public sealed partial class ScriptEngine
             ForgetEntryPromises();
         }
 
+        // In a replay too, which keeps the realm: what Wrap returns afterwards must be the same as in the recording.
+        realm.ForgetWrappers();
         _agent.Discard(realm.Inner);
         _recorder.ForgetNumberedReceiver();
         _forgetCachedReferences = true;

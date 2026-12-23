@@ -92,6 +92,11 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
   callbacks, module loads not yet delivered. A promise that waits on one of them stays pending, so a page function that awaits inside the
   released realm's async function never resumes. A `HostJob` the host already holds says `IsDiscarded` and does nothing when run; drop it.
   Reactions the host registered with `JsPromise.OnSettled` are the host's and still run.
+- **Wrappers are forgotten.** An object that was wrapped in the realm and lives on does not keep the realm. Wrappers already held keep
+  their members and added properties, but `Wrap` through the released realm returns a new object on every call. Keep the wrapper yourself
+  if you need the same one. `GetWrapper` runs its factory on every call and `TryGetWrapper` returns false.
+- **One limit.** A `WeakMap` of the released realm whose value refers back to the map (any object of the realm does, if a variable of the
+  realm holds the map) stays in memory while its key is alive in another realm.
 - **The `JsRealm`** still creates values, errors and platform objects and makes calls (host members of surviving objects need that), and
   `IsReleased` is true. Its `Evaluate` methods throw `InvalidOperationException`: a released realm takes no new source from the host.
 - The main realm cannot be released (`ArgumentException`). Releasing twice does nothing. The realm's number is not used again.
@@ -102,6 +107,13 @@ What can still keep a released realm in memory: a reference from another realm o
 one of its promises; until `ClearKeptObjects`, a `WeakRef` target in an engine whose host owns the job queue; and an inline cache that
 script fills by using one of its objects after the release, until the site sees something else or another realm is released. A realm made
 by script alone (`$262.createRealm`) has no `JsRealm` to release.
+
+### Dropping an engine
+
+An engine is collected like any other object once the host lets go of it, with one exception: each .NET object wrapped in it (`Wrap`,
+`NewHostObject`) keeps it in memory for as long as the .NET object lives. If wrapped objects outlive the engine (a service shared by
+many engines, say), call `engine.ReleaseWrappers()` before dropping it, also on a `ReplayResult.Engine` whose setup wraps them. Wrappers
+already made keep working; from then on `Wrap` returns a new object on every call, and a run that wraps one afterwards cannot be replayed.
 
 ## When the time zone or locale changes
 
