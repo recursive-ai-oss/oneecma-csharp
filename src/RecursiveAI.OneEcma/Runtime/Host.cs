@@ -189,9 +189,9 @@ public interface IJsHost
     /// Asked once the job queue has drained (the end of a macrotask) and the script has created a <c>WeakRef</c> or a
     /// <c>FinalizationRegistry</c> target at some point: whether to run a weak-reference collection point now. Until a collection point,
     /// every weak target is held strongly, so a long run that never reaches one keeps all of them alive; the host decides how often one
-    /// is worth it, for example once enough has been allocated. A point collects the young generations at most and never blocks on
-    /// the whole heap: older targets are reclaimed by the runtime's own collections, or by a background collection the engine asks for once
-    /// enough has been allocated, and are declared dead at a later point or by the <c>deref()</c> that finds them gone. The answer is recorded, so a replay reaches the same points
+    /// is worth it, for example once enough has been allocated. A point never blocks on the whole heap
+    /// and forces no collection of the young generations: targets are reclaimed by the runtime's own collections, or by a background collection
+    /// the engine asks for once enough has been allocated, and are declared dead at a later point or by the <c>deref()</c> that finds them gone. The answer is recorded, so a replay reaches the same points
     /// whatever the live host would say. The default is false (collection points only where a script asks, as <c>$262.gc()</c> does).
     /// </summary>
     /// <returns>True to run a collection point; the engine then calls <see cref="WeakTargetsCollected"/> with the dead targets.</returns>

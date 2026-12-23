@@ -14,8 +14,10 @@ namespace RecursiveAI.OneEcma;
 /// collector only through what is recorded.
 ///
 /// A blocking collection of the whole heap costs time in proportion to what is alive, so a host's point never makes one. It
-/// collects the young generations when that can find a target just released, and asks for a background collection of the
-/// whole heap once enough has been allocated to pay for one (see <see cref="RequestBackgroundCollectionIfDue"/>).
+/// does not force a collection of the young generations either: that promotes whatever is in flight before its time, and a
+/// script that keeps dropping targets then spends more on collections than the earlier release saves. A host's point declares
+/// what the runtime's collections have reclaimed by then, and asks for a background collection of the whole heap once enough
+/// has been allocated to pay for one (see <see cref="RequestBackgroundCollectionIfDue"/>).
 /// </summary>
 internal sealed class WeakTracker
 {
@@ -129,27 +131,22 @@ internal sealed class WeakTracker
         if (replay is null)
         {
             // Targets in [[KeptAlive]] are released too: the kept list itself holds them for as long as it must.
-            bool young = false;
             foreach (WeakRefObject o in live)
             {
-                young |= o.Slot.Release();
+                o.Slot.Release();
             }
 
             foreach (FinalizationRegistryObject reg in regs)
             {
                 foreach (FinalizationCell c in reg.Cells)
                 {
-                    young |= c.Slot.Release();
+                    c.Slot.Release();
                 }
             }
 
             if (everything)
             {
-                CollectNow(GC.MaxGeneration);
-            }
-            else if (young)
-            {
-                CollectNow(GC.MaxGeneration - 1);
+                CollectEverything();
             }
 
             bool weak = false;
@@ -216,7 +213,7 @@ internal sealed class WeakTracker
     // One collection is enough: a weak reference that does not track resurrection is cleared by the collection that finds
     // its target unreachable, so there are no finalizers to wait for.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void CollectNow(int generation) => GC.Collect(generation);
+    private static void CollectEverything() => GC.Collect(GC.MaxGeneration);
 
     /// <summary>
     /// Old targets are reclaimed only by a collection of the whole heap. The runtime makes them on its own as a heap grows;
@@ -270,18 +267,16 @@ internal sealed class WeakSlot
         return target is not null || (_weak is not null && _weak.TryGetTarget(out target));
     }
 
-    /// <summary>Holds the target weakly from here on; returns true when a collection of the young generations could reclaim it now.</summary>
-    internal bool Release()
+    /// <summary>Holds the target weakly from here on.</summary>
+    internal void Release()
     {
         if (_strong is null)
         {
-            return false;
+            return;
         }
 
-        bool young = GC.GetGeneration(_strong) < GC.MaxGeneration;
         _weak = new WeakReference<object>(_strong);
         _strong = null;
-        return young;
     }
 
     /// <summary>At a collection point: true when the collector has reclaimed the target, which is then dead.</summary>

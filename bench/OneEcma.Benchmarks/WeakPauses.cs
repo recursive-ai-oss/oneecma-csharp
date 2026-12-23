@@ -46,6 +46,9 @@ internal static class WeakPauses
         double liveMb = GC.GetTotalMemory(false) / 1048576.0;
         Thread.Sleep(500);
         pauses.Start();
+        TimeSpan cpu = Environment.CpuUsage.TotalTime;
+        var whole = Stopwatch.StartNew();
+        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
         double longest = 0, total = 0, mostWaiting = 0, sumWaiting = 0;
         long allocated = GC.GetTotalAllocatedBytes();
         var tickTimes = new List<double>(ticks);
@@ -59,6 +62,7 @@ internal static class WeakPauses
         }
 
         double perTickMb = (GC.GetTotalAllocatedBytes() - allocated) / 1048576.0 / ticks;
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run: {whole.Elapsed.TotalSeconds:F2} s wall, {(Environment.CpuUsage.TotalTime - cpu).TotalSeconds:F2} s cpu; gcs gen0 {GC.CollectionCount(0) - g0} gen1 {GC.CollectionCount(1) - g1} gen2 {GC.CollectionCount(2) - g2}"));
         Thread.Sleep(500);
         var stops = pauses.Stop().ToList();
         foreach ((double p, _) in stops)
