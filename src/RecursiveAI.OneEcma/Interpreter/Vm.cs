@@ -147,7 +147,9 @@ internal static partial class Vm
         if (newTarget is null && fn.IsClassConstructor)
         {
             // 10.2.1 [[Call]] step 2.b: the TypeError is created in the callee's realm.
-            throw Errors.In(fn.Realm, "TypeError", "Class constructor " + code.Name + " cannot be invoked without 'new'");
+            // A class that had no name where it was written gets Node's other wording.
+            string subject = code.Name.Length == 0 ? "Class constructors" : "Class constructor " + code.Name;
+            throw Errors.In(fn.Realm, "TypeError", subject + " cannot be invoked without 'new'");
         }
 
         var f = Frame.Obtain(code, fn.Realm);

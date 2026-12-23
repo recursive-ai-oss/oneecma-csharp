@@ -60,7 +60,10 @@ public sealed class ReplayResult
     /// <summary>Null when the replay followed the log; otherwise what differed (the code, the host functions or the engine version changed since the recording).</summary>
     public string? Divergence { get; internal set; }
 
-    /// <summary>The engine the replay ran in, for reading the final state.</summary>
+    /// <summary>
+    /// The engine the replay ran in, for reading the final state. If its setup wrapped .NET objects that live on, call
+    /// <see cref="ScriptEngine.ReleaseWrappers"/> when done with it.
+    /// </summary>
     public ScriptEngine Engine { get; internal set; } = null!;
 }
 
@@ -652,6 +655,8 @@ public sealed partial class ScriptEngine
                     StopAfterEntry = stopAfter,
                     TraceWorkBudget = _options?.TraceWorkBudget ?? 0,
                 }, _entryToken);
+                // Nothing keeps the replay's engine, but what Configure wrapped in it would.
+                r.Engine?.ReleaseWrappers();
                 if (r.BudgetSpent)
                 {
                     lost = TraceState.BudgetMessage;

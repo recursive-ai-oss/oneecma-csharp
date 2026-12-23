@@ -144,9 +144,16 @@ public sealed partial class JsRealm
     private Dictionary<Type, JsHostTypeState>? _hostTypesTable;
     private Dictionary<Type, JsHostTypeState> _hostTypes => _hostTypesTable ??= [];
     // A weak table owns a finalizable object, which makes creating it (and every collection that sees it) slow; most realms never wrap a .NET object.
+    // An entry holds its wrapper for as long as the .NET object lives, and the wrapper leads back here through its prototype: a table that
+    // is not cleared keeps this realm, and its engine, as long as any object wrapped in it.
     private ConditionalWeakTable<object, JsHostObject>? _wrapperTable;
 
-    private ConditionalWeakTable<object, JsHostObject> _wrappers => _wrapperTable ??= new();
+    /// <summary>Drops the table of wrappers. The wrappers themselves stay as they are.</summary>
+    internal void ForgetWrappers()
+    {
+        _wrapperTable?.Clear();
+        _wrapperTable = null;
+    }
 
     internal JsRealm(ScriptEngine engine, Realm realm, int index)
     {
@@ -502,7 +509,7 @@ public sealed partial class JsRealm
         return Ops.GetPrototypeFromConstructor(newTarget, _ => fallback);
     }
 
-    /// <summary>Creates a script object standing for <paramref name="target"/>, with the given prototype. The object is remembered as the one <see cref="Wrap"/> returns for this target.</summary>
+    /// <summary>Creates a script object standing for <paramref name="target"/>, with the given prototype. The object is remembered as the one <see cref="Wrap"/> returns for this target, except after <see cref="ScriptEngine.ReleaseRealm"/> of this realm or <see cref="ScriptEngine.ReleaseWrappers"/>.</summary>
     /// <param name="target">The .NET object.</param>
     /// <param name="prototype">The prototype that exposes its members.</param>
     public JsHostObject NewHostObject(object target, JsObject prototype)
@@ -511,7 +518,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(prototype);
         Engine.ChargeAllocation(64);
         var wrapper = new JsHostObject(prototype, target);
-        _wrappers.AddOrUpdate(target, wrapper);
+        Remember(target, wrapper);
         return wrapper;
     }
 
@@ -805,7 +812,8 @@ public sealed partial class JsRealm
 
     /// <summary>
     /// Returns the script object for a .NET object whose class was installed with <see cref="Install"/>: the same object every time
-    /// for the same target, with the members the class exports.
+    /// for the same target, with the members the class exports. After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or
+    /// <see cref="ScriptEngine.ReleaseWrappers"/>, every call makes a new object.
     /// </summary>
     /// <param name="target">The .NET object; <see langword="null"/> gives <c>null</c>.</param>
     /// <exception cref="InvalidOperationException">The object's class (or a base class or interface of it) was not installed in this realm.</exception>
@@ -816,7 +824,7 @@ public sealed partial class JsRealm
             return JsValue.Null;
         }
 
-        if (_wrappers.TryGetValue(target, out JsHostObject? existing))
+        if (_wrapperTable is not null && _wrapperTable.TryGetValue(target, out JsHostObject? existing))
         {
             return JsValue.FromObject(existing);
         }

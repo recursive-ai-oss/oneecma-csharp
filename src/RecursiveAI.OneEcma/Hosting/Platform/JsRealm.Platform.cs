@@ -63,7 +63,19 @@ public sealed partial class JsRealm
         }
     }
 
-    internal void Remember(object target, JsHostObject wrapper) => _wrappers.AddOrUpdate(target, wrapper);
+    /// <summary>Records the wrapper just made for a target, unless wrappers are no longer remembered.</summary>
+    internal void Remember(object target, JsHostObject wrapper)
+    {
+        if (Engine.WrappersReleased)
+        {
+            // A replay still remembers wrappers, so it would not see this new one.
+            Engine.NoteNotReplayable("a .NET object was wrapped after ReleaseWrappers");
+        }
+        else if (!_realm.IsReleased)
+        {
+            (_wrapperTable ??= new()).AddOrUpdate(target, wrapper);
+        }
+    }
 
     // ---- interfaces ----------------------------------------------------------------------------------------------
 
@@ -117,6 +129,8 @@ public sealed partial class JsRealm
     /// The wrapper of <paramref name="target"/> in this realm, created with <paramref name="create"/> the first time. Each realm keeps its own wrapper,
     /// so one .NET object seen from two realms (same-origin frames) has two script objects with the right prototypes; keep the .NET object's
     /// per-realm creation in the host, here.
+    /// After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, no wrapper is kept:
+    /// every call runs <paramref name="create"/> and <see cref="TryGetWrapper"/> returns false.
     /// </summary>
     /// <param name="target">The .NET object.</param>
     /// <param name="create">Makes the wrapper (call <see cref="JsInterface.NewObject"/> of the most derived interface).</param>
