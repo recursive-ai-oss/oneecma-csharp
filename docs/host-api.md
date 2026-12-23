@@ -244,11 +244,15 @@ it was made under.
 
 - The previous value comes back when a job ends, also when it throws, hits a limit or is interrupted, and when an outermost entry call ends.
 - The host may set `JobContext`, for example around an entry call. Work set up during the call is captured while it is current.
-- A context also flows with .NET's `ExecutionContext`, so code that a script call started (a host method's continuation, a task or timer it
-  created) still has that script's context, and an entry call made there runs under it. Setting `JobContext` replaces it, but only in the
-  .NET flow that sets it: a value set inside an `async` method is not seen by its caller. Set it in the method that makes the entry call,
-  right before the call. A host that enters the engine from such code on its own behalf can wrap the call in
-  `AsyncStackContext.Enter(null)`, which leaves behind everything that flowed in.
+- Inside a host function that returns a task, a context also flows with .NET's `ExecutionContext`: the function's continuations, and the tasks
+  and timers it starts, have the context of the script that called it, and an entry call made there runs under it. The same holds inside
+  `AsyncStackContext.Enter`.
+- A **synchronous** host function passes nothing on. When it starts a task or a timer that calls into the engine later, that call starts from
+  what the host has set, normally null, and not from the script that called the function. Take `CaptureAsyncContext` in the function and wrap
+  the later call in `AsyncStackContext.Enter`.
+- Setting `JobContext` replaces a context that flowed in, but only in the .NET flow that sets it: a value set inside an `async` method is not
+  seen by its caller. Set it in the method that makes the entry call, right before the call. A host that enters the engine from such code on
+  its own behalf can wrap the call in `AsyncStackContext.Enter(null)`, which leaves behind everything that flowed in.
 - The hook runs on the engine's thread. It may read `JobContext` and `CaptureStack`. Running script or calling into the engine throws `InvalidOperationException`.
 - If the hook throws, the run ends with a `JsLimitException` of kind `LimitKind.JobContext` that script cannot catch, and the work being set up is discarded. Such a run cannot be replayed.
 - Script cannot see the value. Fuel and memory charges and the record log are the same with and without a hook. A replay has no host: it never calls the hook, and `JobContext` is null there.
