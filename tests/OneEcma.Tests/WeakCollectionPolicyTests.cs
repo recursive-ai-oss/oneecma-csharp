@@ -71,7 +71,16 @@ public class WeakCollectionPolicyTests
             (function () { reg.register({}, 'x'); })();
             """, "a.js", Ct);
         e.RunJobs(Ct);
-        Assert.Equal("cleaned x", e.ToDisplayString(e.Evaluate("log.join()", "b.js", Ct)));
+        if (e.ToDisplayString(e.Evaluate("log.join()", "b.js", Ct)).Length == 0)
+        {
+            // A point collects the young generations only, and an older object that is dead too can still name the target there. A
+            // collection of the whole heap must free it, and the point after that must run the callback.
+            GC.Collect();
+            e.Evaluate("void 0", "c.js", Ct);
+            e.RunJobs(Ct);
+        }
+
+        Assert.Equal("cleaned x", e.ToDisplayString(e.Evaluate("log.join()", "d.js", Ct)));
     }
 
     [Fact]
