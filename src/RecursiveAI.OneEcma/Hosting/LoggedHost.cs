@@ -878,6 +878,16 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
 
     public string TimeZoneId => _zone ??= Cached(LogTag.ZoneId, () => inner.TimeZoneId);
 
+    /// <summary>
+    /// Drops the kept locale and zone, so the next read of each asks the host (and is logged) again. These two are all the engine keeps:
+    /// offsets are asked for every time, and formatters kept for the toLocale methods are looked up under the defaults they were built for.
+    /// </summary>
+    internal void ForgetDefaults()
+    {
+        _locale = null;
+        _zone = null;
+    }
+
     private string Cached(LogTag tag, Func<string> read)
     {
         if (rec.Replaying)

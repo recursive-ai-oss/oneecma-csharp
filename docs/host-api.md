@@ -103,6 +103,37 @@ one of its promises; until `ClearKeptObjects`, a `WeakRef` target in an engine w
 script fills by using one of its objects after the release, until the site sees something else or another realm is released. A realm made
 by script alone (`$262.createRealm`) has no `JsRealm` to release.
 
+## When the time zone or locale changes
+
+The engine reads `IJsHost.TimeZoneId` and `IJsHost.DefaultLocale` when script first needs them and keeps the answers, so
+that a run and its replay agree. A long-lived host, such as a page whose user changes a system setting, says so:
+
+```csharp
+sealed class PageHost : DefaultHost
+{
+    public string Zone = "Europe/Paris";
+    public override string TimeZoneId => Zone;
+}
+
+var host = new PageHost();
+var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+engine.Evaluate("globalThis.d = new Date(0); d.getHours()");   // 1
+
+host.Zone = "Asia/Tokyo";
+engine.ReloadHostDefaults();
+engine.Evaluate("d.getHours()");                               // 9, the same Date object
+```
+
+- `Date` (objects made earlier too), `Temporal.Now`, the `toLocale*` methods and newly made `Intl` objects use the new
+  zone and locale, in every realm of the engine. An `Intl.DateTimeFormat` or `Temporal.ZonedDateTime` made before keeps
+  the zone it was made with.
+- One call covers both values; it takes no argument, because the values come from the host.
+- Call it between calls into the engine or from a host function. It runs no script and no jobs. Called while script runs
+  from anything else (a job callback, a promise reaction, an `IJsHost` member) it takes effect, but the run can no longer
+  be replayed.
+- It is operation 22 of the [record log](record-log.md), so a replay changes over at the same point and reads the values
+  from the log.
+
 ## Objects that cross, and replay
 
 Every object or function that reaches .NET (a host function's receiver and arguments, the result of `Get`, `Call`, `Construct`, `Evaluate`

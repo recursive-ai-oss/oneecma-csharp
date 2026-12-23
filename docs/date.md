@@ -5,7 +5,7 @@ Normative description of `Date` as implemented in `Builtins/Date*.cs`: ECMA-262 
 ## Host seams
 
 - **Clock:** `IJsHost.CurrentTimeMs()` only (`Date.now`, `new Date()`, `Date()`).
-- **Zone:** `IJsHost.TimeZoneId` names the IANA zone used for local time.
+- **Zone:** `IJsHost.TimeZoneId` names the IANA zone used for local time. The engine reads it at first use and keeps it until the host calls `ScriptEngine.ReloadHostDefaults()` (see [host-api.md](host-api.md#when-the-time-zone-or-locale-changes)). A `Date` holds only an instant, so one made before the call reads in the new zone after it.
 - **Offsets:** `IJsHost.TryGetTimeZoneOffset(zoneId, epochMs, out offsetMs, out isDaylight)`. The default answers from the IANA time zone database embedded in the engine (tzdata 2025b, `Intl/Data/Generated/tzdb.bin`, 105 KB), so every operating system gives the same offsets; `DefaultHost` exposes it as a virtual method; a host that wants the machine's rules or a newer release overrides it. When it returns false, local time is UTC.
 - The BCL rules cover years 1 to 9999. For later instants the engine asks about the same moment in an equivalent 400-year cycle (calendar and weekday repeat exactly; rules do not change that far out). Before year 1 the BCL answers with its earliest offset.
 
