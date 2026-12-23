@@ -330,6 +330,7 @@ Otherwise the run is marked not replayable and `NotReplayableReason` says why.
 - the contents of an `ArrayBuffer`, `SharedArrayBuffer`, typed array or `DataView` (writes, `resize`, `transfer`, `Atomics`); the
   ordinary properties of such an object are covered;
 - the state of iterators, generators, promises, `DisposableStack`, `AsyncDisposableStack` and `FinalizationRegistry`;
+- the legacy static properties of `RegExp` (`RegExp.input`, `RegExp.$_`), which matching and their setters change;
 - private fields, variables, module bindings and closures, which only the code that declares them reaches (a parameter of a sloppy
   function still changes the matching element of its `arguments` object);
 - what a host object's own setters and methods do in .NET. A legacy platform object's named and indexed setters and deleter are asked
