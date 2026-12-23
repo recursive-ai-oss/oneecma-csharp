@@ -414,7 +414,7 @@ public sealed partial class ScriptEngine
             if (p.State == 2)
             {
                 p.IsHandled = true;
-                throw new JsException(p.Result);
+                throw new JsException(p.Result) { Site = p.RejectedAt };
             }
 
             if (p.State == 0)
@@ -455,7 +455,7 @@ public sealed partial class ScriptEngine
         if (first is not null && _throwOnUnhandled && !_tracksRejections)
         {
             first.IsHandled = true;
-            throw new JsException(first.Result);
+            throw new JsException(first.Result) { Site = first.RejectedAt };
         }
     }
 
@@ -627,11 +627,14 @@ public sealed partial class ScriptEngine
         }
         catch (JsException e)
         {
+            e.MapThrowSite(_agent);
             e.Report ??= ErrorReport.ForException(e);
             if (e.InnerException is null && HostErrors.CauseOf(e.Value) is Exception cause)
             {
                 // A .NET exception became this script error at the host boundary; hand it back to C# as the inner exception.
-                throw new JsException(e.Value, cause) { Report = e.Report };
+                var wrapped = new JsException(e.Value, cause) { Report = e.Report, Site = e.Site };
+                wrapped.MapThrowSite(_agent);
+                throw wrapped;
             }
 
             throw;

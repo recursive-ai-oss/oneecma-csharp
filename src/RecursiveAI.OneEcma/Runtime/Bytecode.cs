@@ -42,7 +42,7 @@ internal enum Op : byte
     // control flow
     Jmp, JmpIfFalse, JmpIfTrue, JmpIfFalseKeep, JmpIfTrueKeep, JmpIfNotNullishKeep, JmpIfNotUndefKeep,
     JmpNullishUndef, JmpNullishUndef2, JmpIfStrictEq, JmpBack,
-    TryEnter, TryLeave, Throw, ThrowError, Return, ReturnUndef,
+    TryEnter, TryLeave, Throw, SaveThrow, Rethrow, ThrowError, Return, ReturnUndef,
 
     // calls
     Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
@@ -626,6 +626,9 @@ internal sealed class Frame
     internal FrameState State;
     internal ResumeMode Mode;
     internal JsValue Sent;
+
+    /// <summary>The throw site of <see cref="Sent"/> when an await resumes with a rejection.</summary>
+    internal ThrowPoint SentFrom;
     internal object? Owner;
     internal JsValue Completion;
     internal int Base;

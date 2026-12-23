@@ -303,6 +303,8 @@ internal static partial class Vm
             pc = resumePc;
             if (!resumed)
             {
+                // A value sent into a suspended generator or function is thrown at the yield or await, unless a rejected promise says where.
+                ag.Unwinding = f.SentFrom.IsNone ? new ThrowPoint(fc, pc - 1) : f.SentFrom;
                 hasThrown = true;
             }
         }
@@ -334,7 +336,7 @@ internal static partial class Vm
                     f.State = FrameState.Completed;
                     if (f.Owner is PromiseObject asyncPromise && f.Code.IsAsync && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module)
                     {
-                        Promises.Reject(asyncPromise, thrown);
+                        Promises.Reject(asyncPromise, thrown, ag.Unwinding);
                         if (f.IsEntry)
                         {
                             // A call from native code gets the rejected promise back, as a call from script does.
@@ -357,7 +359,7 @@ internal static partial class Vm
                     if (f.IsEntry)
                     {
                         ag.Frame = f.Caller;
-                        throw new JsException(thrown);
+                        throw new JsException(thrown) { Site = ag.Unwinding };
                     }
 
                     f = f.Caller!;
@@ -1293,8 +1295,17 @@ internal static partial class Vm
                             break;
                         case Op.Throw:
                             thrown = st[--sp];
+                            ag.Unwinding = new ThrowPoint(fc, pc - 1);
                             hasThrown = true;
                             goto handle;
+                        case Op.Rethrow:
+                            {
+                                var pending = (PendingThrow)st[--sp].Ref!;
+                                thrown = pending.Value;
+                                ag.Unwinding = pending.At;
+                                hasThrown = true;
+                                goto handle;
+                            }
                         case Op.ReturnUndef:
                             st[sp++] = default;
                             goto case Op.Return;
@@ -1431,7 +1442,7 @@ internal static partial class Vm
                                     break;
                                 }
 
-                                throw Errors.Type(fc.NameAt(ins.B) + " is not a function");
+                                throw Errors.NotAFunction(fc.NameAt(ins.B));
                             }
 
                         case Op.TailCall:
@@ -1740,6 +1751,8 @@ internal static partial class Vm
                 f = ag.Frame!;
                 ag.CurrentNative = null;
                 thrown = ex.Value;
+                // An exception raised in this frame, by an operation or a built-in, was thrown where the frame is.
+                ag.Unwinding = ex.Site.IsNone ? ThrowPoint.At(f) : ex.Site;
                 hasThrown = true;
                 // The unwinding above sets the stack pointer and the program counter from the handler it finds. Defining the registers of the
                 // dispatch loop here, before anything reads them, keeps them out of the set of variables the handler needs, so the compiler

@@ -68,12 +68,12 @@ internal static partial class Builtins
                 {
                     JsValue result = Ops.Call(ret, t);
                     var wrapper = (PromiseObject)Promises.PromiseResolve(JsValue.FromObject((JsObject)r.Intrinsics["%Promise%"]), result);
-                    Promises.ThenNative(wrapper, _ => Promises.ResolveWith(p, default), err => Promises.Reject(p, err));
+                    Promises.ThenNative(wrapper, _ => Promises.ResolveWith(p, default), err => Promises.Reject(p, err, wrapper.RejectedAt));
                 }
             }
             catch (JsException e)
             {
-                Promises.Reject(p, e.Value);
+                Promises.Reject(p, e.Value, e.Site);
             }
 
             return JsValue.FromObject(p);
@@ -198,7 +198,7 @@ internal static partial class Builtins
                 }
                 catch (JsException e)
                 {
-                    Promises.Reject(p, e.Value);
+                    Promises.Reject(p, e.Value, e.Site);
                 }
 
                 return JsValue.FromObject(p);
@@ -248,7 +248,7 @@ internal static partial class Builtins
             {
                 if (record.HasError)
                 {
-                    Promises.Reject(result, record.Error);
+                    Promises.Reject(result, record.Error, record.ErrorFrom);
                 }
                 else
                 {
@@ -265,13 +265,13 @@ internal static partial class Builtins
             }
             catch (JsException e)
             {
-                record.MergeAwaited(e.Value);
+                record.MergeAwaited(e.Value, e.Site);
                 continue;
             }
 
             Promises.ThenNative(p, _ => RunDisposalAsync(r, record, result), err =>
             {
-                record.MergeAwaited(err);
+                record.MergeAwaited(err, p.RejectedAt);
                 RunDisposalAsync(r, record, result);
             });
             return;

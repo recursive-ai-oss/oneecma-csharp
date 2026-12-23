@@ -355,6 +355,15 @@ internal sealed partial class Agent
     /// <summary>Promises rejected while nobody was waiting on them, in rejection order; the entry point reports what is left after the jobs ran.</summary>
     internal readonly List<PromiseObject> UnhandledRejections = [];
 
+    /// <summary>The throw site of the exception being unwound.</summary>
+    internal ThrowPoint Unwinding;
+
+    /// <summary>The throw site to give a promise rejected by the call in progress (<see cref="Promises.CallReject"/>).</summary>
+    internal ThrowPoint RejectingAt;
+
+    /// <summary>The throw site of the reason the running rejection handler was given.</summary>
+    internal ThrowPoint ReactionReasonAt;
+
     /// <summary>Estimated bytes of one global-symbol-registry entry besides the key's characters: the symbol (with its description reference), the dictionary entry and the key string header.</summary>
     internal const int SymbolRegistryEntryBytes = 160;
 
@@ -774,7 +783,7 @@ internal sealed partial class Agent
     internal void ClearStackMapCache() => _stackMapCacheTable?.Clear();
 
     /// <summary>Adds the original position (ECMA-426 12.1) to every script frame whose source has a map with a mapping there.</summary>
-    private void ApplySourceMaps(List<StackFrameInfo> list)
+    internal void ApplySourceMaps(List<StackFrameInfo> list)
     {
         for (int i = 0; i < list.Count; i++)
         {

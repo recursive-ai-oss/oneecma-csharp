@@ -22,6 +22,44 @@ public sealed class JsException : Exception
     /// <summary>The thrown value.</summary>
     public JsValue Value { get; }
 
+    /// <summary>
+    /// Where the value was thrown out of script: for a <c>throw</c> statement the statement, for an error the engine raised the operation
+    /// that failed, for a rejected promise the place its reason was thrown or passed to <c>reject</c>. It differs from the first frame of
+    /// <see cref="Frames"/>, which says where an error object was created, when the error is thrown again elsewhere. A value passed
+    /// through <c>finally</c> keeps its site; a <c>throw</c> in a <c>catch</c> block is a new one. Null when no script was involved, such
+    /// as for an exception the host creates itself or a source that does not parse.
+    /// </summary>
+    public StackFrameInfo? ThrowSite => _throwSite ??= Site.ToInfo() ?? FirstScriptFrame();
+
+    private StackFrameInfo? _throwSite;
+
+    /// <summary>The same place in the form the engine carries it, set where the exception leaves script.</summary>
+    internal ThrowPoint Site { get; set; }
+
+    /// <summary>Fixes <see cref="ThrowSite"/> with the original position added, for a host that asked for source maps in stacks.</summary>
+    internal void MapThrowSite(Agent agent)
+    {
+        if (agent.StackMaps is not null && ThrowSite is { Original: null } site)
+        {
+            var one = new List<StackFrameInfo> { site };
+            agent.ApplySourceMaps(one);
+            _throwSite = one[0];
+        }
+    }
+
+    private StackFrameInfo? FirstScriptFrame()
+    {
+        foreach (StackFrameInfo f in Frames)
+        {
+            if (!f.IsNative && !f.IsHost)
+            {
+                return f;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The diagnostic describing the failure, set when the exception leaves the engine.</summary>
     public Diagnostics.Diagnostic? Report { get; internal set; }
 
@@ -62,6 +100,9 @@ public sealed class JsException : Exception
 internal static class Errors
 {
     internal static JsException Type(string message) => Make("TypeError", message);
+
+    /// <summary>The error for a call of something else: <paramref name="callee"/> is the callee's text, or after a <c>\u0003</c> the whole message.</summary>
+    internal static JsException NotAFunction(string callee) => Type(callee is ['\u0003', ..] ? callee[1..] : callee + " is not a function");
 
     internal static JsException Range(string message) => Make("RangeError", message);
 

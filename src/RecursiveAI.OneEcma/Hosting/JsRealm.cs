@@ -68,6 +68,29 @@ public sealed class JsPromise
 
     internal JsValue ResultRaw => _promise.State == 0 ? default : _promise.Result;
 
+    /// <summary>
+    /// Where the reason of a rejected promise was thrown: the <c>throw</c> or failing operation in an async function or a handler, carried
+    /// along by <c>await</c> and promise chains, or else the script's call of <c>reject</c> or <c>Promise.reject</c>. For a reason the host
+    /// rejected with while no script ran, the place the error was created. Null when the promise is not rejected or there is no such place.
+    /// <see cref="JsRealm.TryGetErrorPosition"/> still answers where an error object was created.
+    /// </summary>
+    public StackFrameInfo? ThrowSite
+    {
+        get
+        {
+            if (_promise.State != 2)
+            {
+                return null;
+            }
+
+            var rejection = new JsException(_promise.Result) { Site = _promise.RejectedAt };
+            rejection.MapThrowSite(_realm.Engine.AgentInternal);
+            return rejection.ThrowSite;
+        }
+    }
+
+    internal ThrowPoint RejectedAt => _promise.RejectedAt;
+
     /// <summary>Resolves the promise; a thenable is followed. Ignored when already settled.</summary>
     /// <param name="value">The value.</param>
     public void Resolve(JsValue value)

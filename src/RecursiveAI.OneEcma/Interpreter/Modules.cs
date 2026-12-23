@@ -70,6 +70,9 @@ internal sealed class ModuleRecord
     /// <summary>[[EvaluationError]] is set: <see cref="Error"/> holds the thrown value.</summary>
     internal bool HasError;
 
+    /// <summary>Where <see cref="Error"/> was thrown.</summary>
+    internal ThrowPoint ErrorFrom;
+
     internal int DfsIndex;
     internal int DfsAncestorIndex;
     internal ModuleRecord? CycleRoot;
@@ -797,9 +800,10 @@ internal static partial class ModuleLoader
                 m.Status = ModuleStatus.Evaluated;
                 m.HasError = true;
                 m.Error = e.Value;
+                m.ErrorFrom = e.Site;
             }
 
-            Promises.Reject(promise, e.Value);
+            Promises.Reject(promise, e.Value, e.Site);
             return promise;
         }
 
@@ -821,7 +825,7 @@ internal static partial class ModuleLoader
 
         if (module.Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated)
         {
-            return module.HasError ? throw new JsException(module.Error) : index;
+            return module.HasError ? throw new JsException(module.Error) { Site = module.ErrorFrom } : index;
         }
 
         if (module.Status == ModuleStatus.Evaluating)
@@ -849,7 +853,7 @@ internal static partial class ModuleLoader
                 required = required.CycleRoot ?? required;
                 if (required.HasError)
                 {
-                    throw new JsException(required.Error);
+                    throw new JsException(required.Error) { Site = required.ErrorFrom };
                 }
             }
 
@@ -915,7 +919,7 @@ internal static partial class ModuleLoader
     {
         PromiseObject p = Promises.NewPromise(m.Realm);
         m.ExecPromise = p;
-        Promises.ThenNative(p, _ => AsyncFulfilled(m), err => AsyncRejected(m, err));
+        Promises.ThenNative(p, _ => AsyncFulfilled(m), err => AsyncRejected(m, err, p.RejectedAt));
         m.Frame!.State = FrameState.SuspendedStart;
         m.Frame.Mode = ResumeMode.Next;
         RunAsyncStep(m);
@@ -930,7 +934,7 @@ internal static partial class ModuleLoader
         }
         catch (JsException e)
         {
-            Promises.Reject(m.ExecPromise!, e.Value);
+            Promises.Reject(m.ExecPromise!, e.Value, e.Site);
             return;
         }
 
@@ -981,7 +985,7 @@ internal static partial class ModuleLoader
             }
             catch (JsException e)
             {
-                AsyncRejected(m, e.Value);
+                AsyncRejected(m, e.Value, e.Site);
                 continue;
             }
 
@@ -1016,7 +1020,7 @@ internal static partial class ModuleLoader
     }
 
     /// <summary>AsyncModuleExecutionRejected (16.2.1.5.3.6).</summary>
-    private static void AsyncRejected(ModuleRecord module, JsValue error)
+    private static void AsyncRejected(ModuleRecord module, JsValue error, ThrowPoint at)
     {
         if (module.Status == ModuleStatus.Evaluated)
         {
@@ -1025,17 +1029,18 @@ internal static partial class ModuleLoader
 
         module.HasError = true;
         module.Error = error;
+        module.ErrorFrom = at;
         module.Status = ModuleStatus.Evaluated;
         module.AsyncOrder = -1;
         // Steps 9-10: the module's own capability settles before its ancestors' do (leaf to root).
         if (module.EvalPromise is not null)
         {
-            Promises.Reject(module.EvalPromise, error);
+            Promises.Reject(module.EvalPromise, error, at);
         }
 
         foreach (ModuleRecord m in module.AsyncParents)
         {
-            AsyncRejected(m, error);
+            AsyncRejected(m, error, at);
         }
     }
 
@@ -1113,7 +1118,7 @@ internal static partial class ModuleLoader
         }
         catch (JsException e)
         {
-            Promises.Reject(promise, e.Value);
+            Promises.Reject(promise, e.Value, e.Site);
         }
 
         return JsValue.FromObject(promise);

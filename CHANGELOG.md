@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **Where a value was thrown.** `JsException.ThrowSite` gives the file, line, column and span where an exception left script, for thrown
+  primitives and for errors thrown again far from where they were created; `JsPromise.ThrowSite` does the same for a rejected promise.
+  Reports put their main position there and label where the error was created. `err.stack` is unchanged. See `docs/stack-traces.md`.
+- **`is not a function`, `is not a constructor` and `is not iterable` name what was written the way Node does** (`a?.b`, `super.zip` as
+  `(intermediate value).zip`, `(a.b || z)`, `[1,2].foo`, `this[#p]`, computed keys), and the columns of those failures and of property
+  reads after a call match Node's. Some `err.message` and `err.stack` text therefore differs from earlier versions.
 - **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. It runs namespaces and module blocks, `declare global`, `import x =`, `export =` and `using`, and reports TypeScript's grammar errors. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
 - **TypeScript checker and host API.** `ReplEnvironment.AddCheckedModules` is public: cells import what program checks already checked, and results that share a dependency give one copy of its types. It and `UseCheckedModules` refuse a result from another `TypeUniverse` with `ArgumentException`. By default the checker declares no host APIs (`TypeScriptExtension.HostApis` is `None`), so `console`, timers and `structuredClone` are reported as unknown unless the host says it provides them. Source that uses a feature an extension rejects no longer runs when the host's diagnostic code is TS9002 to TS9005. A typed array over any buffer prints as `Uint8Array`, without its type argument.
 - **Run `.ts` files.** `TypeScriptRunner` runs TypeScript scripts, async bodies and module graphs (mixed with `.js`) in one call; type errors are reported and the program still runs unless the host requires checked code.

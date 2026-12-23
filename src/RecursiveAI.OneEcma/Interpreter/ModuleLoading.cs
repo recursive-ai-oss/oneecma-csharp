@@ -425,11 +425,11 @@ internal static partial class ModuleLoader
                 {
                     Link(m);
                     PromiseObject ev = Evaluate(m);
-                    Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), e => Promises.Reject(promise, e));
+                    Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), e => Promises.Reject(promise, e, ev.RejectedAt));
                 }
                 catch (JsException e)
                 {
-                    Promises.Reject(promise, e.Value);
+                    Promises.Reject(promise, e.Value, e.Site);
                 }
             }, realm), e => Promises.Reject(promise, e));
         });

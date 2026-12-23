@@ -7,6 +7,9 @@ internal sealed class PromiseObject : JsObject
     internal List<Reaction>? Reactions;
     internal bool IsHandled;
 
+    /// <summary>Where the reason of a rejected promise was thrown or passed to reject.</summary>
+    internal ThrowPoint RejectedAt;
+
     /// <summary>For a promise the host made while it tracks job contexts: the context it was made under.</summary>
     internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder;
 
@@ -98,6 +101,22 @@ internal static class Promises
         return (resolve, reject);
     }
 
+    /// <summary>Calls a reject function, telling the promise it rejects where <paramref name="reason"/> was thrown.</summary>
+    internal static void CallReject(JsValue reject, JsValue reason, ThrowPoint at)
+    {
+        Agent agent = Agent.Current;
+        ThrowPoint saved = agent.RejectingAt;
+        agent.RejectingAt = at;
+        try
+        {
+            Ops.Call(reject, default, [reason]);
+        }
+        finally
+        {
+            agent.RejectingAt = saved;
+        }
+    }
+
     /// <summary>The promise resolve function body (27.2.1.3.2).</summary>
     internal static void ResolveWith(PromiseObject p, JsValue resolution)
     {
@@ -125,7 +144,7 @@ internal static class Promises
         }
         catch (JsException e)
         {
-            Reject(p, e.Value);
+            Reject(p, e.Value, e.Site);
             return;
         }
 
@@ -155,7 +174,7 @@ internal static class Promises
             }
             catch (JsException e)
             {
-                rej.Call(default, [e.Value]);
+                CallReject(JsValue.FromObject(rej), e.Value, e.Site);
             }
         }, ScriptEngine.RealmOfCallee(then));
     }
@@ -175,12 +194,20 @@ internal static class Promises
         }
     }
 
-    internal static void Reject(PromiseObject p, JsValue reason)
+    /// <summary>Rejects <paramref name="p"/>. Without <paramref name="at"/>, the site is the running script's call that rejected it.</summary>
+    internal static void Reject(PromiseObject p, JsValue reason, ThrowPoint at = default)
     {
         if (p.State != 0)
         {
             return;
         }
+
+        if (at.IsNone && Agent.CurrentOrNull is { } agent)
+        {
+            at = agent.RejectingAt.IsNone ? ThrowPoint.At(agent.Frame) : agent.RejectingAt;
+        }
+
+        p.RejectedAt = at;
 
         List<Reaction>? rs = p.Reactions;
         p.Reactions = null;
@@ -196,20 +223,20 @@ internal static class Promises
         {
             foreach (Reaction r in rs)
             {
-                EnqueueReaction(r, reason, false);
+                EnqueueReaction(r, reason, false, p.RejectedAt);
             }
         }
     }
 
-    private static void EnqueueReaction(Reaction r, JsValue arg, bool fulfilled)
+    private static void EnqueueReaction(Reaction r, JsValue arg, bool fulfilled, ThrowPoint at = default)
     {
         // HTML's job realm: the realm of the function the job calls; a reaction with no handler runs no script and has none.
         Realm? jobRealm = (fulfilled ? r.NativeFulfilled : r.NativeRejected) is not null ? r.NativeRealm : ScriptEngine.RealmOfCallee(fulfilled ? r.OnFulfilled : r.OnRejected);
-        Agent.Current.EnqueueCaptured(() => RunReaction(r, arg, fulfilled), jobRealm);
+        Agent.Current.EnqueueCaptured(() => RunReaction(r, arg, fulfilled, at), jobRealm);
     }
 
     /// <summary>PromiseReactionJob (27.2.2.1).</summary>
-    private static void RunReaction(Reaction r, JsValue arg, bool fulfilled)
+    private static void RunReaction(Reaction r, JsValue arg, bool fulfilled, ThrowPoint at)
     {
         Agent.CurrentOrNull?.Release(r.Charged, r.ChargedTo);
         using Agent.JobContextScope context = Agent.CurrentOrNull?.EnterJobContext(r.Context) ?? default;
@@ -241,18 +268,28 @@ internal static class Promises
         }
         else
         {
+            Agent agent = Agent.Current;
+            agent.ReactionReasonAt = at;
+            // A built-in as the handler of a rejection passes the reason on (the resolving functions that adopt a promise).
+            ThrowPoint outer = agent.RejectingAt;
+            agent.RejectingAt = !fulfilled && handler.Ref is NativeFunction ? at : default;
             try
             {
                 // 27.2.2.1 step: HostCallJobCallback (9.5) when the host captured the handler
                 HostJobCallback? captured = fulfilled ? r.FulfilledJob : r.RejectedJob;
                 result = captured is not null
-                    ? Agent.Current.JobHost!.Call(captured, default, [arg])
+                    ? agent.JobHost!.Call(captured, default, [arg])
                     : ((JsObject)handler.Ref!).Call(default, [arg]);
             }
             catch (JsException e)
             {
                 result = e.Value;
                 threw = true;
+                at = e.Site;
+            }
+            finally
+            {
+                agent.RejectingAt = outer;
             }
         }
 
@@ -261,7 +298,14 @@ internal static class Promises
             return;
         }
 
-        Ops.Call(threw ? cap.Reject : cap.Resolve, default, [result]);
+        if (threw)
+        {
+            CallReject(cap.Reject, result, at);
+        }
+        else
+        {
+            Ops.Call(cap.Resolve, default, [result]);
+        }
     }
 
     /// <summary>PerformPromiseThen (27.2.5.4.1).</summary>
@@ -318,7 +362,7 @@ internal static class Promises
                 Agent.Current.UnhandledRejections.Remove(p);
             }
 
-            EnqueueReaction(r, p.Result, false);
+            EnqueueReaction(r, p.Result, false, p.RejectedAt);
         }
 
         p.IsHandled = true;

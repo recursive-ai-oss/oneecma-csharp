@@ -30,15 +30,50 @@ V8 reports a position inside the expression, not the start of the statement:
 | Construct | Position |
 |---|---|
 | property read or method call `a.b` / `a.b()` | the property name `b` |
+| property read `f().b`, `a?.x.b` (after a call or `?.` in the same chain) | the `.` or `?.` before the name |
+| computed read `a[k]` | the `[` |
+| method call with a reserved word as the name, `a.if()` (not `super`, `yield`, `await`) | the `(` |
 | call `f()` | the start of the callee `f` |
-| call of another expression `(x)()`, `a()()` | the operator that follows the callee, skipping `)` and comments |
+| call of another expression `a[k]()`, `(a.b)()`, `a()()`, `this.#m()` | the `(` that follows the callee, skipping `)` and comments |
 | binary operation, assignment, compound assignment | the operator |
 | `new C()` | the `new` keyword |
 | tagged template | the template |
 | `yield` | the start of its operand |
-| destructuring a value that cannot be unpacked | the first property key of the pattern |
+| destructuring a value that cannot be unpacked into an object pattern | the first property key of the pattern |
+| iterating (`for-of`, array spread) a value that is not iterable | the operand's own position: a property as above, the callee of a call, the operator of a binary, `??` (its right side) or assignment expression, else its start |
+| array pattern over a value that is not iterable | the initializer's start (its `(` when parenthesized); the `=` of an assignment |
 
 Each bytecode instruction carries one such position (`FunctionCode.Pos`); the frame's span (used for the report's underline) is the span of the failing expression and is kept separately.
+
+## Where a value was thrown
+
+`err.stack` says where an error object was **created**. The **throw site** says where a value left script, which is what a browser gives as
+the line and column of an uncaught error. `JsException.ThrowSite` has it for every exception that leaves script, primitives included;
+`JsPromise.ThrowSite` has it for a rejected promise. `JsRealm.TryGetErrorPosition` still answers where an error was created.
+
+```csharp
+try { engine.Evaluate("const e = new Error('x');\nthrow e;", "a.js"); }
+catch (JsException ex)
+{
+    // ex.ThrowSite.Position is 2:1; the first frame of ex.Frames is 1:11.
+}
+```
+
+| How the value got out | Throw site |
+|---|---|
+| `throw v` | the statement, also when `v` was created or caught elsewhere (`catch (e) { throw e }`) |
+| an error the engine or a built-in raised | the operation or call that failed, the same place as its first frame |
+| through `finally`, an iterator's `return`, or `await` of a rejected promise | unchanged |
+| `generator.throw(v)` | the `yield` the generator is suspended at; the call itself when the generator has not started or has finished |
+| through a built-in's callback, a getter, `yield*`, a module import | where the script inside threw |
+| a rejected promise | the `throw` or failing operation of the async function, handler or executor, carried along promise chains; for `reject(v)` and `Promise.reject(v)`, that call |
+
+A rejection has no position in Node, which shows where an error object was created, or nothing for another value. For an unhandled
+rejection, `ScriptEngine` throws a `JsException` whose throw site follows the table.
+
+In a report, when the throw is not where the error was created, the primary span is the `throw` ("thrown here") and a secondary label
+marks the creation ("created here"); when the two are in different sources the creation is a note naming file, line and column. A thrown
+value that is not an error has the `throw` as its position.
 
 ## Frames of a report
 
@@ -64,3 +99,7 @@ Each bytecode instruction carries one such position (`FunctionCode.Pos`); the fr
 5. `await Promise.all(...)`: V8 stitches an `async Promise.all (index n)` frame; the engine does not.
 6. A `for await` loop is reported at its binding by V8, at the `for` statement by the engine.
 7. Assigning to `undefined` in strict code names the receiver `[object Object]` in V8's vm context, `#<Object>` in the engine.
+8. A property read by `++`, `+=` or `delete` after a missing object is positioned at that property; V8 points at the object.
+9. `new.target()` is positioned at the `(`; V8 points inside `new.target`.
+10. A spread of an optional chain or a tagged template that is not iterable is positioned at the operand; V8 reports line 1, column 1.
+11. Some operands of a failed iteration are worded or positioned differently by V8: a parenthesized logical or object literal in `for-of`, a `||` or parenthesized `++` operand, `const [a] = f().b`, a nested or `for` head array pattern, `yield* new C()` and `for await` over `new C()`.

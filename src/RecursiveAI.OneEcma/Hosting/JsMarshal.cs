@@ -1148,7 +1148,7 @@ public static class JsMarshal
             }
             else
             {
-                tcs.TrySetException(new JsException(v));
+                tcs.TrySetException(new JsException(v) { Site = p.RejectedAt });
             }
         });
         return tcs.Task;
@@ -1185,7 +1185,7 @@ public static class JsMarshal
                 }
                 else
                 {
-                    tcs.TrySetException(new JsException(v));
+                    tcs.TrySetException(new JsException(v) { Site = p.RejectedAt });
                 }
             });
         }

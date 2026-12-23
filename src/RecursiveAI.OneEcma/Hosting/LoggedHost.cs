@@ -753,7 +753,7 @@ internal sealed class Recorder
             }
             catch (JsException je)
             {
-                Promises.Reject(p, je.Value);
+                Promises.Reject(p, je.Value, je.Site);
             }
         }
     }

@@ -169,7 +169,7 @@ internal static class Generators
             {
                 // The awaited inner result was rejected: that is an abrupt completion of the yield* itself (15.5.5 step 7.a.vi).
                 f.Mode = ResumeMode.Next;
-                throw new JsException(received);
+                throw new JsException(received) { Site = f.SentFrom };
             }
 
             inner = received;
@@ -262,18 +262,20 @@ internal static class Generators
         catch (JsException e)
         {
             JsValue err = e.Value;
-            Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, err), r);
+            ThrowPoint at = e.Site;
+            Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, err, at), r);
             return;
         }
 
         p.AwaitedBy = f;
-        Promises.ThenNative(p, val => ResumeFrame(f, ResumeMode.Next, val), err => ResumeFrame(f, ResumeMode.Throw, err));
+        Promises.ThenNative(p, val => ResumeFrame(f, ResumeMode.Next, val), err => ResumeFrame(f, ResumeMode.Throw, err, p.RejectedAt));
     }
 
-    private static void ResumeFrame(Frame f, ResumeMode mode, JsValue value)
+    private static void ResumeFrame(Frame f, ResumeMode mode, JsValue value, ThrowPoint from = default)
     {
         f.Mode = mode;
         f.Sent = value;
+        f.SentFrom = from;
         Agent ag = Agent.Current;
         switch (f.Owner)
         {
@@ -339,7 +341,7 @@ internal static class Generators
                     {
                         g.AwaitingReturn = false;
                         g.Queue.Dequeue();
-                        Ops.Call(req.Cap.Reject, default, [e.Value]);
+                        Promises.CallReject(req.Cap.Reject, e.Value, e.Site);
                         continue;
                     }
 
@@ -377,6 +379,7 @@ internal static class Generators
 
             f.Mode = req.Mode;
             f.Sent = req.Value;
+            f.SentFrom = default;
             RunAsyncGenerator(g);
             return;
         }
@@ -397,7 +400,7 @@ internal static class Generators
             f.State = FrameState.Completed;
             g.Executing = false;
             g.Queue.Dequeue();
-            Ops.Call(req.Cap.Reject, default, [e.Value]);
+            Promises.CallReject(req.Cap.Reject, e.Value, e.Site);
             Drain(g);
             return;
         }

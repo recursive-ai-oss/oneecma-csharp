@@ -1,0 +1,16 @@
+{
+  "id": "run-075-rethrown-later",
+  "category": "rt:syntax",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "SyntaxError",
+    "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+    "line": 8,
+    "column": 16,
+    "stack_head": [
+      "  if (failure) throw failure;",
+      "               ^"
+    ]
+  }
+}

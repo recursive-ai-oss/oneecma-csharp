@@ -187,7 +187,7 @@ public sealed partial class ScriptEngine
             JsValue reason = p.Result;
             try
             {
-                return Guard<JsValue>(() => throw new JsException(reason), default);
+                return Guard<JsValue>(() => throw new JsException(reason) { Site = p.RejectedAt }, default);
             }
             catch (JsException e)
             {

@@ -100,7 +100,7 @@ internal static partial class Builtins
             catch (JsException e)
             {
                 PromiseCapability cap = Promises.NewCapability(t);
-                Ops.Call(cap.Reject, default, [e.Value]);
+                Promises.CallReject(cap.Reject, e.Value, e.Site);
                 return JsValue.FromObject(cap.Promise);
             }
 

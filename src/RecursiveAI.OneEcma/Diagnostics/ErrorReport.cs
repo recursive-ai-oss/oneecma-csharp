@@ -44,7 +44,65 @@ internal static class ErrorReport
 
         HostErrors.Decorate(d, v);
         DisposalReport.Apply(d, v);
-        return d;
+        return v.Ref is JsError { Preset: not null } || e.ThrowSite is not { } site ? d : ShowThrowSite(d, site, frames);
+    }
+
+    /// <summary>
+    /// Puts the report's main position on the place the value left script. An error thrown where it was created keeps the report as it is;
+    /// one thrown elsewhere (created earlier and thrown again, or made by a helper) keeps a label on its creation, and a value that is
+    /// not an error has no other position.
+    /// </summary>
+    private static Diagnostic ShowThrowSite(Diagnostic d, StackFrameInfo site, IReadOnlyList<StackFrameInfo> frames)
+    {
+        StackFrameInfo? created = null;
+        foreach (StackFrameInfo f in frames)
+        {
+            if (!f.IsNative && !f.IsHost)
+            {
+                created = f;
+                break;
+            }
+        }
+
+        if (created is null)
+        {
+            // A thrown primitive, or an error the host made: no frames of its own, or only .NET ones, which stay in the stack.
+            var at = new Diagnostic(d.Kind, d.Code, d.Headline, site.Source, site.Span) { Stack = [.. d.Stack, site], PrimaryLabel = "thrown here" };
+            Carry(d, at);
+            return at;
+        }
+
+        bool sameSource = ReferenceEquals(created.Source, site.Source);
+        int offset = created.Pos >= 0 ? created.Pos : created.Span.Start;
+        if (sameSource && ((offset >= site.Span.Start && offset < site.Span.End) || (created.Span.Start >= site.Span.Start && created.Span.End <= site.Span.End)))
+        {
+            return d;
+        }
+
+        if (sameSource && ReferenceEquals(d.Source, site.Source))
+        {
+            Text.Span before = d.PrimarySpan;
+            string label = d.PrimaryLabel.Length == 0 ? "the error was created here" : "created here: " + d.PrimaryLabel;
+            d.MovePrimary(site.Span);
+            d.PrimaryLabel = "thrown here";
+            d.SecondaryLabels.Add(new Label(before, label));
+            return d;
+        }
+
+        // The labels of one report can only point into one source, so the creation becomes a note.
+        var moved = new Diagnostic(d.Kind, d.Code, d.Headline, site.Source, site.Span) { Stack = d.Stack, PrimaryLabel = "thrown here" };
+        Text.LinePosition p = created.Position;
+        moved.Notes.Add(string.Create(System.Globalization.NumberFormatInfo.InvariantInfo, $"the error was created at {created.Source.Name}:{p.Line}:{p.Column}"));
+        Carry(d, moved);
+        return moved;
+    }
+
+    /// <summary>Copies what does not point into the source.</summary>
+    private static void Carry(Diagnostic from, Diagnostic to)
+    {
+        to.Notes.AddRange(from.Notes);
+        to.Help.AddRange(from.Help);
+        to.Suggestions.AddRange(from.Suggestions);
     }
 
     private static Diagnostic WithStack(Diagnostic d, IReadOnlyList<StackFrameInfo> frames)

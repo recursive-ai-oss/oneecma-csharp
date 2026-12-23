@@ -108,6 +108,11 @@ internal sealed partial class Compiler
                 return;
 
             default:
+                if (left is ArrayPattern)
+                {
+                    IterableOperand(a.Right, isAwait: false);
+                }
+
                 Expr(a.Right);
                 if (!discard)
                 {
@@ -117,6 +122,7 @@ internal sealed partial class Compiler
                 DestructureText = SourceSlice(a.Right);
                 _iterText = "\u0002";
                 _destructureSpan = (a.Right.Start, a.Right.End);
+                _destructurePos = OperatorPos(a.Left.End);
                 BindTarget(left, BindMode.Assign);
                 return;
         }
@@ -745,6 +751,10 @@ internal sealed partial class Compiler
         if (_destructureSpan is var (spS, spE))
         {
             SetSpan(spS, spE);
+            if (_destructurePos >= 0)
+            {
+                _f.CurP = _destructurePos;
+            }
         }
 
         // V8 names the source expression only for a plain declaration initializer; every other pattern names the value's type.
@@ -791,8 +801,9 @@ internal sealed partial class Compiler
         Jump(Op.Jmp, end);
         _f.Depth = depth + 1;
         Mark(handler);
+        Emit(Op.SaveThrow);
         Emit(Op.IterCloseSilent, done);
-        Emit(Op.Throw);
+        Emit(Op.Rethrow);
         _f.Depth = depth - 2;
         Mark(end);
         FreeTemp(done);

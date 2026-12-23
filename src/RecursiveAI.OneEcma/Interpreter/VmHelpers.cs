@@ -1823,7 +1823,7 @@ internal static partial class Vm
             return o.Call(thisV, args);
         }
 
-        throw Errors.Type(text + " is not a function");
+        throw Errors.NotAFunction(text);
     }
 
     private static JsValue SuperCall(Frame f, JsValue[] args)

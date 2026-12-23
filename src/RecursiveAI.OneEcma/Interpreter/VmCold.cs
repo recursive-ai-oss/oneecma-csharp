@@ -776,11 +776,15 @@ internal static partial class Vm
                         break;
                     }
 
+                case Op.SaveThrow:
+                    st[sp - 1] = new JsValue(new PendingThrow(st[sp - 1], ag.Unwinding));
+                    break;
                 case Op.DisposeSetErr:
                     {
                         var rec = (DisposeRecord)st[ins.A].Ref!;
                         rec.HasError = true;
                         rec.Error = st[--sp];
+                        rec.ErrorFrom = ag.Unwinding;
                         break;
                     }
 
@@ -799,7 +803,7 @@ internal static partial class Vm
 
                     break;
                 case Op.DisposeCatch:
-                    ((DisposeRecord)st[ins.A].Ref!).MergeAwaited(st[--sp]);
+                    ((DisposeRecord)st[ins.A].Ref!).MergeAwaited(st[--sp], ag.Unwinding);
                     break;
                 case Op.DisposeFinish:
                     ((DisposeRecord)st[ins.A].Ref!).ThrowIfError();
