@@ -1,3 +1,4 @@
+using System.Text;
 using RecursiveAI.OneEcma.TypeScript.Syntax;
 
 namespace RecursiveAI.OneEcma.TypeScript.Types;
@@ -618,6 +619,39 @@ public sealed partial class TypeStore
         return t;
     }
 
+    /// <summary>A conditional type that stays open after instantiation. Its branches are not built here (see <see cref="TypeSymbol.ConditionalRoot"/>).</summary>
+    private TypeSymbol OpenInstantiation(TypeSymbol root, TypeSymbol check, TypeSymbol ext, TypeMapper mapper)
+    {
+        var key = new StringBuilder("ci:").Append(root.Id).Append(':').Append(check.Id).Append(':').Append(ext.Id);
+        bool identity = ReferenceEquals(check, root.Operand) && ReferenceEquals(ext, root.Index);
+        for (int i = 0; i < mapper.From.Count; i++)
+        {
+            if (!ReferenceEquals(mapper.From[i], mapper.To[i]))
+            {
+                identity = false;
+                key.Append(':').Append(mapper.From[i].Id).Append('>').Append(mapper.To[i].Id);
+            }
+        }
+
+        if (identity)
+        {
+            return root;
+        }
+
+        string k = key.ToString();
+        if (!_intern.TryGetValue(k, out var t))
+        {
+            t = new TypeSymbol(this, _nextId++, TypeKind.Conditional)
+            {
+                Operand = check, Index = ext, IsDistributive = root.IsDistributive, IsGeneric = true, InferParameters = root.InferParameters,
+                ConditionalRoot = root, ConditionalMapper = mapper,
+            };
+            _intern[k] = t;
+        }
+
+        return t;
+    }
+
     internal TypeSymbol MappedType(MappedInfo info, IReadOnlyList<TypeSymbol> outer)
     {
         var ev = EvaluateMapped(info, outer);
@@ -796,12 +830,20 @@ public sealed partial class TypeStore
 
     internal void BeginCheck() => _checkStart = _nextId;
 
+    /// <summary>How many types this store has made. It measures work the same way on every machine, which is what tests of cost need.</summary>
+    internal int TypesCreated => _nextId;
+
     internal TypeSymbol Substitute(TypeSymbol t, TypeMapper m)
     {
         DeepSource.Check();
         if (m.IsEmpty || !t.IsGeneric)
         {
             return t;
+        }
+
+        if (m.Results.TryGetValue(t, out var done))
+        {
+            return done;
         }
 
         if (_instDepth == 0)
@@ -817,7 +859,13 @@ public sealed partial class TypeStore
         _instDepth++;
         try
         {
-            return SubstituteCore(t, m);
+            var result = SubstituteCore(t, m);
+            if (!result.IsError)
+            {
+                m.Results[t] = result;
+            }
+
+            return result;
         }
         finally
         {
@@ -877,9 +925,12 @@ public sealed partial class TypeStore
 
                     var check = Substitute(t.Operand!, m);
                     var ext = Substitute(t.Index!, m);
+                    // an instantiation of an instantiation is the written conditional under both mappings
+                    var root = t.ConditionalRoot ?? t;
+                    var mapper = t.ConditionalMapper is null ? m : Compose(t.ConditionalMapper, m);
                     return EvaluateConditional(check, ext, t.IsDistributive, t.InferParameters,
-                               (_, inferred) => Substitute(t.TrueType!, inferred is null ? m : m.Then(inferred)), () => Substitute(t.FalseType!, m))
-                           ?? DeferredConditional(check, ext, Substitute(t.TrueType!, m), Substitute(t.FalseType!, m), t.IsDistributive, t.InferParameters);
+                               (_, inferred) => Substitute(root.TrueType!, inferred is null ? mapper : mapper.Then(inferred)), () => Substitute(root.FalseType!, mapper))
+                           ?? OpenInstantiation(root, check, ext, mapper);
                 }
 
             case TypeKind.Mapped:
@@ -904,7 +955,7 @@ public sealed partial class TypeStore
                     {
                         Parameter = mi.Parameter,
                         Constraint = Substitute(mi.Constraint, m),
-                        Template = Substitute(mi.Template, m),
+                        TemplateSource = () => Substitute(mi.Template, m),
                         NameType = mi.NameType is null ? null : Substitute(mi.NameType, m),
                         ReadonlyModifier = mi.ReadonlyModifier,
                         OptionalModifier = mi.OptionalModifier,
@@ -970,6 +1021,16 @@ public sealed partial class TypeStore
                 if (!into.Contains(t))
                 {
                     into.Add(t);
+                }
+
+                return;
+            case TypeKind.Conditional when t.ConditionalMapper is { } open:
+                // without building the branches: they can name what the operands name and what the parameters now stand for
+                FreeTypeParams(t.Operand!, into, depth + 1);
+                FreeTypeParams(t.Index!, into, depth + 1);
+                foreach (var x in open.To)
+                {
+                    FreeTypeParams(x, into, depth + 1);
                 }
 
                 return;

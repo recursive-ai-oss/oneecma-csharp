@@ -118,7 +118,10 @@ public sealed partial class TypeStore
 
         // `Array<T>` has methods returning `Array<T[]>`, which has methods returning `Array<T[][]>`: a pair of declarations that keeps
         // recurring with new types is assumed related, as a repeated pair of types is
-        (object, object)? generic = Recursion(s) is { } rs && Recursion(t) is { } rt ? (rs, rt) : null;
+        // an open instantiation of a conditional type unfolds without end against any one type, so that type need not recur itself
+        var rs = Recursion(s) ?? (t.ConditionalRoot is null ? null : s);
+        var rt = Recursion(t) ?? (s.ConditionalRoot is null ? null : t);
+        (object, object)? generic = rs is not null && rt is not null ? (rs, rt) : null;
         if (generic is { } g)
         {
             int seen = c.Expanding.GetValueOrDefault(g);
@@ -156,7 +159,7 @@ public sealed partial class TypeStore
     private const int ExpansionLimit = 3;
 
     /// <summary>What an instantiation was made from, or null for a type that is not one.</summary>
-    private static object? Recursion(TypeSymbol t) => (object?)t.Target ?? t.Origin ?? (object?)t.AliasInstantiate?.Target;
+    private static object? Recursion(TypeSymbol t) => (object?)t.Target ?? t.Origin ?? t.ConditionalRoot ?? (object?)t.AliasInstantiate?.Target;
 
     // A generic signature makes new types each time it is instantiated, so what has already unfolded has to stay known or relating
     // its methods does not end. A plain signature starts afresh.
