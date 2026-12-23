@@ -535,7 +535,7 @@ internal static class ArrayProto
     /// </summary>
     private static bool Movable(JsObject o, out JsArray ja)
     {
-        if (o is JsArray arr && arr.Dense is not null && arr.Count == arr.Length && arr.Extensible && arr.LengthWritable && Alg.ChainIndexFree(arr))
+        if (o is JsArray arr && !arr.Guarded && arr.Dense is not null && arr.Count == arr.Length && arr.Extensible && arr.LengthWritable && Alg.ChainIndexFree(arr))
         {
             Agent.Current.Charge((arr.Count / 64) + 1);
             ja = arr;
@@ -549,7 +549,7 @@ internal static class ArrayProto
     internal static JsValue Push(JsValue t, ReadOnlySpan<JsValue> a, JsObject? nt)
     {
         JsObject o = Alg.This(t, null);
-        if (o is JsArray ja && ja.Dense is not null && ja.Count == ja.Length && ja.Extensible && ja.LengthWritable && Alg.ChainIndexFree(ja))
+        if (o is JsArray ja && !ja.Guarded && ja.Dense is not null && ja.Count == ja.Length && ja.Extensible && ja.LengthWritable && Alg.ChainIndexFree(ja))
         {
             if (a.Length > 1)
             {
@@ -780,7 +780,7 @@ internal static class ArrayProto
         JsObject res = Alg.SpeciesCreate(o, count);
         long n = 0;
         if (count > 0 && o is JsArray src && res is JsArray dst && src.Dense is not null && dst.Dense is not null && dst.Count == 0
-            && dst.Extensible && dst.LengthWritable && fin <= src.Count && count < int.MaxValue / 2 && NoHoles(src, (int)k, (int)fin))
+            && dst.Extensible && dst.LengthWritable && !dst.Guarded && fin <= src.Count && count < int.MaxValue / 2 && NoHoles(src, (int)k, (int)fin))
         {
             Agent.Current.Alloc(count * 16);
             dst.Dense = new JsValue[count];

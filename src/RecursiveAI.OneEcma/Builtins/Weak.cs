@@ -442,7 +442,13 @@ internal static partial class Builtins
         r.Method(proto, "delete", 1, (t, a, nt) =>
         {
             JsWeakMap m = This(t, "WeakMap.prototype.delete");
-            return Ops.Bool(CanBeHeldWeakly(A(a, 0)) && m.Table.Remove(A(a, 0).Ref!));
+            if (!CanBeHeldWeakly(A(a, 0)))
+            {
+                return Ops.Bool(false);
+            }
+
+            m.AskBeforeChange(JsMutationKind.DeleteEntry, A(a, 0));
+            return Ops.Bool(m.Table.Remove(A(a, 0).Ref!));
         });
         r.Method(proto, "get", 1, (t, a, nt) =>
         {
@@ -457,6 +463,7 @@ internal static partial class Builtins
                 throw Errors.Type("Invalid value used as weak map key");
             }
 
+            m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
             m.Table.AddOrUpdate(A(a, 0).Ref!, new WeakValue { Value = A(a, 1) });
             return t;
         });
@@ -480,6 +487,7 @@ internal static partial class Builtins
                 return v.Value;
             }
 
+            m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
             m.Table.Add(A(a, 0).Ref!, new WeakValue { Value = A(a, 1) });
             return A(a, 1);
         });
@@ -502,6 +510,7 @@ internal static partial class Builtins
             }
 
             JsValue value = Ops.Call(A(a, 1), default, [A(a, 0)]);
+            m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
             m.Table.AddOrUpdate(A(a, 0).Ref!, new WeakValue { Value = value });
             return value;
         });
@@ -519,7 +528,13 @@ internal static partial class Builtins
         r.Method(proto, "delete", 1, (t, a, nt) =>
         {
             JsWeakSet s = This(t, "WeakSet.prototype.delete");
-            return Ops.Bool(CanBeHeldWeakly(A(a, 0)) && s.Table.Remove(A(a, 0).Ref!));
+            if (!CanBeHeldWeakly(A(a, 0)))
+            {
+                return Ops.Bool(false);
+            }
+
+            s.AskBeforeChange(JsMutationKind.DeleteEntry, A(a, 0));
+            return Ops.Bool(s.Table.Remove(A(a, 0).Ref!));
         });
         r.Method(proto, "has", 1, (t, a, nt) =>
         {
@@ -534,6 +549,7 @@ internal static partial class Builtins
                 throw Errors.Type("Invalid value used in weak set");
             }
 
+            s.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
             s.Table.AddOrUpdate(A(a, 0).Ref!, present);
             return t;
         });

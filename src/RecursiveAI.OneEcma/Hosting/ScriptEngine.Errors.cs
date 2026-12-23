@@ -19,7 +19,7 @@ public sealed partial class ScriptEngine
         // One extra for the host function asking; a host that wants every frame may pass int.MaxValue.
         int max = Math.Min(maxFrames, int.MaxValue - 1) + 1;
         List<StackFrameInfo> frames;
-        if (_agent.CapturingJobContext)
+        if (_agent.CapturingJobContext || _agent.AskingGuard)
         {
             // The job context hook: the engine is at rest around it, and nothing may be logged or counted.
             CheckThread();
@@ -29,7 +29,8 @@ public sealed partial class ScriptEngine
         {
             frames = Guard(() => _agent.CaptureFrames(max, null, applySourceMaps), default);
         }
-        if (frames.Count > 0 && frames[0].IsNative)
+        // The native function on top is the host function that asks; under a guard it is the built-in making the change.
+        if (frames.Count > 0 && frames[0].IsNative && !_agent.AskingGuard)
         {
             frames.RemoveAt(0);
         }

@@ -97,6 +97,30 @@ public class JsObject
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
     internal bool OverridesSet;
 
+    /// <summary>Set by <see cref="JsRealm.GuardObject"/>: every change of this object's own state is asked about first.</summary>
+    internal bool Guarded;
+
+    /// <summary><see cref="OverridesSet"/> or <see cref="Guarded"/>: a write to this object as receiver may not go straight to its storage, so no fast path and no inline cache may serve it.</summary>
+    internal bool SlowWrite;
+
+    /// <summary>Asks the host, when this object is guarded, about a change that is about to be made; a refusal throws.</summary>
+    internal void AskBeforeChange(JsMutationKind kind, JsValue key = default)
+    {
+        if (Guarded)
+        {
+            Agent.Current.AskGuard(this, kind, key);
+        }
+    }
+
+    /// <summary>The same for a change that names a property.</summary>
+    internal void AskBeforeChange(JsMutationKind kind, PropertyKey key)
+    {
+        if (Guarded)
+        {
+            Agent.Current.AskGuard(this, kind, key.ToValue());
+        }
+    }
+
     internal JsObject(Shape shape)
     {
         Shape = shape;
@@ -224,6 +248,7 @@ public class JsObject
             }
         }
 
+        AskBeforeChange(JsMutationKind.SetPrototype);
         Shape = Shape.WithProto(p);
         return true;
     }
@@ -235,6 +260,7 @@ public class JsObject
 
     internal virtual bool PreventExtensions()
     {
+        AskBeforeChange(JsMutationKind.PreventExtensions);
         Extensible = false;
         return true;
     }
@@ -266,6 +292,13 @@ public class JsObject
 
     /// <summary>OrdinaryDefineOwnProperty (10.1.6.1).</summary>
     internal virtual bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
+    {
+        AskBeforeChange(JsMutationKind.DefineProperty, key);
+        return OrdinaryDefineOwnProperty(key, desc);
+    }
+
+    /// <summary>OrdinaryDefineOwnProperty for a caller that has asked the guard itself.</summary>
+    internal bool OrdinaryDefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
     {
         bool has = GetOwnProperty(key, out PropertyDescriptor current);
         return ValidateAndApply(key, IsExtensibleOp(), desc, has, current);
@@ -659,7 +692,7 @@ public class JsObject
             return false;
         }
 
-        if (ReferenceEquals(r, this) && found && ReferenceEquals(o, this) && !r.OverridesSet && r.IsPlainStorage)
+        if (ReferenceEquals(r, this) && found && ReferenceEquals(o, this) && !r.SlowWrite && r.IsPlainStorage)
         {
             int slot = Shape.Lookup(key, out _);
             if (slot >= 0)
@@ -735,6 +768,13 @@ public class JsObject
 
     /// <summary>OrdinaryDelete (10.1.10.1).</summary>
     internal virtual bool Delete(PropertyKey key)
+    {
+        AskBeforeChange(JsMutationKind.DeleteProperty, key);
+        return OrdinaryDelete(key);
+    }
+
+    /// <summary>OrdinaryDelete for a caller that has asked the guard itself.</summary>
+    internal bool OrdinaryDelete(PropertyKey key)
     {
         int slot = Shape.Lookup(key, out PropFlags f);
         if (slot < 0)

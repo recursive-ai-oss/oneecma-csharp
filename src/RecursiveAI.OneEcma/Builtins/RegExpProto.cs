@@ -423,7 +423,7 @@ internal static partial class RegExpBuiltins
     {
         (int Slot, object? Value, JsObject? Getter)[]? p = d.Pristine;
         Shape sh = rx.Shape;
-        if (p is null || sh.IsDictionary || sh.Count != 1 || sh.Flags != PropFlags.Writable || !ReferenceEquals(sh.Proto, d.Prototype) || !rx.Slots[0].IsNumber)
+        if (p is null || rx.Guarded || sh.IsDictionary || sh.Count != 1 || sh.Flags != PropFlags.Writable || !ReferenceEquals(sh.Proto, d.Prototype) || !rx.Slots[0].IsNumber)
         {
             return false;
         }

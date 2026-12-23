@@ -214,6 +214,7 @@ internal sealed class JsTypedArray : JsObject
         Kind = kind;
         OverridesGet = true;
         OverridesSet = true;
+        SlowWrite = true;
     }
 
     internal override string ClassName => ElementIo.Names[(int)Kind];

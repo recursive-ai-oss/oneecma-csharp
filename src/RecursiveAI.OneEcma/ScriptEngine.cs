@@ -175,6 +175,7 @@ public sealed partial class ScriptEngine
                 return;
             }
 
+            _agent.ThrowIfAsking();
             if (_agent.JobContextHook is null || _agent.CapturingJobContext)
             {
                 throw new InvalidOperationException(_agent.CapturingJobContext
@@ -511,6 +512,7 @@ public sealed partial class ScriptEngine
     public void DefineGlobalFunction(string name, int length, HostFunction function)
     {
         ThrowIfCapturing();
+        _agent.ThrowIfAsking();
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(function);
         if (_recorder.Replaying)

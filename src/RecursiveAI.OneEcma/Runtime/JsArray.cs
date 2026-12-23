@@ -85,7 +85,7 @@ internal sealed class JsArray : JsObject
     /// <summary>Appends at the end (dense fast path used by literals and spread).</summary>
     internal void Push(JsValue v)
     {
-        if (Dense is not null && Count == Length && Extensible && LengthWritable)
+        if (Dense is not null && Count == Length && Extensible && LengthWritable && !Guarded)
         {
             if (Count == Dense.Length)
             {
@@ -212,6 +212,7 @@ internal sealed class JsArray : JsObject
 
             if (PropertyKey.TryParseIndex(s, out uint idx))
             {
+                AskBeforeChange(JsMutationKind.DefineProperty, key);
                 if (idx >= Length && !LengthWritable)
                 {
                     return false;
@@ -259,7 +260,7 @@ internal sealed class JsArray : JsObject
                     ToSlow();
                 }
 
-                if (!base.DefineOwnProperty(key, desc))
+                if (!OrdinaryDefineOwnProperty(key, desc))
                 {
                     return false;
                 }
@@ -293,8 +294,9 @@ internal sealed class JsArray : JsObject
                     return false;
                 }
 
-                if (!desc.Writable)
+                if (!desc.Writable && LengthWritable)
                 {
+                    AskBeforeChange(JsMutationKind.DefineProperty, LengthKey);
                     LengthWritable = false;
                 }
             }
@@ -322,8 +324,9 @@ internal sealed class JsArray : JsObject
                 return false;
             }
 
-            if (desc.HasWritable && !desc.Writable)
+            if (desc.HasWritable && !desc.Writable && LengthWritable)
             {
+                AskBeforeChange(JsMutationKind.DefineProperty, LengthKey);
                 LengthWritable = false;
             }
 
@@ -335,6 +338,7 @@ internal sealed class JsArray : JsObject
             return false;
         }
 
+        AskBeforeChange(JsMutationKind.DefineProperty, LengthKey);
         if (newLen > Length)
         {
             Length = newLen;
@@ -374,7 +378,7 @@ internal sealed class JsArray : JsObject
             Length = Math.Max(Length, newLen);
             for (int j = idxs.Count - 1; j >= 0; j--)
             {
-                if (!base.Delete(new PropertyKey(idxs[j].ToString(System.Globalization.NumberFormatInfo.InvariantInfo))))
+                if (!OrdinaryDelete(new PropertyKey(idxs[j].ToString(System.Globalization.NumberFormatInfo.InvariantInfo))))
                 {
                     Length = idxs[j] + 1;
                     ok = false;
@@ -407,6 +411,7 @@ internal sealed class JsArray : JsObject
 
             if (Dense is not null && PropertyKey.TryParseIndex(s, out uint i))
             {
+                AskBeforeChange(JsMutationKind.DeleteProperty, key);
                 if (i < (uint)Count)
                 {
                     Dense[i] = JsValue.Hole;

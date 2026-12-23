@@ -136,6 +136,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
         // Indexed-only objects behave like ordinary objects for every identifier-named property.
         OverridesGet = _named;
         OverridesSet = true;
+        SlowWrite = true;
     }
 
     internal override bool IsPlainStorage => !_named;
@@ -178,6 +179,11 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
     private void InvokeIndexedSetter(uint index, JsValue value)
     {
+        if (Guarded)
+        {
+            AskBeforeChange(JsMutationKind.DefineProperty, new PropertyKey(index.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)));
+        }
+
         try
         {
             bool creating = !Handler.IsSupportedIndex(this, index);
@@ -191,6 +197,11 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
     private void InvokeNamedSetter(string name, JsValue value)
     {
+        if (Guarded)
+        {
+            AskBeforeChange(JsMutationKind.DefineProperty, new PropertyKey(name));
+        }
+
         try
         {
             bool creating = !Handler.IsSupportedName(this, name);
@@ -424,6 +435,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
                     return false;
                 }
 
+                AskBeforeChange(JsMutationKind.DeleteProperty, key);
                 try
                 {
                     return Handler.DeleteNamed(this, s);

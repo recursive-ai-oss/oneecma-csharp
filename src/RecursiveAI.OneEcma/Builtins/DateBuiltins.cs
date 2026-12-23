@@ -228,6 +228,7 @@ internal static partial class Builtins
 
                 double date = DateMath.MakeDate(DateMath.MakeDay(p[0], p[1], p[2]), DateMath.MakeTime(p[3], p[4], p[5], p[6]));
                 double v = DateMath.TimeClip(local ? DateMath.UtcFromLocal(host, date) : date);
+                d.AskBeforeChange(JsMutationKind.SetTime);
                 d.Tv = v;
                 return Ops.Num(v);
             });
@@ -247,7 +248,9 @@ internal static partial class Builtins
         r.Method(proto, "setTime", 1, (t, a, nt) =>
         {
             JsDate d = ThisDate(t);
-            return Ops.Num(d.Tv = DateMath.TimeClip(Ops.ToNumber(A(a, 0))));
+            double v = DateMath.TimeClip(Ops.ToNumber(A(a, 0)));
+            d.AskBeforeChange(JsMutationKind.SetTime);
+            return Ops.Num(d.Tv = v);
         });
 
         // ---- string conversions ----
@@ -322,7 +325,9 @@ internal static partial class Builtins
             DateFields f = DateMath.Decompose(tv);
             double day = DateMath.MakeDay(yyyy, f.Month, f.Date);
             double date = DateMath.MakeDate(day, DateMath.TimeWithinDay(tv));
-            return Ops.Num(d.Tv = DateMath.TimeClip(DateMath.UtcFromLocal(Host(), date)));
+            double v = DateMath.TimeClip(DateMath.UtcFromLocal(Host(), date));
+            d.AskBeforeChange(JsMutationKind.SetTime);
+            return Ops.Num(d.Tv = v);
         });
     }
 

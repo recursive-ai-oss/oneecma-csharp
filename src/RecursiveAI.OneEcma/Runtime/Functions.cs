@@ -390,7 +390,8 @@ internal sealed class JsError : JsObject
 
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
     {
-        if (StackPending && IsStack(key))
+        // A guarded error keeps the pending stack until the write is allowed, which DefineOwnProperty finds out.
+        if (StackPending && !Guarded && IsStack(key))
         {
             StackPending = false;
         }
@@ -400,12 +401,13 @@ internal sealed class JsError : JsObject
 
     internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
     {
+        AskBeforeChange(JsMutationKind.DefineProperty, key);
         if (StackPending && IsStack(key))
         {
             StackPending = false;
         }
 
-        return base.DefineOwnProperty(key, desc);
+        return OrdinaryDefineOwnProperty(key, desc);
     }
 
     internal override string ClassName => "Error";
@@ -609,7 +611,7 @@ internal sealed class JsArguments : JsObject
 
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
     {
-        if (ReferenceEquals(receiver.Ref, this) && IsMapped(key, out int slot))
+        if (ReferenceEquals(receiver.Ref, this) && !Guarded && IsMapped(key, out int slot))
         {
             MapEnv!.Slots[slot] = value;
         }

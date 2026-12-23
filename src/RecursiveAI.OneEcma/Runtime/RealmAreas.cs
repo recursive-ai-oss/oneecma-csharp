@@ -438,6 +438,20 @@ internal sealed class ErrorPrototypeTable
         set => _map[name] = value;
     }
 
+    /// <summary>The error type <paramref name="prototype"/> belongs to, among those made so far, or null.</summary>
+    internal string? NameOf(JsObject prototype)
+    {
+        foreach ((string name, JsObject p) in _map)
+        {
+            if (ReferenceEquals(p, prototype))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
     internal bool TryGetValue(string name, [NotNullWhen(true)] out JsObject? value)
     {
         _realm.EnsureArea(AreaOf(name));

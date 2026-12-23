@@ -113,5 +113,6 @@ internal sealed partial class Agent
         }
 
         AtomicsBuiltin.Discard(this, realm);
+        DiscardGuards(realm);
     }
 }

@@ -368,14 +368,25 @@ internal static partial class Builtins
         r.Method(proto, "get", 1, (t, a, nt) => ThisMap(t, "Map.prototype.get").Table.Find(OrderedTable.Canonicalize(A(a, 0)))?.Value ?? default);
         r.Method(proto, "set", 2, (t, a, nt) =>
         {
-            ThisMap(t, "Map.prototype.set").Table.Set(OrderedTable.Canonicalize(A(a, 0)), A(a, 1));
+            JsMap m = ThisMap(t, "Map.prototype.set");
+            JsValue key = OrderedTable.Canonicalize(A(a, 0));
+            m.AskBeforeChange(JsMutationKind.AddEntry, key);
+            m.Table.Set(key, A(a, 1));
             return t;
         });
         r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisMap(t, "Map.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null));
-        r.Method(proto, "delete", 1, (t, a, nt) => Ops.Bool(ThisMap(t, "Map.prototype.delete").Table.Remove(OrderedTable.Canonicalize(A(a, 0)))));
+        r.Method(proto, "delete", 1, (t, a, nt) =>
+        {
+            JsMap m = ThisMap(t, "Map.prototype.delete");
+            JsValue key = OrderedTable.Canonicalize(A(a, 0));
+            m.AskBeforeChange(JsMutationKind.DeleteEntry, key);
+            return Ops.Bool(m.Table.Remove(key));
+        });
         r.Method(proto, "clear", 0, (t, a, nt) =>
         {
-            ThisMap(t, "Map.prototype.clear").Table.Clear();
+            JsMap m = ThisMap(t, "Map.prototype.clear");
+            m.AskBeforeChange(JsMutationKind.ClearEntries);
+            m.Table.Clear();
             return default;
         });
         r.Getter(proto, "size", "size", (t, a, nt) => Ops.Num(ThisMap(t, "get Map.prototype.size").Table.Count));
@@ -410,6 +421,7 @@ internal static partial class Builtins
                 return n.Value;
             }
 
+            m.AskBeforeChange(JsMutationKind.AddEntry, key);
             m.Table.Set(key, A(a, 1));
             return A(a, 1);
         });
@@ -429,6 +441,7 @@ internal static partial class Builtins
 
             // The callback may have changed the map; the entry is searched again before appending.
             JsValue value = Ops.Call(A(a, 1), default, [key]);
+            m.AskBeforeChange(JsMutationKind.AddEntry, key);
             m.Table.Set(key, value);
             return value;
         });
@@ -560,6 +573,7 @@ internal static partial class Builtins
         {
             JsSet s = ThisSet(t, "Set.prototype.add");
             JsValue k = OrderedTable.Canonicalize(A(a, 0));
+            s.AskBeforeChange(JsMutationKind.AddEntry, k);
             if (s.Table.Find(k) is null)
             {
                 s.Table.Set(k, default);
@@ -567,10 +581,18 @@ internal static partial class Builtins
 
             return t;
         });
-        r.Method(proto, "delete", 1, (t, a, nt) => Ops.Bool(ThisSet(t, "Set.prototype.delete").Table.Remove(OrderedTable.Canonicalize(A(a, 0)))));
+        r.Method(proto, "delete", 1, (t, a, nt) =>
+        {
+            JsSet s = ThisSet(t, "Set.prototype.delete");
+            JsValue k = OrderedTable.Canonicalize(A(a, 0));
+            s.AskBeforeChange(JsMutationKind.DeleteEntry, k);
+            return Ops.Bool(s.Table.Remove(k));
+        });
         r.Method(proto, "clear", 0, (t, a, nt) =>
         {
-            ThisSet(t, "Set.prototype.clear").Table.Clear();
+            JsSet s = ThisSet(t, "Set.prototype.clear");
+            s.AskBeforeChange(JsMutationKind.ClearEntries);
+            s.Table.Clear();
             return default;
         });
         r.Getter(proto, "size", "size", (t, a, nt) => Ops.Num(ThisSet(t, "get Set.prototype.size").Table.Count));

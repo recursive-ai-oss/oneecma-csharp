@@ -23,6 +23,7 @@ internal sealed class ProxyObject : JsObject
         _constructor = target.IsConstructor;
         OverridesGet = true;
         OverridesSet = true;
+        SlowWrite = true;
     }
 
     internal override bool IsCallable => _callable;

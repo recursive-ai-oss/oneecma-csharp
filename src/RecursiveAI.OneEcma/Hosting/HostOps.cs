@@ -36,6 +36,9 @@ internal enum OpKind : byte
 
     /// <summary><see cref="ScriptEngine.ReleaseRealm"/>; the event's realm number is the realm released.</summary>
     ReleaseRealm,
+
+    /// <summary><see cref="JsRealm.GuardObject"/>: the object. The guard itself is host code and is never in the log.</summary>
+    GuardObject,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -63,6 +66,9 @@ internal struct OpArgs
 
     /// <summary>For <see cref="OpKind.PromiseOnSettled"/>: the host's reaction. Never written to the log.</summary>
     internal Action<JsPromiseState, JsValue>? OnSettled;
+
+    /// <summary>For <see cref="OpKind.GuardObject"/>: the host's guard. Never written to the log; a replay asks none.</summary>
+    internal JsMutationGuard? Guard;
 }
 
 /// <summary>Writes, reads and skips the operation events of the record log: a kind byte, the realm number, then the operands the kind's schema lists.</summary>
@@ -79,7 +85,7 @@ internal static class OpCodec
         OpKind.DefineData => "A1BF",
         OpKind.DefineAccessor => "A1BCF",
         OpKind.OwnKeys => "AF",
-        OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum => "A",
+        OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum or OpKind.GuardObject => "A",
         OpKind.Eval => "12",
         OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm => string.Empty,
         OpKind.PromiseResolve or OpKind.PromiseReject or OpKind.Detach => "AB",
@@ -250,8 +256,12 @@ public sealed partial class ScriptEngine
                     : throw Errors.Type(Ops.DisplayValue(a.A) + " is not a constructor");
             case OpKind.Get:
                 return Target(a).Get(a.S1!);
+            case OpKind.GuardObject:
+                _agent.Guard(Target(a), a.Guard, RealmAt(a.Realm).Inner);
+                return default;
             case OpKind.Set:
                 {
+                    using Agent.HostChangeScope change = _agent.EnterHostChange();
                     JsObject t = Target(a);
                     return JsValue.FromBoolean(t.Set(a.S1!, a.B, JsValue.FromObject(t)));
                 }
@@ -259,13 +269,25 @@ public sealed partial class ScriptEngine
             case OpKind.Has:
                 return JsValue.FromBoolean(Target(a).HasProperty(a.S1!));
             case OpKind.Delete:
-                return JsValue.FromBoolean(Target(a).Delete(a.S1!));
+                {
+                    using Agent.HostChangeScope change = _agent.EnterHostChange();
+                    return JsValue.FromBoolean(Target(a).Delete(a.S1!));
+                }
+
             case OpKind.DefineData:
-                Target(a).DefinePropertyOrThrow(Ops.ToPropertyKey(JsValue.FromString(a.S1!)), PropertyDescriptor.Data(a.B, OpFlags(a.Flag)));
-                return default;
+                {
+                    using Agent.HostChangeScope change = _agent.EnterHostChange();
+                    Target(a).DefinePropertyOrThrow(Ops.ToPropertyKey(JsValue.FromString(a.S1!)), PropertyDescriptor.Data(a.B, OpFlags(a.Flag)));
+                    return default;
+                }
+
             case OpKind.DefineAccessor:
-                Target(a).DefinePropertyOrThrow(Ops.ToPropertyKey(JsValue.FromString(a.S1!)), PropertyDescriptor.Accessor(a.B, a.C, OpFlags(a.Flag) & ~PropFlags.Writable));
-                return default;
+                {
+                    using Agent.HostChangeScope change = _agent.EnterHostChange();
+                    Target(a).DefinePropertyOrThrow(Ops.ToPropertyKey(JsValue.FromString(a.S1!)), PropertyDescriptor.Accessor(a.B, a.C, OpFlags(a.Flag) & ~PropFlags.Writable));
+                    return default;
+                }
+
             case OpKind.OwnKeys:
                 {
                     JsObject t = Target(a);
@@ -396,6 +418,7 @@ public sealed partial class ScriptEngine
     {
         // Before anything is logged: a refused call must leave no trace.
         ThrowIfCapturing();
+        _agent.ThrowIfAsking();
         _hostOps++;
         try
         {
@@ -431,6 +454,13 @@ public sealed partial class ScriptEngine
 
         if (IsHostPrivate(kind, a, rec))
         {
+            return Raw(kind, a, token);
+        }
+
+        if (kind == OpKind.GuardObject && !rec.Replaying && a.A.Ref is JsObject unnumbered && !Recorder.TryGetId(unnumbered, out _))
+        {
+            // A replay could not tell which of its objects this is, and would not ask where the recorded run did.
+            NoteNotReplayable("the host guarded an object it made itself that script never received, so the log cannot name it");
             return Raw(kind, a, token);
         }
 

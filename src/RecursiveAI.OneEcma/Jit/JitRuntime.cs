@@ -309,7 +309,7 @@ internal static partial class Vm
 
         internal static void SetProp(FunctionCode fc, JsValue o, JsValue v, int name, int cache)
         {
-            if (o.Ref is JsObject obj && !obj.OverridesSet)
+            if (o.Ref is JsObject obj && !obj.SlowWrite)
             {
                 PropCache c = fc.Caches[cache];
                 if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)

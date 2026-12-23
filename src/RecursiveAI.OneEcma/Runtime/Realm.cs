@@ -238,6 +238,10 @@ internal sealed partial class Realm
         Agent.Alloc(256 + (96L * e.Frames.Count) + (4L * stackText.Length));
         e.DefineDirect("stack", JsValue.FromString(stackText), PropFlags.Hidden);
         e.StackPending = true;
+        if (Agent.AskingGuard)
+        {
+            Agent.GuardError = e;
+        }
     }
 
     // ---- helpers for defining built-ins -----------------------------------------------------------

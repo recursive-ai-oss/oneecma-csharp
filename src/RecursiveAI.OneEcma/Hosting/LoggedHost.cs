@@ -630,6 +630,73 @@ internal sealed class Recorder
         }
     }
 
+    /// <summary>
+    /// Logs that the object guard answered question <paramref name="question"/> by throwing a script value. A replay has no guard, so the
+    /// entry holds what it needs to throw the same: an object by its number, data, or the recipe of an error the guard created (which the
+    /// replay creates again at the same point, so it gets the same stack).
+    /// </summary>
+    internal void WriteRefusal(long question, JsException thrown)
+    {
+        JsValue value = thrown.Value;
+        bool known = TryGetKnown(value, out int id);
+        ErrorRecipe? error = !known && value.Ref is JsError made && ReferenceEquals(made, Agent.Current.GuardError)
+            ? ErrorRecipe.Of(made, Engine!)
+            : null;
+        if (!known && error is null && (value.Ref is JsError || !ValueCodec.CanEncode(value)))
+        {
+            Log.MarkNotReplayable("an object guard threw a value a replay cannot make again (throw an error the guard creates, or data)");
+            return;
+        }
+
+        Log.Tag(LogTag.Refused);
+        Log.Varint((ulong)question);
+        if (known)
+        {
+            Log.Byte(8);
+            Log.Varint((ulong)id);
+        }
+        else if (error is not null)
+        {
+            Log.Byte(ErrorRecipe.Outcome);
+            error.Write(Log);
+        }
+        else
+        {
+            Log.Byte(2);
+            ValueCodec.Encode(Log, value);
+        }
+    }
+
+    /// <summary>The same for a .NET exception, in the layout of a host function's.</summary>
+    internal void WriteRefusal(long question, string member, Exception e)
+    {
+        Log.Tag(LogTag.Refused);
+        Log.Varint((ulong)question);
+        WriteDotNetOutcome(e);
+    }
+
+    /// <summary>Reads the refusal the log has next and returns what to throw.</summary>
+    internal Exception ReadRefusal(Realm realm, string member)
+    {
+        LogReader r = Expect(LogTag.Refused);
+        r.Varint();
+        if (r.Next() == ErrorRecipe.Outcome)
+        {
+            return new JsException(JsValue.FromObject(ErrorRecipe.Read(r, this)));
+        }
+
+        r.SeekTo(r.Pos - 1);
+        try
+        {
+            // An object by number comes back as a value; everything else is thrown.
+            return new JsException(ReadOutcome(r, member, realm, out _, out _, rec: this));
+        }
+        catch (JsException e)
+        {
+            return e;
+        }
+    }
+
     internal void WriteHostThrow(string member, JsException thrown)
     {
         Log.Tag(LogTag.HostCall);
@@ -666,6 +733,11 @@ internal sealed class Recorder
             Log.Member(member);
         }
 
+        WriteDotNetOutcome(e);
+    }
+
+    private void WriteDotNetOutcome(Exception e)
+    {
         Log.Byte(1);
         Log.Str(e.GetType().Name);
         Log.Str(e.GetType().FullName ?? e.GetType().Name);
