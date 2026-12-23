@@ -14,6 +14,13 @@ public static partial class BrowserJsPrinter
     public static string Print(SourceFileNode file)
     {
         ArgumentNullException.ThrowIfNull(file);
+        return DeepSource.CanSwitch && file.NeedsLargeStack
+            ? DeepSource.Run(() => PrintHere(file))
+            : PrintHere(file);
+    }
+
+    private static string PrintHere(SourceFileNode file)
+    {
         try
         {
             return new Printer(file).Run();
@@ -82,6 +89,7 @@ public static partial class BrowserJsPrinter
     {
         private readonly SourceFileNode _file;
         private readonly StringBuilder _sb = new();
+        private const int MaxIndent = 32;
         private int _indent;
         private bool _lineStart = true;
         private HashSet<string>? _enumMembers;
@@ -124,7 +132,8 @@ public static partial class BrowserJsPrinter
         {
             if (_lineStart && s.Length > 0)
             {
-                _sb.Append(' ', _indent * 2);
+                // stops growing far in, or deeply nested source would print as mostly spaces
+                _sb.Append(' ', Math.Min(_indent, MaxIndent) * 2);
                 _lineStart = false;
             }
 
@@ -330,7 +339,7 @@ public static partial class BrowserJsPrinter
                     {
                         NL();
                         _indent++;
-                        PStmt(dw.Body);
+                        PEmbedded(dw.Body);
                         _indent--;
                     }
 
@@ -424,7 +433,7 @@ public static partial class BrowserJsPrinter
                     return;
                 case LabeledStatement ls:
                     W(ls.Label.Name + ": ");
-                    PStmt(ls.Body);
+                    PEmbedded(ls.Body);
                     return;
                 case DebuggerStatement:
                     W("debugger;");
@@ -452,9 +461,22 @@ public static partial class BrowserJsPrinter
             {
                 NL();
                 _indent++;
-                PStmt(s);
+                PEmbedded(s);
                 _indent--;
             }
+        }
+
+        // a statement that another one needs: an empty one is left out of a list, but not out of here
+        private void PEmbedded(Statement s)
+        {
+            if (s is EmptyStatement)
+            {
+                W(";");
+                NL();
+                return;
+            }
+
+            PStmt(s);
         }
 
         private void PBlock(Block b, IEnumerable<string>? prelude = null)

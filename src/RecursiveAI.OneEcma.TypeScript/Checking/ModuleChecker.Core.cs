@@ -135,6 +135,7 @@ public sealed class CheckSession
         var file = Parsed is not null && Parsed.TryGetValue(path, out var ready) && ready.File.Text == text
             ? ready
             : Parser.Parse(path, text, Universe.Extension);
+        Universe.Saw(file);
         m = new ModuleChecker(this, file, path, isLib: false, isCell: false) { IsUntyped = TypeScriptPaths.IsJavaScript(path) };
         Modules[path] = m;
         m.Bind(Universe.IsBrowserModule(path) ? Universe.DomScope : null);
@@ -1031,7 +1032,7 @@ internal sealed partial class ModuleChecker
         string name = arg switch
         {
             Identifier i => i.Name,
-            MemberExpression m when DottedName(m) is { } dn => dn,
+            MemberExpression m when Parser.DottedName(m) is { } dn => dn,
             LiteralExpression { Kind: LiteralKind.String } l => l.Value,
             _ => arg.GetType().Name,
         };
@@ -1061,13 +1062,6 @@ internal sealed partial class ModuleChecker
 
         return null;
     }
-
-    private static string? DottedName(Expression e) => DeepSource.Checked(e) switch
-    {
-        Identifier i => i.Name,
-        MemberExpression { Property: Identifier p } m when DottedName(m.Object) is { } l => l + "." + p.Name,
-        _ => null,
-    };
 
     private DocInfo MemberDoc(JsDocComment? doc, IReadOnlyList<Decorator> decorators) => BuildDoc(doc, decorators);
 }

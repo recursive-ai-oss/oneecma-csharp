@@ -807,8 +807,7 @@ internal sealed partial class ModuleChecker
 
     private void InvalidateAssignedIn(Node loop)
     {
-        var names = new HashSet<string>();
-        CollectAssigned(loop, names);
+        var names = AssignedIn(loop);
         if (names.Count == 0)
         {
             return;
@@ -838,7 +837,22 @@ internal sealed partial class ModuleChecker
         }
     }
 
-    private static void CollectAssigned(Node n, HashSet<string> names)
+    // kept for each loop and try block, so that loops inside loops are not read again for every one around them
+    private readonly Dictionary<Node, HashSet<string>> _assignedIn = new(ReferenceEqualityComparer.Instance);
+
+    private HashSet<string> AssignedIn(Node node)
+    {
+        if (!_assignedIn.TryGetValue(node, out var names))
+        {
+            names = [];
+            CollectAssigned(node, names);
+            _assignedIn[node] = names;
+        }
+
+        return names;
+    }
+
+    private void CollectAssigned(Node n, HashSet<string> names)
     {
         DeepSource.Check();
         switch (n)
@@ -858,7 +872,22 @@ internal sealed partial class ModuleChecker
             // assignments inside closures still happen while the loop runs, so they are scanned too
         }
 
-        SyntaxWalk.ForEachChild(n, child => CollectAssigned(child, names));
+        if (n is TryStatement tried)
+        {
+            AssignedIn(tried.Block); // found in the cache when the walk below gets to it
+        }
+
+        SyntaxWalk.ForEachChild(n, child =>
+        {
+            if (child is WhileStatement or DoWhileStatement or ForStatement or ForInStatement or ForOfStatement || _assignedIn.ContainsKey(child))
+            {
+                names.UnionWith(AssignedIn(child));
+            }
+            else
+            {
+                CollectAssigned(child, names);
+            }
+        });
     }
 
     private static void RootNames(Expression e, HashSet<string> names)

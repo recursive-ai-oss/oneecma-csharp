@@ -8,9 +8,18 @@ internal sealed partial class ModuleChecker
     // ---------- references ----------
 
     /// <summary>Stable key for narrowable references: `s12`, `s12.kind`, `this.x`, `s3.items.0`.</summary>
-    internal string? RefKey(Expression e)
+    // a reference longer than this is not narrowed: building its key again at every link would take quadratic time
+    private const int MaxReferenceLinks = 128;
+
+    internal string? RefKey(Expression e) => RefKey(e, 0);
+
+    private string? RefKey(Expression e, int links)
     {
-        DeepSource.Check();
+        if (links > MaxReferenceLinks)
+        {
+            return null;
+        }
+
         switch (e)
         {
             case Identifier id:
@@ -24,39 +33,39 @@ internal sealed partial class ModuleChecker
             case SuperExpression:
                 return "super";
             case AssignmentExpression { Operator: "=" } assignment:
-                return RefKey(assignment.Left);
+                return RefKey(assignment.Left, links + 1);
             case ParenthesizedExpression p:
-                return RefKey(p.Expression);
+                return RefKey(p.Expression, links + 1);
             case NonNullExpression nn:
-                return RefKey(nn.Expression);
+                return RefKey(nn.Expression, links + 1);
             case MemberExpression { Property: Identifier pid } m:
                 {
-                    var b = RefKey(m.Object);
+                    var b = RefKey(m.Object, links + 1);
                     return b is null ? null : b + "." + pid.Name;
                 }
 
             case ElementAccessExpression { Index: LiteralExpression { Kind: LiteralKind.String } sl } ea:
                 {
-                    var b = RefKey(ea.Object);
+                    var b = RefKey(ea.Object, links + 1);
                     return b is null ? null : b + "." + sl.Value;
                 }
 
             case ElementAccessExpression { Index: LiteralExpression { Kind: LiteralKind.Number } nl } ea2:
                 {
-                    var b = RefKey(ea2.Object);
+                    var b = RefKey(ea2.Object, links + 1);
                     return b is null ? null : b + "." + nl.Raw;
                 }
 
             case ElementAccessExpression { Index: TemplateExpression { Expressions.Count: 0, Quasis: [var quasi, ..] } } ea3:
                 {
-                    var b = RefKey(ea3.Object);
+                    var b = RefKey(ea3.Object, links + 1);
                     return b is null ? null : b + "." + quasi.Cooked;
                 }
 
             // `obj[key]` is the same reference each time while neither name can change
             case ElementAccessExpression { Index: Identifier index } ea4 when CurrentScope.LookupValue(index.Name)?.Resolved() is { } key && (key.IsConst || key.LastAssignment == 0):
                 {
-                    var b = RefKey(ea4.Object);
+                    var b = RefKey(ea4.Object, links + 1);
                     return b is null ? null : b + ".[" + SymKey(key) + "]";
                 }
         }

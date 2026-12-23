@@ -76,13 +76,7 @@ public sealed partial class Parser
 
     private List<Statement> ParseNamespaceBody(bool ambient)
     {
-        if (++_depth > 400)
-        {
-            _depth--;
-            Error("Nesting too deep.");
-            Next();
-            return [];
-        }
+        Descend();
 
         bool oldAmbient = _ambient, oldAwait = _awaitKw;
         _ambient |= ambient;

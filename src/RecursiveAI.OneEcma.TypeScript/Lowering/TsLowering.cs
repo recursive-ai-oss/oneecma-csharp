@@ -169,7 +169,7 @@ public static class TsLowering
 
     private static LoweredProgram Run(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
     {
-        lock (module.Checker.Session.Universe.Gate)
+        return module.Checker.Session.Universe.Locked(() =>
         {
             var file = module.File.File;
             var source = new SourceText(file.Text, file.Path);
@@ -182,6 +182,6 @@ public static class TsLowering
             {
                 throw new LoweringException(DeepSource.Message);
             }
-        }
+        });
     }
 }

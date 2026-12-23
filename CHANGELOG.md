@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Run `.ts` files.** `TypeScriptRunner` runs TypeScript scripts, async bodies and module graphs (mixed with `.js`) in one call; type errors are reported and the program still runs unless the host requires checked code.
 - **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
 - The TypeScript parser ends quickly on unfinished and deeply ambiguous source (it could take exponential time on nested unclosed `(`, and far more memory than the text calls for on nested `<`) and no longer throws on a truncated `\u` escape; sessions that share a universe parse without waiting for each other; and the checker reports duplicate class members (TS2300, TS2392, TS2393, TS2804) and prints number literal types as JavaScript writes them.
+- The TypeScript package takes source nested as deeply as the engine does (4096 levels, up from 300), also from a thread with a small stack. Checking nested loops and long reference chains, and lowering long element access chains, no longer take quadratic or exponential time; the browser-bundle printer keeps the `;` of an empty loop or `if` body; and a chain of more than 1000 classes is no longer reported as a cycle.
 
 ### Changed
 

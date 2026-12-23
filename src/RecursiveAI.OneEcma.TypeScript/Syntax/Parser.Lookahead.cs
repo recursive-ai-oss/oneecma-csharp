@@ -75,6 +75,7 @@ public sealed partial class Parser
             throw new InsufficientExecutionStackException();
         }
 
+        TokensRead++;
         return _lx.Scan();
     }
 

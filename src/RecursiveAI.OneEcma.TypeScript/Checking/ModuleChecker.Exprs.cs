@@ -788,13 +788,14 @@ internal sealed partial class ModuleChecker
         return IsBigIntLike(t) ? Store.BigInt : Store.Number;
     }
 
-    private static string ExprText(Expression e) => DeepSource.Checked(e) switch
+    // gives up on a long chain: an error at each of its links would otherwise take quadratic time and memory
+    private static string ExprText(Expression e, int links = 0) => links > 64 ? "Object" : e switch
     {
         Identifier i => i.Name,
         ThisExpression => "this",
-        MemberExpression { Property: Identifier p } m => ExprText(m.Object) + (m.IsOptional ? "?." : ".") + p.Name,
-        NonNullExpression nn => ExprText(nn.Expression),
-        ParenthesizedExpression p => ExprText(p.Expression),
+        MemberExpression { Property: Identifier p } m => ExprText(m.Object, links + 1) + (m.IsOptional ? "?." : ".") + p.Name,
+        NonNullExpression nn => ExprText(nn.Expression, links + 1),
+        ParenthesizedExpression p => ExprText(p.Expression, links + 1),
         _ => "Object",
     };
 

@@ -55,13 +55,7 @@ public sealed partial class Parser
 
     private Expression ParseAssign()
     {
-        // ends the parse, as running out of stack does: as a mere error it would make every enclosing arrow or type
-        // argument attempt fail and read the same text again, doubling the work at each level
-        if (++_depth > MaxNesting)
-        {
-            _depth--;
-            throw new InsufficientExecutionStackException();
-        }
+        Descend();
 
         try
         {
@@ -329,6 +323,14 @@ public sealed partial class Parser
 
     private Expression ParseBinary(int minPrec)
     {
+        int outer = _chain;
+        var result = ParseBinaryLinks(minPrec);
+        _chain = outer;
+        return result;
+    }
+
+    private Expression ParseBinaryLinks(int minPrec)
+    {
         DeepSource.Check();
         var st = _t;
         // ECMA-262 13.10: `#x in o` is the one expression a private name starts, and only where a relational expression may stand.
@@ -350,6 +352,7 @@ public sealed partial class Parser
             if (_t.Kind == TokenKind.Identifier && _t.Text is "as" or "satisfies")
             {
                 bool isAs = _t.Text == "as";
+                Link();
                 Next();
                 TypeNode type;
                 if (isAs && At("const") )
@@ -371,7 +374,20 @@ public sealed partial class Parser
 
             string op = _t.Text;
             Next();
-            var right = ParseBinary(op == "**" ? prec - 1 : prec);
+            Link();
+            Expression right;
+            if (op == "**")
+            {
+                // groups to the right, so a row of them nests
+                Descend();
+                right = ParseBinary(prec - 1);
+                _depth--;
+            }
+            else
+            {
+                right = ParseBinary(prec);
+            }
+
             left = Fin(new BinaryExpression { Operator = op, Left = left, Right = right }, st);
         }
     }
@@ -388,7 +404,7 @@ public sealed partial class Parser
                     {
                         string op = _t.Text;
                         Next();
-                        var operand = ParseUnary();
+                        var operand = ParseOperand();
                         return Fin(new UnaryExpression { Operator = op, Operand = operand }, st);
                     }
 
@@ -396,7 +412,7 @@ public sealed partial class Parser
                     {
                         string op = _t.Text;
                         Next();
-                        var operand = ParseUnary();
+                        var operand = ParseOperand();
                         return Fin(new UpdateExpression { Operator = op, IsPrefix = true, Operand = operand }, st);
                     }
 
@@ -406,7 +422,7 @@ public sealed partial class Parser
                         Next();
                         var type = At("const") ? ConstAsType() : ParseType();
                         Expect(">");
-                        var operand = ParseUnary();
+                        var operand = ParseOperand();
                         return Fin(new TypeAssertionExpression { Type = type, Expression = operand }, st);
                     }
             }
@@ -419,14 +435,14 @@ public sealed partial class Parser
                     {
                         string op = _t.Text;
                         Next();
-                        var operand = ParseUnary();
+                        var operand = ParseOperand();
                         return Fin(new UnaryExpression { Operator = op, Operand = operand }, st);
                     }
 
                 case "await" when _awaitKw:
                     {
                         Next();
-                        var operand = ParseUnary();
+                        var operand = ParseOperand();
                         return Fin(new AwaitExpression { Argument = operand }, st);
                     }
             }
@@ -441,6 +457,20 @@ public sealed partial class Parser
         }
 
         return e;
+    }
+
+    // the operand of a prefix operator, one level further in
+    private Expression ParseOperand()
+    {
+        Descend();
+        try
+        {
+            return ParseUnary();
+        }
+        finally
+        {
+            _depth--;
+        }
     }
 
     private TypeReferenceType ConstAsType()
@@ -470,7 +500,18 @@ public sealed partial class Parser
             return Fin(new MetaProperty { Meta = "new", Property = prop.Name }, st);
         }
 
-        Expression callee = At("new") ? ParseNew() : ParsePrimary();
+        Expression callee;
+        if (At("new"))
+        {
+            Descend();
+            callee = ParseNew();
+            _depth--;
+        }
+        else
+        {
+            callee = ParsePrimary();
+        }
+
         callee = ParseCallTail(callee, allowCall: false, allowTypeArgs: false);
         IReadOnlyList<TypeNode> targs = [];
         if (AtPunct("<") && AfterTypeList(_t) is { } next && CanFollowTypeArguments(next))
@@ -503,11 +544,20 @@ public sealed partial class Parser
 
     private Expression ParseCallTail(Expression e, bool allowCall, bool allowTypeArgs)
     {
+        int outer = _chain;
+        var result = ParseCallTailLinks(e, allowCall, allowTypeArgs);
+        _chain = outer;
+        return result;
+    }
+
+    private Expression ParseCallTailLinks(Expression e, bool allowCall, bool allowTypeArgs)
+    {
         var st = _t;
         // spans start where the primary started
         var startSpan = e.Span;
         while (true)
         {
+            Link();
             if (AtPunct("."))
             {
                 Next();
@@ -787,6 +837,20 @@ public sealed partial class Parser
     }
 
     private ClassExpression ParseClassExpression()
+    {
+        // `class extends class extends ...` comes back here without passing through an expression
+        Descend();
+        try
+        {
+            return ParseClassExpressionCore();
+        }
+        finally
+        {
+            _depth--;
+        }
+    }
+
+    private ClassExpression ParseClassExpressionCore()
     {
         var st = _t;
         ParseClassCore(out var name, out var tps, out var ext, out var impls, out var members);
