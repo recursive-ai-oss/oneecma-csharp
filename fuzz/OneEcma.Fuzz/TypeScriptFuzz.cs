@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.TypeScript.BrowserBundle;
 using RecursiveAI.OneEcma.TypeScript.Checking;
@@ -60,6 +61,13 @@ internal static class TypeScriptFuzz
                 text = text[..rng.Next(text.Length + 1)];
             }
 
+            // nesting around and past the limit, on a thread with the little stack a host may have
+            bool deep = rng.Next(200) == 0;
+            if (deep)
+            {
+                text = Nested(rng, text);
+            }
+
             _current = text;
             Interlocked.Exchange(ref started, Stopwatch.GetTimestamp());
             // a universe keeps every type it has made, so a long run starts a fresh one now and then
@@ -68,7 +76,7 @@ internal static class TypeScriptFuzz
                 universe = new TypeUniverse();
             }
 
-            if (RunOne(universe, text) is { } failure)
+            if ((deep ? OnSmallStack(universe, text) : RunOne(universe, text)) is { } failure)
             {
                 findings++;
                 File.WriteAllText(Path.Combine(outDir, $"finding-{seed}-{findings}.ts"), text);
@@ -83,6 +91,42 @@ internal static class TypeScriptFuzz
 
         Console.WriteLine($"ts: {executions} executions, {findings} findings, {clock.Elapsed.TotalSeconds:F0}s");
         return findings == 0 ? 0 : 1;
+    }
+
+    // what comes first, then the opening, innermost and closing text of everything that nests or chains
+    private static readonly (string Head, string Open, string Middle, string Close)[] Nestings =
+    [
+        ("v = ", "(", "1", ")"), ("v = ", "!", "1", ""), ("v = ", "typeof ", "1", ""), ("v = ", "1 ** ", "1", ""), ("v = ", "1 + ", "1", ""),
+        ("", "x = ", "1", ""), ("v = ", "a ? b : ", "1", ""), ("v = ", "a ? (", "1", ") : 1"), ("", "f(", "1", ")"), ("f", "", "", "()"),
+        ("o", "", "", ".o"), ("o", "", "", "[0]"), ("o", "", "", "!"), ("o", "", "", " as any"), ("v = ", "new ", "A", ""), ("v = ", "<any>", "1", ""),
+        ("v = ", "[", "1", "]"), ("v = ", "{a: ", "1", "}"), ("", "function f() { ", "", "} "), ("v = ", "(function () { return ", "1", "; })()"),
+        ("v = ", "(a) => ", "1", ""), ("", "f(x => ", "1", ")"), ("", "class A { m() { ", "", "} } "), ("v = ", "class extends ", "Object", " {}"),
+        ("v = ", "`${", "1", "}`"), ("", "{ ", "1;", " }"), ("", "if (a) {} else ", "{}", ""), ("", "if (a) ", "a;", ""), ("", "for (;;) ", ";", ""),
+        ("", "while (a) ", ";", ""), ("v = ", "([a = ", "1", "]) => 1"), ("v = ", "({a: b = ", "1", "}) => 1"), ("", "namespace N { ", "", " }"),
+        ("let x: ", "(", "number", ")"), ("let x: number", "", "", "[]"), ("let x: ", "string | (", "number", ")"), ("let x: ", "1 extends 1 ? ", "number", " : 0"),
+        ("let x: ", "() => ", "number", ""), ("let x: ", "(a: ", "number", ") => void"), ("let x: ", "{a: ", "number", "}"), ("let x: ", "Array<", "number", ">"),
+        ("let x: ", "[", "number", "]"), ("let x: ", "`a${", "string", "}`"), ("let x: ", "keyof ", "string", ""), ("let x: A", "", "", ".a"),
+    ];
+
+    // one construct repeated, sometimes with a mutant in the middle or the end cut off
+    private static string Nested(Random rng, string mutant)
+    {
+        var (head, open, middle, close) = Nestings[rng.Next(Nestings.Length)];
+        int depth = rng.Next(4) == 0 ? rng.Next(20_000) : rng.Next(1, 1_500);
+        var text = new StringBuilder(head);
+        text.Insert(text.Length, open, depth).Append(rng.Next(8) == 0 ? mutant : middle);
+        text.Insert(text.Length, close, depth);
+        string result = text.ToString();
+        return rng.Next(4) == 0 ? result[..rng.Next(result.Length + 1)] : result;
+    }
+
+    private static string? OnSmallStack(TypeUniverse universe, string text)
+    {
+        string? failure = null;
+        var thread = new Thread(() => failure = RunOne(universe, text), 1 << 20);
+        thread.Start();
+        thread.Join();
+        return failure;
     }
 
     internal static string? RunOne(TypeUniverse universe, string text)

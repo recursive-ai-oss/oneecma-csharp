@@ -65,7 +65,7 @@ public class PrefixSweepTests
     [InlineData("a?.<")]
     public void Nesting_past_the_limit_is_said_once_and_last(string opening)
     {
-        var file = Parser.Parse("deep.ts", string.Concat(Enumerable.Repeat(opening, 1_000)));
+        var file = Parser.Parse("deep.ts", string.Concat(Enumerable.Repeat(opening, 2 * new OneEcma.Syntax.ParseOptions().MaxDepth)));
         Assert.Single(file.Diagnostics, d => d.Code == "TS9001");
     }
 
@@ -104,9 +104,10 @@ public class PrefixSweepTests
                     {
                         current = source;
                         Volatile.Write(ref started, Stopwatch.GetTimestamp());
-                        long before = GC.GetAllocatedBytesForCurrentThread();
+                        // the whole process, since deep source is parsed on another thread
+                        long before = GC.GetTotalAllocatedBytes(precise: true);
                         var file = Parser.Parse("prefix.ts", source);
-                        long used = GC.GetAllocatedBytesForCurrentThread() - before;
+                        long used = GC.GetTotalAllocatedBytes(precise: true) - before;
                         TextRegionScanner.RegionAt(source, source.Length);
                         Assert.All(file.Diagnostics, d => Assert.InRange(d.Span.Start, 0, source.Length));
 

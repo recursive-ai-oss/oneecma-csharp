@@ -190,8 +190,7 @@ internal sealed partial class ModuleChecker
         }
 
         // an array the loop adds to may hold elements on any later pass, so reading it in the loop is not reading an empty one
-        var grown = new HashSet<string>();
-        CollectGrown(loop, grown);
+        var grown = GrownIn(loop);
         var emptied = new HashSet<string>();
         foreach (var name in grown)
         {
@@ -208,7 +207,22 @@ internal sealed partial class ModuleChecker
         return entry;
     }
 
-    private static void CollectGrown(Node n, HashSet<string> names)
+    // kept for each loop, as the assigned names are
+    private readonly Dictionary<Node, HashSet<string>> _grownIn = new(ReferenceEqualityComparer.Instance);
+
+    private HashSet<string> GrownIn(Node loop)
+    {
+        if (!_grownIn.TryGetValue(loop, out var names))
+        {
+            names = [];
+            CollectGrown(loop, names);
+            _grownIn[loop] = names;
+        }
+
+        return names;
+    }
+
+    private void CollectGrown(Node n, HashSet<string> names)
     {
         DeepSource.Check();
         var target = n switch
@@ -222,7 +236,17 @@ internal sealed partial class ModuleChecker
             names.Add(id.Name);
         }
 
-        SyntaxWalk.ForEachChild(n, child => CollectGrown(child, names));
+        SyntaxWalk.ForEachChild(n, child =>
+        {
+            if (child is WhileStatement or DoWhileStatement or ForStatement or ForInStatement or ForOfStatement)
+            {
+                names.UnionWith(GrownIn(child));
+            }
+            else
+            {
+                CollectGrown(child, names);
+            }
+        });
     }
 
     /// <summary>After a loop a variable holds what it held on entry or what any way through the body left in it.</summary>

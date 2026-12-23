@@ -161,8 +161,8 @@ public class InternalFaultLineTests
     [Fact]
     public void A_checker_fault_names_the_statement_line()
     {
-        // a left-deep chain parses in a loop but the checker recurses once per term: on a small stack the checker, not the parser, gives up
-        string src = "const ok = 1;\n\nconst deep = " + string.Join(" + ", Enumerable.Repeat("1", 30000)) + ";\nconst after = 2;\n";
+        // a left-deep chain parses in a loop but the checker recurses once per term: past what any stack holds the checker, not the parser, gives up
+        string src = "const ok = 1;\n\nconst deep = " + string.Join(" + ", Enumerable.Repeat("1", 400_000)) + ";\nconst after = 2;\n";
         CellResult? r = null;
         var t = new Thread(() => r = new ReplEnvironment(new TypeUniverse()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken), 256 * 1024);
         t.Start();

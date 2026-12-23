@@ -197,6 +197,34 @@ public sealed class TypeUniverse
     /// <summary>Entry points lock this: a universe (type store and lib) is not safe for concurrent use.</summary>
     public object Gate { get; } = new();
 
+    // set once deeply nested source has been seen: any later check can reach its types
+    private volatile bool _needsLargeStack;
+
+    internal void Saw(SourceFileNode file) => _needsLargeStack |= file.NeedsLargeStack;
+
+    /// <summary>
+    /// Runs <paramref name="work"/> holding the gate, on a thread with a large stack when the source or this one calls for it. The
+    /// switch comes before the gate is taken, since the lock belongs to a thread; a caller that already holds it stays put.
+    /// </summary>
+    internal T Locked<T>(Func<T> work, bool deep = false)
+    {
+        if (DeepSource.CanSwitch && !Monitor.IsEntered(Gate) && (deep || _needsLargeStack || !DeepSource.HasRoom()))
+        {
+            return DeepSource.Run(() =>
+            {
+                lock (Gate)
+                {
+                    return work();
+                }
+            });
+        }
+
+        lock (Gate)
+        {
+            return work();
+        }
+    }
+
     internal ModuleChecker Lib { get; }
 
     internal Scope GlobalScope { get; }
@@ -545,10 +573,11 @@ public sealed class ReplEnvironment
         // parsed before taking the gate: a slow parse must not hold up the other sessions of the universe
         name ??= $"cell-{Interlocked.Increment(ref _cellCounter)}.ts";
         var file = Parser.Parse(name, source, _universe.Extension);
-        lock (_universe.Gate)
-        {
-            return CheckCellCore(file, name, typeCheck, allowReturn, keepWithErrors, cancellationToken);
-        }
+        _universe.Saw(file);
+
+        // what a cell imports is read while it is checked, too late to move to another thread
+        bool imports = _host is not null && (source.Contains("import", StringComparison.Ordinal) || source.Contains("export", StringComparison.Ordinal));
+        return _universe.Locked(() => CheckCellCore(file, name, typeCheck, allowReturn, keepWithErrors, cancellationToken), imports);
     }
 
     private CellResult CheckCellCore(SourceFileNode file, string name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
@@ -670,7 +699,7 @@ public sealed class ReplEnvironment
     {
         lock (_universe.Gate)
         {
-            var type = DataTyper.Infer(_universe.Store, value);
+            var type = DeepSource.Retry(() => DataTyper.Infer(_universe.Store, value));
             DefineGlobal(name, type, isConst: false);
             return type;
         }
@@ -754,10 +783,14 @@ public static class ProgramChecker
     {
         string[] roots = [.. entries];
         var parsed = ParseImports(universe, host, roots, cancellationToken);
-        lock (universe.Gate)
+        foreach (var file in parsed.Values)
         {
-            return CheckCore(universe, host, roots, symbols, typeCheck, parsed, cancellationToken);
+            universe.Saw(file);
         }
+
+        // the target of an `import()` is only parsed once the checker gets to it
+        bool later = parsed.Values.Any(file => file.File.Text.Contains("import(", StringComparison.Ordinal));
+        return universe.Locked(() => CheckCore(universe, host, roots, symbols, typeCheck, parsed, cancellationToken), later);
     }
 
     // parses what the entries import and export from before the gate is taken. A module reached some other way

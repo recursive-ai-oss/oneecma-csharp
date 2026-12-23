@@ -256,7 +256,9 @@ internal sealed partial class Lowerer
                 {
                     var obj = Spine(ea.Object);
                     var key = Lower(ea.Index);
-                    if (GuardKey(ea.Index) is null && NeedsGuard(ea.Object) && IsSimpleReceiver(ea.Object))
+                    // a literal that is no string names no member, and lowering the receiver twice for it would double the work at every
+                    // link of `a[0][0][0]`
+                    if (GuardKey(ea.Index) is null && StripTypes(ea.Index) is not LiteralExpression && NeedsGuard(ea.Object) && IsSimpleReceiver(ea.Object))
                     {
                         // an arbitrary key expression: evaluated once, by the guard, which hands the key back (the receiver is a plain reference, so naming it twice is free)
                         var cls0 = ClassContext(ea.Object);

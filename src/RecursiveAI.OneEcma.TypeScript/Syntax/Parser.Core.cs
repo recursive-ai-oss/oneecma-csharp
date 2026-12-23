@@ -25,7 +25,41 @@ public sealed partial class Parser
     private bool _inGenerator;
     private bool _awaitKw = true; // `await` is a keyword at top level (REPL cells) and in async functions, an identifier in plain functions
     private int _depth;
-    private const int MaxNesting = 300; // of expressions and types, counted together
+    // chains such as `a + b + c` or `a.b.c` are read in loops, but each link is a level of the tree a walk recurses down
+    private int _chain;
+    private int _tallest; // the tallest the tree has been, counting both
+    // how far statements, expressions and types may nest, counted together: the engine's own limit
+    private static readonly int MaxNesting = new OneEcma.Syntax.ParseOptions().MaxDepth;
+    private int _limit = MaxNesting;
+
+    // thrown past every speculation, to start again where there is stack for the rest
+    private sealed class LargeStackNeededException : Exception
+    {
+    }
+
+    private void Descend()
+    {
+        DeepSource.Check();
+        if (++_depth > _limit)
+        {
+            _depth--;
+            if (_limit < MaxNesting)
+            {
+                throw new LargeStackNeededException();
+            }
+
+            // ends the parse, as running out of stack does: as a mere error it would make every enclosing arrow or type
+            // argument attempt fail and read the same text again, doubling the work at each level
+            throw new InsufficientExecutionStackException();
+        }
+
+        _tallest = Math.Max(_tallest, _depth + _chain);
+    }
+
+    private void Link() => _tallest = Math.Max(_tallest, _depth + ++_chain);
+
+    /// <summary>Tokens read, counting those read again, so that tests can tell the work grows with the source.</summary>
+    internal long TokensRead { get; private set; }
     // how many more tokens may be read; only text that is read over and over again runs out
     private long _tokensLeft;
 
@@ -43,8 +77,27 @@ public sealed partial class Parser
     /// <summary>Parses a whole .ts file (module or script). Errors are in <see cref="SourceFileNode.Diagnostics"/>; <paramref name="extension"/> may reject syntax.</summary>
     public static SourceFileNode Parse(string path, string text, TypeScriptExtension? extension = null)
     {
+        if (!DeepSource.CanSwitch)
+        {
+            return ParseHere(path, text, extension, MaxNesting);
+        }
+
+        // shallow source is read here; parsing changes nothing outside itself, so for the rest it can simply start again
+        try
+        {
+            return ParseHere(path, text, extension, DeepSource.ShallowNesting);
+        }
+        catch (LargeStackNeededException)
+        {
+        }
+
+        return DeepSource.Run(() => ParseHere(path, text, extension, MaxNesting));
+    }
+
+    private static SourceFileNode ParseHere(string path, string text, TypeScriptExtension? extension, int limit)
+    {
         var file = new SourceFile(path, text);
-        var p = new Parser(file, extension ?? TypeScriptExtension.None) { _ambient = SourceFileNode.IsDeclarationPath(path) };
+        var p = new Parser(file, extension ?? TypeScriptExtension.None) { _ambient = SourceFileNode.IsDeclarationPath(path), _limit = limit };
         var stmts = new List<Statement>();
         try
         {
@@ -58,7 +111,7 @@ public sealed partial class Parser
                 }
             }
         }
-        catch (InsufficientExecutionStackException)
+        catch (InsufficientExecutionStackException) when (limit == MaxNesting || p._tokensLeft < 0)
         {
             // nesting deeper than the stack allows, or too much backtracking: a diagnostic at the token being read, not a crashed host
             p._suppress = 0;
@@ -73,6 +126,23 @@ public sealed partial class Parser
             }
         }
 
+        catch (InsufficientExecutionStackException)
+        {
+            throw new LargeStackNeededException();
+        }
+
+        // these walk the tree
+        bool tall = p._tallest > DeepSource.ShallowNesting;
+        if (tall && DeepSource.CanSwitch)
+        {
+            return DeepSource.Run(() => Finish(p, path, text, file, stmts, tall));
+        }
+
+        return Finish(p, path, text, file, stmts, tall);
+    }
+
+    private static SourceFileNode Finish(Parser p, string path, string text, SourceFile file, List<Statement> stmts, bool tall)
+    {
         // the built-in declarations are not a user's source
         if (p._diags.Count == 0 && path is not ("lib" or "lib.dom"))
         {
@@ -105,6 +175,8 @@ public sealed partial class Parser
             Statements = stmts,
             Diagnostics = p._diags.OrderBy(d => d.Span.Start).ToList(),
             ValueReferences = p._refs,
+            NeedsLargeStack = tall,
+            TokensRead = p.TokensRead,
         };
     }
 
@@ -117,6 +189,7 @@ public sealed partial class Parser
             throw new InsufficientExecutionStackException();
         }
 
+        TokensRead++;
         _prevEnd = _t.End;
         _prevWasName = _t.Kind == TokenKind.Identifier && !Reserved.Contains(_t.Text);
         _t = _lx.Scan();
@@ -151,9 +224,9 @@ public sealed partial class Parser
         return t;
     }
 
-    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending, bool Ambient, bool PrevWasName);
+    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending, bool Ambient, bool PrevWasName, int Chain);
 
-    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count, _ambient, _prevWasName);
+    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count, _ambient, _prevWasName, _chain);
 
     private void Reset(Mark m)
     {
@@ -173,6 +246,7 @@ public sealed partial class Parser
         _awaitKw = m.AwaitKw;
         _ambient = m.Ambient;
         _specFailed = m.SpecFailed;
+        _chain = m.Chain;
         if (_pendingUnsupported.Count > m.Pending)
         {
             _pendingUnsupported.RemoveRange(m.Pending, _pendingUnsupported.Count - m.Pending);

@@ -135,8 +135,11 @@ The known exception is a statement that begins with a regular expression on the 
 between them (`let x: number` then `/re/.test(s)`): it is read as division.
 
 `Parser.Parse` is also safe on unfinished source: it returns diagnostics. Text that can be read two ways at many levels
-of nesting is refused with TS9008 once the parser has read it too many times over. Expressions and types nested more than 300
-deep end the parse with TS9001.
+of nesting is refused with TS9008 once the parser has read it too many times over. Statements, expressions, types and
+binding patterns may nest as deeply as the engine allows source to (`ParseOptions.MaxDepth`, 4096 by default, counted
+together); a source that nests further gets one TS9001 at the token where it went too far, and nothing after it is read.
+The engine counts some constructs as two or more levels, so it stops at about half as many brackets or fewer; the package
+is never stricter about JavaScript than the engine's parser.
 
 ## Types at run time
 
@@ -291,8 +294,16 @@ TS9100 where it cannot type something soundly.
 
 ## Limits on hostile source
 
-Source nested more deeply than the stack allows ends in a diagnostic (TS9001), or in an exception from the printer
-(`InvalidOperationException`), lowering (`LoweringException`) or schema generation (`NotSupportedException`). A type comparison
+Deeply nested source does not depend on the host's thread. When source nests more than a few dozen levels, or the caller
+has little stack left, parsing, checking, lowering and printing run on a helper thread with a large stack while the caller
+waits. Extension, module host and symbol provider callbacks made during that work arrive on the helper thread:
+`AsyncLocal` values follow, thread-static ones and locks the caller holds do not. A caller that already holds
+`TypeUniverse.Gate` stays on its own thread. Once a universe has seen deeply nested source, its later checks run on a
+helper thread too.
+
+Chains such as `a + b + c` or `a.b.c` are not nesting and have no limit of their own. One too long to walk ends in a
+diagnostic (TS9001), or in an exception from the printer (`InvalidOperationException`), lowering (`LoweringException`) or
+schema generation (`NotSupportedException`). A reference more than 128 links long is not narrowed. A type comparison
 that takes more than 200,000 steps is reported as TS9002. Instantiation that nests 500 deep (100 for one recursive alias),
 multiplies past 500,000 instantiations at once or creates more than 800,000 types in one check is reported as TS2589; a
 template literal type that would expand to 100,000 strings or more is TS2590, and a tuple of more than 1,000 elements TS2799.

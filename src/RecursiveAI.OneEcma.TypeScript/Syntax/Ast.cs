@@ -157,6 +157,12 @@ public sealed class SourceFileNode : Node
     /// <summary>The statements, in order.</summary>
     public IReadOnlyList<Statement> Statements { get; internal set; } = [];
 
+    // whether walking the tree or its types may want more stack than a caller's thread can be counted on for
+    internal bool NeedsLargeStack { get; set; }
+
+    // tokens the parser read, counting those read again
+    internal long TokensRead { get; set; }
+
     /// <summary>Syntax errors, ordered by position.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics { get; internal set; } = [];
 

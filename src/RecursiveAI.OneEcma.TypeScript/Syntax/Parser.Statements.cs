@@ -6,14 +6,7 @@ public sealed partial class Parser
 
     private Statement ParseStatement()
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (++_depth > 400)
-        {
-            _depth--;
-            Error("Nesting too deep.");
-            Next();
-            return new EmptyStatement();
-        }
+        Descend();
 
         try
         {
@@ -549,14 +542,17 @@ public sealed partial class Parser
 
     private Expression ParseBindingTarget()
     {
-        if (AtPunct("{"))
+        if (AtPunct("{") || AtPunct("["))
         {
-            return ParseObjectBindingPattern();
-        }
-
-        if (AtPunct("["))
-        {
-            return ParseArrayBindingPattern();
+            Descend();
+            try
+            {
+                return AtPunct("{") ? ParseObjectBindingPattern() : ParseArrayBindingPattern();
+            }
+            finally
+            {
+                _depth--;
+            }
         }
 
         return ParseIdentifier();
@@ -720,12 +716,25 @@ public sealed partial class Parser
         return list;
     }
 
-    private static string? DottedName(Expression e) => DeepSource.Checked(e) switch
+    // in a loop, joined once: a name of many parts would otherwise be copied again at every part
+    internal static string? DottedName(Expression e)
     {
-        Identifier i => i.Name,
-        MemberExpression { Property: Identifier p } m when DottedName(m.Object) is { } l => l + "." + p.Name,
-        _ => null,
-    };
+        var parts = new List<string>();
+        while (e is MemberExpression { Property: Identifier p } m)
+        {
+            parts.Add(p.Name);
+            e = m.Object;
+        }
+
+        if (e is not Identifier root)
+        {
+            return null;
+        }
+
+        parts.Add(root.Name);
+        parts.Reverse();
+        return string.Join('.', parts);
+    }
 
     private PrivateIdentifier ParsePrivateName()
     {

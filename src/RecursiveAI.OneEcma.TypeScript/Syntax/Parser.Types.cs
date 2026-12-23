@@ -246,13 +246,7 @@ public sealed partial class Parser
 
     private TypeNode ParseType(bool noCond = false)
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (++_depth > MaxNesting)
-        {
-            _depth--;
-            Error("Type nesting too deep.");
-            return new ErrorType { Span = _t.Span };
-        }
+        Descend();
 
         try
         {
@@ -423,7 +417,9 @@ public sealed partial class Parser
             {
                 string op = _t.Text;
                 Next();
+                Descend();
                 var t = ParseTypeOperator();
+                _depth--;
                 return Fin(new TypeOperator { Operator = op, Type = t }, st);
             }
         }
@@ -465,8 +461,12 @@ public sealed partial class Parser
     {
         var st = _t;
         var t = ParsePrimaryType();
+        int suffixes = 0;
         while (AtPunct("[") && !_t.NewlineBefore)
         {
+            // each suffix wraps the type before it
+            Descend();
+            suffixes++;
             Next();
             if (AtPunct("]"))
             {
@@ -481,6 +481,7 @@ public sealed partial class Parser
             }
         }
 
+        _depth -= suffixes;
         return t;
     }
 
@@ -592,11 +593,20 @@ public sealed partial class Parser
 
     private Expression ParseEntityName()
     {
+        int outer = _chain;
+        var result = ParseEntityNameLinks();
+        _chain = outer;
+        return result;
+    }
+
+    private Expression ParseEntityNameLinks()
+    {
         var st = _t;
         Expression e = At("this") ? ThisAsIdentifier() : ParseIdentifier(); // `typeof this.x`
         while (AtPunct("."))
         {
             Next();
+            Link();
             var r = ParseIdentifierName();
             e = Fin(new QualifiedName { Left = e, Right = r }, st);
         }

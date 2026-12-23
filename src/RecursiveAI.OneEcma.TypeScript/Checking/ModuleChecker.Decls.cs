@@ -838,7 +838,8 @@ internal sealed partial class ModuleChecker
 
     private bool IsOrDerives(TypeSymbol t, TypeSymbol decl)
     {
-        for (int depth = 0; depth < 1000; depth++)
+        // further than classes can nest, so that only a chain that goes round is called one
+        for (int depth = 0; depth < 8192; depth++)
         {
             if (ReferenceEquals(t.Declaration, decl))
             {
