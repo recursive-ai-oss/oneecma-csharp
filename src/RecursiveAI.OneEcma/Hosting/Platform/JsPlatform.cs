@@ -192,7 +192,7 @@ public static class JsPlatform
             catch (JsException e)
             {
                 PromiseObject p = Promises.NewPromise(realm);
-                Promises.Reject(p, e.Value);
+                Promises.Reject(p, e.Value, e.Site);
                 return JsValue.FromObject(p);
             }
         };

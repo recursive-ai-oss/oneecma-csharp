@@ -42,7 +42,7 @@ internal static partial class Builtins
             }
             catch (JsException e)
             {
-                rej.Call(default, [e.Value]);
+                Promises.CallReject(JsValue.FromObject(rej), e.Value, e.Site);
             }
 
             return JsValue.FromObject(p);
@@ -86,10 +86,12 @@ internal static partial class Builtins
             });
             var catchFinally = r.Fn(string.Empty, 1, (t2, a2, nt2) =>
             {
+                // The reason passes through: it keeps the place it was thrown.
+                ThrowPoint from = Agent.Current.ReactionReasonAt;
                 JsValue result = Ops.Call(onFinally, default);
                 JsObject promise = Promises.PromiseResolve(JsValue.FromObject(c), result);
                 JsValue reason = A(a2, 0);
-                return Ops.Invoke(JsValue.FromObject(promise), "then", [JsValue.FromObject(r.Fn(string.Empty, 0, (t3, a3, nt3) => throw new JsException(reason)))]);
+                return Ops.Invoke(JsValue.FromObject(promise), "then", [JsValue.FromObject(r.Fn(string.Empty, 0, (t3, a3, nt3) => throw new JsException(reason) { Site = from }))]);
             });
             return Ops.Invoke(t, "then", [JsValue.FromObject(thenFinally), JsValue.FromObject(catchFinally)]);
         });
@@ -244,7 +246,7 @@ internal static partial class Builtins
         }
         catch (JsException e)
         {
-            Ops.Call(cap.Reject, default, [e.Value]);
+            Promises.CallReject(cap.Reject, e.Value, e.Site);
         }
 
         return JsValue.FromObject(cap.Promise);
@@ -384,7 +386,7 @@ internal static class AsyncFromSync
         }
         catch (JsException e)
         {
-            Ops.Call(cap.Reject, default, [e.Value]);
+            Promises.CallReject(cap.Reject, e.Value, e.Site);
         }
 
         return JsValue.FromObject(cap.Promise);

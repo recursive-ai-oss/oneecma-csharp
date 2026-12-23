@@ -1,0 +1,11 @@
+error[SyntaxError]: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+ --> case.js:8:16
+  |
+3 |   JSON.parse('{oops');
+  |                - created here: JSON.parse stops at `o` here
+...
+8 |   if (failure) throw failure;
+  |                ^^^^^^^^^^^^^^ thrown here
+  |
+  = help: JSON property names must be in double quotes: `"oops"`
+  = stack: <top-level> (case.js:3)

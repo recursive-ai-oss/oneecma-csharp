@@ -41,7 +41,7 @@ public sealed class FreshEngineCostTests
     [InlineData("var a = {b: 1}; a . b()", "a.b is not a function")]
     [InlineData("var a = {b: 1}; a /* c */ .b()", "a.b is not a function")]
     [InlineData("var a = {b: 1}; (a).b()", "a.b is not a function")]
-    [InlineData("var a = {b: 1}; a?.b()", "a.b is not a function")]
+    [InlineData("var a = {b: 1}; a?.b()", "a?.b is not a function")]
     [InlineData("var a = {b: 1}; new a.b()", "a.b is not a constructor")]
     [InlineData("var a = {b: 1}; [...a.b]", "a.b is not iterable")]
     [InlineData("var a = {b: 1}; a.b`x`", "a.b is not a function")]

@@ -70,6 +70,9 @@ internal sealed class DisposeRecord
     /// <summary>outputCompletion is a throw completion.</summary>
     internal bool HasError;
 
+    /// <summary>Where <see cref="Error"/> was thrown.</summary>
+    internal ThrowPoint ErrorFrom;
+
     internal JsValue Error;
 
     private bool _needsAwait;
@@ -184,8 +187,9 @@ internal sealed class DisposeRecord
     }
 
     /// <summary>Folds a throw completion into outputCompletion: a second error becomes the <c>error</c> of a SuppressedError that carries the first as <c>suppressed</c>.</summary>
-    internal void Merge(JsValue thrown, in DisposableResource res)
+    internal void Merge(JsValue thrown, ThrowPoint at, in DisposableResource res)
     {
+        ErrorFrom = at;
         if (thrown.Ref is JsError je && je.Disposal is null && res.Code is not null)
         {
             je.Disposal = new DisposalOrigin(res.Name, res.Code, res.Start, res.End, res.Async);
@@ -200,6 +204,8 @@ internal sealed class DisposeRecord
             }
 
             Error = JsValue.FromObject(se);
+            // The SuppressedError is the engine's own: it leaves from where disposal ends.
+            ErrorFrom = default;
         }
         else
         {
@@ -241,7 +247,7 @@ internal sealed class DisposeRecord
             }
             catch (JsException e)
             {
-                Merge(e.Value, res);
+                Merge(e.Value, e.Site, res);
                 if (res.Async && res.WrapSync)
                 {
                     // The wrapper turns the throw into a rejected promise, which is awaited and rethrown; the error is already folded in.
@@ -271,14 +277,14 @@ internal sealed class DisposeRecord
     }
 
     /// <summary>The awaited result of the resource <see cref="Step"/> last called rejected: fold the rejection into outputCompletion.</summary>
-    internal void MergeAwaited(JsValue thrown) => Merge(thrown, _pending);
+    internal void MergeAwaited(JsValue thrown, ThrowPoint at) => Merge(thrown, at, _pending);
 
     /// <summary>Throws outputCompletion when it is a throw completion.</summary>
     internal void ThrowIfError()
     {
         if (HasError)
         {
-            throw new JsException(Error);
+            throw new JsException(Error) { Site = ErrorFrom };
         }
     }
 

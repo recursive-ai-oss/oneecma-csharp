@@ -777,7 +777,7 @@ internal sealed partial class Compiler
             int s = _f.CurS;
             int e = _f.CurE;
             SetSpan(x.Object);
-            _f.CurP = x.Property.Start;
+            _f.CurP = MemberPos(x);
             if (x.Property is PrivateIdentifier pi)
             {
                 LoadPrivateName(pi.Name);
@@ -787,7 +787,7 @@ internal sealed partial class Compiler
             {
                 Expr(x.Property);
                 SetSpan(x.Object);
-                _f.CurP = x.Property.Start;
+                _f.CurP = MemberPos(x);
                 Emit(IsLazyArguments(x.Object) ? Op.ArgsElem : Op.GetElem);
             }
             else if (IsLazyArguments(x.Object))
@@ -816,64 +816,30 @@ internal sealed partial class Compiler
         Emit(Op.LoadSlot, r.Hops, r.Slot);
     }
 
-    /// <summary>The text V8 prints for a callee in "x is not a function".</summary>
-    private static string CalleeText(Node n, int depth = 0)
+    /// <summary>The text for a callee in "x is not a function" (<see cref="CalleePrinter"/>).</summary>
+    private static string CalleeText(Node n) => CalleePrinter.Print(n);
+
+    // The call or tagged template that is itself the operand of an iteration, and what its failure reads.
+    private Node? _iterableCall;
+    private string _iterableCallText = "";
+
+    /// <summary>
+    /// Called before compiling the operand of an iteration: when the operand is a call and its callee is not a function, the
+    /// reference words the failure as one of the iteration.
+    /// </summary>
+    private void IterableOperand(Node operand, bool isAwait, bool delegated = false)
     {
-        if (depth > 16)
+        Node? callee = operand switch { CallExpression c => c.Callee, TaggedTemplate t => t.Tag, NewExpression n when !isAwait && !delegated => n.Callee, _ => null };
+        if (callee is null)
         {
-            // Messages stay short and the walk stays shallow however long the chain is.
-            return "(intermediate value)";
+            return;
         }
 
-        switch (n)
-        {
-            case Identifier id:
-                return id.Name;
-            case ThisExpression:
-                return "this";
-            case SuperExpression:
-                return "super";
-            case MemberExpression m:
-                {
-                    string o = CalleeText(m.Object, depth + 1);
-                    if (m.Property is PrivateIdentifier pi)
-                    {
-                        return o + ".#" + pi.Name;
-                    }
-
-                    if (!m.Computed)
-                    {
-                        return o + "." + ((Identifier)m.Property).Name;
-                    }
-
-                    return m.Property switch
-                    {
-                        StringLiteral sl => o + "." + sl.Value,
-                        NumberLiteral nl => o + "[" + Ops.NumberToStr(nl.Value) + "]",
-                        Identifier pid => o + "[" + pid.Name + "]",
-                        _ => o + "[...]",
-                    };
-                }
-
-            case CallExpression c:
-                return CalleeText(c.Callee, depth + 1) + "(...)";
-            case ChainExpression ch:
-                return CalleeText(ch.Expression, depth + 1);
-            case NullLiteral:
-                return "null";
-            case BooleanLiteral bl:
-                return bl.Value ? "true" : "false";
-            case RegExpLiteral rl:
-                return "/" + rl.Pattern + "/" + rl.Flags;
-            case ObjectLiteral ol:
-                return ol.Properties.Count == 0 ? "{}" : "{(intermediate value)}";
-            case StringLiteral sl:
-                return "\"" + sl.Value + "\"";
-            case NumberLiteral nl:
-                return Ops.NumberToStr(nl.Value);
-            default:
-                return "(intermediate value)";
-        }
+        _iterableCall = operand;
+        _iterableCallText = delegated ? WholeMessage + "yield* (intermediate value) is not iterable"
+            : isAwait ? WholeMessage + CalleeText(operand) + " is not a function or its return value is not async iterable"
+            : operand is NewExpression ? CalleePrinter.Print(callee, iteration: true)
+            : WholeMessage + CalleePrinter.Print(callee, iteration: true) + NotFunctionOrIterable;
     }
 
     private int TextConst(Node n)
@@ -931,22 +897,6 @@ internal sealed partial class Compiler
     private const string WholeMessage = "\u0003";
     private const string NotFunctionOrIterable = " is not a function or its return value is not iterable";
 
-    /// <summary>The callee as V8 prints it for a failed iteration: calls in callee position lose their <c>(...)</c> and a comma expression is spelled out.</summary>
-    private static string IterCalleeText(Node callee, int depth = 0)
-    {
-        if (depth > 16)
-        {
-            return "(intermediate value)";
-        }
-
-        return callee switch
-        {
-            CallExpression c => IterCalleeText(c.Callee, depth + 1),
-            SequenceExpression seq => "(" + string.Join(" , ", seq.Expressions.Select(e => e is CallExpression ? "(intermediate value)" : CalleeText(e))) + ")",
-            _ => CalleeText(callee),
-        };
-    }
-
     /// <summary>
     /// The message text for a value that cannot be iterated by <c>for-of</c>, an array spread or <c>yield*</c>: the whole message
     /// when the operand is a call (or <c>new</c>), else the operand's text for "is not iterable".
@@ -955,54 +905,92 @@ internal sealed partial class Compiler
     {
         switch (n)
         {
+            case TaggedTemplate tt:
+                return WholeMessage + CalleePrinter.Print(tt.Tag, iteration: true) + NotFunctionOrIterable;
             case CallExpression c:
                 return isAwait
                     ? WholeMessage + CalleeText(c) + " is not a function or its return value is not async iterable"
-                    : WholeMessage + IterCalleeText(c.Callee) + NotFunctionOrIterable;
+                    : WholeMessage + CalleePrinter.Print(c.Callee, iteration: true) + NotFunctionOrIterable;
             case NewExpression ne:
                 return WholeMessage + CalleeText(ne.Callee) + NotFunctionOrIterable;
             case ChainExpression { Expression: CallExpression oc } when !isAwait:
                 return allowOptional
-                    ? WholeMessage + OptionalCalleeText(oc.Callee) + " is not iterable (cannot read property Symbol(Symbol.iterator))"
+                    ? WholeMessage + CalleeText(oc.Callee) + " is not iterable (cannot read property Symbol(Symbol.iterator))"
                     : WholeMessage + "(intermediate value) is not iterable";
+            case ChainExpression when allowOptional:
+                return "\u0002";
             default:
-                return CalleeText(n);
+                return CalleePrinter.Print(n, iteration: true);
         }
     }
 
-    private static string OptionalCalleeText(Node callee) => callee switch
+    /// <summary>Where the reference puts the position of a failed iteration of an operand; -1 for the operand's own start.</summary>
+    private int IterPosition(Node n) => n switch
     {
-        MemberExpression { Computed: false, Property: Identifier p } m => OptionalCalleeText(m.Object) + (m.IsOptional ? "?." : ".") + p.Name,
-        _ => CalleeText(callee),
+        CallExpression c => CallPos(c.Callee),
+        ChainExpression { Expression: CallExpression c } => c.IsOptional ? _source.Text.IndexOf('(', OperatorPos(c.Callee.End)) : CallPos(c.Callee),
+        LogicalExpression { Operator: LogicalOp.Coalesce, Right: var right } => IterPosition(right) is >= 0 and var second ? second : right.Start,
+        SequenceExpression { Expressions: [.., var last] } => IterPosition(last) is >= 0 and var at ? at : last.Start,
+        ChainExpression { Expression: MemberExpression m } => MemberPos(m),
+        MemberExpression m => MemberPos(m),
+        TaggedTemplate t => t.Quasi.Start,
+        BinaryExpression { Left: Expression left } => OperatorPos(left.End),
+        LogicalExpression l => OperatorPos(l.Left.End),
+        AssignmentExpression a => OperatorPos(a.Left.End),
+        UpdateExpression { IsPrefix: false } u => OperatorPos(u.Argument.End),
+        _ => -1,
     };
 
-    /// <summary>Where V8 puts the position of a failed iteration of a call's result: the property name of a dotted callee, else the opening parenthesis; -1 for the operand's own start.</summary>
-    private int IterPosition(Node n)
+    // A property is positioned at its name, but at what joins it to the object when it is computed or comes after a call or "?.".
+    private int MemberPos(MemberExpression m)
     {
-        CallExpression? call = n as CallExpression ?? (n as ChainExpression)?.Expression as CallExpression;
-        if (call is null)
+        if (!m.Computed && !m.IsOptional && !FollowsCall(m.Object))
         {
-            return -1;
+            return m.Property.Start;
         }
 
-        if (call.Callee is MemberExpression { Computed: false, IsOptional: false, Property: { } prop } && n is CallExpression)
+        int at = OperatorPos(m.Object.End);
+        // "a?.[k]" is positioned at the bracket.
+        return m.Computed && m.IsOptional && _source.Text.IndexOf('[', at) is >= 0 and var bracket ? bracket : at;
+    }
+
+    // Whether a chain of property accesses starts from an unparenthesized call or an optional access.
+    private bool FollowsCall(Node n)
+    {
+        for (int i = 0; i < 1000 && !Parenthesized(n.End); i++)
         {
-            return prop.Start;
+            if (n is CallExpression)
+            {
+                return true;
+            }
+
+            if (n is not MemberExpression m)
+            {
+                return false;
+            }
+
+            if (m.IsOptional)
+            {
+                return true;
+            }
+
+            n = m.Object;
         }
 
-        if (call.Callee is Identifier && n is CallExpression)
-        {
-            return -1;
-        }
+        return false;
+    }
 
+    /// <summary>Whether a parenthesis closes right after the expression ending at <paramref name="end"/>, as around <c>(a.b)</c> in <c>(a.b)()</c>.</summary>
+    private bool Parenthesized(int end)
+    {
         string t = _source.Text;
-        int i = call.Callee.End;
-        while (i < t.Length && t[i] != '(')
+        int i = end;
+        while (i < t.Length && char.IsWhiteSpace(t[i]))
         {
             i++;
         }
 
-        return i < t.Length ? i : -1;
+        return i < t.Length && t[i] == ')';
     }
 
     private void SetIterPosition(Node n)
@@ -1021,7 +1009,7 @@ internal sealed partial class Compiler
         bool tailRequested = _tailCall;
         _tailCall = false;
         Expression callee = call.Callee;
-        int textIdx = TextConst(callee);
+        int textIdx = ReferenceEquals(call, _iterableCall) ? NameConst(_iterableCallText) : TextConst(callee);
         bool hasSpread = HasSpread(call.Arguments);
         bool direct = call.IsDirectEvalCandidate && callee is Identifier { Name: "eval" };
 
@@ -1073,7 +1061,7 @@ internal sealed partial class Compiler
                 }
 
                 SetSpan(m.Object);
-                _f.CurP = m.Property.Start;
+                _f.CurP = MemberPos(m);
                 if (m.Property is PrivateIdentifier pi)
                 {
                     Emit(Op.Dup);
@@ -1085,7 +1073,7 @@ internal sealed partial class Compiler
                 {
                     Expr(m.Property);
                     SetSpan(m.Object);
-                    _f.CurP = m.Property.Start;
+                    _f.CurP = MemberPos(m);
                     Emit(Op.GetElemMethod);
                 }
                 else
@@ -1256,17 +1244,23 @@ internal sealed partial class Compiler
         }
     }
 
-    /// <summary>Where a stack trace points for a call: the property name of a method call, else the callee.</summary>
+    /// <summary>Where a stack trace points for a call: the property name of a method call or the callee's name, else the opening parenthesis.</summary>
     private int CallPos(Expression callee) => callee switch
     {
-        MemberExpression { Computed: false } mm => mm.Property.Start,
-        Identifier or MemberExpression or SuperExpression => callee.Start,
+        _ when Parenthesized(callee.End) => OperatorPos(callee.End),
+        // A reserved word as a property name is the exception the reference makes.
+        MemberExpression { Computed: false, Property: Identifier p } => IsReservedWord(p.Name) ? OperatorPos(callee.End) : p.Start,
+        Identifier or SuperExpression => callee.Start,
         _ => OperatorPos(callee.End),
     };
 
+    private static bool IsReservedWord(string name) => name is "break" or "case" or "catch" or "class" or "const" or "continue" or "debugger" or "default"
+        or "delete" or "do" or "else" or "enum" or "export" or "extends" or "false" or "finally" or "for" or "function" or "if" or "import" or "in"
+        or "instanceof" or "new" or "null" or "return" or "switch" or "this" or "throw" or "true" or "try" or "typeof" or "var" or "void" or "while" or "with";
+
     private void NewExpr(NewExpression ne)
     {
-        int textIdx = TextConst(ne.Callee);
+        int textIdx = ReferenceEquals(ne, _iterableCall) ? NameConst(_iterableCallText) : TextConst(ne.Callee);
         Expr(ne.Callee);
         if (HasSpread(ne.Arguments))
         {
@@ -1319,10 +1313,12 @@ internal sealed partial class Compiler
                 if (m.Computed)
                 {
                     Expr(m.Property);
+                    _f.CurP = MemberPos(m);
                     Emit(Op.GetElemMethod);
                 }
                 else
                 {
+                    _f.CurP = MemberPos(m);
                     Emit(Op.GetMethod, NameConst(((Identifier)m.Property).Name), NewCache());
                 }
 
@@ -1349,7 +1345,7 @@ internal sealed partial class Compiler
 
         SetSpan(tt.Tag);
         _f.CurP = tt.Quasi.Start;
-        Emit(tailRequested ? Op.TailCall : Op.Call, tt.Quasi.Expressions.Count + 1, TextConst(tt.Tag));
+        Emit(tailRequested ? Op.TailCall : Op.Call, tt.Quasi.Expressions.Count + 1, ReferenceEquals(tt, _iterableCall) ? NameConst(_iterableCallText) : TextConst(tt.Tag));
     }
 
     private bool IsLazyArguments(Node n) => _f.LazyArguments && n is Identifier { Name: "arguments" };
@@ -1371,6 +1367,7 @@ internal sealed partial class Compiler
             }
             else if (el is SpreadElement sp)
             {
+                IterableOperand(sp.Argument, isAwait: false);
                 Expr(sp.Argument);
                 SetSpan(sp.Argument);
                 SetIterPosition(sp.Argument);
@@ -1499,6 +1496,7 @@ internal sealed partial class Compiler
         bool asyncGen = _f.IsAsync;
         if (y.IsDelegate)
         {
+            IterableOperand(y.Argument!, isAwait: false, delegated: true);
             Expr(y.Argument!);
             // V8 names the operand of `yield*` only as an "intermediate value" unless it is a plain name.
             SetIterPosition(y.Argument!);

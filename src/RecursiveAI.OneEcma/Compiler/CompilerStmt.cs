@@ -407,10 +407,16 @@ internal sealed partial class Compiler
                 }
                 else
                 {
+                    if (d.Id is ArrayPattern)
+                    {
+                        IterableOperand(d.Init, isAwait: false);
+                    }
+
                     Expr(d.Init);
                     DestructureText = SourceSlice(d.Init);
-                    _iterText = IterTextFor(d.Init);
+                    _iterText = ParenthesizedInitializer(d.Init) ? "\u0002" : IterTextFor(d.Init);
                     _destructureSpan = (d.Init.Start, d.Init.End);
+                    _destructurePos = DeclaredPos(d.Init);
                     BindTarget(d.Id, BindMode.Assign);
                 }
             }
@@ -434,10 +440,16 @@ internal sealed partial class Compiler
                 }
                 else
                 {
+                    if (d.Id is ArrayPattern)
+                    {
+                        IterableOperand(d.Init!, isAwait: false);
+                    }
+
                     Expr(d.Init!);
                     DestructureText = SourceSlice(d.Init!);
-                    _iterText = IterTextFor(d.Init!);
+                    _iterText = ParenthesizedInitializer(d.Init!) ? "\u0002" : IterTextFor(d.Init!);
                     _destructureSpan = (d.Init!.Start, d.Init.End);
+                    _destructurePos = DeclaredPos(d.Init!);
                     BindTarget(d.Id, BindMode.Init);
                 }
             }
@@ -446,18 +458,51 @@ internal sealed partial class Compiler
 
     private string DestructureText = "undefined";
 
+    // The reference names a parenthesized initializer by its value's type, whatever it is. A tree built by a host has no source text to
+    // tell, and reads as written without parentheses.
+    private bool ParenthesizedInitializer(Node n)
+    {
+        string text = _source.Text;
+        int i = Math.Min(n.Start, text.Length) - 1;
+        while (i >= 0 && char.IsWhiteSpace(text[i]))
+        {
+            i--;
+        }
+
+        return i >= 0 && text[i] == '(';
+    }
+
     /// <summary>Where the value being destructured came from, so a failing pattern points at the source expression.</summary>
     private (int Start, int End)? _destructureSpan;
+
+    /// <summary>The position of a failed iteration of that value, or -1 for its start.</summary>
+    private int _destructurePos = -1;
+
+    // A declaration's initializer is positioned at its start (the parenthesis, when it has one) unless it is an update.
+    private int DeclaredPos(Expression init)
+        => ParenthesizedInitializer(init) ? _source.Text.LastIndexOf('(', Math.Min(init.Start, _source.Text.Length) - 1)
+            : init is UpdateExpression ? IterPosition(init) : -1;
 
     /// <summary>V8 prints the initializer in "x is not iterable" when it is a name or a literal; any other expression is named by the value's type.</summary>
     private static string IterTextFor(Node init) => init switch
     {
-        Identifier or NullLiteral or BooleanLiteral or NumberLiteral or ThisExpression or RegExpLiteral or ObjectLiteral => CalleeText(init),
+        Identifier or NullLiteral or BooleanLiteral or NumberLiteral or BigIntLiteral or ThisExpression or RegExpLiteral or ObjectLiteral
+            or UnaryExpression or MetaProperty { Meta: "new" } => CalleeText(init),
         // V8 names the callee when it is a plain name (`const [a] = f()`), and the value's type for every other call.
-        CallExpression c when IsPlainCallee(c.Callee) => WholeMessage + IterCalleeText(c.Callee) + NotFunctionOrIterable,
-        NewExpression { Callee: Identifier ne } => WholeMessage + ne.Name + NotFunctionOrIterable,
+        CallExpression c when IsPlainCallee(c.Callee) => WholeMessage + CalleePrinter.Print(c.Callee, iteration: true) + NotFunctionOrIterable,
+        NewExpression ne when IsPlainMember(ne.Callee) => WholeMessage + CalleeText(ne.Callee) + NotFunctionOrIterable,
         _ => "\u0002",
     };
+
+    private static bool IsPlainMember(Node n)
+    {
+        while (n is MemberExpression { Computed: false } m)
+        {
+            n = m.Object;
+        }
+
+        return n is Identifier;
+    }
 
     private static bool IsPlainCallee(Node callee)
     {
@@ -690,6 +735,7 @@ internal sealed partial class Compiler
     {
         ResetCompletion();
         bool lexical = LoopHeadIsLexical(fo.Left, out _);
+        IterableOperand(fo.Right, fo.IsAwait);
         if (lexical && fo.Scope is not null)
         {
             CScope? tdz = EnterScope(fo.Scope, canElide: true);
@@ -740,6 +786,7 @@ internal sealed partial class Compiler
         _f.Depth = depthInBody - 1 + 1;
         Mark(handler);
         _f.Depth = depthInBody;
+        Emit(Op.SaveThrow);
         if (isAwait)
         {
             EmitAsyncCloseSilent();
@@ -749,7 +796,7 @@ internal sealed partial class Compiler
             Emit(Op.IterCloseSilent, -1);
         }
 
-        Emit(Op.Throw);
+        Emit(Op.Rethrow);
         _f.Depth = depthInBody - 1;
         Mark(exit);
         Emit(Op.Pop);
@@ -1160,10 +1207,11 @@ internal sealed partial class Compiler
             _f.Depth = baseDepth + 1;
             Mark(finHandler);
             int t = NewTemp();
+            Emit(Op.SaveThrow);
             Emit(Op.StoreLocal, t);
             FinallyBlock(ts.Finalizer!);
             Emit(Op.LoadLocal, t);
-            Emit(Op.Throw);
+            Emit(Op.Rethrow);
             FreeTemp(t);
             _f.Depth = baseDepth;
         }

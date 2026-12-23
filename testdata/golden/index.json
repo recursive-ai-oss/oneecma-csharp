@@ -103,6 +103,8 @@
   "run-057-object-keys-as-method",
   "run-058-object-items",
   "run-059-map-map",
-  "run-060-invalid-date-misnamed-field"
+  "run-060-invalid-date-misnamed-field",
+  "run-074-thrown-primitive",
+  "run-075-rethrown-later"
  ]
 }

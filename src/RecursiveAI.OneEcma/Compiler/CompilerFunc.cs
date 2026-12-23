@@ -231,12 +231,14 @@ internal sealed partial class Compiler
                     Emit(Op.CollectRest, i);
                     DestructureText = "undefined";
                     _destructureSpan = (re.Argument.Start, re.Argument.End);
+                    _destructurePos = -1;
                     BindTarget(re.Argument, BindMode.Init);
                     break;
                 default:
                     Emit(Op.LoadArg, i);
                     DestructureText = "undefined";
                     _destructureSpan = (p.Start, p.End);
+                    _destructurePos = -1;
                     _paramPattern = true;
                     BindTarget(p, BindMode.Init);
                     _paramPattern = false;

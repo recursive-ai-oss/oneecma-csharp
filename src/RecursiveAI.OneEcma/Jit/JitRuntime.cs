@@ -420,7 +420,7 @@ internal static partial class Vm
                 return fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
             }
 
-            throw Errors.Type(f.Code.NameAt(f.Code.Ops[f.Pc].B) + " is not a function");
+            throw Errors.NotAFunction(f.Code.NameAt(f.Code.Ops[f.Pc].B));
         }
 
         /// <summary>The constructor and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the <c>new</c>.</summary>
@@ -472,7 +472,7 @@ internal static partial class Vm
             catch (JsException e) when (callee.Handlers is { Count: > 0 })
             {
                 // Caught here, before the .NET stack of the compiled callers is lost with what they hold.
-                Catch(ag, callee, e.Value);
+                Catch(ag, callee, e);
                 return Exit();
             }
 
@@ -488,8 +488,10 @@ internal static partial class Vm
         }
 
         /// <summary>Unwinds to the innermost handler of <paramref name="f"/>, as the interpreter does, leaving it to run the handler.</summary>
-        private static void Catch(Agent ag, Frame f, JsValue thrown)
+        private static void Catch(Agent ag, Frame f, JsException e)
         {
+            JsValue thrown = e.Value;
+            ag.Unwinding = e.Site.IsNone ? ThrowPoint.At(ag.Frame) : e.Site;
             ag.CurrentNative = null;
             for (Frame above = ag.Frame!; !ReferenceEquals(above, f); above = above.Caller!)
             {

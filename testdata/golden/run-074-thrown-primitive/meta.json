@@ -1,0 +1,17 @@
+{
+  "id": "run-074-thrown-primitive",
+  "category": "rt:thrown-value",
+  "kind": "runtime",
+  "repair": null,
+  "node": {
+    "name": "Error",
+    "message": "Uncaught 'bad line: b'",
+    "line": 3,
+    "column": 5,
+    "stack_head": [
+      "    throw 'bad line: ' + line;",
+      "    ^"
+    ],
+    "note": "Node prints the thrown value alone, so there is no name or message to compare; only the position is from Node"
+  }
+}

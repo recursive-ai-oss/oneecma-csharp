@@ -602,7 +602,7 @@ public sealed partial class ScriptEngine
             JsValue reason = rejected.Result;
             try
             {
-                r.Engine.Guard<JsValue>(() => throw new JsException(reason), default);
+                r.Engine.Guard<JsValue>(() => throw new JsException(reason) { Site = rejected.RejectedAt }, default);
             }
             catch (JsException replayed)
             {

@@ -379,7 +379,7 @@ internal sealed partial class Compiler
                 return 2;
             case Op.Pop: case Op.StoreLocal: case Op.StoreLocalChecked: case Op.StoreSlot: case Op.StoreSlotChecked: case Op.InitSlot: case Op.StoreGlobal:
             case Op.InitGlobalLexical: case Op.DefineGlobalFunction: case Op.StoreDyn: case Op.StoreVarDyn: case Op.InitDyn: case Op.PushWith:
-            case Op.JmpIfFalse: case Op.JmpIfTrue: case Op.Throw: case Op.Return: case Op.ThrowIfNotObject:
+            case Op.JmpIfFalse: case Op.JmpIfTrue: case Op.Throw: case Op.Rethrow: case Op.Return: case Op.ThrowIfNotObject:
             case Op.ArrayPush: case Op.ArraySpread: case Op.SetProtoLiteral: case Op.CopyDataProps: case Op.DefineField:
             case Op.Add: case Op.Sub: case Op.Mul: case Op.Div: case Op.Mod: case Op.Exp: case Op.BitAnd: case Op.BitOr: case Op.BitXor:
             case Op.Shl: case Op.Shr: case Op.UShr: case Op.Eq: case Op.Ne: case Op.StrictEq: case Op.StrictNe: case Op.Lt: case Op.Le: case Op.Gt: case Op.Ge:

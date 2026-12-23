@@ -44,11 +44,15 @@ internal sealed class ArrayFromAsync
         }
         catch (JsException e)
         {
+            _from = e.Site;
             Reject(e.Value);
         }
     }
 
-    private void Reject(JsValue reason) => Ops.Call(_cap.Reject, default, [reason]);
+    /// <summary>Where the reason the result will be rejected with was thrown.</summary>
+    private ThrowPoint _from;
+
+    private void Reject(JsValue reason) => Promises.CallReject(_cap.Reject, reason, _from);
 
     private void Resolve(JsValue value) => Ops.Call(_cap.Resolve, default, [value]);
 
@@ -62,11 +66,16 @@ internal sealed class ArrayFromAsync
         }
         catch (JsException e)
         {
+            _from = e.Site;
             fail(e.Value);
             return;
         }
 
-        Promises.ThenNative(p, x => Run(() => ok(x)), x => Run(() => fail(x)));
+        Promises.ThenNative(p, x => Run(() => ok(x)), x => Run(() =>
+        {
+            _from = p.RejectedAt;
+            fail(x);
+        }));
     }
 
     private void Start(JsValue items)
@@ -155,6 +164,7 @@ internal sealed class ArrayFromAsync
         }
         catch (JsException e)
         {
+            _from = e.Site;
             CloseThenReject(e.Value);
             return;
         }
@@ -170,6 +180,7 @@ internal sealed class ArrayFromAsync
         }
         catch (JsException e)
         {
+            _from = e.Site;
             CloseThenReject(e.Value);
             return;
         }
@@ -181,20 +192,27 @@ internal sealed class ArrayFromAsync
     /// <summary>AsyncIteratorClose (7.4.13) for a throw completion: call return, await it, then reject with the original error.</summary>
     private void CloseThenReject(JsValue error)
     {
+        ThrowPoint original = _from;
         try
         {
             JsValue ret = Ops.GetMethod(JsValue.FromObject(_rec!.Iterator), "return");
             if (ret.IsUndefined)
             {
-                Reject(error);
+                Settle();
                 return;
             }
 
             JsValue res = Ops.Call(ret, JsValue.FromObject(_rec.Iterator));
-            Await(res, _ => Reject(error), _ => Reject(error));
+            Await(res, _ => Settle(), _ => Settle());
         }
         catch (JsException)
         {
+            Settle();
+        }
+
+        void Settle()
+        {
+            _from = original;
             Reject(error);
         }
     }

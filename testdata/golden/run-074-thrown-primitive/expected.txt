@@ -1,0 +1,7 @@
+error[Error]: Uncaught 'bad line: b'
+ --> case.js:3:5
+  |
+3 |     throw 'bad line: ' + line;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ thrown here
+  |
+  = stack: parse (case.js:3)
