@@ -60,7 +60,8 @@ internal static class WeakPauses
 
         double perTickMb = (GC.GetTotalAllocatedBytes() - allocated) / 1048576.0 / ticks;
         Thread.Sleep(500);
-        foreach (double p in pauses.Stop())
+        var stops = pauses.Stop().ToList();
+        foreach ((double p, _) in stops)
         {
             longest = Math.Max(longest, p);
             total += p;
@@ -70,6 +71,11 @@ internal static class WeakPauses
         string lags = engine.ToDisplayString(engine.Evaluate("lags.sort((a, b) => a - b); lags.length + ' reclaimed; lag in ticks median ' + lags[lags.length >> 1] + ', p95 ' + lags[Math.floor(lags.length * 0.95)] + ', max ' + lags[lags.length - 1]"));
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"live heap {liveMb:F0} MB, {ticks} ticks of {perTickMb:F2} MB"));
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"GC pauses: longest {longest:F0} ms, total {total:F0} ms; gen2 collections {GC.CollectionCount(2)}"));
+        foreach (var group in stops.GroupBy(s => s.What).OrderByDescending(g => g.Sum(s => s.Milliseconds)))
+        {
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  {group.Key}: {group.Count()} pauses, longest {group.Max(s => s.Milliseconds):F0} ms, total {group.Sum(s => s.Milliseconds):F0} ms"));
+        }
+
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"tick: median {tickTimes[ticks / 2]:F1} ms, p99 {tickTimes[ticks * 99 / 100]:F1} ms, max {tickTimes[^1]:F0} ms; all ticks {tickTimes.Sum() / 1000:F1} s"));
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"dropped targets not yet reported (32 KB each): mean {sumWaiting / ticks:F0}, most {mostWaiting:F0}; {lags}"));
     }
@@ -77,13 +83,14 @@ internal static class WeakPauses
     /// <summary>The time the runtime holds every thread stopped, per suspension.</summary>
     private sealed class Pauses : EventListener
     {
-        private readonly ConcurrentQueue<double> _pauses = new();
+        private readonly ConcurrentQueue<(double Milliseconds, string What)> _pauses = new();
+        private string _what = "suspension without a collection start";
         private volatile bool _on;
         private DateTime _suspended;
 
         internal void Start() => _on = true;
 
-        internal ConcurrentQueue<double> Stop()
+        internal ConcurrentQueue<(double Milliseconds, string What)> Stop()
         {
             _on = false;
             return _pauses;
@@ -97,6 +104,12 @@ internal static class WeakPauses
             }
         }
 
+        private static uint Field(EventWrittenEventArgs eventData, string name)
+        {
+            int at = eventData.PayloadNames?.IndexOf(name) ?? -1;
+            return at < 0 ? 0 : Convert.ToUInt32(eventData.Payload![at], CultureInfo.InvariantCulture);
+        }
+
         protected override void OnEventWritten(EventWrittenEventArgs eventData)
         {
             if (!_on || eventData.EventName is not { } name)
@@ -107,10 +120,16 @@ internal static class WeakPauses
             if (name.StartsWith("GCSuspendEEBegin", StringComparison.Ordinal))
             {
                 _suspended = eventData.TimeStamp;
+                _what = "suspension without a collection start";
+            }
+            else if (name.StartsWith("GCStart", StringComparison.Ordinal))
+            {
+                uint depth = Field(eventData, "Depth"), reason = Field(eventData, "Reason"), type = Field(eventData, "Type");
+                _what = $"gen{depth} {(type == 1 ? "background" : type == 2 ? "during a background one" : "blocking")}, {(reason is 1 or 7 ? "induced" : "runtime's own")}";
             }
             else if (name.StartsWith("GCRestartEEEnd", StringComparison.Ordinal) && _suspended != default)
             {
-                _pauses.Enqueue((eventData.TimeStamp - _suspended).TotalMilliseconds);
+                _pauses.Enqueue(((eventData.TimeStamp - _suspended).TotalMilliseconds, _what));
                 _suspended = default;
             }
         }
