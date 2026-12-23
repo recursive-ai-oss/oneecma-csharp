@@ -55,7 +55,6 @@ internal sealed partial class Agent
 
         (_guards ??= new()).AddOrUpdate(target, new GuardEntry(guard, realm));
         target.Guarded = true;
-        target.SlowWrite = true;
     }
 
     /// <summary>Drops the guards made through a released realm.</summary>
@@ -71,7 +70,6 @@ internal sealed partial class Agent
             if (ReferenceEquals(pair.Value.Realm, realm))
             {
                 pair.Key.Guarded = false;
-                pair.Key.SlowWrite = pair.Key.OverridesSet;
                 _guards.Remove(pair.Key);
             }
         }

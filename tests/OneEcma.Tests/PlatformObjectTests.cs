@@ -341,6 +341,27 @@ public sealed class PlatformObjectTests
         Assert.Equal("RangeError", Js("try { ds.a = { toString() { throw new RangeError('x'); } } } catch (e) { e.name }"));
     }
 
+    [Fact]
+    public void AGuardedLegacyPlatformObjectAsksBeforeItsSettersAndDeleterRun()
+    {
+        Js("var d = document.createElement('div'); var ds = d.dataset; ds.kept = 'v';");
+        JsRealm realm = _engine.MainRealm;
+        var asked = new List<string>();
+        realm.GuardObject(realm.Get(realm.Global, "ds").AsObject!, m =>
+        {
+            asked.Add(m.Kind + " " + realm.ToDisplayString(m.Key));
+            throw realm.NewException("TypeError", "no");
+        });
+
+        Assert.Equal("v undefined v", Js("""
+            for (const attack of [() => ds.kept = 'x', () => ds['added'] = 'x', () => delete ds.kept, () => Object.defineProperty(ds, 'kept', { value: 'x' }), () => Reflect.set({}, 'kept', 'x', ds)]) {
+              try { attack() } catch {}
+            }
+            [ds.kept, ds.added, d.getAttribute('data-kept')].join(' ').replace('  ', ' undefined ')
+            """));
+        Assert.Equal(["DefineProperty kept", "DefineProperty added", "DeleteProperty kept", "DefineProperty kept", "DefineProperty kept"], asked);
+    }
+
     // ---- 5. a host-defined global --------------------------------------------------------------------------------------
 
     [Fact]

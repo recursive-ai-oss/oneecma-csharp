@@ -136,7 +136,6 @@ internal sealed class JsLegacyHostObject : JsHostObject
         // Indexed-only objects behave like ordinary objects for every identifier-named property.
         OverridesGet = _named;
         OverridesSet = true;
-        SlowWrite = true;
     }
 
     internal override bool IsPlainStorage => !_named;

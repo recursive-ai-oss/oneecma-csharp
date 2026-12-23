@@ -46,6 +46,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Budget` (36) | the host opened a budget (`RunWithBudget`) | flags byte (1 fresh allocation count), fuel (zigzag), wall clock in ms (double), and the allocation limit (zigzag) when flagged |
 | `BudgetEnd` (37) | the innermost open budget closed | none |
 | `Deadline` (38) | the wall clock ran out inside a budget | the number of the deadline poll (varint), the limit in ms (double) |
+| `Refused` (42) | an object guard (`JsRealm.GuardObject`) refused a change | the number of the question (varint, the first of the engine is 1), then what it threw (below) |
 
 Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
 
@@ -94,6 +95,7 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | WriteBytes (19) | `JsRealm.WriteBytes`; a host function's writable span, logged when the function ends (below) | object, offset, bytes |
 | Detach (20) | `JsRealm.Detach` | buffer, detach key |
 | ReleaseRealm (21) | `ScriptEngine.ReleaseRealm` | none (the event's realm number is the realm released) |
+| GuardObject (23) | `JsRealm.GuardObject` | object |
 
 Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
 discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.
@@ -139,6 +141,18 @@ A host that owns the job queue (`IJsJobQueueHost`) gets every promise job as a `
 
 When `Interrupt()` or `Terminate()` ends a run, the recording writes a `Stop` event (tag 31) just before that entry call's `EntryEnd`: a varint holding the number of the stop check that fired shifted left by one, low bit set for a termination. Stop checks are counted per engine at every fuel refill, job boundary of the engine's own queue, entry call and polling built-in. A replay is never asked to stop by a thread: at each check it looks at the next event, and when that is a `Stop` whose number has been reached it throws the same limit. A stop that happens inside a host call marks the log not replayable.
 
+### Object guards
+
+The guard is host code and is not in the log. `GuardObject` is an operation, so a replay guards the same objects (in `Configure` it is
+not logged: `Configure` runs again). Every change script attempts to a guarded object is a question, numbered from 1; only refusals
+are written, as `Refused` events. A replay counts the questions and, when the next event is a `Refused` with the current number,
+throws what it says. Allowed changes write nothing.
+
+What was thrown starts with an outcome byte of `HostCall`: 1 a .NET exception, 2 a thrown value that is data, 8 an object by its
+number; or 9, an error the guard created, which the replay creates again at the same point, so that it has the same stack: realm
+number (varint); byte 0 and the built-in error type name, or byte 1, the prototype's number and the platform error name (empty for
+none); property count; then per own property its name, attribute byte and value.
+
 ### Budgets
 
 A budget opened between entry calls brackets the events of those calls with `Budget` and `BudgetEnd`; a replay opens and closes it at the same points, so fuel and allocation limits are reached at the same instruction. A budget opened by a host function is written inside that call's events, and the function runs again in a replay (outcome 3), like one whose result is not data.
@@ -180,6 +194,8 @@ The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason
 - the host waits (`Await`) for a promise no entry call returned and gets an object, which cannot be numbered at a replayable point;
 - a host function made a nested `EvaluateAsyncBody`, `EvaluateModule`, `RunJobs` or `Await` (these are entry calls only);
 - the run sent or received a `SharedArrayBuffer` (memory another engine can change, which no log holds);
+- the host guarded an object it made itself that script never received;
+- an object guard threw a value a replay cannot make again (see Object guards), or ended the run with a limit or cancellation;
 - the log outgrew `MaxBytes` (default 8 MiB), or the process ran out of memory.
 
 ## Size

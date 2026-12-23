@@ -38,7 +38,7 @@ internal enum OpKind : byte
     ReleaseRealm,
 
     /// <summary><see cref="JsRealm.GuardObject"/>: the object. The guard itself is host code and is never in the log.</summary>
-    GuardObject,
+    GuardObject = 23,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>

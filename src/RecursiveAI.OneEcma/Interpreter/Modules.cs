@@ -119,7 +119,6 @@ internal sealed class ModuleNamespace : JsObject
         _refs = refs;
         OverridesGet = true;
         OverridesSet = true;
-        SlowWrite = true;
         Extensible = false;
         DefineDirect(new PropertyKey(WellKnown.ToStringTag), JsValue.FromString("Module"), PropFlags.None);
     }

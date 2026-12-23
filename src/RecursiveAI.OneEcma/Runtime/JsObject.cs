@@ -95,13 +95,27 @@ public class JsObject
     internal bool OverridesGet;
 
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
-    internal bool OverridesSet;
+    internal bool OverridesSet
+    {
+        get => (_writes & ExoticWrites) != 0;
+        set => _writes = (byte)(value ? _writes | ExoticWrites : _writes & ~ExoticWrites);
+    }
 
     /// <summary>Set by <see cref="JsRealm.GuardObject"/>: every change of this object's own state is asked about first.</summary>
-    internal bool Guarded;
+    internal bool Guarded
+    {
+        get => (_writes & GuardedWrites) != 0;
+        set => _writes = (byte)(value ? _writes | GuardedWrites : _writes & ~GuardedWrites);
+    }
 
     /// <summary><see cref="OverridesSet"/> or <see cref="Guarded"/>: a write to this object as receiver may not go straight to its storage, so no fast path and no inline cache may serve it.</summary>
-    internal bool SlowWrite;
+    internal bool SlowWrite => _writes != 0;
+
+    private const byte ExoticWrites = 1;
+    private const byte GuardedWrites = 2;
+
+    // One byte for both, so that asking "may this write go straight to storage" stays one test and objects do not grow.
+    private byte _writes;
 
     /// <summary>Asks the host, when this object is guarded, about a change that is about to be made; a refusal throws.</summary>
     internal void AskBeforeChange(JsMutationKind kind, JsValue key = default)
