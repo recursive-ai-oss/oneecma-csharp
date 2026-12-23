@@ -120,7 +120,7 @@ internal static class ArrayAlgo
     internal static void Set(JsObject o, long i, JsValue v)
     {
         // An existing element of a dense array is a writable data property, so a store is exactly what [[Set]] does.
-        if (o is JsArray ja && i < ja.Count && ja.TryGetDense((uint)i, out _))
+        if (o is JsArray ja && !ja.Guarded && i < ja.Count && ja.TryGetDense((uint)i, out _))
         {
             Agent.Current.Tick();
             ja.Dense![i] = v;
@@ -162,7 +162,7 @@ internal static class ArrayAlgo
 
     private static bool TryCreateDense(JsArray ja, long i, JsValue v)
     {
-        if (ja.Dense is null || !ja.Extensible || !ja.LengthWritable)
+        if (ja.Dense is null || !ja.Extensible || !ja.LengthWritable || ja.Guarded)
         {
             return false;
         }

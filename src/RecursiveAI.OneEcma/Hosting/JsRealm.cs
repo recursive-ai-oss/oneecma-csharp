@@ -369,6 +369,11 @@ public sealed partial class JsRealm
         return Run(() =>
         {
             var e = new JsError(prototype) { KindName = name };
+            if (_realm.Agent.AskingGuard)
+            {
+                _realm.Agent.GuardError = e;
+            }
+
             if (message.Length > 0)
             {
                 e.DefineDirect("message", JsValue.FromString(message), PropFlags.Hidden);
@@ -630,9 +635,11 @@ public sealed partial class JsRealm
             return;
         }
 
+        Engine.AgentInternal.ThrowIfAsking();
         Engine.NoteNotReplayable("a property was defined by a key that is not a string");
         Run(() =>
         {
+            using Agent.HostChangeScope change = Engine.AgentInternal.EnterHostChange();
             target.DefinePropertyOrThrow(Ops.ToPropertyKey(key), PropertyDescriptor.Data(value, ToFlags(attributes)));
             return default(JsValue);
         });
@@ -659,10 +666,12 @@ public sealed partial class JsRealm
             return;
         }
 
+        Engine.AgentInternal.ThrowIfAsking();
         Engine.NoteNotReplayable("an accessor was defined by a key that is not a string");
         Run(() =>
         {
             PropFlags f = ToFlags(attributes) & ~PropFlags.Writable;
+            using Agent.HostChangeScope change = Engine.AgentInternal.EnterHostChange();
             target.DefinePropertyOrThrow(Ops.ToPropertyKey(key), PropertyDescriptor.Accessor(getter is null ? default : JsValue.FromObject(getter), setter is null ? default : JsValue.FromObject(setter), f));
             return default(JsValue);
         });
@@ -671,6 +680,34 @@ public sealed partial class JsRealm
     /// <summary>Defines an own accessor property by name.</summary>
     public void DefineAccessor(JsObject target, string name, JsObject? getter, JsObject? setter, JsAttributes attributes = JsAttributes.Configurable)
         => DefineAccessor(target, JsValue.FromString(name), getter, setter, attributes);
+
+    /// <summary>
+    /// Guards an object: before script changes its own state, <paramref name="guard"/> is asked, and a change it refuses by throwing is
+    /// not made. Covered are its properties, prototype and extensibility (by every route: assignment, <c>delete</c>, <c>Object</c> and
+    /// <c>Reflect</c>, array methods, inherited and <c>super</c> writes, writes through a proxy of it), the entries of a <c>Map</c>,
+    /// <c>Set</c>, <c>WeakMap</c> or <c>WeakSet</c>, a <c>Date</c>'s time and a <c>RegExp</c>'s pattern and <c>lastIndex</c>. The contents of
+    /// buffers, typed arrays and <c>DataView</c>s are not covered; see <c>docs/host-api.md</c> for the full list. Changes the host makes
+    /// through this API are not asked about; script they run is. Guarding again replaces the guard. Guarding a proxy guards its target,
+    /// and guarding a window proxy guards its current global. The guard lasts as long as the object, or until the realm it was made
+    /// through is released. An object that is not guarded costs nothing.
+    /// </summary>
+    /// <param name="target">
+    /// The object. To stay replayable it must be one script has received, or be guarded in <see cref="ScriptEngineOptions.Configure"/>.
+    /// </param>
+    /// <param name="guard">Called with each change before it is made. It must not run script or call into the engine.</param>
+    /// <exception cref="InvalidOperationException">Called from a guard or from the job context hook.</exception>
+    public void GuardObject(JsObject target, JsMutationGuard guard)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(guard);
+        if (IsBuilding)
+        {
+            Engine.AgentInternal.Guard(target, guard, _realm);
+            return;
+        }
+
+        Engine.HostOp(OpKind.GuardObject, new OpArgs { Realm = Index, A = JsValue.FromObject(target), Guard = guard });
+    }
 
     /// <summary>Lists own property keys in the spec's order: integer keys ascending, then strings, then (if asked) symbols, in creation order.</summary>
     /// <param name="target">The object (a proxy runs its <c>ownKeys</c> trap).</param>

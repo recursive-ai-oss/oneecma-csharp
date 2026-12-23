@@ -299,6 +299,74 @@ other lazy methods of `Iterator.prototype`, `defer` and `adopt` on `DisposableSt
 handlers run for whoever sets them off, not for whoever supplied the function. A host for which that matters has to wrap them. Host code that stores a script function and calls it from an event of its own gets
 the value current at that moment unless it captured one.
 
+## Guarding objects
+
+A host that runs code of different trust in one realm can have the engine ask it before script changes an object. Freezing is not the
+same: it also stops the code that owns the object, gives a plain `TypeError`, and does not reach the entries of a `Map` or a `Set`.
+
+```csharp
+var owners = new Dictionary<JsObject, object?>();           // who may change what is the host's decision
+
+JsMutationGuard guard = mutation =>
+{
+    if (!Equals(engine.JobContext, owners[mutation.Target]))   // or engine.CaptureStack(), to see who is running
+    {
+        throw realm.NewException("TypeError", $"{mutation.Kind}: this object belongs to another module");
+    }
+};
+
+realm.GuardObject(classPrototype, guard);                    // for example at the end of a module's body
+owners[classPrototype] = engine.JobContext;
+```
+
+The guard is called before the change with a `JsMutation`: the object (`Target`), the `Kind` and the `Key`. Returning allows the
+change. Throwing refuses it: nothing has changed, and script gets the error, which it can catch.
+
+| `JsMutationKind` | Asked before | `Key` |
+|---|---|---|
+| `DefineProperty` | a property is added, written or reconfigured: assignment in every form (compound, `++`, destructuring, `for-in` and `for-of` targets), inherited and `super` writes that land on the object, `Object.defineProperty` and `assign`, `Reflect`, `__defineGetter__`, `__defineSetter__`, class fields added to it, array methods, the setters and `var` declarations of a guarded global | property key |
+| `DeleteProperty` | `delete`, `Reflect.deleteProperty`, array methods | property key |
+| `SetPrototype` | the prototype is replaced, `__proto__` included | none |
+| `PreventExtensions` | `Object.preventExtensions`, and the first step of `seal` and `freeze` | none |
+| `AddEntry`, `DeleteEntry`, `ClearEntries` | `Map`, `Set`, `WeakMap` and `WeakSet` methods | entry key or value; none for `clear` |
+| `SetTime` | a `Date` setter | none |
+| `Recompile` | `RegExp.prototype.compile` (`lastIndex` is a property) | none |
+
+- A question is about an attempt: the object may still refuse the change (a read-only property), or the change may leave it as it was
+  (`set.add` of a value it has).
+- One question is asked per change, at the point of the change: arguments are converted and getters have run before it, and what is
+  changed is what was asked about. A built-in that makes several changes (`sort`, `splice`, `push`, `Object.assign`, `freeze`) asks
+  before each and stops at the first refusal; the changes it made before that stay.
+- The guard must not run script or call into the engine; that throws `InvalidOperationException`. It may read `JobContext`, take
+  `CaptureStack` (which then includes the built-in making the change), use `TryGetData`, and create the error it throws.
+- Changes the host makes through the .NET API (`Set`, `Delete`, `DefineData`, `DefineAccessor`) are not asked about. Script that such a
+  change runs (a setter, a proxy trap) is, and so is everything a `Call` or `Construct` runs, a built-in function included.
+- Guarding a proxy guards its target, and guarding a window proxy guards its current global, which a navigation replaces. Writes
+  through a proxy of a guarded object are asked about with the target.
+- Guarding again replaces the guard; there is no way to remove one (a guard may simply return). The guard holds the object no longer
+  than the object lives, and `ReleaseRealm` drops the guards made through that realm.
+- Objects without a guard cost nothing. A guarded array gives up the fast paths for writes; reads of guarded objects are unaffected.
+
+**Replay.** A replay calls no guard: each refusal is in the record log. To stay replayable:
+
+- guard objects script has received (an argument of a host function, a value an engine call returned), or guard in
+  `ScriptEngineOptions.Configure`;
+- refuse by throwing an error the guard creates there and then (`NewException`, or `NewErrorObject` with a prototype script has
+  received), plain data, or any exception that is not a `JsException`.
+
+Otherwise the run is marked not replayable and `NotReplayableReason` says why.
+
+**Not covered.** A guard does not stop changes to:
+
+- the contents of an `ArrayBuffer`, `SharedArrayBuffer`, typed array or `DataView` (writes, `resize`, `transfer`, `Atomics`); the
+  ordinary properties of such an object are covered;
+- the state of iterators, generators, promises, `DisposableStack`, `AsyncDisposableStack` and `FinalizationRegistry`;
+- the legacy static properties of `RegExp` (`RegExp.input`, `RegExp.$_`), which matching and their setters change;
+- private fields, variables, module bindings and closures, which only the code that declares them reaches (a parameter of a sloppy
+  function still changes the matching element of its `arguments` object);
+- what a host object's own setters and methods do in .NET. A legacy platform object's named and indexed setters and deleter are asked
+  about.
+
 ## Host-owned job queue
 
 By default the engine drains its own job queue at the end of every entry call. A host with an event loop (a web runtime) owns the queue

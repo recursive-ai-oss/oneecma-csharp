@@ -384,6 +384,7 @@ public sealed partial class ScriptEngine
     private T Entry<T, TState>(LogTag tag, string? a, string? b, TState state, Func<TState, T> body, long number = -1)
     {
         CheckThread();
+        _agent.ThrowIfAsking();
         if (_active > 0)
         {
             if (!_recorder.Replaying && !_configuring)

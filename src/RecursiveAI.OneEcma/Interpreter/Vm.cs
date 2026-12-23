@@ -27,6 +27,7 @@ internal static partial class Vm
     internal static JsValue CallFunction(ScriptFunction fn, JsValue thisValue, ReadOnlySpan<JsValue> args, JsObject? newTarget)
     {
         Agent ag = Agent.Current;
+        ag.ThrowIfAsking();
         if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
         {
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
@@ -102,6 +103,8 @@ internal static partial class Vm
         {
             throw new InvalidOperationException("The job context hook must not run script.");
         }
+
+        ag.ThrowIfAsking();
 
         if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
         {
@@ -850,7 +853,7 @@ internal static partial class Vm
                             {
                                 JsValue v = st[--sp];
                                 JsValue o = st[sp - 1];
-                                if (o.Ref is JsObject obj && !obj.OverridesSet)
+                                if (o.Ref is JsObject obj && !obj.SlowWrite)
                                 {
                                     PropCache c = fc.Caches[ins.B];
                                     if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)

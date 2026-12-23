@@ -55,6 +55,20 @@ public sealed partial class ScriptEngine
         HostOp(OpKind.ReleaseRealm, new OpArgs { Realm = realm.Index });
     }
 
+    /// <summary>The realm and name of a built-in error prototype, or no name.</summary>
+    internal (int Realm, string? Name) ErrorTypeOf(JsObject prototype)
+    {
+        foreach (JsRealm? realm in _realms)
+        {
+            if (realm?.Inner.ErrorPrototypes.NameOf(prototype) is { } name)
+            {
+                return (realm.Index, name);
+            }
+        }
+
+        return (0, null);
+    }
+
     private void Release(JsRealm realm)
     {
         realm.Inner.IsReleased = true;

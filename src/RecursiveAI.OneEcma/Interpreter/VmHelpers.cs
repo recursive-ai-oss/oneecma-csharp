@@ -1176,7 +1176,7 @@ internal static partial class Vm
     /// </summary>
     internal static bool TrySetOrdinary(JsObject obj, PropertyKey key, JsValue v)
     {
-        if (obj.OverridesSet || !obj.IsPlainStorage)
+        if (obj.SlowWrite || !obj.IsPlainStorage)
         {
             return false;
         }
@@ -1296,7 +1296,7 @@ internal static partial class Vm
 
     internal static void SetElem(JsValue o, JsValue k, JsValue v, bool strict)
     {
-        if (o.Ref is JsArray arr && k.IsNumber && arr.Dense is not null)
+        if (o.Ref is JsArray arr && k.IsNumber && arr.Dense is not null && !arr.Guarded)
         {
             double d = k.Num;
             uint i = (uint)d;

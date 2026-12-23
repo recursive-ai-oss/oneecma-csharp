@@ -165,7 +165,9 @@ internal static partial class RegExpBuiltins
     {
         string p = pattern.IsUndefined ? string.Empty : Ops.ToStr(pattern);
         string f = flags.IsUndefined ? string.Empty : Ops.ToStr(flags);
-        o.Initialize(CompilePattern(Ops.CurrentRealm, p, f), p, f);
+        var program = CompilePattern(Ops.CurrentRealm, p, f);
+        o.AskBeforeChange(JsMutationKind.Recompile);
+        o.Initialize(program, p, f);
         PutLastIndex(o, JsValue.FromNumber(0));
         return o;
     }

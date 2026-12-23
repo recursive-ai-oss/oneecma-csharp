@@ -649,6 +649,9 @@ internal enum LogTag : byte
 
     /// <summary>A <c>deref()</c> found its target reclaimed: the number of the call and the target's id.</summary>
     WeakDeref = 41,
+
+    /// <summary>An object guard refused a change: the number of the question and what it threw.</summary>
+    Refused = 42,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -823,6 +826,11 @@ internal sealed class LogReader
             case LogTag.Deadline: Varint(); Double(); break;
             case LogTag.Await: Varint(); break;
             case LogTag.AwaitEnd: Next(); break;
+            case LogTag.Refused:
+                Varint();
+                SkipOutcome();
+
+                break;
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
             case LogTag.Stop: Varint(); break;
@@ -920,6 +928,7 @@ internal sealed class LogReader
 
                 break;
             case 2: ValueCodec.Skip(this); break;
+            case ErrorRecipe.Outcome: ErrorRecipe.Skip(this); break;
             case 3: break;
             case 4: Varint(); break;
             case 5: break;
