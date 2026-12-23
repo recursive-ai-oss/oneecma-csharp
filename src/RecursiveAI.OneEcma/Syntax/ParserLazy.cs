@@ -11,10 +11,20 @@ namespace RecursiveAI.OneEcma.Syntax;
 internal sealed record LazyBody(
     int BodyStart, int BodyEnd, bool Module, bool IsAsync, bool IsGenerator, bool IsArrow,
     bool AllowSuperProperty, bool AllowSuperCall, bool AllowNewTarget, bool InClassFieldInit, bool InStaticBlock,
-    bool Strict, bool UsesThis, bool UsesArguments, Dictionary<int, LazyBody> Known, bool Keep)
+    bool Strict, bool UsesThis, bool UsesArguments, LazyBodies Known, bool Keep)
 {
     /// <summary>With <see cref="Keep"/>, the function parsed again, once some engine has called it.</summary>
     internal FunctionNode? Reparsed;
+}
+
+/// <summary>
+/// The bodies left out of one source, by where they start, and the name cache its parse filled: a reparse reads the same names,
+/// and a cache of its own for each would cost more than most bodies do. Engines on other threads may share it; an entry is a
+/// reference, read once and compared before use.
+/// </summary>
+internal sealed class LazyBodies : Dictionary<int, LazyBody>
+{
+    internal string?[]? Names { get; set; }
 }
 
 // Most functions of a large script are never called, so the engine does not keep their bodies. A body is parsed in full the
@@ -25,7 +35,7 @@ internal sealed partial class Parser
 
     /// <summary>Where the body being parsed again starts; it is the one not to step over.</summary>
     private int _reparsedBody;
-    private Dictionary<int, LazyBody>? _lazyBodies;
+    private LazyBodies? _lazyBodies;
 
     /// <summary>
     /// Returns what the function node should hold instead of <paramref name="body"/>: an empty block and what is needed to parse it
@@ -52,7 +62,7 @@ internal sealed partial class Parser
             return body;
         }
 
-        _lazyBodies ??= [];
+        _lazyBodies ??= new LazyBodies { Names = _lex.Names };
         lazy = new LazyBody(
             body.Start, body.End, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
             fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
@@ -131,6 +141,7 @@ internal sealed partial class Parser
     {
         var options = new ParseOptions { Goal = lazy.Module ? ParseGoal.Module : ParseGoal.Script, LazyBodies = true, LazySourceMinLength = 0, MaxDepth = int.MaxValue, RegExpValidator = null };
         var p = new Parser(source, options, CancellationToken.None) { _reparsing = true, _lazyBodies = lazy.Known };
+        p._lex.Names = lazy.Known.Names;
         stackLow = false;
         try
         {

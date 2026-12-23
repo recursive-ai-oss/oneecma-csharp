@@ -440,9 +440,10 @@ internal sealed partial class Parser
             {
                 Advance();
                 // An operand is not a cover grammar: `typeof {a = 1}` is an error, not a pattern.
-                var operandErrors = new CoverErrors();
+                CoverErrors operandErrors = RentCover();
                 Expression arg = ParseUnary(operandErrors);
                 CheckExpressionErrors(operandErrors);
+                ReturnCover(operandErrors);
                 if (op == UnaryOp.Delete)
                 {
                     CheckDelete(arg);
@@ -456,9 +457,10 @@ internal sealed partial class Parser
                 bool inc = Is(TokenType.PlusPlus);
                 Advance();
                 // An operand is not a cover grammar: `typeof {a = 1}` is an error, not a pattern.
-                var operandErrors = new CoverErrors();
+                CoverErrors operandErrors = RentCover();
                 Expression arg = ParseUnary(operandErrors);
                 CheckExpressionErrors(operandErrors);
+                ReturnCover(operandErrors);
                 CheckSimpleTarget(arg, Messages.InvalidPrefixTarget, arg.Start, arg.End);
                 return new UpdateExpression(start, arg.End, inc, true, arg);
             }
@@ -497,9 +499,10 @@ internal sealed partial class Parser
 
         Advance();
         // An operand is not a cover grammar: `typeof {a = 1}` is an error, not a pattern.
-        var operandErrors = new CoverErrors();
+        CoverErrors operandErrors = RentCover();
         Expression arg = ParseUnary(operandErrors);
         CheckExpressionErrors(operandErrors);
+        ReturnCover(operandErrors);
         return new AwaitExpression(start, arg.End, arg);
     }
 
@@ -705,11 +708,11 @@ internal sealed partial class Parser
     /// <summary>True for an Identifier token or a reserved word (an IdentifierName, 12.7).</summary>
     private static bool IsIdentifierName(in Token t) => t.Type == TokenType.Identifier || t.Type >= TokenType.Break;
 
-    private List<Node> ParseArguments(out bool trailingComma, int calleeStart)
+    private Node[] ParseArguments(out bool trailingComma, int calleeStart)
     {
         // `(` has not been consumed yet.
         trailingComma = false;
-        var args = new List<Node>();
+        List<Node> args = RentNodes();
         Token open = _tok;
         Advance();
         while (!Is(TokenType.RParen))
@@ -742,7 +745,7 @@ internal sealed partial class Parser
                 ReportMissingParen(open, calleeStart, args[^1]);
                 if (_tok.Start == before || _tok.Type is TokenType.Semicolon or TokenType.RBrace or TokenType.RBracket or TokenType.EndOfInput)
                 {
-                    return args;
+                    return TakeNodes(args);
                 }
 
                 // A value follows without a comma: carry on as if the comma were there.
@@ -757,7 +760,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RParen);
-        return args;
+        return TakeNodes(args);
     }
 
     /// <summary>
@@ -935,13 +938,14 @@ internal sealed partial class Parser
         }
         else
         {
-            var calleeErrors = new CoverErrors();
+            CoverErrors calleeErrors = RentCover();
             callee = ParsePrimary(calleeErrors);
             CheckExpressionErrors(calleeErrors);
+            ReturnCover(calleeErrors);
         }
 
         callee = ParseSubscripts(callee, calleeStart, noCalls: true);
-        var args = new List<Node>();
+        Node[] args = [];
         if (Is(TokenType.LParen))
         {
             args = ParseArguments(out _, calleeStart);
@@ -1343,7 +1347,7 @@ internal sealed partial class Parser
     {
         int start = _tok.Start;
         Advance();
-        var elements = new List<Node?>();
+        List<Node> elements = RentNodes();
         bool spreadTrailing = false;
         while (!Is(TokenType.RBracket))
         {
@@ -1355,7 +1359,7 @@ internal sealed partial class Parser
             if (Is(TokenType.Comma))
             {
                 Advance();
-                elements.Add(null);
+                elements.Add(null!); // a hole
                 continue;
             }
 
@@ -1405,7 +1409,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBracket);
-        var lit = new ArrayLiteral(start, _prevEnd, elements);
+        var lit = new ArrayLiteral(start, _prevEnd, TakeNodes(elements));
         if (spreadTrailing)
         {
             (_spreadWithTrailingComma ??= []).Add(lit);

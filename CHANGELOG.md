@@ -12,6 +12,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
 - The TypeScript parser ends quickly on unfinished and deeply ambiguous source (it could take exponential time on nested unclosed `(`, and far more memory than the text calls for on nested `<`) and no longer throws on a truncated `\u` escape; sessions that share a universe parse without waiting for each other; and the checker reports duplicate class members (TS2300, TS2392, TS2393, TS2804) and prints number literal types as JavaScript writes them.
 
+### Changed
+
+- **Loading scripts allocates and holds less.** Function bodies parsed again share the source's name cache, syntax lists are arrays of their exact length, the parser and compiler reuse their temporary records, and the record log keeps a long source by reference until the log is read. On four captured multi-script pages this is 14% to 21% fewer bytes allocated and 12% to 26% less held after the load.
+- **Large bundles load faster.** Compiling a scope with thousands of declarations, as a bundle's wrapper function has, took time quadratic in their number; finding line starts and checking a logged source for lone surrogates use vectorised searches.
+- **A weak-reference collection point no longer blocks on a full garbage collection.** Targets are reclaimed by the runtime's own or a background collection, and a replay reproduces the exact `deref()` that saw one gone (record log tag 41, additive).
+- **Objects take less memory and time:** slots are sized from earlier objects of the same constructor, `delete` no longer builds a key index up front, reads of missing properties are cached, `Object.assign` into an empty object and `toFixed` allocate less.
+
 ## [1.4.0] - 2026-12-22
 
 ### Added

@@ -76,21 +76,27 @@ public sealed class SourceText
         return Text.AsSpan(start, end - start);
     }
 
+    private static readonly System.Buffers.SearchValues<char> LineEnds = System.Buffers.SearchValues.Create("\n\r\u2028\u2029");
+
     private static int[] ComputeLineStarts(string text)
     {
         var starts = new List<int> { 0 };
-        for (int i = 0; i < text.Length; i++)
+        // Every source is scanned once for this, so it uses the vectorised search.
+        for (int i = 0; ; i++)
         {
-            char c = text[i];
-            if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+            int found = text.AsSpan(i).IndexOfAny(LineEnds);
+            if (found < 0)
+            {
+                break;
+            }
+
+            i += found;
+            if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
             {
                 i++;
-                starts.Add(i + 1);
             }
-            else if (IsLineTerminator(c))
-            {
-                starts.Add(i + 1);
-            }
+
+            starts.Add(i + 1);
         }
 
         return [.. starts];

@@ -30,7 +30,7 @@ internal sealed partial class Parser
             AwaitPos = fn.AwaitPos;
             AwaitIdentPos = fn.AwaitIdentPos;
             Scope = scope;
-            ChildIndex = scope.Children.Count;
+            ChildIndex = scope.ChildScopes.Count;
         }
 
         internal bool UsesThis { get; }
@@ -90,17 +90,21 @@ internal sealed partial class Parser
     {
         int start = _tok.Start;
         CoverSnapshot snap = BeginCover();
-        var inner = new CoverErrors();
+        CoverErrors inner = RentCover();
         List<Node> items = ParseCoverList(inner, isCall: false, out bool trailingComma, out int spreadNotLast, out int spreadPos);
         int rparenEnd = _prevEnd;
         if (Is(TokenType.Arrow))
         {
-            return ParseArrowFromCover(start, items, isAsync: false, snap, inner, trailingComma, spreadNotLast);
+            ReturnCover(inner);
+            FunctionNode arrow = ParseArrowFromCover(start, items, isAsync: false, snap, trailingComma, spreadNotLast);
+            ReturnNodes(items);
+            return arrow;
         }
 
         EndCoverAsExpression(snap);
         if (items.Count == 0)
         {
+            TakeNodes(items);
             Report("unexpected-token", "Unexpected token ')'", rparenEnd - 1, rparenEnd);
             return new ErrorExpression(start, rparenEnd);
         }
@@ -131,6 +135,8 @@ internal sealed partial class Parser
             e = new SequenceExpression(exprs[0].Start, exprs[^1].End, exprs);
         }
 
+        TakeNodes(items);
+        ReturnCover(inner);
         e.IsParenthesized = true;
         _ = outer;
         return e;
@@ -142,7 +148,7 @@ internal sealed partial class Parser
         trailingComma = false;
         spreadNotLast = -1;
         spreadPos = -1;
-        var items = new List<Node>();
+        List<Node> items = RentNodes();
         Advance();
         int lastSpread = -1;
         while (!Is(TokenType.RParen) && !Is(TokenType.EndOfInput))
@@ -209,11 +215,14 @@ internal sealed partial class Parser
         Token asyncTok = _tok;
         Advance(); // async
         CoverSnapshot snap = BeginCover();
-        var inner = new CoverErrors();
+        CoverErrors inner = RentCover();
         List<Node> items = ParseCoverList(inner, isCall: true, out bool trailingComma, out int spreadNotLast, out _);
         if (Is(TokenType.Arrow) && !_tok.NewlineBefore)
         {
-            return ParseArrowFromCover(start, items, isAsync: true, snap, inner, trailingComma, spreadNotLast);
+            ReturnCover(inner);
+            FunctionNode arrow = ParseArrowFromCover(start, items, isAsync: true, snap, trailingComma, spreadNotLast);
+            ReturnNodes(items);
+            return arrow;
         }
 
         EndCoverAsExpression(snap);
@@ -224,7 +233,8 @@ internal sealed partial class Parser
             // `async(...)` is an ordinary call of a function named async.
         }
 
-        return new CallExpression(start, _prevEnd, callee, items, false, false);
+        ReturnCover(inner);
+        return new CallExpression(start, _prevEnd, callee, TakeNodes(items), false, false);
     }
 
     private FunctionNode ParseArrowFromIdentifier(int start)
@@ -233,10 +243,9 @@ internal sealed partial class Parser
         CoverSnapshot snap = BeginCover();
         Advance();
         var id = new Identifier(t.Start, t.End, t.Text!);
-        var inner = new CoverErrors();
         // `x => ...`: the identifier is checked as a binding name below.
         CheckBindingIdentifier(t);
-        return ParseArrowFromCover(start, [id], isAsync: false, snap, inner, trailingComma: false, spreadNotLast: -1);
+        return ParseArrowFromCover(start, [id], isAsync: false, snap, trailingComma: false, spreadNotLast: -1);
     }
 
     private Expression ParseAsyncArrowSingleParam(int start)
@@ -258,10 +267,10 @@ internal sealed partial class Parser
             Report("reserved-word", Messages.UnexpectedReserved, t.Start, t.End);
         }
 
-        return ParseArrowFromCover(start, [id], isAsync: true, snap, new CoverErrors(), trailingComma: false, spreadNotLast: -1);
+        return ParseArrowFromCover(start, [id], isAsync: true, snap, trailingComma: false, spreadNotLast: -1);
     }
 
-    private FunctionNode ParseArrowFromCover(int start, List<Node> items, bool isAsync, in CoverSnapshot snap, CoverErrors inner, bool trailingComma, int spreadNotLast)
+    private FunctionNode ParseArrowFromCover(int start, List<Node> items, bool isAsync, in CoverSnapshot snap, bool trailingComma, int spreadNotLast)
     {
         // The current token is `=>`.
         Token arrow = _tok;
@@ -293,7 +302,7 @@ internal sealed partial class Parser
         }
 
         // Convert the cover list into parameters.
-        var paramsList = new List<Node>(items.Count);
+        var paramsList = new Node[items.Count];
         for (int i = 0; i < items.Count; i++)
         {
             Node n = items[i];
@@ -305,11 +314,11 @@ internal sealed partial class Parser
                     Report("rest-initializer", Messages.RestParameterInit, arg.Start, arg.End);
                 }
 
-                paramsList.Add(new RestElement(sp.Start, sp.End, arg));
+                paramsList[i] = new RestElement(sp.Start, sp.End, arg);
             }
             else
             {
-                paramsList.Add(ToAssignable(n, binding: true));
+                paramsList[i] = ToAssignable(n, binding: true);
             }
         }
 
@@ -367,7 +376,7 @@ internal sealed partial class Parser
             scope.ContainsDirectEval = true;
         }
 
-        var bound = new List<Identifier>();
+        List<Identifier> bound = RentIdentifiers();
         foreach (Node p in paramsList)
         {
             CollectBoundIdentifiers(p, bound);
@@ -412,6 +421,7 @@ internal sealed partial class Parser
         bool useStrict = _useStrictFound;
         bool strictNow = _strict;
         CheckParameterList(paramsList, bound, simple, allowDuplicates: false, viaDirective, useStrict, strictNow, null, _useStrictStart);
+        ReturnIdentifiers(bound);
         _strict = savedStrict;
         _strictFromDirective = savedStrictFromDirective;
         _useStrictFound = savedUseStrictFound;
@@ -423,7 +433,6 @@ internal sealed partial class Parser
         outerFn.UsesArguments |= fn.UsesArguments;
         outerFn.HasDirectEval |= fn.HasDirectEval;
         _ = trailingComma;
-        _ = inner;
         LazyBody? lazy = null;
         if (bodyIsBlock)
         {
@@ -585,7 +594,7 @@ internal sealed partial class Parser
         bool viaDirective = _strictFromDirective;
         bool useStrict = _useStrictFound;
         bool strictNow = _strict;
-        var bound = new List<Identifier>();
+        List<Identifier> bound = RentIdentifiers();
         foreach (Node p in paramsList)
         {
             CollectBoundIdentifiers(p, bound);
@@ -593,6 +602,7 @@ internal sealed partial class Parser
 
         bool allowDup = !strictNow && simple && flavor == FunctionFlavor.Normal;
         CheckParameterList(paramsList, bound, simple, allowDup, viaDirective, useStrict, strictNow, id, _useStrictStart);
+        ReturnIdentifiers(bound);
         scope.IsStrict = strictNow;
         _strict = savedStrict;
         _strictFromDirective = savedFromDirective;
@@ -617,7 +627,7 @@ internal sealed partial class Parser
 
         int start = _tok.Start;
         Expect(TokenType.LBrace);
-        var body = new List<Node>();
+        List<Node> body = RentNodes();
         FnState savedFn = _fn;
         _fn = fn;
         bool savedTop = _topLevel;
@@ -631,7 +641,7 @@ internal sealed partial class Parser
             end = _prevEnd;
         }
 
-        return new BlockStatement(start, end, body, null);
+        return new BlockStatement(start, end, TakeNodes(body), null);
     }
 
     /// <summary>
@@ -729,7 +739,7 @@ internal sealed partial class Parser
     }
 
     // 15.2.1 / 15.3.1 / 15.4.1 etc.: early errors that depend on the final strictness of the body.
-    private void CheckParameterList(List<Node> paramsList, List<Identifier> bound, bool simple, bool allowDuplicates, bool viaDirective, bool useStrict, bool strictNow, Identifier? functionName, int useStrictStart)
+    private void CheckParameterList(IReadOnlyList<Node> paramsList, List<Identifier> bound, bool simple, bool allowDuplicates, bool viaDirective, bool useStrict, bool strictNow, Identifier? functionName, int useStrictStart)
         => ParameterRules.Check(paramsList.Count > 0 ? paramsList[0].Start : 0, bound, simple, allowDuplicates, viaDirective, useStrict, strictNow, functionName, useStrictStart, this);
 
     // ---- binding patterns ------------------------------------------------------------------
@@ -869,7 +879,7 @@ internal sealed partial class Parser
     {
         int start = _tok.Start;
         Advance();
-        var props = new List<Node>();
+        List<Node> props = RentNodes();
         while (!Is(TokenType.RBrace) && !Is(TokenType.EndOfInput))
         {
             int before = _tok.Start;
@@ -947,7 +957,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBrace);
-        return new ObjectPattern(start, _prevEnd, props);
+        return new ObjectPattern(start, _prevEnd, TakeNodes(props));
     }
 
     private static void CollectBoundIdentifiers(Node n, List<Identifier> into) => ParameterRules.CollectBound(n, into);
@@ -1163,7 +1173,7 @@ internal sealed partial class Parser
     {
         int start = _tok.Start;
         Advance();
-        var props = new List<Node>();
+        List<Node> props = RentNodes();
         bool seenProto = false;
         bool spreadTrailing = false;
         while (!Is(TokenType.RBrace) && !Is(TokenType.EndOfInput))
@@ -1203,7 +1213,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBrace);
-        var lit = new ObjectLiteral(start, _prevEnd, props);
+        var lit = new ObjectLiteral(start, _prevEnd, TakeNodes(props));
         if (spreadTrailing)
         {
             (_spreadWithTrailingComma ??= []).Add(lit);
@@ -1364,9 +1374,10 @@ internal sealed partial class Parser
         Expression? superClass = null;
         if (Eat(TokenType.Extends))
         {
-            var heritageErrors = new CoverErrors();
+            CoverErrors heritageErrors = RentCover();
             superClass = ParseLeftHandSide(heritageErrors);
             CheckExpressionErrors(heritageErrors);
+            ReturnCover(heritageErrors);
             if (superClass is FunctionNode { IsArrow: true, IsParenthesized: false })
             {
                 Report("unexpected-token", "Unexpected token '=>'", superClass.Start, superClass.Start + 1);

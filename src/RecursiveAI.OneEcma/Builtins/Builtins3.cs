@@ -139,9 +139,9 @@ internal sealed class ForInState
                 }
 
                 // The keys this object contributed are those that still existed when their turn came.
-                _visited = _spareVisited ?? new HashSet<string>(StringComparer.Ordinal);
-                _spareVisited = null;
                 int count = _plain?.Length ?? _keys!.Count;
+                _visited = _spareVisited ?? new HashSet<string>(count, StringComparer.Ordinal);
+                _spareVisited = null;
                 for (int i = 0; i < count; i++)
                 {
                     if ((_plain is not null ? _plain[i] : _keys![i].Ref) is string ks && (_vanished is null || !_vanished.Contains(ks)))

@@ -85,27 +85,33 @@ internal static class CodeCache
 
         internal static Key Of(FunctionCode code)
         {
-            var words = new List<long>((code.Ops.Length * 2) + 8)
-            {
-                code.NumLocals,
-                code.StackSize,
-                (long)code.Kind,
-                (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0),
-            };
+            // The key is kept, so it is made at its exact length.
+            int length = 4 + (code.Ops.Length * 2);
             foreach (Instr ins in code.Ops)
             {
-                words.Add((long)ins.Op | ((long)ins.A << 8));
-                words.Add(ins.B);
+                length += ins.Op is Op.PushConst or Op.FAddConst ? 2 : 0;
+            }
+
+            var words = new long[length];
+            words[0] = code.NumLocals;
+            words[1] = code.StackSize;
+            words[2] = (long)code.Kind;
+            words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0);
+            int i = 4;
+            foreach (Instr ins in code.Ops)
+            {
+                words[i++] = (long)ins.Op | ((long)ins.A << 8);
+                words[i++] = ins.B;
                 if (ins.Op is Op.PushConst or Op.FAddConst)
                 {
                     // A number constant is part of the compiled code; anything else is read from the running code.
                     JsValue constant = code.Consts[ins.A];
-                    words.Add(constant.IsNumber ? 1 : 0);
-                    words.Add(constant.IsNumber ? BitConverter.DoubleToInt64Bits(constant.Num) : 0);
+                    words[i++] = constant.IsNumber ? 1 : 0;
+                    words[i++] = constant.IsNumber ? BitConverter.DoubleToInt64Bits(constant.Num) : 0;
                 }
             }
 
-            return new Key([.. words]);
+            return new Key(words);
         }
 
         public bool Equals(Key? other) => other is not null && _words.AsSpan().SequenceEqual(other._words);
