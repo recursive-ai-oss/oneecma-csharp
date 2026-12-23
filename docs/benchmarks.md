@@ -264,7 +264,7 @@ Geometric mean, oneecma / other: jint 0.13 (27 rows);
 | react-ssr | 3 | 1 |
 | data-grid | 10 | 9 |
 
-Geometric mean, oneecma / other: jint 1.04 (15 rows);
+Geometric mean, oneecma / other: jint 0.84 (23 rows);
 
 ### Where the time went before the compiled tier (indicative)
 
