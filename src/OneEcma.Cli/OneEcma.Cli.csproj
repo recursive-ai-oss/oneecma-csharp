@@ -18,6 +18,8 @@
          The NativeAOT binaries (built with a runtime identifier) keep the latest runtime patch. -->
     <RollForward>Major</RollForward>
     <TargetLatestRuntimePatch Condition="'$(RuntimeIdentifier)' == ''">false</TargetLatestRuntimePatch>
+    <!-- PublishAot also turns dynamic code off in a plain build, which would run it without the compiled tier. -->
+    <DynamicCodeSupport Condition="'$(RuntimeIdentifier)' == ''">true</DynamicCodeSupport>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OneEcma.Tests" />
