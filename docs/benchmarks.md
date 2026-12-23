@@ -78,7 +78,7 @@ tools/bench-inputs/profile.sh crypto vue            # perf self time of this eng
 **Method** (`bench/OneEcma.Shootout`):
 
 - Each workload is one plain script, assembled from the fetched files and a small driver, so every engine runs the same text. Each engine runs it in its own process with `TZ=UTC`.
-- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks, which for `zlib` check nothing about its result. A failure or a timeout (45 s per process here) is a row saying so.
+- A workload's result is correct only if it is the string Node produces; Octane programs also run their own checks, and for `zlib`, which checks nothing, the driver compares how much of its memory it wrote. A failure or a timeout (45 s per process here) is a row saying so.
 - *Cold* is engine creation, load and the first run, inside a fresh process: the median of 3 processes. It includes the runtime compiling the engine itself, and excludes process start.
 - *Steady* is the median run in one long-lived engine after at least 2 runs and 2 s of warm-up, measured for 3 s (at least 3 runs).
 - This engine runs in fast mode with recording on (the default) and its fuel and allocation limits lifted, because both are totals over the engine's lifetime. Jint runs with its defaults. `node-jitless` is Node with `--jitless`: a mature pure interpreter.
@@ -89,7 +89,7 @@ tools/bench-inputs/profile.sh crypto vue            # perf self time of this eng
 
 In the geometric mean this engine takes 0.47 of Jint's time for the first run and 0.28 once warm, over the 27 programs both complete. Node, which compiles to machine code in several tiers, is about 19 times faster in both.
 
-**Jint has no valid `zlib` row.** It ends that program early and without an error, after 124 thousand loop turns where Node and this engine both run 30.7 million (counted with counters added to the program). The program's output is discarded and its own checks don't notice, so the runner reported success. An earlier version of this page took Jint's time as real and called this engine slower on `zlib`.
+**Jint has no valid `zlib` row.** It ends that program early and without an error, after 124 thousand loop turns where Node and this engine both run 30.7 million (counted with counters added to the program). The program prints nothing and its own checks don't notice, so the runner reported success; it now compares the program's memory and reports this. An earlier version of this page took Jint's time as real and called this engine slower on `zlib`.
 
 **Cold: engine creation, load and first run (ms)**
 
