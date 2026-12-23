@@ -319,4 +319,10 @@ public sealed class TypeLimitException : InvalidOperationException
 
     /// <summary>The diagnostic code.</summary>
     public string Code { get; }
+
+    /// <summary>The checker of the module that declares the alias whose expansion was stopped, when one alias is to blame.</summary>
+    internal object? DeclaredIn { get; init; }
+
+    /// <summary>Where that alias is named in its module.</summary>
+    internal RecursiveAI.OneEcma.TypeScript.Syntax.SourceSpan DeclaredAt { get; init; }
 }

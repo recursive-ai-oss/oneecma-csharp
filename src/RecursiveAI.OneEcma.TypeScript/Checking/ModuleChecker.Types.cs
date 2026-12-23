@@ -694,8 +694,13 @@ internal sealed partial class ModuleChecker
             // register before substituting: the body names the alias again, and that reference must find this instance
             if (Session.InstantiationDepth >= 100)
             {
-                Err("TS2589", $"Type instantiation of '{alias.Name}' is excessively deep and possibly infinite.", alias.Node.Name.Span);
-                return Store.Error;
+                // give up on the whole expansion: returning an error type here would let every other branch run to the same depth,
+                // and there are exponentially many of them
+                throw new TypeLimitException("TS2589", $"Type instantiation of '{alias.Name}' is excessively deep and possibly infinite.")
+                {
+                    DeclaredIn = this,
+                    DeclaredAt = alias.Node.Name.Span,
+                };
             }
 
             var inst = NewAliasInstance(alias, args);
@@ -703,13 +708,6 @@ internal sealed partial class ModuleChecker
             Session.InstantiationDepth++;
             try
             {
-                if (body.Kind is TypeKind.Conditional or TypeKind.Mapped && Session.InstantiationDepth > 3 && inst.IsGeneric)
-                {
-                    // keeps its arguments, so it is instantiated again once they are known
-                    inst.BecomeCopyOf(body);
-                    return inst;
-                }
-
                 var filled = Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args));
                 if (ReferenceEquals(filled, inst))
                 {
@@ -724,6 +722,14 @@ internal sealed partial class ModuleChecker
                     alias.Cache[key] = filled;
                     return filled;
                 }
+            }
+            catch (TypeLimitException)
+            {
+                // an instance left half built must not be found again, least of all by a later cell, which would then accept the type without
+                // a word; whoever already holds it gets an error type, which nothing else complains about
+                alias.Cache.Remove(key);
+                inst.BecomeCopyOf(Store.Error);
+                throw;
             }
             finally
             {

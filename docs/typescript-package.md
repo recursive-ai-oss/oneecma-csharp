@@ -310,3 +310,8 @@ Source nested more deeply than the stack allows ends in a diagnostic (TS9001), o
 that takes more than 200,000 steps is reported as TS9002. Instantiation that nests 500 deep (100 for one recursive alias),
 multiplies past 500,000 instantiations at once or creates more than 800,000 types in one check is reported as TS2589; a
 template literal type that would expand to 100,000 strings or more is TS2590, and a tuple of more than 1,000 elements TS2799.
+
+A conditional or mapped type that still depends on a type parameter builds its branches or value type only when something reads
+them, so a recursive generic alias that is never given a concrete type costs work in proportion to its source. A type that is
+infinite is reported once and its expansion is abandoned there. A host that walks `TrueType` and `FalseType` of a recursive
+type meets a new type at every step and needs a depth limit of its own.

@@ -266,7 +266,8 @@ internal sealed partial class ModuleChecker
         }
         else if (e is TypeLimitException limit)
         {
-            Err(limit.Code, limit.Message + at, span);
+            // a limit met in one of this module's own aliases is reported at the alias; one from elsewhere at the statement that asked
+            Err(limit.Code, limit.Message + at, limit.DeclaredIn == this ? limit.DeclaredAt : span);
         }
         else
         {

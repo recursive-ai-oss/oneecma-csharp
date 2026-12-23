@@ -529,10 +529,30 @@ public sealed class TypeSymbol
     public TypeSymbol? Operand { get; internal set; }            // KeyOf operand; IndexedAccess object; Conditional check; Mapped constraint
     /// <summary>The index of an indexed access.</summary>
     public TypeSymbol? Index { get; internal set; }              // IndexedAccess index; Conditional extends
-    /// <summary>The true branch of a conditional type.</summary>
-    public TypeSymbol? TrueType { get; internal set; }
-    /// <summary>The false branch of a conditional type.</summary>
-    public TypeSymbol? FalseType { get; internal set; }
+    /// <summary>The true branch of a conditional type. On an instantiated type that is still open it is built by the first read.</summary>
+    public TypeSymbol? TrueType
+    {
+        get => _trueType ??= ConditionalRoot is { } root ? Store.Substitute(root.TrueType!, ConditionalMapper!) : null;
+        internal set => _trueType = value;
+    }
+    /// <summary>The false branch of a conditional type. On an instantiated type that is still open it is built by the first read.</summary>
+    public TypeSymbol? FalseType
+    {
+        get => _falseType ??= ConditionalRoot is { } root ? Store.Substitute(root.FalseType!, ConditionalMapper!) : null;
+        internal set => _falseType = value;
+    }
+
+    private TypeSymbol? _trueType;
+    private TypeSymbol? _falseType;
+
+    /// <summary>
+    /// An instantiation of a conditional type that is still open: the conditional as written, and what its parameters stand for here.
+    /// The branches are built from the two when something reads them. Building them at once never ends for a recursive alias,
+    /// because a branch that names the alias again holds another open conditional.
+    /// </summary>
+    internal TypeSymbol? ConditionalRoot { get; set; }
+
+    internal TypeMapper? ConditionalMapper { get; set; }
     /// <summary>Whether a conditional type distributes over unions.</summary>
     public bool IsDistributive { get; internal set; }
     internal MappedInfo? Mapped { get; set; }
@@ -622,8 +642,10 @@ public sealed class TypeSymbol
         IsThisType = body.IsThisType;
         Operand = body.Operand;
         Index = body.Index;
-        TrueType = body.TrueType;
-        FalseType = body.FalseType;
+        _trueType = body._trueType;
+        _falseType = body._falseType;
+        ConditionalRoot = body.ConditionalRoot;
+        ConditionalMapper = body.ConditionalMapper;
         IsDistributive = body.IsDistributive;
         Mapped = body.Mapped;
         Texts = body.Texts;
@@ -771,6 +793,9 @@ internal sealed class TypeMapper
 
     public bool IsEmpty => From.Count == 0;
 
+    /// <summary>What this mapping has already made of each type. Types share their parts, so without this one instantiation does the same work once per path to a part.</summary>
+    public Dictionary<TypeSymbol, TypeSymbol> Results { get; } = [];
+
     public TypeSymbol? Get(TypeSymbol tp)
     {
         for (int i = 0; i < From.Count; i++)
@@ -820,7 +845,14 @@ internal sealed class MappedInfo
 {
     public TypeSymbol Parameter { get; init; } = null!;       // the K in [K in C]
     public TypeSymbol Constraint { get; init; } = null!;      // C
-    public TypeSymbol Template { get; init; } = null!;
+    /// <summary>The value type of each property. An instantiation builds it on first read, for the reason an open conditional's branches are.</summary>
+    public TypeSymbol Template
+    {
+        get => field ??= TemplateSource!();
+        init;
+    }
+
+    internal Func<TypeSymbol>? TemplateSource { get; init; }
     public TypeSymbol? NameType { get; init; }                // the `as` clause
     public string? ReadonlyModifier { get; init; }            // "readonly" | "+readonly" | "-readonly"
     public string? OptionalModifier { get; init; }            // "?" | "+?" | "-?"
