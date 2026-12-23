@@ -120,4 +120,41 @@ public class StringNumberJsonTests
         Assert.Equal("URIError: URI malformed", Eval("try { decodeURI('%C0%80') } catch (e) { e.name + ': ' + e.message }"));
         Assert.Equal("URIError: URI malformed", Eval("try { encodeURI('\\uD800') } catch (e) { e.name + ': ' + e.message }"));
     }
+
+    [Fact]
+    public void ToFixedRoundsTheExactBinaryValueHalfUp()
+    {
+        var random = new Random(20);
+        double[] edges = [0.0, -0.0, 0.5, 1.5, 2.5, 1.005, 1.45, -1e-30, 5e-324, 1e-20, 4503599627370495.5, 9007199254740993.0, 999999999999999900000.0, 0.000000000000000000005];
+        for (int i = 0; i < 4000; i++)
+        {
+            double x = i < edges.Length
+                ? edges[i]
+                : (i % 2 == 0 ? random.NextInt64(-1_000_000, 1_000_000) / Math.Pow(2, random.Next(0, 24)) : random.NextDouble() * Math.Pow(10, random.Next(-25, 21)));
+            int f = i % 21;
+            Assert.Equal(Exact(x, f), NumberToText.ToFixed(x, f));
+        }
+
+        static string Exact(double x, int f)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(Math.Abs(x));
+            int exp = (int)(bits >> 52);
+            System.Numerics.BigInteger num = (bits & ((1L << 52) - 1)) | (exp == 0 ? 0 : 1L << 52);
+            System.Numerics.BigInteger den = 1;
+            int e = exp == 0 ? -1074 : exp - 1075;
+            if (e >= 0)
+            {
+                num <<= e;
+            }
+            else
+            {
+                den <<= -e;
+            }
+
+            num *= System.Numerics.BigInteger.Pow(10, f);
+            string digits = (((num * 2) + den) / (den * 2)).ToString(System.Globalization.CultureInfo.InvariantCulture).PadLeft(f + 1, '0');
+            string text = f == 0 ? digits : digits[..^f] + "." + digits[^f..];
+            return x < 0 ? "-" + text : text;
+        }
+    }
 }

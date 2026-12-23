@@ -28,6 +28,12 @@ internal static class Program
             return;
         }
 
+        if (args.Length >= 1 && args[0] == "weak")
+        {
+            WeakPauses.Run(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 1200, args.Length > 2 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 1500);
+            return;
+        }
+
         if (args.Length >= 1 && args[0] == "micro-regex")
         {
             MicroRuns.Patterns(args.Length > 1 ? int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture) : 7);

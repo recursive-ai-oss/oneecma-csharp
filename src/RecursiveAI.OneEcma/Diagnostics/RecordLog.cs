@@ -617,6 +617,9 @@ internal enum LogTag : byte
 
     /// <summary>The wall clock ran out inside a budget: the number of the deadline poll and the limit in milliseconds.</summary>
     Deadline = 38,
+
+    /// <summary>A <c>deref()</c> found its target reclaimed: the number of the call and the target's id.</summary>
+    WeakDeref = 41,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -794,6 +797,7 @@ internal sealed class LogReader
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
             case LogTag.Stop: Varint(); break;
+            case LogTag.WeakDeref: Varint(); Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;

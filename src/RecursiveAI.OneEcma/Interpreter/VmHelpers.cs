@@ -839,13 +839,13 @@ internal static partial class Vm
     }
 
     /// <summary>
-    /// Walks the prototypes of <paramref name="obj"/> (which has no own <paramref name="key"/>) once, and when the property is found on an
-    /// ordinary, settled object, remembers the walk in the site's cache. Returns null when the read has to take the general path: an
-    /// exotic or deferred object on the way, a miss, or a site that keeps seeing new shapes.
+    /// Walks the prototypes of <paramref name="obj"/> (which has no own <paramref name="key"/>) once and remembers the walk in the site's
+    /// cache: where the property was found, when that is an ordinary, settled object, or that no object on the chain has it. Returns null when
+    /// the read has to take the general path: an exotic object on the way, a hit behind a deferred one, or a site that keeps seeing new shapes.
     /// </summary>
     private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c)
     {
-        // A site that misses, or keeps meeting new shapes, pays for the walk only so many times.
+        // A site that keeps meeting new shapes pays for the walk only so many times.
         if (c.ChainFills >= MaxChainFills || (name.Length > 0 && name[0] is >= '0' and <= '9'))
         {
             return null;
@@ -857,25 +857,27 @@ internal static partial class Vm
             return null;
         }
 
-        List<JsObject>? seen = null;
+        var seen = new List<JsObject>(4);
+        bool deferred = false;
         for (JsObject? p = obj.Shape.Proto; p is not null; p = p.Shape.Proto)
         {
-            if (p.OverridesGet || p.Lazy || !(p.IsPlainStorage || (p is JsArray && name != "length")))
+            if (seen.Count >= 8 || p.OverridesGet || !(p.IsPlainStorage || (p is JsArray && name != "length")))
             {
                 return null;
             }
 
-            seen ??= new List<JsObject>(4);
+            // A deferred object lists all its keys, or takes a new shape when it creates them, so a miss on it can be remembered.
+            deferred |= p.Lazy;
             seen.Add(p);
             int slot = p.Shape.Lookup(key, out PropFlags fl);
             if (slot < 0)
             {
-                if (seen.Count >= 8)
-                {
-                    return null;
-                }
-
                 continue;
+            }
+
+            if (deferred)
+            {
+                return null;
             }
 
             bool accessor = (fl & PropFlags.Accessor) != 0;
@@ -898,11 +900,19 @@ internal static partial class Vm
             return hit;
         }
 
-        return null;
+        var miss = new ChainHit { Receiver = obj.Shape, ReceiverVersion = obj.Shape.Version };
+        miss.Watch(seen);
+        Remember(c, miss);
+        return miss;
     }
 
     private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsValue receiver)
     {
+        if (hit.Holder is null)
+        {
+            return default;
+        }
+
         JsValue v = hit.Holder.Slots[hit.Slot];
         if (!hit.IsAccessor)
         {
@@ -921,6 +931,12 @@ internal static partial class Vm
 
     private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
+        // An array's length is not in its shape, so no cache entry can answer for it.
+        if (obj is JsArray array && name == "length")
+        {
+            return JsValue.FromNumber(array.Length);
+        }
+
         if (!obj.OverridesGet)
         {
             Shape shape = obj.Shape;
@@ -1041,7 +1057,7 @@ internal static partial class Vm
 
             if (hit.IsAccessor)
             {
-                if (((AccessorPair)hit.Holder.Slots[hit.Slot].Ref!).Setter is { } setter)
+                if (((AccessorPair)hit.Holder!.Slots[hit.Slot].Ref!).Setter is { } setter)
                 {
                     setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
                     return;
@@ -1296,6 +1312,13 @@ internal static partial class Vm
                 if (i == (uint)arr.Count && i == arr.Length && arr.Extensible && arr.LengthWritable && ArrayAlgo.ChainIndexFree(arr))
                 {
                     arr.Push(v);
+                    return;
+                }
+
+                // The same for filling an array made with its length, front to back: without this each write turns the index into a string.
+                if (i == (uint)arr.Count && i < arr.Length && arr.Extensible && ArrayAlgo.ChainIndexFree(arr))
+                {
+                    arr.FillNext(v);
                     return;
                 }
             }

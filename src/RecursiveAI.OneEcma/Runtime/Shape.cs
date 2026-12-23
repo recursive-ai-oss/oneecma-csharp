@@ -112,8 +112,24 @@ internal sealed class Shape
     /// </summary>
     internal Shape Reissue() => new(this);
 
-    /// <summary>On the root shape of a prototype: the most properties an object built from it has been seen to need, to size the next one.</summary>
+    /// <summary>
+    /// On the root shape of a prototype: the length of the longest chain of ordinary shapes grown from it, to size the slots of the next
+    /// object. Object.prototype's and Function.prototype's roots serve unrelated objects, so they remember nothing.
+    /// </summary>
     internal int SlotHint;
+
+    /// <summary>Most slots allocated ahead on the strength of <see cref="SlotHint"/>.</summary>
+    private const int MaxSlotHint = 64;
+
+    private Shape Child(PropertyKey key, PropFlags flags)
+    {
+        if (Count < MaxSlotHint && Proto is { } proto && proto is not (ObjectPrototypeObject or FunctionPrototypeObject) && proto.ChildRoot is { } root && root.SlotHint <= Count)
+        {
+            root.SlotHint = Count + 1;
+        }
+
+        return new Shape(this, key, flags, null, false);
+    }
 
     private string[]? _plain;
     private bool _notPlain;
@@ -467,7 +483,7 @@ internal sealed class Shape
         {
             if (_firstNext is null)
             {
-                return _firstNext = new Shape(this, key, flags, null, false);
+                return _firstNext = Child(key, flags);
             }
 
             if (_firstNext.Flags == flags && _firstNext.Key.Equals(key))
@@ -480,7 +496,7 @@ internal sealed class Shape
 
         if (!_transitions.TryGetValue(key.Ref, out Shape? head))
         {
-            next = new Shape(this, key, flags, null, false);
+            next = Child(key, flags);
             _transitions[key.Ref] = next;
             return next;
         }
@@ -493,7 +509,8 @@ internal sealed class Shape
             }
         }
 
-        next = new Shape(this, key, flags, null, false) { _sameKey = head._sameKey };
+        next = Child(key, flags);
+        next._sameKey = head._sameKey;
         head._sameKey = next;
         return next;
     }
@@ -661,22 +678,18 @@ internal sealed class Shape
             _entries = new List<DictEntry>(lazyIndex ? Math.Max(16, Count + 8) : Count + 4),
             _dictIndex = lazyIndex ? null : new Dictionary<object, int>(Count + 4),
         };
-        var keys = new List<PropertyKey>(Count);
-        var flags = new List<PropFlags>(Count);
         for (Shape? s = this; s is not null && s.Parent is not null; s = s.Parent)
         {
-            keys.Add(s.Key);
-            flags.Add(s.Flags);
+            d._entries.Add(new DictEntry { Key = s.Key, Flags = s.Flags });
         }
 
-        for (int i = keys.Count - 1; i >= 0; i--)
+        d._entries.Reverse();
+        if (d._dictIndex is not null)
         {
-            if (d._dictIndex is not null)
+            for (int i = 0; i < d._entries.Count; i++)
             {
-                d._dictIndex[keys[i].Ref] = d._entries.Count;
+                d._dictIndex[d._entries[i].Key.Ref] = i;
             }
-
-            d._entries.Add(new DictEntry { Key = keys[i], Flags = flags[i] });
         }
 
         d.Count = d._entries.Count;
@@ -701,7 +714,7 @@ internal sealed class Shape
         DictEntry e = _entries![slot];
         e.Deleted = true;
         _entries[slot] = e;
-        EnsureIndex().Remove(e.Key.Ref);
+        _dictIndex?.Remove(e.Key.Ref);
         _live--;
         if (StartsWithDigit(e.Key))
         {

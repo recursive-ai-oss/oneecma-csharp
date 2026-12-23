@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
 
@@ -64,6 +65,11 @@ internal static class NumberToText
         }
 
         bool neg = x < 0;
+        if (f <= 20 && TryToFixedSmall(Math.Abs(x), neg, f, out string? small))
+        {
+            return small;
+        }
+
         Split(Math.Abs(x), out BigInteger m, out int e);
         BigInteger n = RoundScaled(m, e, f);
         string digits = n.ToString(Inv);
@@ -78,6 +84,75 @@ internal static class NumberToText
         }
 
         return neg ? "-" + digits : digits;
+    }
+
+    /// <summary>
+    /// toFixed for a number with a binary fraction and at most 20 decimals, where m × 10^f is below 2^53 × 10^20 &lt; 2^120: the same
+    /// exact round-half-up in 128-bit integers, without the big-number allocations.
+    /// </summary>
+    private static bool TryToFixedSmall(double x, bool neg, int f, [NotNullWhen(true)] out string? text)
+    {
+        long bits = BitConverter.DoubleToInt64Bits(x);
+        int exp = (int)((bits >> 52) & 0x7ff);
+        ulong m = (ulong)bits & ((1UL << 52) - 1);
+        int e = -1074;
+        if (exp != 0)
+        {
+            m |= 1UL << 52;
+            e = exp - 1075;
+        }
+
+        if (e >= 0)
+        {
+            text = null;
+            return false;
+        }
+
+        UInt128 scaled = m;
+        for (int i = 0; i < f; i++)
+        {
+            scaled *= 10;
+        }
+
+        // From a shift of 128 on the value is below one half.
+        UInt128 n = -e >= 128 ? 0 : (scaled + (UInt128.One << (-e - 1))) >> -e;
+
+        // n is below 2^120, so it has at most 37 digits.
+        Span<char> digits = stackalloc char[40];
+        n.TryFormat(digits, out int count, default, Inv);
+        Span<char> result = stackalloc char[64];
+        int length = 0;
+        if (neg)
+        {
+            result[length++] = '-';
+        }
+
+        int whole = count - f;
+        if (whole <= 0)
+        {
+            result[length++] = '0';
+        }
+        else
+        {
+            digits[..whole].CopyTo(result[length..]);
+            length += whole;
+        }
+
+        if (f != 0)
+        {
+            result[length++] = '.';
+            for (int i = whole; i < 0; i++)
+            {
+                result[length++] = '0';
+            }
+
+            ReadOnlySpan<char> fraction = digits[Math.Max(whole, 0)..count];
+            fraction.CopyTo(result[length..]);
+            length += fraction.Length;
+        }
+
+        text = new string(result[..length]);
+        return true;
     }
 
     /// <summary>The sign of m × 2^e − 10^k, exactly.</summary>
