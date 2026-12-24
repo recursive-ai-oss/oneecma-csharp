@@ -20,7 +20,7 @@ public sealed class RopeReadTests
         """;
 
     [Fact]
-    public void CharactersAreThoseOfTheWholeString() => Assert.Equal("0:3000:true", new ScriptEngine().Evaluate(Program).ToString());
+    public void CharactersAreThoseOfTheWholeString() => Assert.Equal("0:3000:true", new ScriptEngine().Evaluate(Program, cancellationToken: TestContext.Current.CancellationToken).ToString());
 
     private const string Build = "let s = ''; for (let i = 0; i < 4000; i++) { s += 'abcdefghij'; s[s.length - 1]; } s.length";
 
@@ -29,16 +29,16 @@ public sealed class RopeReadTests
     {
         // 4000 reads of strings averaging 20,000 characters, two bytes each: far past 64 MiB, though little is allocated.
         var options = new ScriptEngineOptions { Limits = new EngineLimits { MaxAllocatedBytes = 64 << 20 } };
-        Assert.ThrowsAny<Exception>(() => new ScriptEngine(options).Evaluate(Build));
+        Assert.ThrowsAny<Exception>(() => new ScriptEngine(options).Evaluate(Build, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public void LittleIsAllocated()
     {
-        new ScriptEngine().Evaluate(Build);
+        new ScriptEngine().Evaluate(Build, cancellationToken: TestContext.Current.CancellationToken);
         var engine = new ScriptEngine();
         long before = GC.GetAllocatedBytesForCurrentThread();
-        engine.Evaluate(Build);
+        engine.Evaluate(Build, cancellationToken: TestContext.Current.CancellationToken);
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 40L << 20);
     }
 }

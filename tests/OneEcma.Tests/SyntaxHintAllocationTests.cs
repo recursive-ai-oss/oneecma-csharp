@@ -5,7 +5,7 @@ public sealed class SyntaxHintAllocationTests
 {
     [Theory]
     [InlineData("a b")]
-    [InlineData("a : b")]
+    [InlineData("f(a: 1)")]
     [InlineData("a )")]
     public void ALongLineCostsNoMoreThanAShortOne(string mistake)
     {
@@ -18,9 +18,9 @@ public sealed class SyntaxHintAllocationTests
 
     private static long Allocated(string source)
     {
-        ScriptEngine.Check(source);
+        ScriptEngine.Check(source, cancellationToken: TestContext.Current.CancellationToken);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.NotEmpty(ScriptEngine.Check(source));
+        Assert.NotEmpty(ScriptEngine.Check(source, cancellationToken: TestContext.Current.CancellationToken));
         return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 }
