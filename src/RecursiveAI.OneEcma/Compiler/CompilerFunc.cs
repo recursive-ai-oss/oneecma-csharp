@@ -80,6 +80,7 @@ internal sealed partial class Compiler
             SrcStart = srcStart >= 0 ? srcStart : fn.Start,
             SrcEnd = srcEnd >= 0 ? srcEnd : fn.End,
             HasParamExpressions = fn.Scope.HasParameterExpressions,
+            UsesOuterThis = fn.IsArrow && (fn.UsesThis || fn.HasDirectEval),
         };
         if (fn.HostData is not null)
         {

@@ -184,10 +184,10 @@ internal static partial class Vm
                     }
 
                 case Op.LoadNewTarget:
-                    st[sp++] = f.ThisFrame.NewTarget is { } nt ? JsValue.FromObject(nt) : default;
+                    st[sp++] = f.Context.NewTarget is { } nt ? JsValue.FromObject(nt) : default;
                     break;
                 case Op.LoadFunction:
-                    st[sp++] = f.ThisFrame.Func is { } thisFn ? JsValue.FromObject(thisFn) : default;
+                    st[sp++] = f.Context.Func is { } thisFn ? JsValue.FromObject(thisFn) : default;
                     break;
 
                 // ---- properties ----
@@ -568,7 +568,16 @@ internal static partial class Vm
                                 throw Errors.Type(IterErrorText(iterable, fc.NameAt(ins.B)));
                             }
 
-                            rec = Ops.GetIteratorFromMethod(iterable, m);
+                            // What GetIteratorFromMethod does, without the record: the two parts live on the stack.
+                            if (Ops.Call(m, iterable).Ref is not JsObject io)
+                            {
+                                throw Errors.Type("Result of the Symbol.iterator method is not an object");
+                            }
+
+                            st[sp - 1] = JsValue.FromObject(io);
+                            st[sp] = io.Get("next");
+                            sp++;
+                            break;
                         }
 
                         st[sp - 1] = JsValue.FromObject(rec.Iterator);
@@ -683,12 +692,12 @@ internal static partial class Vm
                     }
 
                 case Op.IterClose:
-                    Ops.IteratorClose(new IteratorRecord((JsObject)st[sp - 2 - ins.B].Ref!, st[sp - 1 - ins.B]));
+                    Ops.IteratorClose((JsObject)st[sp - 2 - ins.B].Ref!);
                     break;
                 case Op.IterCloseIfNotDone:
                     if (!st[ins.A].IsTrue)
                     {
-                        Ops.IteratorClose(new IteratorRecord((JsObject)st[sp - 2 - ins.B].Ref!, st[sp - 1 - ins.B]));
+                        Ops.IteratorClose((JsObject)st[sp - 2 - ins.B].Ref!);
                     }
 
                     break;
