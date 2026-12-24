@@ -163,6 +163,8 @@ internal sealed partial class Agent
     private long _fuelTotal;
     private double _deadline;
     private long _allocated;
+    // The part of _allocated the host charged itself (ScriptEngine.ChargeMemory) and has not given back.
+    private long _hostCharged;
     private CancellationToken _cancel;
 
     // Budgets. The fields above and below are always those of the innermost budget; _budgets holds what each open one set aside.
@@ -181,7 +183,7 @@ internal sealed partial class Agent
     private int _lastAllocationBudget;
     private long _deadlinePolls;
 
-    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged);
+    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged, long HostCharged);
 
     // Written by any thread (ScriptEngine.Terminate/Interrupt), read by the engine's thread at every fuel refill. 0 none, 1 interrupt
     // (consumed when it ends a run), 2 terminate (permanent).
@@ -227,7 +229,7 @@ internal sealed partial class Agent
     internal int OpenNewBudget(in BudgetSpec spec, bool inScript, bool logged)
     {
         bool fresh = spec.AllocationLimit >= 0;
-        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged));
+        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged, _hostCharged));
         _fuelLimit = spec.Fuel;
         Fuel = Math.Clamp(spec.Fuel, 0, 4096);
         _fuelTotal = spec.Fuel - Fuel;
@@ -249,6 +251,7 @@ internal sealed partial class Agent
         if (fresh)
         {
             _allocated = 0;
+            _hostCharged = 0;
             _allocationLimit = spec.AllocationLimit;
             _allocationBudget = ++_lastAllocationBudget;
         }
@@ -272,6 +275,7 @@ internal sealed partial class Agent
             if (outer.FreshAllocation)
             {
                 _allocated = outer.Allocated;
+                _hostCharged = outer.HostCharged;
                 _allocationLimit = outer.AllocationLimit;
                 _allocationBudget = outer.AllocationBudget;
             }
@@ -784,13 +788,13 @@ internal sealed partial class Agent
         _allocated += bytes;
         if (_allocated > (_allocationLimit ?? Limits.MaxAllocatedBytes))
         {
-            throw Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + (_allocationLimit ?? Limits.MaxAllocatedBytes).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes");
+            throw AllocationLimitReached();
         }
 
         // A built-in that copies or lists something long costs a step or so however long it is, so a loop of them would reach the
         // clock and cancellation only every few thousand times round. What they allocate grows with the length: poll by that too.
         // Polling spends no fuel, and allocations are the same in a replay, so bills and stopping points do not change.
-        if (Observing == 0 && (_unpolled += bytes) >= BytesPerPoll)
+        if (Observing == 0 && (_unpolled += Math.Min(bytes, BytesPerPoll)) >= BytesPerPoll)
         {
             _unpolled = 0;
             CheckInterrupts();
@@ -798,6 +802,44 @@ internal sealed partial class Agent
     }
 
     private const long BytesPerPoll = 1 << 20;
+
+    private JsLimitException AllocationLimitReached() => Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + (_allocationLimit ?? Limits.MaxAllocatedBytes).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes");
+
+    /// <summary>See <see cref="ScriptEngine.ChargeSteps"/>.</summary>
+    internal void ChargeHostSteps(long steps)
+    {
+        // One step past what is left ends the run like any other; charging more could overflow the counters.
+        long left = Math.Max(0, FuelRemaining);
+        Charge(steps <= left ? steps : left + 1);
+    }
+
+    /// <summary>See <see cref="ScriptEngine.ChargeMemory"/>.</summary>
+    internal void ChargeHostMemory(long bytes)
+    {
+        if (_describingLimit > 0)
+        {
+            return;
+        }
+
+        // Compared by subtraction, and capped at half the range so that later additions to the count cannot overflow either.
+        long limit = Math.Clamp(_allocationLimit ?? Limits.MaxAllocatedBytes, 0, long.MaxValue / 2);
+        if (bytes > limit - _allocated)
+        {
+            throw AllocationLimitReached();
+        }
+
+        _hostCharged += bytes; // first: Alloc may end the run on a stop request after it has counted the bytes
+        Alloc(bytes);
+    }
+
+    /// <summary>See <see cref="ScriptEngine.ReleaseMemory"/>.</summary>
+    internal void ReleaseHostMemory(long bytes)
+    {
+        long given = Math.Min(bytes, _hostCharged);
+        _hostCharged -= given;
+        Release(given);
+    }
+
     private long _unpolled;
 
     // Describing a limit or explaining an error reads frame locals and values, which can flatten ropes. That work belongs to the report,

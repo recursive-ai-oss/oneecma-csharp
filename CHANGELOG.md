@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can charge its own work and memory to a script's budget.** `ScriptEngine.ChargeSteps`, `ChargeMemory` and `ReleaseMemory` count against the current budget's limits, and `JsRealm.NewArrayBuffer(bytes, charge: false)` adopts an array the host has already charged. Recorded runs replay (record log event 45, additive).
 - **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
 
 ### Changed

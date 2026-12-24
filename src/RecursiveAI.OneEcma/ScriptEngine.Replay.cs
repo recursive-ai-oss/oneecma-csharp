@@ -218,6 +218,17 @@ public sealed partial class ScriptEngine
                     r.Varint();
                     r.Double();
                     break;
+                case LogTag.HostCharge:
+                    // Made by host code between entry calls. A limit it reaches went to that code, not to an entry call.
+                    try
+                    {
+                        ReplayCharge(r);
+                    }
+                    catch (JsLimitException e) when (!TraceState.IsBudget(e))
+                    {
+                    }
+
+                    break;
                 case LogTag.Config:
                     r.Tag();
                     r.Next();

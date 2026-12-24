@@ -548,6 +548,8 @@ internal sealed class Recorder
                         r.Next();
                         depth--;
                         break;
+                    case LogTag.EntryEnd when depth == 0:
+                        return false; // a limit ended the run inside the function: it has no host call event
                     case LogTag.HostCall when depth == 0:
                         r.Member();
                         byte outcome = r.Next();

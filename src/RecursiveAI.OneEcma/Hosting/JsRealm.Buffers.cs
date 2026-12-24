@@ -157,6 +157,22 @@ public sealed partial class JsRealm
         return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes));
     }
 
+    /// <summary>
+    /// <see cref="NewArrayBuffer(byte[])"/>, saying whether the array is charged to the memory limit. A host that has already charged
+    /// the array, with <see cref="ScriptEngine.ChargeMemory"/>, passes <see langword="false"/>.
+    /// </summary>
+    /// <param name="bytes">The bytes, shared with the buffer and not copied.</param>
+    /// <param name="charge">Whether to charge the array's length.</param>
+    /// <returns>A fixed-length buffer.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bytes"/> is null.</exception>
+    /// <exception cref="JsException">A <c>RangeError</c> when the array is longer than the engine can hold.</exception>
+    public JsObject NewArrayBuffer(byte[] bytes, bool charge)
+    {
+        RequireReady("NewArrayBuffer");
+        ArgumentNullException.ThrowIfNull(bytes);
+        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, charge));
+    }
+
     /// <summary>Creates an ArrayBuffer holding a copy of <paramref name="bytes"/>, optionally resizable.</summary>
     /// <param name="bytes">The initial contents; the buffer's length is their length.</param>
     /// <param name="maxByteLength">When given, the buffer is resizable up to this length.</param>
