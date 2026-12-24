@@ -1308,7 +1308,9 @@ internal static partial class Vm
                 continue;
             }
 
-            if ((fl & PropFlags.Accessor) == 0 || ((AccessorPair)p.Slots[slot].Ref!).Setter is not { } setter)
+            // A function's "prototype" that is not created yet is marked as an accessor with no pair in its slot: the general
+            // path creates it and finds the data property it is.
+            if ((fl & PropFlags.Accessor) == 0 || p.Slots[slot].Ref is not AccessorPair { Setter: { } setter })
             {
                 return false;
             }
