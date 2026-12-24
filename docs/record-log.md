@@ -24,7 +24,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `ImportAttrs` (25) | the first read of `SupportedImportAttributes` | byte 0 for "all", or 1, a count and the keys |
 | `Csp` (23) | `EnsureCanCompileStrings` refused | byte 0 and the policy text, or byte 1 and the thrown value; an allowance writes nothing |
 | `Import` (24) | `ScriptEngine.ImportModule` (an entry call) | the specifier |
-| `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name, span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
+| `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name (for the source of a forgotten module, a key `\0n`, n counting the sources forgotten), span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
 | `HostCall` (11) | a host function returned or threw | member name (see Member names), outcome |
 | `Settle` (12) | a host task settled | call id, outcome |
 | `Weak` (13) | a weak-reference collection point | count, ids |
@@ -97,6 +97,7 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | ReleaseRealm (21) | `ScriptEngine.ReleaseRealm` | none (the event's realm number is the realm released) |
 | HostDefaultsChanged (22) | `ScriptEngine.ReloadHostDefaults` | none (it applies to every realm; the event's realm number is 0) |
 | GuardObject (23) | `JsRealm.GuardObject` | object |
+| ForgetModules (24) | `ScriptEngine.ForgetModules`, `JsRealm.ForgetModules` | the module ids (a list of strings); only ids the realm had, and no event when it had none |
 
 Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
 discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.
@@ -209,3 +210,5 @@ A run with no host interaction logs its script source plus about 20 bytes. `Date
 ## Trees
 
 The events `TreeEval`, `TreeAsyncBody`, `TreeCell` and load kind 7 name a syntax tree by its number in the in-memory `RecordLog.Trees` list; the tree itself is not part of the byte encoding. Replaying a log in the same process uses that list. A log read from bytes has no trees, so its replay stops with a divergence that names the syntax tree.
+
+The list keeps its trees alive, so their source counts against the log's limit: 2 bytes per UTF-16 code unit, once per distinct tree, in a budget of its own of `MaxBytes`. Past it the log is not replayable and keeps no trees.

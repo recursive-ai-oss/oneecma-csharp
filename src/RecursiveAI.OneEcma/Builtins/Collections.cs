@@ -56,7 +56,11 @@ internal sealed class OrderedTable
         internal bool Removed;
     }
 
-    private readonly Dictionary<JsValue, Node> _index = new(SameValueZeroComparer.Instance);
+    /// <summary>The most entries found by walking the list. Most maps and sets in object-heavy programs hold a few, and an index costs more than their entries do.</summary>
+    private const int MaxUnindexed = 8;
+
+    private Dictionary<JsValue, Node>? _index;
+    private int _count;
     private Node _tail;
 
     internal OrderedTable()
@@ -68,16 +72,57 @@ internal sealed class OrderedTable
     /// <summary>The sentinel before the first entry; an iterator starts here.</summary>
     internal Node Head { get; }
 
-    internal int Count => _index.Count;
+    internal int Count => _count;
 
     internal static JsValue Canonicalize(JsValue key) => key.IsNumber && key.Num == 0 ? JsValue.FromNumber(0) : key;
 
-    internal Node? Find(JsValue key) => _index.TryGetValue(key, out Node? n) ? n : null;
+    internal Node? Find(JsValue key)
+    {
+        // A long string key is hashed by the index, which is where its fuel is charged, so it never takes the walk.
+        if (_index is null && !IsLongText(key))
+        {
+            for (Node? e = Head.Next; e is not null; e = e.Next)
+            {
+                if (Ops.SameValueZero(e.Key, key))
+                {
+                    return e;
+                }
+            }
+
+            return null;
+        }
+
+        return Index().TryGetValue(key, out Node? n) ? n : null;
+    }
+
+    private static bool IsLongText(JsValue key) => key.Ref switch
+    {
+        string s => s.Length >= Agent.LongTextChars,
+        Rope r => r.Length >= Agent.LongTextChars,
+        _ => false,
+    };
+
+    private Dictionary<JsValue, Node> Index()
+    {
+        if (_index is null)
+        {
+            var index = new Dictionary<JsValue, Node>(SameValueZeroComparer.Instance);
+            for (Node? e = Head.Next; e is not null; e = e.Next)
+            {
+                index.Add(e.Key, e);
+            }
+
+            _index = index;
+        }
+
+        return _index;
+    }
 
     /// <summary>Adds or updates; the key must already be canonical.</summary>
     internal void Set(JsValue key, JsValue value)
     {
-        if (_index.TryGetValue(key, out Node? n))
+        Node? n = Find(key);
+        if (n is not null)
         {
             n.Value = value;
             return;
@@ -87,16 +132,28 @@ internal sealed class OrderedTable
         n = new Node { Key = key, Value = value, Prev = _tail };
         _tail.Next = n;
         _tail = n;
-        _index[key] = n;
+        if (_index is not null)
+        {
+            _index[key] = n;
+        }
+        else if (_count >= MaxUnindexed || IsLongText(key))
+        {
+            Index();
+        }
+
+        _count++;
     }
 
     internal bool Remove(JsValue key)
     {
-        if (!_index.Remove(key, out Node? n))
+        Node? n = Find(key);
+        if (n is null)
         {
             return false;
         }
 
+        _index?.Remove(key);
+        _count--;
         Unlink(n);
         return true;
     }
@@ -130,7 +187,8 @@ internal sealed class OrderedTable
         // Removed nodes still point back to Head (possibly through other removed nodes), so parked iterators resume at the first new entry.
         Head.Next = null;
         _tail = Head;
-        _index.Clear();
+        _index = null;
+        _count = 0;
     }
 
     /// <summary>The first live entry after <paramref name="cursor"/>, which may be a node that has since been removed.</summary>
@@ -147,7 +205,7 @@ internal sealed class OrderedTable
 
     internal List<Node> Snapshot()
     {
-        var l = new List<Node>(_index.Count);
+        var l = new List<Node>(_count);
         for (Node? n = Head.Next; n is not null; n = n.Next)
         {
             l.Add(n);

@@ -17,6 +17,12 @@ internal abstract class JsFunction : JsObject
         Realm = realm;
     }
 
+    private protected JsFunction(Shape shape, JsValue[] shared, Realm realm)
+        : base(shape, shared)
+    {
+        Realm = realm;
+    }
+
     internal override string ClassName => "Function";
 
     internal override bool IsCallable => true;
@@ -146,13 +152,37 @@ internal sealed class ScriptFunction : JsFunction
 {
     internal FunctionCode Code;
     internal Env? Env;
-    internal JsObject? HomeObject;
-    internal Frame? OuterFrame;
+    internal ThisContext? OuterThis;
     internal bool IsClassConstructor;
     internal bool IsDerived;
-    internal List<ClassFieldDef>? Fields;
-    internal List<PrivateMethodDef>? PrivateMethods;
-    internal string ModuleId = "";
+
+    // Only methods and class constructors have these, so other functions, closures above all, carry one reference for them.
+    private ClassParts? _class;
+
+    private sealed class ClassParts
+    {
+        internal JsObject? HomeObject;
+        internal List<ClassFieldDef>? Fields;
+        internal List<PrivateMethodDef>? PrivateMethods;
+    }
+
+    internal JsObject? HomeObject
+    {
+        get => _class?.HomeObject;
+        set => (_class ??= new ClassParts()).HomeObject = value;
+    }
+
+    internal List<ClassFieldDef>? Fields
+    {
+        get => _class?.Fields;
+        set => (_class ??= new ClassParts()).Fields = value;
+    }
+
+    internal List<PrivateMethodDef>? PrivateMethods
+    {
+        get => _class?.PrivateMethods;
+        set => (_class ??= new ClassParts()).PrivateMethods = value;
+    }
     internal ModuleRecord? Module;
 
     /// <summary>Estimated bytes of a script function object: fields, three property slots and the shape reference.</summary>
@@ -181,14 +211,31 @@ internal sealed class ScriptFunction : JsFunction
     internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false, bool lazyPrototype = false)
         : base(realm.FunctionShape(proto, withPrototype ? (lazyPrototype ? 3 : readOnlyPrototype ? 2 : 1) : 0), realm)
     {
-        // 10.2.3 OrdinaryFunctionCreate: the object and its slots are billed when it is made.
-        Agent.CurrentOrNull?.Alloc(ClosureBytes);
         Lazy = withPrototype && lazyPrototype;
         Code = code;
         Env = env;
-        env?.MarkCaptured();
+        Created();
         Slots[0] = JsValue.FromNumber(code.Length);
         Slots[1] = JsValue.FromString(code.Name);
+    }
+
+    /// <summary>
+    /// An arrow function. Its own properties are <c>length</c> and <c>name</c>, the same for every closure of one code, so they all
+    /// start with the same array of values (see <see cref="JsObject(Shape, JsValue[])"/>).
+    /// </summary>
+    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto)
+        : base(realm.FunctionShape(proto, 0), code.ArrowSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name)], realm)
+    {
+        Code = code;
+        Env = env;
+        Created();
+    }
+
+    private void Created()
+    {
+        // 10.2.3 OrdinaryFunctionCreate: the object and its slots are billed when it is made.
+        Agent.CurrentOrNull?.Alloc(ClosureBytes);
+        Env?.MarkCaptured();
     }
 
     internal override bool IsConstructor => Code.Kind switch

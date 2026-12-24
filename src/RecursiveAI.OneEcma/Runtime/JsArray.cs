@@ -9,7 +9,11 @@ internal sealed class JsArray : JsObject
     internal JsValue[]? Dense;
     internal int Count;
     internal uint Length;
-    internal bool LengthWritable = true;
+    internal bool LengthWritable
+    {
+        get => !LengthFrozen;
+        set => LengthFrozen = !value;
+    }
 
     /// <summary>An empty array with a ready-made shape (the array prototype of a host-defined realm, whose properties are created on demand).</summary>
     internal JsArray(Shape shape)

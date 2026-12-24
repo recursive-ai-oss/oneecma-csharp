@@ -44,6 +44,9 @@ public sealed class RecordLog
     /// </summary>
     internal List<BuiltUnit> Trees { get; } = [];
 
+    private HashSet<object>? _treesSeen;
+    private long _treeBytes;
+
     /// <summary>
     /// Keeps a tree for a replay and returns its number. A log that can no longer be replayed (capped, or marked not replayable) keeps nothing: the number
     /// is -1 and no event will name it, so a long-lived engine running many built trees does not hold them all.
@@ -52,6 +55,14 @@ public sealed class RecordLog
     {
         if (_closed || NotReplayableReason is not null)
         {
+            return -1;
+        }
+
+        // A tree costs the log a few bytes but is itself kept, so the source of each one counts against the limit too (once per tree):
+        // a host that keeps loading new versions of its code would otherwise hold them all.
+        if ((_treesSeen ??= new(ReferenceEqualityComparer.Instance)).Add(unit.Tree) && (_treeBytes += 2L * unit.Source.Text.Length) > MaxBytes)
+        {
+            MarkNotReplayable("the source of the syntax trees the log holds grew past its limit of " + MaxBytes + " bytes");
             return -1;
         }
 
@@ -204,6 +215,7 @@ public sealed class RecordLog
         // Nothing can replay this log, so the trees it held are not needed any more.
         Trees.Clear();
         Trees.TrimExcess();
+        _treesSeen = null;
     }
 
     internal void Tag(LogTag tag)

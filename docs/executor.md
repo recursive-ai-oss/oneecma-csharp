@@ -245,13 +245,17 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   - generator, async and module frames (they are suspended and resumed);
   - the entry frames of scripts and eval (a function called from native code is reused once it returns);
   - eval frames, which run in their caller's environment and so do not own it;
-  - a frame whose `Escaped` flag is set: creating an arrow function stores its defining frame (the arrow reads `this`,
-    `new.target` and `super` through it), so the frame and its `this` frame are marked;
   - an `Env` whose `Captured` flag is set: the constructor of `ScriptFunction` and the creation of a mapped `arguments` object
     mark the environment and every ancestor. Holding an environment holds its parents, so the invariant is "an ancestor of a
     captured environment is captured".
   - frames that leave by an exception, and the frame of a tail call (its arguments still sit in the old frame's stack): they are
     simply left to the collector.
+
+- **Arrow functions do not hold frames.** A call reads `this`, `new.target` and the function `super` belongs to through its
+  `ThisContext`, which is the frame itself. When an arrow that uses one of them (or contains a direct `eval`) is created, or
+  `eval` code is run, the three values move to a small object that the call, the arrow and the eval code share, so a later
+  `super()` in any of them is seen by all (ECMA-262 9.1.1.3, BindThisValue). Other arrows keep nothing of the call but their
+  scope.
 - **Traced runs** (`RecordingTrace`) never recycle, because the explainer keeps environments and frames alive for the report.
 - Anything new that stores a `Frame` or an `Env` beyond the call must set `Escaped` / call `MarkCaptured`.
 
@@ -428,9 +432,10 @@ bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
 Most functions of a large script are never called, so the engine does nothing for them that can wait.
 
 - **Parsing is complete.** Every body is parsed and checked before anything runs, so syntax and early errors are reported as the
-  specification requires (ECMA-262 17). In sources of 512K characters or more, the
+  specification requires (ECMA-262 17). In sources of 512K characters or more, and in everything an engine parses once it has parsed that much, the
   engine's parse then drops the body: the tree keeps the function's place,
-  parameters and flags, and what the parser knew there. Bodies that are short, hold a direct `eval` or `with`, or belong to a
+  parameters and flags, and what the parser knew there. Text given to `eval` and the `Function` constructors is read the same
+  way, and counts towards the engine's total. Bodies under 64 characters, those that hold a direct `eval` or `with`, or belong to a
   function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
   usually a wrapper called at once.
 - **The first call parses the body again and compiles it.** Nothing else of the script is read. Bodies of the functions inside

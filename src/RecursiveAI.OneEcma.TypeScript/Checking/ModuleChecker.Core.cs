@@ -47,6 +47,9 @@ internal sealed class FnCtx
     public bool InReturn { get; set; }
 
     public bool IsConstructor { get; init; }
+
+    /// <summary>The function this one is written in.</summary>
+    public FnCtx? Parent { get; init; }
 }
 
 /// <summary>Per-compilation state shared by all modules: the type store, loaded modules and the module host.</summary>
@@ -332,13 +335,42 @@ internal sealed partial class ModuleChecker
 
     public void ReportCircular(Sym s)
     {
-        // used inside a function body the initializer contains, the name does not feed its own type unless it is returned
-        if (s.Kind == SymKind.Variable && _ctx.Fn is { InReturn: false } && !ReferenceEquals(_ctx.Fn, s.DeclaringFunction))
+        if (s.Kind == SymKind.Variable && !FeedsOwnType(s.DeclaringFunction))
         {
             return;
         }
 
         Err("TS7022", $"'{s.Name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.", s.Span);
+    }
+
+    /// <summary>
+    /// Whether a use, here, of a variable declared in <paramref name="declaring"/> can bear on the variable's own type. Inside a
+    /// function body written in its initializer it does only when returned, and not at all when a function around the use
+    /// says what it returns: that body is not read to learn the variable's type.
+    /// </summary>
+    private bool FeedsOwnType(FnCtx? declaring)
+    {
+        var fn = _ctx.Fn;
+        if (fn is null || ReferenceEquals(fn, declaring))
+        {
+            return true;
+        }
+
+        if (!fn.InReturn)
+        {
+            return false;
+        }
+
+        for (var outer = fn.Parent; outer is not null && !ReferenceEquals(outer, declaring); outer = outer.Parent)
+        {
+            CheckCancellation.Poll();
+            if (outer.DeclaredReturn is not null)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private T Speculate<T>(Func<T> f)
@@ -742,8 +774,7 @@ internal sealed partial class ModuleChecker
             // the flow is the one at the point of the declaration, which the symbol passes in
             var declType = new Guarded<TypeSymbol>(() => Run(ctx with { Flow = _ctx.Flow }, () => DeclaratorType(d, list.Kind, ambient)), () =>
             {
-                // used inside a function body the initializer contains, the name does not feed its own type unless it is returned
-                if (_ctx.Fn is { InReturn: false } && !ReferenceEquals(_ctx.Fn, ctx.Fn))
+                if (!FeedsOwnType(ctx.Fn))
                 {
                     return Store.Error;
                 }
@@ -946,6 +977,16 @@ internal sealed partial class ModuleChecker
         {
             t = parent;
         }
+        else if (parent.Kind == TypeKind.Union && UnionElementType(parent, index, el.IsRest, out bool absent) is { } member)
+        {
+            if (absent)
+            {
+                Err("TS2339", $"Property '{index}' does not exist on type '{parent}'.", el.Name.Span);
+                member = Store.Error;
+            }
+
+            t = member;
+        }
         else if (parent.Kind == TypeKind.Tuple)
         {
             if (el.IsRest)
@@ -990,6 +1031,56 @@ internal sealed partial class ModuleChecker
         }
 
         return t;
+    }
+
+    /// <summary>
+    /// What the element at <paramref name="index"/> of a union of tuples (and arrays) can be: each member's own, not anything any
+    /// member holds anywhere. Null when the union holds no tuple or something that is neither.
+    /// </summary>
+    private TypeSymbol? UnionElementType(TypeSymbol parent, int index, bool rest, out bool absent)
+    {
+        absent = false;
+        if (!parent.Types.Any(m => m.Kind == TypeKind.Tuple) || !parent.Types.All(m => m.Kind == TypeKind.Tuple || TypeStore.IsArrayReference(m)))
+        {
+            return null;
+        }
+
+        var found = new List<TypeSymbol>();
+        bool missing = false;
+        foreach (var m in parent.Types)
+        {
+            CheckCancellation.Poll();
+            if (m.Kind != TypeKind.Tuple)
+            {
+                found.Add(rest ? Store.ArrayOf(m.TypeArguments[0]) : m.TypeArguments[0]);
+            }
+            else if (rest)
+            {
+                var types = m.Types.Skip(index).ToList();
+                var infos = m.TupleElements.Skip(index).ToList();
+                found.Add(infos is [{ IsVariadic: true }] ? types[0] : infos is [{ IsRest: true }] ? Store.ArrayOf(types[0]) : Store.Tuple(types, infos));
+            }
+            else if (index < m.Types.Count)
+            {
+                found.Add(m.TupleElements[index].IsOptional ? Store.Union(m.Types[index], Store.Undefined) : m.Types[index]);
+            }
+            else if (m.TupleElements.Any(x => x.IsRest))
+            {
+                found.Add(m.Types[^1]);
+            }
+            else
+            {
+                missing = true;
+            }
+        }
+
+        absent = found.Count == 0;
+        if (missing)
+        {
+            found.Add(Store.Undefined);
+        }
+
+        return Store.Union(found);
     }
 
     private TypeSymbol RemoveFromUnion(TypeSymbol t, Func<TypeSymbol, bool> remove) =>

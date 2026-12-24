@@ -39,6 +39,8 @@ public class CompiledTierTests
         "function f(k, o) { return k in o; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f('a', i < 30 ? { a: 1 } : 'str')); } catch (e) { t.push(e.message, e.stack); } t.join()",
         "function f(o) { var { a, b } = o; return a + b; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? { a: i, b: 1 } : null)); } catch (e) { t.push(e.message, e.stack); } t.join()",
         "function f(x) { return ~x; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? i : i < 35 ? 2n : Symbol())); } catch (e) { t.push(e.message); } t.join()",
+        "function f(i) { return [() => i, () => this, () => () => arguments[0]]; } var t = []; for (var i = 0; i < 60; i++) t.push(f(i)); t[5][0]() + t[9][2]()() + typeof t[0][1]()",
+        "class A {} class B extends A { constructor(i) { const a = () => this; super(); this.i = a() === this; } } function f(i) { return new B(i).i; } var t = 0; for (var i = 0; i < 60; i++) t += f(i); t",
     ];
 
     public static TheoryData<int> Cases()

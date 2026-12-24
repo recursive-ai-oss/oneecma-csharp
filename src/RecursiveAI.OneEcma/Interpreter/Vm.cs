@@ -168,7 +168,7 @@ internal static partial class Vm
         f.IsConstruct = newTarget is not null;
         if (code.Kind == FunctionKind.Arrow)
         {
-            f.ThisFrame = fn.OuterFrame!.ThisFrame;
+            f.Context = fn.OuterThis ?? (ThisContext)f;
             f.This = default;
             f.CallReceiver = thisValue;
         }
@@ -766,7 +766,7 @@ internal static partial class Vm
                             break;
                         case Op.LoadThis:
                             {
-                                JsValue t = f.ThisFrame.This;
+                                JsValue t = f.Context.This;
                                 if (t.IsTdz)
                                 {
                                     throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
@@ -1547,9 +1547,8 @@ internal static partial class Vm
                                 JsValue[] args;
                                 if (ins.A < 0)
                                 {
-                                    Frame tf = f.ThisFrame;
-                                    args = new JsValue[tf.ArgCount];
-                                    Array.Copy(tf.ArgArr!, tf.ArgOff, args, 0, tf.ArgCount);
+                                    args = new JsValue[f.ArgCount];
+                                    Array.Copy(f.ArgArr!, f.ArgOff, args, 0, f.ArgCount);
                                 }
                                 else
                                 {

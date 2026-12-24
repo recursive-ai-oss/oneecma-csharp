@@ -57,7 +57,7 @@ internal sealed class Recorder
         foreach (StackFrameInfo f in tail)
         {
             Log.Str(f.Function);
-            Log.Str(f.Source.Name);
+            Log.Str(ag.SourceKey(f.Source));
             Log.Varint((ulong)f.Span.Start);
             Log.Varint((ulong)f.Span.End);
             Log.Zigzag(f.Pos);
@@ -84,7 +84,7 @@ internal sealed class Recorder
             int pos = (int)r.Zigzag();
             byte flags = r.Next();
             string? type = (flags & 8) != 0 ? r.Str() : null;
-            if (ag.Sources.TryGetValue(source, out Text.SourceText? text))
+            if (ag.TryFindSource(source, out Text.SourceText? text))
             {
                 frames.Add(new StackFrameInfo(function, text, new Text.Span(start, end), (flags & 4) != 0, (flags & 1) != 0) { Pos = pos, IsTopLevel = (flags & 2) != 0, TypeName = type });
             }

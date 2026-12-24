@@ -43,6 +43,9 @@ internal enum OpKind : byte
 
     /// <summary><see cref="JsRealm.GuardObject"/>: the object. The guard itself is host code and is never in the log.</summary>
     GuardObject = 23,
+
+    /// <summary><see cref="JsRealm.ForgetModules"/>: the ids, as strings.</summary>
+    ForgetModules = 24,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -84,6 +87,7 @@ internal static class OpCodec
     {
         OpKind.Call => "ABL",
         OpKind.Construct => "AL",
+        OpKind.ForgetModules => "L",
         OpKind.Get or OpKind.Has or OpKind.Delete => "A1",
         OpKind.Set => "A1B",
         OpKind.DefineData => "A1BF",
@@ -335,6 +339,9 @@ public sealed partial class ScriptEngine
 
             case OpKind.ReleaseRealm:
                 Release(RealmAt(a.Realm));
+                return default;
+            case OpKind.ForgetModules:
+                Forget(RealmAt(a.Realm).Inner, a.List!);
                 return default;
             case OpKind.HostDefaultsChanged:
                 ((LoggedHost)_agent.Host).ForgetDefaults();

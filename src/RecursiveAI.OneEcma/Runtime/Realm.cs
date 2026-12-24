@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -7,7 +8,8 @@ internal sealed partial class Realm
 {
     // Keys are objects and values arrays or objects: the framework has that dictionary code precompiled, unlike one over tuples.
     private Dictionary<JsObject, Shape?[]>? _fnShapes;
-    private Dictionary<TemplateSite, JsArray>? _templates;
+    // Weak by site: a site belongs to its code, so the template object goes when the code does (an unloaded module, an old eval).
+    private ConditionalWeakTable<TemplateSite, JsArray>? _templates;
     private Dictionary<string, Cell>? _globalLexicals;
     private Dictionary<string, ModuleRecord>? _modules;
     private IntrinsicTable? _intrinsics;
@@ -29,6 +31,11 @@ internal sealed partial class Realm
     internal ErrorPrototypeTable ErrorPrototypes => _errorPrototypes ??= new ErrorPrototypeTable(this);
 
     internal Dictionary<string, ModuleRecord> Modules => _modules ??= new(StringComparer.Ordinal);
+
+    internal bool HasModule(string id) => _modules?.ContainsKey(id) ?? false;
+
+    /// <summary>Drops the cached layouts of function objects. They are keyed by prototype, and a prototype may be a class that is to be collected.</summary>
+    internal void ForgetFunctionShapes() => _fnShapes?.Clear();
 
     // The named intrinsics. Those of an area that is not created yet read through the area gate; ObjectPrototype, FunctionPrototype and
     // Global exist from the start and fill themselves in on first use (see ShellContents and GlobalContents).
@@ -184,7 +191,7 @@ internal sealed partial class Realm
         FreezeArray(raw);
         cooked.DefineDirect("raw", JsValue.FromObject(raw), PropFlags.None);
         FreezeArray(cooked);
-        (_templates ??= new())[t] = cooked;
+        (_templates ??= new()).Add(t, cooked);
         return cooked;
     }
 

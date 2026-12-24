@@ -4,8 +4,28 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
+
+### Changed
+
+- **Objects, arrays, functions and small maps and sets take less memory.**
+- **Releasing a realm no longer replaces every inline cache.** They are emptied where they are, so a release makes no garbage per property site.
+- **Loading a large script keeps much less.** Function bodies from 64 characters (before: 128) wait for their first call, and so do those in text given to the `Function` constructors, which also reads that text once instead of twice.
+- **Syntax trees count against the record log's size limit.** The source of each distinct tree the log keeps counts (2 bytes per character, in a budget of its own of `MaxBytes`), so a long-running host that keeps building new trees no longer holds them all; past it the run can no longer be replayed.
+
 ### Fixed
 
+- **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
+- A tagged template's array no longer stays in memory after the code that made it is gone.
+- TypeScript checker: a `catch` block keeps what was known about everything its `try` block does not assign.
+- TypeScript checker: destructuring a union of tuples gives each name the type at its own position, not anything in any member.
+- TypeScript checker: spreading a value with an index signature keeps the signature (`{ ...record }` is no longer `{}`).
+- TypeScript checker: a type parameter is inferred through a mapped type that wraps each property (`{ [K in keyof T]: Box<T[K]> }`).
+- TypeScript checker: `as`, `===` and `switch` accept a value of an unbounded type parameter, or `d[k]` with a generic key, against any concrete type.
+- TypeScript checker: the type expected of a generic call reaches a generic call written as its argument when that type is a function (`sort(people, then(by("age")))`).
+- TypeScript checker: no false TS7022 when a function with a written return type calls, from a callback inside it, the variable being initialized.
 - **A long-lived `TypeUniverse` lets go of types nobody refers to.** A server that checked new versions of its modules in one universe kept every old version in memory. Types made of checked code are now held weakly: once nothing refers to an old version, its types and checked program are collected. No call is needed. While anything holds a type, it stays the one type for that shape.
 
 ## [1.5.0] - 2026-12-24
