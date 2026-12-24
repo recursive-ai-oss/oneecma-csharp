@@ -675,8 +675,18 @@ public sealed partial class ScriptEngine
                     StopAfterEntry = stopAfter,
                     TraceWorkBudget = _options?.TraceWorkBudget ?? 0,
                 }, _entryToken);
-                // Nothing keeps the replay's engine, but what Configure wrapped in it would.
-                r.Engine?.ReleaseWrappers();
+                // A rejection's report is built from the replay's engine only now, and reads what script would: the wrappers go after it.
+                JsException? replayed;
+                try
+                {
+                    replayed = r.BudgetSpent || r.Divergence is not null ? null : pick(r);
+                }
+                finally
+                {
+                    // Nothing keeps the replay's engine, but what Configure wrapped in it would.
+                    r.Engine?.ReleaseWrappers();
+                }
+
                 if (r.BudgetSpent)
                 {
                     lost = TraceState.BudgetMessage;
@@ -685,7 +695,7 @@ public sealed partial class ScriptEngine
                 {
                     lost = "the replay diverged from the recorded run: " + r.Divergence;
                 }
-                else if (pick(r)?.Report is not { } rich)
+                else if (replayed?.Report is not { } rich)
                 {
                     lost = "the replay did not fail again";
                 }
