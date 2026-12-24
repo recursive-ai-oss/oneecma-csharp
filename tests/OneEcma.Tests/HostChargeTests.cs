@@ -46,6 +46,44 @@ public sealed class HostChargeTests
             long bytes = (long)a[0].AsNumber;
             return JsMarshal.FromTask(e.MainRealm, "laterBuffer", () => ChargeLater(e, bytes), (realm, n) => JsValue.FromObject(realm.NewArrayBuffer(new byte[n], charge: false)));
         });
+
+        foreach (var (name, steps, early) in new[] { ("takeThenWait", false, true), ("waitThenTake", false, false), ("workThenWait", true, true), ("waitThenWork", true, false) })
+        {
+            e.DefineGlobalFunction(name, 1, (_, a) =>
+            {
+                long n = (long)a[0].AsNumber;
+                return JsMarshal.FromTask(e.MainRealm, name, () => Charging(e, n, steps, early), (_, v) => JsValue.FromNumber(v));
+            });
+        }
+
+        e.DefineGlobalFunction("interrupted", 0, (_, _) => JsMarshal.FromTask(e.MainRealm, "interrupted", () => Interrupted(e)));
+    }
+
+    private static async Task<int> Charging(ScriptEngine e, long amount, bool steps, bool early)
+    {
+        if (!early)
+        {
+            await Task.Yield();
+        }
+
+        if (steps)
+        {
+            e.ChargeSteps(amount);
+        }
+        else
+        {
+            e.ChargeMemory(amount);
+        }
+
+        await Task.Yield();
+        return 1;
+    }
+
+    private static async Task Interrupted(ScriptEngine e)
+    {
+        await Task.Yield();
+        e.Interrupt();
+        e.ChargeSteps(50_000);
     }
 
     private static async Task<int> ChargeLater(ScriptEngine e, long bytes)
@@ -116,8 +154,6 @@ public sealed class HostChargeTests
     [Theory]
     [InlineData("return await later(1000);")]
     [InlineData("return (await laterBuffer(1000)).byteLength;")]
-    [InlineData("await later(600000); return await later(600000);")]
-    [InlineData("await laterBuffer(600000); return (await laterBuffer(600000)).byteLength;")]
     public async Task AChargeAfterAnAwaitIsReplayed(string source)
     {
         ScriptEngine engine = Engine();
@@ -126,17 +162,43 @@ public sealed class HostChargeTests
         Assert.Equal(recorded, await Outcome(r.Engine, JsValue.FromObject(r.Engine.EntryPromise(0)!)));
     }
 
-    // A limit reached after an await fails the host's task, so the promise is rejected with it.
     private static async Task<string> Outcome(ScriptEngine engine, JsValue promise)
+        => engine.ToDisplayString(await engine.AwaitAsync(promise, Ct));
+
+    [Theory]
+    [InlineData("takeThenWait(2000000)", LimitKind.Memory)]
+    [InlineData("waitThenTake(2000000)", LimitKind.Memory)]
+    [InlineData("workThenWait(1000000)", LimitKind.Fuel)]
+    [InlineData("waitThenWork(1000000)", LimitKind.Fuel)]
+    [InlineData("interrupted()", LimitKind.Terminated)]
+    public void ALimitInAHostTaskEndsTheRunAndScriptCannotCatchIt(string call, LimitKind kind)
     {
-        try
+        ScriptEngine engine = Engine();
+        JsLimitException limit = Assert.Throws<JsLimitException>(() =>
         {
-            return engine.ToDisplayString(await engine.AwaitAsync(promise, Ct));
-        }
-        catch (JsException e)
+            engine.Evaluate("var seen = 'nothing'; " + call + ".then(() => seen = 'value', () => seen = 'caught'); (async () => { try { await " + call + " } catch (e) { seen = 'caught' } })()", "t.js", Ct);
+            engine.RunUntilIdle(Ct);
+        });
+        Assert.Equal(kind, limit.Kind);
+        Assert.Equal("nothing", engine.ToDisplayString(engine.Evaluate("seen", "s.js", Ct)));
+    }
+
+    [Theory]
+    [InlineData("takeThenWait(600000)")]
+    [InlineData("waitThenTake(600000)")]
+    [InlineData("waitThenWork(60000)")]
+    public void AReplayStopsWhereAHostTaskReachedItsLimit(string call)
+    {
+        ScriptEngine engine = Engine();
+        JsLimitException recorded = Assert.Throws<JsLimitException>(() =>
         {
-            return e.Message;
-        }
+            engine.Evaluate("async function go() { try { await " + call + "; await " + call + " } catch (e) {} } go()", "t.js", Ct);
+            engine.RunUntilIdle(Ct);
+        });
+
+        ReplayResult r = Replay(engine);
+        Assert.Equal(recorded.Kind, r.Limit?.Kind);
+        Assert.Equal(recorded.Message, r.Limit?.Message);
     }
 
     // The charges leave so little fuel that the loop after them ends the run: the replay must end it too.

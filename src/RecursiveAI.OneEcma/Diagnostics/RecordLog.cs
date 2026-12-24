@@ -958,6 +958,7 @@ internal sealed class LogReader
             case 6: Varint(); break;
             case 7: break;
             case 8: Varint(); break;
+            case Recorder.LimitOutcome: Next(); Str(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }

@@ -14,14 +14,16 @@ public sealed partial class ScriptEngine
 {
     /// <summary>
     /// Charges work the host does for the running script against the step limit (<see cref="EngineLimits.Fuel"/>) of the current budget
-    /// (see <see cref="RunWithBudget{T}"/>), as script's own steps are. Long work should be charged in pieces, before each piece: a
-    /// charge also looks at the wall clock, cancellation and <see cref="Terminate"/>.
+    /// (see <see cref="RunWithBudget{T}"/>), as script's own steps are. Long work should be charged in pieces, before each piece: the
+    /// wall clock, cancellation and <see cref="Terminate"/> are looked at only when charges and script together have spent about 4,096
+    /// more steps, so a small charge may not notice them.
     /// </summary>
     /// <remarks>
     /// Call it from a host function that script called, or between calls into the engine. The charge is recorded, so a replay stops at the
-    /// same place whether or not it runs the host function again. In a host method that returns a task, a limit reached after an
-    /// <c>await</c> fails the task like any exception there, so the promise is rejected with it; charge before the first <c>await</c>
-    /// to have the limit end the run. A charge made from other host code the engine runs (a job callback, a
+    /// same place whether or not it runs the host function again. In a host method that returns a task, a limit ends the run whether it
+    /// is reached before or after an <c>await</c>: script cannot catch it, and after an <c>await</c> it is thrown by the call that runs
+    /// the continuation (<see cref="RunUntilIdle"/>, <see cref="Await"/> or their async versions). A continuation that charges must
+    /// run on the engine's thread, so do not leave it with <c>ConfigureAwait(false)</c>. A charge made from other host code the engine runs (a job callback, a
     /// promise reaction, a module host) is counted, but the run can no longer be replayed.
     /// </remarks>
     /// <param name="steps">The number of steps; zero does nothing.</param>
@@ -33,7 +35,8 @@ public sealed partial class ScriptEngine
     /// <summary>
     /// Charges memory the host is about to allocate for the script against the allocation limit
     /// (<see cref="EngineLimits.MaxAllocatedBytes"/>) of the current budget. Call it before allocating: a charge that does not fit throws
-    /// and counts nothing. Recorded and replayed as <see cref="ChargeSteps"/> is.
+    /// and counts nothing. The wall clock and cancellation are looked at only about once per MiB charged. Recorded and replayed as
+    /// <see cref="ChargeSteps"/> is, with the same rules for tasks and threads.
     /// </summary>
     /// <param name="bytes">The number of bytes; zero does nothing.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bytes"/> is negative.</exception>
@@ -46,6 +49,10 @@ public sealed partial class ScriptEngine
     /// in the current allocation count is given back (a budget with a fresh count has its own), never what script or the engine used;
     /// the rest of <paramref name="bytes"/> is ignored. Recorded and replayed as <see cref="ChargeSteps"/> is.
     /// </summary>
+    /// <remarks>
+    /// Release in the budget that was charged. The engine does not track which charge a release belongs to: releasing outside a fresh
+    /// budget what was charged inside it lowers the outer count, and lets the host then hold more than the limit.
+    /// </remarks>
     /// <param name="bytes">The number of bytes; zero does nothing.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bytes"/> is negative.</exception>
     /// <exception cref="InvalidOperationException">Another thread is inside the engine, or an object guard is calling.</exception>
