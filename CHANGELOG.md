@@ -66,7 +66,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   this one). Update if you check source you did not write.
   - Short declarations of types that expand without end or contain themselves did it on a thread of any size, and a cancellation did not
     stop them. They now end in an error (such as `TS2589` or `TS2456`), and a cancellation or
-    deadline stops the check. Some short declarations still take minutes: set a deadline.
+    deadline stops the check. Constructed source can still take minutes, and up to about 2 GB of memory, without a deadline: set one for source you did not write.
   - Long chains of declarations that name each other (type aliases, interfaces, classes) did it from a few hundred on a thread with 1 MiB
     of stack and a few thousand on 8 MiB. They are now checked, or end in an error (`OETS0003`) where the thread has no room.
 - **A check stopped by a limit could leave half-made types behind** for later checks on the same `TypeUniverse`.
