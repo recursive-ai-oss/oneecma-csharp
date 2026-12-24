@@ -585,7 +585,7 @@ public sealed partial class JsRealm
     /// <param name="value">The value; <c>undefined</c> when the property exists nowhere on the prototype chain.</param>
     /// <returns>
     /// <see langword="true"/> when the answer is the one <see cref="Get(JsObject, string)"/> would give. <see langword="false"/> when finding it
-    /// would run script or host code (an accessor, a proxy, a platform object with legacy handlers or any other exotic object on the chain),
+    /// would run script or host code (an accessor, a proxy, a platform object with legacy handlers or any other exotic object on the chain) or a walk of more than 1,000 prototypes,
     /// and also, while the run is recorded, when the value is an object the record log has not numbered yet: use <see cref="Get(JsObject, string)"/>
     /// for that, so the log stays complete.
     /// </returns>
@@ -715,7 +715,8 @@ public sealed partial class JsRealm
     /// Guards an object: before script changes its own state, <paramref name="guard"/> is asked, and a change it refuses by throwing is
     /// not made. Covered are its properties, prototype and extensibility (by every route: assignment, <c>delete</c>, <c>Object</c> and
     /// <c>Reflect</c>, array methods, inherited and <c>super</c> writes, writes through a proxy of it), the entries of a <c>Map</c>,
-    /// <c>Set</c>, <c>WeakMap</c> or <c>WeakSet</c>, a <c>Date</c>'s time and a <c>RegExp</c>'s pattern and <c>lastIndex</c>. The contents of
+    /// <c>Set</c>, <c>WeakMap</c> or <c>WeakSet</c>, the resources of a <c>DisposableStack</c> or <c>AsyncDisposableStack</c>, the
+    /// registrations of a <c>FinalizationRegistry</c>, a <c>Date</c>'s time and a <c>RegExp</c>'s pattern and <c>lastIndex</c>. The contents of
     /// buffers, typed arrays and <c>DataView</c>s are not covered; see <c>docs/host-api.md</c> for the full list. Changes the host makes
     /// through this API are not asked about; script they run is. Guarding again replaces the guard. Guarding a proxy guards its target,
     /// and guarding a window proxy guards its current global. The guard lasts as long as the object, or until the realm it was made

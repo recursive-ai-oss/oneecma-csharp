@@ -101,7 +101,7 @@ internal sealed partial class ModuleChecker
     private void CheckStatement(Statement s)
     {
         DeepSource.Check();
-        Session.CancellationToken.ThrowIfCancellationRequested();
+        CheckCancellation.Poll();
         try
         {
             CheckStatementCore(s);
@@ -505,7 +505,8 @@ internal sealed partial class ModuleChecker
             }
             else
             {
-                elem = Store.String;
+                // over a type that is not yet known, the keys are its keys
+                elem = rt.IsGeneric && rt.Kind is TypeKind.TypeParameter or TypeKind.Mapped ? Store.Intersection([Store.KeyOf(rt), Store.String]) : Store.String;
                 if (rt.Kind is TypeKind.Null or TypeKind.Undefined || rt.Kind is TypeKind.String or TypeKind.Number)
                 {
                     Err("TS2407", "The right-hand side of a 'for...in' statement must be of type 'any', an object type or a type parameter.", right);
@@ -683,25 +684,55 @@ internal sealed partial class ModuleChecker
         Flow? prevEnd = null;
         bool hasDefault = false;
         var seen = new List<Expression>();
+        var literals = LiteralSwitch.TryCreate(this, sw, start);
         Flow exitNoMatch = start.Clone();
-        foreach (var c in sw.Cases)
+
+        // labels with no statements of their own, narrowed together with the case they fall into
+        var labels = new List<Expression>();
+        for (int i = 0; i < sw.Cases.Count; i++)
         {
-            Flow entry = start.Clone();
+            var c = sw.Cases[i];
             if (c.Test is not null)
             {
                 var ct = CheckExpr(c.Test, dt);
-                if (!dt.IsError && !ct.IsError && !Store.IsComparable(Store.Regular(dt), Store.Regular(ct)) && dt.Kind != TypeKind.Any)
+                if (!dt.IsError && !ct.IsError && !(literals?.Covers(c.Test) ?? false) && !Store.IsComparable(Store.Regular(dt), Store.Regular(ct)) && dt.Kind != TypeKind.Any)
                 {
                     Err("TS2678", $"Type '{Store.Regular(ct)}' is not comparable to type '{Store.Regular(dt)}'.", c.Test);
                 }
 
-                entry = NarrowSwitchCase(sw.Discriminant, [.. seen.Take(0), c.Test], true, start);
-                exitNoMatch = NarrowSwitchCase(sw.Discriminant, [c.Test], false, exitNoMatch);
                 seen.Add(c.Test);
+                if (literals is not null)
+                {
+                    labels.Add(c.Test);
+                    if (c.Consequent.Count == 0 && i + 1 < sw.Cases.Count)
+                    {
+                        continue;
+                    }
+                }
             }
             else
             {
                 hasDefault = true;
+            }
+
+            Flow entry;
+            if (literals is not null)
+            {
+                var matched = labels.Count > 0 ? literals.Matching(labels) : null;
+                labels.Clear();
+                entry = c.Test is not null ? matched! : literals.Excluding(seen);
+                if (c.Test is null && matched is not null)
+                {
+                    entry = Flow.Join(entry, matched, Store);
+                }
+            }
+            else if (c.Test is not null)
+            {
+                entry = NarrowSwitchCase(sw.Discriminant, [c.Test], true, start);
+                exitNoMatch = NarrowSwitchCase(sw.Discriminant, [c.Test], false, exitNoMatch);
+            }
+            else
+            {
                 entry = NarrowSwitchCase(sw.Discriminant, seen, false, start);
             }
 
@@ -731,12 +762,13 @@ internal sealed partial class ModuleChecker
             prevEnd = end;
         }
 
-        PopBreak();
-        Flow exit = prevEnd ?? start;
-        foreach (var bf in breaks)
+        if (literals is not null)
         {
-            exit = Flow.Join(exit, bf, Store);
+            exitNoMatch = literals.Excluding(seen);
         }
+
+        PopBreak();
+        var exit = Flow.JoinAll([prevEnd ?? start, .. breaks], Store);
 
         if (!hasDefault)
         {
@@ -890,21 +922,21 @@ internal sealed partial class ModuleChecker
         });
     }
 
-    private static void RootNames(Expression e, HashSet<string> names)
+    private static void RootNames(Expression e, HashSet<string> names, bool membersToo = true)
     {
         DeepSource.Check();
         switch (e)
         {
             case Identifier id: names.Add(id.Name); break;
             case ThisExpression: names.Add("this"); break;
-            case MemberExpression m: RootNames(m.Object, names); break;
-            case ElementAccessExpression ea: RootNames(ea.Object, names); break;
-            case NonNullExpression nn: RootNames(nn.Expression, names); break;
-            case ParenthesizedExpression p: RootNames(p.Expression, names); break;
+            case MemberExpression m when membersToo: RootNames(m.Object, names, membersToo); break;
+            case ElementAccessExpression ea when membersToo: RootNames(ea.Object, names, membersToo); break;
+            case NonNullExpression nn: RootNames(nn.Expression, names, membersToo); break;
+            case ParenthesizedExpression p: RootNames(p.Expression, names, membersToo); break;
             case ObjectLiteral ol:
                 foreach (var pr in ol.Properties)
                 {
-                    if (pr is PropertyAssignment pa) { RootNames(pa.Value, names); }
+                    if (pr is PropertyAssignment pa) { RootNames(pa.Value, names, membersToo); }
                     else if (pr is ShorthandProperty sh) { names.Add(sh.Name.Name); }
                 }
 
@@ -912,11 +944,11 @@ internal sealed partial class ModuleChecker
             case ArrayLiteral al:
                 foreach (var el in al.Elements)
                 {
-                    if (el is not null) { RootNames(el is SpreadElement s ? s.Expression : el, names); }
+                    if (el is not null) { RootNames(el is SpreadElement s ? s.Expression : el, names, membersToo); }
                 }
 
                 break;
-            case AssignmentExpression a2: RootNames(a2.Left, names); break;
+            case AssignmentExpression a2: RootNames(a2.Left, names, membersToo); break;
         }
     }
 
@@ -1382,7 +1414,7 @@ internal sealed partial class ModuleChecker
             }
 
             var s = sym;
-            members.Add(new MemberSymbol(name, () => s.GetValueType() ?? Store.Error) { IsReadonly = true, Kind = MemberKind.Property, Doc = s.Doc, Span = s.Span });
+            members.Add(new MemberSymbol(Session.Universe, name, () => s.GetValueType() ?? Store.Error) { IsReadonly = true, Kind = MemberKind.Property, Doc = s.Doc, Span = s.Span });
         }
 
         return Store.NewObject(members, [], [], null, null, []);

@@ -127,6 +127,12 @@ internal static class NumberConv
     /// <summary>StringToNumber (7.1.4.1.1).</summary>
     internal static double StringToNumber(string str)
     {
+        // It reads all of the text, and an operator such as unary plus gets here without a built-in call: a long one costs fuel by length.
+        if (str.Length >= Agent.LongTextChars)
+        {
+            Agent.ChargeText(str.Length >> 4);
+        }
+
         string s = TrimJs(str);
         if (s.Length == 0)
         {
@@ -150,7 +156,14 @@ internal static class NumberConv
                     v = (v * radix) + d;
                 }
 
-                return radix == 16 && v > 9007199254740992d ? ParseBig(s[2..], 16) : v;
+                if (radix != 16 || v <= 9007199254740992d)
+                {
+                    return v;
+                }
+
+                // Exact rounding takes time that grows with the square of the digits; past 256 of them (16^256 = 2^1024) the
+                // value is beyond every finite number anyway.
+                return s.AsSpan(2).TrimStart('0').Length > 256 ? double.PositiveInfinity : ParseBig(s[2..], 16);
             }
         }
 

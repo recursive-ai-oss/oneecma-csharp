@@ -51,7 +51,7 @@ public static class JsonSchema
     {
         try
         {
-            return DeepSource.Retry(() => MakeCore(type, strict));
+            return type.Store.Universe.Retry(() => MakeCore(type, strict));
         }
         catch (InsufficientExecutionStackException e)
         {

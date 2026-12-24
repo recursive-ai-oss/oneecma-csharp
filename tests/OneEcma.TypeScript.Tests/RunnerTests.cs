@@ -15,7 +15,7 @@ public class RunnerTests
         {
             TypeCheck = types,
             EnforceAccess = enforce,
-            Modules = files is null ? null : new Checking.InMemoryModuleHost(files),
+            Modules = files is null ? null : new Checking.InMemoryModuleSources(files),
             OnDiagnostics = d => warnings?.AddRange(d),
         });
 

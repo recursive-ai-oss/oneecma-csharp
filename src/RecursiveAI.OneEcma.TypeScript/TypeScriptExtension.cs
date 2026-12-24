@@ -31,8 +31,9 @@ public enum HostApiSet
 }
 
 /// <summary>
-/// What a host adds to plain TypeScript: its own declarations, checking rules, documentation markers, rejected syntax and class
-/// instrumentation. Override what you need; every default leaves plain TypeScript. Pass one instance to <see cref="TypeUniverse"/>,
+/// What a host adds to plain TypeScript: its own declarations, checking rules, documentation markers, rejected syntax, owned
+/// fields and class instrumentation. Override what you need; every default leaves plain TypeScript, where the markers, owned
+/// fields and instrumentation do not exist. Give diagnostics of your own a prefix of your own, not <c>TS</c> or <c>OETS</c>. Pass one instance to <see cref="TypeUniverse"/>,
 /// which checking and lowering then read it from. Members are called while checking and lowering, so they must be fast, must not
 /// throw, and must answer the same way every time for the same input.
 /// </summary>
@@ -79,14 +80,21 @@ public class TypeScriptExtension
     /// <summary>
     /// Rejects a piece of syntax. Return a diagnostic to report at the construct, or null to leave it to the front-end. This is
     /// asked whether or not the front-end supports the feature, so a rejection keeps holding when support is added.
-    /// Parsing takes no lock, so sessions that share a universe may call this from several threads at once.
+    /// Parsing takes no lock, so sessions that share a universe may call this from several threads at once. It is asked on the
+    /// thread that called for the parse (or on the checker's, which holds the universe's scope), so it may enter that scope.
     /// </summary>
     /// <param name="feature">The feature the parser met.</param>
     /// <param name="construct">The construct as the front-end names it in its own messages.</param>
     /// <param name="span">Where it is.</param>
     public virtual ExtensionDiagnostic? RejectFeature(LanguageFeature feature, string construct, SourceSpan span) => null;
 
-    /// <summary>Checks one class declaration or expression beyond what TypeScript requires. Report through <paramref name="context"/>.</summary>
+    /// <summary>
+    /// Checks one class declaration or expression beyond what TypeScript requires. Report through <paramref name="context"/>.
+    /// It is called while the class is type-checked, on the thread that called for the check or on a helper thread for deeply
+    /// nested source, either of which holds the universe's scope, so it may enter that scope. A check that is skipped does not
+    /// call it. A class inside a function body can also be checked when a later read first works out that function's return type,
+    /// even if checking was skipped; it is then called on the reading thread, scope held.
+    /// </summary>
     public virtual void CheckClass(ClassCheckContext context)
     {
     }
@@ -106,7 +114,11 @@ public class TypeScriptExtension
         "TS2540",
         $"Cannot {(through ? "modify" : "assign to")} '{member}' from outside class '{owner?.Declaration.Name}' because it is owned by that class.");
 
-    /// <summary>How lowering instruments the class <paramref name="cls"/>, or null (the default) to lower it as written.</summary>
+    /// <summary>
+    /// How lowering instruments the class <paramref name="cls"/>, or null (the default) to lower it as written. It is asked while
+    /// a cell or module is lowered, on the thread that called for the lowering or on a helper thread for deeply nested source,
+    /// either of which holds the universe's scope, so it may enter that scope.
+    /// </summary>
     public virtual ClassInstrumentation? Instrument(TypeSymbol cls) => null;
 }
 
@@ -207,7 +219,8 @@ public sealed record ClassInstrumentation
     /// <summary>
     /// When set, the host stores the class's instance fields: they are not defined as own properties, and each initializer for
     /// which this returns true (given the field, when known, and the initializer) moves into a method named
-    /// <see cref="Lowering.TsLowering.FieldInitMethodName"/> that hands it to the host as a thunk.
+    /// <see cref="Lowering.LoweringHooks.FieldInitMethodName"/> that hands it to the host as a thunk. It is called during
+    /// lowering, on the same thread as <see cref="TypeScriptExtension.Instrument"/> and with the universe's scope held.
     /// </summary>
     public Func<MemberSymbol?, Expression, bool>? HostStoredFields { get; init; }
 }

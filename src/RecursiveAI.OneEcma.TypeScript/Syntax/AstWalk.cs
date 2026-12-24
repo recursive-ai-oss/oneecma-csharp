@@ -1,6 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
 /// <summary>Generic traversal of the syntax tree.</summary>
+[Experimental("OETS_SYNTAX")]
 public static class SyntaxWalk
 {
     /// <summary>Calls <paramref name="visit"/> once for each direct child node of <paramref name="node"/>, in declaration order of the node's properties. It does not recurse.</summary>

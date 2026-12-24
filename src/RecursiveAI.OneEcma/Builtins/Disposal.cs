@@ -7,7 +7,11 @@ internal sealed class DisposableStackObject : JsObject
         : base(proto)
     {
         Async = async;
+        Record.Holder = this;
     }
+
+    /// <summary>What a stack object is billed.</summary>
+    internal const int Bytes = 128;
 
     internal bool Async { get; }
 
@@ -126,7 +130,7 @@ internal static partial class Builtins
             }
 
             JsObject p = Ops.GetPrototypeFromConstructor(nt, x => x.Intrinsics["%" + name + ".prototype%"]);
-            r.Agent.Alloc(128);
+            r.Agent.Alloc(DisposableStackObject.Bytes);
             return JsValue.FromObject(new DisposableStackObject(p, async));
         }, proto);
 
@@ -156,6 +160,8 @@ internal static partial class Builtins
                 throw Errors.Type(Ops.DisplayValue(onDispose) + " is not a function");
             }
 
+            s.AskBeforeChange(JsMutationKind.AddEntry, value);
+            r.Agent.Alloc(DisposeRecord.EntryBytes);
             NativeFunction closure = r.Fn(string.Empty, 0, (t2, a2, nt2) => Ops.Call(onDispose, default, [value]));
             s.Record.AddMethod(JsValue.FromObject(closure), async);
             return value;
@@ -169,6 +175,8 @@ internal static partial class Builtins
                 throw Errors.Type(Ops.DisplayValue(onDispose) + " is not a function");
             }
 
+            s.AskBeforeChange(JsMutationKind.AddEntry, onDispose);
+            r.Agent.Alloc(DisposeRecord.EntryBytes);
             s.Record.AddMethod(onDispose, async);
             return default;
         });
@@ -192,6 +200,8 @@ internal static partial class Builtins
                     }
                     else
                     {
+                        // A refusal rejects the promise, as every error of this method does.
+                        s.AskBeforeChange(JsMutationKind.ReleaseEntries);
                         s.Disposed = true;
                         RunDisposalAsync(r, s.Record, p);
                     }
@@ -214,6 +224,7 @@ internal static partial class Builtins
                     return default;
                 }
 
+                s.AskBeforeChange(JsMutationKind.ReleaseEntries);
                 s.Disposed = true;
                 s.Record.RunSync();
                 return default;
@@ -224,7 +235,10 @@ internal static partial class Builtins
         r.Method(proto, "move", 0, (t, a, nt) =>
         {
             DisposableStackObject s = Pending(t, "move");
+            s.AskBeforeChange(JsMutationKind.ReleaseEntries);
+            r.Agent.Alloc(DisposableStackObject.Bytes);
             var moved = new DisposableStackObject((JsObject)r.Intrinsics["%" + name + ".prototype%"], async) { Record = s.Record };
+            moved.Record.Holder = moved;
             s.Record = new DisposeRecord();
             s.Disposed = true;
             return JsValue.FromObject(moved);

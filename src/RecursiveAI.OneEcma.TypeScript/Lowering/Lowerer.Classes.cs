@@ -10,7 +10,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Lowering;
 /// Classes. TS-only features are lowered here: parameter properties become <c>this.x = x</c> after <c>super(...)</c>, <c>accessor</c> fields become a
 /// private slot with get/set, access modifiers survive as <c>HostData</c> (class <see cref="TypeSymbol"/> members) and are enforced by the access guard,
 /// and the host's marker decorators are metadata (they live in the symbols' <see cref="DocInfo"/>) while other decorators apply at run
-/// time through <see cref="TsLowering.DecorateName"/>.
+/// time through <see cref="LoweringHooks.DecorateName"/>.
 /// </summary>
 internal sealed partial class Lowerer
 {
@@ -84,7 +84,7 @@ internal sealed partial class Lowerer
         }
 
         // `var C = class C {...}` (a cell's top level, so a later cell can declare C again) or `let C = decorate(class C {...})`.
-        string name = cd.Name?.Name ?? "__default";
+        string name = cd.Name?.Name ?? LoweringHooks.DefaultClass;
         Es.Expression value = decorated ? DecorateCall(cls, cd, cd) : cls;
         var vd = F.VariableDeclaration(asVar ? Es.VarKind.Var : Es.VarKind.Let, [F.VariableDeclarator(F.Identifier(name, span), value, span)], span);
         bool exports = cd.IsExported && !_cell && _namespace is null;
@@ -151,7 +151,7 @@ internal sealed partial class Lowerer
                 return;
         }
 
-        throw new LoweringException($"cannot lower class member {m.GetType().Name} at line {m.Span.Line}");
+        throw Cannot($"cannot lower class member {m.GetType().Name}", m);
     }
 
     private Es.MethodDefinition LowerConstructor(ConstructorDeclaration ctor, bool derived)
@@ -225,14 +225,14 @@ internal sealed partial class Lowerer
         if (pd.IsAccessor)
         {
             // `accessor x = v` -> a private slot plus get/set on the public name.
-            string slot = "__accessor_" + (pd.Name is Identifier i ? i.Name : pd.Name is PrivateIdentifier pi ? "p_" + pi.Name : "k" + into.Count);
+            string slot = LoweringHooks.AccessorSlot + (pd.Name is Identifier i ? i.Name : pd.Name is PrivateIdentifier pi ? "p_" + pi.Name : "k" + into.Count);
             into.Add(F.PropertyDefinition(F.PrivateIdentifier(slot, span), false, pd.IsStatic, pd.Initializer is null ? null : Lower(pd.Initializer), span));
             Es.Expression Slot() => F.MemberExpression(F.ThisExpression(span), F.PrivateIdentifier(slot, span), false, false, span);
             var (k1, c1) = PropKey(pd.Name);
             var getter = F.Function(null, [], F.BlockStatement([F.ReturnStatement(Slot(), span)], span), false, false, false, span, false, symbol);
             into.Add(F.MethodDefinition(Es.ClassMemberKind.Get, k1, c1, pd.IsStatic, getter, span));
             var (k2, c2) = PropKey(pd.Name);
-            var setter = F.Function(null, [F.Identifier("v", span)], F.BlockStatement([F.ExpressionStatement(F.AssignmentExpression(Es.AssignOp.Assign, Slot(), F.Identifier("v", span), span), null, span)], span), false, false, false, span, false, symbol);
+            var setter = F.Function(null, [F.Identifier(LoweringHooks.SetterValue, span)], F.BlockStatement([F.ExpressionStatement(F.AssignmentExpression(Es.AssignOp.Assign, Slot(), F.Identifier(LoweringHooks.SetterValue, span), span), null, span)], span), false, false, false, span, false, symbol);
             into.Add(F.MethodDefinition(Es.ClassMemberKind.Set, k2, c2, pd.IsStatic, setter, span));
             return;
         }
@@ -243,7 +243,7 @@ internal sealed partial class Lowerer
         {
             // a field decorator may return an initializer that maps the field's value (Stage-3): route the value through the registry
             string key = pd.Name is Identifier fi ? fi.Name : ((LiteralExpression)pd.Name).Value;
-            init = F.CallExpression(F.Identifier(TsLowering.DecoratedFieldName, span), [F.ThisExpression(span), F.StringLiteral(key, span), init ?? F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, span), span)], false, span);
+            init = F.CallExpression(F.Identifier(LoweringHooks.DecoratedFieldName, span), [F.ThisExpression(span), F.StringLiteral(key, span), init ?? F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, span), span)], false, span);
         }
 
         into.Add(F.PropertyDefinition(k, comp, pd.IsStatic, init, span, symbol));
@@ -259,8 +259,8 @@ internal sealed partial class Lowerer
     private bool _frame;
     private bool _asyncGen;   // the framed function is an async generator: its `yield*` delegates to async iterators
 
-    private const string FrameVar = "__f";
-    private const string CaughtVar = "__caught";
+    private const string FrameVar = LoweringHooks.Frame;
+    private const string CaughtVar = LoweringHooks.Caught;
 
     private static string? PublicName(MethodDeclaration method) => (method.Modifiers & (Modifiers.Private | Modifiers.Protected)) != 0
         ? null
@@ -268,7 +268,7 @@ internal sealed partial class Lowerer
 
     // inside an activation every returned value passes through the host, which hands it back
     private static Es.CallExpression Returned(Es.Expression? value, Span span) =>
-        Rt(TsLowering.ReturnName, span, F.Identifier(FrameVar, span), value ?? F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, span), span));
+        Rt(LoweringHooks.ReturnName, span, F.Identifier(FrameVar, span), value ?? F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, span), span));
 
     private static Es.CallExpression Rt(string name, Span span, params Es.Node[] args) => F.CallExpression(F.Identifier(name, span), args, false, span);
 
@@ -297,19 +297,19 @@ internal sealed partial class Lowerer
     private static Es.BlockStatement Framed(List<Es.Node> statements, Span span, string? method = null)
     {
         var enter = F.VariableDeclaration(Es.VarKind.Const, [F.VariableDeclarator(F.Identifier(FrameVar, span), method is null
-            ? Rt(TsLowering.EnterName, span, F.ThisExpression(span))
-            : Rt(TsLowering.EnterName, span, F.ThisExpression(span), F.StringLiteral(method, span)), span)], span);
-        var leave = F.BlockStatement([F.ExpressionStatement(Rt(TsLowering.LeaveName, span, F.Identifier(FrameVar, span)), null, span)], span);
+            ? Rt(LoweringHooks.EnterName, span, F.ThisExpression(span))
+            : Rt(LoweringHooks.EnterName, span, F.ThisExpression(span), F.StringLiteral(method, span)), span)], span);
+        var leave = F.BlockStatement([F.ExpressionStatement(Rt(LoweringHooks.LeaveName, span, F.Identifier(FrameVar, span)), null, span)], span);
 
         // an observed method reports an error that gets past its own handlers, and rethrows it untouched
         var failed = method is null ? null : F.CatchClause(F.Identifier(CaughtVar, span), F.BlockStatement([
-            F.ExpressionStatement(Rt(TsLowering.ThrowName, span, F.Identifier(FrameVar, span)), null, span),
+            F.ExpressionStatement(Rt(LoweringHooks.ThrowName, span, F.Identifier(FrameVar, span)), null, span),
             F.ThrowStatement(F.Identifier(CaughtVar, span), span),
         ], span), span);
         return F.BlockStatement([enter, F.TryStatement(F.BlockStatement(statements, span), failed, leave, span)], span);
     }
 
-    private static Es.ExpressionStatement ReenterStatement(Span span) => F.ExpressionStatement(Rt(TsLowering.ReenterName, span, F.Identifier(FrameVar, span)), null, span);
+    private static Es.ExpressionStatement ReenterStatement(Span span) => F.ExpressionStatement(Rt(LoweringHooks.ReenterName, span, F.Identifier(FrameVar, span)), null, span);
 
     private static Es.MethodDefinition FieldInitMethod(List<(string Name, Es.Expression Init)> inits, Span span)
     {
@@ -317,11 +317,11 @@ internal sealed partial class Lowerer
         foreach (var (name, init) in inits)
         {
             var thunk = F.Function(null, [], init, false, false, true, span, false, null);
-            body.Add(F.ExpressionStatement(Rt(TsLowering.FieldInitName, span, F.ThisExpression(span), F.StringLiteral(name, span), thunk), null, span));
+            body.Add(F.ExpressionStatement(Rt(LoweringHooks.FieldInitName, span, F.ThisExpression(span), F.StringLiteral(name, span), thunk), null, span));
         }
 
         var fn = F.Function(null, [], F.BlockStatement(body, span), false, false, false, span, false, null);
-        return F.MethodDefinition(Es.ClassMemberKind.Method, F.StringLiteral(TsLowering.FieldInitMethodName, span), false, false, fn, span);
+        return F.MethodDefinition(Es.ClassMemberKind.Method, F.StringLiteral(LoweringHooks.FieldInitMethodName, span), false, false, fn, span);
     }
 
     private MemberSymbol? FieldSymbol(IClassLike c, PropertyDeclaration pd)
@@ -380,11 +380,11 @@ internal sealed partial class Lowerer
                 LiteralExpression l => F.StringLiteral(l.Value, span),
                 PrivateIdentifier p => F.StringLiteral("#" + p.Name, span),
                 ComputedPropertyName cp => Lower(cp.Expression),
-                _ => throw new LoweringException($"decorated member key at line {nameNode.Span.Line}"),
+                _ => throw Cannot("decorated member key", nameNode),
             };
             specs.Add(F.ArrayLiteral([F.StringLiteral(kind, span), key, F.BooleanLiteral(mn.IsStatic, span), F.BooleanLiteral(nameNode is PrivateIdentifier, span), F.ArrayLiteral(decs, span)], span));
         }
 
-        return F.CallExpression(F.Identifier(TsLowering.DecorateName, span), [cls, F.ArrayLiteral(classDecs, span), F.ArrayLiteral(specs, span)], false, span);
+        return F.CallExpression(F.Identifier(LoweringHooks.DecorateName, span), [cls, F.ArrayLiteral(classDecs, span), F.ArrayLiteral(specs, span)], false, span);
     }
 }

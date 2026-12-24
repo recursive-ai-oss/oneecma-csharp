@@ -61,6 +61,7 @@ syntax errors are all reported from one parse.
 ```sh
 dotnet add package RecursiveAI.OneEcma              # the engine, Intl included
 dotnet add package RecursiveAI.OneEcma.Generators   # [JsExport] bindings for .NET types (analyzer only)
+dotnet add package RecursiveAI.OneEcma.TypeScript   # run TypeScript; type checking is a preview
 dotnet tool install -g RecursiveAI.OneEcma.Cli      # the `oneecma` command: run, check, repl
 ```
 
@@ -117,7 +118,9 @@ it is timed.
   there is a single plausible fix ([repair table](docs/repair-table.md)).
 - **Complete.** ES2026 plus Temporal and explicit resource management, its
   own RegExp engine with the `v` flag, Intl for every CLDR locale, source
-  maps, and erasable TypeScript run with no source map needed. 51,124
+  maps, and TypeScript run with no source map needed. The
+  [TypeScript package](docs/typescript-package.md) also checks types, as a
+  [preview](docs/typescript-package.md#type-checking-is-a-preview). 51,124
   test262 tests pass and none fail ([conformance](docs/conformance.md)).
 - **Safe to run untrusted code.** A script reaches only what the host passes
   in: no file, network, process or environment access. Fuel, memory,

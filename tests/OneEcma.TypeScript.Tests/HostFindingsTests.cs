@@ -53,7 +53,7 @@ public class HostFindingsTests
             $"declare const plain: {name};\nconst list = [plain];\ndeclare const shared: {name}<SharedArrayBuffer>;\nconst made = new {name}(1);\ninterface Box {{ data: {name}; own: {name}<ArrayBuffer> }}",
             cancellationToken: Token);
         string Printed(string binding) => good.Declarations.Single(d => d.Name == binding).Type.ToString();
-        lock (universe.Gate)
+        using (universe.EnterScope())
         {
             Assert.Equal(name, Printed("plain"));
             Assert.Equal(name + "[]", Printed("list"));
@@ -78,7 +78,7 @@ public class HostFindingsTests
     public void Results_that_share_a_dependency_do_not_make_two_copies_of_its_types()
     {
         var universe = new TypeUniverse();
-        var host = new Checking.InMemoryModuleHost(Shared);
+        var host = new Checking.InMemoryModuleSources(Shared);
         var repl = new ReplEnvironment(universe, host);
         foreach (string entry in (string[])["a.ts", "d.ts"])
         {
@@ -93,7 +93,7 @@ public class HostFindingsTests
     [Fact]
     public void Scripts_that_import_through_a_shared_module_see_one_class()
     {
-        var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { TypeCheck = TypeCheckMode.Require, Modules = new Checking.InMemoryModuleHost(Shared) });
+        var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { TypeCheck = TypeCheckMode.Require, Modules = new Checking.InMemoryModuleSources(Shared) });
         runner.RunScript("import { a } from './a'\na", cancellationToken: Token);
         runner.RunScript(UsesBoth.Replace("import { a } from './a'\n", "", StringComparison.Ordinal).Replace("const y: C = a; ", "", StringComparison.Ordinal), "two.ts", Token);
     }
@@ -101,7 +101,7 @@ public class HostFindingsTests
     [Fact]
     public void Modules_of_another_universe_are_refused()
     {
-        var host = new Checking.InMemoryModuleHost(Shared);
+        var host = new Checking.InMemoryModuleSources(Shared);
         var foreign = ProgramChecker.Check(new TypeUniverse(), host, ["a.ts"], cancellationToken: Token);
         var repl = new ReplEnvironment(new TypeUniverse(), host);
         Assert.Throws<ArgumentException>(() => repl.AddCheckedModules(foreign));
@@ -125,11 +125,11 @@ public class HostFindingsTests
         const string source = "type Item<T> = T extends (infer U)[] ? U : T\nexport const two = 2";
         var extension = new Rejects(code);
         var files = new Dictionary<string, string> { ["m.ts"] = source };
-        var options = new TypeScriptRunnerOptions { Extension = extension, Modules = new Checking.InMemoryModuleHost(files) };
+        var options = new TypeScriptRunnerOptions { Extension = extension, Modules = new Checking.InMemoryModuleSources(files) };
         Assert.Throws<TypeScriptException>(() => new TypeScriptRunner(options).RunScript(source, cancellationToken: Token));
         Assert.Throws<TypeScriptException>(() => new TypeScriptRunner(options).RunModule("m.ts", Token));
         var module = ProgramChecker.Check(new TypeUniverse(extension), options.Modules, ["m.ts"], cancellationToken: Token).Modules["m.ts"];
-        Assert.Throws<InvalidOperationException>(() => TsLowering.LowerModule(module, null, new LoweringOptions { AllowTypeErrors = true }));
+        Assert.Throws<InvalidOperationException>(() => TsLowering.LowerModule(module, new LoweringOptions { EnforceAccess = false, AllowTypeErrors = true }));
     }
 
     [Theory]

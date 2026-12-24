@@ -37,6 +37,31 @@ internal sealed partial class ModuleChecker
         }
     }
 
+    /// <summary>
+    /// Names destructured from something that cannot be named again (a parameter, a call) get a hidden constant holding the whole value, so that
+    /// testing one name narrows the others just as it does for names taken from a variable.
+    /// </summary>
+    private void TieToSource(ObjectBindingPattern pattern, Func<TypeSymbol> typeOf, Scope scope)
+    {
+        // a space keeps the name apart from anything source text can declare
+        string hidden = "destructured from " + pattern.Span.Start;
+        var sym = Declare(scope, hidden, SymKind.Variable, pattern);
+        sym.HasValue = true;
+        sym.IsConst = true;
+        sym.ValueThunk = typeOf;
+        var source = new Identifier { Name = hidden, Span = pattern.Span };
+        foreach (var element in pattern.Elements)
+        {
+            string? key = element.PropertyName switch { null => (element.Name as Identifier)?.Name, Identifier pi => pi.Name, LiteralExpression le => le.Value, _ => null };
+            if (key is not null && !element.IsRest && element.Initializer is null && element.Name is Identifier bound
+                && scope.LookupAny(bound.Name) is { } boundSym)
+            {
+                boundSym.SourceObject = source;
+                boundSym.SourceKey = key;
+            }
+        }
+    }
+
     private Sym? AliasSym(Expression e) => Unparen(e) is Identifier id ? CurrentScope.LookupValue(id.Name)?.Resolved() : null;
 
     /// <summary>Whether what was learned from <paramref name="e"/> when the alias was declared still holds: nothing reassigns its root.</summary>
@@ -61,15 +86,20 @@ internal sealed partial class ModuleChecker
     /// <summary>Whether no variable named in the condition is ever reassigned.</summary>
     private bool IsStable(Node condition)
     {
-        DeepSource.Check();
-        if (condition is Identifier id && CurrentScope.LookupValue(id.Name)?.Resolved() is { IsConst: false, LastAssignment: > 0 })
+        // a loop, not recursion: a condition can be a chain as long as the source
+        var pending = new Stack<Node>();
+        pending.Push(condition);
+        while (pending.TryPop(out var node))
         {
-            return false;
+            if (node is Identifier id && CurrentScope.LookupValue(id.Name)?.Resolved() is { IsConst: false, LastAssignment: > 0 })
+            {
+                return false;
+            }
+
+            SyntaxWalk.ForEachChild(node, pending.Push);
         }
 
-        bool stable = true;
-        SyntaxWalk.ForEachChild(condition, child => stable &= IsStable(child));
-        return stable;
+        return true;
     }
 
     /// <summary>The <c>object.key</c> a destructured name stands for, when it can still narrow the object.</summary>

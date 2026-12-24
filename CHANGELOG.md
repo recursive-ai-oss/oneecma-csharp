@@ -4,18 +4,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
 ### Added
 
 - **`ScriptEngine.ReleaseWrappers`.** A .NET object that was wrapped keeps its whole engine in memory for as long as the object lives. Call this when done with an engine that wrapped objects which outlive it.
 - **A host can say that the time zone or default locale changed.** `ScriptEngine.ReloadHostDefaults` makes the engine ask `IJsHost.TimeZoneId` and `IJsHost.DefaultLocale` again at their next use, so `Date` (old objects too), `Temporal.Now` and new `Intl` objects follow the user's setting. It is logged, and a replay changes over at the same point (operation 22, additive).
-- **Object guards.** `JsRealm.GuardObject(obj, guard)` asks the host before script changes the object: its properties, prototype and extensibility by every route, the entries of a `Map`, `Set`, `WeakMap` or `WeakSet`, a `Date`'s time and a `RegExp`'s pattern. A change the guard refuses by throwing is not made, and script gets the error. Objects without a guard cost nothing, and a run with refusals replays exactly (record log tag 42, operation 23, additive). Buffer contents are not covered. See `docs/host-api.md`.
+- **The allocation limit counts more.** Entries added to a `DisposableStack` or `AsyncDisposableStack`, the stack `move` creates, `WeakMap` and `WeakSet` entries and new `FinalizationRegistry` objects are now charged against `MaxAllocatedBytes`.
+- **Object guards.** `JsRealm.GuardObject(obj, guard)` asks the host before script changes the object: its properties, prototype and extensibility by every route, the entries of a `Map`, `Set`, `WeakMap` or `WeakSet`, the resources of a `DisposableStack` or `AsyncDisposableStack` (new kind `ReleaseEntries` for disposing and `move`), the registrations of a `FinalizationRegistry`, a `Date`'s time and a `RegExp`'s pattern. A change the guard refuses by throwing is not made, and script gets the error. Objects without a guard cost nothing, and a run with refusals replays exactly (record log tag 42, operation 23, additive). Buffer contents are not covered. See `docs/host-api.md`.
 - **Where a value was thrown.** `JsException.ThrowSite` gives the file, line, column and span where an exception left script, for thrown
   primitives and for errors thrown again far from where they were created; `JsPromise.ThrowSite` does the same for a rejected promise.
   Reports put their main position there and label where the error was created. `err.stack` is unchanged. See `docs/stack-traces.md`.
 - **`is not a function`, `is not a constructor` and `is not iterable` name what was written the way Node does** (`a?.b`, `super.zip` as
   `(intermediate value).zip`, `(a.b || z)`, `[1,2].foo`, `this[#p]`, computed keys), and the columns of those failures and of property
   reads after a call match Node's. Some `err.message` and `err.stack` text therefore differs from earlier versions.
-- **`RecursiveAI.OneEcma.TypeScript`**, a new package: parse and type-check TypeScript, read its types, doc comments and access modifiers at run time, run it by building syntax trees directly (no JavaScript text), turn types into JSON Schema and print browser bundles. It runs namespaces and module blocks, `declare global`, `import x =`, `export =` and `using`, and reports TypeScript's grammar errors. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
+- **`RecursiveAI.OneEcma.TypeScript`**, a new package that runs TypeScript, **with type checking as a preview**: the checker still reports errors in correct code. It gave a false error on 7 of 100 new everyday programs and accepts 70% of 2,798 source files from 13 npm packages; library code with heavy generics and JSX (not supported) is where it fails most. By default a type error is only a warning and the program still runs, and `tsc` remains the reference. The package parses TypeScript, reads its types, doc comments and access modifiers at run time, runs it by building syntax trees directly (no JavaScript text), turns types into JSON Schema and prints browser bundles. It runs namespaces and module blocks, `declare global`, `import x =`, `export =` and `using`, and reports TypeScript's grammar errors. Hosts extend it with `TypeScriptExtension`. See `docs/typescript-package.md`.
 - **TypeScript checker and host API.** `ReplEnvironment.AddCheckedModules` is public: cells import what program checks already checked, and results that share a dependency give one copy of its types. It and `UseCheckedModules` refuse a result from another `TypeUniverse` with `ArgumentException`. By default the checker declares no host APIs (`TypeScriptExtension.HostApis` is `None`), so `console`, timers and `structuredClone` are reported as unknown unless the host says it provides them. Source that uses a feature an extension rejects no longer runs when the host's diagnostic code is TS9002 to TS9005. A typed array over any buffer prints as `Uint8Array`, without its type argument.
 - **Run `.ts` files.** `TypeScriptRunner` runs TypeScript scripts, async bodies and module graphs (mixed with `.js`) in one call; type errors are reported and the program still runs unless the host requires checked code.
 - **`TextRegionScanner`** (in the TypeScript package) says whether a position in TypeScript source is code, a comment, a string, template text or a regular expression, for source that arrives in pieces.
@@ -24,13 +27,32 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Long chains built at run time.** Proxies, iterator helpers, built-ins handed to one another and the like now end in `RangeError: Maximum call stack size exceeded` past 600 levels, or earlier on a thread with a small stack (a proxy chain was limited to 512 before). Turning a nested array into a string ends this way past 300 levels; before, the depth depended on the thread's stack. Module graphs of any depth, calls and construction through bound functions of bound functions, and long async generator queues have no depth limit; bound function names no longer take memory quadratic in the length of the chain.
 - **Loading scripts allocates and holds less.** Function bodies parsed again share the source's name cache, syntax lists are arrays of their exact length, the parser and compiler reuse their temporary records, and the record log keeps a long source by reference until the log is read. On four captured multi-script pages this is 14% to 21% fewer bytes allocated and 12% to 26% less held after the load.
 - **Large bundles load faster.** Compiling a scope with thousands of declarations, as a bundle's wrapper function has, took time quadratic in their number; finding line starts and checking a logged source for lone surrogates use vectorised searches.
 - **A weak-reference collection point no longer blocks on a full garbage collection.** Targets are reclaimed by the runtime's own or a background collection, and a replay reproduces the exact `deref()` that saw one gone (record log tag 41, additive).
 - **Objects take less memory and time:** slots are sized from earlier objects of the same constructor, `delete` no longer builds a key index up front, reads of missing properties are cached, `Object.assign` into an empty object and `toFixed` allocate less.
+- **Nesting.** Destructuring patterns (in declarations, assignments, parameters and `catch`) nest up to the same limit as other source, on any calling thread, and `ScriptEngine.StripTypes` covers chains of decorators, `declare`, `new` and `extends class`. Syntax trees built with `SyntaxFactory` may nest as deeply as the same program written as text, give or take a few levels at the limit.
 
 ### Fixed
 
+- **A script could end the host process with a stack overflow**, which .NET cannot catch. Versions 1.0.0 to 1.4.0 are affected, with default limits. On a thread with a 1 MB stack, any one of these was enough:
+  - a prototype cycle made of errors or typed arrays, on a stack of any size: `Object.setPrototypeOf(a, b); Object.setPrototypeOf(b, a); a.x`. The second call now throws `Cyclic __proto__ value`, as Node does;
+  - a generator that starts itself again without end (`function* g() { g().next() }`), or about 120 generators nested through `yield*`;
+  - a chain of about 800 iterator helpers (`it = it.map(f)`);
+  - a prototype chain of a few thousand typed arrays or errors, `instanceof` with a function bound a few thousand times, or reading `stack` from an error whose `message` is an error, and so on some 2,000 deep;
+  - a regular expression with about 200 nested groups, built when little of the stack was left;
+  - 20,000 modules that each `export *` from the next;
+  - in 1.4.0, a destructuring pattern nested about 1,500 levels deep.
+
+  Hosts that raised `MaxNativeDepth` were exposed on larger stacks too. Such a script now runs, or ends in a `RangeError` or a limit report. If you run scripts you do not trust, update.
+- **Named lookups through linked platform objects take time in proportion to the chain.** When objects with named properties had each other as prototypes, the time doubled with every object and no limit stopped it: 28 objects took over 10 s in 1.4.0. The walk now also counts against fuel, the wall clock and cancellation, and so does going round a prototype cycle made through a `Proxy`, which could run for ever.
+- **Long chains count against the limits.** Walking a prototype, bound-function, proxy or scope chain costs a step for each link after the first 64, so the wall clock and cancellation reach it: on chains of a million objects and more, a 4 s limit ended the run only after a minute or longer in 1.4.0. Skipping values with an iterator's `drop` counts too, and the clock and cancellation are also looked at for each MiB allocated. `JsRealm.TryGetData` now returns `false` when it would have to pass more than 1,000 prototypes.
+- **A loop of slow operations stops soon after its limit.** Many built-ins cost a step or so however long their input is, so a loop of them could run for minutes past the wall-clock limit, a cancellation or `Interrupt`: `Reflect.ownKeys` on an array of 300,000 elements went on for 55 s with a 2 s limit. Every call of a built-in now looks for a reason to stop, and operators that read a string of 4,096 characters or more (as a number or a property key) cost fuel by its length. One single call on a very large input can still take a second or two. Listing the keys of a string or typed array of a million elements or more counts against `MaxAllocatedBytes`. See `docs/runtime.md`.
+- Converting a hexadecimal string of millions of digits to a number takes time in proportion to its length; it could run without end.
+- Replaying a run that hit its fuel limit no longer ends the process when a platform object with named properties is in a local variable.
+- **TypeScript: long conditions and large `switch` statements check in near-linear time**, without host stack that follows their length, and a cancelled check ends promptly.
+- **A released realm is no longer held by what the engine keeps for reuse:** finished call frames, the place where the last value was thrown, and the members remembered for platform interfaces. In a browser host this kept a closed page of about 200 MB in memory. Code that still uses the realm's objects after the release can keep it until the next release; see `docs/host-api.md`.
 - **A released realm no longer stays in memory while an object wrapped in it lives.** After `ReleaseRealm`, wrappers already held keep working, and `Wrap` through that realm returns a new object on each call.
 - A `WeakMap` entry under a well-known symbol (`Symbol.iterator` and the like) no longer keeps the engine in memory for the rest of the process.
 - Calling an anonymous class without `new` says `Class constructors cannot be invoked without 'new'`, as Node does.
@@ -203,7 +225,8 @@ First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMASc
 - **Command line:** `oneecma run`, `check` (every syntax and early error, optional `--repair`) and `repl`, with `--format json`, `--compact` and `--locals`.
 - **Packages:** `RecursiveAI.OneEcma` (the engine, Intl included, no dependencies beyond the .NET base class library), `RecursiveAI.OneEcma.Generators` (analyzer-only) and `RecursiveAI.OneEcma.Cli` (the `oneecma` dotnet tool). NativeAOT binaries of `oneecma` for win-x64, linux-x64, linux-arm64 and osx-arm64 are attached to the GitHub release.
 
-[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.1.4...v1.2.0

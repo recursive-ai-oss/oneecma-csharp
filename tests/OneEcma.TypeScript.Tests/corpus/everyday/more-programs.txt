@@ -1,0 +1,124 @@
+//// gen-event-bus
+type Handler<T = any> = (e: T) => void;
+class Bus { private m = new Map<string, Set<Handler>>(); on<T>(k: string, h: Handler<T>): () => void { let s = this.m.get(k); if (!s) this.m.set(k, s = new Set()); s.add(h); return () => { s!.delete(h); }; } emit<T>(k: string, e: T) { for (const h of this.m.get(k) ?? []) h(e); } }
+const b = new Bus(); const off = b.on<{ n: number }>('a', e => e.n.toFixed()); b.emit('a', { n: 1 }); off();
+//// api-client
+type Method = 'GET' | 'POST';
+interface Request { method: Method; url: string; query?: Record<string, string | number | boolean | undefined> }
+function build({ method = 'GET', url, query = {} }: Partial<Request> & { url: string }): Request { return { method, url, query }; }
+const qs = (q: NonNullable<Request['query']>) => Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v!)}`).join('&');
+const r = build({ url: '/x' }); qs(r.query ?? {}); const reqs: Request[] = ['GET', 'POST'].map(m => ({ method: m as Method, url: '/' }));
+//// validators
+type Validator<T> = (v: unknown) => v is T;
+const isString: Validator<string> = (v): v is string => typeof v === 'string';
+const isNumber = (v: unknown): v is number => typeof v === 'number';
+function arrayOf<T>(item: Validator<T>): Validator<T[]> { return (v): v is T[] => Array.isArray(v) && v.every(item); }
+function object<S extends Record<string, Validator<unknown>>>(shape: S): Validator<{ [K in keyof S]: S[K] extends Validator<infer U> ? U : never }> { return (v): v is any => typeof v === 'object' && v !== null && Object.entries(shape).every(([k, f]) => f((v as Record<string, unknown>)[k])); }
+const user = object({ name: isString, age: isNumber, tags: arrayOf(isString) });
+declare const x: unknown; if (user(x)) { x.name.toUpperCase(); x.age.toFixed(); x.tags.map(t => t.trim()); }
+//// option-type
+type Option<T> = { some: true; value: T } | { some: false };
+const none: Option<never> = { some: false };
+const some = <T>(value: T): Option<T> => ({ some: true, value });
+function map<A, B>(o: Option<A>, f: (a: A) => B): Option<B> { return o.some ? some(f(o.value)) : none; }
+const r = map(some(1), n => n.toFixed()); if (r.some) r.value.toUpperCase();
+//// lru
+class LRU<K, V> { private m = new Map<K, V>(); constructor(private cap: number) {} get(k: K): V | undefined { const v = this.m.get(k); if (v !== undefined) { this.m.delete(k); this.m.set(k, v); } return v; } set(k: K, v: V) { this.m.delete(k); this.m.set(k, v); if (this.m.size > this.cap) this.m.delete(this.m.keys().next().value!); } }
+new LRU<string, number>(2).set('a', 1);
+const l = new LRU<string, number>(2); const first = l.get('a'); first?.toFixed();
+//// iterator-next
+const m = new Map([[1, 'a']]); const it = m.values(); let n = it.next(); while (!n.done) { n.value.toUpperCase(); n = it.next(); }
+const k = m.keys().next(); if (!k.done) k.value.toFixed();
+const arr = m.entries().map(([k, v]) => k + v).toArray(); arr.join();
+//// type-guard-class
+class Node3 { isLeaf(): this is Leaf { return this instanceof Leaf; } } class Leaf extends Node3 { value = 1 }
+const n: Node3 = new Leaf(); if (n.isLeaf()) n.value.toFixed();
+//// labeled-enum-map
+enum Op { Add = '+', Sub = '-' }
+const ops: { [key in Op]: (a: number, b: number) => number } = { [Op.Add]: (a, b) => a + b, [Op.Sub]: (a, b) => a - b };
+function apply(op: Op, a: number, b: number) { return ops[op](a, b); } apply(Op.Add, 1, 2).toFixed();
+const list = Object.values(Op).map(o => [o, ops[o](1, 1)] as const); for (const [o, v] of list) o + v.toFixed();
+//// optional-call-chain
+interface Plugin { name: string; hooks?: { init?(): Promise<void>; done?: () => number } }
+async function boot(ps: Plugin[]) { for (const p of ps) { await p.hooks?.init?.(); const n = p.hooks?.done?.() ?? 0; n.toFixed(); } return ps.map(p => p.name); }
+boot([{ name: 'a', hooks: { async init() {} } }]);
+//// nullable-field-class
+class Conn { private sock: { send(s: string): void } | null = null; open() { this.sock = { send() {} }; this.sock.send('a'); } send(s: string) { if (!this.sock) this.open(); this.sock!.send(s); } close() { this.sock = null; } get isOpen() { return this.sock !== null; } }
+new Conn().send('x');
+//// default-generic
+interface Paged<T = string, M = { total: number }> { items: T[]; meta: M }
+const a: Paged = { items: ['a'], meta: { total: 1 } }; const b: Paged<number, null> = { items: [1], meta: null };
+function empty<T = never>(): Paged<T> { return { items: [], meta: { total: 0 } }; } const c: Paged<boolean> = empty();
+//// recursion-tree
+interface TreeNode { name: string; children?: TreeNode[] }
+const flatten = (n: TreeNode, depth = 0): Array<[string, number]> => [[n.name, depth], ...(n.children ?? []).flatMap(c => flatten(c, depth + 1))];
+flatten({ name: 'a', children: [{ name: 'b' }] }).map(([n, d]) => n.repeat(d));
+//// tuple-array-literal-returns
+function entries(): Array<[string, 'on' | 'off']> { return Object.keys({ a: 1 }).map(k => [k, 'on']); }
+function entries2(): [string, 'on' | 'off'][] { return [['a', 'on'], ['b', 'off']]; }
+const m = new Map(entries()); m.get('a')?.toUpperCase();
+//// promise-tuple
+async function pair(): Promise<[string, number]> { return ['a', 1]; }
+async function f() { const [s, n] = await pair(); s.toUpperCase(); n.toFixed(); const [a, b] = await Promise.all([pair(), 'x' as const]); a[0].trim(); const c: 'x' = b; }
+//// sort-comparators
+type Key = 'name' | 'age'; interface P { name: string; age: number }
+const cmp: Record<Key, (a: P, b: P) => number> = { name: (a, b) => a.name.localeCompare(b.name), age: (a, b) => a.age - b.age };
+const sortBy = (ps: P[], keys: Key[]) => [...ps].sort((a, b) => keys.reduce((r, k) => r || cmp[k](a, b), 0)); sortBy([], ['name', 'age']);
+//// where-clause
+function where<T>(xs: T[], q: Partial<T>): T[] { return xs.filter(x => (Object.keys(q) as (keyof T)[]).every(k => x[k] === q[k])); }
+where([{ a: 1, b: 'x' }], { b: 'x' }).map(r => r.a.toFixed());
+//// event-literal
+type Evt = { type: 'click'; x: number } | { type: 'key'; key: string };
+const events: Evt[] = []; events.push({ type: 'click', x: 1 }, { type: 'key', key: 'a' });
+const e = { type: 'click' as const, x: 2 }; events.push(e);
+const clicks = events.filter((e): e is Extract<Evt, { type: 'click' }> => e.type === 'click'); clicks.map(c => c.x.toFixed());
+const xs = events.filter(e => e.type === 'click').map(e => e.x); xs.map(x => x.toFixed());
+//// error-result-class
+class Ok<T> { readonly ok = true; constructor(readonly value: T) {} } class Err2 { readonly ok = false; constructor(readonly reason: string) {} }
+function tryIt<T>(f: () => T): Ok<T> | Err2 { try { return new Ok(f()); } catch (e) { return new Err2(e instanceof Error ? e.message : 'x'); } }
+const r = tryIt(() => 1); if (r.ok) r.value.toFixed(); else r.reason.toUpperCase();
+//// const-enum-switch
+const enum Tok { Num, Plus }
+interface T { kind: Tok; text: string }
+function ev(ts: T[]) { let acc = 0; for (const t of ts) switch (t.kind) { case Tok.Num: acc += Number(t.text); break; case Tok.Plus: break; } return acc; }
+ev([{ kind: Tok.Num, text: '1' }]);
+//// numeric-literal-ranges
+type Die = 1 | 2 | 3 | 4 | 5 | 6; function roll(): Die { return (Math.floor(Math.random() * 6) + 1) as Die; }
+const rolls: Die[] = [1, 2, roll()]; const pair: [Die, Die] = [roll(), 6]; const bits: (0 | 1)[] = [0, 1, 1]; const signs: -1[] = [-1]; const t: [-1 | 1, number] = [-1, 0];
+//// vector-ops
+type Vec = readonly [number, number];
+const add = ([a, b]: Vec, [c, d]: Vec): Vec => [a + c, b + d]; const sum = [[1, 2] as Vec, [3, 4] as Vec].reduce(add, [0, 0]); sum[0].toFixed();
+const pts: Vec[] = [[0, 0], [1, 1]]; pts.map(p => add(p, [1, 1])).forEach(([x, y]) => x + y);
+const s2 = pts.reduce<[number, number]>(([a, b], [c, d]) => [a + c, b + d], [0, 0]); s2[1].toFixed();
+//// generic-keyed-store
+interface Schema { user: { name: string }; flag: boolean; pos: [number, number] }
+class KV<S> { private d: Partial<S> = {}; set<K extends keyof S>(k: K, v: S[K]) { this.d[k] = v; } get<K extends keyof S>(k: K): S[K] | undefined { return this.d[k]; } }
+const kv = new KV<Schema>(); kv.set('user', { name: 'a' }); kv.set('flag', true); kv.set('pos', [1, 2]); kv.get('user')?.name.toUpperCase();
+//// proxy-reflect
+const target = { a: 1 }; const p = new Proxy(target, { get(t, k, r) { return Reflect.get(t, k, r); }, set(t, k, v) { return Reflect.set(t, k, v); } }); p.a.toFixed();
+const keys = Reflect.ownKeys(target); keys.map(k => String(k));
+//// process-like
+type Task = { id: number; deps: number[] };
+function topo(tasks: Task[]): number[] { const byId = new Map(tasks.map(t => [t.id, t])); const seen = new Set<number>(); const out: number[] = []; const visit = (id: number) => { if (seen.has(id)) return; seen.add(id); byId.get(id)?.deps.forEach(visit); out.push(id); }; tasks.forEach(t => visit(t.id)); return out; }
+topo([{ id: 1, deps: [] }]);
+//// static-block-registry
+class Color { static readonly all = new Map<string, Color>(); static readonly Red = new Color('red'); static { Color.all.set('red', Color.Red); } private constructor(readonly name: string) {} static parse(s: string): Color | undefined { return Color.all.get(s); } }
+Color.parse('red')?.name.toUpperCase();
+//// getter-union
+class Lazy<T> { private v?: { value: T }; constructor(private f: () => T) {} get value(): T { return (this.v ??= { value: this.f() }).value; } }
+new Lazy(() => [1, 'a'] as [number, string]).value[1].toUpperCase();
+const lz: Lazy<[number, 'z']> = new Lazy(() => [1, 'z']);
+//// reduce-to-tuple
+const [evens, odds] = [1, 2, 3].reduce<[number[], number[]]>(([e, o], n) => n % 2 ? [e, [...o, n]] : [[...e, n], o], [[], []]); evens.map(x => x.toFixed()); odds.length;
+const r = [1].reduce((a, n): [number, string] => [a[0] + n, a[1]], [0, ''] as [number, string]); r[1].toUpperCase();
+//// keyed-remap
+type Handlers<E> = { [K in keyof E & string as `on${Capitalize<K>}`]?: (e: E[K]) => void };
+const h: Handlers<{ click: { x: number }; key: string }> = { onClick: e => e.x.toFixed(), onKey: k => k.toUpperCase() };
+//// optional-tuple-elements
+type Range = [start: number, end?: number];
+const f = ([s, e = s + 1]: Range) => e - s; f([1]); f([1, 2]); const rs: Range[] = [[1], [2, 3]]; rs.map(f);
+//// conditional-return-literal
+type Kind = 'even' | 'odd'; const kind = (n: number): Kind => n % 2 === 0 ? 'even' : 'odd';
+const tagged = [1, 2].map(n => ({ n, kind: kind(n) })); const by: Record<Kind, number[]> = { even: [], odd: [] }; for (const t of tagged) by[t.kind].push(t.n);
+const labelled: { n: number; k: Kind }[] = [1].map(n => ({ n, k: n ? 'even' : 'odd' }));
+const tup: [number, Kind][] = [1].map(n => [n, n ? 'even' : 'odd']);

@@ -168,8 +168,10 @@ internal static class ErrorReport
             return o.Get(name);
         }
 
+        int links = 0;
         for (JsObject? q = o; q is not null; q = q.Proto)
         {
+            Agent.Link(ref links);
             bool found = false;
             PropertyDescriptor d = default;
             if (q is not ProxyObject)

@@ -1,0 +1,210 @@
+//// cls-basic
+class Account { private balance = 0; constructor(readonly owner: string) {} deposit(n: number): this { this.balance += n; return this; } get total() { return this.balance; } }
+const a = new Account('ann').deposit(5).deposit(10);
+const t: number = a.total; const o: string = a.owner;
+//// cls-inherit
+abstract class Shape { abstract area(): number; describe(): string { return `${this.constructor.name} ${this.area().toFixed(2)}`; } }
+class Circle extends Shape { constructor(private r: number) { super(); } area() { return Math.PI * this.r ** 2; } }
+class Square extends Shape { constructor(private s: number) { super(); } override area() { return this.s * this.s; } }
+const shapes: Shape[] = [new Circle(1), new Square(2)];
+const total = shapes.reduce((sum, s) => sum + s.area(), 0);
+const biggest = shapes.sort((a, b) => b.area() - a.area())[0]; biggest?.describe().toUpperCase();
+//// cls-static
+class Id { private static next = 1; static create(): Id { return new Id(Id.next++); } private constructor(public readonly value: number) {} equals(o: Id) { return o.value === this.value; } }
+const x = Id.create(); const y = Id.create(); const same: boolean = x.equals(y);
+//// cls-generic
+class Stack<T> { #items: T[] = []; push(...x: T[]) { this.#items.push(...x); } pop(): T | undefined { return this.#items.pop(); } get size() { return this.#items.length; } *[Symbol.iterator]() { yield* this.#items; } }
+const s = new Stack<number>(); s.push(1, 2); const top: number | undefined = s.pop(); for (const n of s) n.toFixed(); const arr: number[] = [...s];
+//// cls-emitter
+type Events = { open: { id: number }; close: { reason: string } };
+class Emitter<E extends Record<string, unknown>> { private handlers: { [K in keyof E]?: ((p: E[K]) => void)[] } = {};
+  on<K extends keyof E>(name: K, h: (p: E[K]) => void) { (this.handlers[name] ??= []).push(h); }
+  emit<K extends keyof E>(name: K, payload: E[K]) { this.handlers[name]?.forEach(h => h(payload)); } }
+const e = new Emitter<Events>(); e.on('open', p => p.id.toFixed()); e.emit('close', { reason: 'done' });
+//// cls-iface
+interface Comparable<T> { compareTo(o: T): number }
+class Version implements Comparable<Version> { constructor(public major: number, public minor = 0) {} compareTo(o: Version) { return this.major - o.major || this.minor - o.minor; } toString() { return `${this.major}.${this.minor}`; } static parse(s: string) { const [a = 0, b = 0] = s.split('.').map(Number); return new Version(a, b); } }
+function max<T extends Comparable<T>>(xs: [T, ...T[]]): T { return xs.reduce((m, x) => x.compareTo(m) > 0 ? x : m); }
+const v = max([Version.parse('1.2'), new Version(2)]); const s: string = `${v}`; v.major.toFixed();
+//// cls-accessors
+class Temp { private c = 0; get celsius() { return this.c; } set celsius(v: number) { this.c = v; } get f(): number { return this.c * 9 / 5 + 32; } set f(v) { this.c = (v - 32) * 5 / 9; } }
+const t = new Temp(); t.f = 212; t.celsius += 1; t.celsius++;
+//// cls-this-type
+class Query { protected parts: string[] = []; where(c: string): this { this.parts.push(c); return this; } build() { return this.parts.join(' and '); } }
+class UserQuery extends Query { active() { return this.where('active'); } }
+const q: string = new UserQuery().where('a').active().build();
+//// cls-mixin
+type Ctor<T = {}> = new (...args: any[]) => T;
+function Timestamped<B extends Ctor>(Base: B) { return class extends Base { created = Date.now(); }; }
+class User { name = 'x'; }
+const TU = Timestamped(User); const u = new TU(); const n: string = u.name; const c: number = u.created;
+//// cls-error
+class HttpError extends Error { constructor(public status: number, message: string, options?: ErrorOptions) { super(message, options); this.name = 'HttpError'; } }
+function handle(e: unknown): string { if (e instanceof HttpError) return `${e.status} ${e.message}`; if (e instanceof Error) return e.message; return String(e); }
+try { throw new HttpError(404, 'nope', { cause: 'x' }); } catch (err) { handle(err); }
+//// cls-singleton
+class Registry { private static instance?: Registry; private map = new Map<string, () => unknown>(); static get(): Registry { return Registry.instance ??= new Registry(); }
+  register<T>(k: string, f: () => T): void { this.map.set(k, f); } resolve<T>(k: string): T { const f = this.map.get(k); if (!f) throw new Error(k); return f() as T; } }
+Registry.get().register('n', () => 1); const n: number = Registry.get().resolve<number>('n');
+//// union-narrow
+function area(s: { kind: 'circle'; r: number } | { kind: 'rect'; w: number; h: number }) { switch (s.kind) { case 'circle': return 3 * s.r * s.r; case 'rect': return s.w * s.h; default: { const x: never = s; return x; } } }
+const shape: Parameters<typeof area>[0] = { kind: 'circle', r: 1 }; area(shape);
+//// union-result
+type Result<T, E = Error> = { ok: true; value: T } | { ok: false; error: E };
+const ok = <T,>(value: T): Result<T, never> => ({ ok: true, value });
+const err = <E,>(error: E): Result<never, E> => ({ ok: false, error });
+function div(a: number, b: number): Result<number, string> { return b === 0 ? err('zero') : ok(a / b); }
+const r = div(1, 2); if (r.ok) r.value.toFixed(); else r.error.toUpperCase();
+if (!r.ok) throw new Error(r.error); r.value.toFixed();
+//// union-action
+type Action = { type: 'add'; item: string } | { type: 'remove'; index: number } | { type: 'clear' };
+function reduce(state: readonly string[], a: Action): string[] { switch (a.type) { case 'add': return [...state, a.item]; case 'remove': return state.filter((_, i) => i !== a.index); case 'clear': return []; } }
+const actions: Action[] = [{ type: 'add', item: 'a' }, { type: 'clear' }]; const out = actions.reduce(reduce, [] as string[]); out.length.toFixed();
+//// union-typeof
+function fmt(v: string | number | boolean | null | undefined | string[] | Date): string {
+  if (v == null) return ''; if (typeof v === 'string') return v.trim(); if (typeof v === 'number') return v.toFixed(1); if (typeof v === 'boolean') return v ? 'y' : 'n';
+  if (Array.isArray(v)) return v.join(); return v.toISOString(); }
+//// union-in
+interface Cat { meow(): void; lives: number } interface Dog { bark(): void }
+function speak(p: Cat | Dog) { if ('meow' in p) { p.meow(); p.lives.toFixed(); } else p.bark(); }
+//// union-guard
+interface Fish { swim(): void } interface Bird { fly(): void }
+const isFish = (p: Fish | Bird): p is Fish => 'swim' in p;
+declare const pets: (Fish | Bird)[];
+const fish: Fish[] = pets.filter(isFish); pets.find(isFish)?.swim(); if (pets.every(isFish)) pets.forEach(f => f.swim());
+//// union-inferred-guard
+const xs = [1, null, 2, undefined]; const ys: number[] = xs.filter(x => x != null); const zs: number[] = xs.filter((x): x is number => typeof x === 'number');
+const names = ['a', '', null].filter(Boolean); names.length.toFixed();
+const ws: string[] = ['a', undefined, 'b'].filter(x => x !== undefined);
+//// union-assert
+function assert(c: unknown, m?: string): asserts c { if (!c) throw new Error(m); }
+function assertDefined<T>(v: T, name: string): asserts v is NonNullable<T> { if (v === null || v === undefined) throw new Error(name); }
+declare const m: Map<string, { n: number }>; const a = m.get('a'); assert(a); a.n.toFixed(); const b = m.get('b'); assertDefined(b, 'b'); b.n.toFixed();
+//// union-never
+type Color = 'red' | 'green' | 'blue';
+function assertNever(x: never): never { throw new Error(String(x)); }
+function hex(c: Color): string { if (c === 'red') return '#f00'; else if (c === 'green') return '#0f0'; else if (c === 'blue') return '#00f'; else return assertNever(c); }
+const all: Color[] = ['red', 'green', 'blue']; all.map(hex).join(',');
+//// union-optional
+interface Order { id: string; customer?: { name: string; address?: { city?: string } }; tags?: string[]; notify?: (m: string) => void }
+function city(o?: Order): string { o?.notify?.('x'); const n = o?.tags?.length ?? 0; const first = o?.tags?.[0]?.toUpperCase(); return o?.customer?.address?.city ?? first ?? String(n); }
+function name(o: Order) { if (o.customer?.address?.city) return o.customer.address.city.toUpperCase() + o.customer.name; return o.customer && o.customer.name; }
+//// map-count
+function count(words: string[]): Map<string, number> { const m = new Map<string, number>(); for (const w of words) m.set(w, (m.get(w) ?? 0) + 1); return m; }
+const top = [...count(['a', 'b', 'a']).entries()].sort(([, a], [, b]) => b - a).slice(0, 3).map(([w, n]) => `${w}:${n}`);
+const s: string = top.join();
+//// map-group
+interface P { team: string; name: string; score: number }
+const ps: P[] = [{ team: 'a', name: 'x', score: 1 }];
+const g = new Map<string, P[]>(); for (const p of ps) { if (!g.has(p.team)) g.set(p.team, []); g.get(p.team)!.push(p); }
+const avg = Array.from(g, ([team, list]) => ({ team, avg: list.reduce((s, p) => s + p.score, 0) / list.length })); avg[0]?.team.toUpperCase();
+const obj = Object.fromEntries(g); obj['a']?.length.toFixed();
+//// map-inferred
+const m = new Map([['a', 1], ['b', 2]]); const k: string[] = Array.from(m.keys()); const v: number[] = [...m.values()];
+for (const [key, val] of m) { key.toUpperCase(); val.toFixed(); } m.forEach((val, key) => key + val.toFixed());
+const m2 = new Map(Object.entries({ x: true })); const b: boolean | undefined = m2.get('x');
+//// set-ops
+const a = new Set([1, 2, 3]); const b = new Set<number>(); b.add(2).add(5);
+const inter = [...a].filter(x => b.has(x)); const uni = new Set([...a, ...b]); const diff: Set<number> = new Set(Array.from(a).filter(x => !b.has(x)));
+const u = a.union(b); u.size.toFixed(); inter.length.toFixed(); uni.has(1); diff.delete(1);
+const uniq = <T,>(xs: readonly T[]): T[] => [...new Set(xs)]; const s: string[] = uniq(['a', 'a']);
+//// record-lookup
+type Status = 'new' | 'paid' | 'sent';
+const labels: Record<Status, string> = { new: 'New', paid: 'Paid', sent: 'Sent' };
+const colors: Record<Status, [number, number, number]> = { new: [0, 0, 0], paid: [1, 1, 1], sent: [2, 2, 2] };
+const next: Partial<Record<Status, Status>> = { new: 'paid', paid: 'sent' };
+for (const k of Object.keys(labels) as Status[]) { labels[k].toUpperCase(); next[k]?.toUpperCase(); const [r] = colors[k]; r.toFixed(); }
+for (const [k, v] of Object.entries(labels)) k + v.toUpperCase();
+//// record-counter
+const tally: Record<string, number> = {}; for (const c of 'hello') tally[c] = (tally[c] ?? 0) + 1;
+const best = Object.entries(tally).sort((a, b) => b[1] - a[1])[0]; if (best) { const [ch, n] = best; ch.toUpperCase(); n.toFixed(); }
+const sum = Object.values(tally).reduce((a, b) => a + b, 0); sum.toFixed();
+//// partial-update
+interface User { id: number; name: string; email: string; prefs: { dark: boolean; lang: string } }
+function update(u: User, patch: Partial<Omit<User, 'id'>>): User { return { ...u, ...patch }; }
+const u: User = { id: 1, name: 'a', email: 'e', prefs: { dark: true, lang: 'en' } };
+const v = update(u, { name: 'b' }); v.prefs.lang.toUpperCase(); update(v, { prefs: { ...v.prefs, dark: false } });
+//// pick-omit
+interface Item { id: string; title: string; price: number; stock: number }
+type Summary = Pick<Item, 'id' | 'title'>; type Draft = Omit<Item, 'id'>;
+const toSummary = ({ id, title }: Item): Summary => ({ id, title });
+const create = (d: Draft): Item => ({ id: Math.random().toString(36), ...d });
+const i = create({ title: 't', price: 1, stock: 0 }); const s = toSummary(i); s.title.toUpperCase();
+const ro: Readonly<Item> = i; const rq: Required<Partial<Item>> = ro; rq.price.toFixed();
+//// keyof-get
+function get<T, K extends keyof T>(o: T, k: K): T[K] { return o[k]; }
+function pluck<T, K extends keyof T>(xs: T[], k: K): T[K][] { return xs.map(x => x[k]); }
+function sortBy<T>(xs: T[], key: keyof T): T[] { return [...xs].sort((a, b) => a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0); }
+const people = [{ name: 'a', age: 1 }];
+const n: number = get(people[0]!, 'age'); const ns: string[] = pluck(people, 'name'); sortBy(people, 'age')[0]?.name.toUpperCase();
+function pick<T extends object, K extends keyof T>(o: T, ...keys: K[]): Pick<T, K> { const out = {} as Pick<T, K>; for (const k of keys) out[k] = o[k]; return out; }
+const p: { name: string } = pick(people[0]!, 'name');
+//// tuple-basic
+function minmax(xs: number[]): [min: number, max: number] { return [Math.min(...xs), Math.max(...xs)]; }
+const [lo, hi] = minmax([1, 2]); lo.toFixed(); hi.toFixed();
+const entries: [string, number][] = [['a', 1], ['b', 2]]; const obj = Object.fromEntries(entries); obj.a?.toFixed();
+const swap = <A, B>([a, b]: [A, B]): [B, A] => [b, a]; const [n, s] = swap(['x', 2]); n.toFixed(); s.toUpperCase();
+//// tuple-pairs-map
+const pairs = [1, 2, 3].map(n => [n, String(n)] as const); const m = new Map(pairs); m.get(1)?.toUpperCase();
+const pairs2 = ['a'].map((k): [string, number] => [k, k.length]); new Map(pairs2).get('a')?.toFixed();
+const m3 = new Map(['a', 'b'].map((k, i) => [k, i])); m3.get('a')?.toFixed();
+const o = Object.fromEntries(['a', 'b'].map(k => [k, 0])); o['a']?.toFixed();
+const o2 = Object.fromEntries(Object.entries({ a: 1 }).map(([k, v]) => [k, v * 2])); o2.a?.toFixed();
+//// tuple-rest
+type Cmd = [name: string, ...args: number[]];
+function run([name, ...args]: Cmd) { return name + args.reduce((a, b) => a + b, 0); }
+run(['add', 1, 2]); const c: Cmd = ['x']; run(c); const cmds: Cmd[] = [['a'], ['b', 1]]; cmds.forEach(run => run[0].toUpperCase());
+//// tuple-spread-call
+function add(a: number, b: number) { return a + b; }
+const args: [number, number] = [1, 2]; add(...args); const c = [3, 4] as const; add(...c);
+function call<A extends unknown[], R>(f: (...a: A) => R, ...a: A): R { return f(...a); }
+const r: number = call(add, 1, 2);
+//// tuple-state
+function useState<T>(init: T | (() => T)): [T, (v: T | ((p: T) => T)) => void] { let s = typeof init === 'function' ? (init as () => T)() : init; return [s, v => { s = typeof v === 'function' ? (v as (p: T) => T)(s) : v; }]; }
+const [count, setCount] = useState(0); setCount(c => c + 1); setCount(5); count.toFixed();
+const [mode, setMode] = useState<'a' | 'b'>('a'); setMode('b'); setMode(p => p === 'a' ? 'b' : 'a'); mode.toUpperCase();
+//// destructure-nested
+const cfg = { server: { host: 'h', ports: [80, 443] as const }, flags: undefined as { debug?: boolean } | undefined };
+const { server: { host, ports: [http, https = 1] }, flags: { debug = false } = {} } = cfg;
+host.toUpperCase(); http.toFixed(); https.toFixed(); const d: boolean = debug;
+//// destructure-params
+function f({ a, b = 'x', ...rest }: { a: number; b?: string; c?: boolean; d?: number }) { a.toFixed(); b.toUpperCase(); const c: boolean | undefined = rest.c; return rest; }
+f({ a: 1, c: true }).d?.toFixed();
+function g([x, y = 2]: number[] = []) { return (x ?? 0) + y; }
+for (const { id, tags = [] } of [{ id: 1 }, { id: 2, tags: ['a'] }]) { id.toFixed(); tags.join(); }
+//// destructure-union-array
+const [a, b] = Math.random() > 0.5 ? [1, 'x'] : [2, 'y']; a.toFixed(); b.toUpperCase();
+let [x, y] = [1, 2]; [x, y] = [y, x]; x.toFixed();
+const [p, q] = [{ n: 1 }, 'q'] as const; p.n.toFixed(); q.toUpperCase();
+//// callback-infer
+const nums = [3, 1, 2];
+const strs: string[] = nums.map(n => n.toFixed(2));
+const flat: number[] = nums.flatMap(n => n > 1 ? [n, n * 2] : []);
+const grouped = nums.reduce<Record<string, number[]>>((acc, n) => { (acc[n % 2 ? 'odd' : 'even'] ||= []).push(n); return acc; }, {});
+grouped['odd']?.length.toFixed();
+const chained = nums.filter(n => n > 0).map((n, i) => ({ n, i })).sort((a, b) => a.n - b.n).map(({ n }) => n).join('-');
+const idx = nums.findIndex(n => n === 2); const last = nums.findLast(n => n < 3); last?.toFixed(); idx.toFixed();
+//// callback-reduce-object
+const items = [{ cat: 'a', price: 2 }, { cat: 'b', price: 3 }];
+const byCat = items.reduce((acc, it) => { acc[it.cat] = (acc[it.cat] || 0) + it.price; return acc; }, {} as { [k: string]: number });
+byCat['a']?.toFixed();
+const stats = items.reduce((s, it) => ({ n: s.n + 1, sum: s.sum + it.price }), { n: 0, sum: 0 }); (stats.sum / stats.n).toFixed();
+const ids = items.reduce((set, it) => set.add(it.cat), new Set<string>()); ids.size.toFixed();
+const list = items.reduce<string[]>((a, b) => [...a, b.cat], []); list.join();
+const maxItem = items.reduce((a, b) => a.price > b.price ? a : b); maxItem.cat.toUpperCase();
+//// callback-compose
+type Fn<A, B> = (a: A) => B;
+const compose = <A, B, C>(f: Fn<B, C>, g: Fn<A, B>): Fn<A, C> => a => f(g(a));
+const pipe = <T,>(...fs: ((x: T) => T)[]) => (x: T) => fs.reduce((v, f) => f(v), x);
+const len = compose((n: number) => n * 2, (s: string) => s.length); const n: number = len('ab');
+const inc = pipe<number>(x => x + 1, x => x * 2); inc(1).toFixed();
+//// callback-debounce
+function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void { let t: ReturnType<typeof setTimeout> | undefined; return (...args) => { if (t !== undefined) clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
+const d = debounce((s: string, n: number) => s + n, 10); d('a', 1);
+function memo<A extends string | number, R>(fn: (a: A) => R): (a: A) => R { const cache = new Map<A, R>(); return a => { const hit = cache.get(a); if (hit !== undefined) return hit; const r = fn(a); cache.set(a, r); return r; }; }
+const fib: (n: number) => number = memo((n: number): number => n < 2 ? n : fib(n - 1) + fib(n - 2)); fib(10).toFixed();
+//// callback-this
+interface Btn { label: string; onClick(this: Btn, e: { x: number }): void }
+const b: Btn = { label: 'go', onClick(e) { this.label.toUpperCase(); e.x.toFixed(); } };
+const handlers: { [k: string]: (e: string) => void } = { a: e => e.toUpperCase(), b(e) { e.trim(); } };
+const table: Record<string, (a: number, b: number) => number> = { add: (a, b) => a + b, mul: (a, b) => a * b }; table['add']?.(1, 2).toFixed();

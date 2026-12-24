@@ -96,7 +96,8 @@ public sealed class OpenConditionalTests(ITestOutputHelper output)
 
     [Theory]
     // the branches built later must still see every mapping made on the way
-    [InlineData("type D<X> = X extends string ? X[] : never;\ntype Wrap<Y> = D<Y>;\ndeclare function f<U>(u: U): Wrap<U>;\ndeclare const k: 'a' | 'b';\nconst r = f(k);", "r", "\"a\"[] | \"b\"[]")]
+    // (union members print in the order the shared universe first made them, so the literals here appear in no other test)
+    [InlineData("type D<X> = X extends string ? X[] : never;\ntype Wrap<Y> = D<Y>;\ndeclare function f<U>(u: U): Wrap<U>;\ndeclare const k: 'open1' | 'open2';\nconst r = f(k);", "r", "\"open1\"[] | \"open2\"[]")]
     [InlineData("type R<T, E> = T extends Promise<infer V> ? [V, E] : [T, E];\ntype S<A> = R<Promise<A[]>, A>;\ndeclare function g<B>(b: B): S<B>;\nconst r = g(1);", "r", "[number[], number]")]
     [InlineData("type El<T> = T extends (infer U)[] ? El<U> : T;\ntype Of<A> = El<A[]>;\ndeclare function g<B>(b: B): Of<B>;\nconst r = g([['s']]);", "r", "string")]
     [InlineData("type Boxed<T> = { [K in keyof T]: T[K] extends string ? { s: T[K] } : { n: T[K] } };\ndeclare function b<T>(t: T): Boxed<T>;\nconst r = b({ a: 'x' }).a.s;", "r", "string")]

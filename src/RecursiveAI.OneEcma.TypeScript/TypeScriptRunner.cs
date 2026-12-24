@@ -9,7 +9,6 @@ using ReportSeverity = RecursiveAI.OneEcma.Diagnostics.Severity;
 using Statement = RecursiveAI.OneEcma.TypeScript.Syntax.Statement;
 using TsParser = RecursiveAI.OneEcma.TypeScript.Syntax.Parser;
 using ImportDeclaration = RecursiveAI.OneEcma.TypeScript.Syntax.ImportDeclaration;
-using TsDiagnostic = RecursiveAI.OneEcma.TypeScript.Syntax.Diagnostic;
 
 namespace RecursiveAI.OneEcma.TypeScript;
 
@@ -42,7 +41,7 @@ public sealed class TypeScriptRunnerOptions
     public bool EnforceAccess { get; set; }
 
     /// <summary>Where imported modules come from. Without it, imports go to the engine host's own module loading.</summary>
-    public IModuleHost? Modules { get; set; }
+    public IModuleSources? Modules { get; set; }
 
     /// <summary>The type universe to check in, to share one between runners. Default: a new one, built when first needed.</summary>
     public TypeUniverse? Universe { get; set; }
@@ -143,7 +142,7 @@ public sealed class TypeScriptRunner
     private readonly TypeScriptRunnerOptions _options;
     private readonly LoweringOptions _lowering;
     private readonly Dictionary<string, CheckedModule> _checked = new(StringComparer.Ordinal);
-    private readonly List<(string Path, TsDiagnostic Diagnostic)> _typeErrors = [];
+    private readonly List<(string Path, TypeScriptDiagnostic Diagnostic)> _typeErrors = [];
     private TypeUniverse? _universe;
     private ReplEnvironment? _repl;
     private List<Report> _reports = [];
@@ -155,7 +154,7 @@ public sealed class TypeScriptRunner
     public TypeScriptRunner(TypeScriptRunnerOptions? options = null)
     {
         _options = options ?? new TypeScriptRunnerOptions();
-        _lowering = new LoweringOptions { AccessGuards = _options.EnforceAccess, AllowTypeErrors = _options.TypeCheck != TypeCheckMode.Require };
+        _lowering = new LoweringOptions { EnforceAccess = _options.EnforceAccess, AllowTypeErrors = _options.TypeCheck != TypeCheckMode.Require };
         _universe = _options.Universe;
 
         var engine = new ScriptEngineOptions();
@@ -250,7 +249,7 @@ public sealed class TypeScriptRunner
     /// <exception cref="InvalidOperationException">The runner has no <see cref="TypeScriptRunnerOptions.Modules"/>.</exception>
     public TypeScriptResult Check(string path, CancellationToken cancellationToken = default)
     {
-        IModuleHost modules = RequireModules();
+        IModuleSources modules = RequireModules();
         ProgramResult program = ProgramChecker.Check(Universe, modules, [Entry(modules, path)], cancellationToken: cancellationToken);
         var reports = new List<Report>();
         var sources = new Dictionary<string, SourceText>(StringComparer.Ordinal);
@@ -302,10 +301,10 @@ public sealed class TypeScriptRunner
     private TypeScriptResult Result(JsValue value, IReadOnlyList<CellDeclaration> declarations) =>
         new(value, _reports, new Dictionary<string, CheckedModule>(_checked, StringComparer.Ordinal), declarations);
 
-    private IModuleHost RequireModules() =>
+    private IModuleSources RequireModules() =>
         _options.Modules ?? throw new InvalidOperationException("Set TypeScriptRunnerOptions.Modules to load modules.");
 
-    private static string Entry(IModuleHost modules, string path)
+    private static string Entry(IModuleSources modules, string path)
     {
         ArgumentNullException.ThrowIfNull(path);
         return !modules.TryGetSource(path, out _) && modules.TryResolve("", path, out string resolved) ? resolved : path;
@@ -313,7 +312,7 @@ public sealed class TypeScriptRunner
 
     private string PrepareModule(string path, CancellationToken token)
     {
-        IModuleHost modules = RequireModules();
+        IModuleSources modules = RequireModules();
         string entry = Entry(modules, path);
         Begin(null, token);
 
@@ -364,7 +363,7 @@ public sealed class TypeScriptRunner
         var found = cell.Diagnostics.Select(d => (fileName, d, cell.Module.File.Diagnostics.Contains(d))).ToList();
         Gate(found.Select(f => (f.fileName, text, f.d, f.Item3)));
 
-        LoweredProgram lowered = Lower(() => TsLowering.LowerCell(cell, null, null, _lowering), text);
+        LoweredProgram lowered = Lower(() => TsLowering.LowerCell(cell, _lowering), text);
         try
         {
             JsValue promise = body
@@ -393,7 +392,11 @@ public sealed class TypeScriptRunner
         {
             return lower();
         }
-        catch (Exception e) when (e is LoweringException or ArgumentException)
+        catch (LoweringException e)
+        {
+            throw new TypeScriptException([new Report("SyntaxError", e.Code, e.Message, source, new Span(e.Span.Start, e.Span.End))]);
+        }
+        catch (ArgumentException e)
         {
             throw new TypeScriptException([new Report("SyntaxError", "lowering", e.Message, source, new Span(0, 0))]);
         }
@@ -403,9 +406,9 @@ public sealed class TypeScriptRunner
 
     private ProgramResult CheckGraph(IReadOnlyList<string> entries)
     {
-        IModuleHost modules = RequireModules();
+        IModuleSources modules = RequireModules();
         ProgramResult program = ProgramChecker.Check(Universe, modules, entries, null, _options.TypeCheck != TypeCheckMode.Skip, _token);
-        var found = new List<(string, SourceText, TsDiagnostic, bool)>();
+        var found = new List<(string, SourceText, TypeScriptDiagnostic, bool)>();
         var sources = new Dictionary<string, SourceText>(StringComparer.Ordinal);
         foreach (var (path, module) in program.Modules)
         {
@@ -434,14 +437,14 @@ public sealed class TypeScriptRunner
     }
 
     /// <summary>Throws when what was found forbids running; otherwise keeps and passes on the warnings.</summary>
-    private void Gate(IEnumerable<(string Path, SourceText Source, TsDiagnostic Diagnostic, bool Syntax)> found)
+    private void Gate(IEnumerable<(string Path, SourceText Source, TypeScriptDiagnostic Diagnostic, bool Syntax)> found)
     {
         bool require = _options.TypeCheck == TypeCheckMode.Require;
         bool blocked = false;
         var reports = new List<Report>();
         foreach (var (path, source, d, syntax) in found)
         {
-            bool stops = d.Severity == Syntax.Severity.Error && ((syntax && TsLowering.PreventsRunning(d)) || require);
+            bool stops = d.Severity == Severity.Error && ((syntax && TsLowering.PreventsRunning(d)) || require);
             blocked |= stops;
             reports.Add(Convert(source, d, syntax, stops ? ReportSeverity.Error : ReportSeverity.Warning));
             _typeErrors.Add((path, d));
@@ -461,7 +464,7 @@ public sealed class TypeScriptRunner
         }
     }
 
-    private static Report Convert(SourceText source, TsDiagnostic d, bool syntax, ReportSeverity severity)
+    private static Report Convert(SourceText source, TypeScriptDiagnostic d, bool syntax, ReportSeverity severity)
     {
         int start = Math.Clamp(d.Span.Start, 0, source.Text.Length);
         int end = Math.Clamp(d.Span.End, start, source.Text.Length);
@@ -523,7 +526,7 @@ public sealed class TypeScriptRunner
                 module = _checked[path];
             }
 
-            lowered = Lower(() => TsLowering.LowerModule(module, null, _lowering), new SourceText(text, path));
+            lowered = Lower(() => TsLowering.LowerModule(module, _lowering), new SourceText(text, path));
         }
         catch (TypeScriptException e)
         {

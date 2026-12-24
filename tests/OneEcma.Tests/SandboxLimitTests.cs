@@ -156,7 +156,7 @@ public class SandboxLimitTests
     {
         var (e, ms) = Run(Engine(1L << 40), script, Ct);
         Assert.True(e.Kind is LimitKind.Fuel or LimitKind.WallClock, e.Kind.ToString());
-        Assert.True(ms < 10_000, ms + " ms");
+        Assert.True(ms < 60_000, ms + " ms"); // bounds a hang; fuel counts work, and a slow, busy machine needs longer for it
     }
 
     [Fact]

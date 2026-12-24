@@ -123,8 +123,10 @@ internal static class Errors
     internal static string Header(JsObject e)
     {
         string name = "Error";
+        int links = 0;
         for (JsObject? q = e; q is not null; q = q.Proto)
         {
+            Agent.Link(ref links);
             int ns = q.Shape.Lookup("name", out PropFlags nf);
             if (ns >= 0)
             {

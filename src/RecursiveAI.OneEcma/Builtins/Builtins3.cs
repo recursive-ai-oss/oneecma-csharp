@@ -17,6 +17,7 @@ internal sealed class ForInState
     private Shape? _shape;
     private List<string>? _vanished;
     private int _pos;
+    private int _links; // prototypes the walk has moved to or looked over (Agent.Link)
 
     /// <summary>The key list of an earlier walk, empty, for the next one that needs a list.</summary>
     private List<PropertyKey>? _spareKeys;
@@ -36,6 +37,7 @@ internal sealed class ForInState
         ForInState state = ag.SpareForIn ?? new ForInState();
         ag.SpareForIn = null;
         state._current = o;
+        state._links = 0;
         return state;
     }
 
@@ -84,6 +86,14 @@ internal sealed class ForInState
                 }
 
                 _pos = 0;
+
+                // Listing the keys of a large object takes time in proportion to their number, and a loop left at once by break
+                // would otherwise pay one step for it.
+                int count = _plain?.Length ?? _keys!.Count;
+                if (count >= Agent.LongTextChars)
+                {
+                    Agent.ChargeText(count >> 4);
+                }
             }
 
             while (_pos < (_plain?.Length ?? _keys!.Count))
@@ -122,8 +132,10 @@ internal sealed class ForInState
                 // 14.7.5.9: a key of this object hides the same key further up, whether or not it is enumerable. When nothing further up
                 // has an enumerable key (Object.prototype never does) there is nothing to hide, so the set is skipped and the walk ends.
                 bool more = false;
+                int links = 0;
                 for (JsObject? p = next; p is not null; p = p.GetPrototypeOf())
                 {
+                    Agent.Link(ref links);
                     if (!p.HasNoEnumerableStringKeys())
                     {
                         more = true;
@@ -152,6 +164,7 @@ internal sealed class ForInState
             }
 
             _current = next;
+            Agent.Link(ref _links);
             if (_keys is { Capacity: <= MaxSpareKeys })
             {
                 _keys.Clear();

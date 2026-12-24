@@ -741,36 +741,42 @@ internal static class RepairRulebook
 
     private static int TypePrimary(RepairContext c, int j)
     {
-        Token t = c.At(j);
-        switch (t.Type)
+        // A loop, not recursion: "keyof keyof ..." and "() => () => ..." are as long as the source makes them.
+        while (true)
         {
-            case TokenType.Identifier when t.Text is "keyof" or "typeof" or "readonly" or "unique" or "infer":
-                return TypePrimary(c, j + 1);
-            case TokenType.Identifier or TokenType.Null or TokenType.Void or TokenType.This or TokenType.True or TokenType.False
-                or TokenType.Number or TokenType.String:
-                j++;
-                while (c.At(j).Type == TokenType.Dot && c.At(j + 1).Type == TokenType.Identifier)
-                {
-                    j += 2;
-                }
-
-                return j;
-            case TokenType.Minus when c.At(j + 1).Type == TokenType.Number:
-                return j + 2;
-            case TokenType.LBrace or TokenType.LBracket:
-                return c.Match[j] > j ? c.Match[j] + 1 : -1;
-            case TokenType.LParen:
-                {
-                    if (c.Match[j] < 0 || c.At(c.Match[j] + 1).Type != TokenType.Arrow)
+            Token t = c.At(j);
+            switch (t.Type)
+            {
+                case TokenType.Identifier when t.Text is "keyof" or "typeof" or "readonly" or "unique" or "infer":
+                    j++;
+                    continue;
+                case TokenType.Identifier or TokenType.Null or TokenType.Void or TokenType.This or TokenType.True or TokenType.False
+                    or TokenType.Number or TokenType.String:
+                    j++;
+                    while (c.At(j).Type == TokenType.Dot && c.At(j + 1).Type == TokenType.Identifier)
                     {
-                        return -1;
+                        j += 2;
                     }
 
-                    return TypePrimary(c, c.Match[j] + 2);
-                }
+                    return j;
+                case TokenType.Minus when c.At(j + 1).Type == TokenType.Number:
+                    return j + 2;
+                case TokenType.LBrace or TokenType.LBracket:
+                    return c.Match[j] > j ? c.Match[j] + 1 : -1;
+                case TokenType.LParen:
+                    {
+                        if (c.Match[j] < 0 || c.At(c.Match[j] + 1).Type != TokenType.Arrow)
+                        {
+                            return -1;
+                        }
 
-            default:
-                return -1;
+                        j = c.Match[j] + 2;
+                        continue;
+                    }
+
+                default:
+                    return -1;
+            }
         }
     }
 

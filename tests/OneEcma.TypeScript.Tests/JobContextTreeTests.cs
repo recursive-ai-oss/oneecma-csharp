@@ -25,7 +25,7 @@ public sealed class JobContextTreeTests
     {
         private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
         private readonly Dictionary<SourceText, string> _owners = new(ReferenceEqualityComparer.Instance);
-        private readonly Checking.InMemoryModuleHost _checkHost;
+        private readonly Checking.InMemoryModuleSources _checkHost;
         private readonly ReplEnvironment _repl;
         private readonly ScriptEngine _engine;
         internal readonly List<string> Used = [];
@@ -33,7 +33,7 @@ public sealed class JobContextTreeTests
         internal World(string narrow)
         {
             var files = new Dictionary<string, string> { ["b.ts"] = Broad, ["n.ts"] = narrow };
-            _checkHost = new Checking.InMemoryModuleHost(files);
+            _checkHost = new Checking.InMemoryModuleSources(files);
             CheckResultOk(ProgramChecker.Check(C.Universe, _checkHost, files.Keys, cancellationToken: Ct), out var modules);
             _engine = new ScriptEngine(new ScriptEngineOptions
             {
@@ -58,7 +58,7 @@ public sealed class JobContextTreeTests
             modules = new EngineModules();
             foreach (var (path, module) in result.Modules)
             {
-                var lowered = TsLowering.LowerModule(module, _checkHost);
+                var lowered = TsLowering.LowerModule(module, new LoweringOptions { EnforceAccess = false, Modules = _checkHost });
                 _owners.Add(lowered.Source, path[..1]);
                 modules.Add(path, lowered.Program, lowered.Source);
             }
@@ -74,7 +74,7 @@ public sealed class JobContextTreeTests
         {
             var cell = _repl.CheckCell(source, "cell.ts", Ct);
             Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
-            var lowered = TsLowering.LowerCell(cell, _checkHost);
+            var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false, Modules = _checkHost });
             _owners.Add(lowered.Source, owner);
             JsValue promise = _engine.EvaluateCell(lowered.Program, lowered.Source, Ct);
             _repl.Commit(cell);

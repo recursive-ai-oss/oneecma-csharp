@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Globalization;
 using RecursiveAI.OneEcma.Diagnostics;
 
@@ -536,6 +537,8 @@ public sealed partial class ScriptEngine
 
             OpCodec.Write(rec, kind, a);
             rec.InHostFn = false;
+            JsException? failed = null;
+            JsLimitException? limited = null;
             try
             {
                 JsValue v = Raw(kind, a, token);
@@ -543,19 +546,28 @@ public sealed partial class ScriptEngine
                 Cross(kind, v);
                 return v;
             }
-            catch (JsException e)
+            // Noted and written in the finally block, not caught and thrown again: a callback can nest (see Unwind).
+            catch (Exception e) when (Unwind.Note(e, ref failed))
             {
-                rec.WriteCallbackEnd(true);
-                rec.LastCallbackError = e;
-                throw;
+                throw; // the filter declines: never reached
             }
-            catch (JsLimitException) when (_agent.BudgetsUsed)
+            catch (Exception e) when (_agent.BudgetsUsed && Unwind.Note(e, ref limited))
             {
-                rec.WriteCallbackLimit();
-                throw;
+                throw; // the filter declines: never reached
             }
             finally
             {
+                if (failed is not null)
+                {
+                    rec.WriteCallbackEnd(true);
+                    rec.LastCallbackError = failed;
+                }
+
+                if (limited is not null)
+                {
+                    rec.WriteCallbackLimit();
+                }
+
                 rec.InHostFn = true;
             }
         }
@@ -569,6 +581,9 @@ public sealed partial class ScriptEngine
         });
         bool continuation = _inHostContinuation;
         _inHostContinuation = false;
+        JsException? thrown = null;
+        JsLimitException? limit = null;
+        OperationCanceledException? cancelled = null;
         try
         {
             JsValue value = Raw(kind, a, token);
@@ -577,24 +592,34 @@ public sealed partial class ScriptEngine
             TrackEntryPromise(index, value);
             return value;
         }
-        catch (JsException e)
+        catch (Exception e) when (Unwind.Note(e, ref thrown))
         {
-            EndEntry(e.Report?.Headline ?? e.Message);
-            Explain(e, index);
-            throw;
+            throw; // the filter declines: never reached
         }
-        catch (JsLimitException e)
+        catch (Exception e) when (Unwind.Note(e, ref limit))
         {
-            EndEntry(e.Message);
-            throw;
+            throw; // the filter declines: never reached
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (Unwind.Note(e, ref cancelled))
         {
-            EndEntry("cancelled");
-            throw;
+            throw; // the filter declines: never reached
         }
         finally
         {
+            if (thrown is not null)
+            {
+                EndEntry(thrown.Report?.Headline ?? thrown.Message);
+                Explain(thrown, index);
+            }
+            else if (limit is not null)
+            {
+                EndEntry(limit.Message);
+            }
+            else if (cancelled is not null)
+            {
+                EndEntry("cancelled");
+            }
+
             _inHostContinuation = continuation;
         }
     }
@@ -668,6 +693,7 @@ public sealed partial class ScriptEngine
 
         JsValue v = default;
         JsException? thrown = null;
+        JsLimitException? limited = null;
         rec.LiveDepth--;
         try
         {
@@ -677,20 +703,26 @@ public sealed partial class ScriptEngine
         {
             thrown = e;
         }
-        catch (JsLimitException) when (rec.Reader!.Peek == LogTag.CallbackEnd)
+        catch (JsLimitException e) when (rec.Reader!.Peek == LogTag.CallbackEnd)
         {
-            rec.Reader.Tag();
+            limited = e;
+        }
+        finally
+        {
+            rec.LiveDepth++;
+        }
+
+        if (limited is not null)
+        {
+            rec.Reader!.Tag();
             if (rec.Reader.Next() != 2)
             {
                 rec.Divergence ??= "an operation hit a limit where the recorded run did not";
                 throw new ReplayDivergedException(rec.Divergence);
             }
 
-            throw;
-        }
-        finally
-        {
-            rec.LiveDepth++;
+            // Thrown from here, not from the catch block, so that nested callbacks unwind one at a time (see Unwind).
+            ExceptionDispatchInfo.Throw(limited);
         }
 
         rec.CheckEnd(thrown is not null);
@@ -785,11 +817,20 @@ public sealed partial class ScriptEngine
         return true;
     }
 
+    private const int MaxUnbilledLinks = 1000;
+
     private static (bool Found, JsValue Value) ReadOrdinaryData(JsObject target, string name)
     {
         PropertyKey key = name;
+        // This read is not billed (a replay need not make it), so it leaves a long chain to Get, which is.
+        int links = 0;
         for (JsObject? o = target; o is not null; o = o.Shape.Proto)
         {
+            if (++links > MaxUnbilledLinks)
+            {
+                return (false, default);
+            }
+
             // Only types whose own-property lookup is the ordinary one and runs nothing.
             Type t = o.GetType();
             if (t != typeof(JsObject) && t != typeof(JsHostObject) && t != typeof(JsArray) && t != typeof(ObjectPrototypeObject))

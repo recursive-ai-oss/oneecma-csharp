@@ -62,7 +62,16 @@ public sealed partial class Parser
         while (names.Count < MaxNameParts && Eat("."));
 
         bool ambient = _ambient || (mods & Modifiers.Declare) != 0;
+
+        // each part after the first is a level of the tree
+        int outer = _chain;
+        for (int i = 1; i < names.Count; i++)
+        {
+            Link();
+        }
+
         var body = ParseNamespaceBody(ambient);
+        _chain = outer;
         var result = new NamespaceDeclaration { Name = names[^1].Name, Body = body };
         for (int i = names.Count - 1; i > 0; i--)
         {

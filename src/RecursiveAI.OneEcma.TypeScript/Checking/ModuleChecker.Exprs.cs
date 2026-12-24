@@ -25,39 +25,41 @@ internal sealed partial class ModuleChecker
     internal TypeSymbol CheckExpr(Expression e, TypeSymbol? ctxType)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        CheckCancellation.Poll();
         TypeSymbol t = e switch
         {
             Identifier id => CheckIdentifier(id),
             LiteralExpression l => CheckLiteral(l),
-            TemplateExpression te => CheckTemplate(te),
+            TemplateExpression te => CheckTemplate(te, ctxType),
             TaggedTemplateExpression tt => CheckTagged(tt),
             ArrayLiteral al => CheckArrayLiteral(al, ctxType),
             ObjectLiteral ol => CheckObjectLiteral(ol, ctxType),
             FunctionExpression fe => CheckFunctionExpr(fe, ctxType),
             ArrowFunction af => CheckArrow(af, ctxType),
             ClassExpression ce => CheckClassExpr(ce),
+            UnaryExpression { Operator: "!" } not => CheckChain(not, ctxType),
             UnaryExpression u => CheckUnary(u, ctxType),
             UpdateExpression up => CheckUpdate(up),
             BinaryExpression b => CheckBinary(b, ctxType),
             AssignmentExpression a => CheckAssignment(a),
-            ConditionalExpression c => CheckConditional(c, ctxType),
+            ConditionalExpression c => CheckChain(c, ctxType),
             CallExpression call => CheckCall(call, ctxType),
             NewExpression n => CheckNew(n, ctxType),
             MemberExpression m => CheckMember(m),
             ElementAccessExpression ea => CheckElementAccess(ea),
             SequenceExpression s => CheckSequence(s),
-            YieldExpression y => CheckYield(y),
+            YieldExpression y => CheckYield(y, ctxType),
             AwaitExpression aw => CheckAwait(aw, ctxType),
             ThisExpression th => CheckThis(th),
             SuperExpression su => _ctx.SuperInstance ?? Unsupported("`super` outside a class or object", su),
             MetaProperty mp => CheckMeta(mp),
             ImportCall ic => CheckImportCall(ic),
-            ParenthesizedExpression p => CheckExpr(p.Expression, ctxType),
+            ParenthesizedExpression p => CheckChain(p, ctxType),
             AsExpression asx => CheckAs(asx),
             SatisfiesExpression sx => CheckSatisfies(sx),
             NonNullExpression nn => CheckNonNull(nn),
             TypeAssertionExpression ta => CheckTypeAssertion(ta),
-            InstantiationExpression ie => Unsupported("Instantiation expressions", ie),
+            InstantiationExpression ie => CheckInstantiation(ie),
             SpreadElement sp => Unsupported("Spread outside an array, call or object literal", sp),
             PrivateIdentifier pi => Unsupported("Bare private name", pi),
             ErrorExpression => Store.Error,
@@ -120,6 +122,12 @@ internal sealed partial class ModuleChecker
 
         if (_ctx.Flow.Narrowed.TryGetValue(SymKey(sym), out var narrowed))
         {
+            // a destructured name tested for itself can still be narrowed by what its siblings have said since
+            if (NarrowedThroughSource(sym) is { } through && Store.Constituents(narrowed).Where(c => Store.IsAssignable(c, through)).ToList() is { Count: > 0 } both)
+            {
+                return Store.Union(both);
+            }
+
             return narrowed;
         }
 
@@ -215,11 +223,13 @@ internal sealed partial class ModuleChecker
         return Store.Error;
     }
 
-    private TypeSymbol CheckTemplate(TemplateExpression te)
+    private TypeSymbol CheckTemplate(TemplateExpression te, TypeSymbol? ctxType)
     {
+        var parts = new List<TypeSymbol>(te.Expressions.Count);
         foreach (var x in te.Expressions)
         {
             var t = CheckExpr(x, null);
+            parts.Add(t);
             if (t.Kind == TypeKind.Symbol)
             {
                 Err("TS2731", "Implicit conversion of a 'symbol' to a 'string' will fail at runtime.", x);
@@ -227,8 +237,22 @@ internal sealed partial class ModuleChecker
         }
 
         // with nothing substituted it is a string literal like any other
-        return te.Expressions.Count == 0 && te.Quasis is [{ Cooked: { } text }] ? Store.Literal(text, fresh: true) : Store.String;
+        if (te.Expressions.Count == 0 && te.Quasis is [{ Cooked: { } text }])
+        {
+            return Store.Literal(text, fresh: true);
+        }
+
+        // where a literal or template type is asked for, the template keeps its shape
+        if ((_ctx.InConstContext || PreserveLit(ctxType)) && te.Quasis.All(q => q.Cooked is not null) && parts.All(FitsTemplate))
+        {
+            return Store.TemplateType(te.Quasis.Select(q => q.Cooked!).ToList(), parts.Select(Store.Regular).ToList());
+        }
+
+        return Store.String;
     }
+
+    private bool FitsTemplate(TypeSymbol t) => Store.Constituents(t).All(x => x.IsLiteral
+        || x.Kind is TypeKind.String or TypeKind.Number or TypeKind.BigInt or TypeKind.Null or TypeKind.Undefined or TypeKind.TemplateLiteral);
 
     private TypeSymbol CheckTagged(TaggedTemplateExpression tt)
     {
@@ -267,6 +291,7 @@ internal sealed partial class ModuleChecker
         TypeSymbol? ctxElem = ctxType is null ? null : ContextualElementType(ctxType);
         var types = new List<TypeSymbol>();
         var infos = new List<TupleElementInfo>();
+        var keepLit = new List<bool>();
         bool anySpreadNonTuple = false;
         for (int i = 0; i < al.Elements.Count; i++)
         {
@@ -275,6 +300,7 @@ internal sealed partial class ModuleChecker
             {
                 types.Add(Store.Undefined);
                 infos.Add(new TupleElementInfo(null, false, false));
+                keepLit.Add(false);
                 continue;
             }
 
@@ -287,12 +313,14 @@ internal sealed partial class ModuleChecker
                     {
                         types.Add(st.Types[k]);
                         infos.Add(st.TupleElements[k]);
+                        keepLit.Add(false);
                     }
                 }
                 else if (st.Kind == TypeKind.Any || st.IsError)
                 {
                     types.Add(st);
                     infos.Add(new TupleElementInfo(null, false, true));
+                    keepLit.Add(false);
                     anySpreadNonTuple = true;
                 }
                 else
@@ -306,14 +334,21 @@ internal sealed partial class ModuleChecker
 
                     types.Add(elem);
                     infos.Add(new TupleElementInfo(null, false, true));
+                    keepLit.Add(false);
                     anySpreadNonTuple = true;
                 }
 
                 continue;
             }
 
-            TypeSymbol? ec = ctxTuple is not null && i < ctxTuple.Types.Count ? (ctxTuple.TupleElements[i].IsVariadic ? null : ctxTuple.Types[i]) : ctxElem;
+            var slots = ctxTuple is null ? null : TupleSlots(ctxCons!, types.Count);
+            // one tuple alone says what each position is; several members of a union are all asked
+            TypeSymbol? ec = slots is null ? ctxElem
+                : Store.Constituents(ctxCons!).Count(x => x.Kind == TypeKind.Tuple || TypeStore.IsArrayReference(x) || x.Kind == TypeKind.Interface && x.NumberIndex is not null) > 1
+                    ? Store.Union(slots.Where(x => !x.Variadic).Select(x => x.Type))
+                    : i < ctxTuple!.Types.Count ? (ctxTuple.TupleElements[i].IsVariadic ? null : ctxTuple.Types[i]) : ctxElem;
             var t = CheckExpr(el, ec);
+            keepLit.Add(slots is not null && slots.Any(x => x.Variadic ? x.Type.Constraint is { } vc && ContextualElementType(vc) is { } ve && AsksForPrimitive(ve) : PreserveLit(x.Type)));
             types.Add(t);
             infos.Add(new TupleElementInfo(null, false, false));
         }
@@ -321,7 +356,7 @@ internal sealed partial class ModuleChecker
         bool asTuple = ctxTuple is not null || isConst;
         if (asTuple && !anySpreadNonTuple)
         {
-            var elems = types.Select(t => isConst ? Store.Regular(t) : (PreserveLit(ctxTuple is not null ? null : null) ? t : TupleElementWiden(t, ctxTuple))).ToList();
+            var elems = types.Select((t, i) => isConst || keepLit[i] ? Store.Regular(t) : Store.Widen(t)).ToList();
             return Store.Tuple(elems, infos, isConst);
         }
 
@@ -331,14 +366,53 @@ internal sealed partial class ModuleChecker
         }
 
         bool keep = ctxElem is not null && PreserveLit(ctxElem);
-        var all = types.Select(t => keep ? Store.Regular(t) : Store.Widen(t)).ToList();
+        var all = Store.WithEachOthersProperties(types.Select(t => keep ? Store.Regular(t) : Store.Widen(t)).ToList());
         return Store.ArrayOf(Store.Union(all));
     }
 
-    private TypeSymbol TupleElementWiden(TypeSymbol t, TypeSymbol? ctxTuple) => Store.Widen(t);
+    /// <summary>
+    /// What the tuples and arrays the context allows hold at <paramref name="index"/> of an array literal read as a tuple. Every member of a union counts, so that
+    /// <c>['a', 1] | ['b', 2]</c> takes either.
+    /// </summary>
+    private List<(TypeSymbol Type, bool Variadic)> TupleSlots(TypeSymbol ctx, int index)
+    {
+        DeepSource.Check();
+        var slots = new List<(TypeSymbol, bool)>();
+        foreach (var c in Store.Constituents(ctx))
+        {
+            if (c.Kind == TypeKind.Tuple)
+            {
+                int rest = -1;
+                for (int k = 0; k < c.TupleElements.Count && rest < 0; k++)
+                {
+                    rest = c.TupleElements[k].IsRest || c.TupleElements[k].IsVariadic ? k : -1;
+                }
+
+                // From a rest element on, positions depend on the literal's length, so any of the remaining element types may apply.
+                int from = rest >= 0 && index >= rest ? rest : index;
+                int to = rest >= 0 && index >= rest ? c.Types.Count : Math.Min(index + 1, c.Types.Count);
+                for (int k = from; k < to; k++)
+                {
+                    slots.Add((c.Types[k], c.TupleElements[k].IsVariadic));
+                }
+            }
+            else if (TypeStore.IsArrayReference(c))
+            {
+                slots.Add((c.TypeArguments[0], false));
+            }
+            else if (c.Kind == TypeKind.Interface && c.NumberIndex is { } ni)
+            {
+                slots.Add((ni.ValueType, false));
+            }
+        }
+
+        return slots;
+    }
+
+    private bool AsksForPrimitive(TypeSymbol t) => PreserveLit(t) || Store.Constituents(t).Any(x => x.Kind is TypeKind.String or TypeKind.Number);
 
     private bool PreserveLit(TypeSymbol? ctx) =>
-        ctx is not null && Store.Constituents(ctx).Any(x => x.IsLiteral || x.Kind == TypeKind.EnumMember || x.Kind == TypeKind.TypeParameter && x.Constraint is { } c && Store.Constituents(c).Any(y => y.IsLiteral || y.Kind is TypeKind.String or TypeKind.Number)) || ctx is { Kind: TypeKind.Enum };
+        ctx is not null && Store.Constituents(ctx).Any(x => x.IsLiteral || x.Kind is TypeKind.EnumMember or TypeKind.TemplateLiteral || x.Kind == TypeKind.TypeParameter && x.Constraint is { } c && Store.Constituents(c).Any(y => y.IsLiteral || y.Kind is TypeKind.String or TypeKind.Number)) || ctx is { Kind: TypeKind.Enum };
 
     private TypeSymbol? ContextualElementType(TypeSymbol ctx)
     {
@@ -357,6 +431,10 @@ internal sealed partial class ModuleChecker
             else if (c.Kind == TypeKind.TypeParameter && c.Constraint is { } cc && ContextualElementType(cc) is { } ce)
             {
                 parts.Add(ce);
+            }
+            else if (c.Kind == TypeKind.Interface && (c.NumberIndex?.ValueType ?? Store.IterationElementType(c)) is { } held)
+            {
+                parts.Add(held);
             }
         }
 
@@ -396,6 +474,7 @@ internal sealed partial class ModuleChecker
         var setters = new List<AccessorDeclaration>();
         var deferred = new List<(FnInfo Info, Node Node)>();
         bool spreadAny = false;
+        var genericSpreads = new List<TypeSymbol>();
         void Add(MemberSymbol m)
         {
             members.RemoveAll(x => x.Name == m.Name);
@@ -445,6 +524,15 @@ internal sealed partial class ModuleChecker
                 case SpreadElement sp:
                     {
                         var st = CheckExpr(sp.Expression, null);
+
+                        // what a generic value holds is not known yet, so the result is that value's type and the rest together
+                        if (st.IsGeneric && (st.Kind is TypeKind.TypeParameter or TypeKind.Mapped or TypeKind.Intersection
+                            || st.Kind == TypeKind.Union && st.Types.Any(t => t.Kind == TypeKind.TypeParameter)))
+                        {
+                            genericSpreads.Add(st.Kind == TypeKind.Union ? RemoveFromUnion(st, t => t.Kind is TypeKind.Null or TypeKind.Undefined) : st);
+                            break;
+                        }
+
                         foreach (var part in Store.Constituents(st))
                         {
                             if (part.Kind is TypeKind.Any)
@@ -459,6 +547,7 @@ internal sealed partial class ModuleChecker
                             {
                                 if (part.Kind == TypeKind.TypeParameter && part.Constraint is null)
                                 {
+
                                     Err("TS2698", "Spread types may only be created from object types.", sp.Expression);
                                     continue;
                                 }
@@ -468,7 +557,10 @@ internal sealed partial class ModuleChecker
                                 {
                                     if (m.Access == AccessLevel.Public && !m.IsPrivateName && m.Kind != MemberKind.Method && !m.IsStatic)
                                     {
-                                        Add(new MemberSymbol(m.Name, m.Type) { Kind = MemberKind.Property, IsOptional = m.IsOptional, Span = sp.Span, Doc = m.Doc, FromSpread = true });
+                                        // a property that may be absent leaves what was there before
+                                        var under = m.IsOptional ? members.FirstOrDefault(x => x.Name == m.Name) : null;
+                                        var type = under is null ? m.Type : Store.Union(under.Type, RemoveFromUnion(m.Type, x => x.Kind == TypeKind.Undefined));
+                                        Add(new MemberSymbol(m.Name, type) { Kind = MemberKind.Property, IsOptional = under?.IsOptional ?? m.IsOptional, Span = sp.Span, Doc = m.Doc, FromSpread = true });
                                     }
                                 }
                             }
@@ -540,10 +632,10 @@ internal sealed partial class ModuleChecker
                         deferred.Add((info, ad));
                         var existing = members.FirstOrDefault(x => x.Name == name);
                         Func<TypeSymbol> thunk = () => ad.IsGetter ? info.Sig.ReturnType : (info.Sig.Parameters.Count > 0 ? info.Sig.Parameters[0].Type : Store.Error);
-                        var m = new MemberSymbol(name, thunk) { Kind = MemberKind.Property, IsReadonly = ad.IsGetter && existing is null || (existing?.IsReadonly ?? false) && ad.IsGetter, Span = ad.Name.Span };
+                        var m = new MemberSymbol(Session.Universe, name, thunk) { Kind = MemberKind.Property, IsReadonly = ad.IsGetter && existing is null || (existing?.IsReadonly ?? false) && ad.IsGetter, Span = ad.Name.Span };
                         if (existing is not null && !ad.IsGetter)
                         {
-                            m = new MemberSymbol(name, () => existing.Type) { Kind = MemberKind.Property, IsReadonly = false, Span = ad.Name.Span };
+                            m = new MemberSymbol(Session.Universe, name, () => existing.Type) { Kind = MemberKind.Property, IsReadonly = false, Span = ad.Name.Span };
                         }
 
                         if (IsDynamicName(name))
@@ -583,7 +675,12 @@ internal sealed partial class ModuleChecker
             CheckFunctionBody(info, info.Ctx, obj);
         }
 
-        return obj;
+        if (genericSpreads.Count == 0)
+        {
+            return obj;
+        }
+
+        return Store.Intersection(members.Count == 0 && si is null ? genericSpreads : genericSpreads.Append(obj));
     }
 
     private void CheckKeyExpression(ComputedPropertyName key)
@@ -710,6 +807,8 @@ internal sealed partial class ModuleChecker
         {
             { Kind: TypeKind.TypeParameter, Constraint: { } c } => Store.Constituents(c).All(x => EveryPrimitive(x, test)),
             { Kind: TypeKind.Intersection } => t.Types.Any(x => EveryPrimitive(x, test)),
+            // `T[K]` is what its constraint says it can be
+            { Kind: TypeKind.IndexedAccess } when Store.BaseConstraint(t) is { } b => Store.Constituents(b).All(x => EveryPrimitive(x, test)),
             _ => test(t),
         };
     }
@@ -732,8 +831,6 @@ internal sealed partial class ModuleChecker
         var t = CheckExpr(u.Operand, u.Operator is "-" or "+" ? ctxType : null);
         switch (u.Operator)
         {
-            case "!":
-                return Store.Boolean;
             case "void":
                 return Store.Undefined;
             case "-" or "+" or "~":
@@ -821,32 +918,8 @@ internal sealed partial class ModuleChecker
 
         switch (op)
         {
-            case "&&":
-                {
-                    var l = CheckExpr(b.Left, ctxType);
-                    var rt = WithFlow(NarrowCondition(b.Left, true, _ctx.Flow), () => CheckExpr(b.Right, ctxType));
-                    return Store.Union(FalsyPart(l), rt);
-                }
-
-            case "||":
-                {
-                    var l = CheckExpr(b.Left, ctxType);
-                    var rt = WithFlow(NarrowCondition(b.Left, false, _ctx.Flow), () => CheckExpr(b.Right, ctxType));
-                    return Store.UnionReduced(TruthyPart(l), rt);
-                }
-
-            case "??":
-                {
-                    var l = CheckExpr(b.Left, ctxType);
-                    var ln = RemoveNullish(l);
-                    var rt = CheckExpr(b.Right, ctxType);
-                    if (l.Kind != TypeKind.Any && !l.IsError && !HasNullish(l) && l.Kind != TypeKind.Unknown)
-                    {
-                        // TS only complains when the left side can never be nullish; stay quiet like TS 5 for non-literals
-                    }
-
-                    return Store.UnionReduced(ln, rt);
-                }
+            case "&&" or "||" or "??":
+                return CheckChain(b, ctxType);
 
             case ",":
                 CheckExpr(b.Left, null);
@@ -1029,16 +1102,6 @@ internal sealed partial class ModuleChecker
 
     internal TypeSymbol RemoveNullish(TypeSymbol t) => t.Kind is TypeKind.Null or TypeKind.Undefined ? Store.Never : Store.Union(Store.Constituents(t).Where(x => x.Kind is not (TypeKind.Null or TypeKind.Undefined)));
 
-    private TypeSymbol CheckConditional(ConditionalExpression c, TypeSymbol? ctxType)
-    {
-        CheckExpr(c.Test, null);
-        var tf = NarrowCondition(c.Test, true, _ctx.Flow);
-        var ff = NarrowCondition(c.Test, false, _ctx.Flow);
-        var a = WithFlow(tf, () => CheckExpr(c.Consequent, ctxType));
-        var b2 = WithFlow(ff, () => CheckExpr(c.Alternate, ctxType));
-        return Store.UnionReduced(a, b2);
-    }
-
     private TypeSymbol CheckSequence(SequenceExpression s)
     {
         TypeSymbol last = Store.Undefined;
@@ -1050,7 +1113,7 @@ internal sealed partial class ModuleChecker
         return last;
     }
 
-    private TypeSymbol CheckYield(YieldExpression y)
+    private TypeSymbol CheckYield(YieldExpression y, TypeSymbol? ctxType)
     {
         var fn = _ctx.Fn;
         if (fn is null || !fn.IsGenerator)
@@ -1060,10 +1123,14 @@ internal sealed partial class ModuleChecker
         }
 
         TypeSymbol? yieldCtx = fn.DeclaredReturn is { } dr ? GeneratorYieldType(dr) : null;
+        // what `next` is handed: the declared generator says, and without one the place the result goes to does
+        var sent = fn.DeclaredReturn is { } generator
+            ? generator.Target is { ModulePath: "lib" } && generator.TypeArguments.Count > 2 ? generator.TypeArguments[2] : Store.Unknown
+            : ctxType ?? Store.Unknown;
         if (y.Argument is null)
         {
             fn.Yields.Add(Store.Undefined);
-            return Store.Unknown;
+            return sent;
         }
 
         var t = CheckExpr(y.Argument, yieldCtx);
@@ -1092,7 +1159,7 @@ internal sealed partial class ModuleChecker
         }
 
         fn.Yields.Add(t);
-        return Store.Unknown;
+        return sent;
     }
 
     private TypeSymbol? GeneratorYieldType(TypeSymbol declared) =>

@@ -116,6 +116,7 @@ internal static class Generators
         f.Mode = mode;
         f.Sent = value;
         g.Running = true;
+        Exception? abrupt = null;
         try
         {
             JsValue v = Vm.RunEntry(Agent.Current, f);
@@ -132,13 +133,17 @@ internal static class Generators
 
             return JsValue.FromObject(Ops.CreateIterResult(v, true));
         }
-        catch
+        catch (Exception e) when (Unwind.Note(e, ref abrupt))
         {
-            f.State = FrameState.Completed;
-            throw;
+            throw; // the filter declines: never reached
         }
         finally
         {
+            if (abrupt is not null)
+            {
+                f.State = FrameState.Completed;
+            }
+
             g.Running = false;
         }
     }
@@ -280,7 +285,11 @@ internal static class Generators
         switch (f.Owner)
         {
             case JsAsyncGenerator g:
-                RunAsyncGenerator(g);
+                if (RunAsyncGenerator(g))
+                {
+                    Drain(g);
+                }
+
                 break;
             case ModuleRecord m:
                 ModuleLoader.ResumeModule(m);
@@ -380,12 +389,16 @@ internal static class Generators
             f.Mode = req.Mode;
             f.Sent = req.Value;
             f.SentFrom = default;
-            RunAsyncGenerator(g);
-            return;
+            if (!RunAsyncGenerator(g))
+            {
+                return;
+            }
         }
     }
 
-    private static void RunAsyncGenerator(JsAsyncGenerator g)
+    // True when the request at the head of the queue is answered, so the caller goes on with the next one. The caller's loop does that,
+    // not this method: a queue is as long as the script made it.
+    private static bool RunAsyncGenerator(JsAsyncGenerator g)
     {
         Frame f = g.Frame;
         g.Executing = true;
@@ -401,18 +414,17 @@ internal static class Generators
             g.Executing = false;
             g.Queue.Dequeue();
             Promises.CallReject(req.Cap.Reject, e.Value, e.Site);
-            Drain(g);
-            return;
+            return true;
         }
 
         if (f.State == FrameState.Awaiting)
         {
-            return;
+            return false;
         }
 
         g.Executing = false;
         g.Queue.Dequeue();
         Ops.Call(req.Cap.Resolve, default, [JsValue.FromObject(Ops.CreateIterResult(v, f.State != FrameState.SuspendedYield))]);
-        Drain(g);
+        return true;
     }
 }

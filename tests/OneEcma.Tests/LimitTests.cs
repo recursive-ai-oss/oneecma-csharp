@@ -140,9 +140,10 @@ public class LimitTests
         var e = Assert.Throws<JsException>(() => Engine().Evaluate(sb.ToString(), cancellationToken: Ct));
         Assert.Equal("SyntaxError", e.Report!.Kind);
 
-        // A call chain too long to compile recursively ends with the engine's stack-depth error.
+        // A call chain too long to compile recursively ends with the engine's stack-depth error. A chain of 100,000 fits the compiler's
+        // large stack once the runtime has optimized the compiler's code, so this one is longer than any frame size allows.
         sb.Clear().Append("var f = function () { return f; }; var y = f");
-        for (int i = 0; i < 100_000; i++)
+        for (int i = 0; i < 1_000_000; i++)
         {
             sb.Append("()");
         }

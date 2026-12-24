@@ -1,0 +1,80 @@
+//// arr-norm
+for (const { id, tags = [] } of [{ id: 1 }, { id: 2, tags: ['a'] }]) { tags.join(); } const a = [{ x: 1 }, { y: 2 }]; a[0]!.y;
+//// assert-nn
+function ad<T>(v: T): asserts v is NonNullable<T> {} declare const b: { n: number } | undefined; ad(b); b.n.toFixed();
+//// async-lit
+const g: () => Promise<{s:'ok'}> = async () => ({ s: 'ok' });
+//// binddefault
+type M='G'|'P'; interface R { method: M } function f({ method = 'G' }: Partial<R>): R { return { method }; }
+//// bounded
+interface C<T>{cmp(o:T):number} class V implements C<V>{cmp(o:V){return 0} m=1} function max<T extends C<T>>(xs: T[]): T { return xs[0]!; } max([new V()]).m.toFixed();
+//// closure-const
+declare const q: string | null; function f() { const x = q; if (x === null) return; return () => x.toUpperCase(); }
+//// closure-let
+declare const q: string | null; function f() { let x = q; if (x === null) return; return () => x.toUpperCase(); }
+//// closure-param
+function f(x: string | null) { if (x === null) return; return () => x.toUpperCase(); }
+//// closure-switch
+type A = {type:'r'; index:number}|{type:'c'}; function f(s: string[], a: A) { switch (a.type) { case 'r': return s.filter((_, i) => i !== a.index); } return s; }
+//// destr-cond
+declare const b: boolean; const [a, s] = b ? [1, 'x'] : [2, 'y']; a.toFixed(); s.toUpperCase();
+//// destr-default
+const c = { flags: undefined as { debug?: boolean } | undefined }; const { flags: { debug = false } = {} } = c;
+//// empty-mapped
+class K<S> { d: Partial<S> = {}; } class E<T> { h: { [K in keyof T]?: T[K][] } = {}; }
+//// enum-index
+enum C {R,G} declare const c: C; const n: string = C[c];
+//// enum-key
+enum O {A='+',B='-'} const m: { [k in O]: number } = { [O.A]: 1, [O.B]: 2 }; const m2 = { [O.A]: 1 }; m2[O.A].toFixed(); m[O.B].toFixed();
+//// every
+declare const ps: (string|number)[]; if (ps.every((p): p is string => typeof p === 'string')) ps.forEach(p => p.trim());
+//// gen-lit
+function box<T>(v: T) { return { v }; } const a: { v: 'x' | 'y' } = box('x');
+//// gen-lit2
+function arr<T>(v: T): T[] { return [v]; } const d: ('p' | 'q')[] = arr('p');
+//// gspread
+function t<T>(x: T) { return { ...x, id: 'i' }; } const a: string = t({q:1}).id;
+//// guard-arrow
+declare const rs: PromiseSettledResult<number>[]; const v: number[] = rs.filter((r): r is PromiseFulfilledResult<number> => r.status === 'fulfilled').map(r => r.value);
+//// guard-arrow2
+declare const xs: (string|number)[]; const v: number[] = xs.filter((x): x is number => typeof x === 'number');
+//// indexed
+interface Api { get: (id: number) => string } type N = ReturnType<Api['get']>; const n: N = 'a'; interface A2 { u: { get: () => { name: string } } } type M = ReturnType<A2['u']['get']>['name']; const m: M = 'a';
+//// infer-pred
+const xs = [1, null]; const ys: number[] = xs.filter(x => x != null); const zs: number[] = xs.filter(x => x !== null);
+//// infer-pred2
+declare const es: ({k:'a';x:number}|{k:'b'})[]; es.filter(e => e.k === 'a').map(e => e.x);
+//// lazy
+class L<T> { constructor(f: () => T) {} v!: T } const z: L<[number,'z']> = new L(() => [1, 'z']);
+//// logical
+declare const u: 'x' | undefined; let c = u; c ??= 'x'; const d: 'x' = c;
+//// longest
+function l<T extends { length: number }>(a: T, b: T): T { return a; } l('a', 'bb').toUpperCase();
+//// map-cb
+type D='n'|'s'; const k: D[] = [1].map(() => 'n'); const l: D[] = Array.from({ length: 2 }, () => 's'); const m: D[] = [1].flatMap(() => ['n', 's']);
+//// map-map
+const m = new Map(['a','b'].map((k,i) => [k,i])); const n: number | undefined = m.get('a');
+//// map-map2
+const t = [{id:1}]; const m = new Map(t.map(t => [t.id, t])); m.get(1)?.id.toFixed();
+//// optspread
+interface U {a:number;b:string} declare const u: U; declare const p: Partial<U>; const v: U = { ...u, ...p };
+//// push-tuple
+const q: Array<[string, 'a' | 'b']> = []; const r = q.concat([['l', 'a']]);
+//// rec-arrow
+const d = async (n: number): Promise<void> => { if (n) await d(n-1); };
+//// rec-arrow2
+const f = (n: number): number[] => [n, ...(n ? f(n-1) : [])];
+//// rec-arrow3
+function g() { const d = (n: number): number => n ? d(n-1) : 0; return d; }
+//// resolve-lit
+function k(): Promise<{s:'ok'}> { return Promise.resolve({ s: 'ok' }); }
+//// set-lit
+const s: ReadonlySet<'a'|'b'> = new Set(['a']); const it: Iterable<'a'> = ['a']; const al: ArrayLike<'a'> = ['a'];
+//// then-lit
+declare const p: Promise<number>; const k4: Promise<'x' | 'y'> = p.then(() => 'x');
+//// tmpl
+type I=`u_${number}`; const ids: I[] = ['u_2']; const t:[I,number]=['u_1',1]; const n=3; const h: `${number}px` = `${n}px`; type S='a'|'b'; const f=(s:S): `b-${S}` => `b-${s}`;
+//// where
+function w<T>(xs: T[], q: Partial<T>): T[] { return xs; } w([{ a: 1, b: 'x' }], { b: 'x' }).map(r => r.a.toFixed());
+//// zip
+function zip<A, B>(a: A[], b: B[]): [A, B][] { return a.map((x, i) => [x, b[i]!]); }

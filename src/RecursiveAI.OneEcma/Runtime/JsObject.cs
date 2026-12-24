@@ -253,9 +253,12 @@ public class JsObject
             return false;
         }
 
-        // Step 8: refuse cycles; stop at a proxy because its [[GetPrototypeOf]] is not ordinary.
-        for (JsObject? q = p; q is not null; q = q.OverridesGet ? null : q.Shape.Proto)
+        // Step 8: refuse cycles; stop only where [[GetPrototypeOf]] is not the ordinary one. Typed arrays, errors and platform objects
+        // have exotic reads and an ordinary prototype.
+        int links = 0;
+        for (JsObject? q = p; q is not null; q = q is ProxyObject or JsWindowProxy ? null : q.Shape.Proto)
         {
+            Agent.Link(ref links);
             if (ReferenceEquals(q, this))
             {
                 return false;
@@ -584,13 +587,21 @@ public class JsObject
 
     // ---- [[HasProperty]], [[Get]], [[Set]], [[Delete]], [[OwnPropertyKeys]] -------------------
 
+    /// <summary>
+    /// Asked of an object with <see cref="OverridesGet"/> met on the way up a prototype chain: true when it treats this key as an ordinary
+    /// object does, so the walk goes on as a loop. Calling into it instead takes stack for every such object in a chain, and a script
+    /// chooses how long a chain is.
+    /// </summary>
+    internal virtual bool WalksOn(PropertyKey key) => false;
+
     /// <summary>OrdinaryHasProperty (10.1.7.1).</summary>
     internal virtual bool HasProperty(PropertyKey key)
     {
         JsObject? o = this;
+        int links = 0;
         while (o is not null)
         {
-            if (o.OverridesGet && !ReferenceEquals(o, this))
+            if (o.OverridesGet && !ReferenceEquals(o, this) && !o.WalksOn(key))
             {
                 return o.HasProperty(key);
             }
@@ -601,6 +612,7 @@ public class JsObject
             }
 
             o = o.GetPrototypeOf();
+            Agent.Link(ref links);
         }
 
         return false;
@@ -638,9 +650,10 @@ public class JsObject
     internal virtual JsValue Get(PropertyKey key, JsValue receiver)
     {
         JsObject? o = this;
+        int links = 0;
         while (o is not null)
         {
-            if (o.OverridesGet && !ReferenceEquals(o, this))
+            if (o.OverridesGet && !ReferenceEquals(o, this) && !o.WalksOn(key))
             {
                 return o.Get(key, receiver);
             }
@@ -651,6 +664,7 @@ public class JsObject
             }
 
             o = o.Shape.Proto;
+            Agent.Link(ref links);
         }
 
         return default;
@@ -664,9 +678,10 @@ public class JsObject
         JsObject? o = this;
         PropertyDescriptor own = default;
         bool found = false;
+        int links = 0;
         while (o is not null)
         {
-            if (o.OverridesSet && !ReferenceEquals(o, this))
+            if (o.OverridesSet && !ReferenceEquals(o, this) && !(o is JsTypedArray && o.WalksOn(key)))
             {
                 return o.Set(key, value, receiver);
             }
@@ -678,6 +693,7 @@ public class JsObject
             }
 
             o = o.GetPrototypeOf();
+            Agent.Link(ref links);
         }
 
         if (!found)

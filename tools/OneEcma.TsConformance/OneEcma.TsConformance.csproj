@@ -5,6 +5,8 @@
     <RootNamespace>$(PackagePrefix).OneEcma.TsConformance</RootNamespace>
     <AssemblyName>oneecma-ts-conformance</AssemblyName>
     <IsPackable>false</IsPackable>
+    <!-- The TypeScript syntax tree is marked experimental. -->
+    <NoWarn>$(NoWarn);OETS_SYNTAX</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />

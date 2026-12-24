@@ -28,7 +28,7 @@ internal static class TypeScriptSmoke
             return false;
         }
 
-        var lowered = TsLowering.LowerCell(cell);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
         var engine = new ScriptEngine();
         LoweringRuntime.Install(engine.MainRealm);
         var result = engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source));
@@ -47,7 +47,7 @@ internal static class TypeScriptSmoke
     {
         var runner = new TypeScriptRunner(new TypeScriptRunnerOptions
         {
-            Modules = new RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleHost(new Dictionary<string, string>
+            Modules = new RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleSources(new Dictionary<string, string>
             {
                 ["main.ts"] = "import { double } from './lib.js'; export const out: number = double(21);",
                 ["lib.ts"] = "export const double = (n: number): number => n * 2;",

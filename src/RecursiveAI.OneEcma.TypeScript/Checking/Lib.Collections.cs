@@ -6,7 +6,9 @@ internal static partial class LibSource
     private const string Collections = """
         interface ConcatArray<T> { readonly length: number; readonly [n: number]: T; join(separator?: string): string; slice(start?: number, end?: number): T[]; }
         interface ArrayLike<T> { readonly length: number; readonly [n: number]: T; }
-        type FlattenOnce<T> = T extends ReadonlyArray<any> ? T[number] : T;
+        // the second alias distributes on its own, for a T that only became a union once it was filled in
+        type ElementOfArray<T> = T extends ReadonlyArray<any> ? T[number] : never;
+        type FlattenOnce<T> = T extends ReadonlyArray<any> ? ElementOfArray<T> : T;
         interface Array<T> {
           length: number;
           toString(): string;
@@ -26,6 +28,7 @@ internal static partial class LibSource
           unshift(...items: T[]): number;
           indexOf(searchElement: T, fromIndex?: number): number;
           lastIndexOf(searchElement: T, fromIndex?: number): number;
+          every<S extends T>(predicate: (value: T, index: number, array: T[]) => value is S): this is S[];
           every(predicate: (value: T, index: number, array: T[]) => unknown): boolean;
           some(predicate: (value: T, index: number, array: T[]) => unknown): boolean;
           forEach(callbackfn: (value: T, index: number, array: T[]) => void): void;
@@ -73,6 +76,7 @@ internal static partial class LibSource
           slice(start?: number, end?: number): T[];
           indexOf(searchElement: T, fromIndex?: number): number;
           lastIndexOf(searchElement: T, fromIndex?: number): number;
+          every<S extends T>(predicate: (value: T, index: number, array: readonly T[]) => value is S): this is readonly S[];
           every(predicate: (value: T, index: number, array: readonly T[]) => unknown): boolean;
           some(predicate: (value: T, index: number, array: readonly T[]) => unknown): boolean;
           forEach(callbackfn: (value: T, index: number, array: readonly T[]) => void): void;

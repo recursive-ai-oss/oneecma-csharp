@@ -18,6 +18,12 @@ internal sealed partial class ModuleChecker
         {
             shortCircuited = true;
             var nn = RemoveNullish(ot);
+            // `void | T` under `?.` is `T`: what returned nothing returned undefined
+            if (nn.Kind == TypeKind.Union && Store.Constituents(nn).Any(x => x.Kind == TypeKind.Void))
+            {
+                nn = Store.Union(Store.Constituents(nn).Where(x => x.Kind != TypeKind.Void));
+            }
+
             return nn.Kind == TypeKind.Never ? ot : nn;
         }
 
@@ -81,6 +87,7 @@ internal sealed partial class ModuleChecker
         }
 
         string name = MemberName(m.Property);
+        ot = ArrayUnionView(ot, name);
         if (ReferenceEquals(ot, _globalObject) && Store.FindProperty(ot, name) is null && Session.Symbols?.ResolveGlobal(name) is { } hosted)
         {
             return hosted;
@@ -100,6 +107,40 @@ internal sealed partial class ModuleChecker
         }
 
         return t;
+    }
+
+    /// <summary>
+    /// A union of arrays as one array of all their elements, for the methods that take a callback. The signatures of <c>string[] | number[]</c>
+    /// cannot be called together, but running the callback over <c>string | number</c> elements is sound. Methods that put values in keep the union.
+    /// </summary>
+    private TypeSymbol ArrayUnionView(TypeSymbol t, string name)
+    {
+        if (t.Kind != TypeKind.Union
+            || name is not ("map" or "flatMap" or "filter" or "find" or "findLast" or "findIndex" or "findLastIndex" or "some" or "every" or "forEach" or "reduce" or "reduceRight" or "sort" or "toSorted"))
+        {
+            return t;
+        }
+
+        var elements = new List<TypeSymbol>();
+        bool isReadonly = false;
+        foreach (var part in Store.Constituents(t))
+        {
+            if ((part.ArrayElementType ?? ArrayElementViaBases(part)) is not { } element)
+            {
+                return t;
+            }
+
+            elements.Add(element);
+            isReadonly |= TypeStore.IsReadonlyArrayReference(part) || part.IsReadonlyTuple;
+        }
+
+        if (elements.Distinct().Count() < 2)
+        {
+            return t;
+        }
+
+        var all = Store.Union(elements);
+        return isReadonly ? Store.ReadonlyArrayOf(all) : Store.ArrayOf(all);
     }
 
     /// <summary>Property type of a receiver, reporting a missing property or an inaccessible one.</summary>
@@ -294,6 +335,12 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
+        // a table written where it is read, `({ a: 1, b: 2 })[key]`, gives one of its values or nothing
+        if (idx.Kind is TypeKind.String or TypeKind.Number && Unparen(ea.Object) is ObjectLiteral && ot.Kind == TypeKind.Object && ot.StringIndex is null && ot.NumberIndex is null)
+        {
+            return Store.Union(Store.AllMembersOf(ot).Values.Select(m => m.Type).Append(Store.Undefined));
+        }
+
         if (ea.Index is MemberExpression { Object: Identifier { Name: "Symbol" } } or Identifier && ConstantKeyName(ea.Index) is { } symbol && symbol.StartsWith("@@", StringComparison.Ordinal))
         {
             var p = Store.FindProperty(ot, symbol);
@@ -350,7 +397,7 @@ internal sealed partial class ModuleChecker
         }
 
         // a branded string or number indexes like the plain one
-        if (i.Kind == TypeKind.Intersection && i.Types.FirstOrDefault(x => x.IsLiteral || x.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral) is { } basic)
+        if (i.Kind == TypeKind.Intersection && !i.IsGeneric && i.Types.FirstOrDefault(x => x.IsLiteral || x.Kind is TypeKind.String or TypeKind.Number or TypeKind.TemplateLiteral) is { } basic)
         {
             i = basic;
         }
@@ -374,6 +421,24 @@ internal sealed partial class ModuleChecker
                 Err("TS2493", $"Tuple type '{o}' of length '{o.Types.Count}' has no element at index '{d}'.", ea.Index);
                 return Store.Error;
             }
+        }
+
+        // an enum indexes as the values it holds do
+        if (i.Kind == TypeKind.EnumMember && i.Value is string text)
+        {
+            i = Store.Literal(text);
+        }
+        else if (i.Kind == TypeKind.EnumMember && i.Value is double value && Store.FindProperty(o, NumberText.Of(value)) is not null)
+        {
+            i = Store.Literal(value);
+        }
+        else if (i.Kind == TypeKind.Enum && i.Types.Count > 0 && EnumKeyedProperties(o, i) is { } keyed)
+        {
+            return keyed;
+        }
+        else if (i.Kind == TypeKind.Enum && i.Types.Count > 0 && i.Types.All(m => m.Value is double))
+        {
+            i = Store.Number;
         }
 
         if (i.Kind is TypeKind.StringLiteral)
@@ -522,6 +587,10 @@ internal sealed partial class ModuleChecker
         {
             sc = true;
             calleeType = RemoveNullish(calleeType);
+            if (calleeType.Kind == TypeKind.Union)
+            {
+                calleeType = Store.Union(Store.Constituents(calleeType).Where(x => x.Kind != TypeKind.Void));
+            }
         }
         else if (sc)
         {
@@ -605,6 +674,77 @@ internal sealed partial class ModuleChecker
         return Store.Void;
     }
 
+    /// <summary><c>f&lt;T&gt;</c>: the value with its generic signatures filled in, for those that take this many type arguments.</summary>
+    private TypeSymbol CheckInstantiation(InstantiationExpression ie)
+    {
+        var type = CheckExpr(ie.Expression, null);
+        var written = ie.TypeArguments.Select(ResolveType).ToList();
+        if (type.Kind == TypeKind.Any || type.IsError)
+        {
+            return type;
+        }
+
+        // each member of a union is filled in by itself; one that has nothing to fill stays as it is
+        bool applied = false;
+        var result = Store.Union(Store.Constituents(type).Select(Instantiated).ToList());
+        if (!applied)
+        {
+            Err("TS2635", $"Type '{type}' has no signatures for which the type argument list is applicable.", ie);
+            return Store.Error;
+        }
+
+        return result;
+
+        TypeSymbol Instantiated(TypeSymbol member)
+        {
+            var shape = member is { Kind: TypeKind.TypeParameter, Constraint: { } c } ? c : member;
+            var parts = shape.Kind == TypeKind.Intersection ? shape.Types : [shape];
+            var calls = Filled(parts.SelectMany(p => p.CallSignatures).ToList());
+            var constructs = Filled(parts.SelectMany(p => p.ConstructSignatures).ToList());
+            if (calls.Count == 0 && constructs.Count == 0)
+            {
+                return member;
+            }
+
+            applied = true;
+            return Store.NewObject(Store.AllMembersOf(shape).Values.ToList(), calls, constructs, shape.StringIndex, shape.NumberIndex, _ctx.Scope.TypeParamsInScope);
+        }
+
+        List<SignatureSymbol> Filled(IReadOnlyList<SignatureSymbol> signatures)
+        {
+            var filled = new List<SignatureSymbol>();
+            foreach (var sig in signatures)
+            {
+                var parameters = sig.TypeParameters;
+                if (written.Count > parameters.Count || written.Count < parameters.Count(p => p.Default is null))
+                {
+                    continue;
+                }
+
+                var all = new List<TypeSymbol>(written);
+                for (int i = written.Count; i < parameters.Count; i++)
+                {
+                    all.Add(parameters[i].Default is { } d ? Store.Substitute(d, new TypeMapper(parameters.Take(i).ToList(), all.ToList())) : Store.Unknown);
+                }
+
+                var mapper = new TypeMapper(parameters, all);
+                for (int i = 0; i < written.Count; i++)
+                {
+                    if (parameters[i].Constraint is { } bound && Store.Substitute(bound, mapper) is var cs && !written[i].IsError && !Store.IsAssignable(written[i], cs))
+                    {
+                        Err("TS2344", $"Type '{written[i]}' does not satisfy the constraint '{cs}'.", ie.TypeArguments[i]);
+                    }
+                }
+
+                var s = Store.SubstituteSignature(sig, mapper);
+                s.TypeParameters = [];
+                filled.Add(s);
+            }
+
+            return filled;
+        }
+    }
+
     private TypeSymbol CheckNew(NewExpression n, TypeSymbol? ctxType)
     {
         var calleeType = CheckExpr(n.Callee, null);
@@ -657,9 +797,11 @@ internal sealed partial class ModuleChecker
         }
 
         var added = mixin.ConstructSignatures[0].ReturnType;
-        var result = t.Types.Where(x => !ReferenceEquals(x, mixin)).SelectMany(x => x.ConstructSignatures).Select(s => new SignatureSymbol
+        var result = t.Types.Where(x => !ReferenceEquals(x, mixin)).SelectMany(x => x.ConstructSignatures).Select(s =>
         {
-            TypeParameters = s.TypeParameters, Parameters = s.Parameters, Span = s.Span, ReturnThunk = () => Store.Intersection(s.ReturnType, added),
+            var mixed = new SignatureSymbol { TypeParameters = s.TypeParameters, Parameters = s.Parameters, Span = s.Span };
+            mixed.Defer(Session.Universe, () => Store.Intersection(s.ReturnType, added));
+            return mixed;
         }).ToList();
         return result.Count == 0 ? null : result;
     }
@@ -677,6 +819,14 @@ internal sealed partial class ModuleChecker
         var lists = new List<IReadOnlyList<SignatureSymbol>>();
         foreach (var p in parts)
         {
+            // what `instanceof Function` leaves of a type parameter beside real functions says nothing more about the call
+            if (!isNew && function is not null && parts.Count > 1 && p.Kind == TypeKind.Intersection && p.Types.Contains(function)
+                && p.Types.All(x => x.CallSignatures.Count == 0 || ReferenceEquals(x, function)) && p.Types.Any(x => x.Kind == TypeKind.TypeParameter)
+                && parts.Any(x => x.CallSignatures.Count > 0))
+            {
+                continue;
+            }
+
             var ap = p.Kind == TypeKind.TypeParameter ? (p.Constraint ?? Store.Unknown) : p;
             var target = Store.Apparent(ap) is { } a && ap.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class) ? a : ap;
             var sigs = isNew ? target.ConstructSignatures : target.CallSignatures;
@@ -778,6 +928,48 @@ internal sealed partial class ModuleChecker
         return list;
     }
 
+    /// <summary>An argument for a parameter whose type is, or holds, a <c>const</c> type parameter keeps its literals.</summary>
+    private TypeSymbol CheckArgument(Expression argument, TypeSymbol expected, TypeSymbol declared) =>
+        Unparen(argument) is ArrayLiteral or ObjectLiteral or LiteralExpression && NamesConstParameter(declared)
+            ? ConstArgument(argument, expected, declared)
+            : CheckExpr(argument, expected);
+
+    /// <summary>
+    /// <c>as const</c> makes an array readonly; an argument stays writable where the parameter says so: an array or tuple written around the
+    /// type parameter, or a constraint that asks for a writable array. A constraint the constant reading cannot meet leaves the plain one.
+    /// </summary>
+    private TypeSymbol ConstArgument(Expression argument, TypeSymbol expected, TypeSymbol declared)
+    {
+        var type = Run(_ctx with { InConstContext = true }, () => CheckExpr(argument, expected));
+        var parameter = declared.IsConstParameter ? declared
+            : TypeStore.IsArrayReference(declared) ? declared.TypeArguments[0]
+            : declared.Kind == TypeKind.Tuple ? declared.Types.First(e => e.IsConstParameter)
+            : declared;
+        var bound = parameter.Constraint;
+        bool writable = declared.IsConstParameter
+            ? bound is not null && Store.Constituents(bound).Any(TypeStore.IsArrayLikeForView)
+            : !declared.IsReadonlyTuple && !TypeStore.IsReadonlyArrayReference(declared);
+        if (writable && type.IsReadonlyTuple)
+        {
+            type = Store.Tuple(type.Types, type.TupleElements, false);
+        }
+
+        if (bound is null || Unparen(argument) is not (ArrayLiteral or ObjectLiteral))
+        {
+            return type;
+        }
+
+        // one of the arguments gathered into a rest parameter is held to the bound's element
+        bool fits = Store.IsAssignable(type, Store.Substitute(declared, new TypeMapper([parameter], [bound])))
+            || bound.ArrayElementType is { } element && Store.IsAssignable(type, element);
+        return fits ? type : CheckExpr(argument, expected);
+    }
+
+    private static bool NamesConstParameter(TypeSymbol t) =>
+        t.IsConstParameter
+        || t.Kind == TypeKind.Tuple && t.Types.Any(e => e.IsConstParameter)
+        || TypeStore.IsArrayReference(t) && t.TypeArguments[0].IsConstParameter;
+
     private bool ArityOk(SignatureSymbol sig, List<ArgInfo> args)
     {
         sig = Store.ExpandRest(sig);
@@ -868,6 +1060,8 @@ internal sealed partial class ModuleChecker
         return result;
     }
 
+    private static bool IsTupleOrArrayOfTuple(TypeSymbol t) => t.Kind == TypeKind.Tuple || TypeStore.IsArrayReference(t) && t.TypeArguments[0].Kind == TypeKind.Tuple;
+
     private void CheckArgsLoose(List<ArgInfo> args)
     {
         foreach (var a in args)
@@ -946,9 +1140,15 @@ internal sealed partial class ModuleChecker
             else
             {
                 var ictx = new InferenceContext(sig.TypeParameters);
-                if (ctxType is not null && !ctxType.IsGeneric)
+                if (ctxType is not null && (!ctxType.IsGeneric || IsTupleOrArrayOfTuple(ctxType)))
                 {
-                    Store.InferFrom(ctxType, sig.ReturnType, ictx, contra: false);
+                    // A wrapper such as `U[]` is matched against each member of an expected union, so that `A[] | Iterable<A> | null` still says what `U` is.
+                    bool perMember = ctxType.Kind == TypeKind.Union && sig.ReturnType.Kind != TypeKind.TypeParameter;
+                    foreach (var expected in perMember ? ctxType.Types.Where(t => t.Kind is not (TypeKind.Null or TypeKind.Undefined)) : [ctxType])
+                    {
+                        Store.InferFrom(expected, sig.ReturnType, ictx, contra: false);
+                    }
+
                     for (int i = 0; i < ictx.Candidates.Length; i++)
                     {
                         ictx.ReturnCands[i].AddRange(ictx.Candidates[i]);
@@ -971,7 +1171,7 @@ internal sealed partial class ModuleChecker
                         var elements = new List<TypeSymbol>();
                         for (int i = gathered; i < args.Count; i++)
                         {
-                            var t = args[i].Pre ?? CheckExpr(args[i].Node, Store.Substitute(Store.ParamTypeAt(sig, i)!, Store.PartialMapper(ictx)));
+                            var t = args[i].Pre ?? CheckArgument(args[i].Node, Store.Substitute(Store.ParamTypeAt(sig, i)!, Store.PartialMapper(ictx)), restType);
                             types[i] = t;
                             elements.Add(Store.KeepsLiterals(restType) ? t : Store.Widen(t));
                         }
@@ -1007,7 +1207,7 @@ internal sealed partial class ModuleChecker
 
                     // `[...T]` asks for a tuple, which the contextual type has to keep saying
                     var partial = p.Kind == TypeKind.Tuple && p.TupleElements.Any(e => e.IsVariadic) ? p : Store.Substitute(p, Store.PartialMapper(ictx));
-                    var t = CheckExpr(a.Node, partial);
+                    var t = CheckArgument(a.Node, partial, p);
                     types[i] = t;
                     Store.InferFrom(t, p, ictx);
                 }
@@ -1023,7 +1223,7 @@ internal sealed partial class ModuleChecker
                     var p = p0(i)!;
                     var mapper = Store.InferredMapper(ictx);
                     var pc = Store.Substitute(p, mapper);
-                    var t = CheckExpr(a.Node, pc);
+                    var t = CheckArgument(a.Node, pc, p);
                     types[i] = t;
                     Store.InferFrom(t, p, ictx);
                 }
@@ -1125,6 +1325,24 @@ internal sealed partial class ModuleChecker
             _speculative--;
             _ = before;
         }
+    }
+
+    // `record[key]` where `record` has a property for every member of the key's enum
+    private TypeSymbol? EnumKeyedProperties(TypeSymbol holder, TypeSymbol enumType)
+    {
+        var held = new List<TypeSymbol>();
+        foreach (var member in enumType.Types)
+        {
+            var name = member.Value is double number ? NumberText.Of(number) : member.Value as string;
+            if (name is null || Store.FindProperty(holder, name) is not { } property)
+            {
+                return null;
+            }
+
+            held.Add(Store.MemberTypeFor(property, holder));
+        }
+
+        return Store.Union(held);
     }
 
     private static TypeSymbol? ArrayElementViaBases(TypeSymbol t)

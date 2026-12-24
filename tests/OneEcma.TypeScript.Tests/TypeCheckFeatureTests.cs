@@ -401,7 +401,7 @@ public class ModuleGraphTests
     [Fact]
     public void A_cell_can_import_modules()
     {
-        var host = new Checking.InMemoryModuleHost(new Dictionary<string, string> { ["lib/m.ts"] = "export function inc(n: number) { return n + 1; }" });
+        var host = new Checking.InMemoryModuleSources(new Dictionary<string, string> { ["lib/m.ts"] = "export function inc(n: number) { return n + 1; }" });
         var repl = new ReplEnvironment(C.Universe, host);
         var r = repl.CheckCell("import { inc } from \"lib/m\";\nconst v = inc(1);", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(r.Success, string.Join("\n", r.Diagnostics));

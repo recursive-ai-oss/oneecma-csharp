@@ -28,6 +28,10 @@ public sealed partial class ScriptEngine
     /// allocation limit, which counts what was requested. Releasing a released realm does nothing.
     /// </para>
     /// <para>
+    /// Code that survives may still use the released realm's objects. What it caches about them from then on can keep the realm in
+    /// memory until the engine next releases a realm.
+    /// </para>
+    /// <para>
     /// The realm forgets which wrappers stand for which .NET objects, so that an object that lives on does not keep the realm with it.
     /// Wrappers that script or the host holds stay as they are, members and added properties included, but
     /// <see cref="JsRealm.Wrap"/> through the released realm returns a new object on every call, also for a target wrapped before, and
@@ -127,8 +131,10 @@ public sealed partial class ScriptEngine
     internal static Realm? RealmOfCallee(JsValue callee)
     {
         object? f = callee.Ref;
+        int links = 0;
         while (true)
         {
+            Agent.Link(ref links);
             switch (f)
             {
                 case BoundFunction b:
@@ -162,6 +168,7 @@ public sealed partial class ScriptEngine
         _agent.Frame = null;
         _agent.CurrentNative = null;
         _agent.CurrentNativeThis = default;
+        _agent.ForgetThrowSites();
         if (_hostOps == 0)
         {
             _keptReleased?.Clear();
@@ -172,6 +179,13 @@ public sealed partial class ScriptEngine
         {
             _forgetCachedReferences = false;
             _agent.ForgetCachedReferences();
+            _recorder.ForgetNumberedReceiver();
+
+            // A shape names its prototype, so what an interface of one realm remembers can lead into the released one.
+            foreach (JsRealm? realm in _realms)
+            {
+                realm?.ForgetFoundMembers();
+            }
         }
     }
 }

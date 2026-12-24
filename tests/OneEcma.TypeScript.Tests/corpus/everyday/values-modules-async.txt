@@ -1,0 +1,194 @@
+//// asconst-basic
+const ROLES = ['admin', 'user', 'guest'] as const; type Role = typeof ROLES[number];
+function isRole(s: string): s is Role { return (ROLES as readonly string[]).includes(s); }
+const r: Role = 'admin'; ROLES.indexOf(r).toFixed(); ROLES.map(x => x.toUpperCase()); const rs: Role[] = [...ROLES];
+//// asconst-object
+const Dir = { Up: 'up', Down: 'down' } as const; type Dir = typeof Dir[keyof typeof Dir];
+function move(d: Dir) { return d === Dir.Up ? 1 : -1; }
+move(Dir.Down); move('up'); Object.values(Dir).forEach(move);
+//// asconst-config
+const routes = [{ path: '/', method: 'GET' }, { path: '/a', method: 'POST' }] as const;
+type Path = typeof routes[number]['path']; const p: Path = '/a';
+for (const { path, method } of routes) { path.startsWith('/'); const m: 'GET' | 'POST' = method; }
+const byPath = Object.fromEntries(routes.map(r => [r.path, r.method])); byPath['/']?.toLowerCase();
+//// satisfies-basic
+type C = string | [number, number, number];
+const palette = { red: [255, 0, 0], green: '#0f0' } satisfies Record<string, C>;
+palette.green.toUpperCase(); const [r] = palette.red; r.toFixed();
+//// satisfies-literal
+type Conf = { mode: 'dev' | 'prod'; level: 1 | 2 | 3; pair: [string, 'x' | 'y']; list: ('a' | 'b')[]; on: boolean };
+const c = { mode: 'dev', level: 2, pair: ['k', 'y'], list: ['a'], on: true } satisfies Conf;
+const m: 'dev' | 'prod' = c.mode; const l: 1 | 2 | 3 = c.level; const p: [string, 'x' | 'y'] = c.pair; const ls: ('a' | 'b')[] = c.list; const d: Conf = c;
+//// satisfies-fns
+type H = Record<string, (arg: string) => number>;
+const h = { len: s => s.length, num: s => Number(s) } satisfies H;
+h.len('a').toFixed(); const k: keyof typeof h = 'num';
+const x = [1, 2] satisfies [number, number]; x[1].toFixed();
+const y = { kind: 'a' } satisfies { kind: 'a' | 'b' }; const z: { kind: 'a' } = y;
+//// enum-basic
+enum Color { Red, Green, Blue } enum Level { Low = 'low', High = 'high' }
+const c: Color = Color.Green; const n: number = c; const name: string = Color[c]!;
+function f(l: Level) { switch (l) { case Level.Low: return 0; case Level.High: return 1; } }
+f(Level.Low); const vals: Level[] = Object.values(Level); const keys = Object.keys(Level) as (keyof typeof Level)[]; keys.map(k => Level[k].toUpperCase());
+const m: Record<Color, string> = { [Color.Red]: 'r', [Color.Green]: 'g', [Color.Blue]: 'b' }; m[c].toUpperCase();
+const t: [Color, Level] = [Color.Red, Level.High]; const sub: Color.Red | Color.Blue = Color.Red;
+//// enum-flags
+enum Perm { None = 0, Read = 1 << 0, Write = 1 << 1, All = Read | Write }
+let p: Perm = Perm.None; p |= Perm.Read; p = p | Perm.Write; const has = (x: Perm, f: Perm) => (x & f) === f; has(p, Perm.All); p &= ~Perm.Read;
+//// enum-imported/m.ts
+export enum Mood { Calm, Busy, Off }
+export const enum Speed { Slow = 1, Fast = 2 }
+export type Pair = [Mood, 'l' | 'r'];
+//// enum-imported/main.ts
+import type { Pair } from './m';
+import { Mood } from './m';
+const a: Mood.Calm | Mood.Busy = Mood.Calm; const p: Pair = [Mood.Off, 'l']; const m = new Map<Mood, string>([[Mood.Busy, 'b']]); export { a, p, m };
+//// enum-type-import/m.ts
+export enum Kind { A = 'a', B = 'b' }
+export interface Node { kind: Kind; children: Node[] }
+//// enum-type-import/main.ts
+import { Kind, type Node } from './m';
+import type * as M from './m';
+const leaf: Node = { kind: Kind.A, children: [] }; const root: M.Node = { kind: Kind.B, children: [leaf] };
+function walk(n: Node): number { return 1 + n.children.reduce((s, c) => s + walk(c), 0); }
+export const size: number = walk(root); const k: M.Kind = root.kind;
+//// mod-types/types.ts
+export interface Todo { id: number; title: string; done: boolean; priority: Priority }
+export type Priority = 'low' | 'high';
+export default class Store<T extends { id: number }> { private items: T[] = []; add(i: T) { this.items.push(i); return this; } byId(id: number) { return this.items.find(i => i.id === id); } all(): readonly T[] { return this.items; } }
+//// mod-types/main.ts
+import Store, { type Todo, type Priority } from './types';
+export * from './types';
+const s = new Store<Todo>().add({ id: 1, title: 'a', done: false, priority: 'low' });
+const p: Priority = s.byId(1)?.priority ?? 'high'; export const open = s.all().filter(t => !t.done).map(t => t.title);
+//// mod-ns/util.ts
+export const clamp = (n: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, n));
+export function chunk<T>(xs: T[], n: number): T[][] { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; }
+export const DEFAULTS = { size: 10, order: 'asc' as 'asc' | 'desc' };
+//// mod-ns/main.ts
+import * as util from './util';
+import { chunk as split, DEFAULTS } from './util';
+util.clamp(2).toFixed(); split([1, 2, 3], 2)[0]?.[0]?.toFixed(); const o: 'asc' | 'desc' = DEFAULTS.order;
+export const lazy = import('./util').then(m => m.clamp(1));
+//// mod-dynamic/a.ts
+export default function greet(n: string) { return `hi ${n}`; }
+export const v = 1;
+//// mod-dynamic/main.ts
+export async function load() { const { default: greet, v } = await import('./a'); return greet(String(v)); }
+//// async-fetch
+interface Post { id: number; title: string }
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+async function getPost(id: number): Promise<Post> { await sleep(1); return { id, title: 't' }; }
+async function main() { const posts = await Promise.all([1, 2].map(getPost)); posts.map(p => p.title.toUpperCase()); const [a, b] = await Promise.all([getPost(1), sleep(1)]); a.id.toFixed(); }
+main().catch(e => String(e)).finally(() => {});
+//// async-settled
+async function f(n: number) { if (n > 1) throw new Error('x'); return n; }
+async function g() { const rs = await Promise.allSettled([f(1), f(2)]); const ok = rs.filter((r): r is PromiseFulfilledResult<number> => r.status === 'fulfilled').map(r => r.value); ok.map(v => v.toFixed());
+  for (const r of rs) if (r.status === 'rejected') String(r.reason); else r.value.toFixed();
+  const first = await Promise.race([f(1), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('t')), 1))]); first.toFixed(); const any = await Promise.any([f(1), f(2)]); any.toFixed(); }
+//// async-retry
+async function retry<T>(fn: () => Promise<T>, times = 3): Promise<T> { let last: unknown; for (let i = 0; i < times; i++) { try { return await fn(); } catch (e) { last = e; } } throw last; }
+const n: Promise<number> = retry(async () => 1); retry(() => Promise.resolve('a')).then(s => s.toUpperCase());
+//// async-result-literal
+type R = { status: 'ok'; data: number } | { status: 'err'; msg: string };
+async function f(x: number): Promise<R> { if (x < 0) return { status: 'err', msg: 'neg' }; return { status: 'ok', data: x }; }
+const g = async (): Promise<'a' | 'b'> => 'a';
+const h: () => Promise<R> = async () => ({ status: 'ok', data: 1 });
+function k(): Promise<R> { return Promise.resolve({ status: 'ok', data: 2 }); }
+function k2(): Promise<R[]> { return new Promise(res => res([{ status: 'err', msg: '' }])); }
+f(1).then((r): string => r.status === 'ok' ? String(r.data) : r.msg);
+const k3 = f(1).then(r => r.status === 'ok' ? { kind: 'yes' as const } : { kind: 'no' as const }); k3.then(x => x.kind.toUpperCase());
+const k4: Promise<'x' | 'y'> = f(1).then(() => 'x');
+//// async-queue
+class Queue { private tail: Promise<unknown> = Promise.resolve(); run<T>(job: () => Promise<T>): Promise<T> { const next = this.tail.then(job, job); this.tail = next.catch(() => undefined); return next; } }
+new Queue().run(async () => 1).then(n => n.toFixed());
+function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; }
+const d = deferred<string>(); d.resolve('a'); d.promise.then(s => s.toUpperCase());
+//// json-parse
+interface Cfg { name: string; retries: number }
+function isCfg(v: unknown): v is Cfg { return typeof v === 'object' && v !== null && 'name' in v && typeof v.name === 'string' && 'retries' in v && typeof v.retries === 'number'; }
+const raw: unknown = JSON.parse('{}'); if (isCfg(raw)) raw.name.toUpperCase();
+const data = JSON.parse('[1]') as number[]; data.map(x => x.toFixed()); const s: string = JSON.stringify({ a: 1 }, null, 2);
+JSON.parse('{}', (k, v) => k === 'd' ? new Date(v) : v); JSON.stringify([1], (_k, v: unknown) => typeof v === 'bigint' ? v.toString() : v);
+//// json-unknown
+function deep(v: unknown): number { if (Array.isArray(v)) return v.reduce((s: number, x) => s + deep(x), 0); if (v && typeof v === 'object') return Object.values(v).reduce<number>((s, x) => s + deep(x), 0); return typeof v === 'number' ? v : 0; }
+function prop(v: unknown): string | undefined { if (typeof v === 'object' && v !== null && 'id' in v) return String(v.id); return undefined; }
+function prop2(v: unknown) { const o = v as { items?: { n: number }[] }; return o.items?.map(i => i.n) ?? []; }
+prop2({}).map(n => n.toFixed());
+//// json-type
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+const j: Json = { a: [1, 'b', null, { c: true }] };
+function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T; }
+function show(v: Json): string { if (v === null) return 'null'; if (Array.isArray(v)) return v.map(show).join(); if (typeof v === 'object') return Object.entries(v).map(([k, x]) => k + show(x)).join(); return String(v); }
+show(clone(j));
+//// overload-basic
+function parse(s: string): number; function parse(s: string[]): number[]; function parse(s: string | string[]): number | number[] { return Array.isArray(s) ? s.map(Number) : Number(s); }
+parse('1').toFixed(); parse(['1']).map(n => n.toFixed());
+function on(e: 'num', f: (n: number) => void): void; function on(e: 'str', f: (s: string) => void): void; function on(e: string, f: (x: any) => void) {}
+on('num', n => n.toFixed()); on('str', s => s.toUpperCase());
+//// overload-method
+class El { attr(n: string): string; attr(n: string, v: string): this; attr(n: string, v?: string): string | this { return v === undefined ? n : this; } }
+new El().attr('a', 'b').attr('c').toUpperCase();
+interface Over { (x: number): string; (x: string): number; version: 1 }
+declare const o: Over; o(1).toUpperCase(); o('a').toFixed(); const v: 1 = o.version;
+const mk = Object.assign((n: number) => n, { label: 'x' }); mk(1).toFixed(); mk.label.toUpperCase();
+//// getters
+class Cart { private lines: { sku: string; qty: number; price: number }[] = []; get total(): number { return this.lines.reduce((s, l) => s + l.qty * l.price, 0); } get isEmpty() { return !this.lines.length; } get skus() { return this.lines.map(l => l.sku); } add(sku: string, price: number, qty = 1) { const hit = this.lines.find(l => l.sku === sku); if (hit) hit.qty += qty; else this.lines.push({ sku, price, qty }); } }
+const c = new Cart(); c.add('a', 1); c.total.toFixed(); c.skus.join(); const e: boolean = c.isEmpty;
+const o = { n: 1, get double() { return this.n * 2; }, set double(v: number) { this.n = v / 2; } }; o.double = 4; o.double.toFixed();
+//// abstract-template
+abstract class Repo<T extends { id: string }> { protected items = new Map<string, T>(); save(x: T): T { this.items.set(x.id, x); return x; } find(id: string): T | null { return this.items.get(id) ?? null; } abstract validate(x: T): string[]; list(): T[] { return [...this.items.values()]; } }
+interface U { id: string; age: number }
+class Users extends Repo<U> { validate(u: U) { const errs: string[] = []; if (u.age < 0) errs.push('age'); return errs; } adults() { return this.list().filter(u => u.age >= 18); } }
+new Users().save({ id: '1', age: 2 }).age.toFixed(); new Users().find('1')?.age.toFixed();
+//// abstract-ctor
+abstract class Job { abstract readonly name: string; protected abstract run(): Promise<void>; async execute() { await this.run(); return this.name; } }
+class A extends Job { readonly name = 'a'; protected async run() {} }
+class B extends Job { name = 'b' as const; protected async run(): Promise<void> {} }
+const jobs: (new () => Job)[] = [A, B]; jobs.map(J => new J().execute()); const map: Record<string, typeof A | typeof B> = { A, B };
+//// template-types
+type Ev = `on${Capitalize<'click' | 'focus'>}`; const e: Ev = 'onClick';
+type Id = `user_${number}`; const id: Id = 'user_1'; const ids: Id[] = ['user_2', 'user_3'];
+function f(x: Id) {} f('user_4'); const t: [Id, number] = ['user_5', 1]; const o: { id: Id } = { id: 'user_6' };
+type Route = `/${string}`; const r: Record<string, Route> = { home: '/', about: '/about' };
+function g(k: keyof typeof r) {} const u: Uppercase<'a'> = 'A';
+//// template-values
+type Size = 'sm' | 'lg'; type Cls = `btn-${Size}`;
+const cls = (s: Size): Cls => `btn-${s}`; const all: Cls[] = (['sm', 'lg'] as const).map(cls);
+type Getters<T> = { [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K] };
+const g: Getters<{ name: string; age: number }> = { getName: () => 'a', getAge: () => 1 }; g.getName().toUpperCase();
+type Px = `${number}px`; const w: Px = `${4}px`; const n = 3; const h: Px = `${n}px`;
+//// conditional-infer
+type Elem<T> = T extends (infer U)[] ? U : T; const a: Elem<string[]> = 's'; const b: Elem<number> = 1;
+type Aw = Awaited<Promise<Promise<number>>>; const c: Aw = 1;
+function make() { return { a: 1, b: 'x' }; } type M = ReturnType<typeof make>; const m: M = make();
+type X = Exclude<'a' | 'b' | 'c', 'a'>; const x: X = 'b'; type Y = Extract<X, 'c' | 'd'>; const y: Y = 'c'; const z: NonNullable<string | null> = 'z';
+type P = Parameters<(a: number, b: string) => void>; const p: P = [1, 'b']; type CP = ConstructorParameters<typeof Error>; const cp: CP = ['m'];
+type I = InstanceType<typeof Map<string, number>>; const i: I = new Map();
+//// generic-constraint
+function longest<T extends { length: number }>(a: T, b: T): T { return a.length >= b.length ? a : b; }
+longest('a', 'bb').toUpperCase(); longest([1], [2, 3]).map(x => x.toFixed());
+function merge<A extends object, B extends object>(a: A, b: B): A & B { return { ...a, ...b }; }
+const m = merge({ x: 1 }, { y: 's' }); m.x.toFixed(); m.y.toUpperCase();
+function first<T>(xs: readonly T[]): T | undefined { return xs[0]; } const f: 'a' | 'b' | undefined = first(['a', 'b'] as const);
+function id<const T>(x: T): T { return x; } const c: readonly ['q', 1] = id(['q', 1]);
+function wrap<T extends string>(x: T): { tag: T } { return { tag: x }; } const w: { tag: 'z' } = wrap('z');
+function oneOf<T extends string>(...xs: T[]): T { return xs[0]!; } const o: 'a' | 'b' = oneOf('a', 'b');
+//// generic-context
+function box<T>(v: T) { return { v }; }
+const a: { v: 'x' | 'y' } = box('x'); const b: { v: number } = box(1); const c: { v: [number, 'l'] } = box([1, 'l']);
+function arr<T>(v: T): T[] { return [v]; } const d: ('p' | 'q')[] = arr('p');
+const e: [string, 'k'] = box<[string, 'k']>(['s', 'k']).v;
+function or<T>(a: T | undefined, b: T): T { return a ?? b; } const f: 'on' | 'off' = or(undefined, 'off'); const g: number[] = or(undefined, []);
+//// generic-class-tree
+class Node2<T> { left?: Node2<T>; right?: Node2<T>; constructor(public value: T) {} }
+class Tree<T> { private root: Node2<T> | null = null; constructor(private cmp: (a: T, b: T) => number = (a, b) => a < b ? -1 : a > b ? 1 : 0) {}
+  insert(v: T): void { const n = new Node2(v); if (!this.root) { this.root = n; return; } let cur = this.root; while (true) { const side = this.cmp(v, cur.value) < 0 ? 'left' : 'right'; const next = cur[side]; if (!next) { cur[side] = n; return; } cur = next; } }
+  *walk(n: Node2<T> | null | undefined = this.root): IterableIterator<T> { if (!n) return; yield* this.walk(n.left ?? null); yield n.value; yield* this.walk(n.right ?? null); } }
+const t = new Tree<number>(); t.insert(2); [...t.walk()].map(x => x.toFixed());
+//// linked-list
+type List<T> = { head: T; tail: List<T> } | null;
+function push<T>(l: List<T>, v: T): List<T> { return { head: v, tail: l }; }
+function toArray<T>(l: List<T>): T[] { const out: T[] = []; for (let c = l; c; c = c.tail) out.push(c.head); return out; }
+let l: List<number> = null; l = push(l, 1); toArray(l).map(n => n.toFixed());
+let cur = l; while (cur !== null) { cur.head.toFixed(); cur = cur.tail; }

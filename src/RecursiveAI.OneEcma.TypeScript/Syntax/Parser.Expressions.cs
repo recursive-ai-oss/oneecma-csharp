@@ -618,21 +618,29 @@ public sealed partial class Parser
                 var tpl = ParseTemplate();
                 e = FinAt(new TaggedTemplateExpression { Tag = e, Template = tpl }, startSpan);
             }
-            else if (AtPunct("<") && allowTypeArgs && AfterTypeList(_t) is { } next && (next.IsPunct("(") || next.Kind == TokenKind.Template))
+            else if (AtPunct("<") && allowTypeArgs && AfterTypeList(_t) is { } next && (next.IsPunct("(") || CanFollowTypeArguments(next) && next.Text is not ("." or "?." or "<" or ">" or "+" or "-")))
             {
-                var m = MarkState();
                 var res = Try(() =>
                 {
                     var l = ParseTypeArguments();
-                    return AtPunct("(") || _t.Kind == TokenKind.Template ? l : null;
+                    return CanFollowTypeArguments(_t) ? l : null;
                 });
                 if (res is null)
                 {
-                    _ = m;
                     break;
                 }
 
-                if (_t.Kind == TokenKind.Template)
+                if (!AtPunct("(") && _t.Kind != TokenKind.Template)
+                {
+                    // `f<T>` with nothing to call: an instantiation expression
+                    if (res.Count == 0)
+                    {
+                        Error("Type argument list cannot be empty.", "TS1099");
+                    }
+
+                    e = FinAt(new InstantiationExpression { Expression = e, TypeArguments = res }, startSpan);
+                }
+                else if (_t.Kind == TokenKind.Template)
                 {
                     var tpl = ParseTemplate();
                     e = FinAt(new TaggedTemplateExpression { Tag = e, TypeArguments = res, Template = tpl }, startSpan);

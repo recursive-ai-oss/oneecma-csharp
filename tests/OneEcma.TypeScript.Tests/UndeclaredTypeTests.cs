@@ -91,13 +91,13 @@ public class UndeclaredTypeTests
             ["a.ts"] = "import { B } from './b';\nexport type U = B | Root;\n",
             ["b.ts"] = "export interface B { n: number }\n",
         };
-        var r = Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleHost(files), ["a.ts"], cancellationToken: TestContext.Current.CancellationToken));
+        var r = Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleSources(files), ["a.ts"], cancellationToken: TestContext.Current.CancellationToken));
         Assert.False(r.Success);
         Assert.Contains(r.Diagnostics, d => d.Path == "a.ts" && d.Diagnostic.Line == 2 && d.Diagnostic.Message.Contains("Root"));
     }
 
     private static ProgramResult Mods(string a, string b) =>
-        Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleHost(new Dictionary<string, string> { ["a.ts"] = a, ["b.ts"] = b }), ["a.ts"], cancellationToken: TestContext.Current.CancellationToken));
+        Bounded(() => ProgramChecker.Check(new TypeUniverse(), new Checking.InMemoryModuleSources(new Dictionary<string, string> { ["a.ts"] = a, ["b.ts"] = b }), ["a.ts"], cancellationToken: TestContext.Current.CancellationToken));
 
     // These overflowed the stack (killing the process) before the chain walks were made cycle-safe.
     [Theory]
@@ -145,7 +145,7 @@ public class InternalFaultLineTests
     [InlineData("[", "]")]
     [InlineData("(", ")")]
     [InlineData("{ a: ", " }")]
-    public void Nesting_past_the_stack_is_TS9001_on_the_statement_line(string open, string close)
+    public void Nesting_past_the_stack_is_refused_on_the_statement_line(string open, string close)
     {
         string src = "const ok = 1;\n\nconst deep = " + string.Concat(Enumerable.Repeat(open, 20000)) + "1" + string.Concat(Enumerable.Repeat(close, 20000)) + ";\n";
         // a thread with a small stack makes the depth deterministic without a huge input
@@ -154,7 +154,7 @@ public class InternalFaultLineTests
         t.Start();
         Assert.True(t.Join(TimeSpan.FromSeconds(120)));
         Assert.False(r!.Success);
-        var d = Assert.Single(r.Diagnostics, x => x.Code is "TS9001" or "TS9000" || x.Message.Contains("deep", StringComparison.OrdinalIgnoreCase));
+        var d = Assert.Single(r.Diagnostics, x => x.Code.StartsWith("OETS", StringComparison.Ordinal) || x.Message.Contains("deep", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(3, d.Line);
     }
 
@@ -168,7 +168,7 @@ public class InternalFaultLineTests
         t.Start();
         Assert.True(t.Join(TimeSpan.FromSeconds(120)));
         Assert.False(r!.Success);
-        var d = Assert.Single(r.Diagnostics, x => x.Code == "TS9001");
+        var d = Assert.Single(r.Diagnostics, x => x.Code == "OETS0003");
         Assert.Equal(3, d.Line);
     }
 }

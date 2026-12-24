@@ -161,7 +161,7 @@ public sealed class LibraryTests
             var cell = new ReplEnvironment(universe).CheckCell(declaration, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(cell.Success, string.Join("\n", cell.Diagnostics) + "\n" + declaration);
             var has = EngineKeys(engine, expression);
-            lock (universe.Gate)
+            using (universe.EnterScope())
             {
                 TypeSymbol declared = cell.Declarations[0].Type;
                 var members = name == "any[]" ? universe.GlobalType("Array")!.Members : declared.Members;

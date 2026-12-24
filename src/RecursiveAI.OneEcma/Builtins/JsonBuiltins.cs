@@ -1175,8 +1175,10 @@ internal static partial class Builtins
     /// <summary>The constructor name shown in circular-structure errors, found without running user code.</summary>
     private static string ConstructorLabel(JsObject o)
     {
+        int links = 0;
         for (JsObject? p = o; p is not null; p = p.GetPrototypeOf())
         {
+            Agent.Link(ref links);
             if (p.GetOwnProperty("constructor", out PropertyDescriptor d))
             {
                 if (d.IsData && d.Value.Ref is JsObject c && c.GetOwnProperty("name", out PropertyDescriptor nd) && nd.IsData && nd.Value.IsString && nd.Value.AsString.Length > 0)

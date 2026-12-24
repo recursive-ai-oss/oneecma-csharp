@@ -281,6 +281,11 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol ResolveTypeQuery(TypeQuery q)
     {
+        if (q.Name is Identifier { Name: "this" } || q.Name is QualifiedName first && first.FullName.StartsWith("this.", StringComparison.Ordinal))
+        {
+            return TypeofThis(q.Name);
+        }
+
         if (q.Name is Identifier id)
         {
             var sym = CurrentScope.LookupValue(id.Name);
@@ -320,6 +325,39 @@ internal sealed partial class ModuleChecker
         }
 
         return Store.Error;
+    }
+
+    /// <summary><c>typeof this.a.b</c>: what reading it here would give, narrowing included.</summary>
+    private TypeSymbol TypeofThis(Expression name)
+    {
+        var self = _ctx.This;
+        if (self is null || self.Kind == TypeKind.Undefined)
+        {
+            return Store.Any;
+        }
+
+        string[] parts = name is QualifiedName qualified ? qualified.FullName.Split('.') : ["this"];
+        Expression read = new ThisExpression { Span = name.Span };
+        var t = _ctx.Flow.Narrowed.TryGetValue("this", out var own) ? own : self;
+        for (int i = 1; i < parts.Length; i++)
+        {
+            read = new MemberExpression { Object = read, Property = new Identifier { Name = parts[i], Span = name.Span }, Span = name.Span };
+            var holder = RemoveNullish(t);
+            if (HasNullish(t))
+            {
+                Err("TS18048", $"'{string.Join('.', parts.Take(i))}' is possibly 'undefined'.", name);
+            }
+
+            if (Store.FindProperty(holder, parts[i]) is not { } p)
+            {
+                Err("TS2339", $"Property '{parts[i]}' does not exist on type '{holder}'.", name);
+                return Store.Error;
+            }
+
+            t = RefKey(read) is { } key && _ctx.Flow.Narrowed.TryGetValue(key, out var narrowed) ? narrowed : p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
+        }
+
+        return t;
     }
 
     /// <summary>Resolves a type in a position where a recursive alias may refer to itself (see <see cref="AliasInfo.Placeholder"/>).</summary>
@@ -550,6 +588,8 @@ internal sealed partial class ModuleChecker
             return alias.Body;
         }
 
+        using var hold = alias.Owner.IsShared ? CheckCancellation.Hold() : default(CheckCancellation.HoldScope?);
+
         if (alias.Resolving)
         {
             // a self-reference inside a deferring position is a recursive type (tsc accepts it); anywhere else it is a real cycle
@@ -580,11 +620,34 @@ internal sealed partial class ModuleChecker
                 return t;
             });
         }
+        catch
+        {
+            alias.Placeholder = null;
+            alias.Pending.Clear();
+            throw;
+        }
         finally
         {
             alias.Resolving = false;
         }
 
+        try
+        {
+            FinishAlias(alias);
+        }
+        catch
+        {
+            alias.Body = null;
+            alias.Placeholder = null;
+            alias.Pending.Clear();
+            throw;
+        }
+
+        return alias.Body!;
+    }
+
+    private void FinishAlias(AliasInfo alias)
+    {
         if (alias.TypeParameters!.Count > 0 && !alias.Recursive && MentionsItself(alias))
         {
             // members of an object-literal body resolve later than the body, so the self-reference is met after the alias is complete: decide up front
@@ -622,8 +685,6 @@ internal sealed partial class ModuleChecker
                 alias.Body = ph;
             }
         }
-
-        return alias.Body!;
     }
 
     private TypeSymbol InstantiateAlias(AliasInfo alias, TypeReferenceType r)
@@ -663,6 +724,36 @@ internal sealed partial class ModuleChecker
 
     internal TypeSymbol InstantiateAliasWith(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
     {
+        using var hold = IsShared ? CheckCancellation.Hold() : default(CheckCancellation.HoldScope?);
+        var added = Store.AddedInstances;
+        int mark = added.Count;
+        Store.InstanceNesting++;
+        try
+        {
+            return InstantiateAliasCore(alias, args);
+        }
+        catch (Exception e) when (e is not TypeLimitException)
+        {
+            // an instance left half made, and whatever was made meanwhile that may point at it, is made again
+            for (int i = added.Count - 1; i >= mark; i--)
+            {
+                added[i].Cache.Remove(added[i].Key);
+            }
+
+            added.RemoveRange(mark, added.Count - mark);
+            throw;
+        }
+        finally
+        {
+            if (--Store.InstanceNesting == 0)
+            {
+                added.Clear();
+            }
+        }
+    }
+
+    private TypeSymbol InstantiateAliasCore(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
+    {
         if (alias.Resolving && Session.DeferDepth > alias.DeferAtStart && !alias.IsIntrinsic)
         {
             // `Tree<T>` inside Tree's own body, in a deferring position: a stand-in that is filled when the body is done
@@ -671,6 +762,7 @@ internal sealed partial class ModuleChecker
             {
                 existing = NewAliasInstance(alias, args);
                 alias.Cache[pkey] = existing;
+                Store.AddedInstances.Add((alias.Cache, pkey));
                 alias.Pending.Add((existing, args));
             }
 
@@ -705,6 +797,7 @@ internal sealed partial class ModuleChecker
 
             var inst = NewAliasInstance(alias, args);
             alias.Cache[key] = inst;
+            Store.AddedInstances.Add((alias.Cache, key));
             Session.InstantiationDepth++;
             try
             {
@@ -720,6 +813,7 @@ internal sealed partial class ModuleChecker
                 {
                     // a recursion that ends in a plain type is that type, not a copy of it
                     alias.Cache[key] = filled;
+                    Store.AddedInstances.Add((alias.Cache, key));
                     return filled;
                 }
             }
@@ -741,6 +835,7 @@ internal sealed partial class ModuleChecker
 
         var t = Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args));
         alias.Cache[key] = t;
+        Store.AddedInstances.Add((alias.Cache, key));
         return t;
     }
 
@@ -753,6 +848,7 @@ internal sealed partial class ModuleChecker
         {
             var tp = Store.NewTypeParameter(n.Name.Name);
             tp.Span = n.Span;
+            tp.IsConstParameter = n.IsConst;
             list.Add(tp);
             var sym = new Sym(n.Name.Name, SymKind.TypeParameter, this) { HasType = true, Decl = n, Span = n.Name.Span };
             sym.SetDeclaredType(tp);
@@ -943,7 +1039,7 @@ internal sealed partial class ModuleChecker
                         }
 
                         var node = ps;
-                        var member = new MemberSymbol(name, () => Run(ctx, () => node.Type is null ? Store.Error : ResolveType(node.Type)))
+                        var member = new MemberSymbol(Session.Universe, name, () => Run(ctx, () => node.Type is null ? Store.Error : ResolveType(node.Type)))
                         {
                             IsOptional = ps.IsOptional, IsReadonly = ps.IsReadonly, Kind = MemberKind.Property, Doc = MemberDoc(ps.JsDoc, ps.Decorators), Span = ps.Span, Declaration = ps,
                             OnCircular = () => CircularAnnotation(name, node.Span),
@@ -1002,7 +1098,7 @@ internal sealed partial class ModuleChecker
             var g = group;
             var first = g[0];
             var kind = first.Kind;
-            var member = new MemberSymbol(name, () => Run(ctx, () =>
+            var member = new MemberSymbol(Session.Universe, name, () => Run(ctx, () =>
             {
                 var sigs = g.Select(x => BuildSigFromNodes(x.TypeParameters, x.Parameters, x.ReturnType, x, false, MemberDoc(x.JsDoc, x.Decorators), isMethod: true).Sig).ToList();
                 return Store.NewObject([], sigs, [], null, null, scope.TypeParamsInScope);
@@ -1019,7 +1115,7 @@ internal sealed partial class ModuleChecker
                 // `get x(): T` / `set x(v: T)` in an interface: a property
                 var gm = g.FirstOrDefault(x => x.Kind == MethodKind.Get);
                 var sm = g.FirstOrDefault(x => x.Kind == MethodKind.Set);
-                member = new MemberSymbol(name, () => Run(ctx, () =>
+                member = new MemberSymbol(Session.Universe, name, () => Run(ctx, () =>
                     gm?.ReturnType is { } rt ? ResolveType(rt) : ((sm?.Parameters is [var head, ..] ? head.Type : null) is { } pt ? ResolveType(pt) : Store.Error)))
                 {
                     Kind = MemberKind.Property, IsReadonly = sm is null, IsOptional = first.IsOptional, Doc = MemberDoc(first.JsDoc, first.Decorators), Span = first.Span, Declaration = first,

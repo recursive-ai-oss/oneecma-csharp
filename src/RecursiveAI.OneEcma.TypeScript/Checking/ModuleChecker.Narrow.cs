@@ -149,9 +149,12 @@ internal sealed partial class ModuleChecker
 
     // ---------- conditions ----------
 
-    internal Flow NarrowCondition(Expression e, bool truthy, Flow flow)
+    /// <summary>A condition that is not put together from other conditions.</summary>
+    private Flow NarrowSimple(Expression e, bool truthy, Flow flow)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
+        Store.ConditionSteps++;
         if (flow.Unreachable)
         {
             return flow;
@@ -159,10 +162,6 @@ internal sealed partial class ModuleChecker
 
         switch (e)
         {
-            case ParenthesizedExpression p:
-                return NarrowCondition(p.Expression, truthy, flow);
-            case UnaryExpression { Operator: "!" } u:
-                return NarrowCondition(u.Operand, !truthy, flow);
             case LiteralExpression { Kind: LiteralKind.True }:
                 return truthy ? flow : Unreachable(flow);
             case LiteralExpression { Kind: LiteralKind.False }:
@@ -170,20 +169,6 @@ internal sealed partial class ModuleChecker
             case BinaryExpression b:
                 switch (b.Operator)
                 {
-                    case "&&":
-                        if (truthy)
-                        {
-                            return NarrowCondition(b.Right, true, NarrowCondition(b.Left, true, flow));
-                        }
-
-                        return Flow.Join(NarrowCondition(b.Left, false, flow), NarrowCondition(b.Right, false, NarrowCondition(b.Left, true, flow)), Store);
-                    case "||":
-                        if (truthy)
-                        {
-                            return Flow.Join(NarrowCondition(b.Left, true, flow), NarrowCondition(b.Right, true, NarrowCondition(b.Left, false, flow)), Store);
-                        }
-
-                        return NarrowCondition(b.Right, false, NarrowCondition(b.Left, false, flow));
                     case "==" or "!=" or "===" or "!==":
                         return NarrowEquality(b, truthy == (b.Operator is "==" or "==="), b.Operator is "==" or "!=", flow);
                     case "instanceof":
@@ -404,7 +389,8 @@ internal sealed partial class ModuleChecker
 
     private Flow NarrowDiscriminant(Expression discr, TypeSymbol valueType, bool assumeEq, Flow flow)
     {
-        if (discr is not MemberExpression { Property: Identifier pid } me || RefKey(me.Object) is null)
+        var (subject, name) = DiscriminantParts(discr);
+        if (subject is null || name is null || RefKey(subject) is null)
         {
             return flow;
         }
@@ -415,9 +401,9 @@ internal sealed partial class ModuleChecker
             return flow;
         }
 
-        var objType = TypeUnder(flow, me.Object);
+        var objType = TypeUnder(flow, subject);
         // a union already narrowed to its last member can still be ruled out
-        if (objType.Kind != TypeKind.Union && objType.Kind != TypeKind.Enum && TypeUnder(Flow.Empty(), me.Object).Kind != TypeKind.Union)
+        if (objType.Kind != TypeKind.Union && objType.Kind != TypeKind.Enum && TypeUnder(Flow.Empty(), subject).Kind != TypeKind.Union)
         {
             return flow;
         }
@@ -425,14 +411,12 @@ internal sealed partial class ModuleChecker
         var kept = new List<TypeSymbol>();
         foreach (var c in Store.Constituents(objType))
         {
-            var p = Store.FindProperty(c, pid.Name);
-            if (p is null)
+            if (DiscriminantType(c, name) is not { } pt)
             {
                 kept.Add(c);
                 continue;
             }
 
-            var pt = p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
             if (assumeEq)
             {
                 if (Store.IsComparable(pt, other))
@@ -451,7 +435,25 @@ internal sealed partial class ModuleChecker
             }
         }
 
-        return WithNarrowed(flow, me.Object, Store.Union(kept));
+        return WithNarrowed(flow, subject, Store.Union(kept));
+    }
+
+    /// <summary><c>x.kind</c> or <c>x[0]</c> as the object and the key that tells its types apart.</summary>
+    private static (Expression? Subject, string? Name) DiscriminantParts(Expression discriminant) => discriminant switch
+    {
+        MemberExpression { Property: Identifier property } member => (member.Object, property.Name),
+        ElementAccessExpression { Index: LiteralExpression { Kind: LiteralKind.Number or LiteralKind.String } index } access => (access.Object, index.Value),
+        _ => (null, null),
+    };
+
+    private TypeSymbol? DiscriminantType(TypeSymbol holder, string name)
+    {
+        if (holder.Kind == TypeKind.Tuple && int.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int at))
+        {
+            return at >= holder.Types.Count ? null : holder.TupleElements[at].IsOptional ? Store.Union(holder.Types[at], Store.Undefined) : holder.Types[at];
+        }
+
+        return Store.FindProperty(holder, name) is not { } p ? null : p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
     }
 
     private Flow NarrowNullish(Expression target, bool isNullLiteral, bool loose, bool assumeEq, Flow flow)
@@ -698,10 +700,12 @@ internal sealed partial class ModuleChecker
             foreach (var part in Store.Constituents(callee))
             {
                 var sigs = part.CallSignatures;
-                var sig = sigs.FirstOrDefault(s => s.Predicate is not null && s.Parameters.Count >= 0 && ArityFits(s, call.Arguments.Count));
-                if (sig is not null)
+                foreach (var sig in sigs)
                 {
-                    return sig;
+                    if (sig.Predicate is not null && ArityFits(sig, call.Arguments.Count) && InstantiatePredicate(sig, call) is { } found)
+                    {
+                        return found;
+                    }
                 }
             }
         }
@@ -711,6 +715,41 @@ internal sealed partial class ModuleChecker
         }
 
         return null;
+    }
+
+    // `x is NonNullable<T>` means nothing until `T` is what this call passes
+    private SignatureSymbol? InstantiatePredicate(SignatureSymbol sig, CallExpression call)
+    {
+        if (sig.TypeParameters.Count == 0 || sig.Predicate?.Type is not { IsGeneric: true })
+        {
+            return sig;
+        }
+
+        var inference = new InferenceContext(sig.TypeParameters);
+        if (call.TypeArguments.Count == 0)
+        {
+            for (int i = 0; i < call.Arguments.Count; i++)
+            {
+                if (Store.ParamTypeAt(sig, i) is { IsGeneric: true } parameter)
+                {
+                    var argument = call.Arguments[i];
+                    var expected = Store.Substitute(parameter, Store.PartialMapper(inference));
+                    Store.InferFrom(Speculate(() => CheckExpr(argument, expected)), parameter, inference);
+                }
+            }
+        }
+
+        var types = call.TypeArguments.Count > 0 ? call.TypeArguments.Select(ResolveType).ToList() : null;
+        if (types is null && inference.Candidates.All(c => c.Count == 0))
+        {
+            // nothing says what was tested: a guard on `this` then says nothing, one on an argument stays as declared
+            return sig.Predicate.ParameterIndex < 0 ? null : sig;
+        }
+
+        var mapper = types is not null && types.Count == sig.TypeParameters.Count ? new TypeMapper(sig.TypeParameters, types) : Store.InferredMapper(inference);
+        var instance = Store.SubstituteSignature(sig, mapper);
+        instance.TypeParameters = [];
+        return instance;
     }
 
     private static bool ArityFits(SignatureSymbol s, int n) => n >= s.MinArgs && (s.HasRest || n <= s.Parameters.Count);
@@ -821,14 +860,14 @@ internal sealed partial class ModuleChecker
             return declared;
         }
 
-        var reg = Store.Regular(assigned);
-        var kept = cs.Where(c => Store.IsAssignable(reg, c)).ToList();
-        if (kept.Count == 0)
+        // each member of an assigned union counts: `c ? 'a' : 'b'` leaves both
+        var given = Store.Constituents(Store.Regular(assigned)).Select(Store.Regular).ToList();
+        var kept = cs.Where(c => given.Any(g => Store.IsAssignable(g, c))).ToList();
+        if (kept.Count == 0 || kept.Count > 1 && kept.All(c => c.Kind is TypeKind.Null or TypeKind.Undefined))
         {
             return declared;
         }
 
-        // an assigned literal keeps its literal when the declared member is the literal itself
         return Store.Union(kept);
     }
 }

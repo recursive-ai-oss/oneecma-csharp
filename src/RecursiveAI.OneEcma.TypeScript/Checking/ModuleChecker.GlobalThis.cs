@@ -30,11 +30,11 @@ internal sealed partial class ModuleChecker
                 }
 
                 var target = value;
-                members.Add(name, new MemberSymbol(name, () => target.GetValueType() ?? Store.Error) { Kind = MemberKind.Property });
+                members.Add(name, new MemberSymbol(Session.Universe, name, () => target.GetValueType() ?? Store.Error) { Kind = MemberKind.Property });
             }
         }
 
-        members[self.Name] = new MemberSymbol(self.Name, () => whole!) { Kind = MemberKind.Property, IsReadonly = true };
+        members[self.Name] = new MemberSymbol(Session.Universe, self.Name, () => whole!) { Kind = MemberKind.Property, IsReadonly = true };
         whole = Store.NewObject([.. members.Values], [], [], null, null, []);
         _globalObject = whole;
         return whole;

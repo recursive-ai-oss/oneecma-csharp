@@ -305,7 +305,7 @@ internal static class Ops
     {
         if (v.Ref is string s)
         {
-            return new PropertyKey(s);
+            return TextKey(s);
         }
 
         if (v.IsNumber)
@@ -319,7 +319,18 @@ internal static class Ops
         }
 
         JsValue p = ToPrimitive(v, "string");
-        return p.Ref is JsSymbol s2 ? new PropertyKey(s2) : new PropertyKey(ToStr(p));
+        return p.Ref is JsSymbol s2 ? new PropertyKey(s2) : TextKey(ToStr(p));
+    }
+
+    // Looking a key up hashes all of it, and no built-in need be involved, so a long one costs fuel by its length.
+    private static PropertyKey TextKey(string s)
+    {
+        if (s.Length >= Agent.LongTextChars)
+        {
+            Agent.ChargeText(s.Length >> 4);
+        }
+
+        return new PropertyKey(s);
     }
 
     internal static JsValue RequireObjectCoercible(JsValue v)
@@ -927,6 +938,7 @@ internal static class Ops
 
         // V8 distinguishes a read-only data property, a getter-only accessor and a non-extensible object.
         JsObject? p = o;
+        int links = 0;
         while (p is not null)
         {
             if (p.GetOwnProperty(key, out PropertyDescriptor d))
@@ -940,6 +952,7 @@ internal static class Ops
             }
 
             p = p.GetPrototypeOf();
+            Agent.Link(ref links);
         }
 
         return "Cannot add property " + KeyText(key) + ", object is not extensible";
@@ -1038,8 +1051,10 @@ internal static class Ops
     internal static string ConstructorName(JsObject o)
     {
         JsValue c = default;
+        int links = 0;
         for (JsObject? q = o; q is not null && q is not ProxyObject; q = q.Proto)
         {
+            Agent.Link(ref links);
             if (q.GetOwnProperty("constructor", out PropertyDescriptor cd))
             {
                 c = cd.IsAccessor ? default : cd.Value;
@@ -1146,6 +1161,12 @@ internal static class Ops
             return InstanceOf(o, Obj(bf.Target));
         }
 
+        return PrototypeInChain(c, o);
+    }
+
+    // Steps 3 to 6, for a callable that is not a bound function.
+    private static bool PrototypeInChain(JsValue c, JsValue o)
+    {
         if (o.Ref is not JsObject obj)
         {
             return false;
@@ -1157,8 +1178,10 @@ internal static class Ops
             throw Errors.Type("Function has non-object prototype '" + ToStr(p) + "' in instanceof check");
         }
 
+        int links = 0;
         for (JsObject? q = obj.GetPrototypeOf(); q is not null; q = q.GetPrototypeOf())
         {
+            Agent.Link(ref links);
             if (ReferenceEquals(q, proto))
             {
                 return true;
@@ -1171,23 +1194,34 @@ internal static class Ops
     /// <summary>InstanceofOperator (13.10.2).</summary>
     internal static bool InstanceOf(JsValue v, JsValue target)
     {
-        if (target.Ref is not JsObject t)
+        // A loop: OrdinaryHasInstance asks this again about the target of a bound function, which may be bound again, any number of times.
+        int links = 0;
+        while (true)
         {
-            throw Errors.Type("Right-hand side of 'instanceof' is not an object");
-        }
+            if (target.Ref is not JsObject t)
+            {
+                throw Errors.Type("Right-hand side of 'instanceof' is not an object");
+            }
 
-        JsValue h = GetMethod(target, new PropertyKey(WellKnown.HasInstance));
-        if (!h.IsUndefined)
-        {
-            return ToBoolean(((JsObject)h.Ref!).Call(target, [v]));
-        }
+            JsValue h = GetMethod(target, new PropertyKey(WellKnown.HasInstance));
+            if (!h.IsUndefined)
+            {
+                return ToBoolean(((JsObject)h.Ref!).Call(target, [v]));
+            }
 
-        if (!t.IsCallable)
-        {
-            throw Errors.Type("Right-hand side of 'instanceof' is not callable");
-        }
+            if (!t.IsCallable)
+            {
+                throw Errors.Type("Right-hand side of 'instanceof' is not callable");
+            }
 
-        return OrdinaryHasInstance(target, v);
+            if (t is not BoundFunction bf)
+            {
+                return PrototypeInChain(target, v);
+            }
+
+            target = Obj(bf.Target);
+            Agent.Link(ref links);
+        }
     }
 
     /// <summary>GetPrototypeFromConstructor (10.1.14).</summary>
@@ -1216,8 +1250,10 @@ internal static class Ops
 
     internal static Realm GetFunctionRealm(JsObject f)
     {
+        int links = 0;
         while (true)
         {
+            Agent.Link(ref links);
             switch (f)
             {
                 case JsFunction jf when f is not BoundFunction:
@@ -1370,6 +1406,7 @@ internal static class Ops
         // Every native loop over a user iterator steps through here, so charging the step here bounds all of them: a built-in that keeps
         // calling next() while the iterator never reports done ends with a fuel, clock or cancellation limit instead of running on.
         Agent.Current.Tick();
+        JsException? abrupt = null;
         try
         {
             r = Call(rec.Next, Obj(rec.Iterator));
@@ -1387,10 +1424,16 @@ internal static class Ops
             value = ro.Get("value");
             return true;
         }
-        catch (JsException)
+        catch (Exception e) when (Unwind.Note(e, ref abrupt))
         {
-            rec.Done = true;
-            throw;
+            throw; // the filter declines: never reached
+        }
+        finally
+        {
+            if (abrupt is not null)
+            {
+                rec.Done = true;
+            }
         }
     }
 
@@ -1471,6 +1514,31 @@ internal static class Ops
         }
     }
 
+    // Reading `stack` formats it from `name` and `message`, which may be errors with a stack to format in turn, along a chain of any
+    // length. Each counts a level of nesting, and the one past the bound goes by its class.
+    private static string? StackOfError(JsObject error)
+    {
+        Agent? agent = Agent.CurrentOrNull;
+        if (agent is null ? !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack() : !agent.TryDescend())
+        {
+            return null;
+        }
+
+        try
+        {
+            JsValue st = error.Get("stack");
+            return st.IsString ? st.AsString : null;
+        }
+        catch (JsException)
+        {
+            return null;
+        }
+        finally
+        {
+            agent?.Ascend();
+        }
+    }
+
     internal static string DebugString(JsValue v)
     {
         switch (v.Ref)
@@ -1478,19 +1546,9 @@ internal static class Ops
             case string s: return s;
             case Rope rp: return rp.Flatten();
             case JsObject o:
-                if (o is JsError)
+                if (o is JsError && StackOfError(o) is { } stack)
                 {
-                    try
-                    {
-                        JsValue st = o.Get("stack");
-                        if (st.IsString)
-                        {
-                            return st.AsString;
-                        }
-                    }
-                    catch (JsException)
-                    {
-                    }
+                    return stack;
                 }
 
                 return "[object " + o.ClassName + "]";

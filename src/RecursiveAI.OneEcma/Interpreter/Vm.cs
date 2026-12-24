@@ -35,7 +35,7 @@ internal static partial class Vm
 
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            throw Errors.Range("Maximum call stack size exceeded");
+            ag.StackRanOut();
         }
 
         Frame? savedFrame = ag.Frame;
@@ -109,6 +109,12 @@ internal static partial class Vm
         if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
         {
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
+        }
+
+        // Generators, async functions and modules re-enter here, and can nest as callbacks do.
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            ag.StackRanOut();
         }
 
         Frame? savedFrame = ag.Frame;
@@ -1584,6 +1590,8 @@ internal static partial class Vm
                                         break;
                                     }
 
+                                    // A direct eval is a built-in call that does not pass through the function object.
+                                    ag.EnterNative();
                                     Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f));
                                     ef.Caller = f;
                                     f = ef;

@@ -55,6 +55,17 @@ public class AllocationLimitTests
         { "Set from an endless iterable", "new Set({ [Symbol.iterator]: function* () { for (let i = 0; ; i++) yield i; } })" },
         { "WeakMap keys", "const w = new WeakMap(); for (;;) w.set({}, 1);" },
         { "FinalizationRegistry", "const r = new FinalizationRegistry(() => {}); const o = {}; for (;;) r.register(o, 1);" },
+        { "WeakMap entries of the same keys", "const k = Array.from({ length: 1000 }, () => ({})), all = []; for (;;) { const m = new WeakMap(); all.push(m); for (const x of k) m.set(x, 1); }" },
+        { "WeakSet entries of the same keys", "const k = Array.from({ length: 1000 }, () => ({})), all = []; for (;;) { const s = new WeakSet(); all.push(s); for (const x of k) s.add(x); }" },
+        { "registries", "const f = () => {}; for (;;) new FinalizationRegistry(f);" },
+
+        // Disposable stacks.
+        { "defer", "const s = new DisposableStack(), f = () => {}; for (;;) s.defer(f);" },
+        { "async defer", "const s = new AsyncDisposableStack(), f = () => {}; for (;;) s.defer(f);" },
+        { "use", "const s = new DisposableStack(), x = { [Symbol.dispose]() {} }; for (;;) s.use(x);" },
+        { "async use of null", "const s = new AsyncDisposableStack(); for (;;) s.use(null);" },
+        { "adopt", "const s = new DisposableStack(), f = () => {}; for (;;) s.adopt(1, f);" },
+        { "move", "let s = new DisposableStack(); for (;;) s = s.move();" },
 
         // Strings.
         { "repeat", "'x'.repeat(2 ** 28)" },
@@ -124,6 +135,40 @@ public class AllocationLimitTests
         Assert.NotNull(r.Limit);
         Assert.Equal(LimitKind.Memory, r.Limit.Kind);
         Assert.Equal(e.Report!.Headline, r.Limit.Report!.Headline);
+    }
+
+    [Theory]
+    [InlineData(ExecutionMode.Fast, false)]
+    [InlineData(ExecutionMode.Friendly, false)]
+    [InlineData(ExecutionMode.Fast, true)]
+    public void ADeferLoopStopsAtTheSameEntryInEveryTierAndInReplay(ExecutionMode mode, bool compiled)
+    {
+        const string Script = "const s = new DisposableStack(), f = () => {}; let i = 0; for (;;) { s.defer(f); log(++i); }";
+        var seen = new List<double>();
+        void Configure(ScriptEngine e) => e.DefineGlobalFunction("log", 1, (_, a) =>
+        {
+            if (a[0].AsNumber % 1000 == 0)
+            {
+                seen.Add(a[0].AsNumber);
+            }
+
+            return default;
+        });
+        var limits = new EngineLimits { MaxAllocatedBytes = 1L << 20 };
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, Limits = limits, Mode = mode, CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 });
+        var e = Assert.Throws<JsLimitException>(() => engine.Evaluate(Script, "defer.js", Ct));
+        Assert.Equal(LimitKind.Memory, e.Kind);
+
+        // 1 MiB holds 13,107 entries of 80 bytes, less what else the script asks for.
+        Assert.InRange(seen.Count, 12, 13);
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+        foreach (bool trace in new[] { false, true })
+        {
+            ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Configure, Limits = limits, Trace = trace }, Ct);
+            Assert.Null(r.Divergence);
+            Assert.Equal(e.Report!.Headline, r.Limit!.Report!.Headline);
+            Assert.Equal(e.Report.PrimarySpan, r.Limit.Report.PrimarySpan);
+        }
     }
 
     // These allocate close to the default budget (2 GiB requested, about 1.5 GiB live at the peak), so they stay out of the normal run:

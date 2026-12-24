@@ -72,6 +72,9 @@ public class JsHostObject : JsObject
     internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
         => Interface?.LegacyCallerFunction is { } caller ? caller.Call(JsValue.FromObject(this), args) : base.Call(thisValue, args);
 
+    // Get below is the ordinary one with a cache.
+    internal override bool WalksOn(PropertyKey key) => true;
+
     /// <summary>
     /// OrdinaryGet (10.1.8.1) with a cache for what a platform object is read for all day: an attribute or an operation that lives on one of its
     /// interface prototypes, up to five objects away. The ordinary walk hashes the name once per prototype; the cache is valid while the shapes of
@@ -124,6 +127,13 @@ internal sealed class MemberCache
     internal readonly Entry[] Entries = new Entry[Capacity];
     internal int Count;
     private int _next;
+
+    internal void Clear()
+    {
+        Array.Clear(Entries);
+        Count = 0;
+        _next = 0;
+    }
 
     internal sealed class Entry
     {

@@ -427,6 +427,8 @@ internal sealed class JsTypedArray : JsObject
         return base.DefineOwnProperty(key, desc);
     }
 
+    internal override bool WalksOn(PropertyKey key) => !Numeric(key, out _);
+
     internal override JsValue Get(PropertyKey key, JsValue receiver)
     {
         if (Numeric(key, out double n))
@@ -470,6 +472,7 @@ internal sealed class JsTypedArray : JsObject
     {
         int len = Length;
         Agent.Current.Charge(len >> 3);
+        Agent.AllocIndexKeys(len);
         for (int i = 0; i < len; i++)
         {
             keys.Add(new PropertyKey(Ops.NumberToStr(i)));

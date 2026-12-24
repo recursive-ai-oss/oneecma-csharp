@@ -109,14 +109,21 @@ internal sealed class IteratorHelperObject : JsObject
                 // The closure resumes with a return completion at its Yield: the inner iterator closes first, then the outer.
                 if (Kind == HelperKind.FlatMap && Inner is not null)
                 {
+                    JsException? abrupt = null;
                     try
                     {
                         Ops.IteratorClose(Inner);
                     }
-                    catch (JsException)
+                    catch (Exception e) when (Unwind.Note(e, ref abrupt))
                     {
-                        Ops.IteratorCloseSilently(Underlying!);
-                        throw;
+                        throw; // the filter declines: never reached
+                    }
+                    finally
+                    {
+                        if (abrupt is not null)
+                        {
+                            Ops.IteratorCloseSilently(Underlying!);
+                        }
                     }
 
                     Ops.IteratorClose(Underlying!);
@@ -284,14 +291,21 @@ internal sealed class IteratorHelperObject : JsObject
                     {
                         bool has;
                         JsValue iv;
+                        JsException? abrupt2 = null;
                         try
                         {
                             has = Ops.IteratorStepValue(Inner, out iv);
                         }
-                        catch (JsException)
+                        catch (Exception e) when (Unwind.Note(e, ref abrupt2))
                         {
-                            CloseUnderlyingAfterThrow();
-                            throw;
+                            throw; // the filter declines: never reached
+                        }
+                        finally
+                        {
+                            if (abrupt2 is not null)
+                            {
+                                CloseUnderlyingAfterThrow();
+                            }
                         }
 
                         if (has)
@@ -310,14 +324,21 @@ internal sealed class IteratorHelperObject : JsObject
                     }
 
                     JsValue mapped = CallClosing(outer);
+                    JsException? abrupt3 = null;
                     try
                     {
                         Inner = IteratorHelpers.GetIteratorFlattenable(mapped, false, "Iterator.prototype.flatMap");
                     }
-                    catch (JsException)
+                    catch (Exception e) when (Unwind.Note(e, ref abrupt3))
                     {
-                        CloseUnderlyingAfterThrow();
-                        throw;
+                        throw; // the filter declines: never reached
+                    }
+                    finally
+                    {
+                        if (abrupt3 is not null)
+                        {
+                            CloseUnderlyingAfterThrow();
+                        }
                     }
                 }
 
@@ -377,15 +398,22 @@ internal sealed class IteratorHelperObject : JsObject
             {
                 bool has;
                 JsValue v;
+                JsException? abrupt4 = null;
                 try
                 {
                     has = Ops.IteratorStepValue(iter, out v);
                 }
-                catch (JsException e)
+                catch (Exception e) when (Unwind.Note(e, ref abrupt4))
                 {
-                    open.Remove(iter);
-                    IteratorHelpers.CloseAllAbruptly(open, e);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt4 is not null)
+                    {
+                        open.Remove(iter);
+                        IteratorHelpers.CloseAllSilently(open);
+                    }
                 }
 
                 if (!has)
@@ -401,7 +429,9 @@ internal sealed class IteratorHelperObject : JsObject
                     {
                         if (i != 0)
                         {
-                            IteratorHelpers.CloseAllAbruptly(open, Errors.Type(IteratorHelpers.StrictLengthMessage(i)));
+                            JsException mismatch = Errors.Type(IteratorHelpers.StrictLengthMessage(i));
+                            IteratorHelpers.CloseAllSilently(open);
+                            throw mismatch;
                         }
 
                         // The first iterator finished: every other one must finish too.
@@ -409,20 +439,29 @@ internal sealed class IteratorHelperObject : JsObject
                         {
                             IteratorRecord other = iters[k]!;
                             bool stillOpen;
+                            JsException? abrupt5 = null;
                             try
                             {
                                 stillOpen = IteratorHelpers.StepOnly(other);
                             }
-                            catch (JsException e)
+                            catch (Exception e) when (Unwind.Note(e, ref abrupt5))
                             {
-                                open.Remove(other);
-                                IteratorHelpers.CloseAllAbruptly(open, e);
-                                throw;
+                                throw; // the filter declines: never reached
+                            }
+                            finally
+                            {
+                                if (abrupt5 is not null)
+                                {
+                                    open.Remove(other);
+                                    IteratorHelpers.CloseAllSilently(open);
+                                }
                             }
 
                             if (stillOpen)
                             {
-                                IteratorHelpers.CloseAllAbruptly(open, Errors.Type(IteratorHelpers.StrictLengthMessage(k)));
+                                JsException mismatch = Errors.Type(IteratorHelpers.StrictLengthMessage(k));
+                                IteratorHelpers.CloseAllSilently(open);
+                                throw mismatch;
                             }
 
                             open.Remove(other);
@@ -454,14 +493,21 @@ internal sealed class IteratorHelperObject : JsObject
     /// <summary>Calls the helper's function with (value, counter); a throw closes the underlying iterator first (IfAbruptCloseIterator).</summary>
     private JsValue CallClosing(JsValue v)
     {
+        JsException? abrupt6 = null;
         try
         {
             return Ops.Call(Fn, default, [v, Ops.Num(Counter)]);
         }
-        catch (JsException)
+        catch (Exception e) when (Unwind.Note(e, ref abrupt6))
         {
-            CloseUnderlyingAfterThrow();
-            throw;
+            throw; // the filter declines: never reached
+        }
+        finally
+        {
+            if (abrupt6 is not null)
+            {
+                CloseUnderlyingAfterThrow();
+            }
         }
     }
 }
@@ -629,6 +675,8 @@ internal static class IteratorHelpers
     /// <summary>IteratorStep (7.4.9) without reading "value": true when the iterator produced another result.</summary>
     internal static bool StepOnly(IteratorRecord rec)
     {
+        Agent.Current.Tick(); // as IteratorStepValue does: drop(1e15) over a built-in iterator runs no script
+        JsException? abrupt7 = null;
         try
         {
             JsValue r = Ops.Call(rec.Next, JsValue.FromObject(rec.Iterator));
@@ -645,10 +693,16 @@ internal static class IteratorHelpers
 
             return true;
         }
-        catch (JsException)
+        catch (Exception e) when (Unwind.Note(e, ref abrupt7))
         {
-            rec.Done = true;
-            throw;
+            throw; // the filter declines: never reached
+        }
+        finally
+        {
+            if (abrupt7 is not null)
+            {
+                rec.Done = true;
+            }
         }
     }
 
@@ -818,14 +872,21 @@ internal static class IteratorHelpers
         string sep = ",";
         if (!separator.IsUndefined)
         {
+            JsException? abrupt8 = null;
             try
             {
                 sep = Ops.ToStr(separator);
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt8))
             {
-                Ops.IteratorCloseSilently(closing);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt8 is not null)
+                {
+                    Ops.IteratorCloseSilently(closing);
+                }
             }
         }
 
@@ -846,14 +907,21 @@ internal static class IteratorHelpers
 
             if (!value.IsNullish)
             {
+                JsException? abrupt9 = null;
                 try
                 {
                     sb.Append(Ops.ToStr(value));
                 }
-                catch (JsException)
+                catch (Exception e) when (Unwind.Note(e, ref abrupt9))
                 {
-                    Ops.IteratorCloseSilently(rec);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt9 is not null)
+                    {
+                        Ops.IteratorCloseSilently(rec);
+                    }
                 }
             }
 
@@ -902,15 +970,16 @@ internal static class IteratorHelpers
         }
     }
 
-    /// <summary>IteratorCloseAll (7.4.12) with a throw completion: every iterator is closed, errors from return() are dropped, then <paramref name="completion"/> is thrown.</summary>
-    internal static void CloseAllAbruptly(List<IteratorRecord> iters, JsException completion)
+    /// <summary>
+    /// IteratorCloseAll (7.4.12) with a throw completion: every iterator is closed and errors from return() are dropped. The caller lets
+    /// its own error go on afterwards, rather than have it thrown again from here (see <see cref="Unwind"/>).
+    /// </summary>
+    internal static void CloseAllSilently(List<IteratorRecord> iters)
     {
         for (int i = iters.Count - 1; i >= 0; i--)
         {
             Ops.IteratorCloseSilently(iters[i]);
         }
-
-        throw completion;
     }
 
     /// <summary>The finishResults closure of Iterator.zipKeyed: a null-prototype object keyed by the original keys.</summary>
@@ -979,6 +1048,7 @@ internal static class IteratorHelpers
             while (true)
             {
                 JsValue next;
+                JsException? abrupt10 = null;
                 try
                 {
                     if (!Ops.IteratorStepValue(input, out next))
@@ -986,22 +1056,35 @@ internal static class IteratorHelpers
                         break;
                     }
                 }
-                catch (JsException e)
+                catch (Exception e) when (Unwind.Note(e, ref abrupt10))
                 {
-                    CloseAllAbruptly(iters, e);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt10 is not null)
+                    {
+                        CloseAllSilently(iters);
+                    }
                 }
 
+                JsException? abrupt11 = null;
                 try
                 {
                     iters.Add(GetIteratorFlattenable(next, false, fn));
                 }
-                catch (JsException e)
+                catch (Exception e) when (Unwind.Note(e, ref abrupt11))
                 {
-                    var needClosing = new List<IteratorRecord> { input };
-                    needClosing.AddRange(iters);
-                    CloseAllAbruptly(needClosing, e);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt11 is not null)
+                    {
+                        var needClosing = new List<IteratorRecord> { input };
+                        needClosing.AddRange(iters);
+                        CloseAllSilently(needClosing);
+                    }
                 }
             }
 
@@ -1013,6 +1096,7 @@ internal static class IteratorHelpers
         else
         {
             var keyList = new List<PropertyKey>();
+            JsException? abrupt12 = null;
             try
             {
                 var all = new List<PropertyKey>();
@@ -1039,10 +1123,16 @@ internal static class IteratorHelpers
                     }
                 }
             }
-            catch (JsException e)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt12))
             {
-                CloseAllAbruptly(iters, e);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt12 is not null)
+                {
+                    CloseAllSilently(iters);
+                }
             }
 
             keys = [.. keyList];
@@ -1077,14 +1167,21 @@ internal static class IteratorHelpers
         }
 
         IteratorRecord paddingIter;
+        JsException? abrupt13 = null;
         try
         {
             paddingIter = Ops.GetIterator(paddingOption);
         }
-        catch (JsException e)
+        catch (Exception e) when (Unwind.Note(e, ref abrupt13))
         {
-            CloseAllAbruptly(iters, e);
-            throw;
+            throw; // the filter declines: never reached
+        }
+        finally
+        {
+            if (abrupt13 is not null)
+            {
+                CloseAllSilently(iters);
+            }
         }
 
         bool using_ = true;
@@ -1093,6 +1190,7 @@ internal static class IteratorHelpers
             if (using_)
             {
                 JsValue next;
+                JsException? abrupt14 = null;
                 try
                 {
                     if (!Ops.IteratorStepValue(paddingIter, out next))
@@ -1102,10 +1200,16 @@ internal static class IteratorHelpers
                         continue;
                     }
                 }
-                catch (JsException e)
+                catch (Exception e) when (Unwind.Note(e, ref abrupt14))
                 {
-                    CloseAllAbruptly(iters, e);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt14 is not null)
+                    {
+                        CloseAllSilently(iters);
+                    }
                 }
 
                 padding.Add(next);
@@ -1118,14 +1222,21 @@ internal static class IteratorHelpers
 
         if (using_)
         {
+            JsException? abrupt15 = null;
             try
             {
                 Ops.IteratorClose(paddingIter);
             }
-            catch (JsException e)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt15))
             {
-                CloseAllAbruptly(iters, e);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt15 is not null)
+                {
+                    CloseAllSilently(iters);
+                }
             }
         }
     }
@@ -1157,14 +1268,21 @@ internal static class IteratorHelpers
         JsObject o = RequireObject(t, name);
         var closing = new IteratorRecord(o, default);
         double numLimit;
+        JsException? abrupt16 = null;
         try
         {
             numLimit = Ops.ToNumber(limit);
         }
-        catch (JsException)
+        catch (Exception e) when (Unwind.Note(e, ref abrupt16))
         {
-            Ops.IteratorCloseSilently(closing);
-            throw;
+            throw; // the filter declines: never reached
+        }
+        finally
+        {
+            if (abrupt16 is not null)
+            {
+                Ops.IteratorCloseSilently(closing);
+            }
         }
 
         // A finite limit beyond 2^53 - 1 is a RangeError as well (the conformance suite is newer than the edition text here).
@@ -1195,14 +1313,21 @@ internal static class IteratorHelpers
             }
 
             JsValue result;
+            JsException? abrupt17 = null;
             try
             {
                 result = Ops.Call(fn, default, [value, Ops.Num(counter)]);
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt17))
             {
-                Ops.IteratorCloseSilently(rec);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt17 is not null)
+                {
+                    Ops.IteratorCloseSilently(rec);
+                }
             }
 
             switch (name)
@@ -1262,14 +1387,21 @@ internal static class IteratorHelpers
 
         while (Ops.IteratorStepValue(rec, out JsValue value))
         {
+            JsException? abrupt18 = null;
             try
             {
                 acc = Ops.Call(reducer, default, [acc, value, Ops.Num(counter)]);
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt18))
             {
-                Ops.IteratorCloseSilently(rec);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt18 is not null)
+                {
+                    Ops.IteratorCloseSilently(rec);
+                }
             }
 
             counter++;

@@ -97,6 +97,8 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
   if you need the same one. `GetWrapper` runs its factory on every call and `TryGetWrapper` returns false.
 - **One limit.** A `WeakMap` of the released realm whose value refers back to the map (any object of the realm does, if a variable of the
   realm holds the map) stays in memory while its key is alive in another realm.
+- **Use after the release.** What surviving code caches about the realm's objects when it uses them afterwards can keep the realm
+  in memory until the engine next releases a realm.
 - **The `JsRealm`** still creates values, errors and platform objects and makes calls (host members of surviving objects need that), and
   `IsReleased` is true. Its `Evaluate` methods throw `InvalidOperationException`: a released realm takes no new source from the host.
 - The main realm cannot be released (`ArgumentException`). Releasing twice does nothing. The realm's number is not used again.
@@ -341,11 +343,19 @@ change. Throwing refuses it: nothing has changed, and script gets the error, whi
 | `SetPrototype` | the prototype is replaced, `__proto__` included | none |
 | `PreventExtensions` | `Object.preventExtensions`, and the first step of `seal` and `freeze` | none |
 | `AddEntry`, `DeleteEntry`, `ClearEntries` | `Map`, `Set`, `WeakMap` and `WeakSet` methods | entry key or value; none for `clear` |
+| `AddEntry` | `use`, `adopt` and `defer` of a `DisposableStack` or `AsyncDisposableStack` | the resource (`use`, `adopt`); the function (`defer`) |
+| `ReleaseEntries` | `dispose`, `disposeAsync`, `[Symbol.dispose]`, `[Symbol.asyncDispose]` and `move` of those stacks | none |
+| `AddEntry`, `DeleteEntry` | `FinalizationRegistry.prototype.register` and `unregister` | the target (`register`); the token (`unregister`) |
 | `SetTime` | a `Date` setter | none |
 | `Recompile` | `RegExp.prototype.compile` (`lastIndex` is a property) | none |
 
 - A question is about an attempt: the object may still refuse the change (a read-only property), or the change may leave it as it was
   (`set.add` of a value it has).
+- A refused `dispose` or `move` leaves the stack as it was and runs no disposer; `disposeAsync` rejects its promise with the refusal.
+  Disposing an already disposed stack, and `use(null)` or `use(undefined)` on a `DisposableStack`, change nothing and ask nothing.
+  `using x = stack` disposes a guarded stack through its method, so it is asked; the resources a `using` declaration holds are in
+  no object, so adding and disposing them asks nothing. The engine's own removal of a collected target's registration before its
+  cleanup callback is not asked about.
 - One question is asked per change, at the point of the change: arguments are converted and getters have run before it, and what is
   changed is what was asked about. A built-in that makes several changes (`sort`, `splice`, `push`, `Object.assign`, `freeze`) asks
   before each and stops at the first refusal; the changes it made before that stay.
@@ -372,7 +382,10 @@ Otherwise the run is marked not replayable and `NotReplayableReason` says why.
 
 - the contents of an `ArrayBuffer`, `SharedArrayBuffer`, typed array or `DataView` (writes, `resize`, `transfer`, `Atomics`); the
   ordinary properties of such an object are covered;
-- the state of iterators, generators, promises, `DisposableStack`, `AsyncDisposableStack` and `FinalizationRegistry`;
+- the position and state of iterators (those of arrays, strings, collections, `RegExp` matches, segments, iterator helpers and
+  platform objects included), generators and async generators;
+- the state and reactions of promises;
+- revoking a proxy made by `Proxy.revocable`;
 - the legacy static properties of `RegExp` (`RegExp.input`, `RegExp.$_`), which matching and their setters change;
 - private fields, variables, module bindings and closures, which only the code that declares them reaches (a parameter of a sloppy
   function still changes the matching element of its `arguments` object);
@@ -783,6 +796,13 @@ visibility algorithm of 3.9.7 (own properties and, unless `OverrideBuiltIns`, pr
 `creating` flag for setters. Override only what the interface has: `SupportsIndexed`/`IndexedLength`/`TryGetIndexed`/`HasIndexedSetter`/`SetIndexed`,
 `SupportsNamed`/`TryGetNamed`/`GetSupportedNames`/`HasNamedSetter`/`SetNamed`/`HasNamedDeleter`/`DeleteNamed`. Sparse indices override `IsSupportedIndex` and
 `GetSupportedIndices`. The flags are read once when an object is created.
+
+The walk of 3.9.7 up the prototype chain costs one unit of fuel per object, so fuel, the wall clock and cancellation reach it. A platform object
+below that supports the name hides it without being asked whether it shows the name itself: it either has the property or does not show it
+because something further down has it. That keeps a lookup linear in the length of the chain. The same holds through a window proxy, and through
+a `Proxy` whose handler has no `getOwnPropertyDescriptor` or `getPrototypeOf` trap. A proxy with either trap is asked as the standard's steps
+ask it, which can be twice as often with each further object. A report or a traced replay runs no script to preview a platform object: there a
+proxy below it counts as having the name.
 
 Performance: an object whose interface supports only indexed properties behaves like an ordinary object for every identifier-named key (inline
 caches apply), and `list[i]` and `list[i] = v` with a number go straight to the handler without building a key string; named support turns off

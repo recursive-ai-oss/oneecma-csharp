@@ -50,7 +50,7 @@ the key alive, and nothing leaks. Their contents cannot be observed, so the coll
   the operation (`Cannot perform 'get' on a proxy that has been revoked`). `IsArray` looks through proxies iteratively.
 - Callable and constructor status are fixed when the proxy is created from the target, and stay after revocation
   (`typeof` of a revoked function proxy is `"function"`).
-- Nesting limit: at most 512 proxy operations may be nested on the host stack; the next throws
+- Nesting limit: proxy operations count toward the bound on host recursion (600 levels, fewer on a small thread stack; see [runtime.md](runtime.md)); past it one throws
   `RangeError: Maximum call stack size exceeded`. A chain of 100,000 proxies therefore ends in a RangeError, never in a
   host stack overflow. Traps implemented by script are bounded additionally by the call and native-depth limits.
 - `Object.prototype.toString` on a revoked proxy says `Cannot perform 'Object.prototype.toString' on a proxy that has

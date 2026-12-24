@@ -1,4 +1,4 @@
-using TsModuleHost = RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleHost;
+using TsModuleHost = RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleSources;
 using RecursiveAI.OneEcma.TypeScript.Checking;
 using RecursiveAI.OneEcma.TypeScript.Syntax;
 
@@ -42,7 +42,7 @@ internal static class Corpus
         result.Checked = true;
         foreach (var d in program.Diagnostics.Where(d => d.Diagnostic.Severity == Severity.Error && d.Path == file))
         {
-            if (d.Diagnostic.Code == "TS9000")
+            if (d.Diagnostic.Code == RecursiveAI.OneEcma.TypeScript.TypeScriptDiagnosticCodes.InternalCheckerError)
             {
                 Worker.Fail(result, "internal", "check", Worker.Clip(d.Diagnostic.Message, 200));
             }

@@ -1,0 +1,184 @@
+//// accumulate-optional
+interface Stats { count: number; sum: number; max?: number; tags: Record<string, number> }
+function collect(xs: { v: number; tag?: string }[]): Stats {
+  let max;
+  const tags: Stats['tags'] = {};
+  let count = 0, sum = 0;
+  for (const { v, tag } of xs) {
+    count++;
+    sum += v;
+    if (max === undefined || v > max) max = v;
+    if (tag) tags[tag] = (tags[tag] ?? 0) + v;
+  }
+  const found = [];
+  for (const x of xs) if (x.tag) found.push(x.tag);
+  let last = null;
+  xs.forEach(x => { last = x; });
+  console.log(found.map(f => f.length), last);
+  return { count, sum, max, tags };
+}
+console.log(collect([{ v: 1, tag: 'a' }, { v: 3 }]));
+//// commands
+const commands = {
+  add: (a: number, b: number) => a + b,
+  greet: (name: string) => `hi ${name}`,
+  now: () => new Date(),
+};
+type Commands = typeof commands;
+type Name = keyof Commands;
+function call<N extends Name>(name: N, ...args: Parameters<Commands[N]>): ReturnType<Commands[N]> {
+  const fn = commands[name] as (...a: any[]) => any;
+  return fn(...args);
+}
+console.log(call('add', 1, 2).toFixed(), call('greet', 'x').length, call('now').getTime() > 0);
+const names = Object.keys(commands) as Name[];
+console.log(names.map(n => commands[n].length));
+//// const-generic
+const tuple = <const T extends readonly unknown[]>(...t: T) => t;
+function route<const P extends readonly string[]>(parts: P): P { return parts; }
+function obj<const T>(t: T): T { return t; }
+const t = tuple('a', 'b');
+const first: 'a' = t[0];
+const r = route(['users', 'id']);
+const second: 'id' = r[1];
+const o = obj({ kind: 'x', list: [1, 2] });
+const kind: 'x' = o.kind;
+const two: 2 = o.list[1];
+console.log(first, second, kind, two);
+//// counter-factory
+function makeCounter(start = 0) {
+  function counter() { return counter.value++; }
+  counter.value = start;
+  counter.reset = () => { counter.value = start; };
+  return counter;
+}
+const c = makeCounter(5);
+c();
+c();
+console.log(c.value.toFixed());
+c.reset();
+console.log(c(), c());
+const validate = (s: string) => validate.pattern.test(s);
+validate.pattern = /^\d+$/;
+console.log(['1', 'a'].filter(validate));
+function id() { return `${id.prefix}-${++id.last}`; }
+id.prefix = 'u';
+id.last = 0;
+console.log(id().toUpperCase(), id.last);
+//// descriptors
+const source = { a: 1, get b() { return this.a + 1; } };
+const ds = Object.getOwnPropertyDescriptors(source);
+console.log(ds.a.value?.toFixed(), ds.b.enumerable, ds.a.writable);
+const one = Object.getOwnPropertyDescriptor(source, 'a');
+console.log(one?.configurable);
+for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors([1, 2]))) console.log(k, d.enumerable);
+const clone = Object.create(Object.getPrototypeOf(source), ds);
+console.log(clone.b);
+//// flatten
+const nested = [[1], [[2, 3]], [[[4]]]];
+const flat = [[1], [[2]]].flat(2).map(x => x.toFixed());
+const pairs = [['a', 'b'], ['c']].flat().map(s => s.toUpperCase());
+const tree: { name: string; kids: string[][] }[] = [{ name: 'r', kids: [['x'], ['y', 'z']] }];
+const kids = tree.map(t => t.kids).flat(2).map(k => k.length);
+console.log(nested.flat(Infinity).length, flat, pairs, kids);
+//// generator-protocol
+function* accumulator() {
+  let total = 0;
+  while (true) {
+    const next: number | undefined = yield total;
+    if (next === undefined) return total;
+    total += next;
+  }
+}
+const gen = accumulator();
+gen.next();
+gen.next(5);
+gen.next(10);
+const last = gen.next();
+if (last.done) console.log('final', last.value.toFixed());
+function* ids() {
+  let i = 0;
+  while (true) {
+    const reset: boolean | undefined = yield i++;
+    if (reset) i = 0;
+  }
+}
+const g = ids();
+console.log(g.next().value, g.next(true).value);
+//// loader-state
+type Load<T> = { loading: true; data?: undefined; error?: undefined }
+  | { loading: false; data: T; error?: undefined }
+  | { loading: false; data?: undefined; error: Error };
+function render<T>(state: Load<T>, show: (d: T) => string): string {
+  const { loading, data, error } = state;
+  if (loading) return 'loading';
+  if (error) return error.message;
+  return show(data as T);
+}
+type Shape = { kind: 'ok'; rows: string[] } | { kind: 'bad'; reason: string };
+function text(s: Shape) {
+  const { kind } = s;
+  if (kind === 'ok') return s.rows.join();
+  return s.reason.trim();
+}
+function size({ loading, data }: Load<string[]>) {
+  if (loading || !data) return 0;
+  return data.length;
+}
+console.log(render({ loading: true }, String), text({ kind: 'bad', reason: ' r ' }), size({ loading: false, data: ['a'] }));
+//// method-keys
+interface Service { name: string; port: number; start(): void; stop(force: boolean): void }
+type Methods<T> = { [K in keyof T]: T[K] extends Function ? K : never }[keyof T];
+type Data<T> = { [K in keyof T]: T[K] extends Function ? never : K }[keyof T];
+const svc: Service = { name: 's', port: 1, start() {}, stop(f) { console.log(f); } };
+const m: Methods<Service>[] = ['start', 'stop'];
+const d: Data<Service>[] = ['name', 'port'];
+for (const k of d) console.log(String(svc[k]));
+console.log(m.map(k => typeof svc[k]));
+//// typed-create
+function create<T>(Ctor: new () => T, count = 1): T[] {
+  return Array.from({ length: count }, () => new Ctor());
+}
+class Box<T> { items: T[] = []; }
+const maps = create(Map<string, number>, 2);
+maps[0].set('a', 1);
+const boxes = create(Box<string>);
+boxes[0].items.push('x');
+const NumberSet = Set<number>;
+const set = new NumberSet([1, 2]);
+console.log(maps[0].get('a')?.toFixed(), boxes[0].items[0].length, set.has(1));
+//// typed-listeners
+class Signal {
+  listeners: Array<(n: number) => void> = [];
+  subscribe = (l: (typeof this.listeners)[number]) => {
+    this.listeners.push(l);
+    return () => { this.listeners = this.listeners.filter(x => x !== l); };
+  };
+  emit(n: number) { this.listeners.forEach(l => l(n)); }
+}
+class Config {
+  defaults = { retries: 3, name: 'x' };
+  merge(patch: Partial<typeof this.defaults>): typeof this.defaults {
+    return { ...this.defaults, ...patch };
+  }
+}
+const s = new Signal();
+const off = s.subscribe(n => console.log(n.toFixed()));
+s.emit(1);
+off();
+console.log(new Config().merge({ retries: 1 }).retries + 1);
+//// union-arrays
+interface Row { id: number; label: string }
+interface Group { id: number; members: string[] }
+function ids(list: Row[] | Group[]): number[] {
+  return list.map(x => x.id);
+}
+function show(v: string[] | number[]): string {
+  v.forEach(x => console.log(x));
+  const found = v.find(x => String(x).length > 1);
+  return v.map(x => String(x)).join() + (found ?? '') + v.filter(Boolean).length;
+}
+const mixed: Array<string> | Array<boolean> = Math.random() > 0.5 ? ['a'] : [true];
+console.log(ids([{ id: 1, label: 'l' }]), show([1, 22]), mixed.some(m => !!m), mixed.length);
+for (const m of mixed) console.log(typeof m);
+console.log(mixed.reduce((n: number, _) => n + 1, 0), mixed.map((m, i) => `${i}:${m}`));

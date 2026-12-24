@@ -146,7 +146,7 @@ internal static class TypeScriptFuzz
             }
 
             var cell = new ReplEnvironment(universe).CheckCell(text);
-            if (cell.Diagnostics.FirstOrDefault(d => d.Code == "TS9000") is { } internalError)
+            if (cell.Diagnostics.FirstOrDefault(d => d.Code == RecursiveAI.OneEcma.TypeScript.TypeScriptDiagnosticCodes.InternalCheckerError) is { } internalError)
             {
                 return internalError.Message;
             }
@@ -158,14 +158,21 @@ internal static class TypeScriptFuzz
                     Allow<NotSupportedException>(() => JsonSchema.From(declaration.Type));
                 }
 
-                TsLowering.LowerCell(cell);
+                try
+                {
+                    TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
+                }
+                catch (LoweringException e) when (e.Code == RecursiveAI.OneEcma.TypeScript.TypeScriptDiagnosticCodes.TooDeepToLower)
+                {
+                    // the documented answer for source that nests further than the engine follows
+                }
             }
             else if (!file.HasErrors)
             {
                 // code with type errors is run too: lowering may refuse it, and the engine judges the tree
                 Allow<LoweringException>(() => Allow<ArgumentException>(() =>
                 {
-                    var lowered = TsLowering.LowerCell(cell, null, null, new LoweringOptions { AllowTypeErrors = true, AccessGuards = false });
+                    var lowered = TsLowering.LowerCell(cell, new LoweringOptions { AllowTypeErrors = true, EnforceAccess = false });
                     ScriptEngine.Check(lowered.Program, lowered.Source, ParseGoal.AsyncFunctionBody);
                 }));
             }

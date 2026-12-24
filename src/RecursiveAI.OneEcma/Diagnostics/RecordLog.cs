@@ -652,6 +652,12 @@ internal enum LogTag : byte
 
     /// <summary>An object guard refused a change: the number of the question and what it threw.</summary>
     Refused = 42,
+
+    /// <summary>
+    /// A call of a built-in found a reason to stop: the number of the call shifted left by two, the low bits 0 for a budget's
+    /// deadline (the limit in milliseconds follows), 1 for an interrupt, 2 for a termination.
+    /// </summary>
+    NativeStop = 43,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -834,6 +840,7 @@ internal sealed class LogReader
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
             case LogTag.Stop: Varint(); break;
+            case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;

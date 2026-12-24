@@ -42,7 +42,7 @@ public class LoweringGapTests
         LoweringRuntime.Install(realm);
         var sites = new List<int>();
         int current = -1;
-        realm.DefineData(realm.Global, "__s", JsValue.FromObject(realm.NewFunction("__s", 2, (_, a) => { current = (int)a[0].AsNumber; sites.Add(current); return a[1]; })), JsAttributes.Writable | JsAttributes.Configurable);
+        realm.DefineData(realm.Global, LoweringHooks.SiteWrapperName, JsValue.FromObject(realm.NewFunction(LoweringHooks.SiteWrapperName, 2, (_, a) => { current = (int)a[0].AsNumber; sites.Add(current); return a[1]; })), JsAttributes.Writable | JsAttributes.Configurable);
         realm.DefineData(realm.Global, "ask", JsValue.FromObject(realm.NewFunction("ask", 1, (_, _) => JsValue.FromString("ask@" + current))), JsAttributes.Writable | JsAttributes.Configurable);
         realm.DefineData(realm.Global, "plain", JsValue.FromObject(realm.NewFunction("plain", 1, (_, _) => JsValue.FromString("plain@" + current))), JsAttributes.Writable | JsAttributes.Configurable);
         var repl = C.Repl();
@@ -59,11 +59,13 @@ public class LoweringGapTests
         Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
         var seen = new List<string>();
         int next = 40;
-        var lowered = TsLowering.LowerCell(cell, null, (module, call) =>
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false, CallSites = (module, call) =>
         {
+            // a resolver reads the types of the call it is asked about
+            Assert.NotNull(module.TypeOf(call));
             seen.Add(call.Callee is Identifier id ? id.Name : call.Callee.GetType().Name);
             return call.Callee is Identifier { Name: "ask" } ? next++ : null;
-        });
+        } });
 
         Assert.Equal(src, lowered.Source.Text);            // no rewritten text: the .ts the spans point into is the agent's own
         var result = engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken).ToString();
@@ -78,7 +80,7 @@ public class LoweringGapTests
     {
         var (engine, repl, sites) = CallSiteRealm();
         var cell = repl.CheckCell("ask<number>('a')", cancellationToken: TestContext.Current.CancellationToken);
-        var lowered = TsLowering.LowerCell(cell);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
         Assert.Equal("ask@-1", engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken).ToString());
         Assert.Empty(sites);
     }

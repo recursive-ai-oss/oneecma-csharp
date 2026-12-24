@@ -1,6 +1,8 @@
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
 
+using System.Runtime.CompilerServices;
+
 namespace RecursiveAI.OneEcma;
 
 /// <summary>Which resource limit ended a run.</summary>
@@ -197,6 +199,10 @@ internal sealed partial class Agent
 
         Fuel = 0;
         Refill();
+        if (_deadline > 0)
+        {
+            ArmLook(limits.WallClockMs);
+        }
     }
 
     internal static Agent Current => t_current ?? throw new InvalidOperationException("No engine is running on this thread.");
@@ -234,6 +240,10 @@ internal sealed partial class Agent
         {
             _deadline = deadline;
             _wallClockMs = spec.WallClockMs;
+            if (deadline > 0)
+            {
+                ArmLook(spec.WallClockMs);
+            }
         }
 
         if (fresh)
@@ -267,6 +277,12 @@ internal sealed partial class Agent
             }
 
             logged = outer.Logged;
+        }
+
+        // The alarm was set for the budget that closed: the next look reads the clock and sets it for this one.
+        if (_deadline > 0)
+        {
+            Alarm.Ring();
         }
 
         return logged;
@@ -331,6 +347,68 @@ internal sealed partial class Agent
     internal int CallDepth;
 
     internal int NativeDepth;
+
+    /// <summary>
+    /// How deeply built-ins, proxies and engine walks over run-time structures may nest on the host stack. A script chooses how long
+    /// such a chain is (proxies of proxies, iterator helpers, a built-in handed to another as its callback), and none of them passes
+    /// through a script frame, so <see cref="EngineLimits.MaxCallDepth"/> does not see them. Walks that can be loops are loops and pay nothing.
+    /// </summary>
+    internal const int MaxNesting = 600;
+
+    private int _nesting;
+
+    private const string NotEnoughStack = "the calls nested too deeply for the stack of the host's thread";
+
+    /// <summary>
+    /// Counts one level of recursion on the host stack; every <c>Descend</c> is paired with <see cref="Ascend"/> in a <c>finally</c>.
+    /// Past <see cref="MaxNesting"/>, or earlier when the thread is about to run out of stack, the script gets the RangeError it gets for
+    /// calls that go too deep.
+    /// </summary>
+    internal void Descend()
+    {
+        if (_nesting >= MaxNesting)
+        {
+            throw Errors.Range("Maximum call stack size exceeded");
+        }
+
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            StackRanOut();
+        }
+
+        _nesting++;
+    }
+
+    internal void Ascend() => _nesting--;
+
+    /// <summary><see cref="Descend"/> for a walk that has an answer of its own for too deep, and so must not build an error to say so.</summary>
+    internal bool TryDescend()
+    {
+        if (_nesting >= MaxNesting)
+        {
+            return false;
+        }
+
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            Recorder?.Log.MarkNotReplayable(NotEnoughStack);
+            return false;
+        }
+
+        _nesting++;
+        return true;
+    }
+
+    /// <summary>
+    /// The thread had less stack than the engine's own bounds need. Where that happens depends on the host's thread and on how the
+    /// runtime compiled the code, not on the script, so a replay could not be sure to stop at the same place.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void StackRanOut()
+    {
+        Recorder?.Log.MarkNotReplayable(NotEnoughStack);
+        throw Errors.Range("Maximum call stack size exceeded");
+    }
 
     /// <summary>Fuel left in the current chunk; the hot path decrements this.</summary>
     internal long Fuel;
@@ -399,6 +477,7 @@ internal sealed partial class Agent
             Interlocked.CompareExchange(ref _stopRequest, 1, 0);
         }
 
+        Alarm.Ring();
         AtomicsBuiltin.WakeAgent(this);
     }
 
@@ -492,6 +571,45 @@ internal sealed partial class Agent
         }
     }
 
+    // A script chooses how long a prototype chain, a chain of bound functions or proxies, or a chain of scopes is, and walking one is
+    // work that must reach the clock and cancellation like any other. The first links are free, so programs of ordinary shape are
+    // billed as if there were no such rule, and so are the walks the property caches remember (they are far shorter): the bill never
+    // depends on whether a cache answered.
+
+    /// <summary>Links of a chain that one walk follows without spending fuel; each link after them costs a step.</summary>
+    internal const int FreeLinks = 64;
+
+    /// <summary>Called for each link a walk follows, with the walk's own count.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Link(ref int links)
+    {
+        if (++links > FreeLinks)
+        {
+            ChargeChain(1);
+        }
+    }
+
+    /// <summary>For a shortcut that walked <paramref name="links"/> links and succeeded; one that gives up charges nothing, the general path then does.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Links(int links)
+    {
+        if (links > FreeLinks)
+        {
+            ChargeChain(links - FreeLinks);
+        }
+    }
+
+    // Not while a limit is being described (the report walks chains too, and there is nothing left to spend), nor for what the
+    // tracer of a replay reads: the recorded run did not read it, so it must not move the replay's limits.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ChargeChain(int steps)
+    {
+        if (t_current is { _describingLimit: 0, Observing: 0 } agent)
+        {
+            agent.Charge(steps);
+        }
+    }
+
     /// <summary>The headline of a run that ended on a real out-of-memory failure; it names no figure, because the budget did not trip.</summary>
     internal const string MemoryExhaustedHeadline = "Execution ran out of memory: the process could not allocate more";
 
@@ -505,8 +623,27 @@ internal sealed partial class Agent
         return Limit(LimitKind.Memory, MemoryExhaustedHeadline);
     }
 
-    /// <summary>Strings at least this long cost fuel in proportion to their length when compared or hashed.</summary>
+    /// <summary>Strings at least this long cost fuel in proportion to their length when compared, hashed, converted to a number or used as a key.</summary>
     internal const int LongTextChars = 4096;
+
+    /// <summary>Charges the running engine for reading a long string; like a chain walk, not while a report is built or the tracer looks.</summary>
+    internal static void ChargeText(int steps) => ChargeChain(steps);
+
+    // The fewest keys, listed from a length alone, that are accounted for before the list is made, and the bytes of each.
+    private const int ManyIndexKeys = 1 << 20;
+    private const long IndexKeyBytes = 40;
+
+    /// <summary>
+    /// Accounts for the keys of a string or typed array before they are listed: a length can stand for hundreds of millions of
+    /// keys, which one operator would otherwise make, with no look at any limit, until the process has no memory left.
+    /// </summary>
+    internal static void AllocIndexKeys(int count)
+    {
+        if (count >= ManyIndexKeys && t_current is { Observing: 0 } agent)
+        {
+            agent.Alloc(count * IndexKeyBytes);
+        }
+    }
 
     private JsLimitException WallClockLimit(double ms) => Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + ms.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
 
@@ -611,6 +748,12 @@ internal sealed partial class Agent
 
     private void Refill()
     {
+        // A report reads values after a limit is spent; a limit raised from inside its own description would be described again, without end.
+        if (_describingLimit > 0)
+        {
+            return;
+        }
+
         // Give back what the finished chunk did not use (negative overshoot is consumed).
         _fuelTotal += Fuel < 0 ? Fuel : 0;
         CheckStop();
@@ -643,7 +786,19 @@ internal sealed partial class Agent
         {
             throw Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + (_allocationLimit ?? Limits.MaxAllocatedBytes).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes");
         }
+
+        // A built-in that copies or lists something long costs a step or so however long it is, so a loop of them would reach the
+        // clock and cancellation only every few thousand times round. What they allocate grows with the length: poll by that too.
+        // Polling spends no fuel, and allocations are the same in a replay, so bills and stopping points do not change.
+        if (Observing == 0 && (_unpolled += bytes) >= BytesPerPoll)
+        {
+            _unpolled = 0;
+            CheckInterrupts();
+        }
     }
+
+    private const long BytesPerPoll = 1 << 20;
+    private long _unpolled;
 
     // Describing a limit or explaining an error reads frame locals and values, which can flatten ropes. That work belongs to the report,
     // not to the script: it is not charged (so it cannot raise a limit from inside its own description, nor make a traced replay hit a
@@ -660,12 +815,14 @@ internal sealed partial class Agent
     internal T Diagnose<T>(Func<T> work)
     {
         _describingLimit++;
+        long calls = NativeCalls;
         try
         {
             return work();
         }
         finally
         {
+            NativeCalls = calls;
             _describingLimit--;
         }
     }

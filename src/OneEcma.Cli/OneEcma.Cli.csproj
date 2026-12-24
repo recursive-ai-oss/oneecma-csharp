@@ -20,6 +20,8 @@
     <TargetLatestRuntimePatch Condition="'$(RuntimeIdentifier)' == ''">false</TargetLatestRuntimePatch>
     <!-- PublishAot also turns dynamic code off in a plain build, which would run it without the compiled tier. -->
     <DynamicCodeSupport Condition="'$(RuntimeIdentifier)' == ''">true</DynamicCodeSupport>
+    <!-- The TypeScript syntax tree is marked experimental. -->
+    <NoWarn>$(NoWarn);OETS_SYNTAX</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OneEcma.Tests" />

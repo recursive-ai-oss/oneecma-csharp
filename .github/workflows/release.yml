@@ -105,10 +105,11 @@ jobs:
       - name: Pack
         env:
           TAG: ${{ github.ref_name }}
-        # The three shipped packages share one version; symbols come out as .snupkg files where there are any.
+        # The four shipped packages share one version; symbols come out as .snupkg files where there are any.
         run: |
           dotnet pack src/RecursiveAI.OneEcma -c Release --no-build -o "$RUNNER_TEMP/packages"
           dotnet pack src/RecursiveAI.OneEcma.Generators -c Release --no-build -o "$RUNNER_TEMP/packages"
+          dotnet pack src/RecursiveAI.OneEcma.TypeScript -c Release --no-build -o "$RUNNER_TEMP/packages"
           dotnet pack src/OneEcma.Cli -c Release -o "$RUNNER_TEMP/packages"
           python3 tools/check-packages.py "$RUNNER_TEMP/packages" "${TAG#v}"
           ls -l "$RUNNER_TEMP/packages"

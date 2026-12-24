@@ -4,7 +4,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Tests;
 
 public class DiagnosticTests
 {
-    private static Diagnostic Single(string src, string code)
+    private static TypeScriptDiagnostic Single(string src, string code)
     {
         var f = T.Parse(src);
         return Assert.Single(f.Diagnostics, d => d.Code == code);

@@ -192,4 +192,4 @@ TypeStripResult r = ScriptEngine.StripTypes(File.ReadAllText("orders.ts"), new T
 
 Constructs that need generated code (`enum`, namespaces with values, constructor parameter properties, `import x = require()`, `export =`, `<T>x` casts, parameter decorators) are refused with a report that suggests the plain-JavaScript form. Nothing is type-checked. Details: [docs/typescript.md](typescript.md).
 
-To type-check TypeScript from a program, or to run enums and parameter properties, there is the `RecursiveAI.OneEcma.TypeScript` package. It is a preview and not on nuget.org yet: build it from this repository ([typescript-package.md](typescript-package.md)).
+To run enums and parameter properties, or to check types, there is the `RecursiveAI.OneEcma.TypeScript` package. Its type checking is a preview: it is not the TypeScript compiler and still reports errors in correct code ([typescript-package.md](typescript-package.md#type-checking-is-a-preview)).

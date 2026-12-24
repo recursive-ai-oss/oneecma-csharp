@@ -191,15 +191,22 @@ internal static class ArrayProto
                 return JsValue.FromObject(arr);
             }
 
+            JsException? abrupt = null;
             try
             {
                 JsValue mapped = mapping ? Ops.Call(mapper, thisArg, [next, Ops.Num(k)]) : next;
                 Alg.Create(arr, k, mapped);
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt))
             {
-                Ops.IteratorCloseSilently(rec);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt is not null)
+                {
+                    Ops.IteratorCloseSilently(rec);
+                }
             }
 
             k++;

@@ -27,6 +27,11 @@ internal sealed partial class ModuleChecker
 
         var left = CheckExpr(a.Left, null);
         var right = CheckExpr(a.Right, op is "&&=" or "||=" or "??=" ? left : null);
+        if (op is "&&=" or "||=" or "??=" && PreserveLit(left))
+        {
+            right = Store.Regular(right);
+        }
+
         TypeSymbol result;
         switch (op)
         {

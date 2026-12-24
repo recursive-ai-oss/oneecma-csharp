@@ -50,9 +50,9 @@ internal sealed class FnCtx
 }
 
 /// <summary>Per-compilation state shared by all modules: the type store, loaded modules and the module host.</summary>
-public sealed class CheckSession
+internal sealed class CheckSession
 {
-    internal CheckSession(TypeUniverse universe, IModuleHost? host, ISymbolProvider? symbols)
+    internal CheckSession(TypeUniverse universe, IModuleSources? host, ISymbolProvider? symbols)
     {
         Universe = universe;
         Host = host;
@@ -63,12 +63,10 @@ public sealed class CheckSession
 
     internal TypeStore Store => Universe.Store;
 
-    internal IModuleHost? Host { get; }
+    internal IModuleSources? Host { get; }
 
 
     internal ISymbolProvider? Symbols { get; }
-
-    internal CancellationToken CancellationToken { get; init; }
 
     /// <summary>False when the caller only wants modules loaded and bound: imports are followed, no types are checked.</summary>
     internal bool TypeCheck { get; init; } = true;
@@ -200,7 +198,7 @@ public sealed class CheckSession
 
 internal sealed partial class ModuleChecker
 {
-    private readonly List<Diagnostic> _diags = [];
+    private readonly List<TypeScriptDiagnostic> _diags = [];
     private readonly HashSet<string> _diagKeys = [];
     private Ctx _ctx = null!;
     private int _speculative;
@@ -230,7 +228,7 @@ internal sealed partial class ModuleChecker
 
     public Scope ModuleScope { get; private set; } = null!;
 
-    public IReadOnlyList<Diagnostic> Diagnostics => _diags;
+    public IReadOnlyList<TypeScriptDiagnostic> Diagnostics => _diags;
 
     public Dictionary<string, Sym> ExportMap { get; private set; } = [];
 
@@ -259,11 +257,11 @@ internal sealed partial class ModuleChecker
         string at = where is not null && where != Path ? $" (in {where})" : "";
         if (e is InsufficientExecutionStackException)
         {
-            Err("TS9001", "The code is nested too deeply, or a declaration refers to itself, for the typechecker to follow." + at, span);
+            Err(TypeScriptDiagnosticCodes.TooDeepToCheck, "The code is nested too deeply, or a declaration refers to itself, for the typechecker to follow." + at, span);
         }
         else if (e is RelationBudgetException)
         {
-            Err("TS9002", $"These types are too large or too alike to compare: {e.Message}. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.{at}", span);
+            Err(TypeScriptDiagnosticCodes.TypesTooComplex, $"These types are too large or too alike to compare: {e.Message}. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.{at}", span);
         }
         else if (e is TypeLimitException limit)
         {
@@ -272,7 +270,7 @@ internal sealed partial class ModuleChecker
         }
         else
         {
-            Err("TS9000", $"Internal typechecker error ({e.GetType().Name}): {e.Message}. A declaration probably refers to itself.{at}", span);
+            Err(TypeScriptDiagnosticCodes.InternalCheckerError, $"Internal typechecker error ({e.GetType().Name}): {e.Message}. A declaration probably refers to itself.{at}", span);
         }
     }
 
@@ -297,7 +295,7 @@ internal sealed partial class ModuleChecker
 
         if (!_sealed)
         {
-            _diags.Add(new Diagnostic(code, message, span));
+            _diags.Add(new TypeScriptDiagnostic(code, message, span));
         }
     }
 
@@ -306,8 +304,30 @@ internal sealed partial class ModuleChecker
     /// <summary>Capability the checker cannot type soundly: fail loudly instead of guessing.</summary>
     private TypeSymbol Unsupported(string what, Node node)
     {
-        Err("TS9100", $"{what} is not supported by the type checker (line {node.Span.Line}).", node);
+        Err(TypeScriptDiagnosticCodes.NotSupported, $"{what} is not supported by the type checker (line {node.Span.Line}).", node);
         return Store.Error;
+    }
+
+    private TypeSymbol? WrittenSignature(VariableDeclarator d, Ctx ctx)
+    {
+        if (d.Name is not Identifier || d.Type is not null || d.Initializer is not IFunctionLike function)
+        {
+            return null;
+        }
+
+        var (tps, parameters, returns) = function switch
+        {
+            ArrowFunction a => (a.TypeParameters, a.Parameters, a.ReturnType),
+            FunctionExpression f when !f.IsGenerator => (f.TypeParameters, f.Parameters, f.ReturnType),
+            _ => (null, null, null),
+        };
+        if (returns is null || tps is null || parameters is null || parameters.Any(p => p.Type is null && p.Initializer is not LiteralExpression))
+        {
+            return null;
+        }
+
+        bool isAsync = function is ArrowFunction { IsAsync: true } or FunctionExpression { IsAsync: true };
+        return Run(ctx with { Flow = _ctx.Flow }, () => Store.FunctionOf(GetFn(d.Initializer, tps, parameters, returns, isAsync, false, DocInfo.Empty, false, cache: false).Sig, _ctx.Scope.TypeParamsInScope));
     }
 
     public void ReportCircular(Sym s)
@@ -338,8 +358,12 @@ internal sealed partial class ModuleChecker
 
     // ---------- context ----------
 
+    // whether others can reach what this module resolves: then a cancelled check must not leave it half done
+    private bool IsShared => _sealed || IsLib;
+
     private T Run<T>(Ctx ctx, Func<T> f)
     {
+        using var hold = IsShared ? CheckCancellation.Hold() : default(CheckCancellation.HoldScope?);
         var saved = _ctx;
         _ctx = ctx;
         try
@@ -386,9 +410,17 @@ internal sealed partial class ModuleChecker
     private void BindStatements(IEnumerable<Statement> statements, Scope scope, bool topLevel)
     {
         var list = statements.ToList();
+        scope.Statements = list;
+        scope.Expandos = null;
         var funcGroups = new Dictionary<string, List<FunctionDeclaration>>();
         foreach (var s in list)
         {
+            // the lib binds once for every check, so only a module of this one may stop half way
+            if (!IsLib)
+            {
+                CheckCancellation.Poll();
+            }
+
             if (s is FunctionDeclaration { Name: { } fname } fd)
             {
                 if (!funcGroups.TryGetValue(fname.Name, out var g))
@@ -720,6 +752,11 @@ internal sealed partial class ModuleChecker
                 return Store.Error;
             });
             declThunk = () => declType.Value;
+            if (list.Kind == VariableKind.Const && d is { Name: Identifier holder, Type: null, Initializer: ArrowFunction or FunctionExpression } && !IsLib)
+            {
+                declThunk = () => WithExpandos(declType.Value, holder.Name, ctx);
+            }
+
             BindPattern(d.Name, declThunk, scope, list.Kind, stmt, topLevel, d);
             // a declaration file only declares, and an export has to have its type where it is declared
             if (!ambient && stmt?.IsExported != true && !Path.EndsWith(".d.ts", StringComparison.Ordinal) && d.Name is Identifier name && scope.LookupAny(name.Name) is { } sym)
@@ -750,6 +787,16 @@ internal sealed partial class ModuleChecker
                         var flow = sym.DeclFlow ?? Flow.Empty();
                         return Run(ctx with { Flow = flow }, typeOf);
                     };
+                    // a read of the name while its initializer is being checked takes the type that is written
+                    if (declarator is { Type: { } written, Initializer: CallExpression or NewExpression or ObjectLiteral or ArrowFunction or FunctionExpression } && ReferenceEquals(declarator.Name, id))
+                    {
+                        sym.WrittenType = () => Run(ctx with { Flow = _ctx.Flow }, () => ResolveType(written));
+                    }
+                    else if (declarator.Initializer is IFunctionLike && ReferenceEquals(declarator.Name, id))
+                    {
+                        sym.WrittenType = () => WrittenSignature(declarator, ctx) ?? (sym.IsConst ? ExpandoHolder(id.Name, ctx) : null);
+                    }
+
                     if (topLevel)
                     {
                         TopLevelDeclared.Add((id.Name, sym));
@@ -794,6 +841,13 @@ internal sealed partial class ModuleChecker
                         {
                             RecordAlias(boundSym, declarator, key);
                         }
+                    }
+
+                    if (ReferenceEquals(pattern, declarator.Name) && kind is VariableKind.Const or VariableKind.Using or VariableKind.AwaitUsing
+                        && declarator.Initializer is { } from && (declarator.Type is not null || Unparen(from) is not (Identifier or MemberExpression or ThisExpression)))
+                    {
+                        var ctx = _ctx with { Scope = scope };
+                        TieToSource(op, () => Run(ctx with { Flow = _ctx.Flow }, typeOf), scope);
                     }
 
                     break;
@@ -871,12 +925,18 @@ internal sealed partial class ModuleChecker
 
         if (el.Initializer is not null)
         {
-            var init = Store.Widen(CheckExpr(el.Initializer, t));
-            var nonUndef = RemoveFromUnion(t, x => x.Kind == TypeKind.Undefined);
-            return Store.Union(nonUndef, init);
+            return WithDefault(t, el.Initializer);
         }
 
         return t;
+    }
+
+    private TypeSymbol WithDefault(TypeSymbol declared, Expression initializer)
+    {
+        var value = CheckExpr(initializer, declared);
+        value = PreserveLit(declared) ? Store.Regular(value) : Store.Widen(value);
+        var present = RemoveFromUnion(declared, x => x.Kind == TypeKind.Undefined);
+        return present.Kind is not (TypeKind.Any or TypeKind.Never) && Store.IsAssignable(value, present) ? present : Store.Union(present, value);
     }
 
     private TypeSymbol DestructuredElementType(TypeSymbol parent, int index, BindingElement el)
@@ -971,12 +1031,17 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
-        TypeSymbol? ctxType = d.Name is ObjectBindingPattern or ArrayBindingPattern ? BindingPatternContextualType(d.Name) : null;
+        TypeSymbol? ctxType = d.Name is ArrayBindingPattern && d.Initializer is { } given ? BindingPatternContextualType(d.Name, given) : null;
         var t = CheckExpr(d.Initializer, ctxType);
         return kind is not (VariableKind.Var or VariableKind.Let) ? Store.Regular2(t) : Store.Regular2(Store.Widen(t));
     }
 
-    private static TypeSymbol? BindingPatternContextualType(Expression pattern) => null;
+    // `const [a, b] = c ? [1, 'x'] : [2, 'y']` reads both arrays as tuples
+    private TypeSymbol? BindingPatternContextualType(Expression pattern, Expression initializer) =>
+        pattern is ArrayBindingPattern { Elements.Count: > 0 } array && !array.Elements.Any(e => e?.IsRest == true)
+        && initializer is ConditionalExpression { Consequent: ArrayLiteral a, Alternate: ArrayLiteral b } && a.Elements.Count >= array.Elements.Count && b.Elements.Count >= array.Elements.Count
+        ? Store.Tuple(array.Elements.Select(_ => Store.Unknown).ToList(), array.Elements.Select(e => new TupleElementInfo(null, false, false)).ToList())
+        : null;
 
     // ---------- docs ----------
 

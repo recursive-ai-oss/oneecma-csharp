@@ -3,7 +3,7 @@ using System.Text;
 
 namespace RecursiveAI.OneEcma.TypeScript.Types;
 
-public sealed partial class TypeStore
+internal sealed partial class TypeStore
 {
     /// <summary>Largest union a template literal type may multiply out to.</summary>
     internal const int TemplateUnionLimit = 100_000;
@@ -18,6 +18,7 @@ public sealed partial class TypeStore
     internal TypeSymbol TemplateType(IReadOnlyList<string> texts, IReadOnlyList<TypeSymbol> types)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
         long size = 1;
         foreach (var t in types)
         {
@@ -94,7 +95,7 @@ public sealed partial class TypeStore
             return String;
         }
 
-        string key = "tl:" + string.Join(",", outTypes.Select(t => t.Id)) + ":" + string.Join("\u0000", outTexts);
+        string key = "tl:" + string.Join(",", outTypes.Select(t => t.Id)) + ":" + string.Concat(outTexts.Select(t => t.Length + ":" + t));
         if (!_intern.TryGetValue(key, out var r))
         {
             r = new TypeSymbol(this, _nextId++, TypeKind.TemplateLiteral) { Texts = outTexts, Types = outTypes, IsGeneric = outTypes.Any(t => t.IsGeneric) };
@@ -208,6 +209,7 @@ public sealed partial class TypeStore
     private static bool FitsPlaceholder(string s, TypeSymbol slot)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
         return slot.Kind switch
         {
             TypeKind.String or TypeKind.Any => true,
@@ -281,6 +283,7 @@ public sealed partial class TypeStore
     private TypeSymbol StringMapping(string name, TypeSymbol arg)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
         string Map(string s) => name switch
         {
             "Uppercase" => s.ToUpperInvariant(),

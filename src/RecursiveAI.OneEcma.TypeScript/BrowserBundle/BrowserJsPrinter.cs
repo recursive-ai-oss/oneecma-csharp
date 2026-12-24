@@ -1049,7 +1049,7 @@ public static partial class BrowserJsPrinter
                 return;
             }
 
-            string name = cd.Name?.Name ?? ("__default" + _anon++);
+            string name = cd.Name?.Name ?? ("__tsDefault" + _anon++);
             if (cd.IsExported && !isDefault)
             {
                 W("export ");
@@ -1283,7 +1283,7 @@ public static partial class BrowserJsPrinter
             if (pd.IsAccessor)
             {
                 // `accessor x = v` -> private slot + get/set (decorators are applied to the get/set pair by the shim)
-                string slot = "#__accessor_" + (pd.Name is Identifier i ? i.Name : pd.Name is PrivateIdentifier pi ? "p_" + pi.Name : "k" + _anon++);
+                string slot = "#__tsAccessor_" + (pd.Name is Identifier i ? i.Name : pd.Name is PrivateIdentifier pi ? "p_" + pi.Name : "k" + _anon++);
                 string st = pd.IsStatic ? "static " : "";
                 W($"{st}{slot}");
                 if (pd.Initializer is not null)

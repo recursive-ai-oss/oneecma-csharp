@@ -65,8 +65,9 @@ internal sealed partial class Agent
     }
 
     /// <summary>
-    /// Empties every inline cache and drops what the free lists no longer count, so no code holds an object it is not using. Neither
-    /// is visible to a script or billed: the free counts, which the allocation bill follows, stay as they are.
+    /// Empties every inline cache, drops what the free lists no longer count, and takes the realm from the frames they do count, so no
+    /// code holds an object it is not using. None of it is visible to a script or billed: the free counts, which the allocation bill
+    /// follows, stay as they are.
     /// </summary>
     internal void ForgetCachedReferences()
     {
@@ -89,6 +90,13 @@ internal sealed partial class Agent
         if (code.FreeFrames is { } frames)
         {
             Array.Clear(frames, code.FreeCount, frames.Length - code.FreeCount);
+
+            // A finished frame still names the realm it ran in. Taking it here rather than in Frame.Recycle keeps calls free of the
+            // cost; Frame.Obtain gives the frame the callee's realm before anything reads it.
+            for (int i = 0; i < code.FreeCount; i++)
+            {
+                frames[i].Realm = null!;
+            }
         }
 
         foreach (ScopeInfo scope in code.Scopes)
@@ -98,6 +106,17 @@ internal sealed partial class Agent
                 Array.Clear(envs, scope.FreeCount, envs.Length - scope.FreeCount);
             }
         }
+    }
+
+    /// <summary>
+    /// Forgets where the last values were thrown, once nothing is running. A throw site holds its code, and a code holds its inline
+    /// caches and finished frames, so a site left over would keep what ran there, its realm included.
+    /// </summary>
+    internal void ForgetThrowSites()
+    {
+        Unwinding = default;
+        RejectingAt = default;
+        ReactionReasonAt = default;
     }
 
     /// <summary>Drops the queued jobs and waiters of a released realm.</summary>

@@ -899,8 +899,10 @@ internal sealed class Frame
             return "AsyncGenerator";
         }
 
+        int links = 0;
         for (JsObject? q = v.Ref as JsObject; q is not null; q = q.Proto)
         {
+            Agent.Link(ref links);
             int s = q.Shape.Lookup("constructor", out PropFlags f);
             if (s >= 0 && (f & PropFlags.Accessor) == 0 && q.Slots[s].Ref is JsFunction c)
             {
@@ -919,8 +921,10 @@ internal sealed class Frame
     // An ordinary object is "Object" to V8, except the namespace-like built-ins (JSON, Reflect, Math) that carry a tag.
     private static string TagOrObject(JsValue v)
     {
+        int links = 0;
         for (JsObject? q = v.Ref as JsObject; q is not null; q = q.Proto)
         {
+            Agent.Link(ref links);
             int ts = q.Shape.Lookup(new PropertyKey(WellKnown.ToStringTag), out PropFlags tf);
             if (ts >= 0)
             {

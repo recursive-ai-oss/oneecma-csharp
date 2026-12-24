@@ -51,12 +51,12 @@ internal struct LexerState
 internal sealed class Lexer
 {
     private readonly string _s;
-    private readonly List<Diagnostic> _diags;
+    private readonly List<TypeScriptDiagnostic> _diags;
     private int _pos;
     private int _line = 1;
     private int _lineStart;
 
-    public Lexer(string text, List<Diagnostic> diagnostics)
+    public Lexer(string text, List<TypeScriptDiagnostic> diagnostics)
     {
         _s = text;
         _diags = diagnostics;
@@ -99,7 +99,7 @@ internal sealed class Lexer
         (c > 127 && char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DecimalDigitNumber);
 
     private void Error(string code, string msg, int start, int line, int col) =>
-        _diags.Add(new Diagnostic(code, msg, new SourceSpan(start, Math.Max(start, _pos), line, col)));
+        _diags.Add(new TypeScriptDiagnostic(code, msg, new SourceSpan(start, Math.Max(start, _pos), line, col)));
 
     private void NewLine(char c)
     {
@@ -659,7 +659,7 @@ internal sealed class Lexer
 
         if (!closed)
         {
-            _diags.Add(new Diagnostic("TS1161", "Unterminated regular expression literal.", slash.Span, Severity.Error));
+            _diags.Add(new TypeScriptDiagnostic("TS1161", "Unterminated regular expression literal.", slash.Span, Severity.Error));
         }
 
         while (_pos < _s.Length && IsIdPart(_s[_pos]))

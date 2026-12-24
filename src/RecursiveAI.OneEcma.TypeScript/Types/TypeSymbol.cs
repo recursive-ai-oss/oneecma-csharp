@@ -134,10 +134,10 @@ public sealed class DocInfo
     /// <summary>Doc comment tags.</summary>
     public IReadOnlyList<JsDocTag> Tags { get; init; } = [];
 
-    /// <summary>Links written with the host's link markers.</summary>
+    /// <summary>Links written with the host's link markers, an extension feature (<see cref="TypeScriptExtension.LinkMarkers"/>).</summary>
     public IReadOnlyList<DocLink> Links { get; init; } = [];
 
-    /// <summary>Marked transient by one of the host's markers.</summary>
+    /// <summary>Marked transient by a marker of the host's, an extension feature (<see cref="TypeScriptExtension.TransientMarkers"/>).</summary>
     public bool IsTransient { get; init; }
 
     /// <summary>The first tag named <paramref name="name"/>, or null.</summary>
@@ -192,6 +192,10 @@ public sealed class SignatureSymbol
 {
     private TypeSymbol? _return;
 
+    // when _return was built (see TypeUniverse.Visible); 0 for one set on a symbol of no universe
+    private long _builtIn = Checking.TypeUniverse.NotBuilt;
+    private Checking.TypeUniverse? _universe;
+
     /// <summary>Type parameters, empty when not generic.</summary>
     public IReadOnlyList<TypeSymbol> TypeParameters { get; internal set; } = [];
 
@@ -216,31 +220,50 @@ public sealed class SignatureSymbol
     /// <summary>Where it is declared.</summary>
     public SourceSpan Span { get; internal set; }
 
-    internal Func<TypeSymbol>? ReturnThunk { get; set; }
+    internal Func<TypeSymbol>? ReturnThunk { get; private set; }
 
     internal TypeSymbol? CircularFallback { get; set; }
+
+    /// <summary>Leaves the return type to be worked out by <paramref name="thunk"/> when it is first asked for.</summary>
+    internal void Defer(Checking.TypeUniverse universe, Func<TypeSymbol> thunk)
+    {
+        _universe = universe;
+        ReturnThunk = thunk;
+    }
+
+    internal void CancelDeferred() => ReturnThunk = null;
 
     /// <summary>The declared or inferred return type.</summary>
     public TypeSymbol ReturnType
     {
         get
         {
-            if (Volatile.Read(ref _return) is { } done) return done;
-            var th = ReturnThunk;
-            // Asked again on this thread while its own return type is being worked out: the circular answer.
-            if (th is null || !LazyGuard.Enter(this)) return CircularFallback ?? throw new InvalidOperationException("signature has no return type");
-            try
-            {
-                // Shared (lib) symbols are read from several sessions at once: a second thread computes its own answer instead of
-                // seeing a half-done lazy as circular; the first result stored wins, so every reader gets the same symbol.
-                var r = th();
-                var won = Interlocked.CompareExchange(ref _return, r, null) ?? r;
-                ReturnThunk = null;
-                return won;
-            }
-            finally { LazyGuard.Exit(this); }
+            long built = Volatile.Read(ref _builtIn);
+            return built == 0 || (_universe?.Visible(built) == true) ? _return! : FirstReturnType();
         }
-        internal set => _return = value;
+        internal set
+        {
+            _return = value;
+            Volatile.Write(ref _builtIn, _universe?.Hold ?? 0);
+        }
+    }
+
+    private TypeSymbol FirstReturnType()
+    {
+        using var scope = Checking.TypeUniverse.EnterScopeOfAny(_universe);
+        if (_return is { } done) return done;
+        var th = ReturnThunk;
+        // asked again while its own return type is being worked out: the circular answer
+        if (th is null || !LazyGuard.Enter(this)) return CircularFallback ?? throw new InvalidOperationException("signature has no return type");
+        try
+        {
+            var r = th();
+            _return ??= r;
+            Volatile.Write(ref _builtIn, _universe!.Hold);
+            ReturnThunk = null;
+            return _return;
+        }
+        finally { LazyGuard.Exit(this); }
     }
 
     /// <summary>Number of arguments a call must pass. Trailing parameters whose type accepts <c>void</c> may be left out.</summary>
@@ -276,6 +299,7 @@ public sealed class SignatureSymbol
     public int ParameterCount => Parameters.Count;
 
     /// <summary>The signature as TypeScript writes it.</summary>
+    /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
     public override string ToString() => TypePrinter.Signature(this, " => ");
 }
 
@@ -283,12 +307,16 @@ public sealed class SignatureSymbol
 public sealed class MemberSymbol
 {
     private TypeSymbol? _type;
+
+    // when _type was built (see TypeUniverse.Visible); 0 for one given to the constructor
+    private long _builtIn;
+    private readonly Checking.TypeUniverse? _universe;
     private Func<TypeSymbol>? _thunk;
 
     /// <summary>Creates a member.</summary>
     public MemberSymbol(string name, TypeSymbol type) { Name = name; _type = type; }
 
-    internal MemberSymbol(string name, Func<TypeSymbol> thunk) { Name = name; _thunk = thunk; }
+    internal MemberSymbol(Checking.TypeUniverse universe, string name, Func<TypeSymbol> thunk) { Name = name; _universe = universe; _thunk = thunk; _builtIn = Checking.TypeUniverse.NotBuilt; }
 
     /// <summary>The name; <c>#x</c> for a private name.</summary>
     public string Name { get; }
@@ -301,22 +329,28 @@ public sealed class MemberSymbol
     {
         get
         {
-            if (Volatile.Read(ref _type) is { } done) return done;
-            var th = _thunk;
-            // asked again on this thread while its own type is being worked out (`x = this.y; y = this.x`)
-            if (th is null || !LazyGuard.Enter(this))
-                return OnCircular?.Invoke() ?? throw new InvalidOperationException($"the type of member '{Name}' depends on itself");
-            try
-            {
-                // Shared (lib) symbols are read from several sessions at once: a second thread computes its own answer instead of
-                // seeing a half-done lazy as circular; the first result stored wins, so every reader gets the same symbol.
-                var r = th();
-                var won = Interlocked.CompareExchange(ref _type, r, null) ?? r;
-                _thunk = null;
-                return won;
-            }
-            finally { LazyGuard.Exit(this); }
+            long built = Volatile.Read(ref _builtIn);
+            return built == 0 || (_universe?.Visible(built) == true) ? _type! : FirstType();
         }
+    }
+
+    private TypeSymbol FirstType()
+    {
+        using var scope = Checking.TypeUniverse.EnterScopeOfAny(_universe);
+        if (_type is { } done) return done;
+        var th = _thunk;
+        // asked again while its own type is being worked out (`x = this.y; y = this.x`)
+        if (th is null || !LazyGuard.Enter(this))
+            return OnCircular?.Invoke() ?? throw new InvalidOperationException($"the type of member '{Name}' depends on itself");
+        try
+        {
+            var r = th();
+            _type ??= r;
+            Volatile.Write(ref _builtIn, _universe!.Hold);
+            _thunk = null;
+            return _type;
+        }
+        finally { LazyGuard.Exit(this); }
     }
 
     /// <summary>What to answer when the member's type is requested while it is being computed (reports the cycle).</summary>
@@ -358,9 +392,9 @@ public sealed class MemberSymbol
     /// <summary>The declaring syntax, when there is one.</summary>
     public Node? Declaration { get; internal set; }
 
-    internal MemberSymbol Clone(Func<TypeSymbol> thunk)
+    internal MemberSymbol Clone(Checking.TypeUniverse universe, Func<TypeSymbol> thunk)
     {
-        var m = new MemberSymbol(Name, thunk)
+        var m = new MemberSymbol(universe, Name, thunk)
         {
             Access = Access, IsReadonly = IsReadonly, IsOptional = IsOptional, IsStatic = IsStatic, IsAbstract = IsAbstract,
             IsPrivateName = IsPrivateName, Kind = Kind, IsGetterOnly = IsGetterOnly, Doc = Doc, Span = Span, Owner = Owner, Declaration = Declaration,
@@ -370,6 +404,7 @@ public sealed class MemberSymbol
     }
 
     /// <summary>One line: `private readonly name?: type` or `name(a: number): string`.</summary>
+    /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
     public string Signature()
     {
         var sb = new StringBuilder();
@@ -416,6 +451,7 @@ public sealed class MemberSymbol
     }
 
     /// <summary>The member as TypeScript writes it.</summary>
+    /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
     public override string ToString() => Signature();
 }
 
@@ -466,10 +502,10 @@ public sealed class TypeSymbol
     public object? Value { get; internal set; }
 
     /// <summary>Literal produced by a literal expression that has not been widened (`let x = "a"` widens to string).</summary>
-    public bool IsFresh { get; internal set; }
+    internal bool IsFresh { get; set; }
 
     /// <summary>Object literal that is checked for excess properties when assigned.</summary>
-    public bool IsFreshObject { get; internal set; }
+    internal bool IsFreshObject { get; set; }
 
     /// <summary>Whether it stands for a type that could not be determined.</summary>
     public bool IsError { get; internal set; }
@@ -524,26 +560,47 @@ public sealed class TypeSymbol
     /// <summary>Whether it is the polymorphic <c>this</c>.</summary>
     public bool IsThisType { get; internal set; }
 
+    /// <summary>A <c>&lt;const T&gt;</c> parameter: what is written for it is read as <c>as const</c> would read it.</summary>
+    internal bool IsConstParameter { get; set; }
+
+    /// <summary>Whether a signature declaring this type parameter writes <c>NoInfer</c>.</summary>
+    internal bool HasNoInfer { get; set; }
+
     // deferred forms
     /// <summary>The operand of <c>keyof</c>, the object of an indexed access or the checked type of a conditional.</summary>
-    public TypeSymbol? Operand { get; internal set; }            // KeyOf operand; IndexedAccess object; Conditional check; Mapped constraint
+    internal TypeSymbol? Operand { get; set; }            // KeyOf operand; IndexedAccess object; Conditional check; Mapped constraint
     /// <summary>The index of an indexed access.</summary>
-    public TypeSymbol? Index { get; internal set; }              // IndexedAccess index; Conditional extends
+    internal TypeSymbol? Index { get; set; }              // IndexedAccess index; Conditional extends
     /// <summary>The true branch of a conditional type. On an instantiated type that is still open it is built by the first read.</summary>
-    public TypeSymbol? TrueType
+    internal TypeSymbol? TrueType
     {
-        get => _trueType ??= ConditionalRoot is { } root ? Store.Substitute(root.TrueType!, ConditionalMapper!) : null;
-        internal set => _trueType = value;
+        get => ConditionalRoot is null || Store.Universe.Visible(Volatile.Read(ref _trueBuiltIn)) ? _trueType : Branch(ref _trueType, ref _trueBuiltIn, whenTrue: true);
+        set => _trueType = value;
     }
     /// <summary>The false branch of a conditional type. On an instantiated type that is still open it is built by the first read.</summary>
-    public TypeSymbol? FalseType
+    internal TypeSymbol? FalseType
     {
-        get => _falseType ??= ConditionalRoot is { } root ? Store.Substitute(root.FalseType!, ConditionalMapper!) : null;
-        internal set => _falseType = value;
+        get => ConditionalRoot is null || Store.Universe.Visible(Volatile.Read(ref _falseBuiltIn)) ? _falseType : Branch(ref _falseType, ref _falseBuiltIn, whenTrue: false);
+        set => _falseType = value;
     }
 
     private TypeSymbol? _trueType;
     private TypeSymbol? _falseType;
+    private long _trueBuiltIn = Checking.TypeUniverse.NotBuilt;
+    private long _falseBuiltIn = Checking.TypeUniverse.NotBuilt;
+
+    private TypeSymbol Branch(ref TypeSymbol? branch, ref long builtIn, bool whenTrue)
+    {
+        var universe = Store.Universe;
+        using var scope = universe.EnterScope();
+        branch ??= Store.Substitute(whenTrue ? ConditionalRoot!.TrueType! : ConditionalRoot!.FalseType!, ConditionalMapper!);
+        if (builtIn == Checking.TypeUniverse.NotBuilt)
+        {
+            Volatile.Write(ref builtIn, universe.Hold);
+        }
+
+        return branch;
+    }
 
     /// <summary>
     /// An instantiation of a conditional type that is still open: the conditional as written, and what its parameters stand for here.
@@ -554,7 +611,7 @@ public sealed class TypeSymbol
 
     internal TypeMapper? ConditionalMapper { get; set; }
     /// <summary>Whether a conditional type distributes over unions.</summary>
-    public bool IsDistributive { get; internal set; }
+    internal bool IsDistributive { get; set; }
     internal MappedInfo? Mapped { get; set; }
 
     /// <summary>The literal chunks of a template literal type; <see cref="Types"/> holds what goes between them.</summary>
@@ -598,7 +655,24 @@ public sealed class TypeSymbol
     /// <summary>Accessibility of the constructor (static side of a class).</summary>
     public AccessLevel ConstructorAccess { get; internal set; }
 
-    internal Action<TypeSymbol>? Resolver { get; set; }
+    private Action<TypeSymbol>? _resolver;
+
+    // when what _resolver fills in was built (see TypeUniverse.Visible); 0 for a symbol that never had one
+    private long _resolvedIn;
+
+    /// <summary>Fills in the members, signatures, base types and index signatures when they are first asked for.</summary>
+    internal Action<TypeSymbol>? Resolver
+    {
+        get => _resolver;
+        set
+        {
+            _resolver = value;
+            if (value is not null)
+            {
+                Volatile.Write(ref _resolvedIn, Checking.TypeUniverse.NotBuilt);
+            }
+        }
+    }
 
     internal IReadOnlyList<MemberSymbol> OwnMembersRaw { get; set; } = [];
 
@@ -613,6 +687,34 @@ public sealed class TypeSymbol
     internal IndexInfo? NumberIndexRaw { get; set; }
 
     internal Dictionary<string, MemberSymbol>? AllMembersCache { get; set; }
+
+    private long _membersBuiltIn = Checking.TypeUniverse.NotBuilt;
+
+    /// <summary>The members, when they may be read without the universe's lock.</summary>
+    internal Dictionary<string, MemberSymbol>? VisibleMembers => Store.Universe.Visible(Volatile.Read(ref _membersBuiltIn)) ? AllMembersCache : null;
+
+    internal void MembersBuilt() => Volatile.Write(ref _membersBuiltIn, Store.Universe.Hold);
+
+    // the union of a tuple's elements, made on first read
+    private TypeSymbol? _elementUnion;
+    private long _elementUnionBuiltIn = Checking.TypeUniverse.NotBuilt;
+
+    private TypeSymbol ElementUnion()
+    {
+        if (Store.Universe.Visible(Volatile.Read(ref _elementUnionBuiltIn)))
+        {
+            return _elementUnion!;
+        }
+
+        using var scope = Store.Universe.EnterScope();
+        if (_elementUnion is null)
+        {
+            _elementUnion = Store.Union(Types);
+            Volatile.Write(ref _elementUnionBuiltIn, Store.Universe.Hold);
+        }
+
+        return _elementUnion;
+    }
 
     /// <summary>
     /// Makes this symbol a stand-in for <paramref name="body"/>: the placeholder a recursive alias hands out while its body is still being resolved
@@ -673,11 +775,35 @@ public sealed class TypeSymbol
 
     internal void Resolve()
     {
-        var r = Resolver;
+        if (!Store.Universe.Visible(Volatile.Read(ref _resolvedIn)))
+        {
+            FirstResolve();
+        }
+    }
+
+    private void FirstResolve()
+    {
+        var universe = Store.Universe;
+        using var scope = universe.EnterScope();
+        var r = _resolver;
         if (r is not null)
         {
-            Resolver = null;
-            r(this);
+            // unset while it runs, so that a type that names itself does not run it again
+            _resolver = null;
+            Volatile.Write(ref _resolvedIn, universe.Hold);
+            try
+            {
+                r(this);
+            }
+            catch
+            {
+                // cancelled or failed part way: as if never asked, also for what was gathered from the half built type meanwhile
+                _resolver = r;
+                Volatile.Write(ref _resolvedIn, Checking.TypeUniverse.NotBuilt);
+                AllMembersCache = null;
+                Volatile.Write(ref _membersBuiltIn, Checking.TypeUniverse.NotBuilt);
+                throw;
+            }
         }
     }
 
@@ -736,7 +862,7 @@ public sealed class TypeSymbol
     public bool IsArrayLike => Kind == TypeKind.Tuple || TypeStore.IsArrayReference(this);
 
     /// <summary>Element type of an array type, else null.</summary>
-    public TypeSymbol? ArrayElementType => Kind == TypeKind.Tuple ? Store.Union(Types) : TypeStore.IsArrayReference(this) ? TypeArguments[0] : null;
+    public TypeSymbol? ArrayElementType => Kind == TypeKind.Tuple ? ElementUnion() : TypeStore.IsArrayReference(this) ? TypeArguments[0] : null;
 
     /// <summary>The nominal declaration: a class, interface or enum (itself when not an instantiation).</summary>
     public TypeSymbol Declaration => Target ?? this;
@@ -767,12 +893,15 @@ public sealed class TypeSymbol
     }
 
     /// <summary>1-line signature: `class Foo&lt;T&gt; extends Bar`, `interface I`, `type`, or the printed type (functions as `(a: number) => string`).</summary>
+    /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
     public string Signature() => TypePrinter.OneLine(this);
 
     /// <summary>Short description: JSDoc summary plus public member signatures (a few lines).</summary>
+    /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
     public string Describe(int maxMembers = 12) => TypePrinter.Describe(this, maxMembers);
 
     /// <summary>The type as TypeScript writes it.</summary>
+    /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
     public override string ToString() => TypePrinter.Print(this);
 }
 
@@ -848,8 +977,34 @@ internal sealed class MappedInfo
     /// <summary>The value type of each property. An instantiation builds it on first read, for the reason an open conditional's branches are.</summary>
     public TypeSymbol Template
     {
-        get => field ??= TemplateSource!();
-        init;
+        get
+        {
+            long built = Volatile.Read(ref _builtIn);
+            return built == 0 || (Universe?.Visible(built) == true) ? _template! : FirstTemplate();
+        }
+        init
+        {
+            _template = value;
+            _builtIn = 0;
+        }
+    }
+
+    private TypeSymbol? _template;
+    private long _builtIn = Checking.TypeUniverse.NotBuilt;
+
+    /// <summary>Needed with <see cref="TemplateSource"/>.</summary>
+    internal Checking.TypeUniverse? Universe { get; init; }
+
+    private TypeSymbol FirstTemplate()
+    {
+        using var scope = Universe!.EnterScope();
+        if (_template is null)
+        {
+            _template = TemplateSource!();
+            Volatile.Write(ref _builtIn, Universe.Hold);
+        }
+
+        return _template;
     }
 
     internal Func<TypeSymbol>? TemplateSource { get; init; }
@@ -862,6 +1017,7 @@ internal sealed class MappedInfo
 }
 
 /// <summary>Writes types as TypeScript.</summary>
+/// <remarks>The text is written for people and prompts. It may change in any version: do not compare or parse it.</remarks>
 public static class TypePrinter
 {
     /// <summary>The text of <paramref name="t"/>.</summary>

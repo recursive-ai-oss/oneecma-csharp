@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace RecursiveAI.OneEcma.RegExp;
 
 /// <summary>A class evaluated to code points plus (for v-mode) multi-character strings; ECMA-262 22.2.2 CharSet.</summary>
@@ -81,6 +83,8 @@ internal sealed class RegExpCompiler
 
     private void Emit(Node node, ModeFlags m, bool back)
     {
+        // This walk and Eval recurse as deeply as the pattern nests, and may start with less stack than the parse had.
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         bool ic = (m & ModeFlags.IgnoreCase) != 0;
         switch (node)
         {
@@ -350,6 +354,7 @@ internal sealed class RegExpCompiler
 
     private ClassValue Eval(ClassExpr e, ModeFlags m)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         bool fold = _v && (m & ModeFlags.IgnoreCase) != 0;
         switch (e)
         {

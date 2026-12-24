@@ -1,0 +1,137 @@
+//// lit-let-reassign
+type S = 'idle' | 'busy'; let s: S = 'idle'; if (Math.random() > 0.5) s = 'busy'; if (s === 'busy') s.toUpperCase(); const m: Record<S, number> = { idle: 0, busy: 1 }; m[s].toFixed();
+class M { state: S = 'idle'; toggle() { this.state = this.state === 'idle' ? 'busy' : 'idle'; if (this.state === 'busy') return 1; return 0; } }
+//// lit-narrow-method
+class P { private state: 'a' | 'b' | 'c' = 'a'; step() { if (this.state === 'a') { this.next(); if (this.state === 'a') return; } } next() { this.state = 'b'; } }
+//// lit-const-arrays
+const sizes: Array<'s' | 'm'> = ['s', 'm']; const sizes2: ReadonlyArray<'s' | 'm'> = ['s']; const it: Iterable<'s' | 'm'> = ['m']; const st = new Set<'s' | 'm'>(['s']);
+const nested: ('s' | 'm')[][] = [['s'], ['m']]; const like: ArrayLike<'s'> = ['s']; const cc: ('s' | 'm')[] = ['s'].concat() as ('s' | 'm')[]; const sp: ('s' | 'm')[] = [...sizes, 's'];
+//// lit-iterables
+const m: ReadonlyMap<string, 'a' | 'b'> = new Map([['k', 'a']]); const s: ReadonlySet<'a' | 'b'> = new Set(['a']);
+const e: Iterable<[string, 'a' | 'b']> = [['k', 'b']]; const o: { [k: string]: 'a' | 'b' } = Object.fromEntries([['k', 'a' as const]]);
+const w = new WeakMap<object, [number, 'z']>(); w.set({}, [1, 'z']);
+const q: Array<[string, 'a' | 'b']> = []; q.push(['k', 'a']); q.unshift(['j', 'b']); const r = q.concat([['l', 'a']]); r.map(([, v]) => v.toUpperCase());
+//// lit-options
+interface Opts { align?: 'left' | 'right'; pad?: [number, number]; units?: ReadonlyArray<'px' | 'em'>; kind: 'a' | 'b' }
+function draw(o: Opts) {} draw({ kind: 'a', align: 'left', pad: [1, 2], units: ['px'] });
+const defaults: Required<Opts> = { align: 'right', pad: [0, 0], units: [], kind: 'b' };
+draw({ ...defaults, align: 'left' }); const list: Opts[] = [defaults, { kind: 'a' }];
+const make = (k: 'a' | 'b'): Opts => ({ kind: k, align: k === 'a' ? 'left' : 'right' });
+//// lit-return-contexts
+type D = 'n' | 's';
+const f: () => D = () => 'n'; const g = (): D[] => ['n', 's']; const h: (x: boolean) => [D, D] = x => x ? ['n', 's'] : ['s', 'n'];
+function i(): { d: D; all: readonly D[] } { return { d: 'n', all: ['s'] }; }
+const j: Array<() => D> = [() => 'n', function () { return 's'; }];
+[1, 2].map<D>(n => n > 1 ? 'n' : 's'); const k: D[] = [1].map(() => 'n'); const l: D[] = Array.from({ length: 2 }, () => 's'); const m: D[] = [1].flatMap(() => ['n', 's']);
+//// lit-logical
+type T = 'x' | 'y'; declare const u: T | undefined; const a: T = u ?? 'x'; const b: T = u || 'y'; let c = u; c ??= 'x'; const d: T = c; const e: T = u !== undefined ? u : 'y'; const f: [T, T] = [u ?? 'x', u || 'y']; const g: T | false = !!u && 'x';
+//// dom-fetch
+async function load<T>(url: string): Promise<T> { const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) }); if (!res.ok) throw new Error(`${res.status} ${res.statusText}`); return await res.json() as T; }
+const u = new URL('https://x/y?a=1'); const a: string | null = u.searchParams.get('a'); const p = new URLSearchParams({ q: 'z' }); p.toString();
+const ac = new AbortController(); setTimeout(() => ac.abort(), 1); fetch(u, { signal: ac.signal });
+//// intl-format
+const f = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }); f.format(1).trim();
+const d = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: '2-digit' }); d.format(new Date()).trim();
+const opts: Intl.DateTimeFormatOptions = { weekday: 'long' }; new Date().toLocaleDateString('fr', opts);
+new Date().toLocaleDateString('en', { month: 'short', day: 'numeric' }); (1234).toLocaleString('de', { maximumFractionDigits: 2 });
+const c = new Intl.Collator('es'); ['b', 'a'].sort(c.compare); const pr = new Intl.PluralRules('en').select(1); const r = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-1, 'day');
+//// date-math
+const start = new Date(2020, 0, 1); const end = new Date('2020-02-01'); const days = Math.round((end.getTime() - start.getTime()) / 864e5); days.toFixed(); const diff: number = +end - +start; const d2: number = end.valueOf() - Date.now(); const sorted = [end, start].sort((a, b) => a.getTime() - b.getTime());
+//// string-ops
+const words = 'a b'.split(/\s+/).map(w => w[0]?.toUpperCase() + w.slice(1)).join(' ');
+const m = 'k=v'.match(/(\w)=(\w)/); if (m) { const [, k, v] = m; k?.toUpperCase(); v?.toUpperCase(); }
+const g = /(?<year>\d{4})/.exec('2020'); const y: number = Number(g?.groups?.['year'] ?? 0);
+for (const x of 'aaa'.matchAll(/a/g)) x.index.toFixed();
+'x'.replace(/x/g, (s, ...rest) => s.toUpperCase()).padStart(3, '0').at(-1)?.toUpperCase();
+const cs = [...'abc'].map(c => c.charCodeAt(0)); String.fromCharCode(...cs).localeCompare('a');
+//// number-ops
+const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(Math.max(v, lo), hi); clamp(1, [0, 2]);
+const n = parseInt('1', 10) + parseFloat('2') + Number.parseInt('3'); Number.isNaN(n) || Number.isInteger(n); n.toString(2).padStart(8, '0');
+const big = 10n ** 3n; (big + BigInt(n)).toString(); const r = Math.max(...[1, 2], 0); r.toExponential();
+//// object-ops
+const o = { a: 1, b: 2 };
+const keys = Object.keys(o) as (keyof typeof o)[]; keys.map(k => o[k].toFixed());
+for (const k in o) { const v = o[k as keyof typeof o]; v.toFixed(); }
+const inverted = Object.entries(o).reduce((acc, [k, v]) => ({ ...acc, [v]: k }), {} as Record<number, string>); inverted[1]?.toUpperCase();
+const frozen = Object.freeze({ list: [1], mode: 'on' }); frozen.list.map(x => x.toFixed()); Object.assign({}, o, { c: 3 }).c.toFixed(); const has = Object.hasOwn(o, 'a'); const d = Object.defineProperty({}, 'x', { value: 1 });
+const g = Object.groupBy([1, 2, 3], n => n % 2 ? 'odd' : 'even'); g.odd?.map(n => n.toFixed()); const mg = Map.groupBy([1], n => n > 0); mg.get(true)?.map(n => n.toFixed());
+//// evolving-let
+let result; if (Math.random() > 0.5) { result = 'a'; } else { result = 'b'; } result.toUpperCase();
+let found = null; for (const x of [{ n: 1 }]) if (x.n) found = x; found?.n.toFixed();
+let timer: number | undefined; timer = setTimeout(() => {}, 1) as unknown as number; clearTimeout(timer);
+let handle: NodeJSTimeout | null = null; type NodeJSTimeout = ReturnType<typeof setInterval>; handle = setInterval(() => { if (handle !== null) clearInterval(handle); }, 1);
+//// closures-narrow
+function f(x: string | null) { if (x === null) return; const g = () => x.toUpperCase(); [1].forEach(() => x.length); return g(); }
+function h(o: { cb?: () => void; v?: string }) { const { cb, v } = o; if (cb) [1].forEach(() => cb()); if (o.v !== undefined) { const s: string = o.v; } if (v) return () => v.trim(); return undefined; }
+let k: string | number = 'a'; k = 1; k.toFixed();
+//// loops-narrow
+function f(q: string[]) { let item: string | undefined; while ((item = q.shift()) !== undefined) item.toUpperCase(); let m: RegExpExecArray | null; const re = /a/g; while ((m = re.exec('aa'))) m[0].toUpperCase(); }
+function g(n: { next?: { next?: unknown; v: number } }) { let c: { v: number } | undefined = n.next; do { c?.v.toFixed(); c = undefined; } while (c); }
+//// early-return
+type U = { type: 'user'; name: string } | { type: 'bot'; id: number } | null;
+function f(u: U) { if (!u) return ''; if (u.type !== 'user') return u.id.toFixed(); return u.name; }
+function g(u: U) { if (u?.type === 'bot') return u.id; return u?.name; }
+function h(u: U) { const isUser = u !== null && u.type === 'user'; if (isUser) return u.name; return null; }
+function i(u: NonNullable<U>) { const { type } = u; if (type === 'user') return u.name; return u.id; }
+//// instanceof-union
+class A { a = 1 } class B { b = 'b' }
+function f(x: A | B | Date | number[] | Map<string, number>) { if (x instanceof A) return x.a; else if (x instanceof B) return x.b; else if (x instanceof Date) return x.getTime(); else if (x instanceof Map) return x.size; return x.length; }
+//// symbol-iter
+class Range implements Iterable<number> { constructor(private a: number, private b: number) {} [Symbol.iterator](): Iterator<number> { let i = this.a; const b = this.b; return { next: () => i < b ? { value: i++, done: false } : { value: undefined, done: true } }; } }
+for (const n of new Range(0, 3)) n.toFixed(); const xs = Array.from(new Range(0, 2)); xs.map(x => x.toFixed()); const [first] = new Range(0, 1); first?.toFixed();
+const it = { *[Symbol.iterator]() { yield 'a'; } }; [...it].map(s => s.toUpperCase());
+//// disposable-misc
+const sym: unique symbol = Symbol('k'); interface W { [sym]?: string; [n: number]: boolean } const w: W = {}; w[sym] = 'a'; w[0] = true;
+const wm = new WeakMap<object, number>(); const ws = new WeakSet<object>(); const ref = new WeakRef({ a: 1 }); ref.deref()?.a.toFixed();
+const sc = structuredClone({ d: new Date() }); sc.d.getTime(); queueMicrotask(() => console.log('x', sc));
+//// state-machine
+const transitions = { idle: ['run'], run: ['done', 'idle'], done: [] } as const satisfies Record<string, readonly string[]>;
+type State = keyof typeof transitions;
+function can(a: State, b: State) { return (transitions[a] as readonly State[]).includes(b); }
+const t: Record<State, State[]> = { idle: ['run'], run: ['done', 'idle'], done: [] }; can('idle', 'run'); t.idle.map(s => s.toUpperCase());
+//// builder
+class Builder<T extends object = {}> { private data = {} as T; set<K extends string, V>(k: K, v: V): Builder<T & Record<K, V>> { Object.assign(this.data, { [k]: v }); return this as unknown as Builder<T & Record<K, V>>; } build(): T { return this.data; } }
+const o = new Builder().set('a', 1).set('b', 'x').build(); o.a.toFixed(); o.b.toUpperCase();
+//// matrix
+type Cell = 0 | 1; type Grid = Cell[][];
+const make = (w: number, h: number): Grid => Array.from({ length: h }, () => Array<Cell>(w).fill(0));
+function step(g: Grid): Grid { return g.map((row, y) => row.map((c, x) => { let n = 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) n += g[y + dy]?.[x + dx] ?? 0; return n > 1 ? 1 : c; })); }
+step(make(2, 2)); const dirs: [number, number][] = [[1, 0], [0, 1]]; for (const [dx, dy] of dirs) dx + dy;
+for (const [dx, dy] of [[1, 0], [0, 1]]) (dx! + dy!).toFixed();
+const g2: Grid = [[0, 1], [1, 0]];
+//// priority-queue
+interface Entry<T> { p: number; v: T }
+class PQ<T> { private h: Entry<T>[] = []; push(v: T, p: number) { this.h.push({ v, p }); this.h.sort((a, b) => a.p - b.p); } pop(): T | undefined { return this.h.shift()?.v; } get length() { return this.h.length; } }
+const q = new PQ<[number, number]>(); q.push([0, 0], 0); while (q.length) { const [x, y] = q.pop()!; x + y; }
+const graph: Record<string, Array<[to: string, cost: number]>> = { a: [['b', 1]], b: [] };
+const dist = new Map<string, number>([['a', 0]]); for (const [to, cost] of graph['a'] ?? []) dist.set(to, (dist.get('a') ?? Infinity) + cost);
+//// middleware
+type Ctx = { path: string; status?: number };
+type Mw = (ctx: Ctx, next: () => Promise<void>) => Promise<void> | void;
+function run(mws: Mw[]) { return async (ctx: Ctx) => { let i = -1; const dispatch = async (n: number): Promise<void> => { if (n <= i) throw new Error('twice'); i = n; const m = mws[n]; if (m) await m(ctx, () => dispatch(n + 1)); }; await dispatch(0); }; }
+run([async (c, next) => { await next(); c.status ??= 200; }, c => { c.path.toUpperCase(); }])({ path: '/' });
+//// reducer-store
+type Listener<S> = (s: S, prev: S) => void;
+function createStore<S extends object>(initial: S) { let state = initial; const ls = new Set<Listener<S>>(); return { get: () => state, set(patch: Partial<S> | ((s: S) => Partial<S>)) { const prev = state; state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }; ls.forEach(l => l(state, prev)); }, subscribe(l: Listener<S>) { ls.add(l); return () => ls.delete(l); } }; }
+const store = createStore({ n: 0, mode: 'a' as 'a' | 'b' }); store.set({ mode: 'b' }); store.set(s => ({ n: s.n + 1 })); const off = store.subscribe(s => s.n.toFixed()); off();
+//// discriminated-generic
+type Shape<T extends string, P> = { type: T; payload: P };
+type Msg = Shape<'text', string> | Shape<'num', number>;
+const handlers: { [K in Msg['type']]: (p: Extract<Msg, { type: K }>['payload']) => string } = { text: p => p.toUpperCase(), num: p => p.toFixed() };
+function handle(m: Msg) { return m.type === 'text' ? handlers.text(m.payload) : handlers.num(m.payload); }
+const msgs: Msg[] = [{ type: 'text', payload: 'a' }, { type: 'num', payload: 1 }]; msgs.map(handle);
+//// index-access
+interface Api { users: { list: () => string[]; get: (id: number) => { name: string } } }
+type Get = Api['users']['get']; const g: Get = id => ({ name: id.toFixed() }); type Name = ReturnType<Get>['name']; const n: Name = 'a';
+const api: Api = { users: { list: () => [], get: g } }; api.users.get(1).name.toUpperCase();
+//// readonly-arrays
+function sum(xs: ReadonlyArray<number>) { return xs.reduce((a, b) => a + b, 0); }
+const m: number[] = [1]; const r: readonly number[] = m; sum(r); sum([1, 2] as const); const c: readonly (readonly [string, number])[] = [['a', 1]]; new Map(c).get('a')?.toFixed();
+//// intersection
+type WithId<T> = T & { id: string }; const u: WithId<{ n: 'a' | 'b'; t: [1, 2] }> = { id: '1', n: 'a', t: [1, 2] };
+function tag<T>(x: T): WithId<T> { return { ...x, id: 'i' }; } tag({ q: 1 }).q.toFixed();
+type A = { kind: 'a' } & { v: number }; const a: A = { kind: 'a', v: 1 };
+//// index-signature
+interface Dict<T> { [k: string]: T | undefined }
+const d: Dict<[number, 'x' | 'y']> = {}; d['a'] = [1, 'x']; d.b = [2, 'y']; const got = d['a']; if (got) got[1].toUpperCase();
+const d2: Dict<'on' | 'off'> = { a: 'on' }; d2['b'] = 'off';

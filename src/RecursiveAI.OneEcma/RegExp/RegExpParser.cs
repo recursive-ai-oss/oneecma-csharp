@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace RecursiveAI.OneEcma.RegExp;
@@ -27,7 +28,8 @@ internal sealed class ParseResult
 /// </summary>
 /// <remarks>
 /// Nesting is bounded by <see cref="MaxDepth"/> so a hostile pattern cannot exhaust the host stack: groups,
-/// lookarounds and nested v-mode classes all count.
+/// lookarounds and nested v-mode classes all count. A level also needs room on the stack, which a caller deep in its own recursion may
+/// not have: <see cref="Parse"/> then throws <see cref="InsufficientExecutionStackException"/>, which says nothing about the pattern.
 /// </remarks>
 internal sealed class RegExpParser
 {
@@ -559,6 +561,7 @@ internal sealed class RegExpParser
             throw Err(open, 1, "Regular expression too large");
         }
 
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         Node body = ParseDisjunction();
         if (Cur != ')')
         {
@@ -1053,6 +1056,7 @@ internal sealed class RegExpParser
             throw Err(open, 1, "Regular expression too large");
         }
 
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         ClassExpr expr = _v ? ParseClassSetContents(open) : ParseClassRanges(open);
         _depth--;
         if (negate && expr.MayContainStrings)
@@ -1295,6 +1299,7 @@ internal sealed class RegExpParser
                 throw Err(open, 1, "Regular expression too large");
             }
 
+            RuntimeHelpers.EnsureSufficientExecutionStack();
             ClassExpr inner = ParseClassSetContents(open);
             _depth--;
             if (negate && inner.MayContainStrings)

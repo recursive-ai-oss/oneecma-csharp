@@ -331,6 +331,105 @@ public sealed class ObjectGuardTests
             """));
     }
 
+    // What a disposable stack and a finalization registry hold is seen only through what disposing and unregistering do.
+    private const string Holders = """
+        const log = [];
+        const res = { [Symbol.dispose]() { log.push('res') }, [Symbol.asyncDispose]() { log.push('res') } };
+        const sync = new DisposableStack(); sync.defer(() => log.push('first'));
+        const async_ = new AsyncDisposableStack(); async_.defer(() => log.push('first'));
+        const token = {}, registry = new FinalizationRegistry(() => {}); registry.register({}, 1, token);
+        """;
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void DisposableStacksAndRegistriesAskBeforeChanging(bool compiled, ExecutionMode mode)
+    {
+        (string Change, string Question)[] changes =
+        [
+            ("sync.defer(() => log.push('new'))", "AddEntry object"), ("sync.use(res)", "AddEntry object"), ("sync.adopt(5, x => log.push(x))", "AddEntry 5"),
+            ("sync.move()", "ReleaseEntries"), ("sync.dispose()", "ReleaseEntries"), ("sync[Symbol.dispose]()", "ReleaseEntries"), ("{ using held = sync; }", "ReleaseEntries"),
+            ("async_.defer(() => log.push('new'))", "AddEntry object"), ("async_.use(res)", "AddEntry object"), ("async_.use(null)", "AddEntry null"),
+            ("async_.adopt(5, x => log.push(x))", "AddEntry 5"), ("async_.move()", "ReleaseEntries"), ("async_.disposeAsync()", "ReleaseEntries"),
+            ("async_[Symbol.asyncDispose]()", "ReleaseEntries"), ("registry.register(res, 2)", "AddEntry object"), ("registry.unregister(token)", "DeleteEntry object"),
+        ];
+        foreach ((string change, string question) in changes)
+        {
+            var host = new Host();
+            ScriptEngine engine = Engine(host, compiled, mode);
+            engine.Evaluate(Holders + "guard(sync, async_, registry);", "holders.js", Ct);
+            bool rejects = change.Contains("disposeAsync", StringComparison.Ordinal) || change.Contains("asyncDispose", StringComparison.Ordinal);
+            engine.Evaluate(rejects ? change + ".catch(e => { globalThis.error = e.message })" : "try { " + change + " } catch (e) { globalThis.error = e.message }", "change.js", Ct);
+
+            Assert.Equal([question], host.Asked);
+            Assert.Equal("guarded: " + question, Run(engine, "globalThis.error"));
+            Assert.Equal("false,false,", Run(engine, "String([sync.disposed, async_.disposed, log])"));
+
+            // Nothing was added, removed or taken away: each still holds what it did.
+            host.Refusing = false;
+            Assert.Equal("true", Run(engine, "String(registry.unregister(token))"));
+            engine.Evaluate("sync.dispose()", "after.js", Ct);
+            Assert.Equal("first", Run(engine, "String(log)"));
+            engine.Evaluate("log.length = 0; async_.disposeAsync()", "after.js", Ct);
+            Assert.Equal("first", Run(engine, "String(log)"));
+
+            // Allowed, the change is asked about once and made.
+            var allowed = new Host { Refusing = false };
+            engine = Engine(allowed, compiled, mode);
+            engine.Evaluate(Holders + "guard(sync, async_, registry);", "holders.js", Ct);
+            engine.Evaluate(change, "change.js", Ct);
+            Assert.Equal([question], allowed.Asked);
+        }
+    }
+
+    [Fact]
+    public void NothingIsAskedWhereNoStackChangesAndAMovedRecordIsAskedAboutAtItsNewStack()
+    {
+        var host = new Host();
+        ScriptEngine engine = Engine(host);
+        engine.Evaluate(Holders + "sync.dispose(); guard(sync); sync.dispose(); const empty = new DisposableStack(); guard(empty); empty.use(null); empty.use(undefined); { using x = res; }", "quiet.js", Ct);
+        Assert.Empty(host.Asked);
+
+        // The getter moves the stack and has the new one guarded before the resource is added to it.
+        Assert.Equal("guarded: AddEntry object", Run(engine, """
+            const from = new DisposableStack();
+            try { from.use({ get [Symbol.dispose]() { const to = from.move(); guard(to); return () => {}; } }); 'added' } catch (e) { e.message }
+            """));
+    }
+
+    [Theory]
+    [InlineData(ExecutionMode.Friendly, false)]
+    [InlineData(ExecutionMode.Fast, false)]
+    [InlineData(ExecutionMode.Fast, true)]
+    public void RefusalsOfStacksAndRegistriesReplay(ExecutionMode mode, bool compiled)
+    {
+        var host = new Host();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = host.Configure, Mode = mode, CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 });
+        engine.Evaluate(Holders + """
+            guard(sync, async_, registry);
+            const seen = [];
+            for (const f of [() => sync.defer(() => {}), () => sync.use(res), () => sync.adopt(1, () => {}), () => sync.move(), () => async_.use(null), () => registry.register(res, 2), () => registry.unregister(token)]) {
+              try { f(); seen.push('made') } catch (e) { seen.push(e.message) }
+            }
+            async_.disposeAsync().catch(e => seen.push(e.message));
+            """, "holders.js", Ct);
+
+        // A second entry, after the job that rejects: it passes only if every change was refused.
+        JsException thrown = Assert.Throws<JsException>(() => engine.Evaluate(
+            "if (seen.length !== 8 || seen.includes('made')) throw new Error('wrong: ' + seen); sync.dispose();", "after.js", Ct));
+        Assert.Contains("guarded: ReleaseEntries", thrown.Message, StringComparison.Ordinal);
+        int asked = host.Asked.Count;
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+
+        foreach (bool trace in new[] { false, true })
+        {
+            ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Trace = trace, Configure = host.Configure }, Ct);
+            Assert.Null(r.Divergence);
+            Assert.Equal(asked, host.Asked.Count);
+            Assert.Equal(thrown.Message, r.Exception!.Message);
+            Assert.Equal(thrown.Report!.Headline, r.Report!.Headline);
+        }
+    }
+
     [Theory]
     [InlineData(ExecutionMode.Fast, false, false)]
     [InlineData(ExecutionMode.Friendly, false, false)]

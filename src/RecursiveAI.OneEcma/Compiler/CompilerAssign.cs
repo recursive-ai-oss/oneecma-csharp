@@ -534,6 +534,7 @@ internal sealed partial class Compiler
     /// <summary>Binds or assigns the value on top of the stack to <paramref name="t"/> (consuming it).</summary>
     private void BindTarget(Node t, BindMode mode, PreRef? pre = null)
     {
+        EnsureStack(); // patterns nest as deeply as expressions do
         switch (t)
         {
             case Identifier id:

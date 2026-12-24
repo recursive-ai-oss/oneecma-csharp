@@ -16,20 +16,20 @@ public class DeclarationFormTests
         LoweringRuntime.Install(engine.MainRealm);
         var cell = C.Cell(src);
         Assert.True(cell.Success, "typecheck failed:\n" + string.Join("\n", cell.Diagnostics) + "\n" + src);
-        var lowered = TsLowering.LowerCell(cell);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
         return engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken)).ToString();
     }
 
     /// <summary>Checks, lowers and runs a module graph, returning what <c>main.ts</c> exports as <c>result</c>.</summary>
     private static string RunModules(Dictionary<string, string> files)
     {
-        var checkHost = new Checking.InMemoryModuleHost(files);
+        var checkHost = new Checking.InMemoryModuleSources(files);
         var checkedProgram = C.Program(files, "main.ts");
         Assert.True(checkedProgram.Success, "typecheck failed:\n" + string.Join("\n", checkedProgram.Diagnostics));
         var modules = new RecursiveAI.OneEcma.InMemoryModuleHost();
         foreach (var (path, module) in checkedProgram.Modules)
         {
-            var lowered = TsLowering.LowerModule(module, checkHost);
+            var lowered = TsLowering.LowerModule(module, new LoweringOptions { EnforceAccess = false, Modules = checkHost });
             modules.Add(path, lowered.Program, lowered.Source);
         }
 
@@ -82,7 +82,7 @@ public class DeclarationFormTests
         {
             var cell = repl.CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
-            var lowered = TsLowering.LowerCell(cell);
+            var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
             var value = engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken));
             repl.Commit(cell);
             return value.ToString();

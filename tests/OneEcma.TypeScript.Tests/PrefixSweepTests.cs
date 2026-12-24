@@ -66,7 +66,7 @@ public class PrefixSweepTests
     public void Nesting_past_the_limit_is_said_once_and_last(string opening)
     {
         var file = Parser.Parse("deep.ts", string.Concat(Enumerable.Repeat(opening, 2 * new OneEcma.Syntax.ParseOptions().MaxDepth)));
-        Assert.Single(file.Diagnostics, d => d.Code == "TS9001");
+        Assert.Single(file.Diagnostics, d => d.Code == "OETS0001");
     }
 
     // finished text that reads two ways at every level: the parser gives up rather than doubling its work
@@ -76,7 +76,7 @@ public class PrefixSweepTests
         const int Depth = 60;
         string source = string.Concat(Enumerable.Repeat("a ? (x = ", Depth)) + "1" + string.Concat(Enumerable.Repeat(") : 1", Depth));
         Bounded([source]);
-        Assert.Equal("TS9008", Parser.Parse("ambiguous.ts", source).Diagnostics[^1].Code);
+        Assert.Equal("OETS0002", Parser.Parse("ambiguous.ts", source).Diagnostics[^1].Code);
     }
 
     [Theory]

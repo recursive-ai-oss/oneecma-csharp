@@ -4,7 +4,7 @@ using RecursiveAI.OneEcma.TypeScript.Types;
 namespace RecursiveAI.OneEcma.TypeScript.Lowering;
 
 /// <summary>
-/// The two host functions lowered trees call (see <see cref="TsLowering.AccessGuardName"/> and <see cref="TsLowering.DecorateName"/>). They are part of
+/// The two host functions lowered trees call (see <see cref="LoweringHooks.AccessGuardName"/> and <see cref="LoweringHooks.DecorateName"/>). They are part of
 /// the lowering contract, so they live beside it: install them in every realm that runs lowered code.
 /// </summary>
 public static class LoweringRuntime
@@ -14,14 +14,14 @@ public static class LoweringRuntime
     /// <summary>Defines the access guard and decorator functions lowered trees call, as globals of <paramref name="realm"/>.</summary>
     public static void Install(JsRealm realm)
     {
-        Define(realm, TsLowering.AccessGuardName, 4, (_, a) => Access(realm, a[0], a[1], a[2], a.Length > 3 ? (int)a[3].AsNumber : AccessMode.Read));
-        Define(realm, TsLowering.KeyGuardName, 4, (_, a) =>
+        Define(realm, LoweringHooks.AccessGuardName, 4, (_, a) => Access(realm, a[0], a[1], a[2], a.Length > 3 ? (AccessMode)(int)a[3].AsNumber : AccessMode.Read));
+        Define(realm, LoweringHooks.KeyGuardName, 4, (_, a) =>
         {
-            Access(realm, a[0], a[1], a[2], a.Length > 3 ? (int)a[3].AsNumber : AccessMode.Read);
+            Access(realm, a[0], a[1], a[2], a.Length > 3 ? (AccessMode)(int)a[3].AsNumber : AccessMode.Read);
             return a[1];
         });
-        Define(realm, TsLowering.DecoratedFieldName, 3, (_, a) => ApplyFieldInitializers(realm, a[0], a[1], a[2]));
-        Define(realm, TsLowering.DecorateName, 3, (_, a) => Decorate(realm, a[0], a[1], a[2]));
+        Define(realm, LoweringHooks.DecoratedFieldName, 3, (_, a) => ApplyFieldInitializers(realm, a[0], a[1], a[2]));
+        Define(realm, LoweringHooks.DecorateName, 3, (_, a) => Decorate(realm, a[0], a[1], a[2]));
     }
 
     private static void Define(JsRealm realm, string name, int length, HostFunction f) =>
@@ -30,7 +30,7 @@ public static class LoweringRuntime
     // ---------- access guard ----------
 
     /// <summary>Returns <paramref name="obj"/> unchanged, or throws a TypeError when <paramref name="key"/> names a private/protected member the caller may not touch.</summary>
-    private static JsValue Access(JsRealm realm, JsValue obj, JsValue key, JsValue caller, int mode = AccessMode.Read)
+    private static JsValue Access(JsRealm realm, JsValue obj, JsValue key, JsValue caller, AccessMode mode = AccessMode.Read)
     {
         if (obj.AsObject is not { } o || !key.IsString)
         {
@@ -92,7 +92,7 @@ public static class LoweringRuntime
 
     private static MemberSymbol? Find(TypeSymbol cls, string name) => cls.OwnMembers.FirstOrDefault(m => m.Name == name && !m.IsPrivateName);
 
-    private static void Check(JsRealm realm, MemberSymbol m, TypeSymbol declaring, TypeSymbol? caller, string name, int mode)
+    private static void Check(JsRealm realm, MemberSymbol m, TypeSymbol declaring, TypeSymbol? caller, string name, AccessMode mode)
     {
         // readonly: the checker allows a write only to `this.x` in the declaring constructor, and `this` is never guarded, so any guarded write is out
         if (mode != AccessMode.Read && m.IsReadonly)

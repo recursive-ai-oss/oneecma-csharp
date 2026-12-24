@@ -132,7 +132,7 @@ public sealed class ScriptEngineOptions
 public sealed partial class ScriptEngine
 {
     /// <summary>The library version, as a constant so reading it needs no reflection.</summary>
-    public const string Version = "1.4.0";
+    public const string Version = "1.5.0";
 
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
@@ -202,6 +202,11 @@ public sealed partial class ScriptEngine
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
         _recorder.Engine = this;
         _agent = new Agent(new LoggedHost(options?.Host ?? new DefaultHost(), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
+        if (_recorder.Replaying)
+        {
+            _agent.Alarm.Ring();
+        }
+
         if (options?.TraceReplay == true)
         {
             _agent.Trace = new TraceState(options.TraceWorkBudget);
@@ -614,10 +619,14 @@ public sealed partial class ScriptEngine
         _entryToken = token;
         Agent? old = Agent.Enter(_agent);
         _agent.SetCancellation(token);
+        using CancellationTokenRegistration ring = token.CanBeCanceled ? token.UnsafeRegister(static s => ((Alarm)s!).Ring(), _agent.Alarm) : default;
         _agent.Frame = null;
         _agent.CurrentNative = null;
         _agent.CallDepth = 0;
         _agent.NativeDepth = 0;
+        // Built-in calls are numbered within the entry call, so that reads the host makes between entry calls, which a replay does
+        // not make, do not move the numbers.
+        _agent.NativeCalls = 0;
         _agent.Realm = realm ?? _realm;
 
         // Disposed after the handlers below, so an error is described under the context of the entry call.

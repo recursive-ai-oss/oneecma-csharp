@@ -274,7 +274,7 @@ internal sealed class NamespaceResolution
         {
             if (f.Inside is { } ns && ns.Name!.Name == name)
             {
-                ns.ObjectName = name + "_1";
+                ns.ObjectName = Lowering.LoweringHooks.NamespaceObject + name;
             }
         }
     }

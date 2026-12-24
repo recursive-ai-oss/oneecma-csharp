@@ -93,6 +93,9 @@ internal sealed class Sym
 {
     private static int _next;
     private TypeSymbol? _valueType;
+    /// <summary>The type the declaration writes down in full, for a read made while the type is being worked out.</summary>
+    public Func<TypeSymbol?>? WrittenType { get; set; }
+
     private bool _resolvingValue;
     private TypeSymbol? _declType;
     private bool _resolvingDecl;
@@ -202,7 +205,15 @@ internal sealed class Sym
             if (!cur._forwardResolved)
             {
                 cur._forwardResolved = true;
-                cur._forward = cur.ForwardThunk();
+                try
+                {
+                    cur._forward = cur.ForwardThunk();
+                }
+                catch
+                {
+                    cur._forwardResolved = false;
+                    throw;
+                }
             }
 
             if (cur._forward is not { } next)
@@ -244,6 +255,18 @@ internal sealed class Sym
 
         if (_resolvingValue)
         {
+            // a function that writes its whole signature down can call itself: its body is not needed to know its type
+            if (WrittenType is { } written)
+            {
+                WrittenType = null;
+                var known = written();
+                WrittenType = written;
+                if (known is not null)
+                {
+                    return known;
+                }
+            }
+
             Owner?.ReportCircular(this);
             return Owner?.Store.Error;
         }
@@ -323,6 +346,12 @@ internal sealed class Scope
 
     public Dictionary<string, Sym> Symbols { get; }
 
+    /// <summary>The statements bound into this scope, where a function declared here can be given properties.</summary>
+    public IReadOnlyList<Statement>? Statements { get; set; }
+
+    /// <summary>Those properties by function name, collected when first asked for.</summary>
+    public ILookup<string, (string Property, Expression Value)>? Expandos { get; set; }
+
     public IReadOnlyList<TypeSymbol> TypeParamsInScope { get; set; }
 
     public Sym? LookupValue(string name)
@@ -381,15 +410,15 @@ internal sealed class Scope
 /// <summary>Narrowed types of references at one program point.</summary>
 internal sealed class Flow
 {
-    public Dictionary<string, TypeSymbol> Narrowed { get; private init; } = [];
+    public FlowMap Narrowed { get; private init; } = new();
 
     /// <summary>Keys whose root binding is a `const` (they survive into closures).</summary>
-    public HashSet<string> ConstKeys { get; private init; } = [];
+    public FlowSet ConstKeys { get; private init; } = new();
 
     public bool Unreachable { get; set; }
 
     /// <summary>Keys of variables whose type follows their assignments.</summary>
-    public HashSet<string> Evolving { get; private init; } = [];
+    public FlowSet Evolving { get; private init; } = new();
 
     public static TypeSymbol Merge(TypeSymbol a, TypeSymbol b, TypeStore s)
     {
@@ -408,17 +437,26 @@ internal sealed class Flow
 
     public void CopyFrom(Flow o)
     {
-        Narrowed.Clear();
-        foreach (var kv in o.Narrowed) { Narrowed[kv.Key] = kv.Value; }
-        ConstKeys.Clear();
-        foreach (var k in o.ConstKeys) { ConstKeys.Add(k); }
+        if (ReferenceEquals(o, this))
+        {
+            // copying a flow onto itself has always forgotten what it narrowed, and results are kept as they were
+            Narrowed.Clear();
+            ConstKeys.CopyFrom(new());
+        }
+        else
+        {
+            Narrowed.CopyFrom(o.Narrowed);
+            ConstKeys.CopyFrom(o.ConstKeys);
+        }
+
         Evolving.UnionWith(o.Evolving);
         Unreachable = o.Unreachable;
     }
 
     public static Flow Empty() => new();
 
-    public Flow Clone() => new() { Narrowed = new Dictionary<string, TypeSymbol>(Narrowed), ConstKeys = [.. ConstKeys], Evolving = [.. Evolving], Unreachable = Unreachable };
+    // the maps are persistent, so a copy costs the same however many references are narrowed
+    public Flow Clone() => new() { Narrowed = Narrowed.Clone(), ConstKeys = ConstKeys.Clone(), Evolving = Evolving.Clone(), Unreachable = Unreachable };
 
     public Flow ForClosure()
     {
@@ -447,11 +485,63 @@ internal sealed class Flow
     /// <summary>Forget the key and everything below it (assignment to `a` invalidates `a.b`).</summary>
     public void Invalidate(string key)
     {
-        foreach (var k in Narrowed.Keys.Where(k => k == key || k.StartsWith(key + ".", StringComparison.Ordinal)).ToList())
+        if (Narrowed.Remove(key))
+        {
+            ConstKeys.Remove(key);
+        }
+
+        foreach (var k in Narrowed.KeysStartingWith(key + "."))
         {
             Narrowed.Remove(k);
             ConstKeys.Remove(k);
         }
+    }
+
+    /// <summary>
+    /// The join of many flows, with each type united once: joining them two at a time would build a union one longer each time.
+    /// </summary>
+    public static Flow JoinAll(IReadOnlyList<Flow> flows, TypeStore s)
+    {
+        var reachable = flows.Where(f => !f.Unreachable).ToList();
+        if (reachable.Count <= 2)
+        {
+            return reachable.Count == 2 ? Join(reachable[0], reachable[1], s) : (reachable.Count == 1 ? reachable[0] : flows[0]).Clone();
+        }
+
+        var r = new Flow();
+        foreach (var f in reachable)
+        {
+            r.Evolving.UnionWith(f.Evolving);
+        }
+
+        var fewest = reachable.MinBy(f => f.Narrowed.Count)!;
+        var types = new List<TypeSymbol>();
+        foreach (var (k, _) in fewest.Narrowed)
+        {
+            types.Clear();
+            bool constant = true;
+            foreach (var f in reachable)
+            {
+                if (!f.Narrowed.TryGetValue(k, out var t))
+                {
+                    break;
+                }
+
+                types.Add(t);
+                constant &= f.ConstKeys.Contains(k);
+            }
+
+            if (types.Count == reachable.Count)
+            {
+                r.Narrowed[k] = r.Evolving.Contains(k) ? types.Aggregate((a, b) => Merge(a, b, s)) : s.Union(types);
+                if (constant)
+                {
+                    r.ConstKeys.Add(k);
+                }
+            }
+        }
+
+        return r;
     }
 
     public static Flow Join(Flow a, Flow b, TypeStore s)
@@ -466,16 +556,29 @@ internal sealed class Flow
             return a.Clone();
         }
 
-        var r = new Flow { Evolving = [.. a.Evolving, .. b.Evolving] };
-        foreach (var (k, t) in a.Narrowed)
+        var r = new Flow { Evolving = a.Evolving.Clone() };
+        r.Evolving.UnionWith(b.Evolving);
+
+        // only keys both sides have survive, so walking the smaller side is enough
+        var walked = a.Narrowed.Count <= b.Narrowed.Count ? a.Narrowed : b.Narrowed;
+        foreach (var (k, _) in walked)
         {
-            if (b.Narrowed.TryGetValue(k, out var u))
+            if (a.Narrowed.TryGetValue(k, out var t) && b.Narrowed.TryGetValue(k, out var u))
             {
                 r.Narrowed[k] = r.Evolving.Contains(k) ? Merge(t, u, s) : s.Union(t, u);
                 if (a.ConstKeys.Contains(k) && b.ConstKeys.Contains(k))
                 {
                     r.ConstKeys.Add(k);
                 }
+            }
+        }
+
+        // A loop forgets what a variable it assigns held. For one that takes its type from assignments, what one branch then gave it is all there is to go on.
+        foreach (var key in r.Evolving)
+        {
+            if (!r.Narrowed.TryGetValue(key, out _) && (a.Narrowed.TryGetValue(key, out var only) || b.Narrowed.TryGetValue(key, out only)))
+            {
+                r.Narrowed[key] = only;
             }
         }
 

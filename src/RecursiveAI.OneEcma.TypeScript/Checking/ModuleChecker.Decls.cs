@@ -23,6 +23,7 @@ internal sealed partial class ModuleChecker
         {
             var sig = new SignatureSymbol { Span = node.Span, Doc = doc, IsMethod = isMethod, IsAsync = isAsync };
             sig.TypeParameters = DeclareTypeParams(tps, scope);
+            MarkNoInfer(sig.TypeParameters, ps);
             sig.Parameters = BuildParameterSymbols(ps, sig, contextual);
             foreach (var prm in sig.Parameters)
             {
@@ -44,7 +45,7 @@ internal sealed partial class ModuleChecker
             else
             {
                 sig.CircularFallback = Store.Error;
-                sig.ReturnThunk = () => InferReturnType(i);
+                sig.Defer(Session.Universe, () => InferReturnType(i));
             }
 
             return i;
@@ -55,6 +56,39 @@ internal sealed partial class ModuleChecker
         }
 
         return info;
+    }
+
+    // `NoInfer<T>` reads as `T`, so what it still has to stop is noted on the parameter: no union is made of arguments that disagree
+    private static void MarkNoInfer(IReadOnlyList<TypeSymbol> typeParameters, IReadOnlyList<Parameter> parameters)
+    {
+        if (typeParameters.Count == 0)
+        {
+            return;
+        }
+
+        var pending = new Stack<Node>();
+        foreach (var p in parameters)
+        {
+            if (p.Type is not null)
+            {
+                pending.Push(p.Type);
+            }
+        }
+
+        while (pending.TryPop(out var node))
+        {
+            if (node is TypeReferenceType { Name: Identifier { Name: "NoInfer" } })
+            {
+                foreach (var t in typeParameters)
+                {
+                    t.HasNoInfer = true;
+                }
+
+                return;
+            }
+
+            SyntaxWalk.ForEachChild(node, pending.Push);
+        }
     }
 
     private FnInfo BuildSigFromNodes(IReadOnlyList<TypeParameter> tps, IReadOnlyList<Parameter> ps, TypeNode? ret, Node node, bool isAsync, DocInfo doc, bool isMethod)
@@ -78,7 +112,7 @@ internal sealed partial class ModuleChecker
             var overloads = infos.Where(i => ((FunctionDeclaration)i.Node).Body is null).ToList();
             var chosen = overloads.Count > 0 ? overloads : infos;
             var scopeTps = ctx.Scope.TypeParamsInScope;
-            var t = Store.NewObject([], chosen.Select(i => i.Sig).ToList(), [], null, null, scopeTps);
+            var t = Store.NewObject(ExpandoMembers(sym.Name, ctx), chosen.Select(i => i.Sig).ToList(), [], null, null, scopeTps);
             t.Doc = sym.Doc;
             return t;
         });
@@ -115,7 +149,8 @@ internal sealed partial class ModuleChecker
             var fn = new FnCtx
             {
                 DeclaredReturn = info.ReturnAnnotated ? DeclaredReturnFor(info) : null,
-                ContextualReturn = contextualReturn,
+                // an async function's returns are matched against what the expected promise holds
+                ContextualReturn = isAsync && contextualReturn is { IsGeneric: false } ? Store.Awaited(contextualReturn) : contextualReturn,
                 IsAsync = isAsync,
                 IsGenerator = isGen,
                 IsArrow = isArrow,
@@ -123,6 +158,7 @@ internal sealed partial class ModuleChecker
             };
             var baseCtx = outer ?? info.Ctx;
             var flow = (outer ?? info.Ctx).Flow.ForClosure();
+            KeepNarrowings(outer ?? info.Ctx, flow, info.Node);
             var ctx = baseCtx with
             {
                 Scope = info.Scope,
@@ -141,12 +177,17 @@ internal sealed partial class ModuleChecker
                     CheckStatements(block.Statements);
                     bool endReachable = !_ctx.Flow.Unreachable;
                     result = FinishReturn(info, fn, endReachable, block);
+                    if (block.Statements is [ReturnStatement { Argument: { } only }] && !isAsync && !isGen && !isCtor)
+                    {
+                        _ctx = _ctx with { Flow = flow };
+                        InferPredicate(info, paramList, only, result);
+                    }
                 }
                 else if (bodyNode is Expression expr)
                 {
                     var declared = fn.DeclaredReturn;
                     fn.InReturn = declared is null;
-                    var exprType = CheckExpr(expr, isAsync && declared is not null ? Store.AwaitedElement(declared) ?? declared : (declared ?? contextualReturn));
+                    var exprType = CheckExpr(expr, isAsync && declared is not null ? Store.AwaitedElement(declared) ?? declared : (declared ?? fn.ContextualReturn));
                     if (declared is not null)
                     {
                         var expected = isAsync ? (Store.AwaitedElement(declared) ?? declared) : declared;
@@ -160,17 +201,23 @@ internal sealed partial class ModuleChecker
                     }
                     else
                     {
-                        var widened = PreserveLiteralReturn(contextualReturn) ? exprType : Store.Widen(exprType);
+                        var widened = PreserveLiteralReturn(fn.ContextualReturn) ? exprType : Store.Widen(exprType);
                         result = isAsync ? Store.PromiseOf(Store.Awaited(widened)) : widened;
+                        if (!isAsync)
+                        {
+                            InferPredicate(info, paramList, expr, result);
+                        }
                     }
                 }
 
                 return 0;
             });
-            if (!Speculating)
+            // A function expression's result belongs to the context it was checked in, speculative or not: without it, asking for its return type would check the
+            // body again with no context at all.
+            if (!Speculating || info.Node is ArrowFunction or FunctionExpression)
             {
                 info.Inferred = result;
-                info.Checked = true;
+                info.Checked = !Speculating;
             }
 
             return result;
@@ -193,7 +240,9 @@ internal sealed partial class ModuleChecker
     }
 
     private static bool PreserveLiteralReturn(TypeSymbol? contextualReturn) =>
-        contextualReturn is not null && (contextualReturn.IsLiteral || (contextualReturn.Kind == TypeKind.Union && contextualReturn.Types.Any(x => x.IsLiteral)) || contextualReturn.Kind == TypeKind.TypeParameter);
+        contextualReturn is not null && (AsksForLiteral(contextualReturn) || (contextualReturn.Kind == TypeKind.Union && contextualReturn.Types.Any(AsksForLiteral)) || contextualReturn.Kind == TypeKind.TypeParameter);
+
+    private static bool AsksForLiteral(TypeSymbol t) => t.IsLiteral || t.Kind == TypeKind.TemplateLiteral;
 
     private static (IReadOnlyList<Parameter> Params, Node? Body, bool IsAsync, bool IsGenerator, bool IsArrow) FnParts(Node n) => n switch
     {
@@ -248,8 +297,22 @@ internal sealed partial class ModuleChecker
 
     private void BindPatternParam(Expression pattern, TypeSymbol type, Scope scope, Node decl)
     {
+        // a body checked again, after a check that was only tried, binds its parameters again
+        foreach (var name in PatternNames(pattern))
+        {
+            if (scope.Symbols.TryGetValue(name.Name, out var bound) && bound.Decl is VariableDeclarator earlier && ReferenceEquals(earlier.Name, pattern))
+            {
+                scope.Symbols.Remove(name.Name);
+            }
+        }
+
         var holder = new VariableDeclarator { Name = pattern, Span = decl.Span };
         BindPattern(pattern, () => type, scope, VariableKind.Let, null, topLevel: false, holder);
+        if (pattern is ObjectBindingPattern op && type.Kind == TypeKind.Union)
+        {
+            TieToSource(op, () => type, scope);
+        }
+
         if (pattern is not Identifier)
         {
             foreach (var n in PatternNames(pattern))
@@ -338,7 +401,7 @@ internal sealed partial class ModuleChecker
 
     private TypeSymbol InferReturnType(FnInfo info)
     {
-        if (info.Checked)
+        if (info.Checked || info.Inferred is not null && !info.Resolving)
         {
             return info.Inferred!;
         }
@@ -489,6 +552,20 @@ internal sealed partial class ModuleChecker
         }
 
         st.Resolved = true;
+        try
+        {
+            ReadClassMembers(st);
+        }
+        catch
+        {
+            st.Resolved = false;
+            st.Implements.Clear();
+            throw;
+        }
+    }
+
+    private void ReadClassMembers(ClassState st)
+    {
         var decl = st.Decl;
         var node = st.Node;
         Run(st.Ctx, () =>
@@ -617,7 +694,7 @@ internal sealed partial class ModuleChecker
                     var param = p;
                     string pn = ((Identifier)p.Name).Name;
                     var infoLazy = new Lazy<FnInfo>(() => GetCtorInfo(st, impl));
-                    var member = new MemberSymbol(pn, () => Run(st.Ctx, () => param.Type is not null ? ResolveType(param.Type) : (param.Initializer is not null ? Store.Widen(CheckExpr(param.Initializer, null)) : Store.Error)))
+                    var member = new MemberSymbol(Session.Universe, pn, () => Run(st.Ctx, () => param.Type is not null ? ResolveType(param.Type) : (param.Initializer is not null ? Store.Widen(CheckExpr(param.Initializer, null)) : Store.Error)))
                     {
                         Access = param.Access == Modifiers.Public && (param.Modifiers & Modifiers.Public) == 0 ? AccessLevel.Public : ToAccess(param.Access),
                         IsReadonly = param.IsReadonly,
@@ -644,8 +721,16 @@ internal sealed partial class ModuleChecker
                 {
                     foreach (var bsig in bs.ConstructSignatures)
                     {
+                        // `extends Base<X>` has already said what the base's own type parameters are
+                        var given = bsig.TypeParameters.Count > 0 && st.BaseInstance?.TypeArguments is { } a && a.Count == bsig.TypeParameters.Count ? a : null;
                         var s2 = Store.CloneSignature(bsig);
-                        s2.TypeParameters = decl.TypeParameters.Concat(bsig.TypeParameters.Where(tp => !decl.TypeParameters.Contains(tp))).ToList();
+                        if (given is not null)
+                        {
+                            s2.TypeParameters = [];
+                            s2 = Store.CloneSignature(Store.SubstituteSignature(s2, new TypeMapper(bsig.TypeParameters, given)));
+                        }
+
+                        s2.TypeParameters = given is not null ? decl.TypeParameters : decl.TypeParameters.Concat(bsig.TypeParameters.Where(tp => !decl.TypeParameters.Contains(tp))).ToList();
                         s2.ReturnType = st.Self;
                         ctorSigs.Add(s2);
                     }
@@ -737,7 +822,7 @@ internal sealed partial class ModuleChecker
     {
         if (!info.ReturnAnnotated)
         {
-            info.Sig.ReturnThunk = null;
+            info.Sig.CancelDeferred();
             info.Sig.ReturnType = Store.Void;
         }
 
@@ -861,7 +946,7 @@ internal sealed partial class ModuleChecker
     private MemberSymbol MakeFieldMember(ClassState st, PropertyDeclaration pd, string key)
     {
         var ctx = pd.IsStatic ? StaticCtx(st) : MemberCtx(st);
-        var member = new MemberSymbol(key, () => Run(ctx, () =>
+        var member = new MemberSymbol(Session.Universe, key, () => Run(ctx, () =>
         {
             if (pd.Type is not null)
             {
@@ -906,7 +991,7 @@ internal sealed partial class ModuleChecker
     {
         var first = group[0];
         var ctx = isStatic ? StaticCtx(st) : st.Ctx;
-        var member = new MemberSymbol(key, () => Run(ctx, () =>
+        var member = new MemberSymbol(Session.Universe, key, () => Run(ctx, () =>
         {
             var infos = group.Select(m => MethodInfo(m, ctx)).ToList();
             var withBody = infos.Where(i => ((MethodDeclaration)i.Node).Body is not null).ToList();
@@ -940,7 +1025,7 @@ internal sealed partial class ModuleChecker
         if (m.ReturnType is null && m.Body is null)
         {
             // overload/abstract signature without annotation
-            info.Sig.ReturnThunk = null;
+            info.Sig.CancelDeferred();
             info.Sig.ReturnType = Store.Error;
             Err("TS7010", "Signature lacks a return type annotation, which implicitly has an 'any' return type.", m);
         }
@@ -954,7 +1039,7 @@ internal sealed partial class ModuleChecker
         var setter = group.FirstOrDefault(a => !a.IsGetter);
         var first = group[0];
         var ctx = isStatic ? StaticCtx(st) : st.Ctx;
-        var member = new MemberSymbol(key, () => Run(ctx, () =>
+        var member = new MemberSymbol(Session.Universe, key, () => Run(ctx, () =>
         {
             if (getter is not null)
             {

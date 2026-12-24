@@ -157,6 +157,7 @@ internal static partial class Builtins
                 }
             }
 
+            JsException? abrupt = null;
             try
             {
                 while (Ops.IteratorStepValue(rec, out JsValue next))
@@ -234,14 +235,19 @@ internal static partial class Builtins
                     Finish();
                 }
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt))
             {
-                if (!rec.Done)
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt is not null)
                 {
-                    Ops.IteratorCloseSilently(rec);
+                    if (!rec.Done)
+                    {
+                        Ops.IteratorCloseSilently(rec);
+                    }
                 }
-
-                throw;
             }
         }
         catch (JsException e)
@@ -361,15 +367,22 @@ internal static class AsyncFromSync
             JsValue value = ro.Get("value");
             bool closeOnRejection = method != "return";
             JsObject vw;
+            JsException? abrupt2 = null;
             try
             {
                 vw = Promises.PromiseResolve(JsValue.FromObject(r.PromiseConstructor), value);
             }
-            catch (JsException) when (!done && closeOnRejection)
+            catch (Exception e) when ((!done && closeOnRejection) && Unwind.Note(e, ref abrupt2))
             {
-                // 27.1.5.4 step 7: a failing PromiseResolve closes the sync iterator before the rejection.
-                Ops.IteratorCloseSilently(sync);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt2 is not null)
+                {
+                    // 27.1.5.4 step 7: a failing PromiseResolve closes the sync iterator before the rejection.
+                    Ops.IteratorCloseSilently(sync);
+                }
             }
 
             Promises.PerformThen(

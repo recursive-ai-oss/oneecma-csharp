@@ -1,7 +1,7 @@
 namespace RecursiveAI.OneEcma.TypeScript;
 
 /// <summary>
-/// The file names an import path can mean in TypeScript, so that every <see cref="Checking.IModuleHost"/> resolves imports the same way:
+/// The file names an import path can mean in TypeScript, so that every <see cref="Checking.IModuleSources"/> resolves imports the same way:
 /// <c>./x</c>, <c>./x.ts</c>, <c>./x.js</c> meaning <c>x.ts</c>, and a directory's index.
 /// </summary>
 public static class TypeScriptPaths

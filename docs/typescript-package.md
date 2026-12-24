@@ -1,11 +1,13 @@
 # The TypeScript package
 
-**A preview, not on nuget.org yet: build it from this repository.** The `oneecma` command includes it for `run --check` and `repl --ts`.
+Install it with `dotnet add package RecursiveAI.OneEcma.TypeScript`. The `oneecma` command includes it for `run --check` and `repl --ts`.
 
 `RecursiveAI.OneEcma.TypeScript` is a TypeScript front-end for the engine. It parses and type-checks TypeScript, keeps the types
 for the host to read, and runs the code by building the engine's syntax trees directly from the typed tree. No JavaScript text
 is written or parsed on the way, so errors and stack traces report TypeScript lines and columns. It references only the engine,
 and works with trimming and NativeAOT.
+
+Running TypeScript is a finished feature; [type checking is a preview](#type-checking-is-a-preview).
 
 To only remove type annotations without checking anything, the engine's `ScriptEngine.StripTypes` is enough; see
 [typescript.md](typescript.md).
@@ -23,7 +25,7 @@ var files = new Dictionary<string, string>
     ["main.ts"] = "import { area } from './shapes'; export const out: number = area(2);",
     ["shapes.ts"] = "export const area = (r: number): number => 3 * r * r;",
 };
-var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { Modules = new InMemoryModuleHost(files) });
+var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { Modules = new InMemoryModuleSources(files) });
 
 TypeScriptResult module = runner.RunModule("main.ts");             // Value is the module namespace
 TypeScriptResult script = runner.RunScript("let total: number = 2\ntotal * 21"); // later scripts see `total`
@@ -34,8 +36,8 @@ TypeScriptResult checkedOnly = runner.Check("main.ts");             // nothing r
 | Option | Meaning |
 |---|---|
 | `TypeCheck` | `Report` (default): type errors are warnings and the program runs. `Require`: any type error stops the run before anything executes, so only checked code runs. `Skip`: no checking, faster to start. |
-| `EnforceAccess` | With `LoweringOptions.AccessGuards` (the default of `TsLowering`; off in the runner), `private`, `protected` and `readonly` also hold at run time for untyped values. Off by default, as in TypeScript. |
-| `Modules` | An `IModuleHost`. TypeScript and `.js` modules import each other; a `.js` module is not type-checked and its exports are `any`. |
+| `EnforceAccess` | `private`, `protected` and `readonly` also hold at run time for untyped values. Off by default, as in TypeScript; `LoweringOptions.EnforceAccess` is the same switch for hand lowering. |
+| `Modules` | An `IModuleSources`. TypeScript and `.js` modules import each other; a `.js` module is not type-checked and its exports are `any`. |
 | `Universe`, `Extension` | Share a type universe, or extend TypeScript (below). |
 | `ConfigureEngine` | Limits, execution mode, globals and the host (derive it from `TypeScriptModuleHost` when `Modules` is set). |
 | `OnDiagnostics` | Receives the warnings before the code runs. They are also in `TypeScriptResult.Diagnostics`. |
@@ -48,7 +50,7 @@ to be `undefined`. Type errors use the same report style, with the TypeScript co
 Top-level declarations of a script stay visible to later scripts of the same runner. Declare host functions for the checker with
 `TypeScriptExtension.GlobalDeclarations`, and define them on `runner.Engine`.
 
-`TypeScriptPaths` says which files an import path can mean; a custom `IModuleHost` can use it to resolve the same way. The rest of
+`TypeScriptPaths` says which files an import path can mean; a custom `IModuleSources` can use it to resolve the same way. The rest of
 this page is the public low-level API the runner is built from.
 
 ## Check and run by hand
@@ -76,19 +78,74 @@ if (!cell.Success)
     return;
 }
 
-LoweredProgram program = TsLowering.LowerCell(cell);
+LoweredProgram program = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
 var result = engine.Await(engine.EvaluateCell(program.Program, program.Source));
 repl.Commit(cell);                              // later cells now see `items`
 ```
 
-A universe is not thread-safe; the checking entry points lock it. They parse first, without the lock, so one slow parse
-does not hold up other sessions; an extension's `RejectFeature` can therefore be called from several threads at once. `CheckCell` and `ProgramChecker.Check` take a cancellation
-token, checked between statements.
+`CheckCell` and `ProgramChecker.Check` take a cancellation token, checked throughout checking, so a cancelled check ends within a fraction of a second. Work that completes declarations of earlier cells, modules kept from them or the built-in library finishes first, so that it is not left half done. A finished result does not depend on the token.
+
+`LowerCell` and `LowerModule` take `LoweringOptions`. There is no default: `EnforceAccess` is `required`, so that a host says
+whether lowered code checks access at run time.
+
+| Option | Meaning |
+|---|---|
+| `Modules` | Where the import specifiers resolve. Without it they are kept as written. |
+| `CallSites` | A `CallSiteResolver`, asked about the calls of a cell (below). |
+| `EnforceAccess` | Required. Run-time guards for `private`, `protected` and `readonly`, which TypeScript does not have. Set it to `true` when code you do not trust must not reach members it was not given. (`TypeScriptRunner` has its own switch, off by default.) |
+| `AllowTypeErrors` | Lower code that has type errors. Off by default. |
+
+Lowering checked code can still throw a `LoweringException`, with a `Code` and a `Span` in the .ts source: `OETS0008` when the
+source nests further than lowering follows, `OETS0007` for a construct lowering has no mapping for, which is a defect in the
+package.
+
+### Threads
+
+Types may be read from any thread, also while other threads check, lower or declare in the same universe: `TypeSymbol`,
+`MemberSymbol` and `SignatureSymbol`, `TypePrinter`, `Describe`, JSON Schema, `CheckedModule`, `CellResult` and a REPL's
+bindings. No scope is needed.
+
+Members, signatures and base types are built when first asked for. That first read takes the universe's lock, so it waits
+while another thread holds it (a long check, for example), and it runs on the reading thread, callbacks included. A read of
+what is already built takes no lock. Lookups by name (`GlobalType`, `FindProperty`, the members of `CheckedModule` that
+find a symbol, a REPL's bindings) take the lock each time.
+
+Checks, lowerings and declarations in one universe take turns. Calls on one `ReplEnvironment` or one `TypeScriptRunner` must
+not overlap; reading a REPL's `Bindings`, `TypeBindings` and `IsConstant` from another thread is allowed.
+
+`EnterScope` is for a consistent view over several reads: while you hold it, no other thread checks or declares.
+
+```csharp
+using (universe.EnterScope())
+{
+    foreach (var (name, type) in repl.Bindings) Console.WriteLine($"{name}: {type}");
+}
+```
+
+The scope is reentrant and belongs to the thread, so it cannot be held across an `await`. Do not hold it around a check or a
+lowering, which would then stay on your thread, with only that thread's stack for deeply nested source.
+
+Callbacks (extension, module sources, symbol provider, call site resolver) may enter the scope and read types. Each arrives
+either on the thread that made the call or on a helper thread that already holds the scope (see the limits below), never on
+one that would have to wait for the caller. Two things can still deadlock, and a host must avoid both:
+
+- a callback that waits for another thread which reads or checks in the same universe;
+- a lock of your own that a callback takes, held elsewhere around a call into the package or around a first read of a type.
+  Locks do not follow to the helper thread either.
+
+| Callback | Thread |
+|---|---|
+| `RejectFeature`, `LinkMarkers`, `TransientMarkers` while parsing | The thread that called for the parse, however deeply the source nests. A module first parsed while the checker is running is asked about on the checker's thread. |
+| Module sources before the check starts | The calling thread. |
+| Everything during checking and lowering | The calling thread, or the helper thread, which holds the scope. |
+
+A first read of a type brings its callbacks to the reading thread. Parsing happens outside the lock, so that one slow parse
+does not hold up other sessions; `RejectFeature` can therefore be called from several threads at once.
 
 ### Modules
 
-`ProgramChecker.Check(universe, host, entries)` checks a module graph. `IModuleHost` says where a specifier resolves and what
-its source is, so modules can come from a database as easily as from files; `InMemoryModuleHost` serves a dictionary.
+`ProgramChecker.Check(universe, sources, entries)` checks a module graph. `IModuleSources` says where a specifier resolves and what
+its source is, so modules can come from a database as easily as from files; `InMemoryModuleSources` serves a dictionary.
 `TsLowering.LowerModule` turns each checked module into an ES module tree for the engine's module loader.
 
 A REPL's cells can import what a program check already checked, so that both see the same classes and enums:
@@ -115,11 +172,19 @@ for receivers where `TreatsKeysAsMembers` is true.
 
 A cell may name, in annotations, any class, interface or enum outside the library that its bindings reach, so `let r: Result =
 job.run()` checks when only `job` was declared. A name two reachable types share is left out. `IsConstant` says whether a
-binding is constant, `TypeUniverse.BuiltInValueNames` lists the library's values, and `TypeStore.InstanceView` gives a host a
-distinct type object for one live receiver.
+binding is constant, `TypeUniverse.BuiltInValueNames` lists the library's values, and `TypeUniverse.InstanceView` gives a host a
+distinct type object for one live receiver. `TypeUniverse.FindProperty` looks a property up on a type, and `TypeUniverse.Any`,
+`String`, `Number`, `Boolean` and the other primitives, with `GlobalType` for the library's interfaces, supply types for
+`DefineGlobal` and a symbol provider. `universe.Number` is the type `number`; `GlobalType("Number")` is the interface `Number`.
 
-Pass a `CallSiteResolver` to `LowerCell` to learn the type arguments of chosen calls (`ask<Answer>(...)`): lowering wraps the
-callee as `__s(site, callee)`, and the host defines `__s`.
+Set `LoweringOptions.CallSites` to learn the type arguments of chosen calls (`ask<Answer>(...)`): the resolver reads them with
+`module.TypeOf`, lowering wraps the callee as `__tsSite(site, callee)`, and the host defines `__tsSite`.
+
+### Reserved names
+
+`LoweringHooks` names every global a lowered tree can call and documents its signature. Those names, and every other name
+lowering makes up (locals, private fields, parameters), start with `__ts`. A host that must keep source away from the hooks
+refuses source that writes such a name, asking `LoweringHooks.IsReserved(name)`.
 
 ## Source that is still being written
 
@@ -145,15 +210,15 @@ The known exception is a statement that begins with a regular expression on the 
 between them (`let x: number` then `/re/.test(s)`): it is read as division.
 
 `Parser.Parse` is also safe on unfinished source: it returns diagnostics. Text that can be read two ways at many levels
-of nesting is refused with TS9008 once the parser has read it too many times over. Statements, expressions, types and
+of nesting is refused with OETS0002 once the parser has read it too many times over. Statements, expressions, types and
 binding patterns may nest as deeply as the engine allows source to (`ParseOptions.MaxDepth`, 4096 by default, counted
-together); a source that nests further gets one TS9001 at the token where it went too far, and nothing after it is read.
+together); a source that nests further gets one OETS0001 at the token where it went too far, and nothing after it is read.
 The engine counts some constructs as two or more levels, so it stops at about half as many brackets or fewer; the package
 is never stricter about JavaScript than the engine's parser.
 
 ## Types at run time
 
-The checker's types are not erased. `CheckedModule` gives `ClassOf`, `SignatureOf`, `InterfaceOf`, `ExprTypes`, `ExportedTypes`
+The checker's types are not erased. `CheckedModule` gives `ClassOf`, `SignatureOf`, `InterfaceOf`, `TypeOf`, `ExportedTypes`
 and `ExportedValues`; `CellResult.Declarations` lists what a cell declared. A `TypeSymbol` has its kind, members (with access,
 `readonly`, optionality and documentation), signatures and index signatures.
 
@@ -222,7 +287,7 @@ there; `Parser.Parse` takes it as an optional argument. With none, you get plain
 | `HostApis` | Which sets of host APIs every module and cell sees. |
 | `GlobalDeclarations` | Ambient declarations every module and cell sees. |
 | `IsBrowserModule`, `BrowserDeclarations` | Which modules see the DOM declarations, and what else they see. By default none do. |
-| `LinkMarkers`, `TransientMarkers` | Decorator and JSDoc tag names that become documentation links, or leave a member out of schemas. |
+| `LinkMarkers`, `TransientMarkers` | Decorator and JSDoc tag names that become documentation links (`DocInfo.Links`), or leave a member out of schemas (`DocInfo.IsTransient`). |
 | `RejectFeature` | Refuses a piece of syntax with the host's own diagnostic, whether or not the front-end supports it. Source with a rejected construct does not run, whatever code the diagnostic has (imported declaration files never run, so there it stops a run only when type errors do). |
 | `CheckClass` | Extra rules per class. |
 | `HasOwnedFields`, `OwnedFieldWrite` | Classes whose properties only their own code writes; arrays read from outside are read-only. |
@@ -243,11 +308,37 @@ sealed class AuditedModels : TypeScriptExtension
 }
 ```
 
-With `TracksActivations`, the host defines `TsLowering.EnterName`, `LeaveName`, `ReturnName`, `ThrowName`, `ReenterName`,
+With `TracksActivations`, the host defines `LoweringHooks.EnterName`, `LeaveName`, `ReturnName`, `ThrowName`, `ReenterName`,
 `SuspendName`, `ResumeName` and `IterateName` as realm globals. Public methods with a fixed name pass it to `EnterName`, and
 call `ThrowName` when an error escapes them; every return value passes through `ReturnName`, so the host can see which value
 wins when a `finally` overrides a `return`. With `HostStoredFields`, it defines `FieldInitName` and calls the method named
 `FieldInitMethodName`. Their arguments are documented on those constants.
+
+## Diagnostic codes
+
+A diagnostic that TypeScript also has carries TypeScript's `TS` code. The front-end's own have the prefix `OETS`, one meaning
+each, and the constants in `TypeScriptDiagnosticCodes`. A code is never reused for something else. Give a host's own
+diagnostics a different prefix.
+
+| Code | Constant | Meaning |
+|---|---|---|
+| `OETS0001` | `TooDeeplyNested` | Source nests further than the parser follows. |
+| `OETS0002` | `TooAmbiguousToParse` | Source could be read so many ways that parsing was given up. |
+| `OETS0003` | `TooDeepToCheck` | A statement nests too deeply, or a declaration refers to itself in a way the checker cannot follow. |
+| `OETS0004` | `TypesTooComplex` | Comparing two types took more steps than allowed. |
+| `OETS0005` | `InternalCheckerError` | A defect in the type checker. |
+| `OETS0006` | `NotSupported` | A construct the type checker cannot type. |
+| `OETS0007` | `CannotLower` | A construct lowering has no mapping for (`LoweringException`). |
+| `OETS0008` | `TooDeepToLower` | Source nests further than lowering follows (`LoweringException`). |
+
+## What may change between versions
+
+- The `RecursiveAI.OneEcma.TypeScript.Syntax` tree (nodes, `Parser`, `SyntaxWalk`, `SourceFile`) grows with the language
+  and may change in a minor version. It is marked `[Experimental]`: a project that uses it suppresses `OETS_SYNTAX`.
+  `SourceSpan`, `TypeScriptDiagnostic` and `TextRegionScanner` are not part of that.
+- The text of messages and of printed types (`TypePrinter`, `Describe`, `Signature()`, `ToString()`) may change. Match on codes.
+- The checker may report errors in a minor version that it missed before. A host that runs only checked code (`Require`)
+  should pin the version it has tested.
 
 ## Inference and narrowing
 
@@ -258,6 +349,9 @@ As in the compiler with `strict` on:
   function or a rest parameter.
 - Conditions narrow through `const` aliases, destructured discriminants, optional chains, `switch (true)`, assertion functions,
   `in` and exhaustive switches.
+- A function that only tests a parameter is a type guard without saying so: `xs.filter(x => x !== null)` drops `null`.
+- What was narrowed stays narrowed inside an arrow function or function expression when nothing assigns the variable afterwards.
+- A literal is kept where the expected type asks for one: in tuples, template literal types, collections and generic calls.
 - Arithmetic and comparison accept branded numbers and type parameters constrained to numbers or strings.
 - Computed property names that are literals, `const` values of a literal type or symbols name members; other computed names in
   object literals become an index signature.
@@ -301,10 +395,20 @@ aliases and mixin classes are evaluated. A host can still refuse `infer`, templa
 Known gaps: assignability is less precise than the TypeScript compiler's for some generic `keyof`, indexed access and
 conditional types.
 
-## What the checker is
+## Type checking is a preview
 
-The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and reports
-TS9100 where it cannot type something soundly.
+The type checker is its own implementation of everyday TypeScript, not the TypeScript compiler, and it still reports errors in
+correct code. `tsc` remains the reference for whether a program is correct.
+
+- **By default a type error is only reported and the program still runs** (`TypeCheckMode.Report`), so a false error is a warning too
+  many. With `Require`, correct code that the checker gets wrong does not run.
+- **Everyday programs:** of 100 new programs of 34 to 60 lines, written after the last fixes to the checker and accepted by `tsc`
+  6.0.3 in strict mode, 7 got a false error. All 100 ran and printed the same as Node running `tsc`'s output.
+- **Real packages:** of 2,798 source files from 13 npm packages, 1,965 (70%) are accepted. 222 do not parse, and 611 get at least one
+  false error; some of those only because a package they import was not installed for the measurement.
+- **It fails most** on library code with heavy generics (conditional, mapped and `keyof` types, inference through several generic
+  calls) and on JSX, which does not parse and so does not run.
+- It can also miss an error that `tsc` reports. Where it knows that it cannot type something soundly, it reports OETS0006.
 
 ## Limits on hostile source
 
@@ -312,17 +416,16 @@ Deeply nested source does not depend on the host's thread. When source nests mor
 has little stack left, parsing, checking, lowering and printing run on a helper thread with a large stack while the caller
 waits. Extension, module host and symbol provider callbacks made during that work arrive on the helper thread:
 `AsyncLocal` values follow, thread-static ones and locks the caller holds do not. A caller that already holds
-`TypeUniverse.Gate` stays on its own thread. Once a universe has seen deeply nested source, its later checks run on a
+the universe's scope (`EnterScope`) stays on its own thread. Once a universe has seen deeply nested source, its later checks run on a
 helper thread too.
 
 Chains such as `a + b + c` or `a.b.c` are not nesting and have no limit of their own. One too long to walk ends in a
-diagnostic (TS9001), or in an exception from the printer (`InvalidOperationException`), lowering (`LoweringException`) or
+diagnostic (OETS0003), or in an exception from the printer (`InvalidOperationException`), lowering (`LoweringException`) or
 schema generation (`NotSupportedException`). A reference more than 128 links long is not narrowed. A type comparison
-that takes more than 200,000 steps is reported as TS9002. Instantiation that nests 500 deep (100 for one recursive alias),
+that takes more than 200,000 steps is reported as OETS0004. Instantiation that nests 500 deep (100 for one recursive alias),
 multiplies past 500,000 instantiations at once or creates more than 800,000 types in one check is reported as TS2589; a
 template literal type that would expand to 100,000 strings or more is TS2590, and a tuple of more than 1,000 elements TS2799.
 
 A conditional or mapped type that still depends on a type parameter builds its branches or value type only when something reads
 them, so a recursive generic alias that is never given a concrete type costs work in proportion to its source. A type that is
-infinite is reported once and its expansion is abandoned there. A host that walks `TrueType` and `FalseType` of a recursive
-type meets a new type at every step and needs a depth limit of its own.
+infinite is reported once and its expansion is abandoned there.

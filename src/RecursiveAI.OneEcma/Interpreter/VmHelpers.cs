@@ -298,8 +298,10 @@ internal static partial class Vm
     private static DynRef ResolveDynamic(Frame f, string name, bool fromVarEnv = false)
     {
         var key = new PropertyKey(name);
+        int links = 0;
         for (Env? e = f.Env; e is not null; e = e.Parent)
         {
+            Agent.Link(ref links);
             if (fromVarEnv && e.Info is not { IsFunctionVarScope: true })
             {
                 continue;
@@ -504,8 +506,10 @@ internal static partial class Vm
             case DynKind.GlobalObj:
                 return d.Obj!.Delete(new PropertyKey(name));
             case DynKind.Cell:
+                int links = 0;
                 for (Env? e = f.Env; e is not null; e = e.Parent)
                 {
+                    Agent.Link(ref links);
                     if (e.Extra is not null && e.Extra.TryGetValue(name, out Cell? c) && ReferenceEquals(c, d.Cell))
                     {
                         if (!c.Deletable)
@@ -530,8 +534,10 @@ internal static partial class Vm
         var names = d.Vars.Concat(d.Functions).Concat(d.AnnexB).ToList();
         Env? varEnv = null;
         // Our own lexical environment (if any) is the first on the chain; the variable environment is the nearest function/module scope.
+        int links = 0;
         for (Env? e = f.Env; e is not null; e = e.Parent)
         {
+            Agent.Link(ref links);
             if (e.Info is { IsFunctionVarScope: true })
             {
                 varEnv = e;
@@ -922,8 +928,18 @@ internal static partial class Vm
         JsObject? getter = ((AccessorPair)v.Ref!).Getter;
         if (getter is NativeFunction native)
         {
-            // Built-in and host getters skip the virtual call and the second thread-static read of the general path.
-            return native.Call(ag, receiver, default);
+            // Built-in and host getters skip the virtual call and the second thread-static read of the general path. They count as
+            // a level of nesting all the same: the same read through an empty cache goes the general way, and the count at any
+            // moment must not depend on which way was taken, or a replay could reach the bound elsewhere.
+            ag.Descend();
+            try
+            {
+                return native.Call(ag, receiver, default);
+            }
+            finally
+            {
+                ag.Ascend();
+            }
         }
 
         return getter is null ? default : getter.Call(receiver, default);
@@ -1134,6 +1150,7 @@ internal static partial class Vm
                 RememberWalk(c!, new ChainHit { Receiver = before, ReceiverVersion = before.Version, Holder = p, Slot = slot, IsAccessor = true }, walked);
             }
 
+            Agent.Links(walked);
             setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
             return true;
         }
@@ -1143,6 +1160,7 @@ internal static partial class Vm
             return false;
         }
 
+        Agent.Links(walked);
         bool wasLazy = obj.Lazy;
         obj.ChargeNewProperty();
         obj.AddProperty(key, v, PropFlags.Default);
@@ -1553,6 +1571,11 @@ internal static partial class Vm
         JsObject from = Ops.ToObject(source);
         if (from.PlainKeys is { } plain && target.GetType() == typeof(JsObject) && target.Extensible && !target.Lazy)
         {
+            foreach (string name in plain)
+            {
+                ChargeLongKey(name);
+            }
+
             CopyPlain(target, from, plain, excluded);
             return;
         }
@@ -1561,6 +1584,11 @@ internal static partial class Vm
         from.OwnKeys(keys);
         foreach (PropertyKey k in keys)
         {
+            if (k.Ref is string name)
+            {
+                ChargeLongKey(name);
+            }
+
             if (excluded is not null && excluded.Contains(k))
             {
                 continue;
@@ -1570,6 +1598,15 @@ internal static partial class Vm
             {
                 target.CreateDataPropertyOrThrow(k, from.Get(k, JsValue.FromObject(from)));
             }
+        }
+    }
+
+    // Copying a property hashes its key, and no built-in need be involved in a spread or a rest.
+    private static void ChargeLongKey(string name)
+    {
+        if (name.Length >= Agent.LongTextChars)
+        {
+            Agent.ChargeText(name.Length >> 4);
         }
     }
 
@@ -1894,8 +1931,10 @@ internal static partial class Vm
     {
         Builtins.EnsureCanCompile(f.Realm, CompileStringsKind.DirectEval, [], src, src, [JsValue.FromString(src)]);
         var names = new List<string>();
+        int links = 0;
         for (Env? e = f.Env; e is not null; e = e.Parent)
         {
+            Agent.Link(ref links);
             if (e.Info is not null)
             {
                 foreach (string n in e.Info.Names)

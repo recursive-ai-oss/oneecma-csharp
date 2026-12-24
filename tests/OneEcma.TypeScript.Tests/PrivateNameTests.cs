@@ -107,7 +107,7 @@ public class PrivateNameTests
         Assert.DoesNotContain(cell.Diagnostics, d => d.Code == "TS9000");
         Tolerate<InvalidOperationException>(() =>
         {
-            var lowered = TsLowering.LowerCell(cell, null, null, new LoweringOptions { AllowTypeErrors = true, AccessGuards = false });
+            var lowered = TsLowering.LowerCell(cell, new LoweringOptions { AllowTypeErrors = true, EnforceAccess = false });
             Tolerate<ArgumentException>(() => ScriptEngine.Check(lowered.Program, lowered.Source, ParseGoal.AsyncFunctionBody));
         });
     }

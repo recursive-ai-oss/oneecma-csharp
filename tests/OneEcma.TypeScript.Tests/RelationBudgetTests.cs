@@ -43,7 +43,7 @@ public sealed class RelationBudgetTests
             "declare const a: A; declare const b: B;\nconst x: B = a; const y: A = b;";
         var (done, d, ms) = Run(src);
         // the budget stops it with a diagnostic naming the line of the assignment, and the shared universe stays usable
-        Assert.Contains("TS9002", d);
+        Assert.Contains("OETS0004", d);
         Assert.Contains("6:", d);
         C.Clean("const ok: string[] = ['a']; ok.length;");
         Assert.True(done, "the typechecker did not return within 120 s");
@@ -56,7 +56,7 @@ public sealed class RelationBudgetTests
         string src = "interface L<T> { map<U>(f: (x: T) => U): L<U>; filter(f: (x: T) => boolean): L<T>; concat(...o: L<T>[]): L<T>; flat(): L<T>; entries(): L<[number, T]>; at(i: number): T | undefined; }\n" +
             "interface M extends L<string> { index?: number; }\ndeclare const a: L<string>; declare const b: M;\nconst c = [a, b]; const d = b ?? a; d.at(0);";
         var (done, d, ms) = Run(src);
-        Assert.DoesNotContain("TS9002", d);
+        Assert.DoesNotContain("OETS0004", d);
         Assert.True(done, "the typechecker did not return within 120 s");
         Assert.True(ms < 60_000, $"took {ms} ms");
     }

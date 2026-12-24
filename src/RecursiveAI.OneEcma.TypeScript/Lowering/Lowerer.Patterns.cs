@@ -11,7 +11,7 @@ internal sealed partial class Lowerer
     /// <summary>A declaration target: identifier or destructuring pattern, with defaults and rest.</summary>
     private Es.Node BindingTarget(Expression b)
     {
-        DeepSource.Check();
+        Descend(b);
         switch (b)
         {
             case Identifier id:
@@ -77,7 +77,7 @@ internal sealed partial class Lowerer
     /// <summary>The left side of an assignment or a for-in/of head without declaration: a reference or a destructuring assignment pattern.</summary>
     private Es.Node AssignTarget(Expression e)
     {
-        DeepSource.Check();
+        Descend(e);
         e = StripTypes(e);
         return e switch
         {
@@ -91,7 +91,7 @@ internal sealed partial class Lowerer
 
     private Es.Node ToPattern(Expression e)
     {
-        DeepSource.Check();
+        Descend(e);
         e = StripTypes(e);
         switch (e)
         {
@@ -125,7 +125,7 @@ internal sealed partial class Lowerer
                                 props.Add(F.RestElement(ToPattern(sp.Expression), Sp(sp)));
                                 break;
                             default:
-                                throw new LoweringException($"cannot destructure {p.GetType().Name} at line {p.Span.Line}");
+                                throw Cannot($"cannot destructure {p.GetType().Name}", p);
                         }
                     }
 

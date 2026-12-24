@@ -4,7 +4,7 @@
     <AssemblyName>$(PackagePrefix).OneEcma.TypeScript</AssemblyName>
     <RootNamespace>$(PackagePrefix).OneEcma.TypeScript</RootNamespace>
     <PackageId>$(PackagePrefix).OneEcma.TypeScript</PackageId>
-    <Description>A TypeScript front-end for the OneEcma engine: parse, type-check, inspect types and run TypeScript from .NET, lowered straight to syntax trees with no JavaScript text in between.</Description>
+    <Description>Run TypeScript from .NET, in pure C#, with no Node and no JavaScript build step. Errors and stack traces point at TypeScript lines and columns. Type checking is included as a preview.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -12,7 +12,10 @@
     <!-- Public names follow the TypeScript vocabulary (TypeKind.String, IClassLike.Implements), and the type checker keeps
          plain fields on its internal-facing records; renaming them would only obscure what they mirror. -->
     <NoWarn>$(NoWarn);CA1720;CA1716;CA1051</NoWarn>
+    <!-- The syntax tree is marked experimental for users of the package; the package itself is built on it. -->
+    <NoWarn>$(NoWarn);OETS_SYNTAX</NoWarn>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>$(PackageTags);typescript;type-checker</PackageTags>
     <!-- Nothing has been published under this id yet, so there is no earlier API to compare with. Set a baseline with the first release. -->
     <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
   </PropertyGroup>
@@ -23,7 +26,7 @@
     <ProjectReference Include="../$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../PACKAGE.md" Pack="true" PackagePath="/README.md" />
+    <None Include="PACKAGE.md" Pack="true" PackagePath="/README.md" />   <!-- the readme nuget.org shows (absolute links) -->
     <None Include="../../LICENSE-MIT" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE-APACHE" Pack="true" PackagePath="/" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />

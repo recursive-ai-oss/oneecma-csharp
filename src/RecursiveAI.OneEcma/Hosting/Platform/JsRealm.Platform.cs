@@ -9,6 +9,19 @@ public sealed partial class JsRealm
 {
     private Dictionary<JsBrand, JsInterface>? _interfacesTable;
     private Dictionary<JsBrand, JsInterface> _interfaces => _interfacesTable ??= [];
+
+    /// <summary>Empties the member cache of every interface of this realm; the next read fills it again.</summary>
+    internal void ForgetFoundMembers()
+    {
+        if (_interfacesTable is { } interfaces)
+        {
+            foreach (JsInterface i in interfaces.Values)
+            {
+                i.Members.Clear();
+            }
+        }
+    }
+
     private List<Action>? _pending;
 
     /// <summary>

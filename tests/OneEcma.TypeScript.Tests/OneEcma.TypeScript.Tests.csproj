@@ -6,11 +6,19 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <AnalysisMode>Default</AnalysisMode>
+    <!-- The TypeScript syntax tree is marked experimental. -->
+    <NoWarn>$(NoWarn);OETS_SYNTAX</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Xunit" />
     <None Include="corpus/**" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="xunit.v3" />
     <ProjectReference Include="../../src/$(PackagePrefix).OneEcma.TypeScript/$(PackagePrefix).OneEcma.TypeScript.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>RepoRoot</_Parameter1>
+      <_Parameter2>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..'))</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 </Project>

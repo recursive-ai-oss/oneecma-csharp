@@ -65,6 +65,7 @@ internal sealed partial class Compiler
                 Update(u, true);
                 break;
             case SequenceExpression sq:
+                EnsureStack(); // parenthesized sequences nest without passing through Expr
                 foreach (Expression x in sq.Expressions.Iter())
                 {
                     ExprDiscard(x);
@@ -547,6 +548,7 @@ internal sealed partial class Compiler
     /// <summary>Compiles an expression whose value is returned directly, turning calls in tail position into tail calls.</summary>
     private void ExprTail(Node n)
     {
+        EnsureStack(); // conditional and logical tails recurse without passing through Expr
         if (!CanTailCall())
         {
             Expr(n);
@@ -650,6 +652,7 @@ internal sealed partial class Compiler
 
     private void Delete(Expression arg)
     {
+        EnsureStack();
         switch (arg)
         {
             case Identifier id:
@@ -925,12 +928,35 @@ internal sealed partial class Compiler
     }
 
     /// <summary>Where the reference puts the position of a failed iteration of an operand; -1 for the operand's own start.</summary>
-    private int IterPosition(Node n) => n switch
+    private int IterPosition(Node n)
+    {
+        // The right side of "??" and the last part of a comma expression stand for the whole. A loop, as they nest as deeply as source does.
+        bool inner = false;
+        while (true)
+        {
+            Node? next = n switch
+            {
+                LogicalExpression { Operator: LogicalOp.Coalesce } l => l.Right,
+                SequenceExpression { Expressions: [.., var last] } => last,
+                _ => null,
+            };
+            if (next is null)
+            {
+                break;
+            }
+
+            n = next;
+            inner = true;
+        }
+
+        int pos = OperandPosition(n);
+        return pos < 0 && inner ? n.Start : pos;
+    }
+
+    private int OperandPosition(Node n) => n switch
     {
         CallExpression c => CallPos(c.Callee),
         ChainExpression { Expression: CallExpression c } => c.IsOptional ? _source.Text.IndexOf('(', OperatorPos(c.Callee.End)) : CallPos(c.Callee),
-        LogicalExpression { Operator: LogicalOp.Coalesce, Right: var right } => IterPosition(right) is >= 0 and var second ? second : right.Start,
-        SequenceExpression { Expressions: [.., var last] } => IterPosition(last) is >= 0 and var at ? at : last.Start,
         ChainExpression { Expression: MemberExpression m } => MemberPos(m),
         MemberExpression m => MemberPos(m),
         TaggedTemplate t => t.Quasi.Start,

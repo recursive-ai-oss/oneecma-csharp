@@ -198,7 +198,7 @@ internal sealed partial class ModuleChecker
             if (sym.HasValueFacet && !taken.Any(m => m.Name == name))
             {
                 var s = sym;
-                members.Add(new MemberSymbol(name, () => s.GetValueType() ?? Store.Error) { IsReadonly = s.Resolved().IsConst, Kind = MemberKind.Property, Doc = s.Doc, Span = s.Span });
+                members.Add(new MemberSymbol(Session.Universe, name, () => s.GetValueType() ?? Store.Error) { IsReadonly = s.Resolved().IsConst, Kind = MemberKind.Property, Doc = s.Doc, Span = s.Span });
             }
         }
 

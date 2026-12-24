@@ -64,12 +64,14 @@ internal static class DeepSource
     {
         T result = default!;
         ExceptionDispatchInfo? error = null;
+        var cancellation = Types.CheckCancellation.Capture();
         var thread = new Thread(
             () =>
             {
                 t_large = true;
                 try
                 {
+                    using var watching = Types.CheckCancellation.Resume(cancellation);
                     result = work();
                 }
                 catch (Exception e)

@@ -26,10 +26,17 @@ public enum JsMutationKind
     /// <summary>[[PreventExtensions]], the first step of <c>Object.seal</c> and <c>Object.freeze</c>. No key.</summary>
     PreventExtensions,
 
-    /// <summary>A <c>Map</c> or <c>WeakMap</c> entry is written, or a value added to a <c>Set</c> or <c>WeakSet</c>. The key is the entry key or the value.</summary>
+    /// <summary>
+    /// A <c>Map</c> or <c>WeakMap</c> entry is written, a value added to a <c>Set</c> or <c>WeakSet</c>, a resource to a disposable stack
+    /// (<c>use</c>, <c>adopt</c>, <c>defer</c>) or a target to a <c>FinalizationRegistry</c> (<c>register</c>). The key is the entry key or
+    /// value, the resource, <c>defer</c>'s function or the registered target.
+    /// </summary>
     AddEntry,
 
-    /// <summary>An entry of a <c>Map</c>, <c>Set</c>, <c>WeakMap</c> or <c>WeakSet</c> is deleted. The key is the entry key or the value.</summary>
+    /// <summary>
+    /// An entry of a <c>Map</c>, <c>Set</c>, <c>WeakMap</c> or <c>WeakSet</c> is deleted, or registrations are removed from a
+    /// <c>FinalizationRegistry</c> (<c>unregister</c>). The key is the entry key, the value or the unregister token.
+    /// </summary>
     DeleteEntry,
 
     /// <summary><c>clear()</c> on a <c>Map</c> or <c>Set</c>. No key.</summary>
@@ -40,6 +47,9 @@ public enum JsMutationKind
 
     /// <summary><c>RegExp.prototype.compile</c> replaces a <c>RegExp</c>'s pattern. No key.</summary>
     Recompile,
+
+    /// <summary>A <c>DisposableStack</c> or <c>AsyncDisposableStack</c> is disposed, or gives its resources away (<c>move</c>). No key.</summary>
+    ReleaseEntries,
 }
 
 /// <summary>One change a <see cref="JsMutationGuard"/> is asked about.</summary>
@@ -58,6 +68,6 @@ public readonly struct JsMutation
     /// <summary>The kind of change.</summary>
     public JsMutationKind Kind { get; }
 
-    /// <summary>The property key (a string or symbol), entry key or value; <c>undefined</c> for a kind that has none.</summary>
+    /// <summary>The property key (a string or symbol), entry key or value (see <see cref="JsMutationKind"/>); <c>undefined</c> for a kind that has none.</summary>
     public JsValue Key { get; }
 }

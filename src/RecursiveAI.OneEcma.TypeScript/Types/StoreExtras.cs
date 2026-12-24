@@ -2,7 +2,7 @@ using RecursiveAI.OneEcma.TypeScript.Syntax;
 
 namespace RecursiveAI.OneEcma.TypeScript.Types;
 
-public sealed partial class TypeStore
+internal sealed partial class TypeStore
 {
     /// <summary>Copy of a fresh object literal type that no longer takes part in excess property checks.</summary>
     internal TypeSymbol Regular2(TypeSymbol t)
@@ -85,7 +85,7 @@ public sealed partial class TypeStore
         for (int i = 0; i < ctx.TypeParameters.Count; i++)
         {
             from.Add(ctx.TypeParameters[i]);
-            if (ctx.Candidates[i].Count > 0)
+            if (ctx.Candidates[i].Count > 0 || ctx.Partials[i].Count > 0)
             {
                 to.Add(Inferred(ctx, i, null, true));
             }
@@ -93,11 +93,57 @@ public sealed partial class TypeStore
             {
                 // not inferred yet: a contextual type must not mention it, so it stands for its constraint or `unknown`
                 var c = ctx.TypeParameters[i].Constraint;
-                to.Add(c is not null && !c.IsGeneric ? c : Unknown);
+                var fallback = c is not null && !c.IsGeneric ? c : Unknown;
+                var expected = ExpectedFromResult(ctx, i);
+                to.Add(expected is not null && (fallback == Unknown || IsAssignable(expected, fallback)) ? expected : fallback);
             }
         }
 
         return new TypeMapper(from, to);
+    }
+
+    /// <summary>What the type expected of a call's result says type parameter <paramref name="i"/> is, when it says anything definite.</summary>
+    internal TypeSymbol? ExpectedFromResult(InferenceContext ctx, int i)
+    {
+        var found = ctx.ReturnCands[i].Where(t => t.Kind is not (TypeKind.Any or TypeKind.Unknown or TypeKind.Never) && !t.IsGeneric).ToList();
+        return found.Count == 0 ? null : Union(found);
+    }
+
+    /// <summary>
+    /// Object literals side by side in an array each get the others' property names as optional <c>undefined</c>, so that <c>[{ a: 1 }, { b: 2 }]</c> can be read
+    /// by either name.
+    /// </summary>
+    internal List<TypeSymbol> WithEachOthersProperties(List<TypeSymbol> types)
+    {
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int literals = 0;
+        foreach (var t in types.Where(t => t is { Kind: TypeKind.Object, IsFreshObject: true, IsFunction: false }))
+        {
+            CheckCancellation.Poll();
+            literals++;
+            names.AddRange(AllMembersOf(t).Keys.Where(seen.Add));
+        }
+
+        // an array of very many shapes is data, not a table to read by name
+        if (literals < 2 || names.Count > 100 || literals > 1000)
+        {
+            return types;
+        }
+
+        return types.Select(t =>
+        {
+            if (t is not { Kind: TypeKind.Object, IsFreshObject: true, IsFunction: false } || AllMembersOf(t) is var own && own.Count == names.Count
+                || t.StringIndex is not null || t.NumberIndex is not null)
+            {
+                return t;
+            }
+
+            var members = own.Values.Concat(names.Where(n => !own.ContainsKey(n)).Select(n => new MemberSymbol(n, Undefined) { Kind = MemberKind.Property, IsOptional = true })).ToList();
+            var filled = NewObject(members, [], [], null, null, t.OuterTypeParameters);
+            filled.IsFreshObject = true;
+            return filled;
+        }).ToList();
     }
 
     internal IReadOnlyList<TypeSymbol> TopLevelTypeParams(TypeSymbol ret)
@@ -119,7 +165,8 @@ public sealed partial class TypeStore
     internal TypeSymbol Intrinsic(string name, TypeSymbol arg, TypeSymbol? arg2 = null)
     {
         _ = arg2;
-        if (arg.IsGeneric)
+        // a type written inside an interface carries the interface's `this` with it, which leaves nothing to wait for
+        if (arg.IsGeneric && !(arg.Kind == TypeKind.Object && arg.OuterTypeParameters.Count > 0 && arg.OuterTypeParameters.All(p => p.IsThisType)))
         {
             string key = "intr:" + name + ":" + arg.Id;
             if (!_intern.TryGetValue(key, out var d))
@@ -131,6 +178,12 @@ public sealed partial class TypeStore
             return d;
         }
 
+        return EvaluateIntrinsic(name, arg);
+    }
+
+    /// <summary>A utility type's answer for an argument, taken as it stands.</summary>
+    private TypeSymbol EvaluateIntrinsic(string name, TypeSymbol arg)
+    {
         switch (name)
         {
             case "Uppercase" or "Lowercase" or "Capitalize" or "Uncapitalize":
@@ -158,11 +211,16 @@ public sealed partial class TypeStore
         return Error;
     }
 
-    private static SignatureSymbol WithoutThis(SignatureSymbol s) => new()
+    private SignatureSymbol WithoutThis(SignatureSymbol s)
     {
-        TypeParameters = s.TypeParameters, Parameters = s.Parameters, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
-        Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType, CircularFallback = s.CircularFallback,
-    };
+        var bound = new SignatureSymbol
+        {
+            TypeParameters = s.TypeParameters, Parameters = s.Parameters, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
+            Doc = s.Doc, Span = s.Span, CircularFallback = s.CircularFallback,
+        };
+        bound.Defer(Universe, () => s.ReturnType);
+        return bound;
+    }
 
     private TypeSymbol Distribute(TypeSymbol arg, Func<TypeSymbol, TypeSymbol> f) => Union(Constituents(arg).Select(f));
 

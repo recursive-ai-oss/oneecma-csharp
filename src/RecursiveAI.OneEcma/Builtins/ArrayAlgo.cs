@@ -531,8 +531,10 @@ internal static class ArrayAlgo
     /// </summary>
     internal static bool ChainIndexFree(JsObject o)
     {
+        int links = 0;
         for (JsObject? p = o.Proto; p is not null; p = p.Proto)
         {
+            links++;
             if (p is JsArray pa)
             {
                 if (pa.Dense is null || pa.Count > 0)
@@ -551,6 +553,7 @@ internal static class ArrayAlgo
             }
         }
 
+        Agent.Links(links);
         return true;
     }
 
@@ -594,8 +597,10 @@ internal static class ArrayAlgo
         }
 
         var keys = new List<PropertyKey>();
+        int links = 0;
         for (JsObject? p = o.Proto; p is not null; p = p.Proto)
         {
+            Agent.Link(ref links);
             if (!IsOrdinaryLike(p))
             {
                 return false;

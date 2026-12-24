@@ -254,15 +254,22 @@ internal static partial class Builtins
         {
             Agent.Current.Tick();
             JsValue key;
+            JsException? abrupt = null;
             try
             {
                 key = Ops.Call(callback, default, [value, Ops.Num(k)]);
                 key = propertyKeys ? Ops.ToPropertyKey(key).ToValue() : OrderedTable.Canonicalize(key);
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt))
             {
-                Ops.IteratorCloseSilently(rec);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt is not null)
+                {
+                    Ops.IteratorCloseSilently(rec);
+                }
             }
 
             if (!byKey.TryGetValue(key, out KeyedGroup? g))
@@ -307,6 +314,7 @@ internal static partial class Builtins
         while (Ops.IteratorStepValue(rec, out JsValue next))
         {
             Agent.Current.Tick();
+            JsException? abrupt2 = null;
             try
             {
                 if (pairs)
@@ -325,10 +333,16 @@ internal static partial class Builtins
                     Ops.Call(adder, self, [next]);
                 }
             }
-            catch (JsException)
+            catch (Exception e) when (Unwind.Note(e, ref abrupt2))
             {
-                Ops.IteratorCloseSilently(rec);
-                throw;
+                throw; // the filter declines: never reached
+            }
+            finally
+            {
+                if (abrupt2 is not null)
+                {
+                    Ops.IteratorCloseSilently(rec);
+                }
             }
         }
 

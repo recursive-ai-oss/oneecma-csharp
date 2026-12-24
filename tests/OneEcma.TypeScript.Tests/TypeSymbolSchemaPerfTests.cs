@@ -234,7 +234,7 @@ public class TypeCheckPerformanceTests(Xunit.ITestOutputHelper output)
         }
 
         int lines = files.Values.Sum(f => f.Count(c => c == '\n'));
-        var host = new Checking.InMemoryModuleHost(files);
+        var host = new Checking.InMemoryModuleSources(files);
         ProgramChecker.Check(C.Universe, host, ["m5.ts"], cancellationToken: TestContext.Current.CancellationToken); // warm up
         var sw = Stopwatch.StartNew();
         var res = ProgramChecker.Check(C.Universe, host, files.Keys, cancellationToken: TestContext.Current.CancellationToken);

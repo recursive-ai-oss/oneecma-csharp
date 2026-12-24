@@ -215,7 +215,16 @@ internal static class HostCalls
             }
         }
 
-        return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(ag, rec, fn, site, t, a);
+        // A replay does not run the host's code, so the built-ins it calls are not numbered.
+        long calls = ag.NativeCalls;
+        try
+        {
+            return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(ag, rec, fn, site, t, a);
+        }
+        finally
+        {
+            ag.NativeCalls = calls;
+        }
     }
 
     private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
@@ -261,6 +270,8 @@ internal static class HostCalls
         rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
         rec.HostFnNotRerun = !site.Live;
+        JsException? thrown = null;
+        JsLimitException? passing = null;
         try
         {
             JsValue result = fn(t, a);
@@ -289,13 +300,11 @@ internal static class HostCalls
 
             return result;
         }
-        catch (JsException je)
+        catch (Exception je) when (Unwind.Note(je, ref thrown))
         {
-            rec.FlushDirty();
-            rec.WriteHostThrow(member, je);
-            throw;
+            throw; // the filter declines: never reached
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
+        catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
         {
             rec.FlushDirty();
             if (rec.ForceOpaque)
@@ -309,15 +318,26 @@ internal static class HostCalls
 
             throw HostErrors.FromException(e, member);
         }
-        catch (JsLimitException) when (ag.BudgetsUsed && !written)
+        catch (Exception e) when (ag.BudgetsUsed && !written && Unwind.Note(e, ref passing))
         {
-            // A limit passed through the host function. It only ended the run for this caller, so the replay runs the function again.
-            rec.FlushDirty();
-            rec.WriteOpaqueCall(member);
-            throw;
+            throw; // the filter declines: never reached
         }
         finally
         {
+            // A script error or a limit on its way out is written here and not in a catch block that throws it again (see Unwind).
+            if (thrown is not null)
+            {
+                rec.FlushDirty();
+                rec.WriteHostThrow(member, thrown);
+            }
+
+            if (passing is not null)
+            {
+                // A limit passed through the host function. It only ended the run for this caller, so the replay runs the function again.
+                rec.FlushDirty();
+                rec.WriteOpaqueCall(member);
+            }
+
             rec.CurrentCall = previous;
             List<Action>? deferred = rec.Deferred;
             if (top)

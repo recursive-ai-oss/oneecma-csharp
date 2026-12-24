@@ -1,20 +1,26 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
 /// <summary>
 /// Recursive-descent TypeScript parser producing the typed AST in Ast.cs. Never throws on bad input: problems become
-/// <see cref="Diagnostic"/>s with line:column, and the parser resynchronises so later errors are reported too.
+/// <see cref="TypeScriptDiagnostic"/>s with line:column, and the parser resynchronises so later errors are reported too.
 /// Out-of-scope constructs (conditional types with infer, mapped-type key remapping, template-literal types) get a TS9xxx
 /// diagnostic naming the construct; they are never silently misparsed.
 /// </summary>
+[Experimental("OETS_SYNTAX")]
 public sealed partial class Parser
 {
     private readonly SourceFile _file;
-    private readonly List<Diagnostic> _diags = [];
+    private readonly List<TypeScriptDiagnostic> _diags = [];
     private readonly HashSet<string> _refs = [];
     // out-of-scope diagnostics raised while speculating: kept if the speculation commits, dropped if it rolls back
-    private readonly List<Diagnostic> _pendingUnsupported = [];
+    // syntax the host is asked about once parsing is done; those met while trying a reading wait in the pending list
+    private readonly List<FeatureUse> _features = [];
+    private readonly List<FeatureUse> _pendingUnsupported = [];
+
+    private readonly record struct FeatureUse(LanguageFeature Feature, string Construct, SourceSpan Span);
     private readonly Lexer _lx;
     private Token _t;
     private int _prevEnd;
@@ -63,11 +69,8 @@ public sealed partial class Parser
     // how many more tokens may be read; only text that is read over and over again runs out
     private long _tokensLeft;
 
-    private readonly TypeScriptExtension _extension;
-
-    private Parser(SourceFile file, TypeScriptExtension extension)
+    private Parser(SourceFile file)
     {
-        _extension = extension;
         _file = file;
         _lx = new Lexer(file.Text, _diags);
         _t = _lx.Scan();
@@ -77,27 +80,50 @@ public sealed partial class Parser
     /// <summary>Parses a whole .ts file (module or script). Errors are in <see cref="SourceFileNode.Diagnostics"/>; <paramref name="extension"/> may reject syntax.</summary>
     public static SourceFileNode Parse(string path, string text, TypeScriptExtension? extension = null)
     {
-        if (!DeepSource.CanSwitch)
-        {
-            return ParseHere(path, text, extension, MaxNesting);
-        }
+        // the extension is host code, so it is read and asked on this thread only, never on the large one: the caller may hold
+        // a lock that it takes
+        extension ??= TypeScriptExtension.None;
+        IReadOnlyCollection<string> links = extension.LinkMarkers, transients = extension.TransientMarkers;
 
         // shallow source is read here; parsing changes nothing outside itself, so for the rest it can simply start again
-        try
+        Read? read = null;
+        if (DeepSource.CanSwitch)
         {
-            return ParseHere(path, text, extension, DeepSource.ShallowNesting);
-        }
-        catch (LargeStackNeededException)
-        {
+            try
+            {
+                read = ParseHere(path, text, DeepSource.ShallowNesting);
+            }
+            catch (LargeStackNeededException)
+            {
+            }
         }
 
-        return DeepSource.Run(() => ParseHere(path, text, extension, MaxNesting));
+        read ??= DeepSource.CanSwitch ? DeepSource.Run(() => ParseHere(path, text, MaxNesting)) : ParseHere(path, text, MaxNesting);
+        var (p, file, stmts) = read;
+        foreach (var use in p._features)
+        {
+            if (extension.RejectFeature(use.Feature, use.Construct, use.Span) is { } rejection)
+            {
+                p._diags.Add(new TypeScriptDiagnostic(rejection.Code, rejection.Message, use.Span));
+            }
+        }
+
+        // these walk the tree
+        bool tall = p._tallest > DeepSource.ShallowNesting;
+        if (tall && DeepSource.CanSwitch)
+        {
+            return DeepSource.Run(() => Finish(p, path, text, file, stmts, tall, links, transients));
+        }
+
+        return Finish(p, path, text, file, stmts, tall, links, transients);
     }
 
-    private static SourceFileNode ParseHere(string path, string text, TypeScriptExtension? extension, int limit)
+    private sealed record Read(Parser Parser, SourceFile File, List<Statement> Statements);
+
+    private static Read ParseHere(string path, string text, int limit)
     {
         var file = new SourceFile(path, text);
-        var p = new Parser(file, extension ?? TypeScriptExtension.None) { _ambient = SourceFileNode.IsDeclarationPath(path), _limit = limit };
+        var p = new Parser(file) { _ambient = SourceFileNode.IsDeclarationPath(path), _limit = limit };
         var stmts = new List<Statement>();
         try
         {
@@ -118,11 +144,11 @@ public sealed partial class Parser
             p._lastErrorPos = -1; // said even where another error already is: the rest of the file was not read
             if (p._tokensLeft < 0)
             {
-                p.Error("The code is too ambiguous to parse in reasonable time.", "TS9008");
+                p.Error("The code is too ambiguous to parse in reasonable time.", TypeScriptDiagnosticCodes.TooAmbiguousToParse);
             }
             else
             {
-                p.Error("The code is nested too deeply to parse.", "TS9001");
+                p.Error("The code is nested too deeply to parse.", TypeScriptDiagnosticCodes.TooDeeplyNested);
             }
         }
 
@@ -131,24 +157,18 @@ public sealed partial class Parser
             throw new LargeStackNeededException();
         }
 
-        // these walk the tree
-        bool tall = p._tallest > DeepSource.ShallowNesting;
-        if (tall && DeepSource.CanSwitch)
-        {
-            return DeepSource.Run(() => Finish(p, path, text, file, stmts, tall));
-        }
-
-        return Finish(p, path, text, file, stmts, tall);
+        return new Read(p, file, stmts);
     }
 
-    private static SourceFileNode Finish(Parser p, string path, string text, SourceFile file, List<Statement> stmts, bool tall)
+    private static SourceFileNode Finish(Parser p, string path, string text, SourceFile file, List<Statement> stmts, bool tall,
+        IReadOnlyCollection<string> links, IReadOnlyCollection<string> transients)
     {
         // the built-in declarations are not a user's source
         if (p._diags.Count == 0 && path is not ("lib" or "lib.dom"))
         {
             try
             {
-                p._diags.AddRange(GrammarChecks.Run(new SourceFileNode { File = file, Statements = stmts }, p._extension));
+                p._diags.AddRange(GrammarChecks.Run(new SourceFileNode { File = file, Statements = stmts }, links, transients));
             }
             catch (InsufficientExecutionStackException)
             {
@@ -164,7 +184,7 @@ public sealed partial class Parser
             }
             catch (InsufficientExecutionStackException)
             {
-                p.Error("The code is nested too deeply to parse.", "TS9001");
+                p.Error("The code is nested too deeply to parse.", TypeScriptDiagnosticCodes.TooDeeplyNested);
             }
         }
 
@@ -189,7 +209,11 @@ public sealed partial class Parser
             throw new InsufficientExecutionStackException();
         }
 
-        TokensRead++;
+        if ((++TokensRead & 255) == 0)
+        {
+            Types.CheckCancellation.Poll();
+        }
+
         _prevEnd = _t.End;
         _prevWasName = _t.Kind == TokenKind.Identifier && !Reserved.Contains(_t.Text);
         _t = _lx.Scan();
@@ -224,9 +248,9 @@ public sealed partial class Parser
         return t;
     }
 
-    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending, bool Ambient, bool PrevWasName, int Chain);
+    private readonly record struct Mark(LexerState Lx, Token T, int PrevEnd, int Diags, int LastErr, int Suppress, bool NoIn, bool Gen, bool AwaitKw, bool SpecFailed, int Pending, bool Ambient, bool PrevWasName, int Chain, int Features);
 
-    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count, _ambient, _prevWasName, _chain);
+    private Mark MarkState() => new(_lx.Save(), _t, _prevEnd, _diags.Count, _lastErrorPos, _suppress, _noIn, _inGenerator, _awaitKw, _specFailed, _pendingUnsupported.Count, _ambient, _prevWasName, _chain, _features.Count);
 
     private void Reset(Mark m)
     {
@@ -247,6 +271,11 @@ public sealed partial class Parser
         _ambient = m.Ambient;
         _specFailed = m.SpecFailed;
         _chain = m.Chain;
+        if (_features.Count > m.Features)
+        {
+            _features.RemoveRange(m.Features, _features.Count - m.Features);
+        }
+
         if (_pendingUnsupported.Count > m.Pending)
         {
             _pendingUnsupported.RemoveRange(m.Pending, _pendingUnsupported.Count - m.Pending);
@@ -280,7 +309,7 @@ public sealed partial class Parser
         _specFailed = m.SpecFailed;
         if (_suppress == 0 && _pendingUnsupported.Count > 0)
         {
-            _diags.AddRange(_pendingUnsupported);
+            _features.AddRange(_pendingUnsupported);
             _pendingUnsupported.Clear();
         }
 
@@ -319,28 +348,12 @@ public sealed partial class Parser
         }
 
         _lastErrorPos = span.Start;
-        _diags.Add(new Diagnostic(code, msg, span));
+        _diags.Add(new TypeScriptDiagnostic(code, msg, span));
     }
 
     /// <summary>A construct the front-end supports: an error only if the host rejects it.</summary>
-    private void Supported(LanguageFeature feature, string construct, SourceSpan span)
-    {
-        if (_extension.RejectFeature(feature, construct, span) is { } rejection)
-        {
-            AddFeatureDiagnostic(new Diagnostic(rejection.Code, rejection.Message, span));
-        }
-    }
-
-    private void AddFeatureDiagnostic(Diagnostic diagnostic)
-    {
-        if (_suppress > 0)
-        {
-            _pendingUnsupported.Add(diagnostic);
-            return;
-        }
-
-        _diags.Add(diagnostic);
-    }
+    private void Supported(LanguageFeature feature, string construct, SourceSpan span) =>
+        (_suppress > 0 ? _pendingUnsupported : _features).Add(new FeatureUse(feature, construct, span));
 
     private void Expect(string s)
     {

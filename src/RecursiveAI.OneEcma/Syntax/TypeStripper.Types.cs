@@ -28,7 +28,9 @@ internal sealed partial class TypeStripper
             _p++;
             bool saved = _heritage;
             _heritage = true;
+            Enter(); // `extends class extends ...` never passes through the expression parser, which counts the depth
             ParsePostfix();
+            _depth--;
             _heritage = saved;
         }
 

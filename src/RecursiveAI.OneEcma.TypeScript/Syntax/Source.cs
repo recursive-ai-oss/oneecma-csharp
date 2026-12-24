@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
 /// <summary>
@@ -13,18 +15,8 @@ public readonly record struct SourceSpan(int Start, int End, int Line, int Colum
     public override string ToString() => $"{Line}:{Column}";
 }
 
-/// <summary>How serious a diagnostic is.</summary>
-public enum Severity
-{
-    /// <summary>The code must not run.</summary>
-    Error,
-
-    /// <summary>Worth knowing; the code can run.</summary>
-    Warning,
-}
-
 /// <summary>A compile-time problem. Codes: TS1xxx syntax errors, TS9xxx out-of-scope constructs.</summary>
-public sealed record Diagnostic(string Code, string Message, SourceSpan Span, Severity Severity = Severity.Error)
+public sealed record TypeScriptDiagnostic(string Code, string Message, SourceSpan Span, Severity Severity = Severity.Error)
 {
     /// <summary>1-based line.</summary>
     public int Line => Span.Line;
@@ -37,6 +29,7 @@ public sealed record Diagnostic(string Code, string Message, SourceSpan Span, Se
 }
 
 /// <summary>Source text plus a line table for offset/line/column mapping.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SourceFile
 {
     private readonly List<int> _lineStarts = [0];

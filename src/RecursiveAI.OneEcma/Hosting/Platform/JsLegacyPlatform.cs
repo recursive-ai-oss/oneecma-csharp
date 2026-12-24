@@ -251,16 +251,109 @@ internal sealed class JsLegacyHostObject : JsHostObject
             return true;
         }
 
-        for (JsObject? p = GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
+        // A prototype's own answer can walk its chain in turn, as a proxy's does, so this can nest.
+        Agent? agent = Agent.CurrentOrNull;
+        agent?.Descend();
+        try
         {
-            if (p is not JsNamedPropertiesObject && p.GetOwnProperty(name, out _))
+            return !HeldBelow(GetPrototypeOf(), name, agent);
+        }
+        finally
+        {
+            agent?.Ascend();
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="name"/> is an own property of <paramref name="start"/> or of an object behind it, named properties objects
+    /// aside: the walk of the named property visibility algorithm (3.9.7). Each step is charged as work, so that fuel, the clock and
+    /// cancellation reach it whatever the chain is made of.
+    /// </summary>
+    /// <remarks>
+    /// A platform object that supports the name is never asked whether the name is visible on it. It either has the property or does not show
+    /// it because something further down has it, and both answer this walk. Asking would walk the rest of the chain once here and once more
+    /// when this walk goes on, which doubles the work with every such object.
+    /// </remarks>
+    internal static bool HeldBelow(JsObject? start, string name, Agent? agent)
+    {
+        bool quiet = agent is not null && !Bills(agent);
+        for (JsObject? p = start; p is not null; p = p.GetPrototypeOf())
+        {
+            Step(agent);
+
+            // Proxies, window proxies and the objects with named properties all override [[Get]]; the rest answer for themselves.
+            if (!p.OverridesGet)
             {
-                return false;
+                if (p.GetOwnProperty(name, out _))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (p is JsNamedPropertiesObject)
+            {
+                continue;
+            }
+
+            // A proxy may answer with script, which a report must not run; the name then counts as hidden.
+            if (quiet && p is ProxyObject)
+            {
+                return true;
+            }
+
+            if (Forwarded(p, agent) is JsLegacyHostObject { _named: true } below && !(below._indexed && PropertyKey.TryParseIndex(name, out _)))
+            {
+                if (below.SupportedName(name) || below.HasOrdinaryOwn(name))
+                {
+                    return true;
+                }
+            }
+            else if (p.GetOwnProperty(name, out _))
+            {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
+
+    // The object that answers both [[GetOwnProperty]] and [[GetPrototypeOf]] for <paramref name="o"/> with no script of its own in between:
+    // a window proxy's window, the target of a proxy without traps for the two, or else the object itself.
+    private static JsObject Forwarded(JsObject o, Agent? agent)
+    {
+        while (true)
+        {
+            if (o is JsWindowProxy window)
+            {
+                o = window.Window;
+            }
+            else if (o is ProxyObject proxy && proxy.TryForwardWalk(agent, out JsObject? target))
+            {
+                o = target;
+            }
+            else
+            {
+                return o;
+            }
+
+            Step(agent);
+        }
+    }
+
+    // What a report or the tracer of a replay reads is no part of the run and costs it nothing: a replay must spend what the run spent.
+    internal static void Step(Agent? agent, int units = 1)
+    {
+        if (agent is not null && Bills(agent))
+        {
+            agent.Charge(units);
+        }
+    }
+
+    private static bool Bills(Agent agent) => agent is { Diagnosing: false, Observing: 0 };
+
+    private bool HasOrdinaryOwn(string name) => base.GetOwnProperty(name, out _);
 
     /// <summary>LegacyPlatformObjectGetOwnProperty (3.9.7).</summary>
     private bool LegacyGetOwn(PropertyKey key, bool ignoreNamed, out PropertyDescriptor desc)
@@ -341,7 +434,17 @@ internal sealed class JsLegacyHostObject : JsHostObject
             JsObject? parent = GetPrototypeOf();
             if (parent is not null)
             {
-                return parent.Set(key, value, receiver);
+                // The parent may be another platform object, and so on up a chain of any length.
+                Agent? agent = Agent.CurrentOrNull;
+                agent?.Descend();
+                try
+                {
+                    return parent.Set(key, value, receiver);
+                }
+                finally
+                {
+                    agent?.Ascend();
+                }
             }
 
             own = PropertyDescriptor.Data(default, PropFlags.Default);
@@ -459,7 +562,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
             {
                 var indices = new List<uint>();
                 Handler.GetSupportedIndices(this, indices);
-                Agent.CurrentOrNull?.Charge(indices.Count >> 3);
+                Step(Agent.CurrentOrNull, indices.Count >> 3);
                 foreach (uint i in indices)
                 {
                     keys.Add(new PropertyKey(Ops.NumberToStr(i)));
@@ -470,7 +573,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
             {
                 var names = new List<string>();
                 Handler.GetSupportedNames(this, names);
-                Agent.CurrentOrNull?.Charge(names.Count >> 3);
+                Step(Agent.CurrentOrNull, names.Count >> 3);
                 foreach (string n in names)
                 {
                     if (NamedVisible(n))
@@ -549,16 +652,10 @@ internal sealed class JsNamedPropertiesObject : JsObject
             return true;
         }
 
-        for (JsObject? p = self.GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
-        {
-            if (p is not JsNamedPropertiesObject && p.GetOwnProperty(name, out _))
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return !JsLegacyHostObject.HeldBelow(self.GetPrototypeOf(), name, Agent.CurrentOrNull);
     }
+
+    internal override bool WalksOn(PropertyKey key) => true;
 
     internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value)
     {

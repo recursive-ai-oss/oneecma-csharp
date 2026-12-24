@@ -207,7 +207,7 @@ internal sealed partial class Lowerer
 
     private Es.Expression EntityName(Expression reference)
     {
-        DeepSource.Check();
+        Descend(reference);
         return reference is QualifiedName q
             ? F.MemberExpression(EntityName(q.Left), F.Identifier(q.Right.Name, Sp(q.Right)), false, false, Sp(q))
             : Lower(reference);

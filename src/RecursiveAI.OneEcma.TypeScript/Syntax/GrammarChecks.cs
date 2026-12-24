@@ -13,21 +13,23 @@ internal sealed class GrammarChecks
     private readonly record struct Context(bool Ambient, bool InFunction, bool Async, bool InLoop, bool InSwitch, int Labels, int FunctionLabels, bool OuterTargets, bool TopLevel);
 
     private readonly SourceFileNode _file;
-    private readonly TypeScriptExtension _extension;
-    private readonly List<Diagnostic> _diagnostics = [];
+    private readonly IReadOnlyCollection<string> _links;
+    private readonly IReadOnlyCollection<string> _transients;
+    private readonly List<TypeScriptDiagnostic> _diagnostics = [];
     private readonly List<Label> _labels = [];
     private readonly bool _isModule;
 
-    private GrammarChecks(SourceFileNode file, TypeScriptExtension extension)
+    private GrammarChecks(SourceFileNode file, IReadOnlyCollection<string> links, IReadOnlyCollection<string> transients)
     {
         _file = file;
-        _extension = extension;
+        _links = links;
+        _transients = transients;
         _isModule = file.Statements.Any(s => s is ImportDeclaration or ExportNamedDeclaration or ExportAllDeclaration or ExportDefaultExpression or ExportAssignment || s is Declaration { IsExported: true });
     }
 
-    public static List<Diagnostic> Run(SourceFileNode file, TypeScriptExtension extension)
+    public static List<TypeScriptDiagnostic> Run(SourceFileNode file, IReadOnlyCollection<string> links, IReadOnlyCollection<string> transients)
     {
-        var checks = new GrammarChecks(file, extension);
+        var checks = new GrammarChecks(file, links, transients);
         var context = new Context(SourceFileNode.IsDeclarationPath(file.File.Path), false, false, false, false, 0, 0, false, true);
         foreach (var s in file.Statements)
         {
@@ -37,7 +39,7 @@ internal sealed class GrammarChecks
         return checks._diagnostics;
     }
 
-    private void Report(string code, string message, Node at) => _diagnostics.Add(new Diagnostic(code, message, at.Span));
+    private void Report(string code, string message, Node at) => _diagnostics.Add(new TypeScriptDiagnostic(code, message, at.Span));
 
     private static bool IsUseStrictReserved(string name) =>
         name is "implements" or "interface" or "let" or "package" or "private" or "protected" or "public" or "static" or "yield";
@@ -530,7 +532,7 @@ internal sealed class GrammarChecks
             // a host's documentation markers are not applied at run time, so they may sit on any declaration
             var expression = d.Expression;
             string? name = expression switch { Identifier id => id.Name, CallExpression { Callee: Identifier id } => id.Name, _ => null };
-            if (name is null || !(_extension.LinkMarkers.Contains(name) || _extension.TransientMarkers.Contains(name)))
+            if (name is null || !(_links.Contains(name) || _transients.Contains(name)))
             {
                 Report("TS1206", "Decorators are not valid here.", d);
             }

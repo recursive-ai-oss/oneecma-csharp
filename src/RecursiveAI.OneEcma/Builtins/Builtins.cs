@@ -377,6 +377,7 @@ internal static partial class Builtins
             IteratorRecord rec = Ops.GetIterator(A(a, 0));
             while (Ops.IteratorStepValue(rec, out JsValue e))
             {
+                JsException? abrupt = null;
                 try
                 {
                     if (e.Ref is not JsObject eo)
@@ -389,10 +390,16 @@ internal static partial class Builtins
                     JsValue ev = eo.Get("1");
                     o.CreateDataPropertyOrThrow(Ops.ToPropertyKey(ek), ev);
                 }
-                catch (JsException)
+                catch (Exception failure) when (Unwind.Note(failure, ref abrupt))
                 {
-                    Ops.IteratorCloseSilently(rec);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt is not null)
+                    {
+                        Ops.IteratorCloseSilently(rec);
+                    }
                 }
             }
 
@@ -412,8 +419,10 @@ internal static partial class Builtins
             }
 
             JsObject o = Ops.ToObject(t);
+            int links = 0;
             for (JsObject? p = v.GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
             {
+                Agent.Link(ref links);
                 if (ReferenceEquals(p, o))
                 {
                     return JsValue.True;
@@ -471,8 +480,10 @@ internal static partial class Builtins
     {
         JsObject o = Ops.ToObject(t);
         PropertyKey k = Ops.ToPropertyKey(key);
+        int links = 0;
         for (JsObject? p = o; p is not null; p = p.GetPrototypeOf())
         {
+            Agent.Link(ref links);
             if (p.GetOwnProperty(k, out PropertyDescriptor d))
             {
                 return d.IsAccessor ? (getter ? d.Get : d.Set) : default;
@@ -733,7 +744,8 @@ internal static partial class Builtins
 
             bound.DefineDirect("length", JsValue.FromNumber(len), PropFlags.Configurable);
             JsValue nv = target.Get("name");
-            bound.DefineDirect("name", Ops.Str("bound " + (nv.IsString ? nv.AsString : string.Empty)), PropFlags.Configurable);
+            // Joined as a rope: a name per link of a chain of bound functions, each written out, would take memory quadratic in its length.
+            bound.DefineDirect("name", Ops.Concat(Ops.Str("bound "), nv.IsString ? nv : Ops.Str(string.Empty)), PropFlags.Configurable);
             return JsValue.FromObject(bound);
         });
         r.Method(proto, "toString", 0, (t, a, nt) =>

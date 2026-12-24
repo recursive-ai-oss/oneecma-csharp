@@ -3,7 +3,7 @@ using RecursiveAI.OneEcma.TypeScript.Syntax;
 
 namespace RecursiveAI.OneEcma.TypeScript.Types;
 
-public sealed partial class TypeStore
+internal sealed partial class TypeStore
 {
     private sealed class RelCtx
     {
@@ -17,7 +17,7 @@ public sealed partial class TypeStore
 
     /// <summary>
     /// Hard cap on relation steps for one top-level question (assignable / comparable). Instantiating generic signatures creates fresh types at every level, so the
-    /// recursion guard by type id can miss a cycle and the work grows without bound; the cap turns that into a diagnostic (TS9002) instead of a hang and an out-of-memory host.
+    /// recursion guard by type id can miss a cycle and the work grows without bound; the cap turns that into a diagnostic (OETS0004) instead of a hang and an out-of-memory host.
     /// Real programs stay orders of magnitude below it.
     /// </summary>
     internal const int RelationStepLimit = 200_000;
@@ -95,6 +95,7 @@ public sealed partial class TypeStore
     private bool Rel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
         if (ReferenceEquals(s, t) || s.IsError || t.IsError)
         {
             return true;
@@ -614,6 +615,12 @@ public sealed partial class TypeStore
                             && Rel(Substitute(sm.Template, new TypeMapper([sm.Parameter], [m.Parameter])), m.Template, c, cmp);
                     }
 
+                    // nothing is missing from `{}` where every property may be
+                    if (m.OptionalModifier is "?" or "+?" && s.Kind == TypeKind.Object && !s.IsFunction && s.StringIndex is null && s.NumberIndex is null && AllMembersOf(s).Count == 0)
+                    {
+                        return true;
+                    }
+
                     // `{ [K in C]: X[K] }` is a part of X: anything that is an X fits it
                     return m.Template.Kind == TypeKind.IndexedAccess && ReferenceEquals(m.Template.Index, m.Parameter)
                         && Rel(s, m.Template.Operand!, c, cmp);
@@ -745,19 +752,20 @@ public sealed partial class TypeStore
 
         if (t.StringIndex is { } tsi)
         {
-            if (sAp.StringIndex is { } ssi)
+            if ((sAp.StringIndex ?? (sAp.Kind == TypeKind.Intersection ? sAp.Types.Select(x => x.StringIndex).FirstOrDefault(x => x is not null) : null)) is { } ssi)
             {
                 if (!Rel(ssi.ValueType, tsi.ValueType, c, cmp))
                 {
                     return false;
                 }
             }
-            else if (sAp.Kind == TypeKind.Object && !sAp.IsStaticSide)
+            else if (sAp.Kind == TypeKind.Object && (!sAp.IsStaticSide || sAp.InstanceType is { Kind: TypeKind.Enum }))
             {
                 // a member named by a symbol has no string key for the signature to cover
                 foreach (var m in AllMembers(sAp).Values.Where(m => !m.Name.StartsWith("@@", StringComparison.Ordinal)))
                 {
-                    if (!Rel(m.IsOptional ? Union(m.Type, Undefined) : m.Type, tsi.ValueType, c, cmp))
+                    // an optional property may be left out, which an index signature allows: only what it holds when present counts
+                    if (!Rel(m.Type, tsi.ValueType, c, cmp))
                     {
                         return false;
                     }
@@ -793,7 +801,7 @@ public sealed partial class TypeStore
                     return false;
                 }
             }
-            else if (sAp.Kind == TypeKind.Object && !sAp.IsStaticSide)
+            else if (sAp.Kind == TypeKind.Object && (!sAp.IsStaticSide || sAp.InstanceType is { Kind: TypeKind.Enum }))
             {
                 foreach (var m in AllMembers(sAp).Values.Where(m => m.Name.Length > 0 && m.Name.All(char.IsAsciiDigit)))
                 {
@@ -1047,16 +1055,18 @@ public sealed partial class TypeStore
             parameters.Add(new ParameterSymbol(e.Name ?? $"{s.Parameters[^1].Name}_{i}", type, e.IsOptional, rest));
         }
 
-        return new SignatureSymbol
+        var spread = new SignatureSymbol
         {
             TypeParameters = s.TypeParameters, Parameters = parameters, ThisType = s.ThisType, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync,
-            Doc = s.Doc, Span = s.Span, ReturnThunk = () => s.ReturnType, CircularFallback = s.CircularFallback,
+            Doc = s.Doc, Span = s.Span, CircularFallback = s.CircularFallback,
         };
+        spread.Defer(Universe, () => s.ReturnType);
+        return spread;
     }
 }
 
-/// <summary>A relation between two types took more steps than <see cref="TypeStore.RelationStepLimit"/>. The checker reports it as TS9002 on the statement.</summary>
-public sealed class RelationBudgetException : InvalidOperationException
+/// <summary>A relation between two types took more steps than <see cref="TypeStore.RelationStepLimit"/>. The checker reports it as OETS0004 on the statement.</summary>
+internal sealed class RelationBudgetException : InvalidOperationException
 {
     /// <summary>Creates the exception with its message.</summary>
     public RelationBudgetException(string source, string target)

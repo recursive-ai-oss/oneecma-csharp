@@ -46,7 +46,7 @@ public class ParseOutsideGateTests
                 // the entry is only the way to the module that pauses, so imports are covered too
                 var files = new Dictionary<string, string> { ["main.ts"] = "import './colour';", ["colour.ts"] = "export " + Source };
                 succeeded = program
-                    ? ProgramChecker.Check(universe, new Checking.InMemoryModuleHost(files), ["main.ts"], cancellationToken: token).Diagnostics.Count == 0
+                    ? ProgramChecker.Check(universe, new Checking.InMemoryModuleSources(files), ["main.ts"], cancellationToken: token).Diagnostics.Count == 0
                     : new ReplEnvironment(universe).CheckCell(Source, cancellationToken: token).Success;
             }
             catch (Exception e)

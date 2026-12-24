@@ -624,6 +624,7 @@ internal static partial class Vm
                         }
 
                         JsValue r;
+                        JsException? abrupt = null;
                         try
                         {
                             r = Ops.Call(st[sp - 1], JsValue.FromObject(it));
@@ -642,10 +643,16 @@ internal static partial class Vm
                                 st[sp++] = ro.Get("value");
                             }
                         }
-                        catch (JsException)
+                        catch (Exception e) when (Unwind.Note(e, ref abrupt))
                         {
-                            st[ins.A] = JsValue.True;
-                            throw;
+                            throw; // the filter declines: never reached
+                        }
+                        finally
+                        {
+                            if (abrupt is not null)
+                            {
+                                st[ins.A] = JsValue.True;
+                            }
                         }
 
                         break;

@@ -19,12 +19,16 @@ public class LoweringTests
         var (engine, env) = repl ?? NewRepl();
         var cell = env.CheckCell(src, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, "typecheck failed:\n" + string.Join("\n", cell.Diagnostics) + "\n" + src);
-        var lowered = TsLowering.LowerCell(cell);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = true });
         var promise = engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken);
         var value = engine.Await(promise);
         env.Commit(cell);
         return value.ToString();
     }
+
+    [Fact]
+    public void An_instantiation_expression_runs_as_the_value_it_names() =>
+        Assert.Equal("2,u", Run("const S = Set<number>; const id = <T,>(x: T) => x; const s = id<string>; `${new S([1, 2]).size},${s('u')}`"));
 
     // class.ts is not here: it reads a private member through `as any`, which lowering rejects at run time on purpose (own test below).
     public static IEnumerable<object[]> RunFiles() =>
@@ -168,12 +172,22 @@ public class LoweringTests
         var (engine, env) = NewRepl();
         var cell = env.CheckCell("const a = 1;\nconst b = 2;\n\nfunction boom(): never {\n  throw new Error('bad');\n}\nboom();", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success);
-        var lowered = TsLowering.LowerCell(cell);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
         var p = engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken);
         var promise = engine.MainRealm.AsPromise(p)!;
         Assert.Equal(JsPromiseState.Rejected, promise.State);
         Assert.True(JsRealm.TryGetErrorPosition(promise.Result, out var frame));
         Assert.Equal(5, frame.Position.Line);
+    }
+
+    [Fact]
+    public void Without_being_asked_lowering_enforces_no_access_at_run_time()
+    {
+        var (engine, env) = NewRepl();
+        var cell = env.CheckCell("class Vault { private secret = 7; } const a: any = new Vault(); a.secret", cancellationToken: TestContext.Current.CancellationToken);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
+        var promise = engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken);
+        Assert.Equal("7", engine.Await(promise, TestContext.Current.CancellationToken).ToString());
     }
 
     [Fact]
@@ -195,7 +209,7 @@ public class LoweringTests
         var (engine, env) = NewRepl();
         var cell = env.CheckCell("globalThis.touched = 1;\nconst n: number = 'x';", cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(cell.Success);
-        Assert.Throws<InvalidOperationException>(() => TsLowering.LowerCell(cell));
+        Assert.Throws<InvalidOperationException>(() => TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false }));
         Assert.True(engine.MainRealm.Get(engine.MainRealm.Global, "touched").IsUndefined);
     }
 
@@ -207,13 +221,13 @@ public class LoweringTests
             ["lib/math.ts"] = "export const PI2 = 6; export function sq(n: number): number { return n * n; } export default class Acc { total = 0; add(n: number) { this.total += n; return this; } }",
             ["lib/use.ts"] = "import Acc, { sq, PI2 } from './math'; import type { } from './math'; export const out = new Acc().add(sq(3)).add(PI2).total;",
         };
-        var host = new RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleHost(files);
+        var host = new RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleSources(files);
         var result = ProgramChecker.Check(C.Universe, host, files.Keys, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         var es = new RecursiveAI.OneEcma.InMemoryModuleHost();
         foreach (var (path, module) in result.Modules)
         {
-            var l = TsLowering.LowerModule(module, host);
+            var l = TsLowering.LowerModule(module, new LoweringOptions { EnforceAccess = false, Modules = host });
             es.Add(path, l.Program, l.Source);
         }
 
@@ -221,7 +235,7 @@ public class LoweringTests
         LoweringRuntime.Install(engine.MainRealm);
         var cell = C.Repl(host: host).CheckCell("import { out } from './lib/use'; out", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
-        var lowered = TsLowering.LowerCell(cell, host);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false, Modules = host });
         var v = engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
         Assert.Equal("15", v.ToString());
     }

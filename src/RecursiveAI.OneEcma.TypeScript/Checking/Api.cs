@@ -4,6 +4,12 @@ using RecursiveAI.OneEcma.TypeScript.Types;
 namespace RecursiveAI.OneEcma.TypeScript.Checking;
 
 /// <summary>Resolves types only the host knows at check time, for example of objects loaded from its database.</summary>
+/// <remarks>
+/// It is asked while a cell or program is checked, on the thread that called for the check or on a helper thread for deeply
+/// nested source. It can be asked again when a later first read of a type has a function body left to infer, on the reading thread. In each
+/// case that thread holds the universe's scope, so the provider may enter it. Checks in one universe take turns, but a provider
+/// shared between universes may be called from several threads at once.
+/// </remarks>
 public interface ISymbolProvider
 {
     /// <summary>Type of a global the checked code does not declare, or null.</summary>
@@ -27,7 +33,7 @@ public interface ISymbolProvider
 /// Where imported modules come from: files, a database, or anything else that has source text by path. A program check
 /// reads the modules it imports before it locks the universe, so a host shared between threads must allow that.
 /// </summary>
-public interface IModuleHost
+public interface IModuleSources
 {
     /// <summary>Resolves an import <c>specifier</c> written in the module at <c>fromPath</c> to a module path.</summary>
     bool TryResolve(string fromPath, string specifier, out string resolvedPath);
@@ -40,14 +46,14 @@ public interface IModuleHost
 /// Module host over an in-memory map of path to source text. A relative specifier resolves against the importing module's path; the
 /// files tried are those of <see cref="TypeScriptPaths.Candidates"/>, then the extra extensions.
 /// </summary>
-public sealed class InMemoryModuleHost : IModuleHost
+public sealed class InMemoryModuleSources : IModuleSources
 {
     private readonly IReadOnlyDictionary<string, string> _files;
 
     private readonly string[] _extraExtensions;
 
     /// <summary>Creates a host over <paramref name="files"/> (path to source). A relative import may also resolve by adding one of <paramref name="extraExtensions"/>.</summary>
-    public InMemoryModuleHost(IReadOnlyDictionary<string, string> files, params string[] extraExtensions)
+    public InMemoryModuleSources(IReadOnlyDictionary<string, string> files, params string[] extraExtensions)
     {
         _files = files;
         _extraExtensions = extraExtensions;
@@ -104,20 +110,23 @@ public sealed class InMemoryModuleHost : IModuleHost
 /// <summary>A diagnostic and the module it is in.</summary>
 /// <param name="Path">Module path.</param>
 /// <param name="Diagnostic">The diagnostic.</param>
-public sealed record FileDiagnostic(string Path, Diagnostic Diagnostic)
+public sealed record FileDiagnostic(string Path, TypeScriptDiagnostic Diagnostic)
 {
     /// <summary>The path, position, code and message on one line.</summary>
     public override string ToString() => $"{Path}:{Diagnostic}";
 }
 
-/// <summary>The built-in lib and the shared type store. Create one and reuse it for every check (it is not thread-safe).</summary>
+/// <summary>
+/// The built-in lib and the shared type store. Create one and reuse it for every check. Checks in one universe take turns, and
+/// its types may be read from any thread (see <see cref="EnterScope"/>).
+/// </summary>
 public sealed class TypeUniverse
 {
     /// <summary>Parses and binds the built-in library plus the declarations of <paramref name="extension"/> (null for plain TypeScript).</summary>
     public TypeUniverse(TypeScriptExtension? extension = null)
     {
         Extension = extension ?? TypeScriptExtension.None;
-        Store = new TypeStore();
+        Store = new TypeStore(this);
         var session = new CheckSession(this, null, null);
         // a part the host adds to must be parsed with its additions, so that the two declarations merge
         string added = HostLibSource.For(Extension.HostApis) + "\n" + Extension.GlobalDeclarations;
@@ -149,6 +158,8 @@ public sealed class TypeUniverse
     /// <summary>A part of the library in a module of its own, parsed and bound on first use.</summary>
     private Lazy<ModuleChecker> LibModule(string path, string source) => new(() =>
     {
+        // part of the library every check shares: the first to need it reads all of it, cancelled or not
+        using var hold = CheckCancellation.Hold();
         var file = Parser.Parse(path, source);
         if (file.Diagnostics.Count > 0)
         {
@@ -158,7 +169,7 @@ public sealed class TypeUniverse
         var checker = new ModuleChecker(new CheckSession(this, null, null), file, path, isLib: true, isCell: false);
         checker.Bind(GlobalScope);
         return checker;
-    }, LazyThreadSafetyMode.None);
+    }, LazyThreadSafetyMode.PublicationOnly);
 
     /// <summary>A library namespace, seen as a module's exports are by <c>import * as name</c>.</summary>
     private void DeclareNamespace(string name, string path, string source)
@@ -191,11 +202,184 @@ public sealed class TypeUniverse
     /// </summary>
     public IReadOnlyList<string> BuiltInValueNames { get; }
 
-    /// <summary>Creates and relates the types of this universe.</summary>
-    public TypeStore Store { get; }
+    internal TypeStore Store { get; }
 
-    /// <summary>Entry points lock this: a universe (type store and lib) is not safe for concurrent use.</summary>
-    public object Gate { get; } = new();
+    private readonly Lock _gate = new();
+
+    private int _depth;
+
+    // How many times the lock has been let go. A part of a symbol built on first read is stamped with the number of the hold that
+    // built it, and may be read without the lock once that hold has ended: nothing half built is ever visible to another thread.
+    private long _ended;
+
+    // set on a helper thread that works for a thread which holds the lock and waits for it
+    [ThreadStatic]
+    private static TypeUniverse? t_lent;
+
+    private bool IsHeld => _gate.IsHeldByCurrentThread || t_lent == this;
+
+    /// <summary>
+    /// Enters the universe's lock until the result is disposed: <c>using (universe.EnterScope()) { ... }</c>. It is reentrant, and
+    /// it belongs to the thread, so it cannot be held across an <c>await</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Types may be read from any thread without the scope, also while other threads check in the universe: <see cref="TypeSymbol"/>,
+    /// <see cref="MemberSymbol"/> and <see cref="SignatureSymbol"/>, <see cref="TypePrinter"/>, JSON Schema generation,
+    /// <see cref="CheckedModule"/> and <see cref="CellResult"/>. Parts of a type are built when first read; that first read takes
+    /// the lock, so it waits while another thread holds it, and a read of a part that is already built takes no lock.
+    /// Hold the scope to keep other threads from checking or declaring between several reads, for example between two looks at
+    /// the bindings of a <see cref="ReplEnvironment"/>. The calls on one <see cref="ReplEnvironment"/> or one script runner must
+    /// still not overlap, except the reads of its bindings.
+    /// </para>
+    /// <para>
+    /// Do not hold the scope around a check or a lowering: it then stays on your thread, with only that thread's stack for deeply
+    /// nested source.
+    /// </para>
+    /// <para>
+    /// A callback (extension, module host, symbol provider, call site resolver) may enter the scope and read types. It arrives
+    /// either on the thread that made the call (a first read included) or on a helper thread that already holds the scope. It must
+    /// not wait for another thread that reads or checks in the universe. Locks of the host's own do not follow to the helper
+    /// thread, so a callback must not take one that is held around a call into this package or around a first read of a type.
+    /// </para>
+    /// </remarks>
+    public UniverseScope EnterScope()
+    {
+        Enter();
+        return new UniverseScope(this);
+    }
+
+    /// <summary>The scope of a symbol that may belong to no universe: a host made it, with nothing left to build.</summary>
+    internal static UniverseScope EnterScopeOfAny(TypeUniverse? universe) => universe is null ? default : universe.EnterScope();
+
+    private void Enter()
+    {
+        if (t_lent != this)
+        {
+            _gate.Enter();
+        }
+
+        _depth++;
+    }
+
+    internal void Exit()
+    {
+        if (!IsHeld)
+        {
+            throw new SynchronizationLockException("The universe's scope was left by a thread that does not hold it.");
+        }
+
+        if (--_depth == 0)
+        {
+            Volatile.Write(ref _ended, _ended + 1);
+        }
+
+        if (t_lent != this)
+        {
+            _gate.Exit();
+        }
+    }
+
+    /// <summary>The stamp of a part that is not built.</summary>
+    internal const long NotBuilt = long.MaxValue;
+
+    /// <summary>The stamp for a part being built now. Call with the lock held.</summary>
+    internal long Hold => _ended + 1;
+
+    /// <summary>Whether a part with this stamp may be read without the lock.</summary>
+    internal bool Visible(long stamp) => stamp <= Volatile.Read(ref _ended);
+
+    /// <summary>
+    /// <see cref="DeepSource.Retry"/> for work that takes this lock: a caller that holds it lends it to the large thread, which
+    /// would otherwise wait for the caller forever.
+    /// </summary>
+    internal T Retry<T>(Func<T> work)
+    {
+        try
+        {
+            return work();
+        }
+        catch (InsufficientExecutionStackException) when (DeepSource.CanSwitch)
+        {
+            if (!IsHeld)
+            {
+                return DeepSource.Run(work);
+            }
+
+            return DeepSource.Run(() =>
+            {
+                t_lent = this;
+                try
+                {
+                    return work();
+                }
+                finally
+                {
+                    t_lent = null;
+                }
+            });
+        }
+    }
+
+    /// <summary>The <c>any</c> type.</summary>
+    public TypeSymbol Any => Store.Any;
+
+    /// <summary>The <c>unknown</c> type.</summary>
+    public TypeSymbol Unknown => Store.Unknown;
+
+    /// <summary>The <c>never</c> type.</summary>
+    public TypeSymbol Never => Store.Never;
+
+    /// <summary>The <c>void</c> type.</summary>
+    public TypeSymbol Void => Store.Void;
+
+    /// <summary>The <c>undefined</c> type.</summary>
+    public TypeSymbol Undefined => Store.Undefined;
+
+    /// <summary>The <c>null</c> type.</summary>
+    public TypeSymbol Null => Store.Null;
+
+    /// <summary>The <c>string</c> type, not the interface <c>String</c> that <see cref="GlobalType"/> gives.</summary>
+    public TypeSymbol String => Store.String;
+
+    /// <summary>The <c>number</c> type, not the interface <c>Number</c> that <see cref="GlobalType"/> gives.</summary>
+    public TypeSymbol Number => Store.Number;
+
+    /// <summary>The <c>boolean</c> type, which is the union <c>false | true</c>.</summary>
+    public TypeSymbol Boolean => Store.Boolean;
+
+    /// <summary>The <c>bigint</c> type.</summary>
+    public TypeSymbol BigInt => Store.BigInt;
+
+    /// <summary>The <c>symbol</c> type.</summary>
+    public TypeSymbol Symbol => Store.Symbol;
+
+    /// <summary>The <c>object</c> type.</summary>
+    public TypeSymbol NonPrimitive => Store.NonPrimitive;
+
+
+    /// <summary>
+    /// The property <paramref name="name"/> of <paramref name="type"/>: its own, inherited, of its apparent type (a string's
+    /// <c>length</c>) or combined from the parts of a union or intersection. Access rules are not applied. Null when there is none.
+    /// </summary>
+    public MemberSymbol? FindProperty(TypeSymbol type, string name)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(name);
+        using var scope = EnterScope();
+        return Store.FindProperty(type, name);
+    }
+
+    /// <summary>
+    /// A distinct type object with the same members and declaration as <paramref name="type"/> (a class or interface instance
+    /// type), keeping its generic arguments, so a host can tell one live receiver from another during member lookup.
+    /// </summary>
+    public TypeSymbol InstanceView(TypeSymbol type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        using var scope = EnterScope();
+        return Store.InstanceView(type);
+    }
 
     // set once deeply nested source has been seen: any later check can reach its types
     private volatile bool _needsLargeStack;
@@ -203,26 +387,22 @@ public sealed class TypeUniverse
     internal void Saw(SourceFileNode file) => _needsLargeStack |= file.NeedsLargeStack;
 
     /// <summary>
-    /// Runs <paramref name="work"/> holding the gate, on a thread with a large stack when the source or this one calls for it. The
-    /// switch comes before the gate is taken, since the lock belongs to a thread; a caller that already holds it stays put.
+    /// Runs <paramref name="work"/> holding the lock, on a thread with a large stack when the source or this one calls for it. The
+    /// switch comes before the lock is taken, since the lock belongs to a thread; a caller that already holds it stays put.
     /// </summary>
     internal T Locked<T>(Func<T> work, bool deep = false)
     {
-        if (DeepSource.CanSwitch && !Monitor.IsEntered(Gate) && (deep || _needsLargeStack || !DeepSource.HasRoom()))
+        if (DeepSource.CanSwitch && !IsHeld && (deep || _needsLargeStack || !DeepSource.HasRoom()))
         {
             return DeepSource.Run(() =>
             {
-                lock (Gate)
-                {
-                    return work();
-                }
+                using var scope = EnterScope();
+                return work();
             });
         }
 
-        lock (Gate)
-        {
-            return work();
-        }
+        using var held = EnterScope();
+        return work();
     }
 
     internal ModuleChecker Lib { get; }
@@ -255,13 +435,30 @@ public sealed class TypeUniverse
     /// <summary>Adds a host global visible to every module and cell (for example `print`).</summary>
     public void DefineGlobal(string name, TypeSymbol type, bool isConst = true)
     {
+        using var scope = EnterScope();
         var sym = new Sym(name, SymKind.Global, null) { HasValue = true, IsConst = isConst };
         sym.SetValueType(type);
         GlobalScope.Symbols[name] = sym;
     }
 
     /// <summary>The declared type of a global interface or class by name (`Array`, `Promise`, ...).</summary>
-    public TypeSymbol? GlobalType(string name) => Store.GlobalType(name);
+    public TypeSymbol? GlobalType(string name)
+    {
+        using var scope = EnterScope();
+        return Store.GlobalType(name);
+    }
+}
+
+/// <summary>Holds a <see cref="TypeUniverse"/>'s lock until disposed. See <see cref="TypeUniverse.EnterScope"/>.</summary>
+public readonly ref struct UniverseScope
+{
+    private readonly TypeUniverse? _universe;
+
+    internal UniverseScope(TypeUniverse universe) => _universe = universe;
+
+    /// <summary>Leaves the lock. Call once, on the thread that entered it.</summary>
+    /// <exception cref="SynchronizationLockException">This thread does not hold the lock.</exception>
+    public void Dispose() => _universe?.Exit();
 }
 
 /// <summary>A top-level declaration a cell adds.</summary>
@@ -287,37 +484,85 @@ public sealed class CheckedModule
     public SourceFileNode File => Checker.File;
 
     /// <summary>Syntax and type errors of this module.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics => Checker.Diagnostics;
+    public IReadOnlyList<TypeScriptDiagnostic> Diagnostics => Checker.Diagnostics;
 
     /// <summary>Whether there is no error; only then can it be lowered.</summary>
     public bool Success => !Checker.Diagnostics.Any(d => d.Severity == Severity.Error);
 
-    /// <summary>Static type of every checked expression.</summary>
-    public IReadOnlyDictionary<Node, TypeSymbol> ExprTypes => Checker.ExprTypes;
+    /// <summary>
+    /// The static type of an expression of this module, or null for a node the checker did not type. A
+    /// <see cref="Lowering.CallSiteResolver"/> may ask. It takes the universe's lock.
+    /// </summary>
+    public TypeSymbol? TypeOf(Node expression)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.ExprTypes.GetValueOrDefault(expression);
+    }
+
+    internal IReadOnlyDictionary<Node, TypeSymbol> ExprTypes => Checker.ExprTypes;
 
     /// <summary>Signature of a function, method, constructor, accessor or arrow node (types, parameters, JSDoc, inferred return).</summary>
-    public SignatureSymbol? SignatureOf(Node fnNode) => Checker.SignatureOf(fnNode);
+    public SignatureSymbol? SignatureOf(Node fnNode)
+    {
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.SignatureOf(fnNode);
+    }
 
     /// <summary>Class declaration/expression to its runtime type.</summary>
-    public TypeSymbol? ClassOf(Node classNode) => Checker.ClassOf(classNode);
+    public TypeSymbol? ClassOf(Node classNode)
+    {
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.ClassOf(classNode);
+    }
 
     /// <summary>The type an interface declaration names.</summary>
-    public TypeSymbol? InterfaceOf(InterfaceDeclaration node) => Checker.TypeOfTopLevel(node.Name.Name);
+    public TypeSymbol? InterfaceOf(InterfaceDeclaration node)
+    {
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.TypeOfTopLevel(node.Name.Name);
+    }
 
     /// <summary>The type an enum declaration names.</summary>
-    public TypeSymbol? EnumOf(EnumDeclaration node) => Checker.TypeOfTopLevel(node.Name.Name);
+    public TypeSymbol? EnumOf(EnumDeclaration node)
+    {
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.TypeOfTopLevel(node.Name.Name);
+    }
 
     /// <summary>Exported names to their value types.</summary>
-    public IReadOnlyDictionary<string, TypeSymbol> ExportedValues => Checker.ExportedValues();
+    public IReadOnlyDictionary<string, TypeSymbol> ExportedValues
+    {
+        get
+        {
+            using var scope = Checker.Session.Universe.EnterScope();
+            return Checker.ExportedValues();
+        }
+    }
 
     /// <summary>Exported names to their types.</summary>
-    public IReadOnlyDictionary<string, TypeSymbol> ExportedTypes => Checker.ExportedTypes();
+    public IReadOnlyDictionary<string, TypeSymbol> ExportedTypes
+    {
+        get
+        {
+            using var scope = Checker.Session.Universe.EnterScope();
+            return Checker.ExportedTypes();
+        }
+    }
 
     /// <summary>Type declared by name at the top level of the file (class instance type, interface, alias, enum).</summary>
-    public TypeSymbol? DeclaredType(string name) => Checker.TypeOfTopLevel(name);
+    public TypeSymbol? DeclaredType(string name)
+    {
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.TypeOfTopLevel(name);
+    }
 
     /// <summary>Type of a top-level value by name.</summary>
-    public TypeSymbol? ValueType(string name) => Checker.ValueOfTopLevel(name);
+    public TypeSymbol? ValueType(string name)
+    {
+        using var scope = Checker.Session.Universe.EnterScope();
+        return Checker.ValueOfTopLevel(name);
+    }
 
     /// <summary>Whether the module imported as <paramref name="specifier"/> assigns its exports with <c>export =</c>.</summary>
     internal bool UsesExportAssignment(string specifier) => Checker.Session.LoadFrom(Checker.Path, specifier)?.HasExportAssignment == true;
@@ -340,7 +585,7 @@ public sealed class CellResult
     public CheckedModule Module { get; }
 
     /// <summary>Errors found before anything ran.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics => Module.Diagnostics;
+    public IReadOnlyList<TypeScriptDiagnostic> Diagnostics => Module.Diagnostics;
 
     /// <summary>False when the cell has any error; then it must not run.</summary>
     public bool Success => Module.Success;
@@ -356,7 +601,7 @@ public sealed class CellResult
 public sealed class ReplEnvironment
 {
     private readonly TypeUniverse _universe;
-    private readonly IModuleHost? _host;
+    private readonly IModuleSources? _host;
     private ISymbolProvider? _symbols;
     private readonly Scope _scope;
 
@@ -371,7 +616,7 @@ public sealed class ReplEnvironment
     private readonly Dictionary<string, ModuleChecker> _modules = [];
 
     /// <summary>Creates an empty REPL scope over <paramref name="universe"/>. <paramref name="modules"/> resolves imports and <paramref name="symbols"/> supplies types only the host knows.</summary>
-    public ReplEnvironment(TypeUniverse universe, IModuleHost? modules = null, ISymbolProvider? symbols = null)
+    public ReplEnvironment(TypeUniverse universe, IModuleSources? modules = null, ISymbolProvider? symbols = null)
     {
         _universe = universe;
         _host = modules;
@@ -396,7 +641,7 @@ public sealed class ReplEnvironment
             RequireSameUniverse(checkedModules);
         }
 
-        lock (_universe.Gate)
+        using (_universe.EnterScope())
         {
             _modules.Clear();
             if (checkedModules is null)
@@ -426,7 +671,7 @@ public sealed class ReplEnvironment
     /// <para>
     /// Check the result with the same <see cref="ISymbolProvider"/> as this environment uses: that is not verified, and types the
     /// provider resolved stay as they were. Types read from <paramref name="checkedModules"/> itself still belong to its own copy of a
-    /// module that was left out, which matters to a symbol provider that hands them to cells. It takes <see cref="TypeUniverse.Gate"/>,
+    /// module that was left out, which matters to a symbol provider that hands them to cells. It takes the universe's lock,
     /// so other sessions may be using the universe; calls on one environment must not overlap.
     /// </para>
     /// </remarks>
@@ -435,7 +680,7 @@ public sealed class ReplEnvironment
     {
         ArgumentNullException.ThrowIfNull(checkedModules);
         RequireSameUniverse(checkedModules);
-        lock (_universe.Gate)
+        using (_universe.EnterScope())
         {
             var incoming = checkedModules.Modules;
             var importers = new Dictionary<string, List<string>>();
@@ -533,6 +778,7 @@ public sealed class ReplEnvironment
     /// <summary>Binds a host value in the REPL scope.</summary>
     public void DefineGlobal(string name, TypeSymbol type, bool isConst = true, DocInfo? doc = null)
     {
+        using var scope = _universe.EnterScope();
         var sym = new Sym(name, SymKind.Global, null) { HasValue = true, IsConst = isConst, Doc = doc ?? DocInfo.Empty };
         sym.SetValueType(type);
         _scope.Symbols[name] = sym;
@@ -541,7 +787,7 @@ public sealed class ReplEnvironment
     /// <summary>Whether <paramref name="name"/> is bound in the REPL scope as a constant.</summary>
     public bool IsConstant(string name)
     {
-        lock (_universe.Gate)
+        using (_universe.EnterScope())
         {
             return _scope.Symbols.TryGetValue(name, out var symbol) && symbol.IsConst;
         }
@@ -663,12 +909,24 @@ public sealed class ReplEnvironment
     }
 
     /// <summary>Names currently bound in the REPL scope with their value types (host globals and committed declarations).</summary>
-    public IReadOnlyDictionary<string, TypeSymbol> Bindings =>
-        _scope.Symbols.Where(kv => kv.Value.HasValueFacet).ToDictionary(kv => kv.Key, kv => kv.Value.GetValueType() ?? _universe.Store.Error);
+    public IReadOnlyDictionary<string, TypeSymbol> Bindings
+    {
+        get
+        {
+            using var scope = _universe.EnterScope();
+            return _scope.Symbols.Where(kv => kv.Value.HasValueFacet).ToDictionary(kv => kv.Key, kv => kv.Value.GetValueType() ?? _universe.Store.Error);
+        }
+    }
 
     /// <summary>Type-position names (classes, interfaces, aliases, enums) currently bound.</summary>
-    public IReadOnlyDictionary<string, TypeSymbol> TypeBindings =>
-        _scope.Symbols.Where(kv => kv.Value.HasTypeFacet && kv.Value.Alias is null).ToDictionary(kv => kv.Key, kv => kv.Value.GetDeclaredType() ?? _universe.Store.Error);
+    public IReadOnlyDictionary<string, TypeSymbol> TypeBindings
+    {
+        get
+        {
+            using var scope = _universe.EnterScope();
+            return _scope.Symbols.Where(kv => kv.Value.HasTypeFacet && kv.Value.Alias is null).ToDictionary(kv => kv.Key, kv => kv.Value.GetDeclaredType() ?? _universe.Store.Error);
+        }
+    }
 
     /// <summary>Typechecks a cell against the current bindings. Nothing runs and nothing is bound until <see cref="Commit(CellResult)"/>.</summary>
     /// <param name="source">The TypeScript.</param>
@@ -684,9 +942,14 @@ public sealed class ReplEnvironment
     /// </summary>
     internal CellResult CheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
-        // parsed before taking the gate: a slow parse must not hold up the other sessions of the universe
+        // parsed before taking the lock: a slow parse must not hold up the other sessions of the universe
         name ??= $"cell-{Interlocked.Increment(ref _cellCounter)}.ts";
-        var file = Parser.Parse(name, source, _universe.Extension);
+        SourceFileNode file;
+        using (CheckCancellation.Enter(_universe.Store.PollProbe, cancellationToken))
+        {
+            file = Parser.Parse(name, source, _universe.Extension);
+        }
+
         _universe.Saw(file);
 
         // what a cell imports is read while it is checked, too late to move to another thread
@@ -696,13 +959,14 @@ public sealed class ReplEnvironment
 
     private CellResult CheckCellCore(SourceFileNode file, string name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
+        using var cancellation = CheckCancellation.Enter(_universe.Store.PollProbe, cancellationToken);
         if (_host is not null && _modules.Any(kv => _host.TryGetSource(kv.Key, out var now) && now != kv.Value.File.File.Text))
         {
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
         _universe.Store.BeginCheck();
-        var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, CancellationToken = cancellationToken, TypeCheck = typeCheck };
+        var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, TypeCheck = typeCheck };
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true) { AllowsReturn = allowReturn };
         session.Modules[name] = m;
         var module = new CheckedModule(m);
@@ -793,7 +1057,7 @@ public sealed class ReplEnvironment
     /// <summary>Commits a cell that ran although it has type errors.</summary>
     internal void CommitAnyway(CellResult result, Func<string, bool>? include = null)
     {
-        lock (_universe.Gate)
+        using (_universe.EnterScope())
         {
             foreach (var (n, sym) in result.Checker.TopLevelDeclared)
             {
@@ -811,9 +1075,9 @@ public sealed class ReplEnvironment
     /// </summary>
     public TypeSymbol DefineData(string name, object? value)
     {
-        lock (_universe.Gate)
+        using (_universe.EnterScope())
         {
-            var type = DeepSource.Retry(() => DataTyper.Infer(_universe.Store, value));
+            var type = _universe.Retry(() => DataTyper.Infer(_universe.Store, value));
             DefineGlobal(name, type, isConst: false);
             return type;
         }
@@ -892,11 +1156,11 @@ public sealed class ProgramResult
 public static class ProgramChecker
 {
     /// <summary>Parses, binds and typechecks the entry modules and everything they import.</summary>
-    public static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols = null, CancellationToken cancellationToken = default) =>
+    public static ProgramResult Check(TypeUniverse universe, IModuleSources host, IEnumerable<string> entries, ISymbolProvider? symbols = null, CancellationToken cancellationToken = default) =>
         Check(universe, host, entries, symbols, typeCheck: true, cancellationToken);
 
     /// <summary>As the public overload; without <paramref name="typeCheck"/> the graph is only parsed and bound.</summary>
-    internal static ProgramResult Check(TypeUniverse universe, IModuleHost host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
+    internal static ProgramResult Check(TypeUniverse universe, IModuleSources host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
     {
         string[] roots = [.. entries];
         var parsed = ParseImports(universe, host, roots, cancellationToken);
@@ -910,10 +1174,11 @@ public static class ProgramChecker
         return universe.Locked(() => CheckCore(universe, host, roots, symbols, typeCheck, parsed, cancellationToken), later);
     }
 
-    // parses what the entries import and export from before the gate is taken. A module reached some other way
+    // parses what the entries import and export from before the lock is taken. A module reached some other way
     // (`import()`), or whose source changes meanwhile, is parsed when the checker gets to it.
-    private static Dictionary<string, SourceFileNode> ParseImports(TypeUniverse universe, IModuleHost host, string[] entries, CancellationToken cancellationToken)
+    private static Dictionary<string, SourceFileNode> ParseImports(TypeUniverse universe, IModuleSources host, string[] entries, CancellationToken cancellationToken)
     {
+        using var cancellation = CheckCancellation.Enter(universe.Store.PollProbe, cancellationToken);
         var parsed = new Dictionary<string, SourceFileNode>();
         var pending = new Queue<string>(entries);
         while (pending.TryDequeue(out var path))
@@ -945,16 +1210,17 @@ public static class ProgramChecker
         return parsed;
     }
 
-    private static ProgramResult CheckCore(TypeUniverse universe, IModuleHost host, string[] entries, ISymbolProvider? symbols, bool typeCheck, Dictionary<string, SourceFileNode> parsed, CancellationToken cancellationToken)
+    private static ProgramResult CheckCore(TypeUniverse universe, IModuleSources host, string[] entries, ISymbolProvider? symbols, bool typeCheck, Dictionary<string, SourceFileNode> parsed, CancellationToken cancellationToken)
     {
+        using var cancellation = CheckCancellation.Enter(universe.Store.PollProbe, cancellationToken);
         universe.Store.BeginCheck();
-        var session = new CheckSession(universe, host, symbols) { CancellationToken = cancellationToken, TypeCheck = typeCheck, Parsed = parsed };
+        var session = new CheckSession(universe, host, symbols) { TypeCheck = typeCheck, Parsed = parsed };
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)
         {
             if (session.Load(e) is null)
             {
-                diags.Add(new FileDiagnostic(e, new Diagnostic("TS6053", $"File '{e}' not found.", default)));
+                diags.Add(new FileDiagnostic(e, new TypeScriptDiagnostic("TS6053", $"File '{e}' not found.", default)));
             }
         }
 

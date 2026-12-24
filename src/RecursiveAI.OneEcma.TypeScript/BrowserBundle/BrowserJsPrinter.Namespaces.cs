@@ -141,9 +141,9 @@ public static partial class BrowserJsPrinter
             if (a.ModuleSpecifier is { } specifier)
             {
                 // whether the module assigns `export =` is not known here: its default export stands for that value
-                W($"import * as __module_{name} from {specifier.Raw};");
+                W($"import * as __tsModule_{name} from {specifier.Raw};");
                 NL();
-                W($"{export}const {name} = __module_{name}.default ?? __module_{name};");
+                W($"{export}const {name} = __tsModule_{name}.default ?? __tsModule_{name};");
             }
             else
             {

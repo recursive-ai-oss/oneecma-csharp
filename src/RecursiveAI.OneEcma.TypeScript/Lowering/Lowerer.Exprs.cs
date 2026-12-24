@@ -33,7 +33,7 @@ internal sealed partial class Lowerer
 
     private Es.Expression Lower(Expression e)
     {
-        DeepSource.Check();
+        Descend(e);
         switch (e)
         {
             case MemberExpression or ElementAccessExpression or CallExpression when IsChain(e):
@@ -96,9 +96,9 @@ internal sealed partial class Lowerer
                     var ysp = Sp(y);
                     Es.Expression arg = y.Argument is null ? F.UnaryExpression(Es.UnaryOp.Void, F.NumberLiteral(0, ysp), ysp) : Lower(y.Argument);
                     Es.Expression inner = y.IsDelegate
-                        ? F.YieldExpression(Rt(TsLowering.IterateName, ysp, F.Identifier(FrameVar, ysp), arg, F.BooleanLiteral(_asyncGen, ysp)), true, ysp)
-                        : F.YieldExpression(Rt(TsLowering.SuspendName, ysp, F.Identifier(FrameVar, ysp), arg), false, ysp);
-                    return Rt(TsLowering.ResumeName, ysp, F.Identifier(FrameVar, ysp), inner);
+                        ? F.YieldExpression(Rt(LoweringHooks.IterateName, ysp, F.Identifier(FrameVar, ysp), arg, F.BooleanLiteral(_asyncGen, ysp)), true, ysp)
+                        : F.YieldExpression(Rt(LoweringHooks.SuspendName, ysp, F.Identifier(FrameVar, ysp), arg), false, ysp);
+                    return Rt(LoweringHooks.ResumeName, ysp, F.Identifier(FrameVar, ysp), inner);
                 }
 
                 return F.YieldExpression(y.Argument is null ? null : Lower(y.Argument), y.IsDelegate, Sp(y));
@@ -108,7 +108,7 @@ internal sealed partial class Lowerer
                     // keep the activation across the suspension (see instrumented classes in Lowerer.Classes)
                     var sp = Sp(aw);
                     var frame = F.Identifier(FrameVar, sp);
-                    return Rt(TsLowering.ResumeName, sp, frame, F.AwaitExpression(Rt(TsLowering.SuspendName, sp, F.Identifier(FrameVar, sp), Lower(aw.Argument)), sp));
+                    return Rt(LoweringHooks.ResumeName, sp, frame, F.AwaitExpression(Rt(LoweringHooks.SuspendName, sp, F.Identifier(FrameVar, sp), Lower(aw.Argument)), sp));
                 }
 
                 return F.AwaitExpression(Lower(aw.Argument), Sp(aw));
@@ -134,7 +134,7 @@ internal sealed partial class Lowerer
                 return Lower(ie.Expression);
         }
 
-        throw new LoweringException($"cannot lower expression {e.GetType().Name} at line {e.Span.Line}");
+        throw Cannot($"cannot lower expression {e.GetType().Name}", e);
     }
 
     /// <summary>
@@ -208,7 +208,7 @@ internal sealed partial class Lowerer
         "typeof" => Es.UnaryOp.Typeof,
         "void" => Es.UnaryOp.Void,
         "delete" => Es.UnaryOp.Delete,
-        _ => throw new LoweringException($"unary operator {u.Operator} at line {u.Span.Line}"),
+        _ => throw Cannot($"unary operator {u.Operator}", u),
     };
 
     // ---------- optional chains ----------
@@ -232,7 +232,7 @@ internal sealed partial class Lowerer
     }
 
     /// <summary>A link of the chain: lowered without its own ChainExpression wrapper.</summary>
-    private Es.Expression Spine(Expression e, int mode = AccessMode.Read) => e switch
+    private Es.Expression Spine(Expression e, AccessMode mode = AccessMode.Read) => e switch
     {
         MemberExpression or ElementAccessExpression or CallExpression => LowerSpine(e, mode),
         NonNullExpression nn => Spine(nn.Expression, mode),
@@ -240,9 +240,9 @@ internal sealed partial class Lowerer
     };
 
     /// <summary><paramref name="mode"/>: how the final member is used (<see cref="AccessMode"/>); the receivers below it are always reads.</summary>
-    private Es.Expression LowerSpine(Expression e, int mode = AccessMode.Read)
+    private Es.Expression LowerSpine(Expression e, AccessMode mode = AccessMode.Read)
     {
-        DeepSource.Check();
+        Descend(e);
         switch (e)
         {
             case MemberExpression m:
@@ -262,7 +262,7 @@ internal sealed partial class Lowerer
                     {
                         // an arbitrary key expression: evaluated once, by the guard, which hands the key back (the receiver is a plain reference, so naming it twice is free)
                         var cls0 = ClassContext(ea.Object);
-                        key = F.CallExpression(F.Identifier(TsLowering.KeyGuardName, Sp(ea)), [Spine(ea.Object), key, cls0, F.NumberLiteral(mode, Sp(ea))], false, Sp(ea));
+                        key = F.CallExpression(F.Identifier(LoweringHooks.KeyGuardName, Sp(ea)), [Spine(ea.Object), key, cls0, F.NumberLiteral((int)mode, Sp(ea))], false, Sp(ea));
                         return F.MemberExpression(obj, key, true, ea.IsOptional, Sp(ea));
                     }
 
@@ -275,14 +275,14 @@ internal sealed partial class Lowerer
                     var callee = Spine(c.Callee);
                     if (_sites?.Invoke(_m, c) is { } site)
                     {
-                        callee = F.CallExpression(F.Identifier(TsLowering.SiteWrapperName, Sp(c.Callee)), [F.NumberLiteral(site, Sp(c.Callee)), callee], false, Sp(c.Callee));
+                        callee = F.CallExpression(F.Identifier(LoweringHooks.SiteWrapperName, Sp(c.Callee)), [F.NumberLiteral(site, Sp(c.Callee)), callee], false, Sp(c.Callee));
                     }
 
                     return F.CallExpression(callee, LowerArgs(c.Arguments), c.IsOptional, Sp(c));
                 }
         }
 
-        throw new LoweringException($"cannot lower {e.GetType().Name} at line {e.Span.Line}");
+        throw Cannot($"cannot lower {e.GetType().Name}", e);
     }
 
     // ---------- TS private/protected at run time ----------
@@ -291,7 +291,7 @@ internal sealed partial class Lowerer
     /// The checker rejects private/protected access it can see. A receiver typed <c>any</c> (JSON, untyped data, casts) it cannot judge, so the
     /// access goes through <c>__tsAccess(obj, key, enclosingClass)</c>, which returns <c>obj</c> or throws. Only a literal key or a plain identifier key is guarded (re-evaluating it is free of side effects).
     /// </summary>
-    private Es.Expression Guard(Expression receiver, Es.Expression? key, Es.Expression lowered, int mode = AccessMode.Read)
+    private Es.Expression Guard(Expression receiver, Es.Expression? key, Es.Expression lowered, AccessMode mode = AccessMode.Read)
     {
         if (key is null || !NeedsGuard(receiver))
         {
@@ -301,10 +301,10 @@ internal sealed partial class Lowerer
         var args = new List<Es.Node> { lowered, key, ClassContext(receiver) };
         if (mode != AccessMode.Read)
         {
-            args.Add(F.NumberLiteral(mode, Sp(receiver)));
+            args.Add(F.NumberLiteral((int)mode, Sp(receiver)));
         }
 
-        return F.CallExpression(F.Identifier(TsLowering.AccessGuardName, Sp(receiver)), args, false, Sp(receiver));
+        return F.CallExpression(F.Identifier(LoweringHooks.AccessGuardName, Sp(receiver)), args, false, Sp(receiver));
     }
 
     /// <summary>
@@ -313,7 +313,7 @@ internal sealed partial class Lowerer
     /// </summary>
     private bool NeedsGuard(Expression receiver)
     {
-        if (!_options.AccessGuards)
+        if (!_options.EnforceAccess)
         {
             return false;
         }
@@ -380,7 +380,7 @@ internal sealed partial class Lowerer
             string? name = el.PropertyName switch { null => (el.Name as Identifier)?.Name, Identifier i => i.Name, LiteralExpression { Kind: LiteralKind.String } l => l.Value, _ => null };
             if (name is not null)
             {
-                lowered = F.CallExpression(F.Identifier(TsLowering.AccessGuardName, Sp(el)), [lowered, F.StringLiteral(name, Sp(el)), ClassContext(source)], false, Sp(el));
+                lowered = F.CallExpression(F.Identifier(LoweringHooks.AccessGuardName, Sp(el)), [lowered, F.StringLiteral(name, Sp(el)), ClassContext(source)], false, Sp(el));
             }
         }
 
@@ -431,7 +431,7 @@ internal sealed partial class Lowerer
             "^" => Es.BinaryOp.BitwiseXor,
             "in" => Es.BinaryOp.In,
             "instanceof" => Es.BinaryOp.Instanceof,
-            _ => throw new LoweringException($"binary operator {b.Operator} at line {b.Span.Line}"),
+            _ => throw Cannot($"binary operator {b.Operator}", b),
         };
         return F.BinaryExpression(op, left, right, Sp(b));
     }
@@ -454,7 +454,7 @@ internal sealed partial class Lowerer
         "&&=" => Es.AssignOp.AndAssign,
         "||=" => Es.AssignOp.OrAssign,
         "??=" => Es.AssignOp.CoalesceAssign,
-        _ => throw new LoweringException($"assignment operator {op} at line {at.Span.Line}"),
+        _ => throw Cannot($"assignment operator {op}", at),
     };
 
     // ---------- literals ----------
@@ -477,7 +477,7 @@ internal sealed partial class Lowerer
                 }
         }
 
-        throw new LoweringException($"literal {l.Kind} at line {l.Span.Line}");
+        throw Cannot($"literal {l.Kind}", l);
     }
 
     private static BigInteger ParseBigInt(string raw)
@@ -519,7 +519,7 @@ internal sealed partial class Lowerer
         LiteralExpression { Kind: LiteralKind.BigInt } l => (F.BigIntLiteral(ParseBigInt(l.Raw), Sp(l)), false),
         PrivateIdentifier p => (F.PrivateIdentifier(p.Name, Sp(p)), false),
         ComputedPropertyName c => (Lower(c.Expression), true),
-        _ => throw new LoweringException($"property key {n.GetType().Name} at line {n.Span.Line}"),
+        _ => throw Cannot($"property key {n.GetType().Name}", n),
     };
 
     private Es.ObjectLiteral LowerObject(ObjectLiteral o)
@@ -559,7 +559,7 @@ internal sealed partial class Lowerer
                     }
 
                 default:
-                    throw new LoweringException($"object member {p.GetType().Name} at line {p.Span.Line}");
+                    throw Cannot($"object member {p.GetType().Name}", p);
             }
         }
 

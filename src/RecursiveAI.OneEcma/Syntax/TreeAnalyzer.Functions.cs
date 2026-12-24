@@ -575,7 +575,8 @@ internal sealed partial class TreeAnalyzer
                     scope.Add(id.Name, BindingKind.Class, id.Span);
                 }
 
-                Expression? superClass = c.SuperClass is null ? null : VisitExpr(c.SuperClass);
+                // Without a level of its own: the parser reads `extends class extends ...` at one level for each class.
+                Expression? superClass = c.SuperClass is null ? null : VisitExprSpine(c.SuperClass);
                 var ctx = new ClassCtx();
                 _classes.Add(ctx);
                 scope._privateNames = ctx.Declared;
@@ -619,75 +620,68 @@ internal sealed partial class TreeAnalyzer
 
     private MethodDefinition VisitMethodDefinition(MethodDefinition md, ClassCtx ctx, bool hasHeritage, ref bool seenConstructor)
     {
-        Enter(md);
-        try
+        // The parser counts a method once, as its function; counting it here too would refuse trees the parser accepts.
+        Node key = VisitClassKey(md.Key, md.Computed);
+        string? name = StaticKeyName(md.Key, md.Computed);
+        bool isAsync = md.Value.IsAsync;
+        bool isGen = md.Value.IsGenerator;
+        ClassMemberKind kind = md.MemberKind is ClassMemberKind.Constructor ? ClassMemberKind.Method : md.MemberKind;
+        FunctionFlavor flavor = kind switch
         {
-            Node key = VisitClassKey(md.Key, md.Computed);
-            string? name = StaticKeyName(md.Key, md.Computed);
-            bool isAsync = md.Value.IsAsync;
-            bool isGen = md.Value.IsGenerator;
-            ClassMemberKind kind = md.MemberKind is ClassMemberKind.Constructor ? ClassMemberKind.Method : md.MemberKind;
-            FunctionFlavor flavor = kind switch
+            ClassMemberKind.Get => FunctionFlavor.Getter,
+            ClassMemberKind.Set => FunctionFlavor.Setter,
+            _ => FunctionFlavor.Method,
+        };
+        bool isCtor = !md.IsStatic && md.Key is not PrivateIdentifier && name == "constructor";
+        if (md.MemberKind == ClassMemberKind.Constructor && !isCtor)
+        {
+            Invalid(md, "a constructor is the non-static method named constructor");
+        }
+
+        if (isCtor)
+        {
+            if (kind != ClassMemberKind.Method)
             {
-                ClassMemberKind.Get => FunctionFlavor.Getter,
-                ClassMemberKind.Set => FunctionFlavor.Setter,
-                _ => FunctionFlavor.Method,
+                Report("constructor-accessor", Messages.ConstructorAccessor, md.Key.Start, md.Key.End);
+            }
+            else if (isGen || isAsync)
+            {
+                Report("constructor-special", Messages.Format(Messages.ConstructorSpecial, isGen ? " generator" : "n async method"), md.Key.Start, md.Key.End);
+            }
+            else
+            {
+                if (seenConstructor)
+                {
+                    Report("duplicate-constructor", Messages.DuplicateConstructor, md.Key.Start, md.Key.End);
+                }
+
+                seenConstructor = true;
+                kind = ClassMemberKind.Constructor;
+                flavor = hasHeritage ? FunctionFlavor.DerivedConstructor : FunctionFlavor.BaseConstructor;
+            }
+        }
+
+        if (md.IsStatic && name == "prototype")
+        {
+            Report("static-prototype", Messages.StaticPrototype, md.Key.Start, md.Key.End);
+        }
+
+        if (md.Key is PrivateIdentifier pk)
+        {
+            PrivateKind pkind = (kind, md.IsStatic) switch
+            {
+                (ClassMemberKind.Get, false) => PrivateKind.Getter,
+                (ClassMemberKind.Set, false) => PrivateKind.Setter,
+                (ClassMemberKind.Get, true) => PrivateKind.StaticGetter,
+                (ClassMemberKind.Set, true) => PrivateKind.StaticSetter,
+                (_, false) => PrivateKind.Method,
+                _ => PrivateKind.StaticMethod,
             };
-            bool isCtor = !md.IsStatic && md.Key is not PrivateIdentifier && name == "constructor";
-            if (md.MemberKind == ClassMemberKind.Constructor && !isCtor)
-            {
-                Invalid(md, "a constructor is the non-static method named constructor");
-            }
-
-            if (isCtor)
-            {
-                if (kind != ClassMemberKind.Method)
-                {
-                    Report("constructor-accessor", Messages.ConstructorAccessor, md.Key.Start, md.Key.End);
-                }
-                else if (isGen || isAsync)
-                {
-                    Report("constructor-special", Messages.Format(Messages.ConstructorSpecial, isGen ? " generator" : "n async method"), md.Key.Start, md.Key.End);
-                }
-                else
-                {
-                    if (seenConstructor)
-                    {
-                        Report("duplicate-constructor", Messages.DuplicateConstructor, md.Key.Start, md.Key.End);
-                    }
-
-                    seenConstructor = true;
-                    kind = ClassMemberKind.Constructor;
-                    flavor = hasHeritage ? FunctionFlavor.DerivedConstructor : FunctionFlavor.BaseConstructor;
-                }
-            }
-
-            if (md.IsStatic && name == "prototype")
-            {
-                Report("static-prototype", Messages.StaticPrototype, md.Key.Start, md.Key.End);
-            }
-
-            if (md.Key is PrivateIdentifier pk)
-            {
-                PrivateKind pkind = (kind, md.IsStatic) switch
-                {
-                    (ClassMemberKind.Get, false) => PrivateKind.Getter,
-                    (ClassMemberKind.Set, false) => PrivateKind.Setter,
-                    (ClassMemberKind.Get, true) => PrivateKind.StaticGetter,
-                    (ClassMemberKind.Set, true) => PrivateKind.StaticSetter,
-                    (_, false) => PrivateKind.Method,
-                    _ => PrivateKind.StaticMethod,
-                };
-                ctx.Declare(pk.Name, pkind, pk.Span, this);
-            }
-
-            FunctionNode f = VisitFunctionCore(md.Value, flavor);
-            return new MethodDefinition(md.Start, md.End, kind, key, md.Computed, md.IsStatic, f);
+            ctx.Declare(pk.Name, pkind, pk.Span, this);
         }
-        finally
-        {
-            Leave();
-        }
+
+        FunctionNode f = VisitFunctionCore(md.Value, flavor);
+        return new MethodDefinition(md.Start, md.End, kind, key, md.Computed, md.IsStatic, f);
     }
 
     private PropertyDefinition VisitFieldDefinition(PropertyDefinition pd, ClassCtx ctx)
@@ -746,7 +740,7 @@ internal sealed partial class TreeAnalyzer
 
     private StaticBlock VisitStaticBlock(StaticBlock sb)
     {
-        Enter(sb);
+        // Not a level of its own, as in the parser: the statements inside are counted.
         FnState outer = _fn;
         _fn = new FnState
         {
@@ -772,7 +766,6 @@ internal sealed partial class TreeAnalyzer
         {
             PopScope();
             _fn = outer;
-            Leave();
         }
     }
 }

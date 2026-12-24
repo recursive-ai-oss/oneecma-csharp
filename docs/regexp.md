@@ -43,7 +43,7 @@ After compiling, one pass over the program computes for each instruction its *fi
 | Backtrack stack | `RegExpLimits.MaxBacktrackBytes`, default 64 MiB; entries are 16 bytes | `LimitExceeded`/`Memory` |
 | Pattern nesting (groups, lookarounds, nested classes under `v`) | 200 | diagnostic `Regular expression too large` |
 
-The matcher draws fuel from the meter in chunks of 1024 units (`FuelMeter.ChunkSize`), counts down locally and refunds what it did not use; a host that adds wall-clock or cancellation polling derives from `FuelMeter` and overrides `TryConsume`. A meter that refuses means the match call returns `LimitExceeded`; no exception leaves `Exec`. The matcher and the parser use no recursion that follows pattern or input size: the parser checks the nesting counter, the matcher keeps an explicit backtrack stack.
+The matcher draws fuel from the meter in chunks of 1024 units (`FuelMeter.ChunkSize`), counts down locally and refunds what it did not use; a host that adds wall-clock or cancellation polling derives from `FuelMeter` and overrides `TryConsume`. A meter that refuses means the match call returns `LimitExceeded`; no exception leaves `Exec`. The matcher and the parser use no recursion that follows pattern or input size: the parser and compiler follow the nesting of the pattern, check the nesting counter and ask for stack at each level (see runtime.md), and the matcher keeps an explicit backtrack stack.
 
 ## Compiled program
 

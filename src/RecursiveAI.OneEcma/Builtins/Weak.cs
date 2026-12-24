@@ -612,6 +612,7 @@ internal static partial class Builtins
             }
 
             JsObject p = Ops.GetPrototypeFromConstructor(nt, x => x.Intrinsics["%FinalizationRegistry.prototype%"]);
+            r.Agent.Alloc(160); // the registry, its cell list and the tracker entry
             var reg = new FinalizationRegistryObject(p, cb);
             r.Agent.Weak.Track(reg);
             return JsValue.FromObject(reg);
@@ -637,6 +638,7 @@ internal static partial class Builtins
                 throw Errors.Type("Invalid unregisterToken ('" + ValueText(token) + "')");
             }
 
+            reg.AskBeforeChange(JsMutationKind.AddEntry, target);
             WeakTracker w = r.Agent.Weak;
             Agent.Current.Alloc(96);
             object? context = Agent.Current.CaptureJobContext();
@@ -658,6 +660,7 @@ internal static partial class Builtins
                 throw Errors.Type("Invalid unregisterToken ('" + ValueText(token) + "')");
             }
 
+            reg.AskBeforeChange(JsMutationKind.DeleteEntry, token);
             bool removed = reg.Cells.RemoveAll(c => c.Token is not null && c.Token.TryGetTarget(out object? o) && ReferenceEquals(o, token.Ref)) > 0;
             return Ops.Bool(removed);
         });

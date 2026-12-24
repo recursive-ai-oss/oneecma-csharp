@@ -26,8 +26,18 @@ internal sealed class WeakKeyTable<TValue>
         return _weak.TryGetValue(key, out value);
     }
 
+    // Billed like a Map entry, once per key and table.
+    private void BillNewEntry(object key)
+    {
+        if (!TryGetValue(key, out _))
+        {
+            Agent.CurrentOrNull?.Alloc(80);
+        }
+    }
+
     internal void Add(object key, TValue value)
     {
+        BillNewEntry(key);
         if (Permanent(key))
         {
             (_permanent ??= []).Add(key, value);
@@ -40,6 +50,7 @@ internal sealed class WeakKeyTable<TValue>
 
     internal void AddOrUpdate(object key, TValue value)
     {
+        BillNewEntry(key);
         if (Permanent(key))
         {
             (_permanent ??= [])[key] = value;

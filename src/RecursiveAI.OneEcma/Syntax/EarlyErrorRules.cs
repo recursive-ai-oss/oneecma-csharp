@@ -484,45 +484,53 @@ internal static class ParameterRules
     /// <summary>Collects the identifiers a pattern binds (ECMA-262 8.2.1 BoundNames), in source order.</summary>
     internal static void CollectBound(Node n, List<Identifier> into)
     {
-        switch (n)
+        // Patterns nest as deeply as the source does, so what is still to visit is kept in a list, not on the host stack.
+        List<Node>? pending = null;
+        while (true)
         {
-            case Identifier id:
-                if (id.Name.Length > 0)
-                {
-                    into.Add(id);
-                }
-
-                break;
-            case AssignmentPattern ap:
-                CollectBound(ap.Left, into);
-                break;
-            case RestElement re:
-                CollectBound(re.Argument, into);
-                break;
-            case ArrayPattern arr:
-                foreach (Node? e in arr.Elements)
-                {
-                    if (e is not null)
+            switch (n)
+            {
+                case Identifier id:
+                    if (id.Name.Length > 0)
                     {
-                        CollectBound(e, into);
+                        into.Add(id);
                     }
-                }
 
-                break;
-            case ObjectPattern obj:
-                foreach (Node p in obj.Properties)
-                {
-                    if (p is Property prop)
+                    break;
+                case AssignmentPattern ap:
+                    n = ap.Left;
+                    continue;
+                case RestElement re:
+                    n = re.Argument;
+                    continue;
+                case ArrayPattern arr:
+                    pending ??= [];
+                    for (int i = arr.Elements.Count - 1; i >= 0; i--)
                     {
-                        CollectBound(prop.Value, into);
+                        if (arr.Elements[i] is { } e)
+                        {
+                            pending.Add(e);
+                        }
                     }
-                    else
-                    {
-                        CollectBound(p, into);
-                    }
-                }
 
-                break;
+                    break;
+                case ObjectPattern obj:
+                    pending ??= [];
+                    for (int i = obj.Properties.Count - 1; i >= 0; i--)
+                    {
+                        pending.Add(obj.Properties[i] is Property prop ? prop.Value : obj.Properties[i]);
+                    }
+
+                    break;
+            }
+
+            if (pending is not { Count: > 0 })
+            {
+                return;
+            }
+
+            n = pending[^1];
+            pending.RemoveAt(pending.Count - 1);
         }
     }
 

@@ -67,6 +67,12 @@ internal sealed class DisposeRecord
 {
     internal readonly List<DisposableResource> Resources = [];
 
+    /// <summary>What one entry of a stack object is billed. A <c>using</c> declaration's entries are not: the source bounds them, and its record is billed.</summary>
+    internal const int EntryBytes = 80;
+
+    /// <summary>The stack object that has this record, for its guard; null for a <c>using</c> declaration's, which script cannot hold.</summary>
+    internal JsObject? Holder;
+
     /// <summary>outputCompletion is a throw completion.</summary>
     internal bool HasError;
 
@@ -90,6 +96,7 @@ internal sealed class DisposeRecord
             }
 
             // The resource was evaluated: remember it so the disposal still performs an Await.
+            BeforeAdd(value);
             Resources.Add(new DisposableResource { Async = true, Name = name, Code = code, Start = start, End = end });
             return;
         }
@@ -108,7 +115,20 @@ internal sealed class DisposeRecord
 
         site.Method = method;
         site.WrapSync = wrap;
+
+        // After the method was read, which may run a getter, and on whichever stack has the record by now.
+        BeforeAdd(value);
         Resources.Add(site);
+    }
+
+    // The guard first, so that a refused entry is not billed.
+    private void BeforeAdd(JsValue value)
+    {
+        if (Holder is { } holder)
+        {
+            holder.AskBeforeChange(JsMutationKind.AddEntry, value);
+            Agent.Current.Alloc(EntryBytes);
+        }
     }
 
     /// <summary>A TypeError for a declaration that cannot be disposed, carrying what the report needs to explain it.</summary>
@@ -126,8 +146,10 @@ internal sealed class DisposeRecord
     /// <summary>True when the value has a callable data property under <paramref name="key"/>, found without running getters or proxy traps.</summary>
     private static bool HasCallable(JsValue value, JsSymbol key)
     {
+        int links = 0;
         for (JsObject? o = value.Ref as JsObject; o is not null && o is not ProxyObject; o = o.Proto)
         {
+            Agent.Link(ref links);
             if (o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 return d.HasValue && Ops.IsCallable(d.Value);

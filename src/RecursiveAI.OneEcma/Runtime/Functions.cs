@@ -49,11 +49,25 @@ internal sealed class NativeFunction : JsFunction
 
     internal override bool IsConstructor => _ctor;
 
-    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args) => Call(Agent.Current, thisValue, args);
+    // Reached from native code only, so this is where one built-in calling another is counted.
+    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
+        Agent a = Agent.Current;
+        a.Descend();
+        try
+        {
+            return Call(a, thisValue, args);
+        }
+        finally
+        {
+            a.Ascend();
+        }
+    }
 
     /// <summary>Call for a caller that already holds the current agent (the interpreter loop), saving a thread-static read per native call.</summary>
     internal JsValue Call(Agent a, JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
+        a.EnterNative();
         NativeFunction? prev = a.CurrentNative;
         if (prev is null && ReferenceEquals(a.Realm, Realm))
         {
@@ -101,6 +115,8 @@ internal sealed class NativeFunction : JsFunction
     internal override JsValue Construct(ReadOnlySpan<JsValue> args, JsObject newTarget)
     {
         Agent a = Agent.Current;
+        a.EnterNative();
+        a.Descend();
         Realm saved = a.Realm;
         NativeFunction? prev = a.CurrentNative;
         JsValue prevThis = a.CurrentNativeThis;
@@ -120,6 +136,7 @@ internal sealed class NativeFunction : JsFunction
         finally
         {
             a.Realm = saved;
+            a.Ascend();
         }
     }
 }
@@ -298,22 +315,62 @@ internal sealed class BoundFunction : JsFunction
         Target = target;
         BoundThis = boundThis;
         BoundArgs = boundArgs;
+        // Kept, not asked of the target each time: the target may be bound too, any number of times over.
+        _constructor = target.IsConstructor;
     }
 
-    internal override bool IsConstructor => Target.IsConstructor;
+    private readonly bool _constructor;
 
-    private JsValue[] Merge(ReadOnlySpan<JsValue> args)
+    internal override bool IsConstructor => _constructor;
+
+    // A bound function of a bound function is called in one step (10.4.1.1 applied again and again changes only the arguments and
+    // the this value, and nothing can observe the steps in between), so a chain of them costs no stack. Every link is still work.
+    private JsObject Unwrap(ReadOnlySpan<JsValue> args, out JsValue[] all, out JsValue thisValue, ref JsObject? newTarget)
     {
-        var all = new JsValue[BoundArgs.Length + args.Length];
-        BoundArgs.CopyTo(all, 0);
-        args.CopyTo(all.AsSpan(BoundArgs.Length));
-        return all;
+        int count = BoundArgs.Length + args.Length;
+        BoundFunction innermost = this;
+        while (innermost.Target is BoundFunction next)
+        {
+            Agent.Current.Tick();
+            innermost = next;
+            count += next.BoundArgs.Length;
+        }
+
+        all = count == 0 ? [] : new JsValue[count];
+        int at = count - args.Length;
+        args.CopyTo(all.AsSpan(at));
+        for (BoundFunction link = this; ; link = (BoundFunction)link.Target)
+        {
+            at -= link.BoundArgs.Length;
+            link.BoundArgs.CopyTo(all, at);
+            if (ReferenceEquals(newTarget, link))
+            {
+                newTarget = link.Target;
+            }
+
+            if (ReferenceEquals(link, innermost))
+            {
+                break;
+            }
+        }
+
+        thisValue = innermost.BoundThis;
+        return innermost.Target;
     }
 
-    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args) => Target.Call(BoundThis, Merge(args));
+    internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
+        JsObject? none = null;
+        JsObject target = Unwrap(args, out JsValue[] all, out JsValue boundThis, ref none);
+        return target.Call(boundThis, all);
+    }
 
-    internal override JsValue Construct(ReadOnlySpan<JsValue> args, JsObject newTarget) =>
-        Target.Construct(Merge(args), ReferenceEquals(newTarget, this) ? Target : newTarget);
+    internal override JsValue Construct(ReadOnlySpan<JsValue> args, JsObject newTarget)
+    {
+        JsObject? forwarded = newTarget;
+        JsObject target = Unwrap(args, out JsValue[] all, out _, ref forwarded);
+        return target.Construct(all, forwarded!);
+    }
 }
 
 /// <summary>An error instance ([[ErrorData]]) with the frames captured when it was created.</summary>
@@ -366,6 +423,16 @@ internal sealed class JsError : JsObject
         {
             Slots[s] = JsValue.FromString(Errors.FormatStack(Errors.Header(this), AllFrames()));
         }
+    }
+
+    internal override bool WalksOn(PropertyKey key)
+    {
+        if (StackPending && IsStack(key))
+        {
+            FormatStackNow();
+        }
+
+        return true;
     }
 
     internal override JsValue Get(PropertyKey key, JsValue receiver)
@@ -501,6 +568,7 @@ internal sealed class JsStringObject : JsObject
 
     internal override void OwnKeys(List<PropertyKey> keys)
     {
+        Agent.AllocIndexKeys(Value.Length);
         for (int i = 0; i < Value.Length; i++)
         {
             keys.Add(new PropertyKey(i.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)));

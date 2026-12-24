@@ -1,71 +1,144 @@
 name: ci
 
-# Quick check on Linux x64, plus the whole platform check on Linux arm64 (no self-hosted arm64 machine exists). The wider checks
-# (Windows and macOS, the NativeAOT smoke app and CLI, and packing) run on self-hosted test machines and report as commit statuses (`matrix/*`).
-#
-# Pushes to main and to ci-check/** (where a release commit is checked before it is tagged), and every pull request.
-# The linux-arm64 jobs run on main, pull requests and manual runs; ci-check/** pushes skip them.
 on:
   push:
-    branches: [main, 'ci-check/**']
+    branches: [main, 'ci-check/**', 'release/**']
+    paths-ignore: ['**/README.md', 'docs/**']
   pull_request:
+    branches: [main, 'release/**']
+    paths-ignore: ['**/README.md', 'docs/**']
+  schedule:
+    - cron: '19 6 * * 4'
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# On main every commit gets its own run: a release needs a finished run on exactly the tagged commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
 
 jobs:
-  quick:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  build-test-aot:
+    name: ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64 }
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64 }
+          - { os: macos-latest, rid: osx-arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       # Build output goes outside the checkout, as it does locally; the runner context is only available inside steps.
       - name: Artifacts directory
         shell: bash
         run: echo "ONEECMA_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
+
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+
       - name: Restore
         run: dotnet restore OneEcma.slnx
+
       - name: Build
         run: dotnet build --no-restore -c Release OneEcma.slnx
+
       - name: Test
         run: dotnet test --no-build -c Release --solution OneEcma.slnx
 
-  linux-arm64:
-    runs-on: ubuntu-24.04-arm
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
-    timeout-minutes: 30
+      # Warnings are errors, so any trim or AOT warning fails this step.
+      - name: Publish NativeAOT smoke app
+        run: dotnet publish tests/OneEcma.AotSmoke -c Release -r ${{ matrix.rid }} -o out/smoke
+
+      - name: Run NativeAOT smoke app
+        shell: bash
+        run: |
+          ext=""
+          if [ "${{ matrix.rid }}" = "win-x64" ]; then ext=".exe"; fi
+          ./out/smoke/OneEcma.AotSmoke$ext
+
+      - name: Publish NativeAOT CLI
+        run: dotnet publish src/OneEcma.Cli -c Release -r ${{ matrix.rid }} -o out/cli
+
+      - name: Run CLI
+        shell: bash
+        run: |
+          ext=""
+          if [ "${{ matrix.rid }}" = "win-x64" ]; then ext=".exe"; fi
+          ./out/cli/oneecma$ext --version
+
+      # Packages are checked once; the matrix rows above prove the platforms.
+      - name: Pack
+        if: matrix.rid == 'linux-x64'
+        run: |
+          dotnet pack src/RecursiveAI.OneEcma -c Release -o out/pkg
+          dotnet pack src/RecursiveAI.OneEcma.Generators -c Release -o out/pkg
+          dotnet pack src/RecursiveAI.OneEcma.TypeScript -c Release -o out/pkg
+          dotnet pack src/OneEcma.Cli -c Release -o out/pkg
+
+      - name: Check the packages
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          version=$(dotnet msbuild src/RecursiveAI.OneEcma -getProperty:PackageVersion | tr -d '[:space:]')
+          python3 tools/check-packages.py out/pkg "$version"
+
+  # The ECMAScript conformance suite, at the commit pinned in tools/test262/pin.txt, in three execution modes.
+  test262:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       # Build output goes outside the checkout, as it does locally; the runner context is only available inside steps.
       - name: Artifacts directory
         shell: bash
         run: echo "ONEECMA_ARTIFACTS=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
+
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
-      - name: Restore
-        run: dotnet restore OneEcma.slnx
-      - name: Build
-        run: dotnet build --no-restore -c Release OneEcma.slnx
-      - name: Test
-        run: dotnet test --no-build -c Release --solution OneEcma.slnx
-      # Warnings are errors, so any trim or AOT warning fails this step.
-      - name: Publish NativeAOT smoke app
-        run: dotnet publish tests/OneEcma.AotSmoke -c Release -r linux-arm64 -o out/smoke
-      - name: Run NativeAOT smoke app
-        run: ./out/smoke/OneEcma.AotSmoke
-      - name: Publish NativeAOT CLI
-        run: dotnet publish src/OneEcma.Cli -c Release -r linux-arm64 -o out/cli
-      - name: Run CLI
-        run: ./out/cli/oneecma --version
+
+      - name: Fetch test262
+        run: |
+          echo "ONEECMA_TEST262=$RUNNER_TEMP/test262" >> "$GITHUB_ENV"
+          ONEECMA_TEST262="$RUNNER_TEMP/test262" bash tools/test262/fetch.sh
+
+      - name: Build the runner
+        run: dotnet build -c Release tools/OneEcma.Test262
+
+      # The runner exits 0 when tests fail, so the total line is what is checked.
+      - name: Run test262
+        shell: bash
+        run: |
+          status=0
+          run() {
+            echo "== $*"
+            dotnet run --no-build -c Release --project tools/OneEcma.Test262 -- \
+              --suite "$ONEECMA_TEST262" --documented tools/test262/documented-engine.txt --jobs 4 --quiet --depth 1 \
+              --failures "$RUNNER_TEMP/failures.txt" "$@" language built-ins annexB intl402 | tee "$RUNNER_TEMP/test262.txt"
+            if ! awk '$1 == "TOTAL" { ok = ($2 > 0 && $3 == 0) } END { exit !ok }' "$RUNNER_TEMP/test262.txt"; then
+              echo "::error::test262 has failures with $*"
+              head -n 100 "$RUNNER_TEMP/failures.txt" || true
+              status=1
+            fi
+          }
+          run --mode fast
+          run --mode friendly
+          run --compile-after 1
+          exit $status

@@ -13,7 +13,7 @@ internal sealed partial class Lowerer
 {
     private readonly CheckedModule _m;
     private readonly bool _cell;
-    private readonly IModuleHost? _modules;
+    private readonly IModuleSources? _modules;
     private readonly SourceFileNode _file;
     private IReadOnlyDictionary<Node, TypeSymbol> Types => _m.ExprTypes;
 
@@ -21,16 +21,27 @@ internal sealed partial class Lowerer
     private readonly TypeScriptExtension _extension;
     private readonly LoweringOptions _options;
 
-    public Lowerer(CheckedModule module, bool isCell, IModuleHost? modules, CallSiteResolver? sites, LoweringOptions options)
+    public Lowerer(CheckedModule module, bool isCell, LoweringOptions options)
     {
         _options = options;
-        _sites = isCell ? sites : null;
+        _sites = isCell ? options.CallSites : null;
         _m = module;
         _cell = isCell;
-        _modules = modules;
+        _modules = options.Modules;
         _file = module.File;
         _extension = module.Checker.Session.Universe.Extension;
     }
+
+    /// <summary>The statement, expression or pattern lowering last went into.</summary>
+    public SourceSpan Reached { get; private set; }
+
+    private void Descend(Node n)
+    {
+        Reached = n.Span;
+        DeepSource.Check();
+    }
+
+    private static LoweringException Cannot(string what, Node at) => new(TypeScriptDiagnosticCodes.CannotLower, what, at.Span);
 
     private static Span Sp(Node n) => new(n.Span.Start, n.Span.End);
 
@@ -70,7 +81,7 @@ internal sealed partial class Lowerer
 
     private void LowerStatement(Statement s, List<Es.Node> into, bool topLevel)
     {
-        DeepSource.Check();
+        Descend(s);
         if (IsErased(s) || (s is ImportAliasDeclaration alias && !KeepsAlias(alias)))
         {
             return;
@@ -176,7 +187,7 @@ internal sealed partial class Lowerer
                 {
                     // each step of a `for await` suspends on the iterator: the wrapper suspends before it, the body and the code after the loop re-enter
                     var fsp = Sp(fo);
-                    var iter = Rt(TsLowering.IterateName, fsp, F.Identifier(FrameVar, fsp), Lower(fo.Right), F.BooleanLiteral(true, fsp));
+                    var iter = Rt(LoweringHooks.IterateName, fsp, F.Identifier(FrameVar, fsp), Lower(fo.Right), F.BooleanLiteral(true, fsp));
                     into.Add(F.ForOfStatement(ForLeft(fo.Left), iter, F.BlockStatement([ReenterStatement(fsp), Body(fo.Body)], fsp), true, fsp));
                     into.Add(ReenterStatement(fsp));
                     return;
@@ -224,7 +235,7 @@ internal sealed partial class Lowerer
                 return;
         }
 
-        throw new LoweringException($"cannot lower statement {s.GetType().Name} at line {s.Span.Line}");
+        throw Cannot($"cannot lower statement {s.GetType().Name}", s);
     }
 
     /// <summary>In a write frame, a catch/finally block starts by re-entering it: a rejected await resumes straight into the handler.</summary>
@@ -260,7 +271,7 @@ internal sealed partial class Lowerer
     {
         VariableDeclarationList l => LowerVarList(l, false),
         Expression e => AssignTarget(e),
-        _ => throw new LoweringException($"cannot lower for-loop head at line {left.Span.Line}"),
+        _ => throw Cannot("cannot lower for-loop head", left),
     };
 
     /// <summary>
@@ -390,11 +401,11 @@ internal sealed partial class Lowerer
         return F.VariableDeclaration(_cell ? Es.VarKind.Var : Es.VarKind.Const, [F.VariableDeclarator(F.Identifier(name, Sp(ed.Name)), call, span)], span);
     }
 
-    /// <summary>A number as source could write it: a literal is never negative, and infinity and NaN are names.</summary>
+    /// <summary>A number as source could write it: a literal is never negative, and infinity and NaN are divisions, so no name in scope can stand in for them.</summary>
     private static Es.Expression Number(double value, Span span) =>
-        double.IsNaN(value) ? F.Identifier("NaN", span)
+        double.IsNaN(value) ? F.BinaryExpression(Es.BinaryOp.Divide, F.NumberLiteral(0, span), F.NumberLiteral(0, span), span)
         : double.IsNegative(value) ? F.UnaryExpression(Es.UnaryOp.Minus, Number(-value, span), span)
-        : double.IsPositiveInfinity(value) ? F.Identifier("Infinity", span)
+        : double.IsPositiveInfinity(value) ? F.BinaryExpression(Es.BinaryOp.Divide, F.NumberLiteral(1, span), F.NumberLiteral(0, span), span)
         : F.NumberLiteral(value, span);
 
     private static object? ConstEval(Expression e, Dictionary<string, object> consts)
@@ -473,7 +484,7 @@ internal sealed partial class Lowerer
     {
         Identifier i => F.Identifier(i.Name, Sp(i)),
         LiteralExpression l => F.StringLiteral(l.Value, Sp(l)),
-        _ => throw new LoweringException($"bad module export name at line {n.Span.Line}"),
+        _ => throw Cannot("bad module export name", n),
     };
 
     private bool IsOnlyAType(string specifier, string name) =>
@@ -507,7 +518,7 @@ internal sealed partial class Lowerer
             ns = null;
             if (!_cell && named.Count > 0)
             {
-                var holder = def is null ? "__exports_" + imp.Span.Start : def.Name;
+                var holder = def is null ? LoweringHooks.ImportedDefault + imp.Span.Start : def.Name;
                 into.Add(F.ImportDeclaration([F.ImportSpecifier(Es.ImportSpecifierKind.Default, null, F.Identifier(holder, span), span)], F.StringLiteral(source, span), [], span));
                 var picked = named.Select(n =>
                 {
@@ -551,9 +562,9 @@ internal sealed partial class Lowerer
             var decls = new List<Es.VariableDeclarator> { F.VariableDeclarator(F.ObjectPattern(props, span), load(), span) };
             if (ns is not null)
             {
-                decls[0] = F.VariableDeclarator(F.Identifier("__ns_" + ns.Name, span), load(), span);
-                decls.Add(F.VariableDeclarator(F.Identifier(ns.Name, span), F.Identifier("__ns_" + ns.Name, span), span));
-                decls.Add(F.VariableDeclarator(F.ObjectPattern(props, span), F.Identifier("__ns_" + ns.Name, span), span));
+                decls[0] = F.VariableDeclarator(F.Identifier(LoweringHooks.ImportedNamespace + ns.Name, span), load(), span);
+                decls.Add(F.VariableDeclarator(F.Identifier(ns.Name, span), F.Identifier(LoweringHooks.ImportedNamespace + ns.Name, span), span));
+                decls.Add(F.VariableDeclarator(F.ObjectPattern(props, span), F.Identifier(LoweringHooks.ImportedNamespace + ns.Name, span), span));
             }
 
             into.Add(F.VariableDeclaration(Es.VarKind.Var, decls, span));

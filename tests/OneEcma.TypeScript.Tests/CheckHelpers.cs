@@ -10,7 +10,7 @@ internal static class C
 
     public static TypeUniverse Universe => Shared.Value;
 
-    public static ReplEnvironment Repl(ISymbolProvider? symbols = null, IModuleHost? host = null) => new(Universe, host, symbols);
+    public static ReplEnvironment Repl(ISymbolProvider? symbols = null, IModuleSources? host = null) => new(Universe, host, symbols);
 
     /// <summary>Checks <paramref name="src"/> as a cell and returns its result.</summary>
     public static CellResult Cell(string src, ReplEnvironment? repl = null) => (repl ?? Repl()).CheckCell(src, cancellationToken: TestContext.Current.CancellationToken);
@@ -20,14 +20,14 @@ internal static class C
     {
         var r = Cell(src);
         Assert.True(r.Success, "unexpected errors:\n" + string.Join("\n", r.Diagnostics) + "\n" + src);
-        // Printing resolves lazily-built members in the shared TypeStore, which is not thread-safe: take the same gate the checker holds (xUnit runs classes in parallel).
-        lock (Universe.Gate)
+        // Printing resolves lazily-built members in the shared TypeStore, which is not thread-safe: enter the scope the checker holds (xUnit runs classes in parallel).
+        using (Universe.EnterScope())
         {
             return r.Declarations.First(d => d.Name == name).Type.ToString();
         }
     }
 
-    public static IReadOnlyList<Diagnostic> Errors(string src)
+    public static IReadOnlyList<TypeScriptDiagnostic> Errors(string src)
     {
         var r = Cell(src);
         return r.Diagnostics.Where(d => d.Severity == Severity.Error).ToList();
@@ -40,7 +40,7 @@ internal static class C
     }
 
     /// <summary>Asserts a single error with the given code on the given 1-based line.</summary>
-    public static Diagnostic Fails(string src, string code, int line, string? messagePart = null)
+    public static TypeScriptDiagnostic Fails(string src, string code, int line, string? messagePart = null)
     {
         var errs = Errors(src);
         var hit = errs.FirstOrDefault(e => e.Code == code && e.Line == line);
@@ -54,5 +54,5 @@ internal static class C
     }
 
     public static ProgramResult Program(Dictionary<string, string> files, params string[] entries) =>
-        ProgramChecker.Check(Universe, new Checking.InMemoryModuleHost(files), entries.Length == 0 ? files.Keys : entries, cancellationToken: TestContext.Current.CancellationToken);
+        ProgramChecker.Check(Universe, new Checking.InMemoryModuleSources(files), entries.Length == 0 ? files.Keys : entries, cancellationToken: TestContext.Current.CancellationToken);
 }

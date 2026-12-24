@@ -113,7 +113,7 @@ public sealed class HostSurfaceTests
         repl.DeclareHost("declare function log(text: string): void; declare function done(): string;");
         var cell = Check(repl, source + "\ndone()");
         Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
-        var lowered = TsLowering.LowerCell(cell);
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
 
         var log = new List<string>();
         var engine = new ScriptEngine(new ScriptEngineOptions { ExplainErrors = false });
@@ -122,17 +122,17 @@ public sealed class HostSurfaceTests
             realm.DefineData(realm.Global, name, JsValue.FromObject(realm.NewFunction(name, 2, body)), JsAttributes.Writable | JsAttributes.Configurable);
         LoweringRuntime.Install(realm);
         var next = 0;
-        Define(TsLowering.EnterName, (_, a) =>
+        Define(LoweringHooks.EnterName, (_, a) =>
         {
             log.Add($"enter{++next} {(a.Length > 1 ? a[1].AsString : "-")}");
             return JsValue.FromNumber(next);
         });
-        Define(TsLowering.LeaveName, (_, a) => { log.Add($"leave{a[0].AsNumber}"); return default; });
-        Define(TsLowering.ReturnName, (_, a) => { log.Add($"return{a[0].AsNumber} {engine.ToDisplayString(a[1])}"); return a[1]; });
-        Define(TsLowering.ThrowName, (_, a) => { log.Add($"throw{a[0].AsNumber} args={a.Length}"); return default; });
-        Define(TsLowering.SuspendName, (_, a) => a[1]);
-        Define(TsLowering.ResumeName, (_, a) => a[1]);
-        Define(TsLowering.ReenterName, (_, _) => default);
+        Define(LoweringHooks.LeaveName, (_, a) => { log.Add($"leave{a[0].AsNumber}"); return default; });
+        Define(LoweringHooks.ReturnName, (_, a) => { log.Add($"return{a[0].AsNumber} {engine.ToDisplayString(a[1])}"); return a[1]; });
+        Define(LoweringHooks.ThrowName, (_, a) => { log.Add($"throw{a[0].AsNumber} args={a.Length}"); return default; });
+        Define(LoweringHooks.SuspendName, (_, a) => a[1]);
+        Define(LoweringHooks.ResumeName, (_, a) => a[1]);
+        Define(LoweringHooks.ReenterName, (_, _) => default);
         Define("log", (_, a) => { log.Add(a[0].AsString); return default; });
         Define("done", (_, _) => JsValue.FromString(string.Join("; ", log)));
         var token = TestContext.Current.CancellationToken;

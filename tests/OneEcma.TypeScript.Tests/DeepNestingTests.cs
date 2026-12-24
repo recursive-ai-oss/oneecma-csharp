@@ -94,7 +94,7 @@ public class DeepNestingTests
 
             var cell = new ReplEnvironment(new TypeUniverse()).CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(cell.Success, cell.Diagnostics.FirstOrDefault()?.ToString());
-            TsLowering.LowerCell(cell);
+            TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
 
             string js = BrowserJsPrinter.Print(file);
             Assert.NotEmpty(js);
@@ -148,7 +148,7 @@ public class DeepNestingTests
             SourceFileNode file = Parser.Parse("deep.ts", Make(most));
             Assert.Empty(file.Diagnostics);
             var cell = new ReplEnvironment(new TypeUniverse()).CheckCell(Make(most), cancellationToken: TestContext.Current.CancellationToken);
-            Assert.DoesNotContain(cell.Diagnostics, d => d.Code is "TS9000" or "TS9001");
+            Assert.DoesNotContain(cell.Diagnostics, d => d.Code is "OETS0001" or "OETS0003" or "OETS0005");
         });
     }
 
@@ -183,10 +183,12 @@ public class DeepNestingTests
             {
                 try
                 {
-                    TsLowering.LowerCell(cell);
+                    TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
                 }
-                catch (LoweringException)
+                catch (LoweringException e)
                 {
+                    Assert.Equal(TypeScriptDiagnosticCodes.TooDeepToLower, e.Code);
+                    Assert.True(e.Span.End > e.Span.Start);
                 }
             }
         });
@@ -205,12 +207,12 @@ public class DeepNestingTests
         OnSmallStack(() =>
         {
             var d = Assert.Single(Parser.Parse("deep.ts", source).Diagnostics);
-            Assert.Equal("TS9001", d.Code);
+            Assert.Equal("OETS0001", d.Code);
             Assert.Equal(2, d.Line);
             Assert.True(d.Column > 1);
 
             var cell = new ReplEnvironment(new TypeUniverse()).CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
-            Assert.Equal("TS9001", Assert.Single(cell.Diagnostics).Code);
+            Assert.Equal("OETS0001", Assert.Single(cell.Diagnostics).Code);
         }, 256 * 1024);
     }
 

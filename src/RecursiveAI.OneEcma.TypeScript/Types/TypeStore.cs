@@ -3,9 +3,12 @@ using RecursiveAI.OneEcma.TypeScript.Syntax;
 
 namespace RecursiveAI.OneEcma.TypeScript.Types;
 
-/// <summary>Creates, interns and relates <see cref="TypeSymbol"/>s. One store per <see cref="Checking.TypeUniverse"/>; not thread-safe.</summary>
-public sealed partial class TypeStore
+/// <summary>Creates, interns and relates <see cref="TypeSymbol"/>s. One store per <see cref="Checking.TypeUniverse"/>; used under its lock.</summary>
+internal sealed partial class TypeStore
 {
+    /// <summary>The universe whose lock guards everything that changes this store.</summary>
+    internal Checking.TypeUniverse Universe { get; }
+
     private int _nextId = 1;
     private readonly Dictionary<string, TypeSymbol> _intern = [];
 
@@ -48,8 +51,9 @@ public sealed partial class TypeStore
     internal Func<string, TypeSymbol?> GlobalType { get; set; } = _ => null;
 
     /// <summary>Creates a store with the primitive types.</summary>
-    public TypeStore()
+    public TypeStore(Checking.TypeUniverse universe)
     {
+        Universe = universe;
         Any = Prim(TypeKind.Any);
         Unknown = Prim(TypeKind.Unknown);
         Never = Prim(TypeKind.Never);
@@ -91,7 +95,8 @@ public sealed partial class TypeStore
     {
         if (fresh)
         {
-            key += "!";
+            // in front, where the text of a literal cannot look like the mark
+            key = "f" + key;
         }
 
         if (!_intern.TryGetValue(key, out var t))
@@ -198,9 +203,21 @@ public sealed partial class TypeStore
 
     // ---------- unions & intersections ----------
 
+    /// <summary>Steps the checker has spent on conditions, a measure of its work that does not depend on the machine.</summary>
+    internal long ConditionSteps { get; set; }
+
+    /// <summary>Alias instances cached by the instantiations now under way, to be forgotten if one does not finish.</summary>
+    internal List<(Dictionary<string, TypeSymbol> Cache, string Key)> AddedInstances { get; } = [];
+
+    internal int InstanceNesting { get; set; }
+
+    /// <summary>Set by a test to be called at every point where a check can be cancelled.</summary>
+    internal Action? PollProbe { get; set; }
+
     /// <summary>The union of the types, normalized.</summary>
     public TypeSymbol Union(IEnumerable<TypeSymbol> types)
     {
+        CheckCancellation.Poll();
         var flat = new List<TypeSymbol>();
         bool unknown = false, any = false, error = false;
         void Add(TypeSymbol t)
@@ -290,6 +307,7 @@ public sealed partial class TypeStore
     public TypeSymbol Intersection(IEnumerable<TypeSymbol> types)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
         var members = new List<TypeSymbol>();
         void Add(TypeSymbol t)
         {
@@ -667,7 +685,7 @@ public sealed partial class TypeStore
 
     // ---------- members ----------
 
-    internal MemberSymbol SubstituteMember(MemberSymbol m, TypeMapper mapper) => m.Clone(() => Substitute(m.Type, mapper));
+    internal MemberSymbol SubstituteMember(MemberSymbol m, TypeMapper mapper) => m.Clone(Universe, () => Substitute(m.Type, mapper));
 
     internal SignatureSymbol SubstituteSignature(SignatureSymbol s, TypeMapper mapper)
     {
@@ -689,11 +707,12 @@ public sealed partial class TypeStore
                 fresh[i].Default = tps[i].Default is { } d ? Substitute(d, m2) : null;
             }
 
-            var inner = SubstituteSignature(new SignatureSymbol
+            var original = new SignatureSymbol
             {
                 TypeParameters = [], Parameters = s.Parameters, ThisType = s.ThisType, Predicate = s.Predicate, IsMethod = s.IsMethod, IsAsync = s.IsAsync, Doc = s.Doc, Span = s.Span,
-                ReturnThunk = () => s.ReturnType,
-            }, m2);
+            };
+            original.Defer(Universe, () => s.ReturnType);
+            var inner = SubstituteSignature(original, m2);
             inner.TypeParameters = fresh;
             inner.CircularFallback = s.CircularFallback;
             return inner;
@@ -711,7 +730,7 @@ public sealed partial class TypeStore
             Span = s.Span,
             CircularFallback = s.CircularFallback,
         };
-        res.ReturnThunk = () => Substitute(s.ReturnType, mapper);
+        res.Defer(Universe, () => Substitute(s.ReturnType, mapper));
         return res;
     }
 
@@ -719,6 +738,13 @@ public sealed partial class TypeStore
     internal static IReadOnlyDictionary<string, MemberSymbol> AllMembers(TypeSymbol t)
     {
         DeepSource.Check();
+        if (t.VisibleMembers is { } ready)
+        {
+            return ready;
+        }
+
+        var universe = t.Store.Universe;
+        using var scope = universe.EnterScope();
         if (t.AllMembersCache is { } c)
         {
             return c;
@@ -726,6 +752,22 @@ public sealed partial class TypeStore
 
         var dict = new Dictionary<string, MemberSymbol>();
         t.AllMembersCache = dict; // guards against cycles in malformed hierarchies
+        try
+        {
+            CollectMembers(t, dict);
+        }
+        catch
+        {
+            t.AllMembersCache = null; // half a list must not pass for the whole one
+            throw;
+        }
+
+        t.MembersBuilt();
+        return dict;
+    }
+
+    private static void CollectMembers(TypeSymbol t, Dictionary<string, MemberSymbol> dict)
+    {
         if (t.Kind is TypeKind.Interface or TypeKind.Class or TypeKind.Object)
         {
             foreach (var m in t.OwnMembers)
@@ -750,8 +792,6 @@ public sealed partial class TypeStore
         {
             // the enum type itself has the members of its primitive
         }
-
-        return dict;
     }
 
     // ---------- type parameters ----------
@@ -773,6 +813,12 @@ public sealed partial class TypeStore
                 return Union(String, Number, Symbol);
             case TypeKind.IndexedAccess:
                 {
+                    // one key at a time is not known yet: any key gives what the conditional can give for some key
+                    if (t.Operand is { Kind: TypeKind.Mapped, Mapped: { NameType: null, Template.Kind: TypeKind.Conditional } mapped } && t.Index!.IsGeneric)
+                    {
+                        return BaseConstraint(Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [t.Index!])), depth + 1);
+                    }
+
                     var o = BaseConstraint(t.Operand!, depth + 1) ?? t.Operand!;
                     var i = BaseConstraint(t.Index!, depth + 1) ?? t.Index!;
                     return EvaluateIndexedAccess(o, i) ?? (t.Index!.IsGeneric ? ValuesOf(o) : null);
@@ -781,7 +827,17 @@ public sealed partial class TypeStore
             case TypeKind.Conditional:
                 if (t.IntrinsicName is { } intrinsic)
                 {
-                    return IsStringMapping(intrinsic) ? String : null;
+                    if (IsStringMapping(intrinsic))
+                    {
+                        return String;
+                    }
+
+                    // Parameters<T> and its like are known as far as what T is constrained to says
+                    var operand = BaseConstraint(t.Operand!, depth + 1) ?? t.Operand!;
+                    // (a function type written under type parameters counts as generic, so its signature is read directly)
+                    return operand.Kind is not (TypeKind.TypeParameter or TypeKind.IndexedAccess or TypeKind.Conditional)
+                        && intrinsic is "Parameters" or "ReturnType" or "InstanceType" or "ConstructorParameters"
+                        && EvaluateIntrinsic(intrinsic, operand) is { IsError: false } known ? known : null;
                 }
 
                 return Union(t.TrueType!, t.FalseType!);
@@ -836,6 +892,7 @@ public sealed partial class TypeStore
     internal TypeSymbol Substitute(TypeSymbol t, TypeMapper m)
     {
         DeepSource.Check();
+        CheckCancellation.Poll();
         if (m.IsEmpty || !t.IsGeneric)
         {
             return t;
@@ -955,6 +1012,7 @@ public sealed partial class TypeStore
                     {
                         Parameter = mi.Parameter,
                         Constraint = Substitute(mi.Constraint, m),
+                        Universe = Universe,
                         TemplateSource = () => Substitute(mi.Template, m),
                         NameType = mi.NameType is null ? null : Substitute(mi.NameType, m),
                         ReadonlyModifier = mi.ReadonlyModifier,
@@ -1157,7 +1215,9 @@ public sealed partial class TypeStore
     private TypeSymbol? EvaluateIndexedAccess(TypeSymbol obj, TypeSymbol index)
     {
         DeepSource.Check();
-        if (obj.Kind == TypeKind.Mapped && obj.Mapped is { NameType: null } mapped && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
+        // a conditional template answers for one key at a time: with many keys, or keys not yet known, it cannot be filled in for all of them at once
+        if (obj.Kind == TypeKind.Mapped && obj.Mapped is { NameType: null } mapped && !(mapped.Template.Kind == TypeKind.Conditional && (index.IsGeneric || index.Kind == TypeKind.Union))
+            && (ReferenceEquals(index, mapped.Constraint) || IsAssignable(index, mapped.Constraint)))
         {
             var value = Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [index]));
             return mapped.OptionalModifier is "?" or "+?" ? Union(value, Undefined) : value;
@@ -1290,7 +1350,9 @@ public sealed partial class TypeStore
             return Never;
         }
 
-        if (check.IsGeneric || (ext.IsGeneric && MentionsOtherThan(ext, infer)))
+        // a method read off an interface carries only the interface's `this`, which leaves nothing to wait for
+        bool waits = check.IsGeneric && !(check.Kind == TypeKind.Object && check.OuterTypeParameters.Count > 0 && check.OuterTypeParameters.All(p => p.IsThisType));
+        if (waits || (ext.IsGeneric && MentionsOtherThan(ext, infer)))
         {
             return null;
         }
@@ -1500,7 +1562,7 @@ public sealed partial class TypeStore
             var tmpl = info.Template;
             bool optional = info.OptionalModifier switch { "?" or "+?" => true, "-?" => false, _ => srcProp?.IsOptional ?? false };
             bool isReadonly = info.ReadonlyModifier switch { "readonly" or "+readonly" => true, "-readonly" => false, _ => srcProp?.IsReadonly ?? false };
-            var member = new MemberSymbol(name, () =>
+            var member = new MemberSymbol(Universe, name, () =>
             {
                 var ty = from.Count == 1
                     ? Substitute(tmpl, new TypeMapper([info.Parameter], [from[0]]))

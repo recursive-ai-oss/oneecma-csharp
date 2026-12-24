@@ -1,3 +1,5 @@
+using RecursiveAI.OneEcma.Runtime;
+
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -24,7 +26,12 @@ internal sealed class JsWindowProxy : JsObject
     // HTML 7.2.2.2: [[SetPrototypeOf]] is SetImmutablePrototype.
     internal override bool ImmutablePrototype => true;
 
-    internal override JsObject? GetPrototypeOf() => Window.GetPrototypeOf();
+    internal override JsObject? GetPrototypeOf()
+    {
+        // A walk up a prototype chain that comes round through here must still meet the limits.
+        JsLegacyHostObject.Step(Agent.CurrentOrNull);
+        return Window.GetPrototypeOf();
+    }
 
     internal override bool IsExtensibleOp() => true;
 
@@ -35,13 +42,50 @@ internal sealed class JsWindowProxy : JsObject
 
     internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc) => Window.DefineOwnProperty(key, desc);
 
-    internal override bool HasProperty(PropertyKey key) => Window.HasProperty(key);
+    // A Window's prototype chain can lead to another proxy, so what walks it counts a level of nesting.
+    internal override bool HasProperty(PropertyKey key)
+    {
+        Agent? agent = Agent.CurrentOrNull;
+        agent?.Descend();
+        try
+        {
+            return Window.HasProperty(key);
+        }
+        finally
+        {
+            agent?.Ascend();
+        }
+    }
 
     internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value) => Window.TryGetOwn(key, receiver, out value);
 
-    internal override JsValue Get(PropertyKey key, JsValue receiver) => Window.Get(key, receiver);
+    internal override JsValue Get(PropertyKey key, JsValue receiver)
+    {
+        Agent? agent = Agent.CurrentOrNull;
+        agent?.Descend();
+        try
+        {
+            return Window.Get(key, receiver);
+        }
+        finally
+        {
+            agent?.Ascend();
+        }
+    }
 
-    internal override bool Set(PropertyKey key, JsValue value, JsValue receiver) => Window.Set(key, value, receiver);
+    internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
+    {
+        Agent? agent = Agent.CurrentOrNull;
+        agent?.Descend();
+        try
+        {
+            return Window.Set(key, value, receiver);
+        }
+        finally
+        {
+            agent?.Ascend();
+        }
+    }
 
     internal override bool Delete(PropertyKey key) => Window.Delete(key);
 

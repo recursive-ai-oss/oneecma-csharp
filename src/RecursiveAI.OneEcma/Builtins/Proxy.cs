@@ -1,14 +1,10 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace RecursiveAI.OneEcma;
 
 /// <summary>A Proxy exotic object (ECMA-262 10.5). Every internal method looks up its trap on the handler, enforces the invariants of 6.1.7.3, and otherwise forwards to the target.</summary>
 internal sealed class ProxyObject : JsObject
 {
-    /// <summary>How many proxy operations may be nested on the host stack before a RangeError, so proxy chains and proxy prototype chains cannot overflow it.</summary>
-    private const int MaxNesting = 512;
-
-    [ThreadStatic]
-    private static int t_depth;
-
     private JsObject? _target;
     private JsObject? _handler;
     private readonly bool _callable;
@@ -44,12 +40,46 @@ internal sealed class ProxyObject : JsObject
         return true;
     }
 
+    /// <summary>
+    /// The target, when the handler has no <c>getOwnPropertyDescriptor</c> or <c>getPrototypeOf</c> trap, so that both internal methods are
+    /// the target's. Found without running anything: false too when looking a trap up could run script.
+    /// </summary>
+    internal bool TryForwardWalk(Agent? agent, [NotNullWhen(true)] out JsObject? target)
+    {
+        target = _target;
+        return target is not null && HasNoTrap(_handler!, "getOwnPropertyDescriptor", agent) && HasNoTrap(_handler!, "getPrototypeOf", agent);
+    }
+
+    private static bool HasNoTrap(JsObject handler, string trap, Agent? agent)
+    {
+        for (JsObject? o = handler; o is not null; o = o.Shape.Proto)
+        {
+            JsLegacyHostObject.Step(agent);
+
+            // Only objects whose own-property lookup is the ordinary one.
+            Type type = o.GetType();
+            if (type != typeof(JsObject) && type != typeof(ObjectPrototypeObject))
+            {
+                return false;
+            }
+
+            if (o.GetOwnProperty(trap, out PropertyDescriptor d))
+            {
+                return !d.IsAccessor && d.Value.IsNullish;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>IsArray (7.2.2) looks through proxies; a revoked one throws. Iterative so a long chain cannot overflow.</summary>
     internal override bool IsArrayExotic()
     {
         JsObject? o = this;
+        int links = 0;
         while (o is ProxyObject p)
         {
+            Agent.Link(ref links);
             if (p._target is null)
             {
                 throw Errors.Type("Cannot perform 'IsArray' on a proxy that has been revoked");
@@ -61,18 +91,18 @@ internal sealed class ProxyObject : JsObject
         return Ops.IsArray(JsValue.FromObject(o!));
     }
 
+    // Every internal method forwards to the target or asks a handler, either of which may be a proxy again (Agent.Descend).
     private readonly struct Nesting : IDisposable
     {
+        private readonly Agent _agent;
+
         public Nesting()
         {
-            if (++t_depth > MaxNesting)
-            {
-                t_depth--;
-                throw Errors.Range("Maximum call stack size exceeded");
-            }
+            _agent = Agent.Current;
+            _agent.Descend();
         }
 
-        public void Dispose() => t_depth--;
+        public void Dispose() => _agent.Ascend();
     }
 
     private static JsException Revoked(string op) => Errors.Type("Cannot perform '" + op + "' on a proxy that has been revoked");
@@ -120,6 +150,8 @@ internal sealed class ProxyObject : JsObject
     // 10.5.1
     internal override JsObject? GetPrototypeOf()
     {
+        // A loop up a prototype chain can go round for ever only through a proxy, so this is where it meets fuel, the clock and cancellation.
+        JsLegacyHostObject.Step(Agent.CurrentOrNull);
         using var _ = new Nesting();
         JsValue trap = Trap("getPrototypeOf", out JsObject target, out JsObject handler);
         if (trap.IsUndefined)

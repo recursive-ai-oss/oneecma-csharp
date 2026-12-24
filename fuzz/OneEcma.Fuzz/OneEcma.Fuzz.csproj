@@ -4,6 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>$(PackagePrefix).OneEcma.Fuzz</RootNamespace>
     <IsPackable>false</IsPackable>
+    <!-- The TypeScript syntax tree is marked experimental. -->
+    <NoWarn>$(NoWarn);OETS_SYNTAX</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <!-- The mini DOM the platform-object tests use, so mutants that touch platform objects record and replay too. -->

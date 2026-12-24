@@ -844,6 +844,15 @@ internal sealed partial class TypeStripper
 
     private bool Declare(int st)
     {
+        // `declare declare ...` comes back here without passing through the statement parser, which counts the depth.
+        Enter();
+        bool declared = DeclareCore(st);
+        _depth--;
+        return declared;
+    }
+
+    private bool DeclareCore(int st)
+    {
         _p++;
         Token c = Cur;
         if (c.Type == TokenType.Enum || (c.Type == TokenType.Const && Tok(_p + 1).Type == TokenType.Enum))
@@ -1227,7 +1236,11 @@ internal sealed partial class TypeStripper
                     ParseDecorator();
                 }
 
-                return StatementCore(st);
+                // Decorators can put another `export` behind this one, so it counts as a level.
+                Enter();
+                bool exported = StatementCore(st);
+                _depth--;
+                return exported;
             case TokenType.Identifier when !c.Escaped:
                 switch (c.Text)
                 {
@@ -1296,7 +1309,9 @@ internal sealed partial class TypeStripper
     // Decorators in the standard (stage 3) form pass through untouched; their expressions are read so any types in them are erased.
     private void ParseDecorator()
     {
+        Enter();
         _p++;
         ParsePostfix();
+        _depth--;
     }
 }

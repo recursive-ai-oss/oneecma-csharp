@@ -4,15 +4,18 @@
 Usage: tools/check-packages.py <directory holding the .nupkg files> <expected version>
 
 Each package must exist at the expected version and carry README.md, LICENSE-MIT, LICENSE-APACHE and
-THIRD-PARTY-NOTICES.md. The engine must have no dependencies at all.
+THIRD-PARTY-NOTICES.md. The engine must have no dependencies at all; the TypeScript package must depend on
+the engine at the same version and on nothing else.
 """
-import re
 import sys
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 PREFIX = "RecursiveAI"
-PACKAGES = [f"{PREFIX}.OneEcma", f"{PREFIX}.OneEcma.Generators", f"{PREFIX}.OneEcma.Cli"]
+ENGINE = f"{PREFIX}.OneEcma"
+TYPESCRIPT = f"{PREFIX}.OneEcma.TypeScript"
+PACKAGES = [ENGINE, f"{PREFIX}.OneEcma.Generators", TYPESCRIPT, f"{PREFIX}.OneEcma.Cli"]
 FILES = ["README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.md"]
 
 
@@ -34,8 +37,15 @@ def main() -> int:
             problems.append(f"{nupkg.name}: nuspec version is not {version}")
         if "MIT OR Apache-2.0" not in nuspec:
             problems.append(f"{nupkg.name}: licence expression missing")
-        if package == PACKAGES[0] and "<dependency " in nuspec:
+        dependencies = [
+            (d.get("id"), d.get("version"))
+            for d in ElementTree.fromstring(nuspec.lstrip("\ufeff")).iter()
+            if d.tag.split("}")[-1] == "dependency"
+        ]
+        if package == ENGINE and dependencies:
             problems.append(f"{nupkg.name}: the engine must have no dependencies")
+        if package == TYPESCRIPT and (not dependencies or set(dependencies) != {(ENGINE, version)}):
+            problems.append(f"{nupkg.name}: must depend on {ENGINE} {version} only, not {dependencies}")
         print(f"{nupkg.name}: {len(names)} entries")
     for p in problems:
         print("FAIL:", p)

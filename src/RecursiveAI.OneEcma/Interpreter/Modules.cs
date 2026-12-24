@@ -144,6 +144,14 @@ internal sealed class ModuleNamespace : JsObject
             return false;
         }
 
+        // A report lists a namespace among a frame's locals. Throwing for an export not yet initialized would build another error, and
+        // that error's locals would list the namespace again, without end. To a report such an export is not there.
+        if (Agent.CurrentOrNull is { Diagnosing: true } && ModuleLoader.IsUninitialized(r))
+        {
+            v = default;
+            return false;
+        }
+
         v = ModuleLoader.ReadRef(r, name);
         return true;
     }
@@ -413,50 +421,9 @@ internal static partial class ModuleLoader
 
     private static IEnumerable<string> PatternNames(Node p)
     {
-        switch (p)
-        {
-            case Identifier id:
-                yield return id.Name;
-                break;
-            case AssignmentPattern ap:
-                foreach (string n in PatternNames(ap.Left))
-                {
-                    yield return n;
-                }
-
-                break;
-            case RestElement re:
-                foreach (string n in PatternNames(re.Argument))
-                {
-                    yield return n;
-                }
-
-                break;
-            case ArrayPattern arr:
-                foreach (Node? e in arr.Elements)
-                {
-                    if (e is not null)
-                    {
-                        foreach (string n in PatternNames(e))
-                        {
-                            yield return n;
-                        }
-                    }
-                }
-
-                break;
-            case ObjectPattern op:
-                foreach (Node prop in op.Properties)
-                {
-                    Node target = prop is Property pn ? pn.Value : prop;
-                    foreach (string n in PatternNames(target))
-                    {
-                        yield return n;
-                    }
-                }
-
-                break;
-        }
+        var bound = new List<Identifier>();
+        ParameterRules.CollectBound(p, bound);
+        return bound.Select(id => id.Name);
     }
 
     // ---- linking ------------------------------------------------------------------------------------
@@ -589,7 +556,7 @@ internal static partial class ModuleLoader
 
         var d = new Diagnostic("SyntaxError", "link", message, src, nameSpan);
         var names = new HashSet<string>(StringComparer.Ordinal);
-        GetExportedNames(m.Requested[requestKey], names, []);
+        GetExportedNames(m.Requested[requestKey], names);
         var sorted = new List<string>(names);
         sorted.Sort(StringComparer.Ordinal);
         d.PrimaryLabel = ambiguous ? "`" + name + "` is exported more than once by `" + rq.Specifier + "`" : "`" + name + "` is not exported by `" + rq.Specifier + "`";
@@ -618,96 +585,125 @@ internal static partial class ModuleLoader
 
     private static readonly ImportRef Ambiguous = new();
 
-    /// <summary>ResolveExport (16.2.1.6.3). Returns null when not found and <see cref="Ambiguous"/> when conflicting.</summary>
-    internal static ImportRef? ResolveExport(ModuleRecord m, string name, List<(ModuleRecord, string)> resolveSet)
+    /// <summary>
+    /// ResolveExport (16.2.1.6.3). Returns null when not found and <see cref="Ambiguous"/> when conflicting. A loop: how long a chain
+    /// of re-exports is comes from the module graph.
+    /// </summary>
+    internal static ImportRef? ResolveExport(ModuleRecord m, string name, HashSet<(ModuleRecord, string)> resolveSet)
     {
-        foreach ((ModuleRecord rm, string rn) in resolveSet)
+        // The modules whose "export *" requests are being tried, each with the name asked of it and what was found so far.
+        Stack<(ModuleRecord Module, string Name, int Next, ImportRef? Star)>? stars = null;
+        while (true)
         {
-            if (ReferenceEquals(rm, m) && rn == name)
+            m.Realm.Agent.Tick();
+            ImportRef? result = null;
+            if (resolveSet.Add((m, name))) // else: a circular import request
             {
-                return null; // circular import request
+                if (m.LocalExports.TryGetValue(name, out string? local))
+                {
+                    result = new ImportRef { Env = m.Env, Slot = SlotOf(m, local), Name = local };
+                }
+                else if (FindIndirect(m, name) is { } ie)
+                {
+                    ModuleRecord imported = m.Requested[ie.Request];
+                    if (ie.ImportName is not null)
+                    {
+                        m = imported;
+                        name = ie.ImportName;
+                        continue;
+                    }
+
+                    result = new ImportRef { NsModule = imported };
+                }
+                else if (name != "default" && m.StarExports.Count > 0)
+                {
+                    (stars ??= new()).Push((m, name, 1, null));
+                    m = m.Requested[m.StarExports[0]];
+                    continue;
+                }
+            }
+
+            // Hand the result to the module that asked, until one of them has another "export *" to try.
+            while (true)
+            {
+                if (stars is null || stars.Count == 0 || ReferenceEquals(result, Ambiguous))
+                {
+                    return result;
+                }
+
+                (ModuleRecord from, string asked, int next, ImportRef? star) = stars.Pop();
+                if (result is not null)
+                {
+                    if (star is null)
+                    {
+                        star = result;
+                    }
+                    else if (!SameBinding(star, result))
+                    {
+                        return Ambiguous;
+                    }
+                }
+
+                if (next < from.StarExports.Count)
+                {
+                    stars.Push((from, asked, next + 1, star));
+                    m = from.Requested[from.StarExports[next]];
+                    name = asked;
+                    break;
+                }
+
+                result = star;
             }
         }
+    }
 
-        resolveSet.Add((m, name));
-        if (m.LocalExports.TryGetValue(name, out string? local))
-        {
-            return new ImportRef { Env = m.Env, Slot = SlotOf(m, local), Name = local };
-        }
-
+    private static IndirectExport? FindIndirect(ModuleRecord m, string name)
+    {
         foreach (IndirectExport ie in m.IndirectExports)
         {
             if (ie.ExportName == name)
             {
-                ModuleRecord imported = m.Requested[ie.Request];
-                if (ie.ImportName is null)
-                {
-                    return new ImportRef { NsModule = imported };
-                }
-
-                return ResolveExport(imported, ie.ImportName, resolveSet);
+                return ie;
             }
         }
 
-        if (name == "default")
-        {
-            return null;
-        }
-
-        ImportRef? star = null;
-        foreach (string req in m.StarExports)
-        {
-            ImportRef? res = ResolveExport(m.Requested[req], name, resolveSet);
-            if (ReferenceEquals(res, Ambiguous))
-            {
-                return res;
-            }
-
-            if (res is not null)
-            {
-                if (star is null)
-                {
-                    star = res;
-                }
-                else if (!SameBinding(star, res))
-                {
-                    return Ambiguous;
-                }
-            }
-        }
-
-        return star;
+        return null;
     }
 
     private static bool SameBinding(ImportRef a, ImportRef b) =>
         a.NsModule is not null || b.NsModule is not null ? ReferenceEquals(a.NsModule, b.NsModule) : ReferenceEquals(a.Env, b.Env) && a.Slot == b.Slot;
 
-    private static void GetExportedNames(ModuleRecord m, HashSet<string> names, HashSet<ModuleRecord> visited)
+    // GetExportedNames (16.2.1.6.2), as a loop. "default" is not passed on by "export *".
+    private static void GetExportedNames(ModuleRecord root, HashSet<string> names)
     {
-        if (!visited.Add(m))
+        var visited = new HashSet<ModuleRecord> { root };
+        var pending = new Stack<ModuleRecord>();
+        pending.Push(root);
+        while (pending.TryPop(out ModuleRecord? m))
         {
-            return;
-        }
-
-        foreach (string n in m.LocalExports.Keys)
-        {
-            names.Add(n);
-        }
-
-        foreach (IndirectExport ie in m.IndirectExports)
-        {
-            names.Add(ie.ExportName);
-        }
-
-        foreach (string req in m.StarExports)
-        {
-            var sub = new HashSet<string>(StringComparer.Ordinal);
-            GetExportedNames(m.Requested[req], sub, visited);
-            foreach (string n in sub)
+            m.Realm.Agent.Tick();
+            foreach (string n in m.LocalExports.Keys)
             {
-                if (n != "default")
+                if (n != "default" || ReferenceEquals(m, root))
                 {
                     names.Add(n);
+                }
+            }
+
+            foreach (IndirectExport ie in m.IndirectExports)
+            {
+                if (ie.ExportName != "default" || ReferenceEquals(m, root))
+                {
+                    names.Add(ie.ExportName);
+                }
+            }
+
+            foreach (string req in m.StarExports)
+            {
+                ModuleRecord from = m.Requested[req];
+                if (visited.Add(from))
+                {
+                    pending.Push(from);
                 }
             }
         }
@@ -721,7 +717,7 @@ internal static partial class ModuleLoader
         }
 
         var all = new HashSet<string>(StringComparer.Ordinal);
-        GetExportedNames(m, all, []);
+        GetExportedNames(m, all);
         var refs = new Dictionary<string, ImportRef>(StringComparer.Ordinal);
         var names = new List<string>();
         foreach (string n in all)
@@ -749,6 +745,22 @@ internal static partial class ModuleLoader
         }
 
         return slot;
+    }
+
+    internal static bool IsUninitialized(ImportRef r)
+    {
+        while (r.NsModule is null)
+        {
+            JsValue v = r.Env!.Slots[r.Slot];
+            if (v.Ref is not ImportRef inner)
+            {
+                return v.IsTdz;
+            }
+
+            r = inner;
+        }
+
+        return false;
     }
 
     internal static JsValue ReadRef(ImportRef r, string name)
@@ -815,61 +827,96 @@ internal static partial class ModuleLoader
         return promise;
     }
 
-    /// <summary>InnerModuleEvaluation (16.2.1.5.3.2). Recursion follows the import graph, so it is bounded by the stack check.</summary>
-    private static int InnerEvaluate(ModuleRecord module, List<ModuleRecord> stack, int index)
+    /// <summary>InnerModuleEvaluation (16.2.1.5.3.2), with the path through the import graph kept here and not on the host stack.</summary>
+    private static int InnerEvaluate(ModuleRecord root, List<ModuleRecord> stack, int index)
     {
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-        {
-            throw Errors.Range("Maximum call stack size exceeded");
-        }
-
-        if (module.Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated)
-        {
-            return module.HasError ? throw new JsException(module.Error) { Site = module.ErrorFrom } : index;
-        }
-
-        if (module.Status == ModuleStatus.Evaluating)
+        if (!StartEvaluating(root, stack, ref index))
         {
             return index;
         }
 
-        Agent ag = module.Realm.Agent;
+        var path = new Stack<(ModuleRecord Module, int Next)>();
+        path.Push((root, 0));
+        while (path.TryPop(out (ModuleRecord Module, int Next) at))
+        {
+            (ModuleRecord module, int next) = at;
+            if (next > 0)
+            {
+                Evaluated(module, module.Requested[module.RequestOrder[next - 1]]);
+            }
+
+            if (next < module.RequestOrder.Count)
+            {
+                path.Push((module, next + 1));
+                ModuleRecord required = module.Requested[module.RequestOrder[next]];
+                if (StartEvaluating(required, stack, ref index))
+                {
+                    path.Push((required, 0));
+                }
+
+                continue;
+            }
+
+            FinishEvaluating(module, stack);
+        }
+
+        return index;
+    }
+
+    // Steps 1-10: false when there is nothing to do for this module.
+    private static bool StartEvaluating(ModuleRecord module, List<ModuleRecord> stack, ref int index)
+    {
+        if (module.Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated)
+        {
+            return module.HasError ? throw new JsException(module.Error) { Site = module.ErrorFrom } : false;
+        }
+
+        if (module.Status == ModuleStatus.Evaluating)
+        {
+            return false;
+        }
+
         module.Status = ModuleStatus.Evaluating;
         module.DfsIndex = index;
         module.DfsAncestorIndex = index;
         module.PendingAsync = 0;
         index++;
         stack.Add(module);
-        foreach (string req in module.RequestOrder)
+        return true;
+    }
+
+    // Steps 11.c onwards, for one requested module once it has been visited.
+    private static void Evaluated(ModuleRecord module, ModuleRecord required)
+    {
+        if (required.Status == ModuleStatus.Evaluating)
         {
-            ModuleRecord required = module.Requested[req];
-            index = InnerEvaluate(required, stack, index);
-            if (required.Status == ModuleStatus.Evaluating)
+            module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, required.DfsAncestorIndex);
+        }
+        else
+        {
+            required = required.CycleRoot ?? required;
+            if (required.HasError)
             {
-                module.DfsAncestorIndex = Math.Min(module.DfsAncestorIndex, required.DfsAncestorIndex);
-            }
-            else
-            {
-                required = required.CycleRoot ?? required;
-                if (required.HasError)
-                {
-                    throw new JsException(required.Error) { Site = required.ErrorFrom };
-                }
-            }
-
-            if (required.AsyncOrder > 0)
-            {
-                if (module.PendingAsync == 0)
-                {
-                    // The module now runs from a job, when what it imports has finished: the work is set up by whoever is importing it now.
-                    module.JobContext = ag.CaptureJobContext();
-                }
-
-                module.PendingAsync++;
-                required.AsyncParents.Add(module);
+                throw new JsException(required.Error) { Site = required.ErrorFrom };
             }
         }
 
+        if (required.AsyncOrder > 0)
+        {
+            if (module.PendingAsync == 0)
+            {
+                // The module now runs from a job, when what it imports has finished: the work is set up by whoever is importing it now.
+                module.JobContext = module.Realm.Agent.CaptureJobContext();
+            }
+
+            module.PendingAsync++;
+            required.AsyncParents.Add(module);
+        }
+    }
+
+    private static void FinishEvaluating(ModuleRecord module, List<ModuleRecord> stack)
+    {
+        Agent ag = module.Realm.Agent;
         if (module.PendingAsync > 0 || module.HasTla)
         {
             module.AsyncOrder = ++ag.ModuleAsyncCounter;
@@ -897,8 +944,6 @@ internal static partial class ModuleLoader
                 }
             }
         }
-
-        return index;
     }
 
     /// <summary>Module.ExecuteModule without a capability: runs the body to completion; a throw leaves as a <see cref="JsException"/>.</summary>
@@ -998,49 +1043,65 @@ internal static partial class ModuleLoader
         }
     }
 
-    /// <summary>GatherAvailableAncestors (16.2.1.5.3.5).</summary>
+    /// <summary>GatherAvailableAncestors (16.2.1.5.3.5): depth first over the parents, without recursion.</summary>
     private static void GatherAvailableAncestors(ModuleRecord module, List<ModuleRecord> execList)
     {
-        foreach (ModuleRecord m in module.AsyncParents)
+        var gathered = new HashSet<ModuleRecord>();
+        var path = new Stack<(ModuleRecord Module, int Next)>();
+        path.Push((module, 0));
+        while (path.TryPop(out (ModuleRecord Module, int Next) at))
         {
+            if (at.Next >= at.Module.AsyncParents.Count)
+            {
+                continue;
+            }
+
+            path.Push((at.Module, at.Next + 1));
+            ModuleRecord m = at.Module.AsyncParents[at.Next];
             ModuleRecord cycleRoot = m.CycleRoot ?? m;
-            if (!execList.Contains(m) && !cycleRoot.HasError)
+            if (!gathered.Contains(m) && !cycleRoot.HasError)
             {
                 m.PendingAsync--;
                 if (m.PendingAsync == 0)
                 {
+                    gathered.Add(m);
                     execList.Add(m);
                     if (!m.HasTla)
                     {
-                        GatherAvailableAncestors(m, execList);
+                        path.Push((m, 0));
                     }
                 }
             }
         }
     }
 
-    /// <summary>AsyncModuleExecutionRejected (16.2.1.5.3.6).</summary>
-    private static void AsyncRejected(ModuleRecord module, JsValue error, ThrowPoint at)
+    /// <summary>AsyncModuleExecutionRejected (16.2.1.5.3.6): depth first over the parents, without recursion.</summary>
+    private static void AsyncRejected(ModuleRecord root, JsValue error, ThrowPoint at)
     {
-        if (module.Status == ModuleStatus.Evaluated)
+        var pending = new Stack<ModuleRecord>();
+        pending.Push(root);
+        while (pending.TryPop(out ModuleRecord? module))
         {
-            return;
-        }
+            if (module.Status == ModuleStatus.Evaluated)
+            {
+                continue;
+            }
 
-        module.HasError = true;
-        module.Error = error;
-        module.ErrorFrom = at;
-        module.Status = ModuleStatus.Evaluated;
-        module.AsyncOrder = -1;
-        // Steps 9-10: the module's own capability settles before its ancestors' do (leaf to root).
-        if (module.EvalPromise is not null)
-        {
-            Promises.Reject(module.EvalPromise, error, at);
-        }
+            module.HasError = true;
+            module.Error = error;
+            module.ErrorFrom = at;
+            module.Status = ModuleStatus.Evaluated;
+            module.AsyncOrder = -1;
+            // Steps 9-10: the module's own capability settles before its ancestors' do (leaf to root).
+            if (module.EvalPromise is not null)
+            {
+                Promises.Reject(module.EvalPromise, error, at);
+            }
 
-        foreach (ModuleRecord m in module.AsyncParents)
-        {
-            AsyncRejected(m, error, at);
+            for (int i = module.AsyncParents.Count - 1; i >= 0; i--)
+            {
+                pending.Push(module.AsyncParents[i]);
+            }
         }
     }
 

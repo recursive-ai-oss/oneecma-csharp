@@ -187,7 +187,7 @@ internal sealed class StructuredSerializer
             throw Fail(o, o.IsCallable ? "functions cannot be cloned: send the data the function needs, or a name to look it up by" : "a Proxy cannot be cloned: copy it into a plain object first");
         }
 
-        if (++_depth > _opt.MaxDepth)
+        if (++_depth > _opt.MaxDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             throw FailText("Maximum structure depth exceeded: the value is nested more than " + _opt.MaxDepth.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " levels deep and could not be cloned.", "flatten the value, or raise StructuredCloneOptions.MaxDepth");
         }

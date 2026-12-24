@@ -100,7 +100,7 @@ internal static class TypeScriptCli
     }
 
     /// <summary>Modules are files, resolved relative to the importing file.</summary>
-    private sealed class FileModules : IModuleHost
+    private sealed class FileModules : IModuleSources
     {
         public bool TryGetSource(string path, out string text)
         {

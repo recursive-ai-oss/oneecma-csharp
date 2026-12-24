@@ -631,7 +631,18 @@ internal sealed partial class TypeStripper
             return;
         }
 
-        ParsePrimary();
+        if (Cur.Type == TokenType.New)
+        {
+            // `new new ...` nests without passing through the expression parser, which counts the depth.
+            Enter();
+            ParsePrimary();
+            _depth--;
+        }
+        else
+        {
+            ParsePrimary();
+        }
+
         for (;;)
         {
             Token c = Cur;

@@ -41,14 +41,21 @@ internal static partial class Builtins
             {
                 Agent.Current.Tick();
                 PropertyKey key;
+                JsException? abrupt = null;
                 try
                 {
                     key = Ops.ToPropertyKey(Ops.Call(cb, default, [value, JsValue.FromNumber(k)]));
                 }
-                catch (JsException)
+                catch (Exception e) when (Unwind.Note(e, ref abrupt))
                 {
-                    Ops.IteratorCloseSilently(rec);
-                    throw;
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (abrupt is not null)
+                    {
+                        Ops.IteratorCloseSilently(rec);
+                    }
                 }
 
                 if (!groups.TryGetValue(key, out List<JsValue>? list))

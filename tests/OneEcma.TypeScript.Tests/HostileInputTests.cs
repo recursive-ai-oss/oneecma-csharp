@@ -85,7 +85,7 @@ public class HostileInputTests
                 }
 
                 files[$"m{Chain}.ts"] = "export const x = 1;";
-                var cell = new ReplEnvironment(universe, new Checking.InMemoryModuleHost(files)).CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
+                var cell = new ReplEnvironment(universe, new Checking.InMemoryModuleSources(files)).CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
                 if (cell.Success)
                 {
                     foreach (var d in cell.Declarations)
@@ -93,7 +93,7 @@ public class HostileInputTests
                         Allow<NotSupportedException>(() => JsonSchema.From(d.Type));
                     }
 
-                    Allow<LoweringException>(() => Evaluate(TsLowering.LowerCell(cell)));
+                    Allow<LoweringException>(() => Evaluate(TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false })));
                 }
             }
             catch (Exception e)
@@ -196,7 +196,7 @@ public class HostileInputTests
         Assert.Equal(count, cell.Diagnostics.Count);
         if (success)
         {
-            TsLowering.LowerCell(cell);
+            TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
         }
     }
 

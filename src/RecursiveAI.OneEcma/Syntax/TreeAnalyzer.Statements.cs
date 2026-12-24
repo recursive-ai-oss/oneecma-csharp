@@ -551,7 +551,8 @@ internal sealed partial class TreeAnalyzer
         var info = new LabelInfo { Name = label.Name, LabelStart = ls.Start, BodyStart = ls.Body.Start, IsLoop = end is ForStatement or ForInStatement or ForOfStatement or WhileStatement or DoWhileStatement };
         (_fn.Labels ??= []).Add(info);
         StmtCtx inside = ctx is StmtCtx.List or StmtCtx.LabelledInList ? StmtCtx.LabelledInList : StmtCtx.LabelledInSingle;
-        Node body = VisitStmt(ls.Body, inside);
+        // A labelled function declaration is no statement level of its own to the parser, so not here either.
+        Node body = ls.Body is FunctionDeclaration ? VisitStmtCore(ls.Body, inside, prologue: false) : VisitStmt(ls.Body, inside);
         _fn.Labels.Remove(info);
         return Finish(ls, label, body);
     }

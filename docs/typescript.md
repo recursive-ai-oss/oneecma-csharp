@@ -1,6 +1,6 @@
 # Running TypeScript: type stripping
 
-There are two ways to run TypeScript. Use the `RecursiveAI.OneEcma.TypeScript` package (a preview, not on nuget.org yet: [typescript-package.md](typescript-package.md); `oneecma run --check` uses it) to have it type-checked, to use `enum` or constructor parameter properties, to import between `.ts` files or to read types at run time. Use the stripper below when the engine package alone is enough: it is small and fast to start, and checks nothing. `oneecma run` and `oneecma check` use it for `.ts` files ([guide.md](guide.md#the-command-line)).
+There are two ways to run TypeScript. Use the `RecursiveAI.OneEcma.TypeScript` package ([typescript-package.md](typescript-package.md); `oneecma run --check` uses it) to have it type-checked, to use `enum` or constructor parameter properties, to import between `.ts` files or to read types at run time. Use the stripper below when the engine package alone is enough: it is small and fast to start, and checks nothing. `oneecma run` and `oneecma check` use it for `.ts` files ([guide.md](guide.md#the-command-line)).
 
 `ScriptEngine.StripTypes(source, options, cancellationToken)` turns TypeScript that uses only **erasable** syntax into JavaScript the engine runs. It is separate from auto-repair ([repair-table.md](repair-table.md)): repair acts on source that does not parse, stripping acts on source that is valid TypeScript. Nothing is type-checked; types are skipped, never resolved.
 

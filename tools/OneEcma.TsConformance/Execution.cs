@@ -1,4 +1,4 @@
-using TsModuleHost = RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleHost;
+using TsModuleHost = RecursiveAI.OneEcma.TypeScript.Checking.InMemoryModuleSources;
 using System.Text;
 using System.Text.RegularExpressions;
 using RecursiveAI.OneEcma.TypeScript.Checking;
@@ -132,14 +132,14 @@ internal static partial class Execution
                     return;
                 }
 
-                var program = TsLowering.LowerCell(cell);
+                var program = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = false });
                 lowered = (engine, _) => engine.EvaluateCell(program.Program, program.Source);
             }
             else
             {
                 // declaration files are checked too: a global one declares names for the others
                 var checkedProgram = ProgramChecker.Check(universe, checker, test.Files.Where(f => f.IsTypeScript).Select(f => f.Path).Distinct());
-                var programs = sources.Select(f => (Id: Id(f.Path), Lowered: TsLowering.LowerModule(checkedProgram.Modules[f.Path], checker))).ToList();
+                var programs = sources.Select(f => (Id: Id(f.Path), Lowered: TsLowering.LowerModule(checkedProgram.Modules[f.Path], new LoweringOptions { EnforceAccess = false, Modules = checker }))).ToList();
                 lowered = (engine, host) =>
                 {
                     foreach (var p in programs)

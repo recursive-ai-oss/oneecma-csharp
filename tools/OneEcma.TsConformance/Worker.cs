@@ -88,7 +88,7 @@ internal static class Worker
     /// <summary>Marks a finding whose line is under a "ts-ignore" or "ts-expect-error" comment.</summary>
     public const string Suppressed = "[suppressed] ";
 
-    public static Finding ToFinding(string path, string text, Diagnostic d)
+    public static Finding ToFinding(string path, string text, TypeScriptDiagnostic d)
     {
         var lines = text.Split('\n');
         string source = d.Line >= 1 && d.Line <= lines.Length ? lines[d.Line - 1].Trim() : "";

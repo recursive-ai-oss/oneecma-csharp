@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
 // Typed AST for everyday TypeScript. Every node has a SourceSpan; type annotations are TypeNode children;
@@ -5,6 +7,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Syntax;
 
 /// <summary>Declaration and member modifiers, as written.</summary>
 [Flags]
+[Experimental("OETS_SYNTAX")]
 public enum Modifiers
 {
     /// <summary>No modifier.</summary>
@@ -40,6 +43,7 @@ public enum Modifiers
 }
 
 /// <summary>A node of the TypeScript syntax tree.</summary>
+[Experimental("OETS_SYNTAX")]
 public abstract class Node
 {
     /// <summary>Where it is in the source.</summary>
@@ -47,15 +51,19 @@ public abstract class Node
 }
 
 /// <summary>A node in expression position.</summary>
+[Experimental("OETS_SYNTAX")]
 public abstract class Expression : Node;
 
 /// <summary>A node in statement position.</summary>
+[Experimental("OETS_SYNTAX")]
 public abstract class Statement : Node;
 
 /// <summary>A type written in source.</summary>
+[Experimental("OETS_SYNTAX")]
 public abstract class TypeNode : Node;
 
 /// <summary>Statement-level declaration: carries the JSDoc that precedes it, decorators and modifiers (export/default/declare/abstract/const).</summary>
+[Experimental("OETS_SYNTAX")]
 public abstract class Declaration : Statement
 {
     /// <summary>The doc comment, if any.</summary>
@@ -75,6 +83,7 @@ public abstract class Declaration : Statement
 }
 
 /// <summary>Class/type/object member or parameter.</summary>
+[Experimental("OETS_SYNTAX")]
 public abstract class MemberNode : Node
 {
     /// <summary>The doc comment, if any.</summary>
@@ -104,9 +113,11 @@ public abstract class MemberNode : Node
 /// <param name="ParamName">The parameter a <c>@param</c> names.</param>
 /// <param name="Text">The text of the tag.</param>
 /// <param name="Span">Where it is.</param>
+[Experimental("OETS_SYNTAX")]
 public sealed record JsDocTag(string Name, string? TypeText, string? ParamName, string Text, SourceSpan Span);
 
 /// <summary>A <c>/** */</c> comment attached to a declaration or member.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class JsDocComment
 {
     /// <summary>Where it is in the source.</summary>
@@ -123,6 +134,7 @@ public sealed class JsDocComment
 }
 
 /// <summary><c>@expression</c> on a class, member or parameter.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class Decorator : Node
 {
     /// <summary>The inner expression.</summary>
@@ -141,6 +153,7 @@ public sealed class Decorator : Node
 // ---------- program ----------
 
 /// <summary>A parsed file: its statements and syntax diagnostics.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SourceFileNode : Node
 {
     // `name.d.ts`, `name.d.mts`, `name.d.cts`, and `name.d.css.ts` for a file that is not script
@@ -164,7 +177,7 @@ public sealed class SourceFileNode : Node
     internal long TokensRead { get; set; }
 
     /// <summary>Syntax errors, ordered by position.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics { get; internal set; } = [];
+    public IReadOnlyList<TypeScriptDiagnostic> Diagnostics { get; internal set; } = [];
 
     /// <summary>Names used in value positions (expressions, heritage, decorators, export specifiers). The printer uses it to elide imports used only as types.</summary>
     public IReadOnlySet<string> ValueReferences { get; internal set; } = new HashSet<string>();
@@ -179,6 +192,7 @@ public sealed class SourceFileNode : Node
 // ---------- names, binding ----------
 
 /// <summary>A name.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class Identifier : Expression
 {
     /// <summary>The name.</summary>
@@ -190,6 +204,7 @@ public sealed class Identifier : Expression
 }
 
 /// <summary>A <c>#name</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class PrivateIdentifier : Expression
 {
     /// <summary>The name.</summary>
@@ -197,6 +212,7 @@ public sealed class PrivateIdentifier : Expression
 }
 
 /// <summary><c>[expression]</c> as a property name.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ComputedPropertyName : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -204,6 +220,7 @@ public sealed class ComputedPropertyName : Expression
 }
 
 /// <summary>Left.Right in a type reference or typeof query.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class QualifiedName : Expression
 {
     /// <summary>The left side.</summary>
@@ -217,6 +234,7 @@ public sealed class QualifiedName : Expression
 }
 
 /// <summary><c>{ a, b: c }</c> in a binding position.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ObjectBindingPattern : Expression
 {
     /// <summary>The elements, in order.</summary>
@@ -224,6 +242,7 @@ public sealed class ObjectBindingPattern : Expression
 }
 
 /// <summary><c>[a, , b]</c> in a binding position.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ArrayBindingPattern : Expression
 {
     /// <summary>The elements, in order.</summary>
@@ -231,6 +250,7 @@ public sealed class ArrayBindingPattern : Expression
 }
 
 /// <summary>Element of a binding pattern. For object patterns PropertyName is the key (null for shorthand `{a}`); Name is the bound target.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class BindingElement : Node
 {
     /// <summary>The key read in an object pattern; null for shorthand.</summary>
@@ -247,6 +267,7 @@ public sealed class BindingElement : Node
 }
 
 /// <summary>A parameter of a function, method, constructor or signature.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class Parameter : MemberNode
 {
     /// <summary>The name.</summary>
@@ -269,6 +290,7 @@ public sealed class Parameter : MemberNode
 }
 
 /// <summary>A type parameter of a generic declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeParameter : Node
 {
     /// <summary>The name.</summary>
@@ -290,6 +312,7 @@ public sealed class TypeParameter : Node
 // ---------- expressions ----------
 
 /// <summary>What a literal expression is.</summary>
+[Experimental("OETS_SYNTAX")]
 public enum LiteralKind
 {
     /// <summary><c>null</c></summary>
@@ -315,6 +338,7 @@ public enum LiteralKind
 }
 
 /// <summary>A null, boolean, number, bigint, string or regular expression literal.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class LiteralExpression : Expression
 {
     /// <summary>Which kind it is.</summary>
@@ -331,6 +355,7 @@ public sealed class LiteralExpression : Expression
 }
 
 /// <summary>One literal chunk of a template.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TemplateElement
 {
     /// <summary>The string value; null when the chunk has an invalid escape.</summary>
@@ -341,6 +366,7 @@ public sealed class TemplateElement
 }
 
 /// <summary>A template literal.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TemplateExpression : Expression
 {
     /// <summary>The literal chunks.</summary>
@@ -351,6 +377,7 @@ public sealed class TemplateExpression : Expression
 }
 
 /// <summary>A template literal with a tag function.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TaggedTemplateExpression : Expression
 {
     /// <summary>The tag.</summary>
@@ -364,6 +391,7 @@ public sealed class TaggedTemplateExpression : Expression
 }
 
 /// <summary><c>[a, b]</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ArrayLiteral : Expression
 {
     /// <summary>The elements, in order.</summary>
@@ -371,6 +399,7 @@ public sealed class ArrayLiteral : Expression
 }
 
 /// <summary><c>{ a: 1, b }</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ObjectLiteral : Expression
 {
     /// <summary>The properties and members, in source order.</summary>
@@ -378,6 +407,7 @@ public sealed class ObjectLiteral : Expression
 }
 
 /// <summary><c>name: value</c> in an object literal.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class PropertyAssignment : MemberNode
 {
     /// <summary>The name.</summary>
@@ -388,6 +418,7 @@ public sealed class PropertyAssignment : MemberNode
 }
 
 /// <summary><c>name</c> in an object literal.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ShorthandProperty : Node
 {
     /// <summary>The name.</summary>
@@ -398,6 +429,7 @@ public sealed class ShorthandProperty : Node
 }
 
 /// <summary><c>...expression</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SpreadElement : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -405,6 +437,7 @@ public sealed class SpreadElement : Expression
 }
 
 /// <summary>What functions, methods, accessors and constructors have in common.</summary>
+[Experimental("OETS_SYNTAX")]
 public interface IFunctionLike
 {
     /// <summary>Type parameters, empty when not generic.</summary>
@@ -421,6 +454,7 @@ public interface IFunctionLike
 }
 
 /// <summary><c>function</c> used as an expression.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class FunctionExpression : Expression, IFunctionLike
 {
     /// <summary>The name.</summary>
@@ -446,6 +480,7 @@ public sealed class FunctionExpression : Expression, IFunctionLike
 }
 
 /// <summary><c>(a) =&gt; body</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ArrowFunction : Expression, IFunctionLike
 {
     /// <summary>Type parameters, empty when not generic.</summary>
@@ -465,6 +500,7 @@ public sealed class ArrowFunction : Expression, IFunctionLike
 }
 
 /// <summary>What class declarations and class expressions have in common.</summary>
+[Experimental("OETS_SYNTAX")]
 public interface IClassLike
 {
     /// <summary>The name.</summary>
@@ -487,6 +523,7 @@ public interface IClassLike
 }
 
 /// <summary>`extends Base&lt;T&gt;`: the base is an arbitrary expression.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class HeritageClause : Node
 {
     /// <summary>The inner expression.</summary>
@@ -497,6 +534,7 @@ public sealed class HeritageClause : Node
 }
 
 /// <summary><c>class</c> used as an expression.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ClassExpression : Expression, IClassLike
 {
     /// <summary>The name.</summary>
@@ -519,6 +557,7 @@ public sealed class ClassExpression : Expression, IClassLike
 }
 
 /// <summary>A prefix operator: <c>! ~ + - typeof void delete</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class UnaryExpression : Expression
 {
     /// <summary>The operator as written.</summary>
@@ -529,6 +568,7 @@ public sealed class UnaryExpression : Expression
 }
 
 /// <summary><c>++</c> or <c>--</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class UpdateExpression : Expression
 {
     /// <summary>The operator as written.</summary>
@@ -542,6 +582,7 @@ public sealed class UpdateExpression : Expression
 }
 
 /// <summary>A binary or logical operator.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class BinaryExpression : Expression
 {
     /// <summary>The operator as written.</summary>
@@ -555,6 +596,7 @@ public sealed class BinaryExpression : Expression
 }
 
 /// <summary><c>=</c> or a compound assignment.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class AssignmentExpression : Expression
 {
     /// <summary>The operator as written.</summary>
@@ -568,6 +610,7 @@ public sealed class AssignmentExpression : Expression
 }
 
 /// <summary><c>test ? consequent : alternate</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ConditionalExpression : Expression
 {
     /// <summary>The condition.</summary>
@@ -581,6 +624,7 @@ public sealed class ConditionalExpression : Expression
 }
 
 /// <summary>A function or method call.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class CallExpression : Expression
 {
     /// <summary>What is called.</summary>
@@ -597,6 +641,7 @@ public sealed class CallExpression : Expression
 }
 
 /// <summary><c>new C(...)</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class NewExpression : Expression
 {
     /// <summary>What is called.</summary>
@@ -613,6 +658,7 @@ public sealed class NewExpression : Expression
 }
 
 /// <summary><c>object.property</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class MemberExpression : Expression
 {
     /// <summary>The object being accessed.</summary>
@@ -626,6 +672,7 @@ public sealed class MemberExpression : Expression
 }
 
 /// <summary><c>object[index]</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ElementAccessExpression : Expression
 {
     /// <summary>The object being accessed.</summary>
@@ -639,6 +686,7 @@ public sealed class ElementAccessExpression : Expression
 }
 
 /// <summary>The comma operator.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SequenceExpression : Expression
 {
     /// <summary>The expressions, in order.</summary>
@@ -646,6 +694,7 @@ public sealed class SequenceExpression : Expression
 }
 
 /// <summary><c>yield</c> or <c>yield*</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class YieldExpression : Expression
 {
     /// <summary>The operand.</summary>
@@ -656,6 +705,7 @@ public sealed class YieldExpression : Expression
 }
 
 /// <summary><c>await argument</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class AwaitExpression : Expression
 {
     /// <summary>The operand.</summary>
@@ -663,12 +713,15 @@ public sealed class AwaitExpression : Expression
 }
 
 /// <summary><c>this</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ThisExpression : Expression;
 
 /// <summary><c>super</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SuperExpression : Expression;
 
 /// <summary><c>new.target</c> or <c>import.meta</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class MetaProperty : Expression
 {
     /// <summary><c>new</c> or <c>import</c>.</summary>
@@ -679,6 +732,7 @@ public sealed class MetaProperty : Expression
 }
 
 /// <summary><c>import(...)</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ImportCall : Expression
 {
     /// <summary>The operand.</summary>
@@ -689,6 +743,7 @@ public sealed class ImportCall : Expression
 }
 
 /// <summary>A parenthesized expression.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ParenthesizedExpression : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -696,6 +751,7 @@ public sealed class ParenthesizedExpression : Expression
 }
 
 /// <summary><c>expression as Type</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class AsExpression : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -706,6 +762,7 @@ public sealed class AsExpression : Expression
 }
 
 /// <summary><c>expression satisfies Type</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SatisfiesExpression : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -716,6 +773,7 @@ public sealed class SatisfiesExpression : Expression
 }
 
 /// <summary><c>expression!</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class NonNullExpression : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -723,6 +781,7 @@ public sealed class NonNullExpression : Expression
 }
 
 /// <summary>`&lt;T&gt;expr` (legal in .ts).</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeAssertionExpression : Expression
 {
     /// <summary>The written type, if any.</summary>
@@ -733,6 +792,7 @@ public sealed class TypeAssertionExpression : Expression
 }
 
 /// <summary>`f&lt;T&gt;` without a call (instantiation expression).</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class InstantiationExpression : Expression
 {
     /// <summary>The inner expression.</summary>
@@ -743,11 +803,13 @@ public sealed class InstantiationExpression : Expression
 }
 
 /// <summary>Placeholder produced after a syntax error so the tree stays well-formed.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ErrorExpression : Expression;
 
 // ---------- types ----------
 
 /// <summary>A keyword type such as <c>string</c> or <c>unknown</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class KeywordType : TypeNode
 {
     /// <summary>The keyword.</summary>
@@ -755,6 +817,7 @@ public sealed class KeywordType : TypeNode
 }
 
 /// <summary>A named type with optional type arguments.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeReferenceType : TypeNode
 {
     /// <summary>The name.</summary>
@@ -768,6 +831,7 @@ public sealed class TypeReferenceType : TypeNode
 }
 
 /// <summary>A literal used as a type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class LiteralType : TypeNode
 {
     /// <summary>The literal.</summary>
@@ -775,6 +839,7 @@ public sealed class LiteralType : TypeNode
 }
 
 /// <summary><c>T[]</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ArrayType : TypeNode
 {
     /// <summary>The element type.</summary>
@@ -782,6 +847,7 @@ public sealed class ArrayType : TypeNode
 }
 
 /// <summary>One element of a tuple type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TupleElement : Node
 {
     /// <summary>The label, if any.</summary>
@@ -798,6 +864,7 @@ public sealed class TupleElement : Node
 }
 
 /// <summary><c>[A, B]</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TupleType : TypeNode
 {
     /// <summary>The elements, in order.</summary>
@@ -805,6 +872,7 @@ public sealed class TupleType : TypeNode
 }
 
 /// <summary><c>A | B</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class UnionType : TypeNode
 {
     /// <summary>The member types, in order.</summary>
@@ -812,6 +880,7 @@ public sealed class UnionType : TypeNode
 }
 
 /// <summary><c>A &amp; B</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class IntersectionType : TypeNode
 {
     /// <summary>The member types, in order.</summary>
@@ -819,6 +888,7 @@ public sealed class IntersectionType : TypeNode
 }
 
 /// <summary>A parenthesized type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ParenthesizedType : TypeNode
 {
     /// <summary>The written type, if any.</summary>
@@ -826,6 +896,7 @@ public sealed class ParenthesizedType : TypeNode
 }
 
 /// <summary>A function or constructor type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class FunctionType : TypeNode
 {
     /// <summary>Type parameters, empty when not generic.</summary>
@@ -845,6 +916,7 @@ public sealed class FunctionType : TypeNode
 }
 
 /// <summary><c>{ ... }</c> written as a type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeLiteral : TypeNode
 {
     /// <summary>The members, in source order.</summary>
@@ -852,6 +924,7 @@ public sealed class TypeLiteral : TypeNode
 }
 
 /// <summary><c>typeof x</c> in a type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeQuery : TypeNode
 {
     /// <summary>The name.</summary>
@@ -862,6 +935,7 @@ public sealed class TypeQuery : TypeNode
 }
 
 /// <summary><c>keyof</c>, <c>unique</c> or <c>readonly</c> before a type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeOperator : TypeNode
 {
     /// <summary>The operator as written.</summary>
@@ -872,6 +946,7 @@ public sealed class TypeOperator : TypeNode
 }
 
 /// <summary><c>T[K]</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class IndexedAccessType : TypeNode
 {
     /// <summary>The type indexed into.</summary>
@@ -882,6 +957,7 @@ public sealed class IndexedAccessType : TypeNode
 }
 
 /// <summary><c>C extends E ? A : B</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ConditionalType : TypeNode
 {
     /// <summary>The type being checked.</summary>
@@ -898,6 +974,7 @@ public sealed class ConditionalType : TypeNode
 }
 
 /// <summary>`infer U`.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class InferType : TypeNode
 {
     /// <summary>The declared type parameter.</summary>
@@ -905,6 +982,7 @@ public sealed class InferType : TypeNode
 }
 
 /// <summary>`{ [K in keyof T]?: V }`.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class MappedType : TypeNode
 {
     /// <summary><c>readonly</c>, <c>+readonly</c> or <c>-readonly</c>, if written.</summary>
@@ -924,6 +1002,7 @@ public sealed class MappedType : TypeNode
 }
 
 /// <summary>`${A}-${B}` type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TemplateLiteralType : TypeNode
 {
     /// <summary>The literal chunks.</summary>
@@ -934,6 +1013,7 @@ public sealed class TemplateLiteralType : TypeNode
 }
 
 /// <summary><c>x is T</c> or <c>asserts x</c> as a return type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypePredicate : TypeNode
 {
     /// <summary>Whether it is an <c>asserts</c> predicate.</summary>
@@ -947,6 +1027,7 @@ public sealed class TypePredicate : TypeNode
 }
 
 /// <summary><c>import("m").T</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ImportType : TypeNode
 {
     /// <summary>The operand.</summary>
@@ -960,11 +1041,13 @@ public sealed class ImportType : TypeNode
 }
 
 /// <summary>Placeholder produced after a syntax error in a type.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ErrorType : TypeNode;
 
 // ---------- type members (interfaces / type literals) ----------
 
 /// <summary>A property of an interface or type literal.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class PropertySignature : MemberNode
 {
     /// <summary>The name.</summary>
@@ -978,6 +1061,7 @@ public sealed class PropertySignature : MemberNode
 }
 
 /// <summary>Whether a method signature is a method, getter or setter.</summary>
+[Experimental("OETS_SYNTAX")]
 public enum MethodKind
 {
     /// <summary>A method.</summary>
@@ -991,6 +1075,7 @@ public enum MethodKind
 }
 
 /// <summary>A method of an interface or type literal.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class MethodSignature : MemberNode, IFunctionLike
 {
     /// <summary>The name.</summary>
@@ -1016,6 +1101,7 @@ public sealed class MethodSignature : MemberNode, IFunctionLike
 }
 
 /// <summary>A call or construct signature.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class CallSignature : MemberNode
 {
     /// <summary>Whether it is a construct signature.</summary>
@@ -1032,6 +1118,7 @@ public sealed class CallSignature : MemberNode
 }
 
 /// <summary><c>[key: string]: T</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class IndexSignature : MemberNode
 {
     /// <summary>The parameters, in order.</summary>
@@ -1044,6 +1131,7 @@ public sealed class IndexSignature : MemberNode
 // ---------- class members ----------
 
 /// <summary>A class field.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class PropertyDeclaration : MemberNode
 {
     /// <summary>The name.</summary>
@@ -1066,6 +1154,7 @@ public sealed class PropertyDeclaration : MemberNode
 }
 
 /// <summary>Class method or object-literal method. Body is null for overload signatures and abstract members.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class MethodDeclaration : MemberNode, IFunctionLike
 {
     /// <summary>The name.</summary>
@@ -1094,6 +1183,7 @@ public sealed class MethodDeclaration : MemberNode, IFunctionLike
 }
 
 /// <summary>A getter or setter with a body, or an abstract one.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class AccessorDeclaration : MemberNode, IFunctionLike
 {
     /// <summary>The name.</summary>
@@ -1119,6 +1209,7 @@ public sealed class AccessorDeclaration : MemberNode, IFunctionLike
 }
 
 /// <summary>A class constructor.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ConstructorDeclaration : MemberNode, IFunctionLike
 {
     /// <summary>The parameters, in order.</summary>
@@ -1138,6 +1229,7 @@ public sealed class ConstructorDeclaration : MemberNode, IFunctionLike
 }
 
 /// <summary>A <c>static { }</c> block.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class StaticBlock : MemberNode
 {
     /// <summary>The body.</summary>
@@ -1145,11 +1237,13 @@ public sealed class StaticBlock : MemberNode
 }
 
 /// <summary>A stray <c>;</c> in a class body.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SemicolonClassElement : Node;
 
 // ---------- statements ----------
 
 /// <summary><c>{ ... }</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class Block : Statement
 {
     /// <summary>The statements, in order.</summary>
@@ -1157,9 +1251,11 @@ public sealed class Block : Statement
 }
 
 /// <summary><c>;</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class EmptyStatement : Statement;
 
 /// <summary>An expression used as a statement.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ExpressionStatement : Statement
 {
     /// <summary>The inner expression.</summary>
@@ -1167,6 +1263,7 @@ public sealed class ExpressionStatement : Statement
 }
 
 /// <summary>One <c>name: Type = value</c> of a variable declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class VariableDeclarator : Node
 {
     /// <summary>The name.</summary>
@@ -1183,6 +1280,7 @@ public sealed class VariableDeclarator : Node
 }
 
 /// <summary><c>var</c>, <c>let</c>, <c>const</c>, <c>using</c> or <c>await using</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public enum VariableKind
 {
     /// <summary><c>var</c></summary>
@@ -1202,6 +1300,7 @@ public enum VariableKind
 }
 
 /// <summary>A <c>var</c>, <c>let</c> or <c>const</c> with its declarators.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class VariableDeclarationList : Node
 {
     /// <summary>Which kind it is.</summary>
@@ -1212,6 +1311,7 @@ public sealed class VariableDeclarationList : Node
 }
 
 /// <summary>A variable declaration as a statement.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class VariableStatement : Declaration
 {
     /// <summary>The declaration.</summary>
@@ -1219,6 +1319,7 @@ public sealed class VariableStatement : Declaration
 }
 
 /// <summary>A function declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class FunctionDeclaration : Declaration, IFunctionLike
 {
     /// <summary>The name.</summary>
@@ -1244,6 +1345,7 @@ public sealed class FunctionDeclaration : Declaration, IFunctionLike
 }
 
 /// <summary>A class declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ClassDeclaration : Declaration, IClassLike
 {
     /// <summary>The name.</summary>
@@ -1266,6 +1368,7 @@ public sealed class ClassDeclaration : Declaration, IClassLike
 }
 
 /// <summary>An interface declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class InterfaceDeclaration : Declaration
 {
     /// <summary>The name.</summary>
@@ -1282,6 +1385,7 @@ public sealed class InterfaceDeclaration : Declaration
 }
 
 /// <summary><c>type Name = ...</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TypeAliasDeclaration : Declaration
 {
     /// <summary>The name.</summary>
@@ -1295,6 +1399,7 @@ public sealed class TypeAliasDeclaration : Declaration
 }
 
 /// <summary>One member of an enum.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class EnumMember : Node
 {
     /// <summary>The doc comment, if any.</summary>
@@ -1308,6 +1413,7 @@ public sealed class EnumMember : Node
 }
 
 /// <summary>An enum declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class EnumDeclaration : Declaration
 {
     /// <summary>The name.</summary>
@@ -1324,6 +1430,7 @@ public sealed class EnumDeclaration : Declaration
 /// <c>namespace A { }</c>, <c>module A { }</c>, <c>declare module "name" { }</c> or <c>declare global { }</c>. A dotted name
 /// (<c>namespace A.B { }</c>) is read as <c>A</c> holding an exported <c>B</c>.
 /// </summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class NamespaceDeclaration : Declaration
 {
     /// <summary>The name, or null for a quoted module name and for <c>declare global</c>.</summary>
@@ -1346,6 +1453,7 @@ public sealed class NamespaceDeclaration : Declaration
 }
 
 /// <summary><c>import x = A.B;</c> or <c>import x = require("m");</c>, possibly exported.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ImportAliasDeclaration : Declaration
 {
     /// <summary>The local name.</summary>
@@ -1365,6 +1473,7 @@ public sealed class ImportAliasDeclaration : Declaration
 }
 
 /// <summary><c>if</c> / <c>else</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class IfStatement : Statement
 {
     /// <summary>The condition.</summary>
@@ -1378,6 +1487,7 @@ public sealed class IfStatement : Statement
 }
 
 /// <summary><c>for (init; test; update)</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ForStatement : Statement
 {
     /// <summary>The initialization, if any.</summary>
@@ -1394,6 +1504,7 @@ public sealed class ForStatement : Statement
 }
 
 /// <summary><c>for (x in object)</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ForInStatement : Statement
 {
     /// <summary>The left side.</summary>
@@ -1407,6 +1518,7 @@ public sealed class ForInStatement : Statement
 }
 
 /// <summary><c>for (x of iterable)</c> and <c>for await</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ForOfStatement : Statement
 {
     /// <summary>Whether it is <c>for await</c>.</summary>
@@ -1423,6 +1535,7 @@ public sealed class ForOfStatement : Statement
 }
 
 /// <summary><c>while</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class WhileStatement : Statement
 {
     /// <summary>The condition.</summary>
@@ -1433,6 +1546,7 @@ public sealed class WhileStatement : Statement
 }
 
 /// <summary><c>do ... while</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class DoWhileStatement : Statement
 {
     /// <summary>The body.</summary>
@@ -1443,6 +1557,7 @@ public sealed class DoWhileStatement : Statement
 }
 
 /// <summary><c>return</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ReturnStatement : Statement
 {
     /// <summary>The operand.</summary>
@@ -1450,6 +1565,7 @@ public sealed class ReturnStatement : Statement
 }
 
 /// <summary><c>break</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class BreakStatement : Statement
 {
     /// <summary>The label, if any.</summary>
@@ -1457,6 +1573,7 @@ public sealed class BreakStatement : Statement
 }
 
 /// <summary><c>continue</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ContinueStatement : Statement
 {
     /// <summary>The label, if any.</summary>
@@ -1464,6 +1581,7 @@ public sealed class ContinueStatement : Statement
 }
 
 /// <summary><c>throw</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ThrowStatement : Statement
 {
     /// <summary>The operand.</summary>
@@ -1471,6 +1589,7 @@ public sealed class ThrowStatement : Statement
 }
 
 /// <summary>The <c>catch</c> part of a <c>try</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class CatchClause : Node
 {
     /// <summary>The caught binding, if any.</summary>
@@ -1483,6 +1602,7 @@ public sealed class CatchClause : Node
 }
 
 /// <summary><c>try</c> / <c>catch</c> / <c>finally</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class TryStatement : Statement
 {
     /// <summary>The guarded block.</summary>
@@ -1496,6 +1616,7 @@ public sealed class TryStatement : Statement
 }
 
 /// <summary>One <c>case</c> or <c>default</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SwitchCase : Node
 {
     /// <summary>The condition.</summary>
@@ -1506,6 +1627,7 @@ public sealed class SwitchCase : Node
 }
 
 /// <summary><c>switch</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class SwitchStatement : Statement
 {
     /// <summary>The value switched on.</summary>
@@ -1516,6 +1638,7 @@ public sealed class SwitchStatement : Statement
 }
 
 /// <summary><c>label: statement</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class LabeledStatement : Statement
 {
     /// <summary>The label, if any.</summary>
@@ -1526,9 +1649,11 @@ public sealed class LabeledStatement : Statement
 }
 
 /// <summary><c>debugger</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class DebuggerStatement : Statement;
 
 /// <summary><c>with</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class WithStatement : Statement
 {
     /// <summary>The object being accessed.</summary>
@@ -1541,6 +1666,7 @@ public sealed class WithStatement : Statement
 // ---------- modules ----------
 
 /// <summary>One binding of an import.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ImportSpecifier : Node
 {
     /// <summary>The imported identifier; null for default and namespace imports.</summary>
@@ -1556,6 +1682,7 @@ public sealed class ImportSpecifier : Node
 }
 
 /// <summary>An <c>import</c> declaration.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ImportDeclaration : Statement
 {
     /// <summary>Whether it is written with <c>type</c> and so erased.</summary>
@@ -1584,6 +1711,7 @@ public sealed class ImportDeclaration : Statement
 }
 
 /// <summary>One name of an export list.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ExportSpecifier : Node
 {
     /// <summary>The local name.</summary>
@@ -1597,6 +1725,7 @@ public sealed class ExportSpecifier : Node
 }
 
 /// <summary><c>export { a, b }</c>, possibly from another module.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ExportNamedDeclaration : Statement
 {
     /// <summary>Whether it is written with <c>type</c> and so erased.</summary>
@@ -1613,6 +1742,7 @@ public sealed class ExportNamedDeclaration : Statement
 }
 
 /// <summary><c>export * from</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ExportAllDeclaration : Statement
 {
     /// <summary>Whether it is written with <c>type</c> and so erased.</summary>
@@ -1629,6 +1759,7 @@ public sealed class ExportAllDeclaration : Statement
 }
 
 /// <summary><c>export default expression</c>.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ExportDefaultExpression : Statement
 {
     /// <summary>The inner expression.</summary>
@@ -1636,6 +1767,7 @@ public sealed class ExportDefaultExpression : Statement
 }
 
 /// <summary>`export = x` / `import x = require()`: CommonJS interop, rejected (TS9006).</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class ExportAssignment : Statement
 {
     /// <summary>The value of <c>export = value</c>.</summary>
@@ -1643,6 +1775,7 @@ public sealed class ExportAssignment : Statement
 }
 
 /// <summary><c>export as namespace Name;</c>, which names a declaration file's exports as a global.</summary>
+[Experimental("OETS_SYNTAX")]
 public sealed class NamespaceExportDeclaration : Statement
 {
     /// <summary>The global name.</summary>

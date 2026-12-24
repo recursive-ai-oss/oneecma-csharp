@@ -1,4 +1,5 @@
 using System.Text;
+using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma.RegExp;
 
@@ -128,6 +129,26 @@ public sealed class RegExpProgram
     {
         ArgumentNullException.ThrowIfNull(pattern);
         ArgumentNullException.ThrowIfNull(flags);
+        return OnEnoughStack(() => CompileOnThisStack(pattern, flags));
+    }
+
+    /// <summary>Runs <paramref name="work"/> here, or again on a large stack when this thread has too little left for the pattern's nesting.</summary>
+    internal static T OnEnoughStack<T>(Func<T> work)
+    {
+        try
+        {
+            return work();
+        }
+        catch (InsufficientExecutionStackException) when (DeepStack.CanSwitch)
+        {
+        }
+
+        return DeepStack.Run(work);
+    }
+
+    /// <summary><see cref="Compile"/> for a caller that handles <see cref="InsufficientExecutionStackException"/> itself.</summary>
+    internal static RegExpCompileResult CompileOnThisStack(string pattern, string flags)
+    {
         var diagnostics = new List<RegExpDiagnostic>();
         if (!ParseFlags(pattern, flags, out ModeFlags mode, out bool unicode, out bool unicodeSets, diagnostics))
         {
@@ -289,7 +310,7 @@ public static class RegExpValidator
             return [new RegExpDiagnostic(d.Start, d.Length, "Invalid regular expression flags", "Invalid regular expression flags", InFlags: true)];
         }
 
-        ParseResult parsed = RegExpParser.Parse(body, unicode, unicodeSets);
+        ParseResult parsed = RegExpProgram.OnEnoughStack(() => RegExpParser.Parse(body, unicode, unicodeSets));
         if (parsed.HasError)
         {
             diagnostics.Add(RegExpProgram.MakeDiagnostic(body, flags, parsed.ErrorStart, parsed.ErrorLength, parsed.ErrorReason));

@@ -341,6 +341,31 @@ public sealed class PlatformObjectTests
         Assert.Equal("RangeError", Js("try { ds.a = { toString() { throw new RangeError('x'); } } } catch (e) { e.name }"));
     }
 
+    private sealed class NamedK : JsLegacyPlatformHandler
+    {
+        public override bool SupportsNamed => true;
+
+        public override bool TryGetNamed(JsHostObject self, string name, out JsValue value)
+        {
+            value = JsValue.FromNumber(1);
+            return name == "k";
+        }
+    }
+
+    [Fact]
+    public void APrototypeChainOfPlatformObjectsOfAnyLengthEndsInAValueOrARangeError()
+    {
+        JsRealm realm = _engine.MainRealm;
+        JsInterface item = realm.DefineInterface(new JsInterfaceDefinition("Item", new JsBrand("Item")) { LegacyHandler = new NamedK() });
+        _engine.DefineGlobalFunction("item", 0, (_, _) => JsValue.FromObject(item.NewObject(new object())));
+        Js("var chain = item(); for (var i = 0; i < 5000; i++) chain = Object.setPrototypeOf(item(), chain);");
+
+        // A read walks the chain as a loop; what asks each platform object about the rest of it counts levels.
+        Assert.Equal("undefined", Js("typeof chain.absent"));
+        Assert.Equal("1", Js("String(chain.k)"));
+        Assert.Equal("RangeError", Js("try { chain.absent = 1 } catch (e) { e.name }"));
+    }
+
     [Fact]
     public void AGuardedLegacyPlatformObjectAsksBeforeItsSettersAndDeleterRun()
     {
