@@ -380,13 +380,14 @@ internal static partial class Vm
                     {
                         JsValue keys = st[--sp];
                         var rest = new JsObject(f.Realm.ObjectPrototype);
-                        var ex = new List<PropertyKey>();
+                        List<PropertyKey> ex = KeyLists.Rent();
                         foreach (JsValue kv in ((JsArray)keys.Ref!).Dense!.AsSpan(0, ((JsArray)keys.Ref!).Count))
                         {
                             ex.Add(Ops.ToPropertyKey(kv));
                         }
 
                         CopyDataProperties(rest, st[sp - 1], ex);
+                        KeyLists.Return(ex);
                         st[sp - 1] = JsValue.FromObject(rest);
                         break;
                     }

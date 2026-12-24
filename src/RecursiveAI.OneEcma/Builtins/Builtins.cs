@@ -342,7 +342,7 @@ internal static partial class Builtins
                     continue;
                 }
 
-                var keys = new List<PropertyKey>();
+                List<PropertyKey> keys = KeyLists.Rent();
                 from.OwnKeys(keys);
                 foreach (PropertyKey k in keys)
                 {
@@ -351,6 +351,8 @@ internal static partial class Builtins
                         to.SetOrThrow(k, from.Get(k));
                     }
                 }
+
+                KeyLists.Return(keys);
             }
 
             return JsValue.FromObject(to);
