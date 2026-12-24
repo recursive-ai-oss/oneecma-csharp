@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text;
 
 namespace RecursiveAI.OneEcma.Intl;
 
@@ -179,7 +178,7 @@ internal readonly struct DecimalNumber
     internal static DecimalNumber FromBigInteger(BigInteger value)
     {
         bool negative = value.Sign < 0;
-        return FromDigits(negative, BigInteger.Abs(value).ToString(NumberFormatInfo.InvariantInfo), 0);
+        return FromDigits(negative, BigMath.DecimalText(BigInteger.Abs(value)), 0);
     }
 
     /// <summary>
@@ -226,23 +225,18 @@ internal readonly struct DecimalNumber
             return Infinity(negative);
         }
 
-        var digits = new StringBuilder();
-        int exp = 0;
-        int p = 0;
-        int intCount = 0, fracCount = 0;
-        while (p < rest.Length && rest[p] is >= '0' and <= '9')
-        {
-            digits.Append(rest[p++]);
-            intCount++;
-        }
-
+        // The digit runs are found and joined a block at a time: the text can be hundreds of millions of characters.
+        int intCount = CountDigits(rest), fracCount = 0;
+        ReadOnlySpan<char> digits = rest[..intCount];
+        int p = intCount;
         if (p < rest.Length && rest[p] == '.')
         {
             p++;
-            while (p < rest.Length && rest[p] is >= '0' and <= '9')
+            fracCount = CountDigits(rest[p..]);
+            if (fracCount > 0)
             {
-                digits.Append(rest[p++]);
-                fracCount++;
+                digits = string.Concat(digits, rest.Slice(p, fracCount));
+                p += fracCount;
             }
         }
 
@@ -251,6 +245,7 @@ internal readonly struct DecimalNumber
             return NaN;
         }
 
+        int exp;
         exp = -fracCount;
         if (p < rest.Length && (rest[p] | 0x20) == 'e')
         {
@@ -288,13 +283,19 @@ internal readonly struct DecimalNumber
             return NaN;
         }
 
-        DecimalNumber r = FromDigits(negative, digits.ToString(), exp);
-        if (!r.IsZero && Math.Abs((long)r.Magnitude) > MaxExponent)
+        int lead = digits.IndexOfAnyExcept('0');
+        if (lead >= 0 && Math.Abs((long)digits.Length - lead + exp - 1) > MaxExponent)
         {
             throw IntlException.Range("Number too large to format");
         }
 
-        return r;
+        return FromDigits(negative, digits, exp);
+    }
+
+    private static int CountDigits(ReadOnlySpan<char> text)
+    {
+        int end = text.IndexOfAnyExceptInRange('0', '9');
+        return end < 0 ? text.Length : end;
     }
 
     private static ReadOnlySpan<char> TrimJsWhitespace(string text)
@@ -560,36 +561,43 @@ internal static class DigitRounding
 
     private static string RoundWithIncrement(string digits, int exp, int position, Unsigned u, int increment)
     {
-        // value / 10^position = N / D with N = digits × 10^max(exp-position,0), D = 10^max(position-exp,0).
-        BigInteger n = BigInteger.Parse(digits, NumberFormatInfo.InvariantInfo);
-        BigInteger d = BigInteger.One;
-        if (exp >= position)
+        // value / 10^position: its whole part is `whole` and the digits after the point are `dropped`.
+        int shift = exp - position;
+        string whole = shift >= 0 ? string.Concat(digits, new string('0', shift)) : -shift < digits.Length ? digits[..^-shift] : "";
+        ReadOnlySpan<char> dropped = shift >= 0 ? default : digits.AsSpan(Math.Max(digits.Length + shift, 0));
+
+        // Every increment divides 10^4, so only the last digits take part, and whole numbers of any length stay text.
+        int split = Math.Max(whole.Length - 8, 0);
+        long tail = 0;
+        foreach (char c in whole.AsSpan(split))
         {
-            n *= BigInteger.Pow(10, exp - position);
-        }
-        else
-        {
-            d = BigInteger.Pow(10, position - exp);
+            tail = (tail * 10) + (c - '0');
         }
 
-        BigInteger unit = d * increment;
-        BigInteger q = BigInteger.DivRem(n, unit, out BigInteger r);
-        int cmp = (r * 2).CompareTo(unit);
-        bool nonZero = !r.IsZero;
+        long q = tail / increment;
+        long twice = (tail % increment) * 2;
+        // Digits are normalized (no trailing zero), so dropped digits are never all zero.
+        bool nonZero = twice != 0 || !dropped.IsEmpty;
+        int half = dropped.IsEmpty || -shift > digits.Length ? -1 : dropped[0] > '5' ? 1 : dropped[0] < '5' ? -1 : dropped.Length > 1 ? 1 : 0;
+        int cmp = twice >= increment ? (twice > increment || !dropped.IsEmpty ? 1 : 0) : twice == increment - 1 ? half : -1;
         bool up = u switch
         {
             Unsigned.Infinity => nonZero,
             Unsigned.Zero => false,
             Unsigned.HalfInfinity => cmp >= 0,
             Unsigned.HalfZero => cmp > 0,
-            _ => cmp > 0 || (cmp == 0 && !q.IsEven),
+            _ => cmp > 0 || (cmp == 0 && (q & 1) == 1),
         };
-        if (up)
+        tail = (q + (up ? 1 : 0)) * increment;
+
+        string head = whole[..split];
+        if (tail >= 100_000_000)
         {
-            q += 1;
+            head = Increment(head);
+            tail -= 100_000_000;
         }
 
-        return (q * increment).ToString(NumberFormatInfo.InvariantInfo);
+        return head.Length == 0 ? tail.ToString(NumberFormatInfo.InvariantInfo) : head + tail.ToString("D8", NumberFormatInfo.InvariantInfo);
     }
 
     /// <summary>ToRawFixed (15.5.? ): rounds to <paramref name="maxFraction"/> places (multiple of the increment) and trims zeros down to <paramref name="minFraction"/>.</summary>

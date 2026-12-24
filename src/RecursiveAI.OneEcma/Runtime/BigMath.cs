@@ -246,6 +246,66 @@ internal static class BigMath
     }
 
     /// <summary>
+    /// The decimal digits of a number that is not negative, for a caller that has charged the conversion
+    /// (<see cref="ChargeDecimalConversion"/>). The BCL cannot be stopped, so it only converts sizes it is quick with; a bigger number
+    /// is divided down nine digits at a time, polling as it goes.
+    /// </summary>
+    internal static string DecimalText(BigInteger magnitude)
+    {
+        if (Words(magnitude) <= 4096 || Agent.CurrentOrNull is not { } ag)
+        {
+            return magnitude.ToString(NumberFormatInfo.InvariantInfo);
+        }
+
+        byte[] bytes = magnitude.ToByteArray(isUnsigned: true, isBigEndian: false);
+        uint[] words = new uint[(bytes.Length + 3) / 4];
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            words[i >> 2] |= (uint)bytes[i] << (8 * (i & 3));
+        }
+
+        const uint Base = 1_000_000_000;
+        var groups = new List<uint>((int)(words.Length * 1.08) + 2);
+        for (int top = words.Length; top > 0;)
+        {
+            ulong rest = 0;
+            for (int i = top - 1; i >= 0; i--)
+            {
+                ulong current = (rest << 32) | words[i];
+                ulong quotient = current / Base;
+                words[i] = (uint)quotient;
+                rest = current - (quotient * Base);
+            }
+
+            groups.Add((uint)rest);
+            while (top > 0 && words[top - 1] == 0)
+            {
+                top--;
+            }
+
+            if ((groups.Count & 15) == 0)
+            {
+                ag.CheckInterrupts();
+            }
+        }
+
+        int lead = groups[^1].ToString(NumberFormatInfo.InvariantInfo).Length;
+        return string.Create(((groups.Count - 1) * 9) + lead, groups, static (span, parts) =>
+        {
+            int end = span.Length;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                uint part = parts[i];
+                for (int k = 0; k < 9 && end > 0; k++)
+                {
+                    span[--end] = (char)('0' + (part % 10));
+                    part /= 10;
+                }
+            }
+        });
+    }
+
+    /// <summary>
     /// Steps to parse <paramref name="digits"/> digits. A radix that is a power of two packs bits, in linear time; the others join halves
     /// by multiplication, so they cost what the multiplications do.
     /// </summary>

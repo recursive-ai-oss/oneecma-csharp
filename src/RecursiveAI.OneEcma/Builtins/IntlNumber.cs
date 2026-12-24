@@ -22,6 +22,11 @@ internal static partial class IntlJs
         if (p.IsString)
         {
             string s = p.AsString;
+            if (s.Length > 4096 && Agent.CurrentOrNull is { } ag)
+            {
+                ag.ChargeWork(s.Length, true);
+            }
+
             return Svc(() => DecimalNumber.ParseNumericString(s));
         }
 
@@ -384,6 +389,11 @@ internal static partial class IntlJs
         var list = new List<JsValue>();
         foreach (NumberPart p in parts)
         {
+            if ((list.Count & 1023) == 0)
+            {
+                Agent.CurrentOrNull?.CheckInterrupts();
+            }
+
             list.Add(JsValue.FromObject(withSource ? Part(r, p.Type, p.Value, ("source", p.Source)) : Part(r, p.Type, p.Value)));
         }
 

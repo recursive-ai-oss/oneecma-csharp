@@ -715,6 +715,7 @@ internal sealed partial class NumberFormatService
                 abs = abs.ScaleByPowerOfTen(2);
             }
 
+            ChargeDigits(abs);
             scaled = ScaleAndRound(abs, negative);
             cat = PluralOfValue(scaled.Digits, scaled.Exponent);
             compactCat = PluralOfDigits(scaled.Digits, scaled.Exponent);
@@ -937,6 +938,18 @@ internal sealed partial class NumberFormatService
         }
     }
 
+    // Text, groups and parts grow with the integer digits, which a short string such as "1e1000000" can make many.
+    private static void ChargeDigits(DecimalNumber x)
+    {
+        long digits = x.IsZero ? 0 : (long)x.Magnitude + 1;
+        if (digits > 4096 && Agent.CurrentOrNull is { } ag)
+        {
+            ag.Alloc(digits * 32);
+            ag.ChargeWork(digits * 4, true);
+            ag.CheckInterrupts();
+        }
+    }
+
     private void EmitInteger(string integer, List<NumberPart> parts, string? source)
     {
         int primary = _basePattern.PrimaryGroup == 0 ? 3 : _basePattern.PrimaryGroup;
@@ -965,8 +978,14 @@ internal sealed partial class NumberFormatService
 
         cuts.Reverse();
         int prev = 0;
+        Agent? agent = Agent.CurrentOrNull;
         foreach (int c in cuts)
         {
+            if ((parts.Count & 2047) == 0)
+            {
+                agent?.CheckInterrupts();
+            }
+
             parts.Add(new NumberPart("integer", NumberingSystems.Map(integer[prev..c], NumberingSystem), source));
             parts.Add(new NumberPart("group", _symbols.Group, source));
             prev = c;

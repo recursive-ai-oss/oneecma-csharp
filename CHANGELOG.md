@@ -11,6 +11,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   took over a minute), are now fast and end at the wall clock, a cancellation or `Terminate`. `Number()` of a BigInt above 2^100064 and
   `parseInt` of a very long text in a radix other than 10 ended in an internal error instead of `Infinity`. `Intl.NumberFormat` reads
   long hex, octal and binary strings under the step limit.
+- **Formatting a number of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
+  half a minute that `Terminate` could not end. It now takes a few seconds for a million bits, the text is charged by its length, and
+  every limit ends it.
 
 ## [1.6.0] - 2026-12-25
 
