@@ -4,13 +4,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
+- **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
 
 ### Changed
 
 - **Objects, arrays, functions and small maps and sets take less memory.**
+- **Releasing a realm no longer replaces every inline cache.** They are emptied where they are, so a release makes no garbage per property site.
+- **Syntax trees count against the record log's size limit.** The source of each distinct tree the log keeps counts (2 bytes per character, in a budget of its own of `MaxBytes`), so a long-running host that keeps building new trees no longer holds them all; past it the run can no longer be replayed.
+
+### Fixed
+
+- **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
+- A tagged template's array no longer stays in memory after the code that made it is gone.
 
 ## [1.5.0] - 2026-12-24
 

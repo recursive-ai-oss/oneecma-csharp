@@ -493,6 +493,20 @@ internal sealed class PropCache
     /// <summary>How many receiver shapes beside the newest a site remembers.</summary>
     private const int OtherHits = 4;
 
+    /// <summary>Forgets every hit, leaving the cache as a new one, but keeping the array of <see cref="Others"/>.</summary>
+    internal void Reset()
+    {
+        Shape = HolderShape = null;
+        Holder = GlobalObject = null;
+        Cell = null;
+        Chain = null;
+        Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
+        if (Others is { } others)
+        {
+            Array.Clear(others);
+        }
+    }
+
     /// <summary>
     /// Records a hit: a property of the receiver itself (<paramref name="holder"/> null) or of its prototype. The previous hit is kept
     /// when it was for another shape, so a site that sees a few shapes stays cached for all of them.
