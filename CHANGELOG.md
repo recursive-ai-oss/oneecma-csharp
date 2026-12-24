@@ -14,6 +14,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.
 - **Closures, environments, Maps and Sets take less memory.**
 - **Objects, arrays, functions and small maps and sets take less memory.**
+- **Typed array elements are read and written faster**: about 1.7 times as fast in a loop of reads, 1.3 times in a loop of writes.
+- **Small arrays filled out of order are many times faster.** An array that was written from the top down (`for (i = n - 1; i >= 0; --i) a[i] = ...`) kept its elements as string-keyed properties for good; with an index below 128 it now stays dense. The other side: an array with a single element at such an index takes up to 2 KB, and is billed that. Reading a hole or past the end of an array is faster too.
+- **Reading a global in compiled code costs about half** what it did, for properties of the global object.
 - **Writing a global is as cheap as reading one**, several times faster than before, for `var` and `let` bindings and for properties of the global object.
 - **Calls into hot script from .NET and from built-ins are faster** (callbacks, getters, `call`, `apply`): a compiled function is entered directly.
 - **Reading what a host object has itself, or a name it does not have, allocates nothing.** A Window's global accessors, `window.name` through the window proxy and expandos on platform objects cost about 100 bytes a read before.
@@ -25,6 +28,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **Writing `-0` as a string key of a typed array (`a["-0"] = 1`) no longer stores into element 0**; the key names no element (ECMA-262 10.4.5).
 - `Intl.NumberFormat` with scientific or engineering notation picks unit and currency names by the whole value: `1E4 bits`, not `1E4 bit`.
 - **Script can no longer detach a buffer that has a detach key** (`JsRealm.SetDetachKey`): `transfer`, `transferToFixedLength` and a structured clone that lists it for transfer throw a `TypeError` and leave it attached.
 - **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.

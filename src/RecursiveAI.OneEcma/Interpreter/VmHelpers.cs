@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Syntax;
 
 namespace RecursiveAI.OneEcma;
@@ -76,7 +77,19 @@ internal static partial class Vm
 
     // ---- globals ----------------------------------------------------------------------------------
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue LoadGlobal(Frame f, string name, PropCache c)
+    {
+        // The hit on a data property of the global object, kept apart so that it does not pay for entering the method below.
+        Realm r = f.Realm;
+        return c.Cell is null && c.GlobalObject is { } g && ReferenceEquals(g, r.Global) && ReferenceEquals(g.Shape, c.Shape) && g.Shape.Version == c.GlobalVersion
+            && r.GlobalLexicalCount == c.GlobalLexicalCount && c.Slot >= 0
+            ? g.Slots[c.Slot]
+            : LoadGlobalSlow(f, name, c);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue LoadGlobalSlow(Frame f, string name, PropCache c)
     {
         Realm r = f.Realm;
         if (c.Cell is { } cell)
@@ -1365,6 +1378,13 @@ internal static partial class Vm
                         return v;
                     }
                 }
+
+                // A hole, or an index past the elements: a dense array keeps no index among its other properties, so with nothing
+                // on the prototype chain to answer the read is undefined.
+                if (i == d && i != uint.MaxValue && arr.Dense is not null && ArrayAlgo.ChainIndexFree(arr))
+                {
+                    return default;
+                }
             }
             else if (o.Ref is JsTypedArray ta)
             {
@@ -1438,6 +1458,13 @@ internal static partial class Vm
             if (i == d)
             {
                 if (i < (uint)arr.Count && !arr.Dense[i].IsHole)
+                {
+                    JsValue.Copy(ref arr.Dense[i], v);
+                    return;
+                }
+
+                // A hole is a missing property like a new element: the prototype chain is asked first (10.1.9.2).
+                if (i < (uint)arr.Count && arr.Extensible && ArrayAlgo.ChainIndexFree(arr))
                 {
                     JsValue.Copy(ref arr.Dense[i], v);
                     return;
