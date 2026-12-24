@@ -1697,7 +1697,7 @@ internal static partial class Vm
             return;
         }
 
-        var keys = new List<PropertyKey>();
+        List<PropertyKey> keys = KeyLists.Rent();
         from.OwnKeys(keys);
         foreach (PropertyKey k in keys)
         {
@@ -1716,6 +1716,8 @@ internal static partial class Vm
                 target.CreateDataPropertyOrThrow(k, from.Get(k, JsValue.FromObject(from)));
             }
         }
+
+        KeyLists.Return(keys);
     }
 
     // Copying a property hashes its key, and no built-in need be involved in a spread or a rest.

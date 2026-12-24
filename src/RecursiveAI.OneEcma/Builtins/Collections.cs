@@ -357,14 +357,14 @@ internal static partial class Builtins
     /// The shared body of the Map, Set, WeakMap and WeakSet constructors: create from newTarget, then feed the
     /// iterable through the (looked-up) adder method. <paramref name="pairs"/> reads each item as a [key, value] entry.
     /// </summary>
-    private static JsValue ConstructCollection(string name, JsObject? nt, JsValue iterable, string protoName, Func<JsObject, JsObject> create, string adderName, bool pairs)
+    private static JsValue ConstructCollection(string name, JsObject? nt, JsValue iterable, Func<Realm, JsObject> fallback, Func<JsObject, JsObject> create, string adderName, bool pairs)
     {
         if (nt is null)
         {
             throw Errors.Type("Constructor " + name + " requires 'new'");
         }
 
-        JsObject obj = create(Ops.GetPrototypeFromConstructor(nt, x => x.Intrinsics[protoName]));
+        JsObject obj = create(Ops.GetPrototypeFromConstructor(nt, fallback));
         if (iterable.IsNullish)
         {
             return JsValue.FromObject(obj);
@@ -430,7 +430,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%Map.prototype%"] = proto;
         NativeFunction ctor = r.Ctor("Map", 0, (t, a, nt) =>
-            ConstructCollection("Map", nt, A(a, 0), "%Map.prototype%", p => new JsMap(p), "set", true), proto);
+            ConstructCollection("Map", nt, A(a, 0), static x => x.Intrinsics["%Map.prototype%"], p => new JsMap(p), "set", true), proto);
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
 
         // 24.1.2.1 Map.groupBy ( items, callbackfn )
@@ -646,7 +646,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%Set.prototype%"] = proto;
         NativeFunction ctor = r.Ctor("Set", 0, (t, a, nt) =>
-            ConstructCollection("Set", nt, A(a, 0), "%Set.prototype%", p => new JsSet(p), "add", false), proto);
+            ConstructCollection("Set", nt, A(a, 0), static x => x.Intrinsics["%Set.prototype%"], p => new JsSet(p), "add", false), proto);
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
 
         r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisSet(t, "Set.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null));

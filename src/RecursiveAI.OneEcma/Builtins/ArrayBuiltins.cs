@@ -1211,6 +1211,12 @@ internal static class ArrayProto
     [ThreadStatic]
     private static List<JsObject>? t_joining;
 
+    /// <summary>The most characters a builder kept for the next join may have room for.</summary>
+    private const int MaxKeptJoinChars = 1024;
+
+    [ThreadStatic]
+    private static StringBuilder? t_joinBuilder;
+
     private static string JoinCore(JsObject o, long len, string sep, bool locale, ReadOnlySpan<JsValue> localeArgs)
     {
         List<JsObject> stack = t_joining ??= [];
@@ -1230,9 +1236,11 @@ internal static class ArrayProto
         stack.Add(o);
         try
         {
-            var sb = new StringBuilder();
+            // Taken, not shared: an element's toString may join another array.
+            StringBuilder sb = t_joinBuilder ?? new StringBuilder(128);
+            t_joinBuilder = null;
             long charged = 0; // characters of the builder already billed to the allocation budget
-            JsValue[] fwd = [Ops.Arg(localeArgs, 0), Ops.Arg(localeArgs, 1)];
+            JsValue[] fwd = locale ? [Ops.Arg(localeArgs, 0), Ops.Arg(localeArgs, 1)] : [];
             for (long k = 0; k < len; k++)
             {
                 if (k > 0)
@@ -1255,7 +1263,14 @@ internal static class ArrayProto
             }
 
             Agent.Current.Alloc(sb.Length * 2L); // the final string
-            return sb.ToString();
+            string joined = sb.ToString();
+            if (sb.Capacity <= MaxKeptJoinChars)
+            {
+                sb.Clear();
+                t_joinBuilder = sb;
+            }
+
+            return joined;
         }
         finally
         {
