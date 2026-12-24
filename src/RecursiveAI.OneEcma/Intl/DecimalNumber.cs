@@ -206,7 +206,6 @@ internal readonly struct DecimalNumber
         else if (s.Length > 2 && s[0] == '0' && (s[1] | 0x20) is 'x' or 'o' or 'b')
         {
             int radix = (s[1] | 0x20) switch { 'x' => 16, 'o' => 8, _ => 2 };
-            BigInteger acc = BigInteger.Zero;
             for (int k = 2; k < s.Length; k++)
             {
                 int d = s[k] <= '9' ? s[k] - '0' : (s[k] | 0x20) - 'a' + 10;
@@ -214,10 +213,10 @@ internal readonly struct DecimalNumber
                 {
                     return NaN;
                 }
-
-                acc = (acc * radix) + d;
             }
 
+            BigInteger acc = BigMath.ParseDigits(s[2..], radix, NumberConv.DigitValue);
+            BigMath.ChargeDecimalConversion(acc);
             return FromBigInteger(acc);
         }
 

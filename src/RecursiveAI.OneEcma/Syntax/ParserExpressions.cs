@@ -1234,20 +1234,8 @@ internal sealed partial class Parser
             from = 2;
         }
 
-        if (radix == 10)
-        {
-            return BigInteger.Parse(text, NumberStyles.None, NumberFormatInfo.InvariantInfo);
-        }
-
-        BigInteger v = BigInteger.Zero;
-        for (int i = from; i < text.Length; i++)
-        {
-            char c = text[i];
-            int d = c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
-            v = (v * radix) + d;
-        }
-
-        return v;
+        // Source text can come from eval, so a long literal must be quick and must not outlive a deadline.
+        return BigMath.FromDigits(Agent.CurrentOrNull, text.AsSpan(from), radix, NumberConv.DigitValue);
     }
 
     private RegExpLiteral ParseRegExp()

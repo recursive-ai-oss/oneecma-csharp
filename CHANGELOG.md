@@ -2,6 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Long numbers in text no longer take quadratic time.** `BigInt()` and comparing a string with a BigInt take linear time for hex,
+  octal and binary and far less than before for decimal; BigInt literals in `eval` code, which no limit could stop (1 million hex digits
+  took over a minute), are now fast and end at the wall clock, a cancellation or `Terminate`. `Number()` of a BigInt above 2^100064 and
+  `parseInt` of a very long text in a radix other than 10 ended in an internal error instead of `Infinity`. `Intl.NumberFormat` reads
+  long hex, octal and binary strings under the step limit.
+
 ## [1.6.0] - 2026-12-25
 
 ### Fixed

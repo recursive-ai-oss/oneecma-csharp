@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 
 namespace RecursiveAI.OneEcma;
@@ -244,12 +245,24 @@ internal static class BigMath
         }
     }
 
-    /// <summary>Steps to parse <paramref name="digits"/> digits by chunked accumulation: quadratic, because every chunk touches the whole running value.</summary>
-    internal static long ParseSteps(long digits) => (digits * digits / 2048) + (digits / 8);
+    /// <summary>
+    /// Steps to parse <paramref name="digits"/> digits. A radix that is a power of two packs bits, in linear time; the others join halves
+    /// by multiplication, so they cost what the multiplications do.
+    /// </summary>
+    internal static long ParseSteps(long digits, int radix)
+    {
+        if ((radix & (radix - 1)) == 0)
+        {
+            return digits / 8;
+        }
+
+        long half = (long)(digits * Math.Log2(radix) / 64);
+        return digits + (2 * MulSteps(half, half));
+    }
 
     /// <summary>
     /// The value of <paramref name="digits"/> (each already known to be a valid digit of <paramref name="radix"/>) as an exact
-    /// integer, charging the quadratic work before it starts and polling between chunks.
+    /// integer, charging the work before it starts and polling while it runs.
     /// </summary>
     internal static BigInteger ParseDigits(ReadOnlySpan<char> digits, int radix, Func<char, int> digitValue)
     {
@@ -257,7 +270,29 @@ internal static class BigMath
         if (digits.Length > 64 && ag is not null)
         {
             ag.Alloc((digits.Length * 4L) + 32);
-            ag.ChargeWork(ParseSteps(digits.Length), true);
+            ag.ChargeWork(ParseSteps(digits.Length, radix), true);
+        }
+
+        return FromDigits(ag, digits, radix, digitValue);
+    }
+
+    private const int DecimalPiece = 1 << 17;
+
+    /// <summary>
+    /// <see cref="ParseDigits"/> without the charge, for the parser: cancellation and the wall clock are still polled when
+    /// <paramref name="ag"/> is given.
+    /// </summary>
+    internal static BigInteger FromDigits(Agent? ag, ReadOnlySpan<char> digits, int radix, Func<char, int> digitValue)
+    {
+        digits = digits.TrimStart('0');
+        if (digits.Length * Math.Log2(radix) >= int.MaxValue - 64)
+        {
+            throw Errors.Range("Maximum BigInt size exceeded");
+        }
+
+        if ((radix & (radix - 1)) == 0)
+        {
+            return PackDigits(ag, digits, BitOperations.TrailingZeroCount(radix), digitValue);
         }
 
         int chunk = 1;
@@ -268,9 +303,60 @@ internal static class BigMath
             chunk++;
         }
 
+        // Short pieces are read directly, then joined in pairs, level by level: high * radix^length + low. Only the leftmost piece
+        // can be short, so every level needs one power. Its factors of two are a shift, which leaves a smaller multiplication.
+        // Decimal pieces are much longer: the BCL reads them faster than digit by digit, and one this size takes tens of milliseconds.
+        int leaf = radix == 10 ? DecimalPiece : chunk * 128;
+        var parts = new List<BigInteger>((digits.Length / leaf) + 1);
+        for (int end = digits.Length; end > 0; end -= leaf)
+        {
+            int from = Math.Max(end - leaf, 0);
+            ag?.CheckInterrupts();
+            parts.Add(radix == 10
+                ? BigInteger.Parse(digits[from..end], NumberStyles.None, NumberFormatInfo.InvariantInfo)
+                : ReadDigits(digits[from..end], radix, chunk, digitValue));
+        }
+
+        if (parts.Count <= 1)
+        {
+            return parts.Count == 0 ? BigInteger.Zero : parts[0];
+        }
+
+        int twos = BitOperations.TrailingZeroCount(radix);
+        BigInteger scale = BigInteger.Pow(radix >> twos, leaf);
+        int shift = twos * leaf;
+        for (int count = parts.Count; ;)
+        {
+            int next = 0;
+            for (int i = 0; i < count; i += 2)
+            {
+                if (i + 1 < count)
+                {
+                    ag?.CheckInterrupts();
+                    BigInteger high = ag is null ? parts[i + 1] * scale : MultiplyCore(ag, parts[i + 1], scale);
+                    parts[next++] = (high << shift) + parts[i];
+                }
+                else
+                {
+                    parts[next++] = parts[i];
+                }
+            }
+
+            count = next;
+            if (count == 1)
+            {
+                return parts[0];
+            }
+
+            scale = ag is null ? scale * scale : MultiplyCore(ag, scale, scale);
+            shift *= 2;
+        }
+    }
+
+    private static BigInteger ReadDigits(ReadOnlySpan<char> digits, int radix, int chunk, Func<char, int> digitValue)
+    {
         BigInteger v = BigInteger.Zero;
         int p = 0;
-        int rounds = 0;
         while (p < digits.Length)
         {
             int take = Math.Min(chunk, digits.Length - p);
@@ -284,12 +370,40 @@ internal static class BigMath
 
             v = (v * mul) + part;
             p += take;
-            if ((++rounds & 63) == 0)
+        }
+
+        return v;
+    }
+
+    // Digits of a power-of-two radix are the value's bits: written once each, from the last digit up.
+    private static BigInteger PackDigits(Agent? ag, ReadOnlySpan<char> digits, int bits, Func<char, int> digitValue)
+    {
+        byte[] bytes = new byte[(((long)digits.Length * bits) + 7) / 8];
+        uint pending = 0;
+        int held = 0;
+        int at = 0;
+        for (int i = digits.Length - 1; i >= 0; i--)
+        {
+            pending |= (uint)digitValue(digits[i]) << held;
+            held += bits;
+            if (held >= 8)
+            {
+                bytes[at++] = (byte)pending;
+                pending >>= 8;
+                held -= 8;
+            }
+
+            if ((i & 0xFFFFF) == 0)
             {
                 ag?.CheckInterrupts();
             }
         }
 
-        return v;
+        if (held > 0)
+        {
+            bytes[at] = (byte)pending;
+        }
+
+        return new BigInteger(bytes, isUnsigned: true);
     }
 }
