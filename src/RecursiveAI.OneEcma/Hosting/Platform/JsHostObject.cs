@@ -102,6 +102,12 @@ public class JsHostObject : JsObject
                 }
             }
 
+            // The receiver's own property (a Window's global, an expando on a node) is one lookup away and never in the cache.
+            if (TryGetOwn(key, receiver, out JsValue own))
+            {
+                return own;
+            }
+
             if (cache.TryFill(this, iface, name, key) is { } filled)
             {
                 JsValue v = filled.Holder!.Slots[filled.Slot];
@@ -123,6 +129,9 @@ public class JsHostObject : JsObject
 internal sealed class MemberCache
 {
     private const int Capacity = 8;
+
+    /// <summary>The longest chain a hit is remembered for, the receiver and the holder included.</summary>
+    private const int MaxDepth = 8;
 
     internal readonly Entry[] Entries = new Entry[Capacity];
     internal int Count;
@@ -165,20 +174,18 @@ internal sealed class MemberCache
     /// <summary>
     /// Looks the name up along the prototype chain and, when it is found on an interface prototype of <paramref name="iface"/> with only
     /// ordinary, settled objects before it, remembers where. Returns null when the name is not cacheable (found elsewhere, an exotic or deferred
-    /// object on the way, a dictionary-mode shape).
+    /// object on the way, a dictionary-mode shape), and allocates nothing then: a name that cannot be cached is asked for again on every read.
     /// </summary>
     internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key)
     {
-        var shapes = new List<Shape>(6);
         JsObject? o = receiver;
-        while (o is not null && shapes.Count < 8)
+        for (int depth = 1; o is not null && depth <= MaxDepth; depth++)
         {
             if (o.OverridesGet || o.Lazy || o.Shape.IsDictionary)
             {
                 return null;
             }
 
-            shapes.Add(o.Shape);
             int slot = o.Shape.Lookup(key, out PropFlags flags);
             if (slot >= 0)
             {
@@ -187,7 +194,15 @@ internal sealed class MemberCache
                     return null;
                 }
 
-                var e = new Entry { Name = name, Chain = shapes.ToArray(), Holder = o, Slot = slot, IsAccessor = (flags & PropFlags.Accessor) != 0 };
+                var chain = new Shape[depth];
+                JsObject? link = receiver;
+                for (int i = 0; i < depth; i++)
+                {
+                    chain[i] = link!.Shape;
+                    link = link.Shape.Proto;
+                }
+
+                var e = new Entry { Name = name, Chain = chain, Holder = o, Slot = slot, IsAccessor = (flags & PropFlags.Accessor) != 0 };
                 Entries[_next] = e;
                 _next = (_next + 1) % Capacity;
                 Count = Math.Min(Count + 1, Capacity);
