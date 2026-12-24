@@ -120,6 +120,11 @@ public static class TsLowering
             {
                 throw new LoweringException(TypeScriptDiagnosticCodes.TooDeepToLower, DeepSource.Message, lowerer.Reached);
             }
+            catch (Types.TypeLimitException e)
+            {
+                // lowering reads types, parts of which are only worked out then
+                throw new LoweringException(e.Code, e.Message, lowerer.Reached);
+            }
         });
         RejectWhatTheEngineFindsTooDeep(module.File, lowered, isCell);
         return lowered;

@@ -232,7 +232,7 @@ internal sealed partial class Lowerer
     }
 
     /// <summary>A link of the chain: lowered without its own ChainExpression wrapper.</summary>
-    private Es.Expression Spine(Expression e, AccessMode mode = AccessMode.Read) => e switch
+    private Es.Expression Spine(Expression e, AccessMode mode = AccessMode.Read) => DeepSource.Checked(e) switch
     {
         MemberExpression or ElementAccessExpression or CallExpression => LowerSpine(e, mode),
         NonNullExpression nn => Spine(nn.Expression, mode),

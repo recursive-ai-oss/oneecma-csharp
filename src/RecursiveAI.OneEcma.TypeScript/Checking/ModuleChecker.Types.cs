@@ -33,7 +33,7 @@ internal sealed partial class ModuleChecker
 
     internal TypeSymbol ResolveType(TypeNode n)
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        DeepSource.Check();
         switch (n)
         {
             case KeywordType k:
@@ -570,14 +570,32 @@ internal sealed partial class ModuleChecker
             return;
         }
 
+        // a default or constraint that needs the parameters it is part of would ask for them again, for ever
+        if (alias.Declaring)
+        {
+            throw new TypeLimitException("TS2589", $"Type instantiation of '{alias.Name}' is excessively deep and possibly infinite.")
+            {
+                DeclaredIn = alias.Owner,
+                DeclaredAt = alias.Node.Name.Span,
+            };
+        }
+
         var scope = new Scope(alias.Scope);
         var ctx = alias.Owner._ctx with { Scope = scope };
-        alias.Owner.Run(ctx, () =>
+        alias.Declaring = true;
+        try
         {
-            alias.TypeParameters = alias.Owner.DeclareTypeParams(alias.Node.TypeParameters, scope);
-            alias.AliasScope = scope;
-            return 0;
-        });
+            alias.Owner.Run(ctx, () =>
+            {
+                alias.TypeParameters = alias.Owner.DeclareTypeParams(alias.Node.TypeParameters, scope);
+                alias.AliasScope = scope;
+                return 0;
+            });
+        }
+        finally
+        {
+            alias.Declaring = false;
+        }
     }
 
     private TypeSymbol AliasBody(AliasInfo alias)
@@ -588,7 +606,7 @@ internal sealed partial class ModuleChecker
             return alias.Body;
         }
 
-        using var hold = alias.Owner.IsShared ? CheckCancellation.Hold() : default(CheckCancellation.HoldScope?);
+        using var hold = alias.Owner.IsShared ? CheckCancellation.HoldShared() : default(CheckCancellation.HoldScope?);
 
         if (alias.Resolving)
         {
@@ -603,8 +621,43 @@ internal sealed partial class ModuleChecker
             return Store.Error;
         }
 
+        // an alias resolved inside this one may hold this one's stand-in: if this one fails, those are resolved again
+        var completed = Store.CompletedAliases;
+        int mark = completed.Count;
+        Store.AliasBodyNesting++;
+        bool done = false;
+        try
+        {
+            var result = ResolveAliasBody(alias);
+            completed.Add(alias);
+            done = true;
+            return result;
+        }
+        finally
+        {
+            if (!done)
+            {
+                for (int i = completed.Count - 1; i >= mark; i--)
+                {
+                    completed[i].Body = null;
+                    completed[i].Placeholder = null;
+                }
+
+                completed.RemoveRange(mark, completed.Count - mark);
+            }
+
+            if (--Store.AliasBodyNesting == 0)
+            {
+                completed.Clear();
+            }
+        }
+    }
+
+    private TypeSymbol ResolveAliasBody(AliasInfo alias)
+    {
         alias.Resolving = true;
         alias.DeferAtStart = Session.DeferDepth;
+        bool resolved = false;
         try
         {
             var ctx = alias.Owner._ctx with { Scope = alias.AliasScope! };
@@ -619,28 +672,33 @@ internal sealed partial class ModuleChecker
                 var t = alias.Owner.ResolveType(alias.Node.Type);
                 return t;
             });
-        }
-        catch
-        {
-            alias.Placeholder = null;
-            alias.Pending.Clear();
-            throw;
+            resolved = true;
         }
         finally
         {
+            // not a catch that throws again, here or below: see DeepSource
             alias.Resolving = false;
+            if (!resolved)
+            {
+                alias.Placeholder = null;
+                alias.Pending.Clear();
+            }
         }
 
+        bool finished = false;
         try
         {
             FinishAlias(alias);
+            finished = true;
         }
-        catch
+        finally
         {
-            alias.Body = null;
-            alias.Placeholder = null;
-            alias.Pending.Clear();
-            throw;
+            if (!finished)
+            {
+                alias.Body = null;
+                alias.Placeholder = null;
+                alias.Pending.Clear();
+            }
         }
 
         return alias.Body!;
@@ -664,7 +722,10 @@ internal sealed partial class ModuleChecker
                 // a generic conditional or mapped type stays as written: unfolding it now would not end
                 bool asIs = pargs.Zip(mapperTps).All(p => ReferenceEquals(p.First, p.Second)) || (alias.Body!.Kind is TypeKind.Conditional or TypeKind.Mapped && pargs.Any(a => a.IsGeneric));
                 var filled = asIs ? alias.Body! : Store.Substitute(alias.Body!, new TypeMapper(mapperTps, pargs));
-                pending.BecomeCopyOf(filled);
+                if (!pending.BecomeCopyOf(filled))
+                {
+                    Err("TS2456", $"Type alias '{alias.Name}' circularly references itself.", alias.Node.Name.Span);
+                }
             }
 
             alias.Pending.Clear();
@@ -680,9 +741,16 @@ internal sealed partial class ModuleChecker
             }
             else
             {
-                ph.BecomeCopyOf(alias.Body!);
-                ph.DisplayName = alias.Name;
-                alias.Body = ph;
+                if (ph.BecomeCopyOf(alias.Body!))
+                {
+                    ph.DisplayName = alias.Name;
+                    alias.Body = ph;
+                }
+                else
+                {
+                    Err("TS2456", $"Type alias '{alias.Name}' circularly references itself.", alias.Node.Name.Span);
+                    alias.Body = Store.Error;
+                }
             }
         }
     }
@@ -711,10 +779,29 @@ internal sealed partial class ModuleChecker
         return System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<![\w$.])" + System.Text.RegularExpressions.Regex.Escape(alias.Name) + @"\s*<");
     }
 
-    private static string InstanceName(AliasInfo alias, IReadOnlyList<TypeSymbol> args) => alias.Name + "<" + string.Join(", ", args.Select(a => a.ToString())) + ">";
+    private const int InstanceNameLimit = 500;
+
+    // an argument that is itself an instance puts its whole name in this one, so names must be cut or they double at every level
+    private static string InstanceName(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
+    {
+        var name = new System.Text.StringBuilder(alias.Name).Append('<');
+        for (int i = 0; i < args.Count && name.Length <= InstanceNameLimit; i++)
+        {
+            name.Append(i > 0 ? ", " : "").Append(args[i]);
+        }
+
+        if (name.Length <= InstanceNameLimit)
+        {
+            return name.Append('>').ToString();
+        }
+
+        name.Length = InstanceNameLimit - (char.IsHighSurrogate(name[InstanceNameLimit - 1]) ? 1 : 0);
+        return name.Append("...>").ToString();
+    }
 
     private TypeSymbol NewAliasInstance(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
     {
+        Store.CountAliasInstance();
         var ph = Store.NewPlaceholder(InstanceName(alias, args));
         ph.AliasArgs = args;
         ph.IsGeneric = args.Any(a => a.IsGeneric);
@@ -722,33 +809,44 @@ internal sealed partial class ModuleChecker
         return ph;
     }
 
+    private const int AliasNestingLimit = 250;
+
     internal TypeSymbol InstantiateAliasWith(AliasInfo alias, IReadOnlyList<TypeSymbol> args)
     {
-        using var hold = IsShared ? CheckCancellation.Hold() : default(CheckCancellation.HoldScope?);
+        DeepSource.Check();
+        using var hold = IsShared ? CheckCancellation.HoldShared() : default(CheckCancellation.HoldScope?);
+        // aliases that lead to each other are not seen as recursive by any one of them: their nesting is bounded here
+        Store.CountInstantiation(Store.InstanceNesting >= AliasNestingLimit);
         var added = Store.AddedInstances;
         int mark = added.Count;
         Store.InstanceNesting++;
+        bool made = false, limited = false;
+        bool Limit() => limited = Store.LimitHit = true;
         try
         {
-            return InstantiateAliasCore(alias, args);
+            var instance = InstantiateAliasCore(alias, args);
+            made = true;
+            return instance;
         }
-        catch (Exception e) when (e is not TypeLimitException)
+        catch (TypeLimitException) when (!Limit())
         {
-            // an instance left half made, and whatever was made meanwhile that may point at it, is made again
-            for (int i = added.Count - 1; i >= mark; i--)
-            {
-                added[i].Cache.Remove(added[i].Key);
-            }
-
-            added.RemoveRange(mark, added.Count - mark);
-            throw;
+            throw; // unreachable: the filter only notes that a limit passed through
         }
         finally
         {
-            if (--Store.InstanceNesting == 0)
+            // an instance left half made, and whatever was made meanwhile that may point at it, is made again. After a limit they
+            // stay until the next check, so that this one says it once
+            if (!made && !limited)
             {
-                added.Clear();
+                for (int i = added.Count - 1; i >= mark; i--)
+                {
+                    added[i].Cache.Remove(added[i].Key);
+                }
+
+                added.RemoveRange(mark, added.Count - mark);
             }
+
+            Store.InstanceNesting--;
         }
     }
 
@@ -799,6 +897,8 @@ internal sealed partial class ModuleChecker
             alias.Cache[key] = inst;
             Store.AddedInstances.Add((alias.Cache, key));
             Session.InstantiationDepth++;
+            bool limited = false;
+            bool Limit() => limited = true;
             try
             {
                 var filled = Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args));
@@ -808,7 +908,16 @@ internal sealed partial class ModuleChecker
                     return Store.Error;
                 }
 
-                inst.BecomeCopyOf(filled);
+                if (!inst.BecomeCopyOf(filled))
+                {
+                    // unfolding it asked for itself again, as a member of what it unfolds to: there is no end to that
+                    throw new TypeLimitException("TS2589", $"Type instantiation of '{alias.Name}' is excessively deep and possibly infinite.")
+                    {
+                        DeclaredIn = this,
+                        DeclaredAt = alias.Node.Name.Span,
+                    };
+                }
+
                 if (filled.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Union or TypeKind.Intersection or TypeKind.Tuple or TypeKind.Conditional or TypeKind.Mapped))
                 {
                     // a recursion that ends in a plain type is that type, not a copy of it
@@ -817,16 +926,20 @@ internal sealed partial class ModuleChecker
                     return filled;
                 }
             }
-            catch (TypeLimitException)
+            catch (TypeLimitException) when (!Limit())
             {
-                // an instance left half built must not be found again, least of all by a later cell, which would then accept the type without
-                // a word; whoever already holds it gets an error type, which nothing else complains about
-                alias.Cache.Remove(key);
-                inst.BecomeCopyOf(Store.Error);
-                throw;
+                throw; // unreachable: the filter only notes that a limit passed through
             }
             finally
             {
+                // an instance left half built must not be found again, least of all by a later cell, which would then accept the type
+                // without a word; whoever already holds it gets an error type, which nothing else complains about
+                if (limited)
+                {
+                    alias.Cache.Remove(key);
+                    inst.BecomeCopyOf(Store.Error);
+                }
+
                 Session.InstantiationDepth--;
             }
 
@@ -1109,6 +1222,7 @@ internal sealed partial class ModuleChecker
                 Doc = MemberDoc(first.JsDoc, first.Decorators),
                 Span = first.Span,
                 Declaration = first,
+                OnCircular = () => CircularAnnotation(name, first.Span),
             };
             if (kind != MethodKind.Method)
             {
