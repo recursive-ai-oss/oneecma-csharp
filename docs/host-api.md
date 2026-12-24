@@ -525,6 +525,7 @@ public override void HostLoadImportedModule(ModuleLoadRequest request)
 }
 ```
 
+- **Forgetting.** `engine.ForgetModules(ids)` (`JsRealm.ForgetModules` for another realm) drops modules from the cache, so the next import of each id asks the host again; see below.
 - **Request.** `Specifier`, `Attributes`, `ReferrerKind` (`Script` or `Module`), `ReferrerId` (the importing module's id, null for a script: the `referrerId` of `ResolveModule`), `ReferrerName` (module id, or the script's or async body's file name), `ReferrerSpan` (the specifier literal of a static import, the `import(…)` call otherwise, as offsets into the referrer's source) and `IsDynamic`.
 - **Finishing.** `Complete(HostModule)` (source text, parsed by the engine), `CompleteJson(id, json)`, `CompleteSynthetic(id, value)`, `CompleteSynthetic(id, exports)`, `CompleteSynthetic(id, realm => value)` and `CompleteSyntheticExports(id, realm => exports)`, `NotFound()`, `Fail(kind, message)`, `Fail(message)` (a `TypeError`), `Fail(JsValue)` and `Fail(Exception)` (an `Error` naming the .NET type). A second finish throws `InvalidOperationException`. The factory overloads run on the engine's thread when the request is delivered: build script objects there, never on the thread that fetched.
 - **Cache.** The engine caches records by `HostModule.Id` (and the id given to a synthetic module) per realm, so every request that resolves to one id shares one module; give the same id for the same module every time. A request that failed is not cached: asking again asks the host again.
@@ -577,6 +578,30 @@ error[SyntaxError]: The requested module './lib.js' does not provide an export n
 - `err.message` is V8's (`The requested module … does not provide an export named …`, `… contains conflicting star exports for name …`) or, for a module the host does not have, `Cannot find module '<specifier>' imported from <module id>` (`Cannot find module '<specifier>'` from a script). The suggestions come only from the exports the module has (and, for a missing module, from the modules already loaded).
 - A syntax error in a dependency is reported over the dependency's own source, with the note `imported by module <id>`.
 - A `ModuleLoadRequest` failed with `Fail(…)` keeps the host's error.
+
+### Forgetting modules
+
+A host that reloads changed code forgets the old modules, replaces their source and imports them again:
+
+```csharp
+host.Add("app.js", newText);
+engine.ForgetModules(["app.js"]);
+JsValue ns = engine.EvaluateModule("app.js");
+```
+
+- **What was taken keeps working**: the namespace, functions, classes and bindings, `import.meta`, and the reports and stack traces
+  of what they throw.
+- **Importers stay bound.** A module that statically imports a forgotten one keeps the old one, evaluated or not; the same holds inside
+  an import cycle. Forget the importers too, up to the modules imported from .NET, to rebind them and to let the old ones be
+  collected. An `import()` evaluated afterwards asks the host again, in any module.
+- **A module in flight** (loading, evaluating, waiting at a top-level `await`) can be forgotten: the import under way finishes with it and
+  settles as it would have; a later import loads the id anew. Dependencies the load has yet to ask for are loaded as they are then. A
+  request the host has not answered is not a module yet: forgetting its id does nothing, and the answer is loaded.
+- **Calls.** It may be made from a host function while script runs, and on the engine's thread only. Unknown ids are ignored; the
+  result is the number forgotten. It is also how to retry a module whose linking or evaluation failed.
+- **Memory.** Once nothing refers to a forgotten module (the host's values, listeners it registered, objects made from its classes) it
+  can be collected. The record log keeps the text or tree of each module loaded, up to its `MaxBytes`; a host that does not replay
+  can pass `Log = new RecordLog(0)`.
 
 ## .NET objects in script
 

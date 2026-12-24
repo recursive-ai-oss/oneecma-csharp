@@ -81,10 +81,10 @@ internal sealed partial class Agent
 
     private static void Forget(FunctionCode code)
     {
-        PropCache[] caches = code.Caches;
-        for (int i = 0; i < caches.Length; i++)
+        // Reset where they are: a release happens with nothing running, and replacing them made garbage for every site of every code.
+        foreach (PropCache cache in code.Caches)
         {
-            caches[i] = new PropCache();
+            cache.Reset();
         }
 
         if (code.FreeFrames is { } frames)
