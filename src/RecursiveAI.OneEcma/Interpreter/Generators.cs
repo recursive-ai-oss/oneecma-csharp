@@ -18,7 +18,10 @@ internal sealed class AsyncRequest
 {
     internal ResumeMode Mode;
     internal JsValue Value;
-    internal PromiseCapability Cap = null!;
+    /// <summary>The promise the call returned; only the engine ever settles it, so no resolving functions are made.</summary>
+    internal PromiseObject Promise = null!;
+
+    internal Realm Realm = null!;
 
     /// <summary>The host's job context of the call that made the request.</summary>
     internal object? Context;
@@ -313,21 +316,25 @@ internal static class Generators
     internal static JsValue AsyncEnqueue(JsValue thisValue, ResumeMode mode, JsValue value)
     {
         Realm r = Agent.Current.Realm;
-        PromiseCapability cap = Promises.NewCapability(JsValue.FromObject(r.PromiseConstructor));
+        PromiseObject promise = Promises.NewPromise(r);
         if (thisValue.Ref is not JsAsyncGenerator g)
         {
-            Ops.Call(cap.Reject, default, [JsValue.FromObject(r.NewError("TypeError", "next method called on incompatible receiver " + Ops.DisplayValue(thisValue)))]);
-            return JsValue.FromObject(cap.Promise);
+            JsValue error = JsValue.FromObject(r.NewError("TypeError", "next method called on incompatible receiver " + Ops.DisplayValue(thisValue)));
+            Promises.SettleAsResolvingFunction(Agent.Current, r, promise, true, error);
+            return JsValue.FromObject(promise);
         }
 
-        g.Queue.Enqueue(new AsyncRequest { Mode = mode, Value = value, Cap = cap, Context = Agent.Current.CaptureJobContext() });
+        g.Queue.Enqueue(new AsyncRequest { Mode = mode, Value = value, Promise = promise, Realm = r, Context = Agent.Current.CaptureJobContext() });
         if (!g.Executing && !g.AwaitingReturn)
         {
             Drain(g);
         }
 
-        return JsValue.FromObject(cap.Promise);
+        return JsValue.FromObject(promise);
     }
+
+    private static void Answer(AsyncRequest req, bool reject, JsValue value, ThrowPoint at = default)
+        => Promises.SettleAsResolvingFunction(Agent.Current, req.Realm, req.Promise, reject, value, at);
 
     private static void Drain(JsAsyncGenerator g)
     {
@@ -357,7 +364,7 @@ internal static class Generators
                     {
                         g.AwaitingReturn = false;
                         g.Queue.Dequeue();
-                        Promises.CallReject(req.Cap.Reject, e.Value, e.Site);
+                        Answer(req, true, e.Value, e.Site);
                         continue;
                     }
 
@@ -367,14 +374,14 @@ internal static class Generators
                         {
                             g.AwaitingReturn = false;
                             g.Queue.Dequeue();
-                            Ops.Call(req.Cap.Resolve, default, [JsValue.FromObject(Ops.CreateIterResult(v, true))]);
+                            Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(v, true)));
                             Drain(g);
                         },
                         e =>
                         {
                             g.AwaitingReturn = false;
                             g.Queue.Dequeue();
-                            Ops.Call(req.Cap.Reject, default, [e]);
+                            Answer(req, true, e);
                             Drain(g);
                         });
                     return;
@@ -383,11 +390,11 @@ internal static class Generators
                 g.Queue.Dequeue();
                 if (req.Mode == ResumeMode.Throw)
                 {
-                    Ops.Call(req.Cap.Reject, default, [req.Value]);
+                    Answer(req, true, req.Value);
                 }
                 else
                 {
-                    Ops.Call(req.Cap.Resolve, default, [JsValue.FromObject(Ops.CreateIterResult(default, true))]);
+                    Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(default, true)));
                 }
 
                 continue;
@@ -420,7 +427,7 @@ internal static class Generators
             f.State = FrameState.Completed;
             g.Executing = false;
             g.Queue.Dequeue();
-            Promises.CallReject(req.Cap.Reject, e.Value, e.Site);
+            Answer(req, true, e.Value, e.Site);
             return true;
         }
 
@@ -431,7 +438,7 @@ internal static class Generators
 
         g.Executing = false;
         g.Queue.Dequeue();
-        Ops.Call(req.Cap.Resolve, default, [JsValue.FromObject(Ops.CreateIterResult(v, f.State != FrameState.SuspendedYield))]);
+        Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(v, f.State != FrameState.SuspendedYield)));
         return true;
     }
 }

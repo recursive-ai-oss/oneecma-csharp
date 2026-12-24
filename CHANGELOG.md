@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
 - **Promises make less garbage.** The resolving functions of a promise share one small object instead of closures of their own, and resolving a promise with a value that is no thenable allocates nothing.
 - **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the lists of finished frames and scopes start short, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.

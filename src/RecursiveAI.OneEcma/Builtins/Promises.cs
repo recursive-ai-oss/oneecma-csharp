@@ -110,6 +110,11 @@ internal sealed class Reaction : PromiseJob
 {
     internal PromiseCapability? Capability;
 
+    /// <summary>
+    /// The promise <c>then</c> returned, when it made it with %Promise%: its resolving functions would be seen by nobody, so none are
+    /// made and the job settles it itself, as they would in the realm of that call (<see cref="PromiseJob.NativeRealm"/>).
+    /// </summary>
+    internal PromiseObject? Derived;
     internal JsValue OnFulfilled;
     internal JsValue OnRejected;
 
@@ -158,7 +163,11 @@ internal sealed class Reaction : PromiseJob
             }
         }
 
-        if (Capability is { } cap)
+        if (Derived is { } derived)
+        {
+            Promises.SettleAsResolvingFunction(agent, NativeRealm!, derived, threw, result, at);
+        }
+        else if (Capability is { } cap)
         {
             if (threw)
             {
@@ -250,6 +259,42 @@ internal static class Promises
         finally
         {
             agent.RejectingAt = saved;
+        }
+    }
+
+    /// <summary>
+    /// What calling a resolving function of <paramref name="p"/> does, for one that would never have been visible to script and so is not
+    /// made. It counts as that call of a built-in all the same: stops are recorded by the number of the call.
+    /// </summary>
+    internal static void SettleAsResolvingFunction(Agent agent, Realm realm, PromiseObject p, bool reject, JsValue value, ThrowPoint at = default)
+    {
+        agent.Descend();
+        Realm saved = agent.Realm;
+        ThrowPoint rejecting = agent.RejectingAt;
+        NativeFunction? caller = agent.CurrentNative;
+        try
+        {
+            agent.EnterNative();
+
+            // A stack leaves a resolving function out, as it does no built-in at all.
+            agent.CurrentNative = null;
+            agent.Realm = realm;
+            if (reject)
+            {
+                agent.RejectingAt = at;
+                Reject(p, value);
+            }
+            else
+            {
+                ResolveWith(p, value);
+            }
+        }
+        finally
+        {
+            agent.RejectingAt = rejecting;
+            agent.CurrentNative = caller;
+            agent.Realm = saved;
+            agent.Ascend();
         }
     }
 
@@ -387,15 +432,17 @@ internal static class Promises
     }
 
     /// <summary>PerformPromiseThen (27.2.5.4.1).</summary>
-    internal static void PerformThen(PromiseObject p, JsValue onFulfilled, JsValue onRejected, PromiseCapability? cap)
+    internal static void PerformThen(PromiseObject p, JsValue onFulfilled, JsValue onRejected, PromiseCapability? cap, PromiseObject? derived = null)
     {
-        int charged = ReactionBytes + (cap is null ? 0 : CapabilityBytes);
+        int charged = ReactionBytes + (cap is null && derived is null ? 0 : CapabilityBytes);
         Agent.CurrentOrNull?.Alloc(charged);
         var r = new Reaction
         {
             Charged = charged,
             ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0,
             Capability = cap,
+            Derived = derived,
+            NativeRealm = derived is null ? null : Agent.Current.Realm,
             OnFulfilled = Ops.IsCallable(onFulfilled) ? onFulfilled : default,
             OnRejected = Ops.IsCallable(onRejected) ? onRejected : default,
         };

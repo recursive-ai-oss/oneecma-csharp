@@ -58,6 +58,13 @@ internal static partial class Builtins
             }
 
             JsObject c = Ops.SpeciesConstructor(p, ctor);
+            if (ReferenceEquals(c, ctor))
+            {
+                PromiseObject derived = Promises.NewPromise(r);
+                Promises.PerformThen(p, A(a, 0), A(a, 1), null, derived);
+                return JsValue.FromObject(derived);
+            }
+
             PromiseCapability cap = Promises.NewCapability(JsValue.FromObject(c));
             Promises.PerformThen(p, A(a, 0), A(a, 1), cap);
             return JsValue.FromObject(cap.Promise);
