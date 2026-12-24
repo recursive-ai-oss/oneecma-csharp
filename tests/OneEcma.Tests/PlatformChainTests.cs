@@ -129,47 +129,47 @@ public sealed class PlatformChainTests
         }
     }
 
-    public static TheoryData<int, string> Stops()
+    // A trap for [[GetOwnProperty]] is script that may ask the object behind it, which walks the rest of the chain again. What one
+    // lookup's inner walks find is kept, so the work stays polynomial; without that, 40 objects would take 2^40 traps.
+    [Theory]
+    [InlineData(TrappedProxy)]
+    [InlineData("new Proxy(c, { getOwnPropertyDescriptor: (t, k) => { trapped(); Reflect.getOwnPropertyDescriptor(t, k); return undefined; } })")]
+    public void TrapsBetweenTheObjectsDoNotDoubleTheWork(string link)
     {
-        var data = new TheoryData<int, string>();
-        foreach (int length in (int[])[40, 1_000])
+        var counter = new Counter();
+        ScriptEngine engine = Engine(counter);
+        engine.Evaluate(Chain(40, link), "s.js", Ct);
+        foreach ((string source, _) in Operations)
         {
-            foreach (string stop in (string[])["fuel", "clock", "cancel"])
-            {
-                data.Add(length, stop);
-            }
+            counter.Traps = 0;
+            Run(engine, source);
+            Assert.InRange(counter.Traps, 0, 40 * 40 * 40);
         }
-
-        return data;
     }
 
-    // A trap for [[GetOwnProperty]] is script the standard's steps call again and again, so this work does double with every object.
     [Theory]
-    [MemberData(nameof(Stops))]
-    public void TrapsBetweenTheObjectsStopAtTheLimits(int length, string stop)
+    [InlineData("fuel")]
+    [InlineData("clock")]
+    [InlineData("cancel")]
+    public void TrapsBetweenTheObjectsStopAtTheLimits(string stop)
     {
         var limits = new EngineLimits
         {
             Fuel = stop == "fuel" ? 200_000 : long.MaxValue / 2,
-            WallClockMs = stop == "clock" && length <= 100 ? 300 : 0,
+            WallClockMs = stop == "clock" ? 300 : 0,
         };
         var counter = new Counter();
         ScriptEngine engine = Engine(counter, limits);
-        engine.Evaluate(Chain(length, TrappedProxy), "s.js", Ct);
+        engine.Evaluate(Chain(40, TrappedProxy), "s.js", Ct);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        if (stop == "cancel" && length <= 100)
+        if (stop == "cancel")
         {
             cancel.CancelAfter(300);
         }
 
-        Exception? e = Record.Exception(() => engine.Evaluate("c.k", "t.js", cancel.Token));
+        Exception? e = Record.Exception(() => engine.Evaluate("for (;;) c.k", "t.js", cancel.Token));
 
-        // The longer chain runs into the bound on nesting first: traps are script called from inside the engine.
-        if (length > 100)
-        {
-            Assert.Equal(LimitKind.NativeDepth, Assert.IsType<JsLimitException>(e).Kind);
-        }
-        else if (stop == "cancel")
+        if (stop == "cancel")
         {
             Assert.IsType<OperationCanceledException>(e);
         }
@@ -202,7 +202,7 @@ public sealed class PlatformChainTests
     [InlineData(ExecutionMode.Friendly)]
     public void AFuelLimitInALookupIsReachedAtTheSamePointEveryTimeAndInAReplay(ExecutionMode mode)
     {
-        const string source = "c.k";
+        const string source = "for (;;) c.k";
         var limits = new EngineLimits { Fuel = 100_000 };
 
         (ScriptEngine Engine, int Traps) Stopped(int compileAfter)

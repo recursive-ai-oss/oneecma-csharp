@@ -378,6 +378,11 @@ internal sealed partial class Agent
 
     internal int NativeDepth;
 
+    /// <summary>Named property visibility walks under way, one inside another, and what the inner ones found (<see cref="JsLegacyHostObject.HeldBelow"/>).</summary>
+    internal int VisibilityWalks;
+
+    internal Dictionary<(JsObject Start, string Name), bool>? VisibilityFound;
+
     /// <summary>
     /// How deeply built-ins, proxies and engine walks over run-time structures may nest on the host stack. A script chooses how long
     /// such a chain is (proxies of proxies, iterator helpers, a built-in handed to another as its callback), and none of them passes
