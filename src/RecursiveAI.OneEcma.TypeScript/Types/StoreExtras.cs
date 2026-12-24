@@ -13,14 +13,14 @@ internal sealed partial class TypeStore
         }
 
         string key = "regobj:" + t.Id;
-        if (!_intern.TryGetValue(key, out var r))
+        if (!TryFind(key, out var r))
         {
             r = new TypeSymbol(this, _nextId++, TypeKind.Object)
             {
                 OwnMembersRaw = t.OwnMembersRaw, CallSigsRaw = t.CallSigsRaw, ConstructSigsRaw = t.ConstructSigsRaw, StringIndexRaw = t.StringIndexRaw, NumberIndexRaw = t.NumberIndexRaw,
                 OuterTypeParameters = t.OuterTypeParameters, IsGeneric = t.IsGeneric, Doc = t.Doc, Span = t.Span,
             };
-            _intern[key] = r;
+            Intern(key, r);
         }
 
         return r;
@@ -58,8 +58,6 @@ internal sealed partial class TypeStore
 
         return ParamTypeAt(contextual, index);
     }
-
-    internal TypeSymbol? ThisParamOfIfAny(TypeSymbol decl) => _thisParams.TryGetValue(decl.Id, out var tp) ? tp : null;
 
     /// <summary>The <c>Generator</c> or <c>AsyncGenerator</c> type with the given yield, return and next types.</summary>
     public TypeSymbol GeneratorOf(TypeSymbol yield, TypeSymbol ret, TypeSymbol next, bool isAsync) =>
@@ -169,10 +167,10 @@ internal sealed partial class TypeStore
         if (arg.IsGeneric && !(arg.Kind == TypeKind.Object && arg.OuterTypeParameters.Count > 0 && arg.OuterTypeParameters.All(p => p.IsThisType)))
         {
             string key = "intr:" + name + ":" + arg.Id;
-            if (!_intern.TryGetValue(key, out var d))
+            if (!TryFind(key, out var d))
             {
                 d = new TypeSymbol(this, _nextId++, TypeKind.Conditional) { Operand = arg, Index = Unknown, TrueType = Never, FalseType = Never, IsGeneric = true, IntrinsicName = name };
-                _intern[key] = d;
+                Intern(key, d);
             }
 
             return d;

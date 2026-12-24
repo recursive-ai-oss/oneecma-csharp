@@ -271,6 +271,7 @@ public sealed class TypeUniverse
 
         if (--_depth == 0)
         {
+            Store.EndHold();
             Volatile.Write(ref _ended, _ended + 1);
         }
 

@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **A long-lived `TypeUniverse` lets go of types nobody refers to.** A server that checked new versions of its modules in one universe kept every old version in memory. Types made of checked code are now held weakly: once nothing refers to an old version, its types and checked program are collected. No call is needed. While anything holds a type, it stays the one type for that shape.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

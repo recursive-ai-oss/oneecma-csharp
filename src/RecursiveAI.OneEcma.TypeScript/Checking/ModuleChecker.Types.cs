@@ -761,7 +761,7 @@ internal sealed partial class ModuleChecker
             if (!alias.Cache.TryGetValue(pkey, out var existing))
             {
                 existing = NewAliasInstance(alias, args);
-                alias.Cache[pkey] = existing;
+                alias.Cache.Set(pkey, args, existing);
                 Store.AddedInstances.Add((alias.Cache, pkey));
                 alias.Pending.Add((existing, args));
             }
@@ -796,7 +796,7 @@ internal sealed partial class ModuleChecker
             }
 
             var inst = NewAliasInstance(alias, args);
-            alias.Cache[key] = inst;
+            alias.Cache.Set(key, args, inst);
             Store.AddedInstances.Add((alias.Cache, key));
             Session.InstantiationDepth++;
             try
@@ -812,7 +812,7 @@ internal sealed partial class ModuleChecker
                 if (filled.Kind is not (TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Union or TypeKind.Intersection or TypeKind.Tuple or TypeKind.Conditional or TypeKind.Mapped))
                 {
                     // a recursion that ends in a plain type is that type, not a copy of it
-                    alias.Cache[key] = filled;
+                    alias.Cache.Set(key, args, filled);
                     Store.AddedInstances.Add((alias.Cache, key));
                     return filled;
                 }
@@ -834,7 +834,7 @@ internal sealed partial class ModuleChecker
         }
 
         var t = Store.Substitute(body, new TypeMapper(alias.TypeParameters!, args));
-        alias.Cache[key] = t;
+        alias.Cache.Set(key, args, t);
         Store.AddedInstances.Add((alias.Cache, key));
         return t;
     }

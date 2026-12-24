@@ -85,6 +85,11 @@ repl.Commit(cell);                              // later cells now see `items`
 
 `CheckCell` and `ProgramChecker.Check` take a cancellation token, checked throughout checking, so a cancelled check ends within a fraction of a second. Work that completes declarations of earlier cells, modules kept from them or the built-in library finishes first, so that it is not left half done. A finished result does not depend on the token.
 
+A universe can live as long as a server does. It holds the built-in library and, weakly, the types made of checked code:
+once a host drops the results, sessions and runners that refer to an old version of its modules, the collector frees that
+version, with no call to make. A type something still refers to stays the one type for its shape. Types made of nothing but
+the library and literals of up to 64 characters are kept for good.
+
 `LowerCell` and `LowerModule` take `LoweringOptions`. There is no default: `EnforceAccess` is `required`, so that a host says
 whether lowered code checks access at run time.
 

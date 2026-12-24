@@ -545,6 +545,23 @@ public sealed class TypeSymbol
 
     internal TypeSymbol? Origin { get; set; }
 
+    /// <summary>Made of nothing but the library and short literals, so the store holds it for good.</summary>
+    internal bool IsKept { get; set; }
+
+    /// <summary>The member a widening enum member type stands for.</summary>
+    internal TypeSymbol? RegularMember { get; set; }
+
+    /// <summary>The polymorphic <c>this</c> of a class or interface declaration, once made.</summary>
+    internal TypeSymbol? ThisParameter { get; set; }
+
+    private WeakReference<TypeSymbol>? _weakSelf;
+
+    /// <summary>The one weak reference the store's caches share. Made under the universe's lock.</summary>
+    internal WeakReference<TypeSymbol> WeakSelf => _weakSelf ??= new(this);
+
+    /// <summary>The hold of the universe in which the store last pinned this type.</summary>
+    internal long PinnedIn { get; set; }
+
     internal TypeMapper? Mapper { get; set; }
 
     /// <summary>Type parameters in scope where an anonymous object type was written (so substitution knows whether it is affected).</summary>
