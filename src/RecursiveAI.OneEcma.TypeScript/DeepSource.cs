@@ -8,6 +8,10 @@ namespace RecursiveAI.OneEcma.TypeScript;
 /// on source that nests far, or started where little stack is left, runs on a thread with a large stack while the caller waits,
 /// so what is accepted does not depend on the host's thread. Each recursive step still checks that stack is left, so source that
 /// outgrows even that ends in an exception the entry points report, not a dead process.
+/// <para>
+/// No frame on such a path may catch an exception and throw it again: every second throw is dispatched on top of the stack below
+/// it, so passing through a few hundred such frames overflows the very stack the check has just saved. Undo in a <c>finally</c>.
+/// </para>
 /// </summary>
 internal static class DeepSource
 {
@@ -25,7 +29,14 @@ internal static class DeepSource
     /// <summary>False on the large thread itself, and where there are no threads.</summary>
     internal static bool CanSwitch => !t_large && !OperatingSystem.IsBrowser() && !OperatingSystem.IsWasi();
 
-    public static void Check() => RuntimeHelpers.EnsureSufficientExecutionStack();
+    /// <summary>
+    /// What every recursive step asks: is stack left, and is the work still wanted. A cancellation is then seen in any walk.
+    /// </summary>
+    public static void Check()
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        Types.CheckCancellation.Poll();
+    }
 
     public static T Checked<T>(T value)
     {

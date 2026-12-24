@@ -114,6 +114,12 @@ internal sealed class CheckSession
     /// <summary>Class declaration to its accepted base class instance type, across modules; lets a cyclic `extends` be refused (TS2506) instead of looping.</summary>
     internal Dictionary<TypeSymbol, TypeSymbol> ClassBases { get; } = [];
 
+    /// <summary>
+    /// A limit, the stack or a fault stopped part of this check. What it made may be half there, so none of it is kept for later
+    /// checks: they answer as a new universe would.
+    /// </summary>
+    internal bool Refused { get; set; }
+
     /// <summary>Loads (parses and binds) a module once; null when the host has no such file.</summary>
     internal ModuleChecker? Load(string path)
     {
@@ -255,6 +261,8 @@ internal sealed partial class ModuleChecker
     internal void ReportInternal(Exception e)
     {
         _speculative = 0;
+        Session.Refused = true;
+        Store.ForgetRelations();
         var (span, where) = Session.TakeFault();
         // a fault met while checking another module's statement carries that module's line: say which file
         string at = where is not null && where != Path ? $" (in {where})" : "";
@@ -395,7 +403,9 @@ internal sealed partial class ModuleChecker
 
     private T Run<T>(Ctx ctx, Func<T> f)
     {
-        using var hold = IsShared ? CheckCancellation.Hold() : default(CheckCancellation.HoldScope?);
+        // every deferred piece of work comes through here, and one such piece asks for the next
+        DeepSource.Check();
+        using var hold = IsShared ? CheckCancellation.HoldShared() : default(CheckCancellation.HoldScope?);
         var saved = _ctx;
         _ctx = ctx;
         try
@@ -441,6 +451,7 @@ internal sealed partial class ModuleChecker
 
     private void BindStatements(IEnumerable<Statement> statements, Scope scope, bool topLevel)
     {
+        DeepSource.Check();
         var list = statements.ToList();
         scope.Statements = list;
         scope.Expandos = null;
@@ -850,7 +861,7 @@ internal sealed partial class ModuleChecker
                         if (element.IsRest)
                         {
                             var usedSnapshot = used.ToList();
-                            BindPattern(element.Name, () => ObjectRestType(typeOf(), usedSnapshot), scope, kind, stmt, topLevel, declarator);
+                            BindPattern(element.Name, () => ObjectRestType(DeepSource.Checked(typeOf)(), usedSnapshot), scope, kind, stmt, topLevel, declarator);
                             continue;
                         }
 

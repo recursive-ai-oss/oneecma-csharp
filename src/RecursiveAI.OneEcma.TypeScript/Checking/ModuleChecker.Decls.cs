@@ -554,15 +554,20 @@ internal sealed partial class ModuleChecker
         }
 
         st.Resolved = true;
+        bool read = false;
         try
         {
             ReadClassMembers(st);
+            read = true;
         }
-        catch
+        finally
         {
-            st.Resolved = false;
-            st.Implements.Clear();
-            throw;
+            // not a catch that throws again: see DeepSource
+            if (!read)
+            {
+                st.Resolved = false;
+                st.Implements.Clear();
+            }
         }
     }
 
@@ -1094,6 +1099,7 @@ internal sealed partial class ModuleChecker
 
     private FnInfo AccessorInfo(AccessorDeclaration a, Ctx ctx)
     {
+        DeepSource.Check();
         if (_fnInfos.TryGetValue(a, out var existing))
         {
             return existing;

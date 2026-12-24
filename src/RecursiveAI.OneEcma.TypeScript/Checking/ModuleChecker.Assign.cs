@@ -125,6 +125,7 @@ internal sealed partial class ModuleChecker
 
     private void AssignPattern(Expression pattern, TypeSymbol value, Node rhs)
     {
+        DeepSource.Check();
         switch (pattern)
         {
             case ObjectLiteral ol:

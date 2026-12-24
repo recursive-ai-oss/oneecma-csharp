@@ -250,11 +250,12 @@ public sealed class SignatureSymbol
 
     private TypeSymbol FirstReturnType()
     {
+        DeepSource.Check();
         using var scope = Checking.TypeUniverse.EnterScopeOfAny(_universe);
         if (_return is { } done) return done;
         var th = ReturnThunk;
         // asked again while its own return type is being worked out: the circular answer
-        if (th is null || !LazyGuard.Enter(this)) return CircularFallback ?? throw new InvalidOperationException("signature has no return type");
+        if (th is null || !LazyGuard.Enter(this)) return CircularFallback ?? throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
         try
         {
             var r = th();
@@ -300,7 +301,7 @@ public sealed class SignatureSymbol
 
     /// <summary>The signature as TypeScript writes it.</summary>
     /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
-    public override string ToString() => TypePrinter.Signature(this, " => ");
+    public override string ToString() => TypePrinter.OrElided(() => TypePrinter.Signature(this, " => "));
 }
 
 /// <summary>A property, method or accessor of a type. It travels with lowered class fields as host data.</summary>
@@ -336,6 +337,7 @@ public sealed class MemberSymbol
 
     private TypeSymbol FirstType()
     {
+        DeepSource.Check();
         using var scope = Checking.TypeUniverse.EnterScopeOfAny(_universe);
         if (_type is { } done) return done;
         var th = _thunk;
@@ -452,7 +454,7 @@ public sealed class MemberSymbol
 
     /// <summary>The member as TypeScript writes it.</summary>
     /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
-    public override string ToString() => Signature();
+    public override string ToString() => TypePrinter.OrElided(Signature);
 }
 
 /// <summary>An index signature.</summary>
@@ -474,6 +476,13 @@ public readonly record struct TupleElementInfo(string? Name, bool IsOptional, bo
 /// <summary>
 /// The runtime type model and single source of truth: produced by the checker, read by lowering (attached as HostData),
 /// diagnostics and JSON Schema generation. Instances are immutable once resolved and interned per <see cref="TypeStore"/>.
+/// <para>
+/// Parts of a type are worked out when first read, also after a check that succeeded. A type can unfold further than any limit
+/// (<c>interface N&lt;T&gt; { next: N&lt;T[]&gt; }</c>), so a caller that follows members, signatures or type arguments on its own must
+/// bound its walk and be ready for <see cref="TypeLimitException"/>, or <see cref="InsufficientExecutionStackException"/> on a
+/// thread with little stack left. <see cref="object.ToString"/> throws neither, and <see cref="Schema.JsonSchema"/> and lowering
+/// report them as their own documented exceptions.
+/// </para>
 /// </summary>
 public sealed class TypeSymbol
 {
@@ -608,6 +617,7 @@ public sealed class TypeSymbol
 
     private TypeSymbol Branch(ref TypeSymbol? branch, ref long builtIn, bool whenTrue)
     {
+        DeepSource.Check();
         var universe = Store.Universe;
         using var scope = universe.EnterScope();
         branch ??= Store.Substitute(whenTrue ? ConditionalRoot!.TrueType! : ConditionalRoot!.FalseType!, ConditionalMapper!);
@@ -737,8 +747,55 @@ public sealed class TypeSymbol
     /// Makes this symbol a stand-in for <paramref name="body"/>: the placeholder a recursive alias hands out while its body is still being resolved
     /// (`type J = string | J[]` needs J inside `J[]` before J exists). Everything is copied; members are copied on first use, like any lazily resolved type.
     /// </summary>
-    internal void BecomeCopyOf(TypeSymbol body)
+    // Whether naming the members of `body` comes back to this type: it would be a union, say, with itself among its members,
+    // and every walk over members would go round it for ever. Object, array and tuple types may hold themselves.
+    private bool IsMemberOf(TypeSymbol body)
     {
+        var pending = new Stack<TypeSymbol>();
+        var seen = new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance);
+        pending.Push(body);
+        while (pending.TryPop(out var t))
+        {
+            if (ReferenceEquals(t, this))
+            {
+                return true;
+            }
+
+            if (!seen.Add(t))
+            {
+                continue;
+            }
+
+            CheckCancellation.Poll();
+            if (t.Kind is TypeKind.Union or TypeKind.Intersection or TypeKind.TemplateLiteral)
+            {
+                foreach (var member in t.Types)
+                {
+                    pending.Push(member);
+                }
+            }
+            else if (t.Kind is TypeKind.KeyOf or TypeKind.IndexedAccess)
+            {
+                pending.Push(t.Operand!);
+                if (t.Kind == TypeKind.IndexedAccess)
+                {
+                    pending.Push(t.Index!);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Fills a stand-in. False, and an error type, when the body has the stand-in itself among its members.</summary>
+    internal bool BecomeCopyOf(TypeSymbol body)
+    {
+        if (!ReferenceEquals(body, this) && IsMemberOf(body))
+        {
+            BecomeCopyOf(Store.Error);
+            return false;
+        }
+
         bool genericArgs = AliasArgs?.Any(a => a.IsGeneric) == true;
         Kind = body.Kind;
         Name = body.Name;
@@ -788,6 +845,7 @@ public sealed class TypeSymbol
             self.StringIndexRaw = body.StringIndexRaw;
             self.NumberIndexRaw = body.NumberIndexRaw;
         };
+        return true;
     }
 
     internal void Resolve()
@@ -800,6 +858,7 @@ public sealed class TypeSymbol
 
     private void FirstResolve()
     {
+        DeepSource.Check();
         var universe = Store.Universe;
         using var scope = universe.EnterScope();
         var r = _resolver;
@@ -808,18 +867,22 @@ public sealed class TypeSymbol
             // unset while it runs, so that a type that names itself does not run it again
             _resolver = null;
             Volatile.Write(ref _resolvedIn, universe.Hold);
+            bool built = false;
             try
             {
                 r(this);
+                built = true;
             }
-            catch
+            finally
             {
                 // cancelled or failed part way: as if never asked, also for what was gathered from the half built type meanwhile
-                _resolver = r;
-                Volatile.Write(ref _resolvedIn, Checking.TypeUniverse.NotBuilt);
-                AllMembersCache = null;
-                Volatile.Write(ref _membersBuiltIn, Checking.TypeUniverse.NotBuilt);
-                throw;
+                if (!built)
+                {
+                    _resolver = r;
+                    Volatile.Write(ref _resolvedIn, Checking.TypeUniverse.NotBuilt);
+                    AllMembersCache = null;
+                    Volatile.Write(ref _membersBuiltIn, Checking.TypeUniverse.NotBuilt);
+                }
             }
         }
     }
@@ -887,7 +950,7 @@ public sealed class TypeSymbol
     /// <summary>Whether this class (transitively) extends a class named <paramref name="name"/>.</summary>
     public bool Extends(string name)
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        DeepSource.Check();
         if (Kind != TypeKind.Class && Kind != TypeKind.Interface)
         {
             return false;
@@ -919,7 +982,7 @@ public sealed class TypeSymbol
 
     /// <summary>The type as TypeScript writes it.</summary>
     /// <remarks>The text may change in any version: do not compare or parse it.</remarks>
-    public override string ToString() => TypePrinter.Print(this);
+    public override string ToString() => TypePrinter.OrElided(() => TypePrinter.Print(this));
 }
 
 /// <summary>Maps type parameters to types.</summary>
@@ -1014,6 +1077,7 @@ internal sealed class MappedInfo
 
     private TypeSymbol FirstTemplate()
     {
+        DeepSource.Check();
         using var scope = Universe!.EnterScope();
         if (_template is null)
         {
@@ -1042,6 +1106,20 @@ public static class TypePrinter
 
     // A type is a graph that can be exponentially larger written out than held in memory, so what is written is bounded.
     private const int MaxDepth = 8;
+
+    // for ToString, which must not throw: printing reads parts of types, and those are only worked out then. The checker prints
+    // types too, to name them: a limit met there has to stop the check like any other
+    internal static string OrElided(Func<string> print)
+    {
+        try
+        {
+            return print();
+        }
+        catch (Exception e) when (!CheckCancellation.IsChecking && e is TypeLimitException or InsufficientExecutionStackException)
+        {
+            return "...";
+        }
+    }
     private const int MaxNodes = 1_000;
     private const int MaxMembers = 40;
 
