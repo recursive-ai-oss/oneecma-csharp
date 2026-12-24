@@ -354,7 +354,7 @@ A nested block or `for` scope in script (global) code is treated like one in a f
 
 ### Global reads
 
-A read of a global name (`Math`, a top-level `var` or function, a host-defined global) used to ask the global lexical table and then hash the name in the global object's shape on every execution. Each read site now remembers the global object, its shape and shape version, the slot, and how many global lexical bindings existed. While all four are unchanged the read is one slot load. Any added, removed or reconfigured property (an ordinary shape is replaced; a dictionary shape bumps its version), a new global `let`/`const`/`class` that could shadow the name, or another realm's global object makes the site take the full lookup and fill again. Globals that override reads (window proxies, module namespaces) and accessors are never cached. A loop that only reads a global dropped from 52 ms to 34 ms per million reads, and `Math.abs(3)` in a loop from 7.4 to 6.4 ms per 100,000 calls.
+A read of a global name (`Math`, a top-level `var` or function, a host-defined global) used to ask the global lexical table and then hash the name in the global object's shape on every execution. Each read site now remembers the global object, its shape and shape version, the slot, and how many global lexical bindings existed. While all four are unchanged the read is one slot load, or for an accessor (a Window's attribute) one slot load and the call of the getter. Any added, removed or reconfigured property (an ordinary shape is replaced; a dictionary shape bumps its version), a new global `let`/`const`/`class` that could shadow the name, or another realm's global object makes the site take the full lookup and fill again. A global object that overrides reads is never cached. A loop that only reads a global dropped from 52 ms to 34 ms per million reads, and `Math.abs(3)` in a loop from 7.4 to 6.4 ms per 100,000 calls.
 
 ### The dispatch loop must stay small enough to compile well
 
@@ -474,6 +474,9 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
   does not depend on the thread's stack size.
+- **Calls from native code.** A callback, getter or other function called by a built-in or by .NET that is already compiled is
+  entered directly, without the interpreter loop, which clears a large stack frame on each entry. The loop takes over if the
+  function leaves compiled code or throws.
 - **Limits.** Fuel is charged at the same calls and back-edges and memory at the same allocations as in the interpreter, so a limit
   stops a script at the same instruction in either tier and in a replay.
 - **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are

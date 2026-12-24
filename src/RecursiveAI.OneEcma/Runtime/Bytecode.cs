@@ -559,6 +559,12 @@ internal sealed class ChainHit
     internal int Slot;
     internal bool IsAccessor;
 
+    /// <summary>
+    /// An accessor the receiver has itself (a host object's attribute): <see cref="Slot"/> is read from the receiver, for reads only. The
+    /// receiver's shape alone says it is there, so keys added elsewhere in a dictionary shape do not matter.
+    /// </summary>
+    internal bool Own;
+
     /// <summary>For an assignment that adds: the shape the receiver moves to. Null for a read.</summary>
     internal Shape? Next;
 
@@ -568,7 +574,7 @@ internal sealed class ChainHit
     /// <summary>Whether this hit applies to a receiver that has <paramref name="receiver"/> now.</summary>
     internal bool Valid(Shape receiver)
     {
-        if (!ReferenceEquals(receiver, Receiver) || receiver.Version != ReceiverVersion)
+        if (!ReferenceEquals(receiver, Receiver) || (receiver.Version != ReceiverVersion && !Own))
         {
             return false;
         }
@@ -614,6 +620,9 @@ internal enum FrameState : byte
     SuspendedYield,
     Awaiting,
     Completed,
+
+    /// <summary>An entry frame whose compiled run left a frame for the interpreter loop to go on with.</summary>
+    HandedOver,
 }
 
 /// <summary>
@@ -667,6 +676,11 @@ internal sealed class Frame : ThisContext
     internal bool StarUnwrap;
     internal ResumeMode StarMode;
     internal bool RawYield;
+
+    /// <summary>For an entry frame compiled code ran without the interpreter loop (<see cref="FrameState.HandedOver"/>): where the loop goes on.</summary>
+    internal Frame? HandoverFrame;
+
+    internal JsException? HandoverError;
 
     /// <summary>Estimated bytes of a frame besides its value stack: the fields, a handler list slot and the array header.</summary>
     internal const int FrameBytes = 240;

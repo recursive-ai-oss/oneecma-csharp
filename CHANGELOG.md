@@ -11,6 +11,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Objects, arrays, functions and small maps and sets take less memory.**
+- **Calls into hot script from .NET and from built-ins are faster** (callbacks, getters, `call`, `apply`): a compiled function is entered directly.
+- **Reading what a host object has itself, or a name it does not have, allocates nothing.** A Window's global accessors, `window.name` through the window proxy and expandos on platform objects cost about 100 bytes a read before.
+- **A Window's attributes are read several times faster**, as global names (`document`) and through `window`.
+- **Interface members of objects with named properties** (`HTMLCollection`, forms, documents) are found through the member cache once the object has said it does not have the name.
 - **Releasing a realm no longer replaces every inline cache.** They are emptied where they are, so a release makes no garbage per property site.
 - **Loading a large script keeps much less.** Function bodies from 64 characters (before: 128) wait for their first call, and so do those in text given to the `Function` constructors, which also reads that text once instead of twice.
 - **Syntax trees count against the record log's size limit.** The source of each distinct tree the log keeps counts (2 bytes per character, in a budget of its own of `MaxBytes`), so a long-running host that keeps building new trees no longer holds them all; past it the run can no longer be replayed.
