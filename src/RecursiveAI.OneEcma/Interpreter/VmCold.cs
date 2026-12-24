@@ -184,10 +184,10 @@ internal static partial class Vm
                     }
 
                 case Op.LoadNewTarget:
-                    st[sp++] = f.ThisFrame.NewTarget is { } nt ? JsValue.FromObject(nt) : default;
+                    st[sp++] = f.Context.NewTarget is { } nt ? JsValue.FromObject(nt) : default;
                     break;
                 case Op.LoadFunction:
-                    st[sp++] = f.ThisFrame.Func is { } thisFn ? JsValue.FromObject(thisFn) : default;
+                    st[sp++] = f.Context.Func is { } thisFn ? JsValue.FromObject(thisFn) : default;
                     break;
 
                 // ---- properties ----

@@ -262,7 +262,7 @@ internal static partial class Vm
 
         internal static JsValue LoadThis(Frame f)
         {
-            JsValue t = f.ThisFrame.This;
+            JsValue t = f.Context.This;
             if (t.IsTdz)
             {
                 throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");

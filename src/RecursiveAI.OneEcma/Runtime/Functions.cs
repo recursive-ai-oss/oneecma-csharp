@@ -147,7 +147,7 @@ internal sealed class ScriptFunction : JsFunction
     internal FunctionCode Code;
     internal Env? Env;
     internal JsObject? HomeObject;
-    internal Frame? OuterFrame;
+    internal ThisContext? OuterThis;
     internal bool IsClassConstructor;
     internal bool IsDerived;
     internal List<ClassFieldDef>? Fields;

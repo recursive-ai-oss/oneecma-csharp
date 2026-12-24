@@ -1390,7 +1390,7 @@ internal static partial class Vm
 
     private static JsObject? SuperBase(Frame f, out JsValue thisV)
     {
-        Frame tf = f.ThisFrame;
+        ThisContext tf = f.Context;
         thisV = tf.This;
         if (thisV.IsTdz)
         {
@@ -1430,7 +1430,7 @@ internal static partial class Vm
             throw Errors.Type("Cannot read properties of null (reading '" + Ops.KeyText(key) + "')");
         }
 
-        return r.Base.Get(key, f.ThisFrame.This);
+        return r.Base.Get(key, f.Context.This);
     }
 
     private static void SuperSetRef(SuperRefBox r, Frame f, JsValue v, bool strict)
@@ -1441,7 +1441,7 @@ internal static partial class Vm
             throw Errors.Type("Cannot set properties of null (setting '" + Ops.KeyText(key) + "')");
         }
 
-        if (!r.Base.Set(key, v, f.ThisFrame.This) && strict)
+        if (!r.Base.Set(key, v, f.Context.This) && strict)
         {
             throw Errors.Type(Ops.SetFailureMessage(r.Base, key));
         }
@@ -1830,13 +1830,13 @@ internal static partial class Vm
                 throw Errors.In(callerRealm, "TypeError", "Derived constructors may only return object or undefined");
             }
 
-            if (f.This.IsTdz)
+            if (f.Context.This.IsTdz)
             {
                 throw Errors.In(callerRealm, "ReferenceError", "Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
             }
         }
 
-        return f.This;
+        return f.Context.This;
     }
 
     private static JsValue[] ArgsFromArray(JsValue arr)
@@ -1865,7 +1865,7 @@ internal static partial class Vm
 
     private static JsValue SuperCall(Frame f, JsValue[] args)
     {
-        Frame tf = f.ThisFrame;
+        ThisContext tf = f.Context;
         ScriptFunction func = tf.Func!;
         JsObject? sc = func.GetPrototypeOf();
         if (sc is null || !sc.IsConstructor)
@@ -1891,12 +1891,9 @@ internal static partial class Vm
         bool hasProto = code.IsGenerator || (code.Kind == FunctionKind.Normal && !code.IsAsync);
         // Only a plain function gets the deferred prototype; generators fill the slot at once below.
         var fn = new ScriptFunction(r, code, f.Env, proto, hasProto, lazyPrototype: hasProto && !code.IsGenerator);
-        if (code.Kind == FunctionKind.Arrow)
+        if (code.UsesOuterThis)
         {
-            // The arrow reads this, new.target and super through the frame, so neither may be reused while it lives.
-            fn.OuterFrame = f;
-            f.Escaped = true;
-            f.ThisFrame.Escaped = true;
+            fn.OuterThis = f.DetachContext();
         }
 
         fn.Module = f.Func?.Module ?? f.Owner as ModuleRecord;
@@ -1974,7 +1971,7 @@ internal static partial class Vm
         return new Frame(code, f.Realm)
         {
             Env = f.Env,
-            ThisFrame = f.ThisFrame,
+            Context = f.DetachContext(),
             Func = f.Func,
             ArgArr = null,
         };
