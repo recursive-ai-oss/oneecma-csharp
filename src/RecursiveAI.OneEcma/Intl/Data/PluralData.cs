@@ -146,6 +146,26 @@ internal readonly struct PluralOperands
         return new PluralOperands(integer, trimmed.Length > 0, fracDigits.Length, trimmed.Length, f, t, exponent);
     }
 
+    /// <summary>
+    /// Operands of <c>intDigits.fracDigits</c> times ten to <paramref name="exponent"/>, a scientific or engineering
+    /// exponent: the point moves either way, and the exponent is the <c>c</c>/<c>e</c> operand, as in Node (so French
+    /// takes "many", whose words are the plural ones, for 5E-1).
+    /// </summary>
+    internal static PluralOperands FromScientific(string intDigits, string fracDigits, int exponent)
+    {
+        // No rule looks further than a few digits from the point, so a very large power need not be written out.
+        string digits = intDigits + fracDigits;
+        int point = intDigits.Length + Math.Clamp(exponent, -20, 20);
+        if (point <= 0)
+        {
+            return FromDigits("0", new string('0', -point) + digits, exponent, shift: false);
+        }
+
+        return point >= digits.Length
+            ? FromDigits(digits + new string('0', point - digits.Length), "", exponent, shift: false)
+            : FromDigits(digits[..point], digits[point..], exponent, shift: false);
+    }
+
     // Digits to a number; operands beyond maxDigits digits are outside what any CLDR rule inspects, so they throw.
     private static long DigitsToNumber(string digits, int maxDigits)
     {
@@ -315,6 +335,19 @@ internal sealed class PluralData
         Rule[]? rules = Find(locale, type);
         if (rules is not null)
         {
+            // CLDR's rules exclude one another except below a negative exponent, where French or Portuguese 1E-4 is
+            // both "one" (i = 0) and "many" (e != 0..5). Node answers "many".
+            if (operands.Exponent < 0)
+            {
+                foreach (Rule rule in rules)
+                {
+                    if (rule.Category == PluralCategory.Many && rule.Matches(in operands))
+                    {
+                        return rule.Category;
+                    }
+                }
+            }
+
             foreach (Rule rule in rules)
             {
                 if (rule.Matches(in operands))

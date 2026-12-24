@@ -24,6 +24,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- `Intl.NumberFormat` with scientific or engineering notation picks unit and currency names by the whole value: `1E4 bits`, not `1E4 bit`.
 - **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
 - A tagged template's array no longer stays in memory after the code that made it is gone.
 - TypeScript checker: a `catch` block keeps what was known about everything its `try` block does not assign.
