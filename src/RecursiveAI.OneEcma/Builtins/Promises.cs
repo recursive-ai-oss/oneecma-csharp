@@ -72,32 +72,45 @@ internal static class Promises
         return new(r.PromisePrototype);
     }
 
+    /// <summary>What the two resolving functions of one pair share. They read it from the function being called, so neither needs a delegate of its own.</summary>
+    private sealed class Resolving(PromiseObject promise)
+    {
+        internal readonly PromiseObject Promise = promise;
+        internal bool Already;
+    }
+
+    private static readonly NativeFn ResolveFunction = static (t, a, nt) =>
+    {
+        var pair = (Resolving)((NativeFunction)Agent.Current.CurrentNative!).State!;
+        if (!pair.Already)
+        {
+            pair.Already = true;
+            ResolveWith(pair.Promise, Ops.Arg(a, 0));
+        }
+
+        return default;
+    };
+
+    private static readonly NativeFn RejectFunction = static (t, a, nt) =>
+    {
+        var pair = (Resolving)((NativeFunction)Agent.Current.CurrentNative!).State!;
+        if (!pair.Already)
+        {
+            pair.Already = true;
+            Reject(pair.Promise, Ops.Arg(a, 0));
+        }
+
+        return default;
+    };
+
     /// <summary>CreateResolvingFunctions (27.2.1.3).</summary>
     internal static (JsObject Resolve, JsObject Reject) ResolvingFunctions(Realm r, PromiseObject p)
     {
-        bool already = false;
-        var resolve = r.FnUncharged(string.Empty, 1, (t, a, nt) =>
-        {
-            if (already)
-            {
-                return default;
-            }
-
-            already = true;
-            ResolveWith(p, Ops.Arg(a, 0));
-            return default;
-        });
-        var reject = r.FnUncharged(string.Empty, 1, (t, a, nt) =>
-        {
-            if (already)
-            {
-                return default;
-            }
-
-            already = true;
-            Reject(p, Ops.Arg(a, 0));
-            return default;
-        });
+        var pair = new Resolving(p);
+        NativeFunction resolve = r.AnonymousFn(ResolveFunction);
+        NativeFunction reject = r.AnonymousFn(RejectFunction);
+        resolve.State = pair;
+        reject.State = pair;
         return (resolve, reject);
     }
 
@@ -154,6 +167,12 @@ internal static class Promises
             return;
         }
 
+        EnqueueThenableJob(p, resolution, then);
+    }
+
+    // A method of its own, so that resolving with anything else allocates no closure.
+    private static void EnqueueThenableJob(PromiseObject p, JsValue resolution, JsValue then)
+    {
         Realm realm = Agent.Current.Realm;
         HostJobCallback? thenJob = Agent.Current.JobHost?.Make((JsObject)then.Ref!, realm);
         Agent.Current.EnqueueJob(() =>
