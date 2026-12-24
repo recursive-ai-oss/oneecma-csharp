@@ -8,6 +8,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
 
+### Changed
+
+- **Objects, arrays, functions and small maps and sets take less memory.**
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

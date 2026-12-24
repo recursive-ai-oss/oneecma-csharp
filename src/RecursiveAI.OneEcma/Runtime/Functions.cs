@@ -146,13 +146,37 @@ internal sealed class ScriptFunction : JsFunction
 {
     internal FunctionCode Code;
     internal Env? Env;
-    internal JsObject? HomeObject;
     internal ThisContext? OuterThis;
     internal bool IsClassConstructor;
     internal bool IsDerived;
-    internal List<ClassFieldDef>? Fields;
-    internal List<PrivateMethodDef>? PrivateMethods;
-    internal string ModuleId = "";
+
+    // Only methods and class constructors have these, so other functions, closures above all, carry one reference for them.
+    private ClassParts? _class;
+
+    private sealed class ClassParts
+    {
+        internal JsObject? HomeObject;
+        internal List<ClassFieldDef>? Fields;
+        internal List<PrivateMethodDef>? PrivateMethods;
+    }
+
+    internal JsObject? HomeObject
+    {
+        get => _class?.HomeObject;
+        set => (_class ??= new ClassParts()).HomeObject = value;
+    }
+
+    internal List<ClassFieldDef>? Fields
+    {
+        get => _class?.Fields;
+        set => (_class ??= new ClassParts()).Fields = value;
+    }
+
+    internal List<PrivateMethodDef>? PrivateMethods
+    {
+        get => _class?.PrivateMethods;
+        set => (_class ??= new ClassParts()).PrivateMethods = value;
+    }
     internal ModuleRecord? Module;
 
     /// <summary>Estimated bytes of a script function object: fields, three property slots and the shape reference.</summary>

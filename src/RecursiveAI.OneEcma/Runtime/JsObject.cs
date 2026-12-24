@@ -70,7 +70,20 @@ public class JsObject
     internal Shape Shape;
     internal JsValue[] Slots;
     internal bool Extensible = true;
-    internal Shape? ChildRoot;
+
+    // Few objects are prototypes or have private elements, so both live aside and cost the others one reference.
+    private Rare? _rare;
+
+    private sealed class Rare
+    {
+        internal Shape? ChildRoot;
+        internal Dictionary<PrivateName, PrivateElement>? Privates;
+    }
+
+    /// <summary>The root shape of objects that have this one as their prototype.</summary>
+    internal Shape? ChildRoot => _rare?.ChildRoot;
+
+    internal Shape EnsureChildRoot() => (_rare ??= new Rare()).ChildRoot ??= new Shape(null, default, 0, this, false);
 
     /// <summary>One more than the number the record log gave this object when it first crossed to .NET, or 0. The recording engine owns it (an object lives in one agent); it holds no reference, so numbering never keeps an object alive.</summary>
     internal int RecordId;
@@ -92,7 +105,22 @@ public class JsObject
     internal virtual void Realize() => Shape.Pending?.Complete();
 
     /// <summary>Set by exotic subclasses that override <see cref="Get(PropertyKey, JsValue)"/> (Proxy, module namespaces, typed arrays).</summary>
-    internal bool OverridesGet;
+    internal bool OverridesGet
+    {
+        get => (_traits & ExoticReads) != 0;
+        set => _traits = (byte)(value ? _traits | ExoticReads : _traits & ~ExoticReads);
+    }
+
+    /// <summary>An array whose <c>length</c> was made read-only. Kept here because a field of its own would grow every array.</summary>
+    protected bool LengthFrozen
+    {
+        get => (_traits & FrozenLength) != 0;
+        set => _traits = (byte)(value ? _traits | FrozenLength : _traits & ~FrozenLength);
+    }
+
+    private const byte ExoticReads = 1;
+    private const byte FrozenLength = 2;
+    private byte _traits;
 
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
     internal bool OverridesSet
@@ -185,14 +213,15 @@ public class JsObject
 
     // ---- private elements (7.3.26 and following) ---------------------------------------------
 
-    internal Dictionary<PrivateName, PrivateElement>? Privates;
+    internal Dictionary<PrivateName, PrivateElement>? Privates => _rare?.Privates;
+
+    private Dictionary<PrivateName, PrivateElement> EnsurePrivates() => (_rare ??= new Rare()).Privates ??= new Dictionary<PrivateName, PrivateElement>();
 
     internal bool PrivateHas(PrivateName n) => Privates is not null && Privates.ContainsKey(n);
 
     internal void PrivateFieldAdd(PrivateName n, JsValue v)
     {
-        Privates ??= new Dictionary<PrivateName, PrivateElement>();
-        if (!Privates.TryAdd(n, new PrivateElement { Kind = 0, Value = v }))
+        if (!EnsurePrivates().TryAdd(n, new PrivateElement { Kind = 0, Value = v }))
         {
             throw Errors.Type("Cannot initialize " + n.Description + " twice on the same object");
         }
@@ -200,9 +229,9 @@ public class JsObject
 
     internal void PrivateAddMethod(PrivateMethodDef m)
     {
-        Privates ??= new Dictionary<PrivateName, PrivateElement>();
+        Dictionary<PrivateName, PrivateElement> privates = EnsurePrivates();
         // A getter and a setter of one name arrive as two definitions and merge; a slot that is already filled is a double initialization.
-        if (Privates.TryGetValue(m.Name, out PrivateElement? ex) && ex.Kind == 2 && m.Method is null
+        if (privates.TryGetValue(m.Name, out PrivateElement? ex) && ex.Kind == 2 && m.Method is null
             && ((m.Getter is not null && ex.Getter is null) || (m.Setter is not null && ex.Setter is null)))
         {
             ex.Getter ??= m.Getter;
@@ -211,7 +240,7 @@ public class JsObject
         }
 
         PrivateElement e = m.Method is not null ? new PrivateElement { Kind = 1, Value = JsValue.FromObject(m.Method) } : new PrivateElement { Kind = 2, Getter = m.Getter, Setter = m.Setter };
-        if (!Privates.TryAdd(m.Name, e))
+        if (!privates.TryAdd(m.Name, e))
         {
             throw Errors.Type("Cannot initialize private methods of class twice on the same object");
         }

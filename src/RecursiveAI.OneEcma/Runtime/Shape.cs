@@ -211,7 +211,7 @@ internal sealed class Shape
         Pending = pending,
     };
 
-    internal static Shape RootFor(JsObject? proto) => proto is null ? (Agent.CurrentOrNull?.NullProtoRoot ?? new Shape(null, default, 0, null, false)) : proto.ChildRoot ??= new Shape(null, default, 0, proto, false);
+    internal static Shape RootFor(JsObject? proto) => proto is null ? (Agent.CurrentOrNull?.NullProtoRoot ?? new Shape(null, default, 0, null, false)) : proto.ChildRoot ?? proto.EnsureChildRoot();
 
     internal int Lookup(PropertyKey key, out PropFlags flags)
     {
