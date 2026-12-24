@@ -231,34 +231,41 @@ public sealed partial class ScriptEngine
 
         if (job.Kind == HostJobKind.ModuleLoad)
         {
-            // The delivery writes its own LoadDone entry, as when the engine's own pump delivers it.
-            Guard(() =>
-            {
-                bool before = _inHostContinuation;
-                _inHostContinuation = true;
-                try
-                {
-                    job.Execute();
-                }
-                finally
-                {
-                    _inHostContinuation = before;
-                }
-
-                return 0;
-            }, cancellationToken);
+            DeliverModuleLoad(job, cancellationToken);
             return;
         }
 
         _recorder.PendingJobs.Remove(job.Id);
-        Entry(LogTag.HostJob, null, null, () => Guard(() =>
+        // No closures: a host's microtask checkpoint comes through here once for every promise job.
+        Entry(LogTag.HostJob, null, null, (Engine: this, Job: job, Token: cancellationToken), static run => run.Engine.Guard(run, static r =>
         {
-            _agent.Release(Agent.JobBytes, job.AllocationBudget);
-            _agent.Tick();
-            job.Execute();
-            DrainJobs();
+            r.Engine._agent.Release(Agent.JobBytes, r.Job.AllocationBudget);
+            r.Engine._agent.Tick();
+            r.Job.Execute();
+            r.Engine.DrainJobs();
             return default(JsValue);
-        }, cancellationToken), job.Id);
+        }, run.Token), job.Id);
+    }
+
+    // A method of its own, so that running any other job allocates no closure.
+    private void DeliverModuleLoad(HostJob job, CancellationToken cancellationToken)
+    {
+        // The delivery writes its own LoadDone entry, as when the engine's own pump delivers it.
+        Guard(() =>
+        {
+            bool before = _inHostContinuation;
+            _inHostContinuation = true;
+            try
+            {
+                job.Execute();
+            }
+            finally
+            {
+                _inHostContinuation = before;
+            }
+
+            return 0;
+        }, cancellationToken);
     }
 
     /// <summary>
