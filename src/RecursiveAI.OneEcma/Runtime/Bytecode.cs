@@ -125,7 +125,6 @@ internal sealed class ScopeInfo
     }
 
     internal const int MaxFree = 32;
-    internal const int FirstFree = 4;
     internal Env[]? FreeEnvs;
     internal int FreeCount;
 
@@ -236,17 +235,8 @@ internal sealed class Env
                 e.Extra = null;
                 Array.Clear(e.Slots);
                 e.Parent = null;
+                info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
                 int n = info.FreeCount;
-                // Most scopes never have more than a few free at once, so the list starts short and doubles.
-                if (info.FreeEnvs is null)
-                {
-                    info.FreeEnvs = new Env[ScopeInfo.FirstFree];
-                }
-                else if (n == info.FreeEnvs.Length)
-                {
-                    Array.Resize(ref info.FreeEnvs, n * 2);
-                }
-
                 if (!ReferenceEquals(info.FreeEnvs[n], e))
                 {
                     info.FreeEnvs[n] = e;
@@ -794,15 +784,8 @@ internal sealed class Frame : ThisContext
             f.Context = f;
         }
 
+        Frame[] free = c.FreeFrames ??= new Frame[MaxFreePerCode];
         int n = c.FreeCount;
-        // Only recursion fills a long list: a function that is not on the stack twice keeps one frame here, so the list starts short.
-        Frame[] free = c.FreeFrames ??= new Frame[ScopeInfo.FirstFree];
-        if (n == free.Length)
-        {
-            Array.Resize(ref c.FreeFrames, n * 2);
-            free = c.FreeFrames;
-        }
-
         if (!ReferenceEquals(free[n], f))
         {
             free[n] = f;
