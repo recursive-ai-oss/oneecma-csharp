@@ -51,6 +51,12 @@ internal static class LazyCheck
                 throw new InvalidOperationException($"{x.Kind} at {x.Start} differs from {y.Kind} at {y.Start}");
             }
 
+            if ((x is Expression e && e.IsParenthesized != ((Expression)y).IsParenthesized)
+                || (x is FunctionDeclaration d && d.IsAnnexBHoisted != ((FunctionDeclaration)y).IsAnnexBHoisted))
+            {
+                throw new InvalidOperationException($"a flag of {x.Kind} at {x.Start} differs");
+            }
+
             if (x is FunctionNode f)
             {
                 CompareScopes(f.Scope, ((FunctionNode)y).Scope);
@@ -85,7 +91,8 @@ internal static class LazyCheck
     // A function inside is compared when its node is reached, so its scope is not followed from here.
     private static void CompareScopes(Scope x, Scope y)
     {
-        if (x.Kind != y.Kind || x.IsStrict != y.IsStrict || x.ContainsDirectEval != y.ContainsDirectEval || x.ContainsWith != y.ContainsWith
+        if (x.Kind != y.Kind || x.Start != y.Start || x.IsArrowFunction != y.IsArrowFunction || x.SimpleCatchParameter != y.SimpleCatchParameter
+            || !x.PrivateNames.Order().SequenceEqual(y.PrivateNames.Order()) || x.IsStrict != y.IsStrict || x.ContainsDirectEval != y.ContainsDirectEval || x.ContainsWith != y.ContainsWith
             || x.HasParameterExpressions != y.HasParameterExpressions || x.Bindings.Count != y.Bindings.Count || x.Children.Count != y.Children.Count)
         {
             throw new InvalidOperationException($"scope at {x.Start} differs: {x.Kind} {x.Bindings.Count}/{x.Children.Count} and {y.Bindings.Count}/{y.Children.Count}");
@@ -93,7 +100,9 @@ internal static class LazyCheck
 
         for (int i = 0; i < x.Bindings.Count; i++)
         {
-            if (x.Bindings[i].Name != y.Bindings[i].Name || x.Bindings[i].Kind != y.Bindings[i].Kind)
+            if (x.Bindings[i].Name != y.Bindings[i].Name || x.Bindings[i].Kind != y.Bindings[i].Kind
+                || x.Bindings[i].Span != y.Bindings[i].Span || x.Bindings[i].AlsoVar != y.Bindings[i].AlsoVar
+                || x.Bindings[i].FunctionDeclaration?.Start != y.Bindings[i].FunctionDeclaration?.Start || y.Bindings[i].Scope != y)
             {
                 throw new InvalidOperationException($"binding {x.Bindings[i].Name} at {x.Start} differs");
             }

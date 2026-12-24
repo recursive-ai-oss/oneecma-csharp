@@ -164,7 +164,7 @@ internal sealed partial class Parser
                 int s = _tok.Start;
                 Advance();
                 Expression a = ParseAssignment(noIn: false, inner);
-                items.Add(new SpreadElement(s, a.End, a));
+                items.Add(_nodes.SpreadElement(s, a.End, a));
                 lastSpread = s;
                 if (spreadPos < 0)
                 {
@@ -1055,7 +1055,7 @@ internal sealed partial class Parser
             }
             else if (el is SpreadElement sp)
             {
-                if (i != a.Elements.Count - 1 || _spreadWithTrailingComma?.Contains(a) == true)
+                if (i != a.Elements.Count - 1 || _spreadWithTrailingComma?.Contains(a.Start) == true)
                 {
                     Report("rest-not-last", Messages.RestNotLastElement, sp.Start, sp.End);
                 }
@@ -1085,7 +1085,7 @@ internal sealed partial class Parser
             Node p = o.Properties[i];
             if (p is SpreadElement sp)
             {
-                if (i != o.Properties.Count - 1 || _spreadWithTrailingComma?.Contains(o) == true)
+                if (i != o.Properties.Count - 1 || _spreadWithTrailingComma?.Contains(o.Start) == true)
                 {
                     Report("rest-not-last", Messages.RestNotLastElement, sp.Start, sp.End);
                 }
@@ -1186,7 +1186,7 @@ internal sealed partial class Parser
                 int s = _tok.Start;
                 Advance();
                 Expression a = ParseAssignment(noIn: false, ce);
-                props.Add(new SpreadElement(s, a.End, a));
+                props.Add(_nodes.SpreadElement(s, a.End, a));
                 if (Is(TokenType.Comma))
                 {
                     spreadTrailing = true;
@@ -1218,7 +1218,7 @@ internal sealed partial class Parser
         var lit = _nodes.ObjectLiteral(start, _prevEnd, TakeNodes(props));
         if (spreadTrailing)
         {
-            (_spreadWithTrailingComma ??= []).Add(lit);
+            (_spreadWithTrailingComma ??= []).Add(lit.Start);
         }
 
         return lit;

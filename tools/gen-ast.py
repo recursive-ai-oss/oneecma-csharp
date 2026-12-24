@@ -101,9 +101,9 @@ w('public enum NodeKind\n{')
 for name, *_ in N:
     w(f'    /// <summary><see cref="{name}"/>.</summary>\n    {name},')
 w('}\n')
-# Node classes the parser reuses when it discards a function body. Not reused: the nodes a parser never drops or keeps by identity
-# (SpreadElement is remembered in a set), and those made only after an error, when no body is dropped.
-POOLED = {x[0] for x in N} - {'Program', 'SpreadElement', 'ErrorExpression', 'ErrorStatement'}
+# Node classes the parser reuses when it discards a function body. Not reused: the program, which is no part of a body, and the
+# nodes made only after an error, when no body is dropped. Nothing may remember a reused node by identity past its body.
+POOLED = {x[0] for x in N} - {'Program', 'ErrorExpression', 'ErrorStatement'}
 
 for name, base, doc, fields in N:
     w(f'/// <summary>{doc}</summary>')

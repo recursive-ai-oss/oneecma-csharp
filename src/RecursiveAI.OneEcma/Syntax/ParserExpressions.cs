@@ -45,7 +45,7 @@ internal sealed partial class Parser
     }
 
     // Array and object literals whose last element was `...x,` — an error only if reinterpreted as a pattern.
-    private HashSet<Node>? _spreadWithTrailingComma;
+    private HashSet<int>? _spreadWithTrailingComma;
 
     private void CheckExpressionErrors(CoverErrors ce)
     {
@@ -728,7 +728,7 @@ internal sealed partial class Parser
                 int s = _tok.Start;
                 Advance();
                 Expression a = ParseAssignment(noIn: false);
-                args.Add(new SpreadElement(s, a.End, a));
+                args.Add(_nodes.SpreadElement(s, a.End, a));
             }
             else
             {
@@ -1370,7 +1370,7 @@ internal sealed partial class Parser
                 int s = _tok.Start;
                 Advance();
                 Expression a = ParseAssignment(noIn: false, ce);
-                el = new SpreadElement(s, a.End, a);
+                el = _nodes.SpreadElement(s, a.End, a);
             }
             else
             {
@@ -1412,7 +1412,7 @@ internal sealed partial class Parser
         var lit = _nodes.ArrayLiteral(start, _prevEnd, TakeNodes(elements));
         if (spreadTrailing)
         {
-            (_spreadWithTrailingComma ??= []).Add(lit);
+            (_spreadWithTrailingComma ??= []).Add(lit.Start);
         }
 
         return lit;

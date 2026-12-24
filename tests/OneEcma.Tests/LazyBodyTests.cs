@@ -141,6 +141,25 @@ public sealed class LazyBodyTests
         AssertSameTree(new SourceText(text, "x"), whole.Program, deferred.Program);
     }
 
+    // A literal with a comma after its spread is remembered, as it cannot become a pattern. The memory must not pass to whatever
+    // the parser makes of the same object in a later body.
+    [Theory]
+    [InlineData("x = {...a,}", "({b, ...c} = d)")]
+    [InlineData("x = [...a,]", "[b, ...c] = d")]
+    [InlineData("x = {...a,}", "x = ({b, ...c}) => 1")]
+    [InlineData("x = [...a,]", "for ([b, ...c] of d);")]
+    public void ALiteralOfABodyLeftOutIsForgotten(string first, string second)
+    {
+        string text = $"function f() {{ {Padding} {first} }} function g() {{ {Padding} {second} }}";
+        var options = new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 };
+
+        // The parser itself: <see cref="JsParser"/> would hide a false report by parsing everything again.
+        ParseResult result = new Parser(new SourceText(text, "x"), options, Ct).Run();
+
+        Assert.Empty(result.Diagnostics);
+        Assert.All(result.Program.Body, s => Assert.NotNull(((FunctionDeclaration)s).Function.Lazy));
+    }
+
     // A module loader is handed the code it runs; what such a function holds itself is read once.
     [Theory]
     [InlineData(70_000, false)]

@@ -1158,11 +1158,18 @@ public sealed class SpreadElement : Node
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @argument)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SpreadElement;
 
     /// <summary>The spread operand.</summary>
-    public Expression Argument { get; }
+    public Expression Argument { get; private set; }
 }
 
 /// <summary>A <c>yield</c> expression.</summary>

@@ -644,6 +644,26 @@ internal sealed partial class NodePool
         return shelf.Put(new SequenceExpression(start, end, @expressions));
     }
 
+    private Shelf<SpreadElement>? _spreadElement;
+
+    internal SpreadElement SpreadElement(int start, int end, Expression @argument)
+    {
+        if (Depth == 0)
+        {
+            return new SpreadElement(start, end, @argument);
+        }
+
+        Shelf<SpreadElement> shelf = _spreadElement ?? Add(out _spreadElement);
+        Note(shelf);
+        if (shelf.Take() is { } node)
+        {
+            node.Reset(start, end, @argument);
+            return node;
+        }
+
+        return shelf.Put(new SpreadElement(start, end, @argument));
+    }
+
     private Shelf<YieldExpression>? _yieldExpression;
 
     internal YieldExpression YieldExpression(int start, int end, Expression? @argument, bool @isDelegate)
