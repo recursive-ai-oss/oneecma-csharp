@@ -144,7 +144,6 @@ internal static class NumberConv
             int radix = s[1] switch { 'x' or 'X' => 16, 'o' or 'O' => 8, 'b' or 'B' => 2, _ => 0 };
             if (radix != 0)
             {
-                double v = 0;
                 for (int i = 2; i < s.Length; i++)
                 {
                     int d = DigitValue(s[i]);
@@ -152,18 +151,9 @@ internal static class NumberConv
                     {
                         return double.NaN;
                     }
-
-                    v = (v * radix) + d;
                 }
 
-                if (radix != 16 || v <= 9007199254740992d)
-                {
-                    return v;
-                }
-
-                // Exact rounding takes time that grows with the square of the digits; past 256 of them (16^256 = 2^1024) the
-                // value is beyond every finite number anyway.
-                return s.AsSpan(2).TrimStart('0').Length > 256 ? double.PositiveInfinity : ParseBig(s[2..], 16);
+                return FromPowerOfTwoDigits(s.AsSpan(2), BitOperations.Log2((uint)radix));
             }
         }
 
@@ -233,15 +223,34 @@ internal static class NumberConv
         return neg ? -result : result;
     }
 
-    private static double ParseBig(string digits, int radix)
+    // The nearest double (ties to even) to digits of radix 2, 8 or 16, infinity beyond the range (6.1.6.1: the mathematical value,
+    // then one rounding). The first 61 bits or more are kept, and of the rest only how many there are and whether any is set.
+    private static double FromPowerOfTwoDigits(ReadOnlySpan<char> digits, int bitsPerDigit)
     {
-        BigInteger b = BigInteger.Zero;
+        ulong top = 0;
+        int dropped = 0;
+        bool sticky = false;
         foreach (char c in digits)
         {
-            b = (b * radix) + DigitValue(c);
+            uint d = (uint)DigitValue(c);
+            if (top >> (64 - bitsPerDigit) == 0)
+            {
+                top = (top << bitsPerDigit) | d;
+            }
+            else
+            {
+                dropped += bitsPerDigit;
+                sticky |= d != 0;
+            }
         }
 
-        return (double)b;
+        // Bits were dropped only once top held at least 61, so the lowest one stands for them below the rounding position.
+        if (sticky)
+        {
+            top |= 1;
+        }
+
+        return Math.ScaleB((double)top, dropped);
     }
 
     internal static int DigitValue(char c) => c switch
