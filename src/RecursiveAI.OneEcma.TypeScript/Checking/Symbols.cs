@@ -32,6 +32,8 @@ internal sealed class AliasInfo
 
     public bool Resolving { get; set; }
 
+    public bool Declaring { get; set; }
+
     /// <summary>Stand-in handed out for a reference to this alias made inside its own body, at a position that defers (array element, function, object member, type argument).</summary>
     public TypeSymbol? Placeholder { get; set; }
 
@@ -206,15 +208,20 @@ internal sealed class Sym
         {
             if (!cur._forwardResolved)
             {
+                DeepSource.Check();
                 cur._forwardResolved = true;
+                bool followed = false;
                 try
                 {
                     cur._forward = cur.ForwardThunk();
+                    followed = true;
                 }
-                catch
+                finally
                 {
-                    cur._forwardResolved = false;
-                    throw;
+                    if (!followed)
+                    {
+                        cur._forwardResolved = false;
+                    }
                 }
             }
 
@@ -249,6 +256,8 @@ internal sealed class Sym
         {
             return _valueType;
         }
+
+        DeepSource.Check();
 
         if (!HasValue && NamespaceThunk is null)
         {
@@ -301,6 +310,8 @@ internal sealed class Sym
         {
             return _declType;
         }
+
+        DeepSource.Check();
 
         if (!HasType)
         {
