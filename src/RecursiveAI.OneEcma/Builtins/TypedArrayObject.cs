@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace RecursiveAI.OneEcma;
 
@@ -272,9 +273,52 @@ internal sealed class JsTypedArray : JsObject
     /// <summary>Stores a converted value at element i, which the caller has checked.</summary>
     internal void SetElementRaw(int i, JsValue converted) => ElementIo.Write(Kind, Buffer.Data.AsSpan(ByteOffset + (i * ElementSize)), converted, true);
 
+    /// <summary>
+    /// The position of element <paramref name="d"/> when it can be read from the bytes without further questions: an index inside a
+    /// view of a buffer that can neither grow nor shrink and is still attached. Such a view is never out of bounds, so its length is
+    /// the one it was made with. Anything else takes the steps of the specification.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryFixedIndex(double d, out int i)
+    {
+        // A negative number, a fraction and NaN all differ from their conversion; negative zero equals 0, the index its key "0" names.
+        uint u = (uint)d;
+        i = (int)u;
+        JsArrayBuffer b = Buffer;
+        return u == d && b.MaxByteLength < 0 && !b.Detached && u < (uint)FixedLength;
+    }
+
     /// <summary>TypedArrayGetElement (10.4.5.17) for a Number index.</summary>
     internal JsValue GetByNumber(double d)
     {
+        if (TryFixedIndex(d, out int at))
+        {
+            byte[] data = Buffer.Data;
+            int o = ByteOffset;
+            switch (Kind)
+            {
+                case ElementKind.Int8:
+                    return JsValue.FromNumber((sbyte)data[o + at]);
+                case ElementKind.Uint8:
+                case ElementKind.Uint8Clamped:
+                    return JsValue.FromNumber(data[o + at]);
+                case ElementKind.Int16:
+                    return JsValue.FromNumber(BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(o + (at << 1))));
+                case ElementKind.Uint16:
+                    return JsValue.FromNumber(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(o + (at << 1))));
+                case ElementKind.Int32:
+                    return JsValue.FromNumber(BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(o + (at << 2))));
+                case ElementKind.Uint32:
+                    return JsValue.FromNumber(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(o + (at << 2))));
+                case ElementKind.Float32:
+                    return JsValue.FromNumber(BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(o + (at << 2))));
+                case ElementKind.Float64:
+                    return JsValue.FromNumber(BinaryPrimitives.ReadDoubleLittleEndian(data.AsSpan(o + (at << 3))));
+                default:
+                    return GetElement(at);
+            }
+        }
+
         int len = Length;
         if (d >= 0 && d < len)
         {
@@ -291,6 +335,34 @@ internal sealed class JsTypedArray : JsObject
     /// <summary>TypedArraySetElement (10.4.5.18): converts first, then stores only if the index is still valid.</summary>
     internal void SetByNumber(double d, JsValue value)
     {
+        // Converting a Number runs no script, so nothing can detach the buffer between the check and the store.
+        if (value.IsNumber && TryFixedIndex(d, out int at))
+        {
+            byte[] data = Buffer.Data;
+            int o = ByteOffset;
+            switch (Kind)
+            {
+                case ElementKind.Int8:
+                case ElementKind.Uint8:
+                    data[o + at] = unchecked((byte)Ops.ToInt32(value.Num));
+                    return;
+                case ElementKind.Int16:
+                case ElementKind.Uint16:
+                    BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(o + (at << 1)), unchecked((short)Ops.ToInt32(value.Num)));
+                    return;
+                case ElementKind.Int32:
+                case ElementKind.Uint32:
+                    BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(o + (at << 2)), Ops.ToInt32(value.Num));
+                    return;
+                case ElementKind.Float32:
+                    BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(o + (at << 2)), (float)value.Num);
+                    return;
+                case ElementKind.Float64:
+                    BinaryPrimitives.WriteDoubleLittleEndian(data.AsSpan(o + (at << 3)), value.Num);
+                    return;
+            }
+        }
+
         JsValue num = ElementIo.ToElementValue(Kind, value);
         int len = Length;
         if (d >= 0 && d < len)

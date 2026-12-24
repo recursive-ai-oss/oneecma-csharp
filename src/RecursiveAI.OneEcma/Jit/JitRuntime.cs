@@ -341,6 +341,10 @@ internal static partial class Vm
                     }
                 }
             }
+            else if (o.Ref is JsTypedArray ta && k.IsNumber)
+            {
+                return ta.GetByNumber(k.Num);
+            }
 
             return Vm.GetElem(o, k);
         }
