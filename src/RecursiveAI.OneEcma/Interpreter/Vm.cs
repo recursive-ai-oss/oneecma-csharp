@@ -1498,12 +1498,11 @@ internal static partial class Vm
                                     JsValue r;
                                     JsValue cv = st[bs + 1];
                                     JsValue c0 = argc == 1 ? st[bs + 2] : default;
-                                    string? cs;
-                                    if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && (cs = cv.Ref as string ?? (cv.Ref is Rope crp ? crp.Flatten() : null)) is not null && c0.Num >= 0 && c0.Num < cs.Length)
+                                    if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && TryCharCode(cv.Ref, c0.Num, out char unit))
                                     {
                                         // A string receiver and an index in range: the answer needs no conversion and cannot throw, so the
                                         // native-call bookkeeping (which only matters to errors raised inside the function) is skipped.
-                                        r = JsValue.FromNumber(cs[(int)c0.Num]);
+                                        r = JsValue.FromNumber(unit);
                                     }
                                     else
                                     {

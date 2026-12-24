@@ -1362,6 +1362,25 @@ internal static partial class Vm
         return false;
     }
 
+    /// <summary>charCodeAt on a string or rope with an index in range.</summary>
+    internal static bool TryCharCode(object? text, double index, out char code)
+    {
+        if (text is string s && index >= 0 && index < s.Length)
+        {
+            code = s[(int)index];
+            return true;
+        }
+
+        if (text is Rope rope && index >= 0 && index < rope.Length)
+        {
+            code = rope.CharAt((int)index);
+            return true;
+        }
+
+        code = default;
+        return false;
+    }
+
     internal static JsValue GetElem(JsValue o, JsValue k)
     {
         if (k.IsNumber)
@@ -1406,6 +1425,14 @@ internal static partial class Vm
                 if (i == d && i < (uint)s.Length)
                 {
                     return JsValue.FromString(Ops.CharStr(s[(int)i]));
+                }
+            }
+            else if (o.Ref is Rope rope)
+            {
+                uint i = (uint)d;
+                if (i == d && i < (uint)rope.Length)
+                {
+                    return JsValue.FromString(Ops.CharStr(rope.CharAt((int)i)));
                 }
             }
         }

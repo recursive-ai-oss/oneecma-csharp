@@ -409,10 +409,9 @@ internal static partial class Vm
                 Fuel(ag);
                 JsValue cv = st[bs + 1];
                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
-                string? cs;
-                if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && (cs = cv.Ref as string ?? (cv.Ref is Rope crp ? crp.Flatten() : null)) is not null && c0.Num >= 0 && c0.Num < cs.Length)
+                if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && TryCharCode(cv.Ref, c0.Num, out char unit))
                 {
-                    return JsValue.FromNumber(cs[(int)c0.Num]);
+                    return JsValue.FromNumber(unit);
                 }
 
                 return nfn.Call(ag, cv, new ReadOnlySpan<JsValue>(st, bs + 2, argc));
