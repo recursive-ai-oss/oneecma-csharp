@@ -10,6 +10,9 @@ internal interface IEarlyErrorSink
 
     /// <summary>Reports a name declared twice; <paramref name="first"/> is the earlier declaration when there is one.</summary>
     void Redeclared(string name, Span span, Binding? first);
+
+    /// <summary>Where new scopes and bindings come from; null to make each one.</summary>
+    NodePool? Pool => null;
 }
 
 /// <summary>A label in scope while a function body is analyzed.</summary>
@@ -50,6 +53,21 @@ internal sealed class FnState
     internal int YieldPos = -1;
     internal int AwaitPos = -1;
     internal int AwaitIdentPos = -1;
+
+    /// <summary>The <see cref="NodePool.Open"/> mark of the body, -1 when its nodes are not to be reused.</summary>
+    internal int PoolMark = -1;
+
+    // Makes a discarded state over, as a new one would be.
+    internal void Reset()
+    {
+        Parent = null;
+        IsAsync = IsGenerator = IsArrow = CanReturn = false;
+        AllowSuperProperty = AllowSuperCall = AllowNewTarget = InClassFieldInit = InStaticBlock = false;
+        UsesThis = UsesArguments = HasDirectEval = InParameters = false;
+        Labels = null;
+        LoopDepth = BreakDepth = 0;
+        YieldPos = AwaitPos = AwaitIdentPos = PoolMark = -1;
+    }
 
     /// <summary>Records <c>this</c>, <c>super</c> or <c>new.target</c>: the function and the arrow functions around it use this.</summary>
     internal void MarkUsesThis()
@@ -180,9 +198,10 @@ internal sealed class ClassCtx
 internal static class ScopeRules
 {
     /// <summary>Creates a scope below <paramref name="parent"/> (when there is one).</summary>
-    internal static Scope Push(Scope? parent, ScopeKind kind, int start, bool strict)
+    internal static Scope Push(Scope? parent, ScopeKind kind, int start, bool strict, NodePool? pool = null)
     {
-        var s = new Scope(kind, parent, start) { IsStrict = strict };
+        Scope s = pool?.Scope(kind, parent, start) ?? new Scope(kind, parent, start);
+        s.IsStrict = strict;
         parent?.Children.Add(s);
         return s;
     }
@@ -228,7 +247,7 @@ internal static class ScopeRules
             return null;
         }
 
-        return s.Add(name, kind, span);
+        return s.Add(name, kind, span, sink.Pool);
     }
 
     /// <summary>Declares a <c>var</c> (ECMA-262 14.3.2 Early Errors: no clash with lexical names of any enclosing block up to the function).</summary>
@@ -241,7 +260,7 @@ internal static class ScopeRules
             {
                 if (existing is null)
                 {
-                    s.Add(name, BindingKind.Var, span);
+                    s.Add(name, BindingKind.Var, span, sink.Pool);
                 }
                 else if (existing.IsLexical)
                 {
@@ -273,10 +292,10 @@ internal static class ScopeRules
         }
     }
 
-    internal static void DeclareParameter(Scope s, string name, Span span)
+    internal static void DeclareParameter(Scope s, string name, Span span, NodePool? pool = null)
     {
         // Duplicates are checked after the body is known (they depend on strictness and parameter kinds).
-        s.Add(name, BindingKind.Parameter, span);
+        s.Add(name, BindingKind.Parameter, span, pool);
     }
 
     /// <summary>Declares a function declaration's name according to where it appears.</summary>
@@ -287,7 +306,7 @@ internal static class ScopeRules
             Binding? existing = s.Lookup(name);
             if (existing is null)
             {
-                existing = s.Add(name, BindingKind.Function, span);
+                existing = s.Add(name, BindingKind.Function, span, sink.Pool);
             }
             else if (existing.IsLexical)
             {
@@ -331,7 +350,7 @@ internal static class ScopeRules
                 return;
             }
 
-            Binding b = s.Add(name, BindingKind.LexicalFunction, span);
+            Binding b = s.Add(name, BindingKind.LexicalFunction, span, sink.Pool);
             b.FunctionDeclaration = decl;
         }
 

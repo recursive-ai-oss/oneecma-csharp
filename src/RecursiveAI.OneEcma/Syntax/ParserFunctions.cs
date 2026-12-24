@@ -132,7 +132,7 @@ internal sealed partial class Parser
                 exprs.Add(n as Expression ?? new ErrorExpression(n.Start, n.End));
             }
 
-            e = new SequenceExpression(exprs[0].Start, exprs[^1].End, exprs);
+            e = _nodes.SequenceExpression(exprs[0].Start, exprs[^1].End, exprs);
         }
 
         TakeNodes(items);
@@ -227,14 +227,14 @@ internal sealed partial class Parser
 
         EndCoverAsExpression(snap);
         CheckExpressionErrors(inner);
-        var callee = new Identifier(asyncTok.Start, asyncTok.End, "async");
+        var callee = _nodes.Identifier(asyncTok.Start, asyncTok.End, "async");
         if (callee.Name == "async")
         {
             // `async(...)` is an ordinary call of a function named async.
         }
 
         ReturnCover(inner);
-        return new CallExpression(start, _prevEnd, callee, TakeNodes(items), false, false);
+        return _nodes.CallExpression(start, _prevEnd, callee, TakeNodes(items), false, false);
     }
 
     private FunctionNode ParseArrowFromIdentifier(int start)
@@ -242,7 +242,7 @@ internal sealed partial class Parser
         Token t = _tok;
         CoverSnapshot snap = BeginCover();
         Advance();
-        var id = new Identifier(t.Start, t.End, t.Text!);
+        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
         // `x => ...`: the identifier is checked as a binding name below.
         CheckBindingIdentifier(t);
         return ParseArrowFromCover(start, [id], isAsync: false, snap, trailingComma: false, spreadNotLast: -1);
@@ -254,7 +254,7 @@ internal sealed partial class Parser
         Token t = _tok;
         CoverSnapshot snap = BeginCover();
         Advance();
-        var id = new Identifier(t.Start, t.End, t.Text!);
+        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
         if (!Is(TokenType.Arrow))
         {
             Unexpected();
@@ -314,7 +314,7 @@ internal sealed partial class Parser
                     Report("rest-initializer", Messages.RestParameterInit, arg.Start, arg.End);
                 }
 
-                paramsList[i] = new RestElement(sp.Start, sp.End, arg);
+                paramsList[i] = _nodes.RestElement(sp.Start, sp.End, arg);
             }
             else
             {
@@ -337,20 +337,18 @@ internal sealed partial class Parser
             outerFn.AwaitIdentPos = snap.AwaitIdentPos;
         }
 
-        var fn = new FnState
-        {
-            Parent = outerFn,
-            IsAsync = isAsync,
-            IsArrow = true,
-            CanReturn = true,
-            AllowSuperProperty = outerFn.AllowSuperProperty,
-            AllowSuperCall = outerFn.AllowSuperCall,
-            AllowNewTarget = outerFn.AllowNewTarget,
-            InClassFieldInit = outerFn.InClassFieldInit,
-            UsesThis = coverThis,
-            UsesArguments = coverArgs,
-            HasDirectEval = coverEval,
-        };
+        FnState fn = _nodes.Function();
+        fn.Parent = outerFn;
+        fn.IsAsync = isAsync;
+        fn.IsArrow = true;
+        fn.CanReturn = true;
+        fn.AllowSuperProperty = outerFn.AllowSuperProperty;
+        fn.AllowSuperCall = outerFn.AllowSuperCall;
+        fn.AllowNewTarget = outerFn.AllowNewTarget;
+        fn.InClassFieldInit = outerFn.InClassFieldInit;
+        fn.UsesThis = coverThis;
+        fn.UsesArguments = coverArgs;
+        fn.HasDirectEval = coverEval;
 
         Scope parentScope = _scope;
         Scope scope = PushScope(ScopeKind.Function, start);
@@ -439,7 +437,9 @@ internal sealed partial class Parser
             body = Defer(start, (BlockStatement)body, fn, scope, simple, out lazy);
         }
 
-        return new FunctionNode(start, _prevEnd, null, paramsList, body, isAsync, false, true, FunctionFlavor.Arrow, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval) { Lazy = lazy };
+        FunctionNode made = _nodes.FunctionNode(start, _prevEnd, null, paramsList, body, isAsync, false, true, FunctionFlavor.Arrow, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
+        made.Lazy = lazy;
+        return made;
     }
 
     // ---- functions -------------------------------------------------------------------------
@@ -455,7 +455,7 @@ internal sealed partial class Parser
         {
             CheckBindingIdentifier(nameTok);
             Advance();
-            id = new Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+            id = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
         }
         else if (!allowAnonymous)
         {
@@ -463,7 +463,7 @@ internal sealed partial class Parser
         }
 
         FunctionNode fn = ParseFunctionRest(start, id, isAsync, isGen, FunctionFlavor.Normal, isExpression: false);
-        var decl = new FunctionDeclaration(start, fn.End, fn, false);
+        var decl = _nodes.FunctionDeclaration(start, fn.End, fn, false);
         if (id is not null)
         {
             DeclareFunctionName(decl, id.Name, id.Span, !isAsync && !isGen);
@@ -483,7 +483,7 @@ internal sealed partial class Parser
             CheckFunctionExpressionName(nameTok, isGen, isAsync);
 
             Advance();
-            id = new Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+            id = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
         }
 
         return ParseFunctionRest(start, id, isAsync, isGen, FunctionFlavor.Normal, isExpression: true);
@@ -527,16 +527,14 @@ internal sealed partial class Parser
         int savedUseStrictStart = _useStrictStart;
         _strictFromDirective = false;
         _useStrictFound = false;
-        var fn = new FnState
-        {
-            Parent = outer,
-            IsAsync = isAsync,
-            IsGenerator = isGen,
-            CanReturn = true,
-            AllowNewTarget = true,
-            AllowSuperProperty = flavor is not FunctionFlavor.Normal,
-            AllowSuperCall = flavor == FunctionFlavor.DerivedConstructor,
-        };
+        FnState fn = _nodes.Function();
+        fn.Parent = outer;
+        fn.IsAsync = isAsync;
+        fn.IsGenerator = isGen;
+        fn.CanReturn = true;
+        fn.AllowNewTarget = true;
+        fn.AllowSuperProperty = flavor is not FunctionFlavor.Normal;
+        fn.AllowSuperCall = flavor == FunctionFlavor.DerivedConstructor;
         _fn = fn;
         Scope scope = PushScope(ScopeKind.Function, start);
         var paramsList = new List<Node>();
@@ -587,7 +585,7 @@ internal sealed partial class Parser
             PopScope();
             _fn = outer;
             Leave();
-            return new FunctionNode(start, _prevEnd, id, paramsList, new BlockStatement(_tok.Start, _tok.Start, [], null), isAsync, isGen, false, flavor, _strict, simple, scope, false, false, false);
+            return _nodes.FunctionNode(start, _prevEnd, id, paramsList, _nodes.BlockStatement(_tok.Start, _tok.Start, [], null), isAsync, isGen, false, flavor, _strict, simple, scope, false, false, false);
         }
 
         BlockStatement body = ParseFunctionBodyBlock(fn);
@@ -611,7 +609,8 @@ internal sealed partial class Parser
         PopScope();
         _fn = outer;
         body = Defer(start, body, fn, scope, simple, out LazyBody? lazy);
-        result = new FunctionNode(start, _prevEnd, id, paramsList, body, isAsync, isGen, false, flavor, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval) { Lazy = lazy };
+        result = _nodes.FunctionNode(start, _prevEnd, id, paramsList, body, isAsync, isGen, false, flavor, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
+        result.Lazy = lazy;
         Leave();
         _ = isExpression;
         return result;
@@ -627,6 +626,7 @@ internal sealed partial class Parser
 
         int start = _tok.Start;
         Expect(TokenType.LBrace);
+        fn.PoolMark = _nodes.Open();
         List<Node> body = RentNodes();
         FnState savedFn = _fn;
         _fn = fn;
@@ -641,7 +641,9 @@ internal sealed partial class Parser
             end = _prevEnd;
         }
 
-        return new BlockStatement(start, end, TakeNodes(body), null);
+        BlockStatement block = _nodes.BlockStatement(start, end, TakeNodes(body), null);
+        _nodes.Close();
+        return block;
     }
 
     /// <summary>
@@ -695,7 +697,7 @@ internal sealed partial class Parser
                     ParseAssignment(noIn: false);
                 }
 
-                paramsList.Add(new RestElement(s, _prevEnd, target));
+                paramsList.Add(_nodes.RestElement(s, _prevEnd, target));
                 simple = false;
                 if (Is(TokenType.Comma))
                 {
@@ -752,7 +754,7 @@ internal sealed partial class Parser
         {
             Advance();
             Expression def = ParseAssignment(noIn: false);
-            return new AssignmentPattern(start, def.End, target, def);
+            return _nodes.AssignmentPattern(start, def.End, target, def);
         }
 
         return target;
@@ -789,7 +791,7 @@ internal sealed partial class Parser
         if (t.Type != TokenType.Identifier)
         {
             Unexpected();
-            return new Identifier(t.Start, t.Start, "");
+            return _nodes.Identifier(t.Start, t.Start, "");
         }
 
         CheckBindingIdentifier(t);
@@ -799,7 +801,7 @@ internal sealed partial class Parser
         }
 
         Advance();
-        var id = new Identifier(t.Start, t.End, t.Text!);
+        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
         DeclareBinding(id, kind);
         return id;
     }
@@ -841,7 +843,7 @@ internal sealed partial class Parser
                 int s = _tok.Start;
                 Advance();
                 Node target = ParseBindingTarget(kind, out _);
-                elements.Add(new RestElement(s, _prevEnd, target));
+                elements.Add(_nodes.RestElement(s, _prevEnd, target));
                 if (Is(TokenType.Comma))
                 {
                     Report("rest-not-last", Messages.RestNotLastElement, _tok.Start, _tok.End);
@@ -872,7 +874,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBracket);
-        return new ArrayPattern(start, _prevEnd, elements);
+        return _nodes.ArrayPattern(start, _prevEnd, elements);
     }
 
     private ObjectPattern ParseObjectBindingPattern(BindingKind kind)
@@ -888,7 +890,7 @@ internal sealed partial class Parser
                 int s = _tok.Start;
                 Advance();
                 Node target = ParseBindingIdentifier(kind);
-                props.Add(new RestElement(s, _prevEnd, target));
+                props.Add(_nodes.RestElement(s, _prevEnd, target));
                 if (Is(TokenType.Comma))
                 {
                     Report("rest-not-last", Messages.RestNotLastElement, _tok.Start, _tok.End);
@@ -921,7 +923,7 @@ internal sealed partial class Parser
                         Report("unexpected-token", UnexpectedMessage(keyTok), keyTok.Start, keyTok.End);
                     }
 
-                    value = new Identifier(key.Start, key.End, "");
+                    value = _nodes.Identifier(key.Start, key.End, "");
                 }
                 else
                 {
@@ -931,19 +933,19 @@ internal sealed partial class Parser
                         Report("let-binding", Messages.LetLexicallyBound, keyTok.Start, keyTok.End);
                     }
 
-                    var id = new Identifier(keyTok.Start, keyTok.End, keyTok.Text!);
+                    var id = _nodes.Identifier(keyTok.Start, keyTok.End, keyTok.Text!);
                     DeclareBinding(id, kind);
                     value = id;
                     if (Is(TokenType.Assign))
                     {
                         Advance();
                         Expression def = ParseAssignment(noIn: false);
-                        value = new AssignmentPattern(id.Start, def.End, id, def);
+                        value = _nodes.AssignmentPattern(id.Start, def.End, id, def);
                     }
                 }
             }
 
-            props.Add(new Property(pstart, _prevEnd, PropertyKind.Init, key, computed, value, shorthand));
+            props.Add(_nodes.Property(pstart, _prevEnd, PropertyKind.Init, key, computed, value, shorthand));
             if (!Is(TokenType.RBrace) && !Eat(TokenType.Comma))
             {
                 Diagnostic? d = Unexpected();
@@ -957,7 +959,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBrace);
-        return new ObjectPattern(start, _prevEnd, TakeNodes(props));
+        return _nodes.ObjectPattern(start, _prevEnd, TakeNodes(props));
     }
 
     private static void CollectBoundIdentifiers(Node n, List<Identifier> into) => ParameterRules.CollectBound(n, into);
@@ -1027,7 +1029,7 @@ internal sealed partial class Parser
                             ToAssignable(lid, binding: true);
                         }
 
-                        return new AssignmentPattern(ae.Start, ae.End, left, ae.Right);
+                        return _nodes.AssignmentPattern(ae.Start, ae.End, left, ae.Right);
                     }
 
                 default:
@@ -1064,7 +1066,7 @@ internal sealed partial class Parser
                     Report("invalid-destructuring-target", Messages.InvalidDestructuringTarget, arg.Start, arg.End);
                 }
 
-                elements.Add(new RestElement(sp.Start, sp.End, arg));
+                elements.Add(_nodes.RestElement(sp.Start, sp.End, arg));
             }
             else
             {
@@ -1072,7 +1074,7 @@ internal sealed partial class Parser
             }
         }
 
-        return new ArrayPattern(a.Start, a.End, elements);
+        return _nodes.ArrayPattern(a.Start, a.End, elements);
     }
 
     private ObjectPattern ObjectToPattern(ObjectLiteral o, bool binding)
@@ -1098,7 +1100,7 @@ internal sealed partial class Parser
                     arg = ToAssignable(arg, binding);
                 }
 
-                props.Add(new RestElement(sp.Start, sp.End, arg));
+                props.Add(_nodes.RestElement(sp.Start, sp.End, arg));
             }
             else if (p is Property prop)
             {
@@ -1110,12 +1112,12 @@ internal sealed partial class Parser
                 else
                 {
                     Node value = ToAssignable(prop.Value, binding);
-                    props.Add(new Property(prop.Start, prop.End, PropertyKind.Init, prop.Key, prop.Computed, value, prop.Shorthand));
+                    props.Add(_nodes.Property(prop.Start, prop.End, PropertyKind.Init, prop.Key, prop.Computed, value, prop.Shorthand));
                 }
             }
         }
 
-        return new ObjectPattern(o.Start, o.End, props);
+        return _nodes.ObjectPattern(o.Start, o.End, props);
     }
 
     // ---- object literals -------------------------------------------------------------------
@@ -1129,14 +1131,14 @@ internal sealed partial class Parser
             case TokenType.String:
                 Advance();
                 CheckStringToken(t);
-                return new StringLiteral(t.Start, t.End, t.Text!);
+                return _nodes.StringLiteral(t.Start, t.End, t.Text!);
             case TokenType.Number:
                 Advance();
                 CheckNumberToken(t);
-                return new NumberLiteral(t.Start, t.End, t.Number);
+                return _nodes.NumberLiteral(t.Start, t.End, t.Number);
             case TokenType.BigInt:
                 Advance();
-                return new BigIntLiteral(t.Start, t.End, ParseBigInt(t.Text!));
+                return _nodes.BigIntLiteral(t.Start, t.End, ParseBigInt(t.Text!));
             case TokenType.LBracket:
                 {
                     Advance();
@@ -1150,11 +1152,11 @@ internal sealed partial class Parser
                 if (IsIdentifierName(t))
                 {
                     Advance();
-                    return new Identifier(t.Start, t.End, NameOf(t));
+                    return _nodes.Identifier(t.Start, t.End, NameOf(t));
                 }
 
                 Unexpected();
-                return new Identifier(t.Start, t.Start, "");
+                return _nodes.Identifier(t.Start, t.Start, "");
         }
     }
 
@@ -1213,7 +1215,7 @@ internal sealed partial class Parser
         }
 
         Expect(TokenType.RBrace);
-        var lit = new ObjectLiteral(start, _prevEnd, TakeNodes(props));
+        var lit = _nodes.ObjectLiteral(start, _prevEnd, TakeNodes(props));
         if (spreadTrailing)
         {
             (_spreadWithTrailingComma ??= []).Add(lit);
@@ -1254,13 +1256,13 @@ internal sealed partial class Parser
         if (kind != PropertyKind.Init)
         {
             FunctionNode f = ParseFunctionRest(start, null, false, false, kind == PropertyKind.Get ? FunctionFlavor.Getter : FunctionFlavor.Setter, isExpression: true);
-            return new Property(start, _prevEnd, kind, key, computed, f, false);
+            return _nodes.Property(start, _prevEnd, kind, key, computed, f, false);
         }
 
         if (isAsync || isGen || Is(TokenType.LParen))
         {
             FunctionNode f = ParseFunctionRest(start, null, isAsync, isGen, FunctionFlavor.Method, isExpression: true);
-            return new Property(start, _prevEnd, PropertyKind.Method, key, computed, f, false);
+            return _nodes.Property(start, _prevEnd, PropertyKind.Method, key, computed, f, false);
         }
 
         if (Eat(TokenType.Colon))
@@ -1276,7 +1278,7 @@ internal sealed partial class Parser
                 seenProto = true;
             }
 
-            return new Property(start, _prevEnd, PropertyKind.Init, key, computed, value, false);
+            return _nodes.Property(start, _prevEnd, PropertyKind.Init, key, computed, value, false);
         }
 
         // Shorthand `{ a }` or `{ a = 1 }` (CoverInitializedName).
@@ -1295,11 +1297,11 @@ internal sealed partial class Parser
                 Report("unexpected-token", computed ? "Unexpected token '}'" : UnexpectedMessage(_tok), _tok.Start, _tok.End);
             }
 
-            return new Property(start, _prevEnd, PropertyKind.Init, key, computed, new Identifier(key.Start, key.End, ""), true);
+            return _nodes.Property(start, _prevEnd, PropertyKind.Init, key, computed, _nodes.Identifier(key.Start, key.End, ""), true);
         }
 
         CheckIdentifierReference(keyTok);
-        var id = new Identifier(keyTok.Start, keyTok.End, keyTok.Text!);
+        var id = _nodes.Identifier(keyTok.Start, keyTok.End, keyTok.Text!);
         if (keyTok.Text == "arguments")
         {
             NoteArgumentsReference(keyTok);
@@ -1316,10 +1318,10 @@ internal sealed partial class Parser
 
             Advance();
             Expression def = ParseAssignment(noIn: false);
-            val = new AssignmentPattern(id.Start, def.End, id, def);
+            val = _nodes.AssignmentPattern(id.Start, def.End, id, def);
         }
 
-        return new Property(start, _prevEnd, PropertyKind.Init, key, false, val, true);
+        return _nodes.Property(start, _prevEnd, PropertyKind.Init, key, false, val, true);
     }
 
     private static bool IsProtoKey(Node key) => key is Identifier { Name: "__proto__" } or StringLiteral { Value: "__proto__" };
@@ -1330,7 +1332,7 @@ internal sealed partial class Parser
     {
         int start = _tok.Start;
         ClassNode c = ParseClass(declaration: true, allowAnonymous: false);
-        return new ClassDeclaration(start, c.End, c);
+        return _nodes.ClassDeclaration(start, c.End, c);
     }
 
     private ClassNode ParseClassExpression() => ParseClass(declaration: false, allowAnonymous: true);
@@ -1353,7 +1355,7 @@ internal sealed partial class Parser
             }
 
             Advance();
-            id = new Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+            id = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
             if (declaration)
             {
                 DeclareLexical(id.Name, BindingKind.Class, id.Span);
@@ -1416,7 +1418,7 @@ internal sealed partial class Parser
         PopScope();
         _strict = savedStrict;
         Leave();
-        return new ClassNode(start, _prevEnd, id, superClass, members, scope);
+        return _nodes.ClassNode(start, _prevEnd, id, superClass, members, scope);
     }
 
     private static string? StaticKeyName(Node key, bool computed)
@@ -1482,7 +1484,7 @@ internal sealed partial class Parser
         if (Is(TokenType.PrivateName))
         {
             Advance();
-            key = new PrivateIdentifier(keyTok.Start, keyTok.End, keyTok.Text!);
+            key = _nodes.PrivateIdentifier(keyTok.Start, keyTok.End, keyTok.Text!);
         }
         else
         {
@@ -1543,7 +1545,7 @@ internal sealed partial class Parser
             }
 
             FunctionNode f = ParseFunctionRest(methodStart, null, isAsync, isGen, flavor, isExpression: true);
-            return new MethodDefinition(start, _prevEnd, kind, key, computed, isStatic, f);
+            return _nodes.MethodDefinition(start, _prevEnd, kind, key, computed, isStatic, f);
         }
 
         // A field.
@@ -1567,14 +1569,12 @@ internal sealed partial class Parser
         {
             Advance();
             FnState outer = _fn;
-            var fn = new FnState
-            {
-                Parent = outer,
-                CanReturn = false,
-                AllowNewTarget = true,
-                AllowSuperProperty = true,
-                InClassFieldInit = true,
-            };
+            FnState fn = _nodes.Function();
+            fn.Parent = outer;
+            fn.CanReturn = false;
+            fn.AllowNewTarget = true;
+            fn.AllowSuperProperty = true;
+            fn.InClassFieldInit = true;
             _fn = fn;
             initScope = PushScope(ScopeKind.ClassFieldInitializer, _tok.Start);
             init = ParseAssignment(noIn: false);
@@ -1583,22 +1583,20 @@ internal sealed partial class Parser
         }
 
         ConsumeSemicolon();
-        return new PropertyDefinition(start, _prevEnd, key, computed, isStatic, init, initScope);
+        return _nodes.PropertyDefinition(start, _prevEnd, key, computed, isStatic, init, initScope);
     }
 
     private StaticBlock ParseStaticBlock(int start)
     {
         // The current token is `{`.
         FnState outer = _fn;
-        var fn = new FnState
-        {
-            Parent = outer,
-            CanReturn = false,
-            AllowNewTarget = true,
-            AllowSuperProperty = true,
-            InClassFieldInit = true,
-            InStaticBlock = true,
-        };
+        FnState fn = _nodes.Function();
+        fn.Parent = outer;
+        fn.CanReturn = false;
+        fn.AllowNewTarget = true;
+        fn.AllowSuperProperty = true;
+        fn.InClassFieldInit = true;
+        fn.InStaticBlock = true;
         _fn = fn;
         Scope scope = PushScope(ScopeKind.ClassStaticBlock, start);
         Advance();
@@ -1607,6 +1605,6 @@ internal sealed partial class Parser
         Expect(TokenType.RBrace);
         PopScope();
         _fn = outer;
-        return new StaticBlock(start, _prevEnd, body, scope);
+        return _nodes.StaticBlock(start, _prevEnd, body, scope);
     }
 }

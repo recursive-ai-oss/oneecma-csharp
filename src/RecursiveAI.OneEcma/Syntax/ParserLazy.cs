@@ -69,7 +69,10 @@ internal sealed partial class Parser
             scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies, _opt.KeepReparsedBodies);
         _lazyBodies[body.Start] = lazy;
         scope.Forget();
-        return new BlockStatement(body.Start, body.End, [], null);
+        // Everything read for the body goes back to be used again, the block itself included.
+        var stub = new BlockStatement(body.Start, body.End, [], null);
+        _nodes.Release(fn.PoolMark);
+        return stub;
     }
 
     /// <summary>

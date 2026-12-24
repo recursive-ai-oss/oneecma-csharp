@@ -16,6 +16,12 @@ public abstract class Node
     // expression, and most nodes of a tree are expressions.
     private protected int _end;
 
+    private protected void ResetSpan(int start, int end)
+    {
+        Start = start;
+        _end = end;
+    }
+
     /// <summary>Offset of the first code unit of the node.</summary>
     public int Start { get; internal set; }
 
