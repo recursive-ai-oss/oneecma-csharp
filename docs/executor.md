@@ -437,10 +437,15 @@ Most functions of a large script are never called, so the engine does nothing fo
   parameters and flags, and what the parser knew there. Text given to `eval` and the `Function` constructors is read the same
   way, and counts towards the engine's total. Bodies under 64 characters, those that hold a direct `eval` or `with`, or belong to a
   function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
-  usually a wrapper called at once.
+  usually a wrapper called at once, and a function passed to a call (written after `(` or `,`) that holds 64K characters or more
+  outside the bodies dropped from it, as module loaders are given: parsing that much twice costs more than holding its tree.
+- **A dropped body costs little to check.** The parser keeps the nodes, scopes and bindings it made for the body and uses the
+  same objects for what it reads next, so reading a script allocates about what its kept tree and its largest dropped body need.
+  A parse that keeps every body (`JsParser.Parse`) makes each node once.
 - **The first call parses the body again and compiles it.** Nothing else of the script is read. Bodies of the functions inside
   are dropped again.
-- **Bytecode is made at the first call** for every function, from built syntax trees too. The settings that shape it (execution
+- **Bytecode is made at the first call** for every function, from built syntax trees too, and each property cache when its
+  instruction first runs. The settings that shape it (execution
   mode, proper tail calls) are the ones in force when the script was compiled.
 - Neither step is billed as fuel or memory, so limits are met at the same instruction in a run and in its replay.
 

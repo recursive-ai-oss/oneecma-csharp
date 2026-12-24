@@ -157,7 +157,7 @@ internal static partial class Vm
 
         internal static JsValue Dec(JsValue a) => a.IsNumber ? JsValue.FromNumber(a.Num - 1) : JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
 
-        internal static void DefineField(FunctionCode fc, JsValue o, JsValue v, int name, int cache) => Vm.DefineField((JsObject)o.Ref!, fc.Names[name], v, fc.Caches[cache]);
+        internal static void DefineField(FunctionCode fc, JsValue o, JsValue v, int name, int cache) => Vm.DefineField((JsObject)o.Ref!, fc.Names[name], v, fc.Cache(cache));
 
         internal static JsValue Typeof(JsValue v) => JsValue.FromString(v.TypeOf);
 
@@ -248,9 +248,9 @@ internal static partial class Vm
             JsValue.Copy(ref e.Slots[slot], v);
         }
 
-        internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f, fc.Names[name], fc.Caches[cache]);
+        internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f, fc.Names[name], fc.Cache(cache));
 
-        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int operand) => Vm.StoreGlobal(f, fc.Names[name], v, fc.Caches[operand >> 1], (operand & 1) != 0);
+        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int operand) => Vm.StoreGlobal(f, fc.Names[name], v, fc.Cache(operand >> 1), (operand & 1) != 0);
 
         internal static void PushScope(Frame f, FunctionCode fc, int scope) => f.Env = Env.Obtain(f.Env, fc.Scopes[scope]);
 
@@ -281,7 +281,7 @@ internal static partial class Vm
         {
             if (o.Ref is JsObject obj)
             {
-                PropCache c = fc.Caches[cache];
+                PropCache c = fc.Cache(cache);
                 if (ReferenceEquals(obj.Shape, c.Shape))
                 {
                     if (c.Holder is null)
@@ -303,7 +303,7 @@ internal static partial class Vm
 
         private static JsValue GetPropOfPrimitive(Agent ag, FunctionCode fc, JsValue o, int name, int cache) => o.Ref switch
         {
-            string or Rope => GetStringProp(ag.Realm, o, fc.Names[name], fc.Caches[cache]),
+            string or Rope => GetStringProp(ag.Realm, o, fc.Names[name], fc.Cache(cache)),
             _ => Ops.GetV(o, new PropertyKey(fc.Names[name])),
         };
 
@@ -311,7 +311,7 @@ internal static partial class Vm
         {
             if (o.Ref is JsObject obj && !obj.SlowWrite)
             {
-                PropCache c = fc.Caches[cache];
+                PropCache c = fc.Cache(cache);
                 if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
                 {
                     JsValue.Copy(ref obj.Slots[c.Slot], v);

@@ -969,6 +969,21 @@ internal sealed class Lexer
     }
 
     // ECMA-262 12.9.4 String Literals; B.1.2 legacy octal escapes.
+    // A token's text is copied out before the next token is read, so one buffer of each serves the whole source. A buffer that
+    // grew for a huge literal is not kept.
+    private StringBuilder? _cooked;
+    private StringBuilder? _raw;
+
+    private static StringBuilder Spare(ref StringBuilder? kept)
+    {
+        if (kept is null || kept.Capacity > 1 << 20)
+        {
+            return kept = new StringBuilder();
+        }
+
+        return kept.Clear();
+    }
+
     private Token ScanString(char quote, TokenFlags flags)
     {
         int start = _pos;
@@ -1004,7 +1019,7 @@ internal sealed class Lexer
 
             if (c == '\\')
             {
-                sb ??= new StringBuilder();
+                sb ??= Spare(ref _cooked);
                 sb.Append(_s, chunk, _pos - chunk);
                 int escStart = _pos;
                 _pos++;
@@ -1167,8 +1182,8 @@ internal sealed class Lexer
             return new Token(TokenType.Template, start, _pos, tail ? flags | TokenFlags.TemplateTail : flags, text, text, 0, null, -1);
         }
 
-        var cooked = new StringBuilder();
-        var raw = new StringBuilder();
+        StringBuilder cooked = Spare(ref _cooked);
+        StringBuilder raw = Spare(ref _raw);
         TokenFlags f = flags;
         string? escError = null;
         int escErrorStart = -1;

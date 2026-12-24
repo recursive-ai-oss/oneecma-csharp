@@ -823,10 +823,10 @@ internal static partial class Vm
                             }
 
                         case Op.LoadGlobal:
-                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Caches[ins.B]);
+                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Cache(ins.B));
                             break;
                         case Op.StoreGlobal:
-                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Caches[ins.B >> 1], (ins.B & 1) != 0);
+                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
                             break;
                         case Op.PushScope:
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
@@ -875,7 +875,7 @@ internal static partial class Vm
                                 JsValue o = st[sp - 1];
                                 if (o.Ref is JsObject obj)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape))
                                     {
                                         if (c.Holder is null)
@@ -895,7 +895,7 @@ internal static partial class Vm
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
-                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Caches[ins.B]);
+                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                                 }
                                 else
                                 {
@@ -911,7 +911,7 @@ internal static partial class Vm
                                 JsValue fnv;
                                 if (o.Ref is JsObject obj)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape) && (c.Holder is null ? true : ReferenceEquals(c.Holder.Shape, c.HolderShape)))
                                     {
                                         fnv = c.Holder is null ? obj.Slots[c.Slot] : c.Holder.Slots[c.Slot];
@@ -923,7 +923,7 @@ internal static partial class Vm
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
-                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Caches[ins.B]);
+                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                                 }
                                 else
                                 {
@@ -941,7 +941,7 @@ internal static partial class Vm
                                 JsValue o = st[sp - 1];
                                 if (o.Ref is JsObject obj && !obj.SlowWrite)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
                                     {
                                         JsValue.Copy(ref obj.Slots[c.Slot], v);

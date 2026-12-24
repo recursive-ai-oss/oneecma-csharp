@@ -9,14 +9,28 @@ public abstract class Node
     private protected Node(int start, int end)
     {
         Start = start;
-        End = end;
+        _end = end < 0 ? int.MaxValue : end; // a negative offset from a factory caller stays out of range, to be refused
+    }
+
+    // The end offset, with the sign bit set for a parenthesized expression: a field of its own would add eight bytes to every
+    // expression, and most nodes of a tree are expressions.
+    private protected int _end;
+
+    private protected void ResetSpan(int start, int end)
+    {
+        Start = start;
+        _end = end;
     }
 
     /// <summary>Offset of the first code unit of the node.</summary>
     public int Start { get; internal set; }
 
     /// <summary>Offset one past the last code unit of the node.</summary>
-    public int End { get; internal set; }
+    public int End
+    {
+        get => _end & int.MaxValue;
+        internal set => _end = value | (_end & int.MinValue);
+    }
 
     /// <summary>The node's kind, for switching without type tests.</summary>
     public abstract NodeKind Kind { get; }
@@ -34,7 +48,11 @@ public abstract class Expression : Node
     }
 
     /// <summary>True when the expression was written inside parentheses (this matters for <c>(a) = 1</c>, <c>(a, b) =&gt; x</c> and name inference).</summary>
-    public bool IsParenthesized { get; internal set; }
+    public bool IsParenthesized
+    {
+        get => _end < 0;
+        internal set => _end = value ? _end | int.MinValue : _end & int.MaxValue;
+    }
 }
 
 /// <summary>Base of statement and declaration nodes.</summary>

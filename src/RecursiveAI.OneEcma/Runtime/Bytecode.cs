@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -395,7 +396,14 @@ internal sealed class FunctionCode
     internal FunctionCode[] Functions = [];
     internal ScopeInfo[] Scopes = [];
     internal object[] Tables = [];
-    internal PropCache[] Caches = [];
+    // One place per instruction that caches a lookup, filled when it first runs: much of a compiled function is never reached.
+    internal PropCache?[] Caches = [];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal PropCache Cache(int index) => Caches[index] ?? NewCache(index);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private PropCache NewCache(int index) => Caches[index] = new PropCache();
     internal string Name = "";
 
     /// <summary>For an anonymous function assigned to a member (<c>o.handler = function () {}</c>), the target's text, which stack traces show as V8 does; null otherwise.</summary>
