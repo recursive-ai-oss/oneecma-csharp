@@ -5,7 +5,7 @@ These files describe behaviour the specifications leave open, the formats the en
 ## Using the library
 
 - [host-api.md](host-api.md): the low-level host API (`ScriptEngine`, `JsRealm`, `JsValue`, promises, modules, limits, errors across the boundary).
-- [typescript-package.md](typescript-package.md): the `RecursiveAI.OneEcma.TypeScript` package: checking and running TypeScript, types at run time and the extension points.
+- [typescript-package.md](typescript-package.md): the `RecursiveAI.OneEcma.TypeScript` package: running TypeScript, type checking (a preview), types at run time and the extension points.
 - [structured-clone.md](structured-clone.md): serializing values between engines (`postMessage`, `structuredClone`, IndexedDB): the API, host objects, transfer, shared memory and the versioned byte encoding.
 - [window-proxy.md](window-proxy.md): the WindowProxy design note: navigation, the global this value and what a browser adds.
 - [syntax-trees.md](syntax-trees.md): programs built as syntax trees with `SyntaxFactory`: spans, validation, host data, async script cells, error positions and replay.
