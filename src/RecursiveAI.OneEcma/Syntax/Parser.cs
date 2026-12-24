@@ -256,10 +256,10 @@ internal sealed partial class Parser : IEarlyErrorSink
                     return Messages.UnexpectedReserved;
                 }
 
-                if (t.Text == "using" && !t.Escaped)
+                if (t.Text is "using" or "async" && !t.Escaped)
                 {
                     // V8 has a token for the contextual keyword, so it is named like a punctuator rather than as an identifier.
-                    return "Unexpected token 'using'";
+                    return "Unexpected token '" + t.Text + "'";
                 }
 
                 return "Unexpected identifier '" + t.Text + "'";
