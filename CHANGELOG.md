@@ -10,6 +10,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.
 - **Objects, arrays, functions and small maps and sets take less memory.**
 - **Releasing a realm no longer replaces every inline cache.** They are emptied where they are, so a release makes no garbage per property site.
 - **Loading a large script keeps much less.** Function bodies from 64 characters (before: 128) wait for their first call, and so do those in text given to the `Function` constructors, which also reads that text once instead of twice.
