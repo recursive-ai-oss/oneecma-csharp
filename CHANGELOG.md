@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
 - **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
 - **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.

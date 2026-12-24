@@ -592,6 +592,23 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>
+    /// <paramref name="count"/> calls of <see cref="Tick"/> at once: the fuel runs out, and the clock is polled, exactly where they
+    /// would, in time proportional to the number of chunks and not to the count.
+    /// </summary>
+    internal void Ticks(long count)
+    {
+        // While a limit is being described a refill gives nothing, so a chunk may be overdrawn: then one unit goes at a time.
+        while (count > 0 && count > Fuel)
+        {
+            count -= Math.Max(Fuel, 0) + 1;
+            Fuel = 0;
+            Tick();
+        }
+
+        Fuel -= count;
+    }
+
     internal void Charge(long units)
     {
         Fuel -= units;
