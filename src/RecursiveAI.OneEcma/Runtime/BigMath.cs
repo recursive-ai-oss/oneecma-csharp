@@ -245,6 +245,17 @@ internal static class BigMath
         }
     }
 
+    /// <summary>The charge of <see cref="ChargeDecimalConversion"/> for a conversion that <see cref="DecimalText"/> makes and polls, so that none is too large to start.</summary>
+    internal static void ChargePolledDecimalConversion(BigInteger x)
+    {
+        long w = Words(x);
+        if (w > 2048 && Agent.CurrentOrNull is { } ag)
+        {
+            ag.Alloc((w * 32 * 3 / 5) + 32);
+            ag.ChargeWork(w * w / 11, true);
+        }
+    }
+
     /// <summary>
     /// The decimal digits of a number that is not negative, for a caller that has charged the conversion
     /// (<see cref="ChargeDecimalConversion"/>). The BCL cannot be stopped, so it only converts sizes it is quick with; a bigger number
@@ -257,6 +268,8 @@ internal static class BigMath
             return magnitude.ToString(NumberFormatInfo.InvariantInfo);
         }
 
+        // More than 4,096 words is far more than LongDigits digits.
+        ag.LongConversion();
         byte[] bytes = magnitude.ToByteArray(isUnsigned: true, isBigEndian: false);
         uint[] words = new uint[(bytes.Length + 3) / 4];
         for (int i = 0; i < bytes.Length; i++)
@@ -306,11 +319,23 @@ internal static class BigMath
     }
 
     /// <summary>
+    /// Above this many digits the work of a conversion takes long enough to matter (below it, at most some tens of milliseconds even
+    /// the slow way), so it is done, charged and polled differently. Up to it, charges and polls are exactly those of earlier versions:
+    /// a record log counts both, and a replay of an older recording must reach the same ones.
+    /// </summary>
+    internal const int LongDigits = 10_000;
+
+    /// <summary>
     /// Steps to parse <paramref name="digits"/> digits. A radix that is a power of two packs bits, in linear time; the others join halves
-    /// by multiplication, so they cost what the multiplications do.
+    /// by multiplication, so they cost what the multiplications do. Up to <see cref="LongDigits"/> the charge is quadratic in any radix.
     /// </summary>
     internal static long ParseSteps(long digits, int radix)
     {
+        if (digits <= LongDigits)
+        {
+            return (digits * digits / 2048) + (digits / 8);
+        }
+
         if ((radix & (radix - 1)) == 0)
         {
             return digits / 8;
@@ -327,19 +352,31 @@ internal static class BigMath
     internal static BigInteger ParseDigits(ReadOnlySpan<char> digits, int radix, Func<char, int> digitValue)
     {
         Agent? ag = Agent.CurrentOrNull;
+        bool isLong = digits.Length > LongDigits;
+        if (isLong)
+        {
+            ag?.LongConversion();
+        }
+
         if (digits.Length > 64 && ag is not null)
         {
             ag.Alloc((digits.Length * 4L) + 32);
             ag.ChargeWork(ParseSteps(digits.Length, radix), true);
         }
 
-        return FromDigits(ag, digits, radix, digitValue);
+        if (isLong)
+        {
+            return FromDigits(ag, digits, radix, digitValue);
+        }
+
+        int chunk = ChunkLength(radix);
+        return ReadDigits(ag, digits, radix, chunk, digitValue);
     }
 
     private const int DecimalPiece = 1 << 17;
 
     /// <summary>
-    /// <see cref="ParseDigits"/> without the charge, for the parser: cancellation and the wall clock are still polled when
+    /// The value without the charge, in linear or near-linear time: for long texts, and for the parser. It polls when
     /// <paramref name="ag"/> is given.
     /// </summary>
     internal static BigInteger FromDigits(Agent? ag, ReadOnlySpan<char> digits, int radix, Func<char, int> digitValue)
@@ -355,13 +392,7 @@ internal static class BigMath
             return PackDigits(ag, digits, BitOperations.TrailingZeroCount(radix), digitValue);
         }
 
-        int chunk = 1;
-        long chunkBase = radix;
-        while (chunkBase * radix <= uint.MaxValue)
-        {
-            chunkBase *= radix;
-            chunk++;
-        }
+        int chunk = ChunkLength(radix);
 
         // Short pieces are read directly, then joined in pairs, level by level: high * radix^length + low. Only the leftmost piece
         // can be short, so every level needs one power. Its factors of two are a shift, which leaves a smaller multiplication.
@@ -374,7 +405,7 @@ internal static class BigMath
             ag?.CheckInterrupts();
             parts.Add(radix == 10
                 ? BigInteger.Parse(digits[from..end], NumberStyles.None, NumberFormatInfo.InvariantInfo)
-                : ReadDigits(digits[from..end], radix, chunk, digitValue));
+                : ReadDigits(null, digits[from..end], radix, chunk, digitValue));
         }
 
         if (parts.Count <= 1)
@@ -413,10 +444,25 @@ internal static class BigMath
         }
     }
 
-    private static BigInteger ReadDigits(ReadOnlySpan<char> digits, int radix, int chunk, Func<char, int> digitValue)
+    private static int ChunkLength(int radix)
+    {
+        int chunk = 1;
+        long chunkBase = radix;
+        while (chunkBase * radix <= uint.MaxValue)
+        {
+            chunkBase *= radix;
+            chunk++;
+        }
+
+        return chunk;
+    }
+
+    // One chunk at a time into the whole value: quadratic. Polls every 64 chunks when <paramref name="ag"/> is given.
+    private static BigInteger ReadDigits(Agent? ag, ReadOnlySpan<char> digits, int radix, int chunk, Func<char, int> digitValue)
     {
         BigInteger v = BigInteger.Zero;
         int p = 0;
+        int rounds = 0;
         while (p < digits.Length)
         {
             int take = Math.Min(chunk, digits.Length - p);
@@ -430,6 +476,10 @@ internal static class BigMath
 
             v = (v * mul) + part;
             p += take;
+            if ((++rounds & 63) == 0)
+            {
+                ag?.CheckInterrupts();
+            }
         }
 
         return v;

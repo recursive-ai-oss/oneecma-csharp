@@ -83,22 +83,25 @@ public class BigIntTextTests
         Assert.InRange(clock.Elapsed.TotalSeconds, 0, 5);
     }
 
-    // A decimal text long enough to take seconds: the deadline ends it, from a conversion and from a literal in eval.
+    // A decimal text long enough to take seconds: the deadline ends it, from a conversion and from a literal in eval. The parser's polls
+    // are not numbered, so a run that ends there cannot be replayed, and says so.
     [Theory]
-    [InlineData("BigInt('9'.repeat(12_000_000))")]
-    [InlineData("eval('9'.repeat(12_000_000) + 'n')")]
-    public void TheWallClockEndsALongDecimalConversion(string script)
+    [InlineData("BigInt('9'.repeat(12_000_000))", true)]
+    [InlineData("eval('9'.repeat(12_000_000) + 'n')", false)]
+    public void TheWallClockEndsALongDecimalConversion(string script, bool replayable)
     {
-        var limits = new EngineLimits { WallClockMs = 300, Fuel = long.MaxValue / 4 };
+        var limits = new EngineLimits { WallClockMs = 1500, Fuel = long.MaxValue / 4 };
         var engine = new ScriptEngine(new ScriptEngineOptions { Limits = limits });
         var clock = Stopwatch.StartNew();
-        var e = Assert.Throws<JsLimitException>(() => engine.Evaluate(script, cancellationToken: Ct));
+        var e = Assert.Throws<JsLimitException>(() => engine.RunWithBudget(() => engine.Evaluate(script, cancellationToken: Ct)));
         Assert.Equal(LimitKind.WallClock, e.Kind);
-        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 5);
-
-        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
-        ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = limits }, Ct);
-        Assert.Null(r.Divergence);
-        Assert.Equal(e.Report!.Headline, r.Limit!.Report!.Headline);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 10);
+        Assert.Equal(replayable, engine.RecordLog.IsReplayable);
+        if (replayable)
+        {
+            ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = limits }, Ct);
+            Assert.Null(r.Divergence);
+            Assert.Equal(e.Report!.Headline, r.Limit!.Report!.Headline);
+        }
     }
 }

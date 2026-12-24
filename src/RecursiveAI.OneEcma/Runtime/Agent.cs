@@ -705,6 +705,12 @@ internal sealed partial class Agent
             return;
         }
 
+        if (UnnumberedPolls)
+        {
+            PollUnnumbered();
+            return;
+        }
+
         CheckStop();
         if (_cancel.IsCancellationRequested)
         {

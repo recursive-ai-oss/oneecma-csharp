@@ -14,6 +14,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Formatting a number of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
   half a minute that `Terminate` could not end. It now takes a few seconds for a million bits, the text is charged by its length, and
   every limit ends it.
+- Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
+  limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
+  charges and replays are as before.
+- `ScriptEngine.Replay` threw an `InvalidOperationException` for some replays that went a different way from their recording; it
+  reports them in `ReplayResult.Divergence`.
 
 ## [1.6.0] - 2026-12-25
 

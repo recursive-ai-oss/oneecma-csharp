@@ -942,8 +942,9 @@ internal sealed partial class NumberFormatService
     private static void ChargeDigits(DecimalNumber x)
     {
         long digits = x.IsZero ? 0 : (long)x.Magnitude + 1;
-        if (digits > 4096 && Agent.CurrentOrNull is { } ag)
+        if (digits > BigMath.LongDigits && Agent.CurrentOrNull is { } ag)
         {
+            ag.LongConversion();
             ag.Alloc(digits * 32);
             ag.ChargeWork(digits * 4, true);
             ag.CheckInterrupts();
@@ -981,7 +982,7 @@ internal sealed partial class NumberFormatService
         Agent? agent = Agent.CurrentOrNull;
         foreach (int c in cuts)
         {
-            if ((parts.Count & 2047) == 0)
+            if (integer.Length > BigMath.LongDigits && parts.Count > 0 && (parts.Count & 2047) == 0)
             {
                 agent?.CheckInterrupts();
             }

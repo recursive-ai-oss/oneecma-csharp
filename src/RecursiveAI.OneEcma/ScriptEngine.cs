@@ -673,7 +673,7 @@ public sealed partial class ScriptEngine
             limit.Report ??= ErrorReport.ForLimit(limit);
             throw limit;
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (e is not (OperationCanceledException or ReplayDivergedException))
         {
             throw new InvalidOperationException("Internal engine error: " + e.GetType().Name + ": " + e.Message, e);
         }

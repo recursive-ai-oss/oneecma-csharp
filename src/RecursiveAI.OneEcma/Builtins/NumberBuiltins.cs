@@ -261,8 +261,9 @@ internal static partial class Builtins
         }
 
         // 2^1024 and above is Infinity, however many digits follow, so a long text is not built into a number first.
-        if (radix != 10 && (input.AsSpan(begin, i - begin).TrimStart('0').Length - 1) * Math.Log2(radix) > 1025)
+        if (radix != 10 && i - begin > BigMath.LongDigits && (input.AsSpan(begin, i - begin).TrimStart('0').Length - 1) * Math.Log2(radix) > 1025)
         {
+            Agent.CurrentOrNull?.LongConversion();
             return neg ? double.NegativeInfinity : double.PositiveInfinity;
         }
 

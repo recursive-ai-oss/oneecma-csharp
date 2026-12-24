@@ -1234,8 +1234,24 @@ internal sealed partial class Parser
             from = 2;
         }
 
-        // Source text can come from eval, so a long literal must be quick and must not outlive a deadline.
-        return BigMath.FromDigits(Agent.CurrentOrNull, text.AsSpan(from), radix, NumberConv.DigitValue);
+        // Source text can come from eval, so a long literal must be quick and must not outlive a deadline. Its polls are not numbered:
+        // a replay may parse text the recording did not (a prepared script), or the other way round.
+        ReadOnlySpan<char> digits = text.AsSpan(from);
+        if (digits.Length <= BigMath.LongDigits || Agent.CurrentOrNull is not { } ag)
+        {
+            return BigMath.FromDigits(null, digits, radix, NumberConv.DigitValue);
+        }
+
+        bool outer = ag.UnnumberedPolls;
+        ag.UnnumberedPolls = true;
+        try
+        {
+            return BigMath.FromDigits(ag, digits, radix, NumberConv.DigitValue);
+        }
+        finally
+        {
+            ag.UnnumberedPolls = outer;
+        }
     }
 
     private RegExpLiteral ParseRegExp()

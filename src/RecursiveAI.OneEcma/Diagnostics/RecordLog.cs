@@ -658,6 +658,9 @@ internal enum LogTag : byte
     /// deadline (the limit in milliseconds follows), 1 for an interrupt, 2 for a termination.
     /// </summary>
     NativeStop = 43,
+
+    /// <summary>A conversion of a long number began (see <see cref="Agent.LongConversion"/>). No payload.</summary>
+    LongConversion = 46,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -839,6 +842,7 @@ internal sealed class LogReader
                 break;
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
+            case LogTag.LongConversion: break;
             case LogTag.Stop: Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;

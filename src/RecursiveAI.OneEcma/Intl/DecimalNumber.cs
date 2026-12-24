@@ -214,8 +214,11 @@ internal readonly struct DecimalNumber
                 }
             }
 
-            BigInteger acc = BigMath.ParseDigits(s[2..], radix, NumberConv.DigitValue);
-            BigMath.ChargeDecimalConversion(acc);
+            // A short string is read without a charge or a poll, as before; ParseDigits marks, charges and polls a long one.
+            BigInteger acc = s.Length - 2 <= BigMath.LongDigits
+                ? BigMath.FromDigits(null, s[2..], radix, NumberConv.DigitValue)
+                : BigMath.ParseDigits(s[2..], radix, NumberConv.DigitValue);
+            BigMath.ChargePolledDecimalConversion(acc);
             return FromBigInteger(acc);
         }
 

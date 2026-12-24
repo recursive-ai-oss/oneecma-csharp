@@ -114,6 +114,72 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>
+    /// Set while <see cref="CheckInterrupts"/> must leave the record log's numbering of polls alone, because a replay may not make the
+    /// same ones. A limit or a stop request found then marks the log not replayable.
+    /// </summary>
+    internal bool UnnumberedPolls;
+
+    private void PollUnnumbered()
+    {
+        if (Recorder is { Replaying: true })
+        {
+            return;
+        }
+
+        const string Reason = "a limit or a stop request ended the reading of a long BigInt literal";
+        int s = Volatile.Read(ref _stopRequest);
+        if (s != 0)
+        {
+            if (s == 1)
+            {
+                Interlocked.CompareExchange(ref _stopRequest, 0, 1);
+            }
+
+            Recorder?.Log.MarkNotReplayable(Reason);
+            throw Stopped(s == 2);
+        }
+
+        if (_cancel.IsCancellationRequested)
+        {
+            throw Limit(LimitKind.Cancelled, "Execution was cancelled");
+        }
+
+        if (_deadline > 0 && PollClock() > _deadline)
+        {
+            Recorder?.Log.MarkNotReplayable(Reason);
+            throw WallClockLimit(_wallClockMs ?? Limits.WallClockMs);
+        }
+    }
+
+    /// <summary>
+    /// Called before a conversion of more than <see cref="BigMath.LongDigits"/> digits, whose charges and polls earlier versions did
+    /// not make. The log gets a mark, and a replay that does not find it says so instead of going on to a different result.
+    /// </summary>
+    internal void LongConversion()
+    {
+        // Not in diagnostics, nor in host code outside an operation: a replay does not run those.
+        if (Recorder is not { InHostFn: false } rec || _describingLimit > 0 || Observing > 0)
+        {
+            return;
+        }
+
+        if (rec.Reader is not { } reader)
+        {
+            rec.Log.Tag(LogTag.LongConversion);
+        }
+        else if (reader.HasMore && reader.Peek == LogTag.LongConversion)
+        {
+            reader.Tag();
+        }
+        else
+        {
+            rec.Divergence ??= "the recording was made by an earlier version, which converted numbers of more than "
+                + BigMath.LongDigits.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " digits differently";
+            throw new ReplayDivergedException(rec.Divergence);
+        }
+    }
+
     private JsLimitException Stopped(bool terminated) => Limit(LimitKind.Terminated, terminated ? "Execution was terminated by the host" : "Execution was interrupted by the host");
 
     private void LogNativeStop(int kind, double ms)
