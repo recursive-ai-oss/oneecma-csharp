@@ -367,6 +367,54 @@ public sealed class HostBufferTests
         Assert.True(JsRealm.IsDetached(buffer));
     }
 
+    private static void DefineKeyed(ScriptEngine e)
+        => e.DefineGlobalFunction("keyed", 0, (_, _) =>
+        {
+            JsObject buffer = e.MainRealm.NewArrayBuffer(new byte[] { 1, 2 }, 4);
+            JsRealm.SetDetachKey(buffer, JsValue.FromString("owner"));
+            return JsValue.FromObject(buffer);
+        });
+
+    [Theory]
+    [InlineData("transfer")]
+    [InlineData("transferToFixedLength")]
+    public void ScriptCannotTransferABufferWithADetachKey(string method)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = DefineKeyed });
+        JsException e = Assert.Throws<JsException>(() => engine.Evaluate("keyed()." + method + "()", "t.js", Ct));
+        Assert.StartsWith("TypeError: ArrayBuffer is not detachable and could not be cloned.", e.Message, StringComparison.Ordinal);
+        string report = e.Report!.ToString();
+        Assert.Contains("set a detach key", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("explanation unavailable", report, StringComparison.Ordinal);
+
+        // The buffer keeps its bytes and stays attached; a copy is still allowed.
+        const string Script = "const b = keyed(); let n; try { b.METHOD(1); } catch (x) { n = x.name; } [n, b.detached, b.byteLength, new Uint8Array(b).join(' '), b.slice().byteLength].join()";
+        Assert.Equal("TypeError,false,2,1 2,2", Show(engine, engine.Evaluate("{" + Script.Replace("METHOD", method, StringComparison.Ordinal) + "}", "t.js", Ct)));
+
+        // ECMA-262 25.1.3.3: the length is converted and the detached check made before the key; allocation comes after it.
+        const string Order = """
+            const c = keyed(), seen = [];
+            const t = (v) => { try { c.METHOD(v); seen.push('moved'); } catch (x) { seen.push(x.name + (x.message.includes('detached ArrayBuffer') ? ' detached' : '')); } };
+            t({ valueOf() { seen.push('valueOf'); return 1; } });
+            t(-1);
+            t(2 ** 40);
+            seen.join()
+            """;
+        Assert.Equal("valueOf,TypeError,RangeError,TypeError", Show(engine, engine.Evaluate("{" + Order.Replace("METHOD", method, StringComparison.Ordinal) + "}", "t.js", Ct)));
+
+        JsObject gone = engine.Evaluate("globalThis.d = keyed()", "t.js", Ct).AsObject!;
+        engine.MainRealm.Detach(gone, JsValue.FromString("owner"));
+        e = Assert.Throws<JsException>(() => engine.Evaluate("d." + method + "()", "t.js", Ct));
+        Assert.Contains("on a detached ArrayBuffer", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheTest262HostCannotDetachABufferWithADetachKey()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { InstallTest262Host = true, Configure = DefineKeyed });
+        Assert.Equal("TypeError,false", Show(engine, engine.Evaluate("const b = keyed(); let n; try { $262.detachArrayBuffer(b); } catch (x) { n = x.name; } [n, b.detached].join()", "t.js", Ct)));
+    }
+
     [Fact]
     public void ADetachByAHostFunctionReplaysAndScriptTransferStillWorks()
     {

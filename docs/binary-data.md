@@ -51,6 +51,7 @@ Recorded by running Node v24.22.1 (full ICU) on each script; the engine produces
 | `new ArrayBuffer(1, {maxByteLength: 0})` | `RangeError: Invalid array buffer max length` |
 | `ArrayBuffer.prototype.slice.call({})` | `TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<Object>` |
 | `buffer.transfer(); buffer.slice()` | `TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer` |
+| `buffer.transfer()` on a buffer with a detach key (Node: a `WebAssembly.Memory`'s) | `TypeError: ArrayBuffer is not detachable and could not be cloned.` |
 | `rab.resize(3)` above `maxByteLength` | `RangeError: ArrayBuffer.prototype.resize: Invalid length parameter` |
 | `sab.grow(3)` above `maxByteLength` | `RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter` |
 | `new Uint8Array(-1)` | `RangeError: Invalid typed array length: -1` |
