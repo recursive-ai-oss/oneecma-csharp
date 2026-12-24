@@ -15,7 +15,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
 - **Promises make less garbage.** The resolving functions of a promise share one small object instead of closures of their own, and resolving a promise with a value that is no thenable allocates nothing.
-- **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the lists of finished frames and scopes start short, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
+- **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
 - **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.
 - **Syntax errors in minified code allocate far less.** Explaining one no longer copies the line it is on, which there is the whole file. Reports are unchanged.
 - **Spread, rest, `Object.assign`, `join` and new collections allocate less.**
@@ -39,6 +39,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **Writing `prototype` on an object that inherits from a function whose own `prototype` was not used yet (`Object.create(function () {}).prototype = 1`) no longer fails with an internal error.**
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
 - **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**
 - **Writing `-0` as a string key of a typed array (`a["-0"] = 1`) no longer stores into element 0**; the key names no element (ECMA-262 10.4.5).
