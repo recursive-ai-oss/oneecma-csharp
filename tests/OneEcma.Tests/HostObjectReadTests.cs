@@ -76,4 +76,35 @@ public sealed class HostObjectReadTests
             Assert.Equal("1,,undefined,7,1,number,8,2,number,1,,undefined", result);
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASiteThatReadGlobalPropertiesSeesEachNewDefinition(bool windowProxy)
+    {
+        JsRealm realm = Window(windowProxy);
+        realm.Evaluate(
+            "var me = this; function define(d) { Object.defineProperty(me, 'x', Object.assign({ configurable: true, enumerable: true }, d)); }" +
+            " function read() { return String([x, me.x, globalThis.x]); }", "setup.js", Ct);
+        string Read(string change) => realm.Engine.ToDisplayString(realm.Evaluate(change + "; read(); read()", "t.js", Ct));
+
+        Assert.Equal("1,1,1", Read("define({ value: 1, writable: true })"));
+        Assert.Equal("2,2,2", Read("x = 2"));
+        Assert.Equal("3,3,3", Read("define({ get() { return 3 } })"));
+        Assert.Equal("4,4,4", Read("define({ get() { return 4 } })"));
+        Assert.Equal(",,", Read("define({ get: undefined, set(v) {} })"));
+        Assert.Equal("5,5,5", Read("define({ value: 5 })"));
+        Assert.Equal("6,5,5", Read("let x = 6"));
+    }
+
+    [Fact]
+    public void ASiteReadsEachObjectsOwnAccessor()
+    {
+        JsRealm realm = Window(windowProxy: false);
+        string result = realm.Engine.ToDisplayString(realm.Evaluate(
+            "var nodes = [1, 2, 3].map(i => Object.defineProperty(node(), 'own', { get() { return i }, configurable: true }));" +
+            " var out = []; function read() { for (var n of nodes) out.push(n.own); } read(); read();" +
+            " Object.defineProperty(nodes[1], 'own', { value: 9 }); read(); delete nodes[0].own; read(); out.join('')", "t.js", Ct));
+        Assert.Equal("123123193" + "93", result.Replace("undefined", string.Empty, StringComparison.Ordinal));
+    }
 }
