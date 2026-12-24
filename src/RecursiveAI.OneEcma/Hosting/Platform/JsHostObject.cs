@@ -44,7 +44,7 @@ public sealed class JsBrand
 
 /// <summary>
 /// An object that stands for a .NET object in script: a platform object when it has a <see cref="Brand"/>. Script reads and writes reach the
-/// target only through the members its prototype exposes. Created by <see cref="JsRealm.NewHostObject"/> or <see cref="JsInterface.NewObject"/>.
+/// target only through the members its prototype exposes. Created by <see cref="JsRealm.NewHostObject"/> or <see cref="JsInterface.NewObject(object, JsObject?)"/>.
 /// </summary>
 public class JsHostObject : JsObject
 {

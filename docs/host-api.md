@@ -649,6 +649,29 @@ the types are `JsBrand`, `JsHostObject`, `JsInterface`, `JsInterfaceDefinition`,
 and the members of `JsRealm` and `ScriptEngine` listed at the end. `tests/OneEcma.Tests/MiniDom/MiniDom.cs` is a complete example built only on
 these (nodes, elements, a NodeList, an HTMLCollection, a dataset, custom elements, a Window global); read it with this section.
 
+### Keeping wrappers yourself
+
+A realm remembers the wrapper of each target in a weak table. A host with very many objects (a DOM with a node for every element) may keep the
+wrapper itself, in a field of the node, and save the table entry: `iface.NewObject(node, newTarget, remember: false)`. The default is to remember.
+The object behaves the same in script; what changes is that the engine holds no link from the target to it, so this becomes the host's job:
+
+- **One object per target.** Look at what you kept before you create. Wherever the target goes back to script (a result, an argument of a
+  callback, an event's `target`), pass that object. `TryGetWrapper` returns false, `GetWrapper` runs its factory on every call (so the factory must
+  return the kept object) and `Wrap` knows nothing of it.
+- **One per realm.** Key what you keep by `JsRealm` if several realms see the same targets and each needs its own prototype chain, as the table
+  does. Sharing one object between realms is now your choice.
+- **Replay.** A replay runs your members again in another engine, and reports are explained by a replay. It needs its own wrappers: keyed by
+  `JsRealm`, or kept on a model that `Configure` builds anew. A wrapper of the recording engine handed to the replay makes it differ or diverge.
+  Keep and create the same way in both, so that `===` answers alike.
+- **Lifetime.** Keep the object as long as script could see it again: added properties live on it, and a weak reference would lose them. A wrapper
+  keeps its realm, and with it the engine, alive. So drop what you keep for a realm when you release it, and for targets that outlive the engine
+  when you are done with it: `ReleaseRealm` and `ReleaseWrappers` cannot reach what you hold.
+
+`Wrap` of an installed `[JsExport]` type would make a second object for a target it cannot find, so the two do not mix in one realm: `NewObject` with
+`remember: false` for a target of an installed type, and `Install` of a type that covers such a target, throw `InvalidOperationException`. A realm
+that does not have the type installed refuses to `Wrap` it, as before, and another realm that does makes its own object, as for any target.
+Structured cloning, the conversion of arguments (`TryGetTarget<T>`, `RequireInstance`), error reports and the memory limit do not use the table.
+
 ### Brands and interfaces
 
 ```csharp
@@ -925,7 +948,7 @@ the inherited one. Each interface shares one function object per realm among its
 Realms share one thread, one job queue and one set of limits, and values cross freely. A brand is realm-independent, so a method of one realm works
 on another realm's objects and a `TypeError` is thrown in the realm of the function. Each `JsRealm` has its own wrapper cache: `realm.GetWrapper(target,
 create)` returns the platform object that stands for a .NET object in that realm, creating it with the realm's interface the first time, so one .NET
-object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache). The
+object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache; see *Keeping wrappers yourself*). The
 host owns the policy (which realm sees which object, access checks between them). `realm.RealmOf(function)` is GetFunctionRealm for `new.target`.
 
 ### WindowProxy
