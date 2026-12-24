@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Spread, rest, `Object.assign`, `join` and new collections allocate less.**
+- **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.
 - **Closures, environments, Maps and Sets take less memory.**
 - **Objects, arrays, functions and small maps and sets take less memory.**
