@@ -652,10 +652,12 @@ public sealed partial class ScriptEngine
         }
         catch (JsLimitException e) when (e.Kind == LimitKind.Cancelled)
         {
+            _agent.NoteRunEndedByLimit();
             throw new OperationCanceledException(e.Message, e, token);
         }
         catch (JsLimitException e)
         {
+            _agent.NoteRunEndedByLimit();
             if (e.Kind == LimitKind.Terminated)
             {
                 // The killed run's pending jobs must not resume the runaway chain at the next checkpoint.
@@ -668,6 +670,7 @@ public sealed partial class ScriptEngine
         catch (OutOfMemoryException)
         {
             // An allocation no charge covered failed: the run ends as a memory limit, with a report, as any other.
+            _agent.NoteRunEndedByLimit();
             JsLimitException limit = _agent.MemoryExhausted();
             limit.Report ??= ErrorReport.ForLimit(limit);
             throw limit;

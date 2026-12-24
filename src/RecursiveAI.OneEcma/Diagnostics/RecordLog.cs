@@ -670,6 +670,9 @@ internal enum LogTag : byte
     /// deadline (the limit in milliseconds follows), 1 for an interrupt, 2 for a termination.
     /// </summary>
     NativeStop = 43,
+
+    /// <summary>The host charged or gave back budget: a byte (0 steps, 1 memory, 2 memory given back) and the amount.</summary>
+    HostCharge = 45,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -852,6 +855,7 @@ internal sealed class LogReader
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
             case LogTag.Stop: Varint(); break;
+            case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;
             case LogTag.Config: Next(); break;
@@ -954,6 +958,7 @@ internal sealed class LogReader
             case 6: Varint(); break;
             case 7: break;
             case 8: Varint(); break;
+            case Recorder.LimitOutcome: Next(); Str(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }

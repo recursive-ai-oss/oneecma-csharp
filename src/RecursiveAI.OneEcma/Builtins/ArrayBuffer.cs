@@ -105,14 +105,18 @@ internal sealed class JsArrayBuffer : JsObject
         new(proto, block.Bytes) { MaxByteLength = maxByteLength, Shared = true, Block = block };
 
     /// <summary>A fixed-length %ArrayBuffer% over bytes the host already holds; the block is charged but not copied.</summary>
-    internal static JsArrayBuffer Adopt(JsObject proto, byte[] bytes)
+    internal static JsArrayBuffer Adopt(JsObject proto, byte[] bytes, bool charge = true)
     {
         if (bytes.Length > MaxBlockBytes)
         {
             throw Errors.Range("Array buffer allocation failed");
         }
 
-        Agent.Current.Alloc(bytes.Length);
+        if (charge)
+        {
+            Agent.Current.Alloc(bytes.Length);
+        }
+
         return new JsArrayBuffer(proto, bytes) { HostMade = true };
     }
 

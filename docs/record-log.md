@@ -47,8 +47,9 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `BudgetEnd` (37) | the innermost open budget closed | none |
 | `Deadline` (38) | the wall clock ran out inside a budget | the number of the deadline poll (varint), the limit in ms (double) |
 | `Refused` (42) | an object guard (`JsRealm.GuardObject`) refused a change | the number of the question (varint, the first of the engine is 1), then what it threw (below) |
+| `HostCharge` (45) | the host charged or gave back budget (`ChargeSteps`, `ChargeMemory`, `ReleaseMemory`) | a byte (0 steps, 1 memory, 2 memory given back), the amount (varint) |
 
-Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
+Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only), 10 a resource limit ended the host task (the limit kind as a byte, then the message; `Settle` only): the replay throws it there.
 
 ### Member names
 
@@ -158,6 +159,8 @@ number (varint); byte 0 and the built-in error type name, or byte 1, the prototy
 none); property count; then per own property its name, attribute byte and value.
 
 ### Budgets
+
+A host's own charge is an event of its own, written before it is applied, between entry calls or among the events of the host function that made it. A replay that does not run that function makes the charge where the event stands; one that does checks the function's charge against it. A host function in which a charge failed runs again if it returns at all, since it must have caught the limit.
 
 A budget opened between entry calls brackets the events of those calls with `Budget` and `BudgetEnd`; a replay opens and closes it at the same points, so fuel and allocation limits are reached at the same instruction. A budget opened by a host function is written inside that call's events, and the function runs again in a replay (outcome 3), like one whose result is not data.
 

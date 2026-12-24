@@ -383,11 +383,17 @@ internal static class HostCalls
             return RunAgain(rec, fn, member, t, a, callId, site.Live);
         }
 
-        // Operations the host made on script objects come before the host call's own entry. They run here, in order, because the host
+        // Operations the host made on script objects, and its charges to the budget, come before the host call's own entry. They run here, in order, because the host
         // function itself is not executed; each may call further host functions, which read their own events.
         JsException? lastThrown = null;
-        while (rec.Reader!.Peek == LogTag.Callback)
+        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge)
         {
+            if (rec.Reader.Peek == LogTag.HostCharge)
+            {
+                rec.Engine!.ReplayCharge(rec.Reader);
+                continue;
+            }
+
             rec.Reader.Tag();
             lastThrown = rec.RunNestedOp();
         }
