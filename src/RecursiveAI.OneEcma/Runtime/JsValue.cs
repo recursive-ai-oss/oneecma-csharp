@@ -71,25 +71,6 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     internal int Payload => (int)_bits;
 
     /// <summary>
-    /// Sets every slot to undefined. Frames and environments are a few slots long, where a loop in line costs less than the
-    /// call of <see cref="Array.Clear(Array)"/>. Storing the default value needs no write barrier.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void ClearShort(JsValue[] slots)
-    {
-        if (slots.Length > 24)
-        {
-            Array.Clear(slots);
-            return;
-        }
-
-        for (int i = 0; i < slots.Length; i++)
-        {
-            slots[i] = default;
-        }
-    }
-
-    /// <summary>
     /// <c>to = value</c>, without the garbage collector's write barrier when the value has no reference: the branch lets
     /// the JIT see that what it writes is null.
     /// </summary>
