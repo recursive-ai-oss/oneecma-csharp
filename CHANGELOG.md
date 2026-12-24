@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the lists of finished frames and scopes start short, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
 - **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.
 - **Syntax errors in minified code allocate far less.** Explaining one no longer copies the line it is on, which there is the whole file. Reports are unchanged.
 - **Spread, rest, `Object.assign`, `join` and new collections allocate less.**

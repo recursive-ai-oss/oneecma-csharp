@@ -2062,7 +2062,8 @@ internal static partial class Vm
         bool hasProto = code.IsGenerator || (code.Kind == FunctionKind.Normal && !code.IsAsync);
         // Only a plain function gets the deferred prototype; generators fill the slot at once below.
         var fn = code.Kind == FunctionKind.Arrow ? new ScriptFunction(r, code, f.Env, proto)
-            : new ScriptFunction(r, code, f.Env, proto, hasProto, lazyPrototype: hasProto && !code.IsGenerator);
+            : hasProto && !code.IsGenerator ? new ScriptFunction(r, code, f.Env, proto, code.PlainSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name), default])
+            : new ScriptFunction(r, code, f.Env, proto, hasProto);
         if (code.UsesOuterThis)
         {
             fn.OuterThis = f.DetachContext();

@@ -189,7 +189,7 @@ public class JsObject
         _traits = SharedSlots;
     }
 
-    private void OwnSlots()
+    private protected void OwnSlots()
     {
         if ((_traits & SharedSlots) != 0)
         {
