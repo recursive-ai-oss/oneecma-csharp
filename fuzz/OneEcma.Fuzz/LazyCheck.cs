@@ -51,7 +51,8 @@ internal static class LazyCheck
                 throw new InvalidOperationException($"{x.Kind} at {x.Start} differs from {y.Kind} at {y.Start}");
             }
 
-            if ((x is Expression e && e.IsParenthesized != ((Expression)y).IsParenthesized)
+            // Parentheses are around the node the first parse kept, not part of the text parsed again.
+            if ((x is Expression e && e.IsParenthesized != ((Expression)pair.Lazy).IsParenthesized)
                 || (x is FunctionDeclaration d && d.IsAnnexBHoisted != ((FunctionDeclaration)y).IsAnnexBHoisted))
             {
                 throw new InvalidOperationException($"a flag of {x.Kind} at {x.Start} differs");
