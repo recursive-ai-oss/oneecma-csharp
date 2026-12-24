@@ -859,6 +859,10 @@ public sealed partial class JsRealm
     /// <summary>Installs an exported .NET type: creates its constructor and prototype, defines the class as a global, and returns its prototype. Does nothing if already installed here.</summary>
     /// <param name="type">The type, from a generated binding's <c>JsType</c> field.</param>
     /// <returns>The prototype object of the type's instances (the constructor object for a static class).</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A platform object for a target of this type was made in this realm with <c>remember: false</c>
+    /// (<see cref="JsInterface.NewObject(object, JsObject?, bool)"/>).
+    /// </exception>
     public JsObject Install(JsHostType type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -866,6 +870,8 @@ public sealed partial class JsRealm
         {
             return st.Prototype;
         }
+
+        RequireNoneUnremembered(type.ClrType);
 
         // Register before running the installer so types that refer to each other do not recurse.
         st = new JsHostTypeState();
