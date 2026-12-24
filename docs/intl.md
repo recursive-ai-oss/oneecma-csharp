@@ -46,6 +46,7 @@ The corpus in `testdata/intl/*.jsonl` is recorded from Node v24.22.1 (ICU 78.3, 
 
 Deviations, with the rule followed:
 
+- **Plural forms under an exponent**: unit and currency names follow the whole value, and a scientific or engineering exponent is also the `c`/`e` operand. Below a negative exponent French and Portuguese rules match both "one" and "many"; "many" is taken, as the reference does (`5E-1 bits`). Under compact notation the operands are those of the displayed digits (UTS #35), where the reference sometimes chooses by the unrounded value (`ru` 1001 as `1 тыс. день`, `es` 999999 selecting "other").
 - **Huge values (`1e21`)**: ICU overflows the plural operands, so PluralRules and the RelativeTimeFormat plural choice differ; the CLDR rules on the exact value are followed.
 - **DisplayNames code canonicalization**: ECMA-402 canonicalizes region and script codes and calendar aliases before lookup (`us` is `US`); Node returns its input spelling or no name.
 - **Range with a currency code**: Node shifts the source labels of the code prefix; the specification's shared/start/end labels are kept.
