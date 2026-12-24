@@ -74,8 +74,9 @@ public abstract class JsLegacyPlatformHandler
     public virtual void SetIndexed(JsHostObject self, uint index, JsValue value, bool creating) => throw new NotSupportedException("The interface has no indexed property setter.");
 
     /// <summary>
-    /// The named property getter. Returns false when <paramref name="name"/> is not a supported property name. The engine calls it before it decides
-    /// whether the name is visible (3.9.7), so it must have no side effects.
+    /// The named property getter. Returns false when <paramref name="name"/> is not a supported property name. The engine does not call it for a name the
+    /// object or its prototype chain plainly has and so hides (3.9.7). It may call it before it knows whether the name is visible, so it
+    /// must have no side effects.
     /// </summary>
     /// <param name="self">The object.</param>
     /// <param name="name">The property name (never an array index when the interface supports indexed properties).</param>
@@ -134,7 +135,11 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
         // Named properties can shadow or be shadowed by identifier-named properties, so such a site must not cache a slot.
         // Indexed-only objects behave like ordinary objects for every identifier-named property.
-        OverridesGet = _named;
+        if (_named)
+        {
+            ReadsApart();
+        }
+
         OverridesSet = true;
     }
 
@@ -237,6 +242,74 @@ internal sealed class JsLegacyHostObject : JsHostObject
     }
 
     // ---- Web IDL 3.9.7 ---------------------------------------------------------------------------------
+
+    private enum NameSight
+    {
+        /// <summary>The object or an object below plainly has the name: a named property would not show.</summary>
+        Hidden,
+
+        /// <summary>Nothing hides the name: a named property shows if the name is supported.</summary>
+        Visible,
+
+        /// <summary>Only the named property visibility algorithm, run for a supported name, can tell.</summary>
+        Unknown,
+    }
+
+    /// <summary>
+    /// Steps 2 to 5 of the visibility algorithm (3.9.7), taken before step 1 where no script can see the order: a name such as
+    /// <c>length</c> or <c>item</c> that the interface has then costs no call of the named getter, which may search the whole
+    /// collection. Only objects that answer for themselves are asked. Past any other one, such as a proxy, whose traps would
+    /// show that they were asked for a name that is not supported, the answer is <see cref="NameSight.Unknown"/>.
+    /// </summary>
+    private NameSight LookFirst(string name)
+    {
+        if (base.GetOwnProperty(name, out _))
+        {
+            return NameSight.Hidden;
+        }
+
+        if (_override)
+        {
+            return NameSight.Visible;
+        }
+
+        Agent? agent = Agent.CurrentOrNull;
+        for (JsObject? p = GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
+        {
+            Step(agent);
+            if (p is JsNamedPropertiesObject)
+            {
+                continue;
+            }
+
+            if (p.OverridesGet)
+            {
+                return NameSight.Unknown;
+            }
+
+            if (p.GetOwnProperty(name, out _))
+            {
+                return NameSight.Hidden;
+            }
+        }
+
+        return NameSight.Visible;
+    }
+
+    /// <summary>The named property getter for a name that shows on this object (3.9.7); the getter is not called for a name plainly hidden.</summary>
+    private bool TryVisibleNamed(string name, out JsValue value)
+    {
+        value = default;
+        NameSight sight = LookFirst(name);
+        return sight != NameSight.Hidden && TryNamed(name, out value) && (sight == NameSight.Visible || NamedVisible(name));
+    }
+
+    /// <summary><see cref="TryVisibleNamed"/> for a caller that needs no value.</summary>
+    private bool VisibleName(string name)
+    {
+        NameSight sight = LookFirst(name);
+        return sight != NameSight.Hidden && SupportedName(name) && (sight == NameSight.Visible || NamedVisible(name));
+    }
 
     /// <summary>The named property visibility algorithm (3.9.7), for a name already known to be supported.</summary>
     private bool NamedVisible(string name)
@@ -372,7 +445,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
                 ignoreNamed = true;
             }
 
-            if (_named && !ignoreNamed && TryNamed(s, out JsValue nv) && NamedVisible(s))
+            if (_named && !ignoreNamed && TryVisibleNamed(s, out JsValue nv))
             {
                 PropFlags f = PropFlags.Configurable | (Handler.UnenumerableNamed ? 0 : PropFlags.Enumerable) | (Handler.HasNamedSetter ? PropFlags.Writable : 0);
                 desc = PropertyDescriptor.Data(nv, f);
@@ -401,7 +474,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
                 return base.TryGetOwn(key, receiver, out value);
             }
 
-            if (_named && TryNamed(s, out value) && NamedVisible(s))
+            if (_named && TryVisibleNamed(s, out value))
             {
                 return true;
             }
@@ -549,7 +622,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
                 return !Handler.IsSupportedIndex(this, index);
             }
 
-            if (_named && !_global && SupportedName(s) && NamedVisible(s))
+            if (_named && !_global && VisibleName(s))
             {
                 if (!Handler.HasNamedDeleter)
                 {
@@ -627,7 +700,7 @@ internal sealed class JsNamedPropertiesObject : JsObject
         _handler = handler;
         _realm = realm;
         _className = interfaceName + "Properties";
-        OverridesGet = true;
+        ReadsApart();
     }
 
     internal override string ClassName => _className;

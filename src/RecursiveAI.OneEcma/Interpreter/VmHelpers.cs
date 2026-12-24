@@ -1018,36 +1018,58 @@ internal static partial class Vm
         return getter is null ? default : getter.Call(receiver, default);
     }
 
+    /// <summary>
+    /// A read the site's newest entry does not answer. The other shapes the site remembers are looked at here, apart from the rest,
+    /// so that a site that sees a few shapes pays for a small method and not for the large one.
+    /// </summary>
     private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
-        // An array's length is not in its shape, so no cache entry can answer for it.
+        if (c.Others is { } others && !obj.OverridesGet)
+        {
+            Shape shape = obj.Shape;
+            for (int i = 0; i < others.Length; i++)
+            {
+                ref PropHit other = ref others[i];
+                if (ReferenceEquals(other.Shape, shape))
+                {
+                    JsObject? holder = other.Holder;
+                    if (holder is null)
+                    {
+                        return obj.Slots[other.Slot];
+                    }
+
+                    if (ReferenceEquals(holder.Shape, other.HolderShape))
+                    {
+                        return holder.Slots[other.Slot];
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return GetPropMiss(ag, obj, receiver, name, c);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
+    {
+        // A shape does not list everything an object has: an array's length, the indices of arrays, String objects and platform
+        // collections, and the mapped values of an arguments object are held elsewhere. An object that shares a shape with one of
+        // these must never put an answer for such a name in the cache, where it would be given without a look at the object.
         if (obj is JsArray array && name == "length")
         {
             return JsValue.FromNumber(array.Length);
         }
 
+        if (name.Length > 0 && name[0] is >= '0' and <= '9')
+        {
+            return obj.Get(new PropertyKey(name), receiver);
+        }
+
         if (!obj.OverridesGet)
         {
             Shape shape = obj.Shape;
-            if (c.Others is { } others)
-            {
-                foreach (ref readonly PropHit other in others.AsSpan())
-                {
-                    if (ReferenceEquals(other.Shape, shape))
-                    {
-                        if (other.Holder is null)
-                        {
-                            return obj.Slots[other.Slot];
-                        }
-
-                        if (ReferenceEquals(other.Holder.Shape, other.HolderShape))
-                        {
-                            return other.Holder.Slots[other.Slot];
-                        }
-                    }
-                }
-            }
-
             for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
             {
                 if (hit.Valid(shape))
@@ -1078,7 +1100,8 @@ internal static partial class Vm
             {
                 // A dictionary receiver grows without changing identity, so only an ordinary one can use the one-step form.
                 shape = obj.Shape;
-                if (!shape.IsDictionary && shape.Proto is { OverridesGet: false } p && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
+                // A "length" found on a prototype would answer for an array of the same shape, so only a checked walk may remember it.
+                if (name != "length" && !shape.IsDictionary && shape.Proto is { OverridesGet: false } p && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
                 {
                     c.Fill(shape, ps, p, p.Shape);
                     return p.Slots[ps];
@@ -1181,12 +1204,13 @@ internal static partial class Vm
 
     private static void SetPropSlow(JsObject obj, string name, JsValue v, PropCache c, bool strict)
     {
-        Shape shape = obj.Shape;
         if (c.Others is { } others)
         {
-            foreach (ref readonly PropHit other in others.AsSpan())
+            Shape current = obj.Shape;
+            for (int i = 0; i < others.Length; i++)
             {
-                if (ReferenceEquals(other.Shape, shape))
+                ref PropHit other = ref others[i];
+                if (ReferenceEquals(other.Shape, current))
                 {
                     JsValue.Copy(ref obj.Slots[other.Slot], v);
                     return;
@@ -1194,6 +1218,13 @@ internal static partial class Vm
             }
         }
 
+        SetPropMiss(obj, name, v, c, strict);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void SetPropMiss(JsObject obj, string name, JsValue v, PropCache c, bool strict)
+    {
+        Shape shape = obj.Shape;
         for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
         {
             if (hit.Own || !hit.Valid(shape))
@@ -1203,6 +1234,12 @@ internal static partial class Vm
 
             if (hit.IsAccessor)
             {
+                // An array has its own length, whatever a setter its shape would let through says.
+                if (obj is JsArray && name == "length")
+                {
+                    break;
+                }
+
                 if (((AccessorPair)hit.Holder!.Slots[hit.Slot].Ref!).Setter is { } setter)
                 {
                     setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
@@ -1222,7 +1259,8 @@ internal static partial class Vm
         int slot = shape.Lookup(key, out PropFlags fl);
         if (slot >= 0)
         {
-            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
+            // An error's stack may still be waiting to be formatted: only its own [[Set]] knows that a write ends that.
+            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable && obj is not JsError)
             {
                 c.Fill(obj.Shape, slot, null, null);
                 JsValue.Copy(ref obj.Slots[slot], v);
@@ -1270,7 +1308,9 @@ internal static partial class Vm
                 continue;
             }
 
-            if ((fl & PropFlags.Accessor) == 0 || ((AccessorPair)p.Slots[slot].Ref!).Setter is not { } setter)
+            // A function's "prototype" that is not created yet is marked as an accessor with no pair in its slot: the general
+            // path creates it and finds the data property it is.
+            if ((fl & PropFlags.Accessor) == 0 || p.Slots[slot].Ref is not AccessorPair { Setter: { } setter })
             {
                 return false;
             }
@@ -1324,7 +1364,7 @@ internal static partial class Vm
     /// </summary>
     internal static bool TrySetOrdinary(JsObject obj, PropertyKey key, JsValue v)
     {
-        if (obj.SlowWrite || !obj.IsPlainStorage)
+        if (obj.SlowWrite || !obj.IsPlainStorage || obj is JsError)
         {
             return false;
         }
@@ -1359,6 +1399,25 @@ internal static partial class Vm
         }
 
         value = default;
+        return false;
+    }
+
+    /// <summary>charCodeAt on a string or rope with an index in range.</summary>
+    internal static bool TryCharCode(object? text, double index, out char code)
+    {
+        if (text is string s && index >= 0 && index < s.Length)
+        {
+            code = s[(int)index];
+            return true;
+        }
+
+        if (text is Rope rope && index >= 0 && index < rope.Length)
+        {
+            code = rope.CharAt((int)index);
+            return true;
+        }
+
+        code = default;
         return false;
     }
 
@@ -1406,6 +1465,14 @@ internal static partial class Vm
                 if (i == d && i < (uint)s.Length)
                 {
                     return JsValue.FromString(Ops.CharStr(s[(int)i]));
+                }
+            }
+            else if (o.Ref is Rope rope)
+            {
+                uint i = (uint)d;
+                if (i == d && i < (uint)rope.Length)
+                {
+                    return JsValue.FromString(Ops.CharStr(rope.CharAt((int)i)));
                 }
             }
         }
@@ -2035,7 +2102,8 @@ internal static partial class Vm
         bool hasProto = code.IsGenerator || (code.Kind == FunctionKind.Normal && !code.IsAsync);
         // Only a plain function gets the deferred prototype; generators fill the slot at once below.
         var fn = code.Kind == FunctionKind.Arrow ? new ScriptFunction(r, code, f.Env, proto)
-            : new ScriptFunction(r, code, f.Env, proto, hasProto, lazyPrototype: hasProto && !code.IsGenerator);
+            : hasProto && !code.IsGenerator ? new ScriptFunction(r, code, f.Env, proto, code.PlainSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name), default])
+            : new ScriptFunction(r, code, f.Env, proto, hasProto);
         if (code.UsesOuterThis)
         {
             fn.OuterThis = f.DetachContext();

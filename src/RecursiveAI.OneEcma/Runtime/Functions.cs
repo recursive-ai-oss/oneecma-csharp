@@ -210,15 +210,27 @@ internal sealed class ScriptFunction : JsFunction
         return JsValue.Null;
     }
 
-    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false, bool lazyPrototype = false)
-        : base(realm.FunctionShape(proto, withPrototype ? (lazyPrototype ? 3 : readOnlyPrototype ? 2 : 1) : 0), realm)
+    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false)
+        : base(realm.FunctionShape(proto, withPrototype ? (readOnlyPrototype ? 2 : 1) : 0), realm)
     {
-        Lazy = withPrototype && lazyPrototype;
         Code = code;
         Env = env;
         Created();
         Slots[0] = JsValue.FromNumber(code.Length);
         Slots[1] = JsValue.FromString(code.Name);
+    }
+
+    /// <summary>
+    /// A plain function whose <c>prototype</c> is still to be made. Until it is, every closure of one code holds the same three values,
+    /// so <paramref name="shared"/> is one array for all of them, as for arrow functions; see <see cref="Realize"/>.
+    /// </summary>
+    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, JsValue[] shared)
+        : base(realm.FunctionShape(proto, 3), shared, realm)
+    {
+        Lazy = true;
+        Code = code;
+        Env = env;
+        Created();
     }
 
     /// <summary>
@@ -267,6 +279,7 @@ internal sealed class ScriptFunction : JsFunction
         var p = new JsObject(Realm.ObjectPrototype);
         p.AddProperty("constructor", JsValue.FromObject(this), PropFlags.Hidden);
         Shape = Realm.FunctionShape(Shape.Proto!, 1);
+        OwnSlots();
         Slots[2] = JsValue.FromObject(p);
     }
 
@@ -445,7 +458,7 @@ internal sealed class JsError : JsObject
     internal JsError(JsObject? proto)
         : base(proto)
     {
-        OverridesGet = true;
+        ReadsApart();
     }
 
     private static bool IsStack(PropertyKey key) => key.String == "stack";
@@ -513,6 +526,18 @@ internal sealed class JsError : JsObject
         }
 
         return base.Set(key, value, receiver);
+    }
+
+    internal override bool Delete(PropertyKey key)
+    {
+        bool deleted = base.Delete(key);
+        if (deleted && StackPending && IsStack(key))
+        {
+            // A stack added again after this is the script's own value, not one to format over.
+            StackPending = false;
+        }
+
+        return deleted;
     }
 
     internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)

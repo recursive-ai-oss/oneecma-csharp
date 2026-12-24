@@ -280,6 +280,16 @@ public sealed class PlatformObjectTests
         IsTrue("(all.main = 1, all.main === x)");
     }
 
+    // A site that learnt a prototype's property from an ordinary object must still ask a platform object whose names come first.
+    [Fact]
+    public void ANamedPropertyIsNotHiddenByWhatASiteLearntFromAnOrdinaryObject()
+    {
+        Js("var d = document.createElement('div'); var ds = d.dataset; ds.toString = 'named';");
+        Js("var o = Object.create(DOMStringMap.prototype); function f(x) { return typeof x.toString }");
+        IsTrue("(f(o), f(o), f(ds) === 'string' && f(o) === 'function')");
+        IsTrue("(Object.setPrototypeOf(ds, Object.create(DOMStringMap.prototype)), o = Object.create(Object.getPrototypeOf(ds)), f(o), f(o), f(ds) === 'string')");
+    }
+
     [Fact]
     public void DatasetIsALegacyObjectWithSettersDeletersAndOverriddenBuiltIns()
     {

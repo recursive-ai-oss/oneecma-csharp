@@ -46,7 +46,8 @@ internal static partial class SyntaxHints
         NoteFollowingErrors(diagnostics);
     }
 
-    private static string LineText(Diagnostic d, int offset) => d.Source.GetLineText(d.Source.GetPosition(offset).Line).ToString();
+    // A view of the text, not a copy: in minified code the line is the whole file, and most errors need none of it as a string.
+    private static ReadOnlySpan<char> LineText(Diagnostic d, int offset) => d.Source.GetLineText(d.Source.GetPosition(offset).Line);
 
     private static Diagnostic? TryHint(Diagnostic d)
     {
@@ -173,10 +174,10 @@ internal static partial class SyntaxHints
         SourceText src = d.Source;
         string text = src.Text;
         int s = d.PrimarySpan.Start;
-        string line = LineText(d, s);
+        ReadOnlySpan<char> line = LineText(d, s);
         int lineStart = src.GetLineStart(src.GetPosition(s).Line);
         int col = s - lineStart;
-        string before = col <= line.Length ? line[..col] : line;
+        ReadOnlySpan<char> before = col <= line.Length ? line[..col] : line;
 
         if (d.Code == "invalid-token" && s < text.Length)
         {
@@ -199,11 +200,11 @@ internal static partial class SyntaxHints
         // Typographic quotes used as delimiters.
         if (s < text.Length && text[s] is '\u201C' or '\u2018')
         {
-            return HintSmartQuotes(d, text, s, lineStart, line);
+            return HintSmartQuotes(d, text, s, lineStart, line.ToString());
         }
 
         // `elif (cond) {`: the error is at the brace after the condition.
-        Match m = ElifBefore().Match(before);
+        Match m = ElifBefore().IsMatch(before) ? ElifBefore().Match(before.ToString()) : Match.Empty;
         if (m.Success)
         {
             int at = lineStart + m.Groups[1].Index;
@@ -213,13 +214,13 @@ internal static partial class SyntaxHints
         }
 
         // `def name(args):`
-        m = DefBefore().Match(before);
+        m = DefBefore().IsMatch(before) ? DefBefore().Match(before.ToString()) : Match.Empty;
         if (m.Success)
         {
             int at = lineStart + m.Groups[1].Index;
             Relocate(d, new Span(at, at + 3), "`def` is Python; JavaScript declares functions with `function`");
-            string name = Regex.Match(line[col..], @"^[A-Za-z_$][\w$]*").Value;
-            Match args = Regex.Match(line[m.Groups[1].Index..], @"^def\s+\w+\s*(\([^)]*\))\s*:\s*$");
+            string name = Regex.Match(line[col..].ToString(), @"^[A-Za-z_$][\w$]*").Value;
+            Match args = Regex.Match(line[m.Groups[1].Index..].ToString(), @"^def\s+\w+\s*(\([^)]*\))\s*:\s*$");
             if (args.Success)
             {
                 string body = NextLine(src, s);
@@ -238,7 +239,6 @@ internal static partial class SyntaxHints
         }
 
         // `a and b`, `a or b`
-        string word = s + 3 <= text.Length ? text.Substring(s, Math.Min(3, text.Length - s)) : "";
         if (d.Headline is "Unexpected identifier 'and'" or "Unexpected identifier 'or'")
         {
             string py = d.Headline.Contains("'and'", StringComparison.Ordinal) ? "and" : "or";
@@ -247,8 +247,6 @@ internal static partial class SyntaxHints
             d.Help.Add("replace `" + py + "` with `" + js + "`");
             return d;
         }
-
-        _ = word;
 
         // `interface Item { ... }`
         if (d.Headline.StartsWith("Unexpected identifier", StringComparison.Ordinal) && InterfaceBefore().IsMatch(before))
@@ -263,7 +261,7 @@ internal static partial class SyntaxHints
         if (d.Headline == "Unexpected identifier 'as'")
         {
             // A cast names a short type; look only a little way ahead so that one very long line costs the same for every error on it.
-            Match asMatch = AsCast().Match(line.Substring(col, Math.Min(line.Length - col, 200)));
+            Match asMatch = AsCast().Match(line.Slice(col, Math.Min(line.Length - col, 200)).ToString());
             d.PrimaryLabel = "`" + (asMatch.Success ? asMatch.Value : "as ...") + "` is a TypeScript cast";
             if (asMatch.Success)
             {
@@ -276,7 +274,7 @@ internal static partial class SyntaxHints
         // `for i in range(n):`
         if (d.Headline.StartsWith("Unexpected identifier", StringComparison.Ordinal))
         {
-            m = PyFor().Match(line);
+            m = PyFor().IsMatch(line) ? PyFor().Match(line.ToString()) : Match.Empty;
             if (m.Success && lineStart + m.Index + 3 <= s)
             {
                 string v = m.Groups[1].Value;
@@ -298,14 +296,14 @@ internal static partial class SyntaxHints
         }
 
         // `&lt;`, `&gt;`, `&amp;`, `&quot;` pasted from HTML.
-        m = HtmlEntity().Match(line);
+        m = HtmlEntity().IsMatch(line) ? HtmlEntity().Match(line.ToString()) : Match.Empty;
         if (m.Success && s - lineStart >= m.Index && s - lineStart <= m.Index + m.Length + 8)
         {
             int at = lineStart + m.Index;
             Relocate(d, new Span(at, at + m.Length), "`" + m.Value + "` is an HTML entity, not `" + DecodeEntities(m.Value) + "`");
-            int open = line.IndexOf('(', StringComparison.Ordinal);
+            int open = line.IndexOf('(');
             int close = line.LastIndexOf(')');
-            string inner = open >= 0 && close > open ? line[(open + 1)..close] : line.Trim();
+            string inner = (open >= 0 && close > open ? line[(open + 1)..close] : line.Trim()).ToString();
             d.Help.Add("decode the entities: `" + DecodeEntities(inner) + "`");
             return d;
         }
@@ -314,7 +312,7 @@ internal static partial class SyntaxHints
         if (d.Headline == "Unexpected token ':'" && InsideParameterList(before))
         {
             d.PrimaryLabel = "type annotations are TypeScript, not JavaScript";
-            Match sig = Regex.Match(line, @"^(\s*(?:async\s+)?function\s*\*?\s*[\w$]*\s*)\(([^)]*)\)");
+            Match sig = Regex.Match(line.ToString(), @"^(\s*(?:async\s+)?function\s*\*?\s*[\w$]*\s*)\(([^)]*)\)");
             if (sig.Success)
             {
                 string cleaned = Regex.Replace(sig.Groups[2].Value, @"\s*:\s*[A-Za-z_$][\w$<>\[\]|. ]*?(?=\s*,|\s*$)", "");
@@ -341,10 +339,10 @@ internal static partial class SyntaxHints
         return null;
     }
 
-    private static bool InsideParameterList(string before)
+    private static bool InsideParameterList(ReadOnlySpan<char> before)
     {
         int open = before.LastIndexOf('(');
-        return open >= 0 && before.IndexOf(')', open) < 0 && Regex.IsMatch(before[..open], @"function\s*\*?\s*[\w$]*\s*$");
+        return open >= 0 && before[open..].IndexOf(')') < 0 && Regex.IsMatch(before[..open], @"function\s*\*?\s*[\w$]*\s*$");
     }
 
     private static bool InClassBody(string text, int offset)

@@ -11,7 +11,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
+- **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.
+- **Syntax errors in minified code allocate far less.** Explaining one no longer copies the line it is on, which there is the whole file. Reports are unchanged.
 - **Spread, rest, `Object.assign`, `join` and new collections allocate less.**
+- **A property read or write at a place that sees a few object shapes costs about what one shape does** (four shapes: about a quarter less than before).
+- **A named getter of a legacy platform object is no longer called for a name the object or its prototype chain plainly has** (`collection.length`, `.item`), so such a read does not search the collection. A proxy or another object that answers for itself on the chain keeps the earlier order.
+- **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.
 - **Closures, environments, Maps and Sets take less memory.**
 - **Objects, arrays, functions and small maps and sets take less memory.**
@@ -29,6 +35,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **Writing `prototype` on an object that inherits from a function whose own `prototype` was not used yet (`Object.create(function () {}).prototype = 1`) no longer fails with an internal error.**
+- **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
+- **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**
 - **Writing `-0` as a string key of a typed array (`a["-0"] = 1`) no longer stores into element 0**; the key names no element (ECMA-262 10.4.5).
 - **Script can no longer detach a buffer that has a detach key** (`JsRealm.SetDetachKey`): `transfer`, `transferToFixedLength` and a structured clone that lists it for transfer throw a `TypeError` and leave it attached.
 - **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.

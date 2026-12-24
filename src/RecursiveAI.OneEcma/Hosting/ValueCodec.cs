@@ -50,11 +50,15 @@ internal static class ValueCodec
         }
 
         long bytes = 0;
-        var seen = new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
-        var pending = new Stack<JsValue>();
+        // Taken while in use, and only put back when the walk ends normally and stayed small.
+        ChargeWalk walk = t_chargeWalk ?? new ChargeWalk();
+        t_chargeWalk = null;
+        HashSet<JsObject> seen = walk.Seen;
+        Stack<JsValue> pending = walk.Pending;
+        List<PropertyKey> keys = walk.Keys;
         pending.Push(v);
         int nodes = 0;
-        var keys = new List<PropertyKey>();
+        int most = 0;
         while (pending.Count > 0 && nodes++ < MaxNodes)
         {
             JsValue cur = pending.Pop();
@@ -93,11 +97,35 @@ internal static class ValueCodec
                     bytes += o is JsArray ? 16 : 96 + (2L * (k.String?.Length ?? 0));
                     pending.Push(d.Value);
                 }
+
+                most = Math.Max(most, pending.Count + keys.Count);
             }
+        }
+
+        // Cleared, so that nothing here keeps an object alive; a walk of something large is dropped with its large buffers.
+        if (most <= ChargeWalk.Keep && seen.Count <= ChargeWalk.Keep)
+        {
+            seen.Clear();
+            pending.Clear();
+            keys.Clear();
+            t_chargeWalk = walk;
         }
 
         ag.Alloc(bytes);
     }
+
+    // Nearly every object a host returns is walked here, so the collections are kept from one call to the next.
+    private sealed class ChargeWalk
+    {
+        internal const int Keep = 256;
+
+        internal readonly HashSet<JsObject> Seen = new(ReferenceEqualityComparer.Instance);
+        internal readonly Stack<JsValue> Pending = new();
+        internal readonly List<PropertyKey> Keys = [];
+    }
+
+    [ThreadStatic]
+    private static ChargeWalk? t_chargeWalk;
 
     /// <summary>Whether the value can be written as data; with a recorder, objects it has numbered count too (written as handles).</summary>
     internal static bool CanEncode(JsValue v, Recorder? rec = null)

@@ -407,6 +407,9 @@ internal sealed class FunctionCode
 
     /// <summary>The values of <c>length</c> and <c>name</c> that the arrow functions made from this code share.</summary>
     internal JsValue[]? ArrowSlots;
+
+    /// <summary>The same for plain functions whose <c>prototype</c> object is still to be made.</summary>
+    internal JsValue[]? PlainSlots;
     internal bool Strict;
     internal bool IsAsync;
     internal bool IsGenerator;

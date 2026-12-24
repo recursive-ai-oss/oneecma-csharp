@@ -53,7 +53,12 @@ internal sealed class FirstSet
         nonAscii && lo == ulong.MaxValue && hi == ulong.MaxValue ? null : new FirstSet(lo, hi, nonAscii);
 
     private static FirstSet? Union(FirstSet? a, FirstSet? b) =>
-        a is null || b is null ? null : Make(a._lo | b._lo, a._hi | b._hi, a._nonAscii || b._nonAscii);
+        a is null || b is null ? null
+        : a.Covers(b) ? a
+        : b.Covers(a) ? b
+        : Make(a._lo | b._lo, a._hi | b._hi, a._nonAscii || b._nonAscii);
+
+    private bool Covers(FirstSet other) => (other._lo & ~_lo) == 0 && (other._hi & ~_hi) == 0 && (_nonAscii || !other._nonAscii);
 
     private static FirstSet? OfChar(int cp, int fl, bool unicode)
     {
@@ -65,12 +70,18 @@ internal sealed class FirstSet
                 return null;
             }
 
-            return new FirstSet(0, 0, true);
+            return s_nonAscii;
+        }
+
+        // Most pattern characters are plain ASCII matched with its case, and the set for one is the same in every pattern.
+        bool ic = (fl & Op.FlagIgnoreCase) != 0;
+        if (!ic && s_single[cp] is { } known)
+        {
+            return known;
         }
 
         ulong lo = 0;
         ulong hi = 0;
-        bool ic = (fl & Op.FlagIgnoreCase) != 0;
         for (int c = 0; c < 128; c++)
         {
             if ((ic ? RegExpUnicode.Canonicalize(c, unicode) : c) == cp)
@@ -79,8 +90,17 @@ internal sealed class FirstSet
             }
         }
 
-        return new FirstSet(lo, hi, ic && unicode);
+        var set = new FirstSet(lo, hi, ic && unicode);
+        if (!ic)
+        {
+            s_single[cp] = set;
+        }
+
+        return set;
     }
+
+    private static readonly FirstSet s_nonAscii = new(0, 0, true);
+    private static readonly FirstSet?[] s_single = new FirstSet?[128];
 
     private static void Set(ref ulong lo, ref ulong hi, int c)
     {
