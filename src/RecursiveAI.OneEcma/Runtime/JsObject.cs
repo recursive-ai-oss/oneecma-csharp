@@ -120,6 +120,7 @@ public class JsObject
 
     private const byte ExoticReads = 1;
     private const byte FrozenLength = 2;
+    private const byte SharedSlots = 4;
     private byte _traits;
 
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
@@ -174,6 +175,27 @@ public class JsObject
     {
         Shape = shape;
         Slots = shape.Count == 0 ? [] : new JsValue[exactSlots ? shape.Count : Math.Max(shape.Count, 4)];
+    }
+
+    /// <summary>
+    /// An object whose first slots hold what many others hold too, in an array they all use until one of them writes to its own.
+    /// Every write to an existing slot that can reach such an object asks for <see cref="OwnSlots"/> first: redefinition, deletion
+    /// and reuse of a deleted slot. Cached and plain assignments need not, as none of the shared properties is writable until redefined.
+    /// </summary>
+    private protected JsObject(Shape shape, JsValue[] shared)
+    {
+        Shape = shape;
+        Slots = shared;
+        _traits = SharedSlots;
+    }
+
+    private void OwnSlots()
+    {
+        if ((_traits & SharedSlots) != 0)
+        {
+            _traits &= unchecked((byte)~SharedSlots);
+            Slots = (JsValue[])Slots.Clone();
+        }
     }
 
     internal JsObject(JsObject? proto)
@@ -490,6 +512,10 @@ public class JsObject
         {
             GrowSlots(slot, root);
         }
+        else
+        {
+            OwnSlots();
+        }
 
         JsValue.Copy(ref Slots[slot], value);
     }
@@ -506,6 +532,10 @@ public class JsObject
         if (slot >= Slots.Length)
         {
             GrowSlots(slot, root);
+        }
+        else
+        {
+            OwnSlots();
         }
 
         JsValue.Copy(ref Slots[slot], value);
@@ -547,6 +577,7 @@ public class JsObject
             Shape = Shape.Reissue();
         }
 
+        OwnSlots();
         Slots[slot] = d.IsAccessor ? new JsValue(new AccessorPair(d.Get.AsObject, d.Set.AsObject), 0) : d.Value;
     }
 
@@ -581,6 +612,7 @@ public class JsObject
             Shape = Shape.Reissue();
         }
 
+        OwnSlots();
         Slots[slot] = value;
     }
 
@@ -611,6 +643,7 @@ public class JsObject
             Shape = Shape.Reissue();
         }
 
+        OwnSlots();
         Slots[slot] = pair;
     }
 
@@ -756,6 +789,7 @@ public class JsObject
             int slot = Shape.Lookup(key, out _);
             if (slot >= 0)
             {
+                OwnSlots();
                 Slots[slot] = value;
                 return true;
             }
@@ -865,6 +899,7 @@ public class JsObject
         }
 
         Shape.Remove(slot);
+        OwnSlots();
         Slots[slot] = default;
         if (Shape.NeedsCompaction)
         {

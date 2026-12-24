@@ -395,6 +395,9 @@ internal sealed class FunctionCode
     /// <summary>The name stack traces show instead of <see cref="Name"/> (<c>eval</c> for code made by <c>new Function</c>).</summary>
     internal string? StackName;
     internal int Length;
+
+    /// <summary>The values of <c>length</c> and <c>name</c> that the arrow functions made from this code share.</summary>
+    internal JsValue[]? ArrowSlots;
     internal bool Strict;
     internal bool IsAsync;
     internal bool IsGenerator;

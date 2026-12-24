@@ -63,3 +63,22 @@ public class ArrowContextTests
         Assert.Equal("true,function", engine.ToDisplayString(engine.Evaluate("$262.gc(); [weak.deref() === undefined, typeof arrow].join()", "b.js", Ct)));
     }
 }
+
+/// <summary>Arrow functions of one source start out sharing their property values: a change to one must not show on the others.</summary>
+public class ArrowPropertyTests
+{
+    [Theory]
+    [InlineData("Object.defineProperty(a, 'name', { value: 'x' })", "x,f,2")]
+    [InlineData("Object.defineProperty(a, 'name', { writable: true }); a.name = 'y'", "y,f,2")]
+    [InlineData("Object.defineProperty(a, 'length', { get: () => 9 })", "f,f,9")]
+    [InlineData("delete a.name", ",f,2")]
+    [InlineData("delete a.name; a.z = 1; Object.defineProperty(a, 'name', { value: 'again' })", "again,f,2")]
+    [InlineData("delete a.length; delete a.name; for (let i = 0; i < 9; i++) a['p' + i] = i", ",f,0")]
+    public void ChangingOneLeavesTheOthersAlone(string change, string expected)
+    {
+        var engine = new ScriptEngine();
+        string source = "var mk = () => { const f = (x, y) => 0; return f; }; var a = mk(), b = mk(); " + change
+            + "; var c = mk(); if (b.name + b.length !== 'f2' || c.name + c.length !== 'f2') throw new Error(b.name + b.length); [a.name, b.name, a.length].join()";
+        Assert.Equal(expected, engine.ToDisplayString(engine.Evaluate(source, cancellationToken: TestContext.Current.CancellationToken)));
+    }
+}
