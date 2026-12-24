@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Syntax;
@@ -133,10 +134,9 @@ internal static partial class Vm
             // Handled outside the catch block, which would keep the stack of the throw alive below the loop.
             raised = e;
         }
-        catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
+        catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException && Faults.IsUnexpected(e))
         {
-            Frame at = ag.Frame!;
-            throw new InvalidOperationException("internal error in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ": " + e.Message, e);
+            throw Faults.Wrap(e, Where(ag.Frame!));
         }
 
         // The loop takes over at the frame that is current now; it counts the entry frame's level again.
@@ -147,12 +147,15 @@ internal static partial class Vm
         return Run(ag, f);
     }
 
+    /// <summary>Which code and instruction an internal fault was met in, for its message.</summary>
+    private static string Where(Frame at) => " (in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ")";
+
     /// <summary>Runs a prepared frame (script, module, eval) to completion from native code.</summary>
     internal static JsValue RunEntry(Agent ag, Frame f)
     {
         if (ag.CapturingJobContext)
         {
-            throw new InvalidOperationException("The job context hook must not run script.");
+            throw Faults.Usage(new InvalidOperationException("The job context hook must not run script."));
         }
 
         ag.ThrowIfAsking();
@@ -1850,17 +1853,9 @@ internal static partial class Vm
                 code = f.Code.Ops;
                 fc = f.Code;
             }
-            catch (InvalidCastException ice)
+            catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException && Faults.IsUnexpected(e))
             {
-                throw new InvalidOperationException("internal error in " + f.Code.Name + " at op " + f.Code.Ops[Math.Max(0, f.Pc)].Op + ": " + ice.Message, ice);
-            }
-            catch (IndexOutOfRangeException ioe)
-            {
-                throw new InvalidOperationException("internal error in " + f.Code.Name + " at op " + f.Code.Ops[Math.Max(0, f.Pc)].Op + ": " + ioe.Message, ioe);
-            }
-            catch (NullReferenceException nre)
-            {
-                throw new InvalidOperationException("internal error in " + f.Code.Name + " at op " + f.Code.Ops[Math.Max(0, f.Pc)].Op + ": " + nre.Message, nre);
+                throw Faults.Wrap(e, Where(f));
             }
         }
     }

@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 
 namespace RecursiveAI.OneEcma;
@@ -51,7 +52,7 @@ public sealed partial class ScriptEngine
         }
 
         return result is Task
-            ? throw new InvalidOperationException("The body returned a task, so the budget closed before the work finished; use RunWithBudgetAsync.")
+            ? throw Faults.Usage(new InvalidOperationException("The body returned a task, so the budget closed before the work finished; use RunWithBudgetAsync."))
             : result;
     }
 
@@ -93,7 +94,7 @@ public sealed partial class ScriptEngine
         // One at a time and outermost, so that budgets always close in the reverse of the order they opened.
         if (_active > 0 || _asyncBudget)
         {
-            throw new InvalidOperationException("An async budget cannot be opened while script is running or while another async budget of this engine is open.");
+            throw Faults.Usage(new InvalidOperationException("An async budget cannot be opened while script is running or while another async budget of this engine is open."));
         }
 
         _asyncBudget = true;

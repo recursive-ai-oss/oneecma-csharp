@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -103,7 +104,7 @@ public static class JsonSchemaTools
         ArgumentNullException.ThrowIfNull(realm);
         if (!JsRealm.IsCallable(function))
         {
-            throw new ArgumentException("The value is not a function.", nameof(function));
+            throw Faults.Usage(new ArgumentException("The value is not a function.", nameof(function)));
         }
 
         JsonDocument schema = Parse(inputSchemaJson);
@@ -153,7 +154,7 @@ public static class JsonSchemaTools
         }
         catch (JsonException e)
         {
-            throw new ArgumentException("The input schema is not valid JSON: " + e.Message, nameof(schemaJson), e);
+            throw Faults.Usage(new ArgumentException("The input schema is not valid JSON: " + e.Message, nameof(schemaJson), e));
         }
     }
 

@@ -147,7 +147,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
     private string Where => (Interface?.Name ?? Brand?.Name ?? "platform object");
 
-    private static bool IsFault(Exception e) => e is not (JsException or JsLimitException or OperationCanceledException);
+    private static bool IsFault(Exception e) => e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException);
 
     // ---- host hooks, with .NET exceptions turned into script errors ---------------------------------
 
@@ -717,7 +717,7 @@ internal sealed class JsNamedPropertiesObject : JsObject
             {
                 supported = _handler.TryGetNamed(self, s, out v) && Visible(self, s);
             }
-            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
             {
                 throw HostErrors.FromException(e, _className + " named property getter");
             }

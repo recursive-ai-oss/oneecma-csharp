@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Runtime.ExceptionServices;
 using System.Globalization;
 using RecursiveAI.OneEcma.Diagnostics;
@@ -387,7 +388,14 @@ public sealed partial class ScriptEngine
             {
                 host = HostRealmFor(rr);
                 host.BeginHostDefined();
-                return factory(host);
+                try
+                {
+                    return factory(host);
+                }
+                catch (Exception e) when (Faults.NoteHost(e, "global factory"))
+                {
+                    throw; // the filter declines: never reached
+                }
             });
             host!.MarkReady();
             _recorder.Number(r.Global);

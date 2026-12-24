@@ -141,6 +141,11 @@ internal static partial class ModuleLoader
             case LoadKind.NotFound:
                 throw NotFound(realm, info, rq, at);
             case LoadKind.Fail:
+                if (o.Cause is JsInternalException)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(o.Cause);
+                }
+
                 if (o.Cause is not null)
                 {
                     throw HostErrors.FromException(o.Cause, "HostLoadImportedModule");

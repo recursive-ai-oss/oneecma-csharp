@@ -480,10 +480,25 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>Runs <paramref name="body"/> with the engine's agent current: as is inside a running call, in a guarded call otherwise.</summary>
-    private T InAgent<T>(Func<T> body) => _active > 0 ? body() : Guard(body, default);
+    private T InAgent<T>(Func<T> body) => InAgent(body, static f => f());
 
     /// <summary>The same with the body's inputs in <paramref name="state"/>, so the call needs no closure.</summary>
-    private T InAgent<T, TState>(TState state, Func<TState, T> body) => _active > 0 ? body(state) : Guard(state, body, default);
+    private T InAgent<T, TState>(TState state, Func<TState, T> body)
+    {
+        if (_active == 0)
+        {
+            return Guard(state, body, default);
+        }
+
+        try
+        {
+            return body(state);
+        }
+        catch (Exception e) when (NoteFault(e))
+        {
+            throw Surface(e);
+        }
+    }
 
     private void EndEntry(string? failure)
     {

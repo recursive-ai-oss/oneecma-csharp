@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Diagnostics.CodeAnalysis;
 
 namespace RecursiveAI.OneEcma;
@@ -167,7 +168,7 @@ public sealed partial class JsInterface
         Parent = def.Parent;
         if (def.Parent is not null && !ReferenceEquals(def.Parent.Realm, realm))
         {
-            throw new ArgumentException("The parent interface belongs to another realm.", nameof(def));
+            throw Faults.Usage(new ArgumentException("The parent interface belongs to another realm.", nameof(def)));
         }
 
         Realm engineRealm = realm.Inner;
@@ -743,7 +744,7 @@ public sealed partial class JsInterface
                 {
                     has = pairAt(it.Target, it.Index, out key, out value);
                 }
-                catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+                catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
                 {
                     throw HostErrors.FromException(e, Name + " iterator");
                 }

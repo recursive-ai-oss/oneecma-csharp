@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 // The host's context for the running work (ScriptEngineOptions.CaptureJobContext). The engine asks for a value whenever it sets up work
@@ -38,7 +39,7 @@ internal sealed partial class Agent
 
         if (CapturingJobContext)
         {
-            throw new InvalidOperationException("The job context hook must not run script or call into the engine.");
+            throw Faults.Usage(new InvalidOperationException("The job context hook must not run script or call into the engine."));
         }
 
         Agent? old = Enter(this);

@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Runtime.ExceptionServices;
 using System.ComponentModel;
 using System.Globalization;
@@ -854,7 +855,7 @@ public static class JsMarshal
     {
         if (Agent.CurrentOrNull is null)
         {
-            throw new InvalidOperationException("A script callback was called from a thread that is not running the engine. Call callbacks before the host method returns, or after an await inside an async host method, which resumes on the engine's thread.");
+            throw Faults.Usage(new InvalidOperationException("A script callback was called from a thread that is not running the engine. Call callbacks before the host method returns, or after an await inside an async host method, which resumes on the engine's thread."));
         }
 
         return realm.Call(JsValue.FromObject(function), default, args);
@@ -893,6 +894,9 @@ public static class JsMarshal
     /// <summary>The resource limit a failed host task carries, wherever in the method it was thrown: it ends the run, so it never becomes a rejection script could catch.</summary>
     private static JsLimitException? LimitOf(Task task)
         => task.IsFaulted ? task.Exception!.InnerExceptions.OfType<JsLimitException>().FirstOrDefault() : null;
+
+    private static JsInternalException? FaultOf(Task task)
+        => task.IsFaulted ? task.Exception!.InnerExceptions.OfType<JsInternalException>().FirstOrDefault() : null;
 
     private static JsValue Bridge(JsRealm realm, string member, Func<Task> start, Action<Task, JsPromise> succeed)
     {
@@ -962,7 +966,7 @@ public static class JsMarshal
         {
             task = start();
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException))
         {
             promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
             LogFailure(true, e);
@@ -981,6 +985,12 @@ public static class JsMarshal
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 
+        // A fault of the engine met inside the method ends the run, before or after an await: script never sees it.
+        if (FaultOf(task) is { } earlyFault)
+        {
+            ExceptionDispatchInfo.Throw(earlyFault);
+        }
+
         // Thrown before the method's first await: it passes through the host call as a limit from a synchronous host function does.
         if (LimitOf(task) is { } early)
         {
@@ -989,6 +999,12 @@ public static class JsMarshal
 
         void Settle(bool inCall)
         {
+            if (FaultOf(task) is { } fault)
+            {
+                rec?.Log.MarkNotReplayable("a host task ended with a fault of the engine");
+                ExceptionDispatchInfo.Throw(fault);
+            }
+
             // After an await it ends the run that is pumping the task's completion; the promise stays pending.
             if (LimitOf(task) is { } limit)
             {

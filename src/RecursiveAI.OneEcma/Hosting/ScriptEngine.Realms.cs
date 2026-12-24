@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 public sealed partial class ScriptEngine
@@ -53,12 +54,12 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(realm);
         if (!ReferenceEquals(realm.Engine, this))
         {
-            throw new ArgumentException("The realm belongs to another engine.", nameof(realm));
+            throw Faults.Usage(new ArgumentException("The realm belongs to another engine.", nameof(realm)));
         }
 
         if (ReferenceEquals(realm, _mainRealm))
         {
-            throw new ArgumentException("The main realm lives as long as its engine and cannot be released.", nameof(realm));
+            throw Faults.Usage(new ArgumentException("The main realm lives as long as its engine and cannot be released.", nameof(realm)));
         }
 
         CheckThread();

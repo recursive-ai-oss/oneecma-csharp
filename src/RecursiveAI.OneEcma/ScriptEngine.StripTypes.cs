@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.Text;
@@ -30,39 +31,46 @@ public sealed partial class ScriptEngine
     public static TypeStripResult StripTypes(string source, TypeStripOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        options ??= new TypeStripOptions();
-        var text = new SourceText(source, options.FileName);
-        var parseOptions = new ParseOptions { Goal = options.Module ? ParseGoal.Module : ParseGoal.Script, FileName = options.FileName };
-
-        var stripper = new TypeStripper(text, cancellationToken);
-        stripper.Run();
-        List<Diagnostic> diagnostics = stripper.Diagnostics;
-        if (diagnostics.Count > 0)
+        try
         {
-            // The reader knows less JavaScript than the parser. If it only stumbled and the source is valid as it stands, pass it through.
-            if (!stripper.HasRefusals && !JsParser.Parse(text, parseOptions, cancellationToken).HasErrors)
+            options ??= new TypeStripOptions();
+            var text = new SourceText(source, options.FileName);
+            var parseOptions = new ParseOptions { Goal = options.Module ? ParseGoal.Module : ParseGoal.Script, FileName = options.FileName };
+
+            var stripper = new TypeStripper(text, cancellationToken);
+            stripper.Run();
+            List<Diagnostic> diagnostics = stripper.Diagnostics;
+            if (diagnostics.Count > 0)
             {
-                return new TypeStripResult(source, []);
+                // The reader knows less JavaScript than the parser. If it only stumbled and the source is valid as it stands, pass it through.
+                if (!stripper.HasRefusals && !JsParser.Parse(text, parseOptions, cancellationToken).HasErrors)
+                {
+                    return new TypeStripResult(source, []);
+                }
+
+                diagnostics.Sort(static (a, b) => a.PrimarySpan.Start.CompareTo(b.PrimarySpan.Start));
+                return new TypeStripResult(null, diagnostics);
             }
 
-            diagnostics.Sort(static (a, b) => a.PrimarySpan.Start.CompareTo(b.PrimarySpan.Start));
-            return new TypeStripResult(null, diagnostics);
-        }
-
-        string code = stripper.HasEdits ? stripper.Apply() : source;
-        ParseResult parsed = JsParser.Parse(code, parseOptions, cancellationToken);
-        if (parsed.HasErrors)
-        {
-            var rebased = new List<Diagnostic>(parsed.Diagnostics.Count);
-            foreach (Diagnostic d in parsed.Diagnostics)
+            string code = stripper.HasEdits ? stripper.Apply() : source;
+            ParseResult parsed = JsParser.Parse(code, parseOptions, cancellationToken);
+            if (parsed.HasErrors)
             {
-                rebased.Add(Rebase(d, text));
+                var rebased = new List<Diagnostic>(parsed.Diagnostics.Count);
+                foreach (Diagnostic d in parsed.Diagnostics)
+                {
+                    rebased.Add(Rebase(d, text));
+                }
+
+                return new TypeStripResult(null, rebased);
             }
 
-            return new TypeStripResult(null, rebased);
+            return new TypeStripResult(code, []);
         }
-
-        return new TypeStripResult(code, []);
+        catch (Exception e) when (Faults.IsSourceFault(e))
+        {
+            throw Faults.Wrap(e);
+        }
     }
 
     // The parser saw the blanked text; the report must show the original, whose line and column numbers are identical.

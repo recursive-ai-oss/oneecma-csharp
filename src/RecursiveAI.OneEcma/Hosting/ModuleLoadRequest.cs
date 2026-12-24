@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -227,7 +228,7 @@ public sealed class ModuleLoadRequest
     {
         if (Interlocked.Exchange(ref _finished, 1) != 0)
         {
-            throw new InvalidOperationException("The load request for '" + Specifier + "' was already finished.");
+            throw Faults.Usage(new InvalidOperationException("The load request for '" + Specifier + "' was already finished."));
         }
 
         if (InCall && Environment.CurrentManagedThreadId == _ownerThread)

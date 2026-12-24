@@ -1083,7 +1083,7 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         {
             request.Fail(e.Value);
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException or JsException) && !request.IsFinished)
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException or JsException) && !request.IsFinished)
         {
             request.Fail(e);
         }

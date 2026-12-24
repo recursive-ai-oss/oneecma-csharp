@@ -946,6 +946,18 @@ public sealed class ReplEnvironment
     /// </summary>
     internal CellResult CheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
+        try
+        {
+            return ParseAndCheckCell(source, name, typeCheck, allowReturn, keepWithErrors, cancellationToken);
+        }
+        catch (Exception e) when (TypeScriptFaults.Is(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private CellResult ParseAndCheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
+    {
         // parsed before taking the lock: a slow parse must not hold up the other sessions of the universe
         name ??= $"cell-{Interlocked.Increment(ref _cellCounter)}.ts";
         SourceFileNode file;
@@ -1195,6 +1207,18 @@ public static class ProgramChecker
 
     /// <summary>As the public overload; without <paramref name="typeCheck"/> the graph is only parsed and bound.</summary>
     internal static ProgramResult Check(TypeUniverse universe, IModuleSources host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return ParseAndCheck(universe, host, entries, symbols, typeCheck, cancellationToken);
+        }
+        catch (Exception e) when (TypeScriptFaults.Is(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private static ProgramResult ParseAndCheck(TypeUniverse universe, IModuleSources host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
     {
         string[] roots = [.. entries];
         var parsed = ParseImports(universe, host, roots, cancellationToken);

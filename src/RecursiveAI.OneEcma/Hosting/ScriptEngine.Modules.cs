@@ -17,6 +17,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException"><paramref name="specifier"/> is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The load failed before the call returned and nothing handled the rejection, with <see cref="ScriptEngineOptions.ThrowOnUnhandledRejection"/> on.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue ImportModule(string specifier, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(specifier);
@@ -34,6 +35,7 @@ public sealed partial class ScriptEngine
     /// <returns>The module namespace object.</returns>
     /// <exception cref="JsException">A module is missing, has an error, or its evaluation threw; the report names the importer and the import.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public async Task<JsValue> EvaluateModuleAsync(string specifier, CancellationToken cancellationToken = default)
     {
         JsValue p = ImportModule(specifier, cancellationToken);

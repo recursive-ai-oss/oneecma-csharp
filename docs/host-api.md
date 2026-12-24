@@ -624,6 +624,72 @@ Reports interleave frames: `StackFrameInfo.IsHost` marks a .NET frame (`Function
 Text shows `Member (File.cs:38)` or `Member [.NET]` when there is no line (NativeAOT keeps method names only). JSON adds `host: true` and
 `hostLine`. Frames from the engine, the generated bindings and the BCL are left out.
 
+## What a call can throw
+
+`Evaluate` and its relatives (`EvaluateModule`, `EvaluateAsyncBody`, `EvaluateCell`, `Call`, `GetProperty`, `SetProperty`, `RunJobs`,
+`RunUntilIdle`, `Await`, their async forms, the `JsRealm` members that run script, `ScriptEngine.Replay`) throw these:
+
+| Exception | What it means | What to do |
+|---|---|---|
+| `JsException` | The script failed: it threw, it does not parse, a module is missing, a promise was rejected or never settles. An exception of a host function that script did not catch is here too, with the original as `InnerException`. | Show `Report`. The engine is fine. |
+| `JsLimitException` | A resource limit, `Terminate` or `Interrupt` ended the run; so did a job context hook that threw (`LimitKind.JobContext`). Script cannot catch it. | Show `Report`. The engine stays usable (not after `Terminate`); what the script had changed stays changed. |
+| `OperationCanceledException` | The token was cancelled; it is noticed while script runs or a call waits. Also one a host function or callback threw. | As for any cancelled work. |
+| `JsInternalException` (an `InvalidOperationException`) | A fault inside the engine or the TypeScript package: a bug in it. `InnerException` is the original. Script cannot catch it. | Report the bug with `ToString()` of the exception and, when you have it, the record log. Discard the engine. |
+| Any other `InvalidOperationException` | The host used the API wrongly (two threads at once, an operation that is not allowed here), or a callback that is not a script function threw (`IJsHost`, `IJsJobQueueHost`, a global factory, `WhenReady`, a source map resolver, the structured clone host, a callback posted to the engine's `SynchronizationContext`). Then the message names it and `InnerException` is what it threw. | Fix the host code. |
+| `ArgumentException` | An argument is null or of the wrong kind. | Fix the host code. |
+
+**After an internal fault** the engine still accepts calls, but the run stopped part-way through an operation: what script had changed is
+only partly changed, jobs may still be queued, and nothing about the engine's internal state is promised. `ScriptEngine.HasFaulted` is then
+true, also when a host function caught the exception on its way out. Create a new engine as soon as you can.
+
+One handler for all of it, the specific types first:
+
+```csharp
+try
+{
+    JsValue result = engine.Evaluate(source, "task.js", cancellationToken);
+}
+catch (JsException e)
+{
+    Show(e.Report!);                        // the script's error
+}
+catch (JsLimitException e)
+{
+    Show(e.Report!);                        // too long, too much memory, stopped
+}
+catch (OperationCanceledException)
+{
+    // cancelled
+}
+catch (JsInternalException e)
+{
+    LogBug(e);                              // e.InnerException is the original
+}
+finally
+{
+    if (engine.HasFaulted)
+    {
+        engine = CreateEngine();
+    }
+}
+```
+
+An `InvalidOperationException` or `ArgumentException` that this lets through is a mistake in the host.
+
+Runtime exceptions:
+
+- `OutOfMemoryException` in a run ends it as `JsLimitException` (`LimitKind.Memory`), also when a host function threw it.
+- Script recursion that nears the end of the stack is a `RangeError` script can catch, or a limit. An
+  `InsufficientExecutionStackException` that the engine did not turn into one of these is a fault like any other. A real stack overflow
+  cannot be caught in .NET and ends the process.
+- What a host function throws becomes an `Error` in script (see *Errors across the boundary*). `JsLimitException`,
+  `OperationCanceledException` and `JsInternalException` are not converted: they end the run.
+- Host code that the engine does not run for script (`ScriptEngineOptions.Configure`, `CreateGlobal` while the engine is constructed, the
+  body of `RunWithBudget` outside script) throws to its caller unchanged.
+
+`TypeScriptRunner` adds one type: `TypeScriptException`, for source that does not parse, type errors the options make fatal and source
+that cannot be lowered. Its own faults are `JsInternalException`; a fault the checker meets inside one file is reported as a diagnostic.
+
 ## Threads, agents and workers
 
 An engine runs one call at a time, on whichever thread entered it. A host that wants several agents (a window, dedicated and shared workers) creates **one `ScriptEngine` per agent, each on its own thread**, and they all run in parallel. Engines share no mutable static state (see [runtime.md](runtime.md), "Engines on several threads"); what they exchange goes through [structured clone](structured-clone.md): values are copied, and a `SharedArrayBuffer` is shared by reference to the same memory.

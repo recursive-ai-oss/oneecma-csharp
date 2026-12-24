@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Globalization;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
@@ -167,7 +168,7 @@ public static class JsPlatform
     {
         if ((flags & ~JsExtendedAttributes.ReturnsPromise) != 0)
         {
-            throw new ArgumentException("Only ReturnsPromise applies to this member.", nameof(flags));
+            throw Faults.Usage(new ArgumentException("Only ReturnsPromise applies to this member.", nameof(flags)));
         }
     }
 
