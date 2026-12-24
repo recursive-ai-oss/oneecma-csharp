@@ -184,8 +184,8 @@ internal sealed partial class Compiler
             }
             else
             {
-                Ops = new(64);
-                Spans = new(64);
+                Ops = new();
+                Spans = new();
                 ValSpans = [];
                 Consts = [];
                 Names = [];
@@ -201,13 +201,14 @@ internal sealed partial class Compiler
         internal void Recycle(Stack<FnState> pool)
         {
             // Buffers that grew for a huge function, or a deep nesting, are dropped rather than kept for the life of the thread.
-            if (pool.Count >= 8 || Ops.Capacity > 1 << 13 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex?.Count > 1 << 11 || NumberIndex?.Count > 1 << 11 || StringIndex?.Count > 1 << 11)
+            // Cleared first: it gives back what it borrowed.
+            Ops.Clear();
+            Spans.Clear();
+            if (pool.Count >= 8 || Consts.Capacity > 1 << 11 || Names.Capacity > 1 << 11 || ConstIndex?.Count > 1 << 11 || NumberIndex?.Count > 1 << 11 || StringIndex?.Count > 1 << 11)
             {
                 return;
             }
 
-            Ops.Clear();
-            Spans.Clear();
             ValSpans.Clear();
             Consts.Clear();
             ConstIndex?.Clear();
@@ -226,10 +227,10 @@ internal sealed partial class Compiler
             pool.Push(this);
         }
 
-        internal List<Instr> Ops;
+        internal EmitBuffer<Instr> Ops;
 
         /// <summary>Source span and report position of each instruction, in step with <see cref="Ops"/>.</summary>
-        internal List<SpanRec> Spans;
+        internal EmitBuffer<SpanRec> Spans;
         internal int CurP = -1;
         internal int ValS = -1;
         internal int ValE;
@@ -1003,7 +1004,7 @@ internal sealed partial class Compiler
             poses[i] = r.Pos;
         }
 
-        code.Ops = _fast ? Fuse([.. f.Ops], f.Names) : [.. f.Ops];
+        code.Ops = _fast ? Fuse(f.Ops.ToArray(), f.Names) : f.Ops.ToArray();
         code.SpanStart = starts;
         code.SpanEnd = ends;
         code.Pos = poses;
