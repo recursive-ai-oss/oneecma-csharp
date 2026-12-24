@@ -445,7 +445,8 @@ internal sealed class JsTypedArray : JsObject
         {
             if (ReferenceEquals(receiver.Ref, this))
             {
-                SetByNumber(n, value);
+                // The key "-0" is numeric but names no element, unlike the Number -0, whose key is "0".
+                SetByNumber(n == 0 && double.IsNegative(n) ? double.NaN : n, value);
                 return true;
             }
 
