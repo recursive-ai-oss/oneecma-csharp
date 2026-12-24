@@ -252,6 +252,17 @@ public sealed class HostChargeTests
         Assert.Null(Replay(engine).Limit);
     }
 
+    // Unlike a limit of the budget that closed, the host's request to stop is about whatever is running when it is noticed.
+    [Fact]
+    public void AnInterruptNoticedByATaskOfAClosedBudgetEndsTheRunningCall()
+    {
+        ScriptEngine engine = Engine();
+        engine.RunWithBudget(() => { engine.Evaluate("interrupted()", "a.js", Ct); }, freshAllocation: true);
+        JsLimitException recorded = engine.RunWithBudget(() => Assert.Throws<JsLimitException>(() => engine.RunUntilIdle(Ct)), freshAllocation: true);
+        Assert.Equal(LimitKind.Terminated, recorded.Kind);
+        Assert.Equal(recorded.Message, Replay(engine).Limit?.Message);
+    }
+
     // The charges leave so little fuel that the loop after them ends the run: the replay must end it too.
     [Fact]
     public void ChargesBetweenCallsAndInBudgetsAreReplayed()

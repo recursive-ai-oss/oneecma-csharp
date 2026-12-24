@@ -993,8 +993,9 @@ public static class JsMarshal
             if (LimitOf(task) is { } limit)
             {
                 // It ends a run once: a limit for a run or budget that is over already is dropped. Nothing is logged, so the
-                // promise stays pending in a replay too.
-                if (agent.IsOver(started))
+                // promise stays pending in a replay too. The host's request to stop (Terminated) is never dropped: it is about what is
+                // running now, and an interrupt has been consumed by being noticed.
+                if (limit.Kind != LimitKind.Terminated && agent.IsOver(started))
                 {
                     return;
                 }
