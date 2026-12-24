@@ -23,15 +23,15 @@ public enum HostJobKind
 public sealed class HostJob
 {
     private readonly ScriptEngine _engine;
-    private readonly Action _action;
+    private readonly object _work;
 
-    internal HostJob(ScriptEngine engine, int id, JsRealm? realm, HostJobKind kind, Action action)
+    internal HostJob(ScriptEngine engine, int id, JsRealm? realm, HostJobKind kind, object work)
     {
         _engine = engine;
         Id = id;
         Realm = realm;
         Kind = kind;
-        _action = action;
+        _work = work;
     }
 
     /// <summary>
@@ -64,7 +64,7 @@ public sealed class HostJob
     /// <exception cref="InvalidOperationException">The job already ran, or the engine is running script.</exception>
     public void Run(CancellationToken cancellationToken = default) => _engine.RunJob(this, cancellationToken);
 
-    internal void Execute() => _action();
+    internal void Execute() => Agent.RunQueued(_work);
 
     internal bool BelongsTo(ScriptEngine engine) => ReferenceEquals(_engine, engine);
 }
@@ -150,9 +150,9 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
 
     internal bool Tracks => rec.Replaying ? rec.TracksRejections : inner!.TracksRejections;
 
-    internal void Enqueue(Realm realm, HostJobKind kind, Action action, Realm? jobRealm)
+    internal void Enqueue(Realm realm, HostJobKind kind, object work, Realm? jobRealm)
     {
-        var job = new HostJob(engine, _nextId++, ScriptEngine.JsRealmOf(realm), kind, action) { AllocationBudget = engine.AgentInternal.AllocationBudget, JobRealm = jobRealm };
+        var job = new HostJob(engine, _nextId++, ScriptEngine.JsRealmOf(realm), kind, work) { AllocationBudget = engine.AgentInternal.AllocationBudget, JobRealm = jobRealm };
         if (rec.Replaying)
         {
             rec.PendingJobs[job.Id] = job;
@@ -231,34 +231,41 @@ public sealed partial class ScriptEngine
 
         if (job.Kind == HostJobKind.ModuleLoad)
         {
-            // The delivery writes its own LoadDone entry, as when the engine's own pump delivers it.
-            Guard(() =>
-            {
-                bool before = _inHostContinuation;
-                _inHostContinuation = true;
-                try
-                {
-                    job.Execute();
-                }
-                finally
-                {
-                    _inHostContinuation = before;
-                }
-
-                return 0;
-            }, cancellationToken);
+            DeliverModuleLoad(job, cancellationToken);
             return;
         }
 
         _recorder.PendingJobs.Remove(job.Id);
-        Entry(LogTag.HostJob, null, null, () => Guard(() =>
+        // No closures: a host's microtask checkpoint comes through here once for every promise job.
+        Entry(LogTag.HostJob, null, null, (Engine: this, Job: job, Token: cancellationToken), static run => run.Engine.Guard(run, static r =>
         {
-            _agent.Release(Agent.JobBytes, job.AllocationBudget);
-            _agent.Tick();
-            job.Execute();
-            DrainJobs();
+            r.Engine._agent.Release(Agent.JobBytes, r.Job.AllocationBudget);
+            r.Engine._agent.Tick();
+            r.Job.Execute();
+            r.Engine.DrainJobs();
             return default(JsValue);
-        }, cancellationToken), job.Id);
+        }, run.Token), job.Id);
+    }
+
+    // A method of its own, so that running any other job allocates no closure.
+    private void DeliverModuleLoad(HostJob job, CancellationToken cancellationToken)
+    {
+        // The delivery writes its own LoadDone entry, as when the engine's own pump delivers it.
+        Guard(() =>
+        {
+            bool before = _inHostContinuation;
+            _inHostContinuation = true;
+            try
+            {
+                job.Execute();
+            }
+            finally
+            {
+                _inHostContinuation = before;
+            }
+
+            return 0;
+        }, cancellationToken);
     }
 
     /// <summary>

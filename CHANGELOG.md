@@ -12,6 +12,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
+- **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
+- **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
+- **Promises make less garbage.** The resolving functions of a promise share one small object instead of closures of their own, and resolving a promise with a value that is no thenable allocates nothing.
+- **Recordings from 1.6.0 that ended at the allocation limit can replay past it.** The same script now allocates less, so it may finish where it used to be stopped; the replay reports that as a divergence.
 - **Loading a large script allocates far less.** The parser uses the same objects again for each function body it only checks, a large function passed to a call (as module loaders are given) is read once, expression nodes are smaller, and compiling no longer copies large buffers or makes caches for code that never runs. On the scripts of two recorded page loads, parsing and compiling allocate about 45% and 55% less. A function of 64K characters or more passed to a call keeps its tree even if it is never called. Error reports are unchanged.
 - **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
 - **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.

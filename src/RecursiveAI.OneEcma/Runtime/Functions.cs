@@ -50,6 +50,17 @@ internal sealed class NativeFunction : JsFunction
         Slots[1] = JsValue.FromString(name);
     }
 
+    /// <summary>A nameless built-in whose two slots are shared until one of them is written (see <see cref="Realm.AnonymousFn"/>).</summary>
+    internal NativeFunction(Realm realm, NativeFn fn, JsValue[] shared)
+        : base(realm.FunctionShape(realm.FunctionPrototype, 0), shared, realm)
+    {
+        _fn = fn;
+        InitialName = string.Empty;
+    }
+
+    /// <summary>What a function the engine makes many of keeps for itself, instead of a delegate that closes over it.</summary>
+    internal object? State;
+
     /// <summary>True for %ThrowTypeError% (10.2.4), the accessor behind the restricted <c>caller</c> and <c>arguments</c> properties.</summary>
     internal bool IsThrowTypeError;
 

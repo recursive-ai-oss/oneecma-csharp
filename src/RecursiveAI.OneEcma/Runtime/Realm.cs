@@ -259,6 +259,11 @@ internal sealed partial class Realm
     /// <summary>A function object whose cost the caller bills itself (the resolving functions of a promise are billed with the reaction that retains them).</summary>
     internal NativeFunction FnUncharged(string name, int length, NativeFn fn) => new(this, name, length, fn);
 
+    private JsValue[]? _anonymousSlots;
+
+    /// <summary>A nameless built-in of one parameter, not charged: all of them start with one array for <c>length</c> and <c>name</c>.</summary>
+    internal NativeFunction AnonymousFn(NativeFn fn) => new(this, fn, _anonymousSlots ??= [JsValue.FromNumber(1), JsValue.FromString(string.Empty)]);
+
     /// <summary>A built-in function created at run time (resolving functions, a revoker, a promise combinator's element function), charged to the allocation budget.</summary>
     internal NativeFunction Fn(string name, int length, NativeFn fn)
     {
