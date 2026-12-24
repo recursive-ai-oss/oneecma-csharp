@@ -48,7 +48,9 @@ internal sealed class AliasInfo
 
     public Scope? AliasScope { get; set; }
 
-    public Dictionary<string, TypeSymbol> Cache { get; } = [];
+    private AliasCache? _cache;
+
+    public AliasCache Cache => _cache ??= new(Owner.IsLib);
 }
 
 /// <summary>

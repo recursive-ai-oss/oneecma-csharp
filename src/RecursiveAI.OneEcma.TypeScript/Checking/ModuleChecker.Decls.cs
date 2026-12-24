@@ -232,7 +232,7 @@ internal sealed partial class ModuleChecker
     private TypeSymbol DeclaredReturnFor(FnInfo info)
     {
         var rt = info.Sig.ReturnType;
-        if (_ctx.This is { } self && Store.ThisParamOfIfAny(self.Declaration) is { } tp)
+        if (_ctx.This is { } self && self.Declaration.ThisParameter is { } tp)
         {
             return Store.Substitute(rt, new TypeMapper([tp], [self]));
         }
@@ -521,6 +521,7 @@ internal sealed partial class ModuleChecker
         decl.Name = name;
         decl.Span = ((Node)node).Span;
         decl.ModulePath = Path;
+        decl.IsKept = IsLib;
         decl.Doc = doc;
         decl.IsAbstract = node is ClassDeclaration { IsAbstract: true };
         var staticSide = Store.NewObject([], [], [], null, null, []);
@@ -1153,6 +1154,7 @@ internal sealed partial class ModuleChecker
         t.Name = sym.Name;
         t.Span = first.Span;
         t.ModulePath = Path;
+        t.IsKept = IsLib;
         t.Doc = sym.Doc;
         var iscope = new Scope(outer);
         var ictx = _ctx with { Scope = iscope, Classes = _ctx.Classes.Append(t).ToList(), Flow = Flow.Empty(), Fn = null, This = null };
@@ -1248,6 +1250,7 @@ internal sealed partial class ModuleChecker
         en.Span = ed.Span;
         en.Doc = doc;
         en.ModulePath = Path;
+        en.IsKept = IsLib;
         en.IsConst = ed.IsConst;
         var members = new List<TypeSymbol>();
         var memberSyms = new List<MemberSymbol>();
@@ -1330,6 +1333,7 @@ internal sealed partial class ModuleChecker
                 values[key] = value;
                 var mt = Store.Create(TypeKind.EnumMember);
                 mt.Name = key;
+                mt.IsKept = IsLib;
                 mt.Value = value;
                 mt.Target = en;
                 mt.Span = m.Span;
