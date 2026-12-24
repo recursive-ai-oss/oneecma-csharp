@@ -171,6 +171,7 @@ internal sealed partial class ModuleChecker
         _ctx.Flow.Evolving.Add(key);
         _ctx.Flow.Assigned.Add(key);
         _ctx.Flow.Narrowed[key] = Store.ArrayOf(Store.Union(elements));
+        NoteAssignedInTry(key);
     }
 
     // ---------- loops ----------

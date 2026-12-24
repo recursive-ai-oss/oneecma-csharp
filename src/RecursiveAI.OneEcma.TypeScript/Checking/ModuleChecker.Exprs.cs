@@ -475,6 +475,22 @@ internal sealed partial class ModuleChecker
         var deferred = new List<(FnInfo Info, Node Node)>();
         bool spreadAny = false;
         var genericSpreads = new List<TypeSymbol>();
+        var spread = new SpreadIndexes(Store);
+        int literalValues = 0;
+        bool literalProperties = false;
+
+        // what was written out since the last spread is one object of its own, with an index signature only for computed names
+        void EndLiteralGroup()
+        {
+            if (literalProperties)
+            {
+                spread.Add(indexValues.Count > literalValues ? Store.Union(indexValues.Skip(literalValues).Concat(members.Select(m => m.Type))) : null, null);
+            }
+
+            literalProperties = false;
+            literalValues = indexValues.Count;
+        }
+
         void Add(MemberSymbol m)
         {
             members.RemoveAll(x => x.Name == m.Name);
@@ -483,6 +499,7 @@ internal sealed partial class ModuleChecker
 
         foreach (var prop in ol.Properties)
         {
+            literalProperties |= prop is not SpreadElement;
             switch (prop)
             {
                 case PropertyAssignment pa:
@@ -523,6 +540,7 @@ internal sealed partial class ModuleChecker
 
                 case SpreadElement sp:
                     {
+                        EndLiteralGroup();
                         var st = CheckExpr(sp.Expression, null);
 
                         // what a generic value holds is not known yet, so the result is that value's type and the rest together
@@ -533,6 +551,7 @@ internal sealed partial class ModuleChecker
                             break;
                         }
 
+                        spread.Add(Store.Constituents(st));
                         foreach (var part in Store.Constituents(st))
                         {
                             if (part.Kind is TypeKind.Any)
@@ -656,7 +675,15 @@ internal sealed partial class ModuleChecker
         }
 
         IndexInfo? si = indexValues.Count > 0 ? new IndexInfo(Store.String, Store.Union(indexValues.Concat(members.Select(m => m.Type))), false) : null;
-        var obj = Store.NewObject(members, [], [], si, null, _ctx.Scope.TypeParamsInScope);
+        IndexInfo? ni = null;
+        if (spread.Any)
+        {
+            EndLiteralGroup();
+            si = spread.String is { } s ? new IndexInfo(Store.String, s, isConst) : null;
+            ni = spread.Number is { } n ? new IndexInfo(Store.Number, n, isConst) : null;
+        }
+
+        var obj = Store.NewObject(members, [], [], si, ni, _ctx.Scope.TypeParamsInScope);
         obj.IsFreshObject = true;
         foreach (var (info, node) in deferred)
         {
@@ -681,6 +708,63 @@ internal sealed partial class ModuleChecker
         }
 
         return Store.Intersection(members.Count == 0 && si is null ? genericSpreads : genericSpreads.Append(obj));
+    }
+
+    /// <summary>
+    /// The index signatures of an object literal that spreads: one survives only when everything put into the literal has it, so
+    /// that spreading a map keeps it a map, and adding named properties makes it an object with just those.
+    /// </summary>
+    private struct SpreadIndexes(TypeStore store)
+    {
+        private bool _started;
+
+        public bool Any { get; private set; }
+
+        public TypeSymbol? String { get; private set; }
+
+        public TypeSymbol? Number { get; private set; }
+
+        public void Add(TypeSymbol? text, TypeSymbol? number)
+        {
+            String = !_started ? text : String is not null && text is not null ? store.Union(String, text) : null;
+            Number = !_started ? number : Number is not null && number is not null ? store.Union(Number, number) : null;
+            _started = true;
+        }
+
+        /// <summary>One spread value: it has a signature when each object it can be has it; next to such an object `{}` says nothing.</summary>
+        public void Add(IEnumerable<TypeSymbol> constituents)
+        {
+            Any = true;
+            var objects = constituents.Where(c => c.Kind is TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Intersection).ToList();
+            if (objects.Count > 1)
+            {
+                objects.RemoveAll(o => o is { Kind: TypeKind.Object, StringIndex: null, NumberIndex: null } && TypeStore.AllMembers(o).Count == 0);
+            }
+
+            if (objects.Count > 0)
+            {
+                Add(Common(objects, static t => t.StringIndex), Common(objects, static t => t.NumberIndex));
+            }
+        }
+
+        private TypeSymbol? Common(List<TypeSymbol> objects, Func<TypeSymbol, IndexInfo?> index)
+        {
+            var values = new List<TypeSymbol>();
+            foreach (var o in objects)
+            {
+                if (Declared(o, index, 0) is not { } found)
+                {
+                    return null;
+                }
+
+                values.Add(found.ValueType);
+            }
+
+            return store.Union(values);
+        }
+
+        private static IndexInfo? Declared(TypeSymbol t, Func<TypeSymbol, IndexInfo?> index, int depth) =>
+            index(t) ?? (depth > 8 ? null : (t.Kind == TypeKind.Intersection ? t.Types : t.BaseTypes).Select(b => Declared(b, index, depth + 1)).FirstOrDefault(i => i is not null));
     }
 
     private void CheckKeyExpression(ComputedPropertyName key)
@@ -1016,7 +1100,7 @@ internal sealed partial class ModuleChecker
                         return Store.Boolean;
                     }
 
-                    if (!Store.IsComparable(Store.Regular(left), Store.Regular(right)))
+                    if (!Store.MayOverlap(Store.Regular(left), Store.Regular(right)))
                     {
                         Err("TS2367", $"This comparison appears to be unintentional because the types '{Store.Regular(left)}' and '{Store.Regular(right)}' have no overlap.", b);
                     }
@@ -1244,7 +1328,7 @@ internal sealed partial class ModuleChecker
         }
 
         var sw = Store.Widen(s);
-        if (!Store.IsComparable(sw, target) && !Store.IsComparable(Store.Regular(s), target))
+        if (!Store.MayOverlap(sw, target) && !Store.MayOverlap(Store.Regular(s), target))
         {
             Err("TS2352", $"Conversion of type '{sw}' to type '{target}' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.", at);
         }

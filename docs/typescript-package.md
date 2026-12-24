@@ -403,7 +403,9 @@ correct code. `tsc` remains the reference for whether a program is correct.
 - **By default a type error is only reported and the program still runs** (`TypeCheckMode.Report`), so a false error is a warning too
   many. With `Require`, correct code that the checker gets wrong does not run.
 - **Everyday programs:** of 100 new programs of 34 to 60 lines, written after the last fixes to the checker and accepted by `tsc`
-  6.0.3 in strict mode, 7 got a false error. All 100 ran and printed the same as Node running `tsc`'s output.
+  6.0.3 in strict mode, 7 got a false error. All 100 ran and printed the same as Node running `tsc`'s output. Those seven causes
+  are fixed. Of 50 further programs, 3 still got a false error: an array literal that spreads a union of tuples,
+  `Promise.resolve` of a generic value that may be `undefined`, and string literals passed for a `readonly K[]` parameter.
 - **Real packages:** of 2,798 source files from 13 npm packages, 1,965 (70%) are accepted. 222 do not parse, and 611 get at least one
   false error; some of those only because a package they import was not installed for the measurement.
 - **It fails most** on library code with heavy generics (conditional, mapped and `keyof` types, inference through several generic

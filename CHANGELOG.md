@@ -19,6 +19,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
 - A tagged template's array no longer stays in memory after the code that made it is gone.
+- TypeScript checker: a `catch` block keeps what was known about everything its `try` block does not assign.
+- TypeScript checker: destructuring a union of tuples gives each name the type at its own position, not anything in any member.
+- TypeScript checker: spreading a value with an index signature keeps the signature (`{ ...record }` is no longer `{}`).
+- TypeScript checker: a type parameter is inferred through a mapped type that wraps each property (`{ [K in keyof T]: Box<T[K]> }`).
+- TypeScript checker: `as`, `===` and `switch` accept a value of an unbounded type parameter, or `d[k]` with a generic key, against any concrete type.
+- TypeScript checker: the type expected of a generic call reaches a generic call written as its argument when that type is a function (`sort(people, then(by("age")))`).
+- TypeScript checker: no false TS7022 when a function with a written return type calls, from a callback inside it, the variable being initialized.
 
 ## [1.5.0] - 2026-12-24
 

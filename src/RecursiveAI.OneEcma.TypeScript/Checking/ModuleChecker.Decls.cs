@@ -148,6 +148,7 @@ internal sealed partial class ModuleChecker
             var (paramList, bodyNode, isAsync, isGen, isArrow) = FnParts(info.Node);
             var fn = new FnCtx
             {
+                Parent = info.Ctx.Fn,
                 DeclaredReturn = info.ReturnAnnotated ? DeclaredReturnFor(info) : null,
                 // an async function's returns are matched against what the expected promise holds
                 ContextualReturn = isAsync && contextualReturn is { IsGeneric: false } ? Store.Awaited(contextualReturn) : contextualReturn,

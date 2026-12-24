@@ -85,7 +85,7 @@ internal sealed partial class TypeStore
         for (int i = 0; i < ctx.TypeParameters.Count; i++)
         {
             from.Add(ctx.TypeParameters[i]);
-            if (ctx.Candidates[i].Count > 0 || ctx.Partials[i].Count > 0)
+            if (ctx.Candidates[i].Count > 0 || ctx.Partials[i].Count > 0 || ctx.Contra[i].Count > 0)
             {
                 to.Add(Inferred(ctx, i, null, true));
             }
