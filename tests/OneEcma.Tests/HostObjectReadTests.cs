@@ -108,6 +108,48 @@ public sealed class HostObjectReadTests
         Assert.Equal("123123193" + "93", result.Replace("undefined", string.Empty, StringComparison.Ordinal));
     }
 
+    private sealed class Counted(List<string> asked, bool overrideBuiltIns) : JsLegacyPlatformHandler
+    {
+        public override bool SupportsNamed => true;
+
+        public override bool OverrideBuiltIns => overrideBuiltIns;
+
+        public override bool TryGetNamed(JsHostObject self, string name, out JsValue value)
+        {
+            asked.Add(name);
+            value = JsValue.FromString("named");
+            return name is "k" or "size";
+        }
+
+        public override void GetSupportedNames(JsHostObject self, List<string> list) => list.AddRange(["k", "size"]);
+    }
+
+    [Theory]
+    [InlineData(false, "1,true,false,function,7|named,true,value,k|size", "k,k,k,k,absent")]
+    [InlineData(true, "named,true,true,function,7|named,true,value,k,size|size", "size,size,size,toString,k,k,k,k,size,absent")]
+    public void TheNamedGetterIsNotCalledForANameThatIsPlainlyHidden(bool overrideBuiltIns, string expected, string calls)
+    {
+        List<string> asked = [];
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        JsInterface list = realm.DefineInterface(new JsInterfaceDefinition("List", new JsBrand("List")) { LegacyHandler = new Counted(asked, overrideBuiltIns) });
+        list.Attribute("size", _ => JsValue.FromNumber(1));
+        JsHostObject made = list.NewObject(new object());
+        engine.DefineGlobalFunction("list", 0, (_, _) => JsValue.FromObject(made));
+        engine.Evaluate("var l = list(); l.own = 7;", cancellationToken: Ct);
+        asked.Clear();
+        string result = engine.ToDisplayString(engine.Evaluate(
+            """
+            var out = [l.size, 'size' in l, Object.getOwnPropertyDescriptor(l, 'size') !== undefined, typeof l.toString, l.own].join();
+            out += '|' + [l.k, 'k' in l, Object.getOwnPropertyDescriptor(l, 'k') && 'value', Object.keys(l).filter(n => n !== 'own')].join();
+            l.absent;
+            out + '|size'
+            """,
+            cancellationToken: Ct));
+        Assert.Equal(expected, result);
+        Assert.Equal(calls, string.Join(',', asked));
+    }
+
     private sealed class Names(HashSet<string> names, bool overrideBuiltIns) : JsLegacyPlatformHandler
     {
         public override bool SupportsNamed => true;
