@@ -77,6 +77,7 @@ public class JsObject
     private sealed class Rare
     {
         internal Shape? ChildRoot;
+        internal Shape? ApartRoot;
         internal Dictionary<PrivateName, PrivateElement>? Privates;
     }
 
@@ -84,6 +85,23 @@ public class JsObject
     internal Shape? ChildRoot => _rare?.ChildRoot;
 
     internal Shape EnsureChildRoot() => (_rare ??= new Rare()).ChildRoot ??= new Shape(null, default, 0, this, false);
+
+    /// <summary>
+    /// The root shape of objects with this prototype whose reads are exotic (see <see cref="ReadsApart"/>). It is not
+    /// <see cref="ChildRoot"/>, so no ordinary object ever has the shape of one of them.
+    /// </summary>
+    internal Shape EnsureApartRoot() => (_rare ??= new Rare()).ApartRoot ??= new Shape(null, default, 0, this, false);
+
+    /// <summary>
+    /// For the constructor of an object whose [[Get]] is its own: sets <see cref="OverridesGet"/> and moves the still empty object
+    /// to shapes apart from those of ordinary objects. A site cache compares shapes only, so what it learnt from an ordinary object
+    /// would otherwise answer for this one without asking it.
+    /// </summary>
+    private protected void ReadsApart()
+    {
+        OverridesGet = true;
+        Shape = Shape.ApartRootFor(Shape.Proto);
+    }
 
     /// <summary>One more than the number the record log gave this object when it first crossed to .NET, or 0. The recording engine owns it (an object lives in one agent); it holds no reference, so numbering never keeps an object alive.</summary>
     internal int RecordId;
@@ -317,7 +335,7 @@ public class JsObject
         }
 
         AskBeforeChange(JsMutationKind.SetPrototype);
-        Shape = Shape.WithProto(p);
+        Shape = Shape.WithProto(p, apart: OverridesGet);
         return true;
     }
 

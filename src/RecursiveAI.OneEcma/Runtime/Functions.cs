@@ -458,7 +458,7 @@ internal sealed class JsError : JsObject
     internal JsError(JsObject? proto)
         : base(proto)
     {
-        OverridesGet = true;
+        ReadsApart();
     }
 
     private static bool IsStack(PropertyKey key) => key.String == "stack";
@@ -526,6 +526,18 @@ internal sealed class JsError : JsObject
         }
 
         return base.Set(key, value, receiver);
+    }
+
+    internal override bool Delete(PropertyKey key)
+    {
+        bool deleted = base.Delete(key);
+        if (deleted && StackPending && IsStack(key))
+        {
+            // A stack added again after this is the script's own value, not one to format over.
+            StackPending = false;
+        }
+
+        return deleted;
     }
 
     internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)

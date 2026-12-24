@@ -213,7 +213,7 @@ internal sealed class JsTypedArray : JsObject
         : base(proto)
     {
         Kind = kind;
-        OverridesGet = true;
+        ReadsApart();
         OverridesSet = true;
     }
 

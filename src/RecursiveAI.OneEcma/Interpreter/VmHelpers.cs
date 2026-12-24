@@ -1054,10 +1054,17 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
-        // An array's length is not in its shape, so no cache entry can answer for it.
+        // A shape does not list everything an object has: an array's length, the indices of arrays, String objects and platform
+        // collections, and the mapped values of an arguments object are held elsewhere. An object that shares a shape with one of
+        // these must never put an answer for such a name in the cache, where it would be given without a look at the object.
         if (obj is JsArray array && name == "length")
         {
             return JsValue.FromNumber(array.Length);
+        }
+
+        if (name.Length > 0 && name[0] is >= '0' and <= '9')
+        {
+            return obj.Get(new PropertyKey(name), receiver);
         }
 
         if (!obj.OverridesGet)
@@ -1093,7 +1100,8 @@ internal static partial class Vm
             {
                 // A dictionary receiver grows without changing identity, so only an ordinary one can use the one-step form.
                 shape = obj.Shape;
-                if (!shape.IsDictionary && shape.Proto is { OverridesGet: false } p && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
+                // A "length" found on a prototype would answer for an array of the same shape, so only a checked walk may remember it.
+                if (name != "length" && !shape.IsDictionary && shape.Proto is { OverridesGet: false } p && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
                 {
                     c.Fill(shape, ps, p, p.Shape);
                     return p.Slots[ps];
@@ -1226,6 +1234,12 @@ internal static partial class Vm
 
             if (hit.IsAccessor)
             {
+                // An array has its own length, whatever a setter its shape would let through says.
+                if (obj is JsArray && name == "length")
+                {
+                    break;
+                }
+
                 if (((AccessorPair)hit.Holder!.Slots[hit.Slot].Ref!).Setter is { } setter)
                 {
                     setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
@@ -1245,7 +1259,8 @@ internal static partial class Vm
         int slot = shape.Lookup(key, out PropFlags fl);
         if (slot >= 0)
         {
-            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
+            // An error's stack may still be waiting to be formatted: only its own [[Set]] knows that a write ends that.
+            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable && obj is not JsError)
             {
                 c.Fill(obj.Shape, slot, null, null);
                 JsValue.Copy(ref obj.Slots[slot], v);
@@ -1347,7 +1362,7 @@ internal static partial class Vm
     /// </summary>
     internal static bool TrySetOrdinary(JsObject obj, PropertyKey key, JsValue v)
     {
-        if (obj.SlowWrite || !obj.IsPlainStorage)
+        if (obj.SlowWrite || !obj.IsPlainStorage || obj is JsError)
         {
             return false;
         }

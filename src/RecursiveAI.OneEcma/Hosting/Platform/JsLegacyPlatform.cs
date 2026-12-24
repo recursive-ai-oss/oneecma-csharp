@@ -135,7 +135,11 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
         // Named properties can shadow or be shadowed by identifier-named properties, so such a site must not cache a slot.
         // Indexed-only objects behave like ordinary objects for every identifier-named property.
-        OverridesGet = _named;
+        if (_named)
+        {
+            ReadsApart();
+        }
+
         OverridesSet = true;
     }
 
@@ -696,7 +700,7 @@ internal sealed class JsNamedPropertiesObject : JsObject
         _handler = handler;
         _realm = realm;
         _className = interfaceName + "Properties";
-        OverridesGet = true;
+        ReadsApart();
     }
 
     internal override string ClassName => _className;
