@@ -1228,7 +1228,7 @@ internal static class ArrayProto
             }
         }
 
-        if (stack.Count > 1000 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (stack.Count > 1000 || !Agent.Current.HasStack())
         {
             throw Errors.Range("Maximum call stack size exceeded");
         }

@@ -146,6 +146,10 @@ When `Interrupt()` or `Terminate()` ends a run, the recording writes a `Stop` ev
 
 A call of a built-in also looks for a reason to stop (see runtime.md), at a time the work done does not decide, so these looks are not numbered among the stop checks. When one ends a run by a stop request, or by the deadline while a budget is open, the recording writes a `NativeStop` event (tag 43): a varint holding the number of the built-in call shifted left by two, with the low bits 0 for the deadline (then the limit in milliseconds, a double), 1 for an interrupt and 2 for a termination. Built-in calls are counted from the start of the entry call, so reads the host makes between entry calls do not move the numbers. Those made while a host function runs, or by the engine while it builds a report or traces, are excluded, since a replay does not make them. A replay throws the same limit at the call with that number.
 
+**Stack.** How deep calls can nest on the host stack depends on the thread and on how the runtime compiled the code, not on the script. The places that ask (native code re-entering script, each level of `Agent.Descend`, `join`) are numbered from the start of the entry call, excluding what a replay does not run and what the engine does to build a report or trace. When the answer is no, the recording writes a `StackOut` event (tag 44): a varint holding that number. A replay answers no at the same number, however much stack it has. A replay whose own thread runs short before that number starts again on a thread with a large stack. Where the place is inside an operation a host function made (a callback into script), the event stands between that operation's `Callback` and `CallbackEnd`, so recursion through host functions replays too.
+
+`EngineLimits.MaxNativeDepth` is not in the log. Released versions up to 1.6 bounded it at 120 by default: a recording of theirs that ended at that limit replays to the same end with `MaxNativeDepth = 120` in `ReplayOptions.Limits`, and without it the replay goes further than the log and reports a divergence.
+
 ### Object guards
 
 The guard is host code and is not in the log. `GuardObject` is an operation, so a replay guards the same objects (in `Configure` it is
@@ -194,7 +198,7 @@ A value that a host builds in a worker with `ScriptEngine.Deserialize` and passe
 
 The log is marked not replayable (`RecordLog.IsReplayable`, `NotReplayableReason`) only when:
 
-- calls nested too deeply for the stack of the host's thread, so the RangeError came from the stack and not from a count ([runtime.md](runtime.md));
+- the stack of the host's thread ran out in a host function's own code, outside any operation it made, or outside every entry call (elsewhere the point is logged, see Stack);
 - an operation made outside any host function names an object the host made itself that script never received and that is not plain data (a `NewHostObject` wrapper or `NewFunction` function it calls or passes), because the replay has no such object. Made inside a host function, the same operation makes that function run again instead;
 - the host calls into the engine from code the engine ran outside a host function: a job callback hook, a promise reaction registered with `JsPromise.OnSettled`, the `unhandledrejection` hook. The call is not made again by a replay, which has no host code to run there;
 - a property key is a symbol (operations take string keys);

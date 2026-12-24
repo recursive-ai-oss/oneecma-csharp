@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 
@@ -76,6 +77,10 @@ public sealed partial class ScriptEngine
     /// <param name="log">A log from <see cref="RecordLog"/>.</param>
     /// <param name="options">Limits and setup; <see langword="null"/> means defaults.</param>
     /// <param name="cancellationToken">Cancels the replay.</param>
+    /// <remarks>
+    /// A run that nested deeper than the stack of the calling thread allows is replayed again on a thread with a larger stack, so
+    /// <see cref="ReplayOptions.Configure"/> and <see cref="ReplayOptions.CreateGlobal"/> can be called twice, and not on the calling thread.
+    /// </remarks>
     /// <returns>What the replay produced; <see cref="ReplayResult.Divergence"/> says if it left the log.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="log"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The log is not replayable (<see cref="RecordLog.NotReplayableReason"/>).</exception>
@@ -88,6 +93,21 @@ public sealed partial class ScriptEngine
         }
 
         options ??= new ReplayOptions();
+        ReplayResult first = ReplayOnThisThread(log, options, cancellationToken, out bool needsStack);
+        if (!needsStack || !DeepStack.CanSwitch)
+        {
+            return first;
+        }
+
+        first.Engine?.ReleaseWrappers();
+
+        // Room for every script frame the limit allows, several times what one takes; only the pages used are committed.
+        int bytes = (int)Math.Clamp((options.Limits?.MaxCallDepth ?? new EngineLimits().MaxCallDepth) * 16384L, 64 << 20, 1 << 30);
+        return DeepStack.Run(() => ReplayOnThisThread(log, options, cancellationToken, out _), bytes);
+    }
+
+    private static ReplayResult ReplayOnThisThread(RecordLog log, ReplayOptions options, CancellationToken cancellationToken, out bool needsStack)
+    {
         var rec = new Recorder(log, new LogReader(log));
         var result = new ReplayResult();
         try
@@ -117,6 +137,10 @@ public sealed partial class ScriptEngine
         {
             result.Divergence = "the log is damaged: " + e.Message;
         }
+        catch (Exception e) when (rec.NeedsStack && e is not OperationCanceledException)
+        {
+            result.Divergence = e.Message;
+        }
         catch (JsLimitException e) when (TraceState.IsBudget(e))
         {
             // Tracing costs more than running; when it spends its budget the replay stops, and what it learned so far is not used.
@@ -124,6 +148,7 @@ public sealed partial class ScriptEngine
             result.Divergence = "the traced replay exceeded its work budget";
         }
 
+        needsStack = rec.NeedsStack;
         result.Divergence ??= rec.Divergence;
         return result;
     }

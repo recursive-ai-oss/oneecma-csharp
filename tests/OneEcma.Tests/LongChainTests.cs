@@ -110,7 +110,7 @@ public sealed class LongChainTests
     }
 
     [Fact]
-    public void ARunStoppedByTheThreadsStackSaysWhyItHasNoExplanation()
+    public void ARunStoppedByTheThreadsStackIsExplainedLikeAnyOther()
     {
         string report = OnThread(256, () =>
         {
@@ -119,7 +119,8 @@ public sealed class LongChainTests
             Assert.Equal("2,3", engine.Evaluate("[1, 2].map(x => x + 1).join()", cancellationToken: Ct).ToString());
             return e.Report!.ToString()!;
         });
-        Assert.Contains("too deeply for the stack of the host's thread", report, StringComparison.Ordinal);
+        Assert.Contains("chain.js", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("explanation unavailable", report, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -161,6 +162,8 @@ public sealed class LongChainTests
         int marks = 0;
         var engine = new ScriptEngine(new ScriptEngineOptions
         {
+            // A limit that a return() reaches and leaves in force, unlike the depth of the stack.
+            Limits = new EngineLimits { MaxNativeDepth = 120 },
             Configure = host => host.MainRealm.DefineData(host.MainRealm.Global, "mark", JsValue.FromObject(host.MainRealm.NewFunction("mark", 0, (_, _) =>
             {
                 marks++;

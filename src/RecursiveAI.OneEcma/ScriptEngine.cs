@@ -571,6 +571,9 @@ public sealed partial class ScriptEngine
 
     private int _active;
 
+    /// <summary>True while an entry call is running.</summary>
+    internal bool Running => _active > 0;
+
     // The managed thread that is inside the engine now, or 0 while it is idle. An idle engine may be entered from any thread;
     // entering claims it with one compare-exchange until the outermost call ends, so only true concurrent use is refused.
     private int _ownerThread;
@@ -628,6 +631,7 @@ public sealed partial class ScriptEngine
         // Built-in calls are numbered within the entry call, so that reads the host makes between entry calls, which a replay does
         // not make, do not move the numbers.
         _agent.NativeCalls = 0;
+        _agent.StackChecks = 0;
         _agent.Realm = realm ?? _realm;
 
         // Disposed after the handlers below, so an error is described under the context of the entry call.
@@ -676,7 +680,7 @@ public sealed partial class ScriptEngine
             limit.Report ??= ErrorReport.ForLimit(limit);
             throw limit;
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (e is not (OperationCanceledException or ReplayDivergedException))
         {
             throw new InvalidOperationException("Internal engine error: " + e.GetType().Name + ": " + e.Message, e);
         }

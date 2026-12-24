@@ -128,22 +128,21 @@ internal static partial class RegExpBuiltins
         // A script can build patterns of any length; the compiled program is a few words per source character.
         Agent.CurrentOrNull?.Alloc(512 + (pattern.Length * 48L));
         Agent.CurrentOrNull?.Charge(pattern.Length >> 3);
-        RegExpCompileResult? res = null;
+        RegExpCompileResult res;
         try
         {
-            res = RegExpProgram.CompileOnThisStack(pattern, flags);
+            // A thread with too little stack for the pattern's nesting hands the work to a large one, so what compiles does not
+            // depend on how deep in a recursion it is compiled.
+            res = RegExpProgram.Compile(pattern, flags);
         }
         catch (InsufficientExecutionStackException)
         {
+            // Only where there are no other threads.
+            Agent.Current.Recorder?.Log.MarkNotReplayable("a regular expression was compiled with too little stack");
+            throw Agent.StackRanOut();
         }
 
-        if (res is null)
-        {
-            // Outside the catch block, where the stack of the failed walk has been given back. Nothing is cached.
-            Agent.Current.StackRanOut();
-        }
-
-        if (res!.Program is null)
+        if (res.Program is null)
         {
             throw Errors.Syntax(res.Diagnostics.Count > 0 ? res.Diagnostics[0].Message : "Invalid regular expression: /" + pattern + "/" + flags + ": Invalid pattern");
         }

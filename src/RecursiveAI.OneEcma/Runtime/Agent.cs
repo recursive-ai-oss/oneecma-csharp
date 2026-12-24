@@ -89,8 +89,13 @@ public sealed class EngineLimits
 
     internal const int SmallThreadStackReserve = 512 << 10;
 
-    /// <summary>Nesting of native-to-script re-entry before the run ends. Default 120.</summary>
-    public int MaxNativeDepth { get; set; } = 120;
+    /// <summary>
+    /// How deeply built-ins, accessors and engine operations may call back into script, one call inside another, before the run ends with
+    /// an uncatchable <see cref="LimitKind.NativeDepth"/> limit. Default <see cref="int.MaxValue"/>: no count of its own, so such recursion ends
+    /// as recursion between script functions does, in a RangeError the script can catch, at <see cref="MaxCallDepth"/> or when the
+    /// calling thread's stack is nearly used up.
+    /// </summary>
+    public int MaxNativeDepth { get; set; } = int.MaxValue;
 
     /// <summary>Longest string in UTF-16 code units; longer results throw RangeError "Invalid string length". Default 536,870,888.</summary>
     public int MaxStringLength { get; set; } = 536_870_888;
@@ -392,8 +397,6 @@ internal sealed partial class Agent
 
     private int _nesting;
 
-    private const string NotEnoughStack = "the calls nested too deeply for the stack of the host's thread";
-
     /// <summary>
     /// Counts one level of recursion on the host stack; every <c>Descend</c> is paired with <see cref="Ascend"/> in a <c>finally</c>.
     /// Past <see cref="MaxNesting"/>, or earlier when the thread is about to run out of stack, the script gets the RangeError it gets for
@@ -406,9 +409,9 @@ internal sealed partial class Agent
             throw Errors.Range("Maximum call stack size exceeded");
         }
 
-        if (!HasHostRoom())
+        if (!HasStack())
         {
-            StackRanOut();
+            throw StackRanOut();
         }
 
         _nesting++;
@@ -424,9 +427,8 @@ internal sealed partial class Agent
             return false;
         }
 
-        if (!HasHostRoom())
+        if (!HasStack())
         {
-            Recorder?.Log.MarkNotReplayable(NotEnoughStack);
             return false;
         }
 
@@ -434,16 +436,8 @@ internal sealed partial class Agent
         return true;
     }
 
-    /// <summary>
-    /// The thread had less stack than the engine's own bounds need. Where that happens depends on the host's thread and on how the
-    /// runtime compiled the code, not on the script, so a replay could not be sure to stop at the same place.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void StackRanOut()
-    {
-        Recorder?.Log.MarkNotReplayable(NotEnoughStack);
-        throw Errors.Range("Maximum call stack size exceeded");
-    }
+    /// <summary>The RangeError of calls nested too deeply, thrown after <see cref="HasStack"/> said no.</summary>
+    internal static JsException StackRanOut() => Errors.Range("Maximum call stack size exceeded");
 
     /// <summary>Fuel left in the current chunk; the hot path decrements this.</summary>
     internal long Fuel;
@@ -889,6 +883,7 @@ internal sealed partial class Agent
     {
         _describingLimit++;
         long calls = NativeCalls;
+        long checks = StackChecks;
         try
         {
             return work();
@@ -896,6 +891,7 @@ internal sealed partial class Agent
         finally
         {
             NativeCalls = calls;
+            StackChecks = checks;
             _describingLimit--;
         }
     }

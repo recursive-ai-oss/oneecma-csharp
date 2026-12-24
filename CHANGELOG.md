@@ -12,6 +12,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Deep recursion through .NET code is a `RangeError` script can catch.** Recursion through `map`, `forEach`, `call`, getters,
+  constructors, proxies, host functions that call back into script and `[JsExport]` bindings used to end the run with a
+  `JsLimitException` after 120 levels, whatever the stack. It now goes as deep as the thread allows, up to `MaxCallDepth`.
+  `EngineLimits.MaxNativeDepth` therefore has no bound by default: a run that used to end in that limit now continues. A host that
+  wants the limit sets it, and gets it as before. A recording that ended at the old limit replays to that end with
+  `MaxNativeDepth = 120` in `ReplayOptions.Limits`, and reports a divergence without it.
+- **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
+  that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice.
 - **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
 - **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
@@ -42,6 +50,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- `0x`, `0o` and `0b` text converted to a number is rounded once and gives `Infinity` past the range.
+- Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
+- A rejection over a platform object is explained as fully as a replay of its log explains it.
+- `export async` without `function` on the same line is a syntax error, and an unexpected `async` is worded as Node words it.
 - **A function whose `prototype` could not be made for lack of memory is no longer broken for good.** After a memory limit, every later use of that function's `prototype` on the same engine failed with an internal error (also in 1.5.0 and 1.6.0).
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
 - **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**

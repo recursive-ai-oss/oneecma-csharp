@@ -65,6 +65,8 @@ public sealed class HostStackTests
         ("host-calls-back", "back(f)"),
         ("host-calls-back-for-each", "[1].forEach(function() { back(f) })"),
         ("host-constructor", "new Back(f)"),
+        ("exported", "api.run(f)"),
+        ("host-rethrows", "again(f)"),
         ("host-getter", "d % 2 ? f() : (holder.fn = f, holder.run)"),
     ];
 
@@ -521,6 +523,20 @@ public sealed class HostStackTests
             Use(hostKb);
             return JsValue.FromObject(realm.NewObject());
         }, out _)));
+        JsExports.InstallAll(realm);
+        realm.DefineData(realm.Global, "api", realm.Wrap(new RecursionApi()));
+        realm.DefineData(realm.Global, "again", JsValue.FromObject(realm.NewFunction("again", 1, (_, args) =>
+        {
+            try
+            {
+                return realm.Call(args[0], default);
+            }
+            catch (JsException)
+            {
+                Use(1);
+                throw;
+            }
+        })));
         JsObject holder = realm.NewObject();
         realm.DefineAccessor(holder, "value", realm.NewFunction("value", 0, host), realm.NewFunction("value", 1, host));
         JsValue fn = default;
