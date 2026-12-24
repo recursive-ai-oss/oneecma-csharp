@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Syntax;
 
 namespace RecursiveAI.OneEcma;
@@ -76,7 +77,19 @@ internal static partial class Vm
 
     // ---- globals ----------------------------------------------------------------------------------
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue LoadGlobal(Frame f, string name, PropCache c)
+    {
+        // The hit on a data property of the global object, kept apart so that it does not pay for entering the method below.
+        Realm r = f.Realm;
+        return c.Cell is null && c.GlobalObject is { } g && ReferenceEquals(g, r.Global) && ReferenceEquals(g.Shape, c.Shape) && g.Shape.Version == c.GlobalVersion
+            && r.GlobalLexicalCount == c.GlobalLexicalCount && c.Slot >= 0
+            ? g.Slots[c.Slot]
+            : LoadGlobalSlow(f, name, c);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue LoadGlobalSlow(Frame f, string name, PropCache c)
     {
         Realm r = f.Realm;
         if (c.Cell is { } cell)
