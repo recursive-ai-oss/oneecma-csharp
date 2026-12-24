@@ -702,6 +702,9 @@ internal sealed class Frame : ThisContext
     /// <summary>For an entry frame compiled code ran without the interpreter loop (<see cref="FrameState.HandedOver"/>): where the loop goes on.</summary>
     internal Frame? HandoverFrame;
 
+    /// <summary>What resumes this frame after an await, made at its first one.</summary>
+    internal AwaitReaction? Resumption;
+
     internal JsException? HandoverError;
 
     /// <summary>Estimated bytes of a frame besides its value stack: the fields, a handler list slot and the array header.</summary>

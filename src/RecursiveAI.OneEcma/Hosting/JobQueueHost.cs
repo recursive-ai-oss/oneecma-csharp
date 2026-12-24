@@ -23,15 +23,15 @@ public enum HostJobKind
 public sealed class HostJob
 {
     private readonly ScriptEngine _engine;
-    private readonly Action _action;
+    private readonly object _work;
 
-    internal HostJob(ScriptEngine engine, int id, JsRealm? realm, HostJobKind kind, Action action)
+    internal HostJob(ScriptEngine engine, int id, JsRealm? realm, HostJobKind kind, object work)
     {
         _engine = engine;
         Id = id;
         Realm = realm;
         Kind = kind;
-        _action = action;
+        _work = work;
     }
 
     /// <summary>
@@ -64,7 +64,7 @@ public sealed class HostJob
     /// <exception cref="InvalidOperationException">The job already ran, or the engine is running script.</exception>
     public void Run(CancellationToken cancellationToken = default) => _engine.RunJob(this, cancellationToken);
 
-    internal void Execute() => _action();
+    internal void Execute() => Agent.RunQueued(_work);
 
     internal bool BelongsTo(ScriptEngine engine) => ReferenceEquals(_engine, engine);
 }
@@ -150,9 +150,9 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
 
     internal bool Tracks => rec.Replaying ? rec.TracksRejections : inner!.TracksRejections;
 
-    internal void Enqueue(Realm realm, HostJobKind kind, Action action, Realm? jobRealm)
+    internal void Enqueue(Realm realm, HostJobKind kind, object work, Realm? jobRealm)
     {
-        var job = new HostJob(engine, _nextId++, ScriptEngine.JsRealmOf(realm), kind, action) { AllocationBudget = engine.AgentInternal.AllocationBudget, JobRealm = jobRealm };
+        var job = new HostJob(engine, _nextId++, ScriptEngine.JsRealmOf(realm), kind, work) { AllocationBudget = engine.AgentInternal.AllocationBudget, JobRealm = jobRealm };
         if (rec.Replaying)
         {
             rec.PendingJobs[job.Id] = job;

@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
 - **Promises make less garbage.** The resolving functions of a promise share one small object instead of closures of their own, and resolving a promise with a value that is no thenable allocates nothing.
 - **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the lists of finished frames and scopes start short, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
 - **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.

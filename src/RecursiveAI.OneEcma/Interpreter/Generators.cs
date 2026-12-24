@@ -259,6 +259,12 @@ internal static class Generators
     internal static void AwaitInFrame(Frame f, JsValue v)
     {
         Realm r = f.Realm;
+        if (v.Ref is not JsObject)
+        {
+            Promises.ResumeWith(Agent.Current.Realm, v, f);
+            return;
+        }
+
         PromiseObject p;
         try
         {
@@ -266,17 +272,18 @@ internal static class Generators
         }
         catch (JsException e)
         {
-            JsValue err = e.Value;
-            ThrowPoint at = e.Site;
-            Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, err, at), r);
+            ThrowLater(f, e.Value, e.Site);
             return;
         }
 
         p.AwaitedBy = f;
-        Promises.ThenNative(p, val => ResumeFrame(f, ResumeMode.Next, val), err => ResumeFrame(f, ResumeMode.Throw, err, p.RejectedAt));
+        Promises.ThenResume(Agent.Current.Realm, p, f);
     }
 
-    private static void ResumeFrame(Frame f, ResumeMode mode, JsValue value, ThrowPoint from = default)
+    private static void ThrowLater(Frame f, JsValue reason, ThrowPoint at)
+        => Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, reason, at), f.Realm);
+
+    internal static void ResumeFrame(Frame f, ResumeMode mode, JsValue value, ThrowPoint from = default)
     {
         f.Mode = mode;
         f.Sent = value;
