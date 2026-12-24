@@ -233,7 +233,7 @@ internal sealed class Env
             if (info.FreeCount < ScopeInfo.MaxFree)
             {
                 e.Extra = null;
-                Array.Clear(e.Slots);
+                JsValue.ClearShort(e.Slots);
                 e.Parent = null;
                 info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
                 int n = info.FreeCount;
@@ -753,7 +753,7 @@ internal sealed class Frame : ThisContext
         }
 
         Env.Release(f.Env);
-        Array.Clear(f.Stack);
+        JsValue.ClearShort(f.Stack);
         if (f.OwnArgs is { } own)
         {
             Array.Clear(own);
