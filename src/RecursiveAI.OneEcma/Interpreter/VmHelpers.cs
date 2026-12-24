@@ -1365,6 +1365,13 @@ internal static partial class Vm
                         return v;
                     }
                 }
+
+                // A hole, or an index past the elements: a dense array keeps no index among its other properties, so with nothing
+                // on the prototype chain to answer the read is undefined.
+                if (i == d && i != uint.MaxValue && arr.Dense is not null && ArrayAlgo.ChainIndexFree(arr))
+                {
+                    return default;
+                }
             }
             else if (o.Ref is JsTypedArray ta)
             {
@@ -1438,6 +1445,13 @@ internal static partial class Vm
             if (i == d)
             {
                 if (i < (uint)arr.Count && !arr.Dense[i].IsHole)
+                {
+                    JsValue.Copy(ref arr.Dense[i], v);
+                    return;
+                }
+
+                // A hole is a missing property like a new element: the prototype chain is asked first (10.1.9.2).
+                if (i < (uint)arr.Count && arr.Extensible && ArrayAlgo.ChainIndexFree(arr))
                 {
                     JsValue.Copy(ref arr.Dense[i], v);
                     return;

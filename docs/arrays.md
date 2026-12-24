@@ -11,6 +11,8 @@ Implementation notes for `Array`, the array iterators, `Iterator` and the iterat
 - **`take`/`drop`.** A finite limit above 2^53 - 1 is a `RangeError`, as the conformance suite requires (the edition text only rejects `NaN` and negative limits).
 - **Dense fast paths.** `push`, `unshift`, `shift`, `splice`, `reverse` and `slice` copy a dense array's storage directly only when the result is the same as the specification's element-by-element algorithm: every property is a default data property, the array is extensible with a writable length, and no object on the prototype chain can hold or intercept an integer key. Anything else takes the generic path.
 
+- **What stays dense.** An array stays dense whatever the order its elements are written in while the index is below 128, or inside the capacity it has; beyond that, the store grows over a gap only while about one slot in nine is in use, and otherwise the elements become string-keyed properties. Holes in a dense array are missing properties: reading or writing one consults the prototype chain.
+
 ## Huge and sparse lengths
 
 Loops charge one unit of fuel per index, so a loop over `length: 2**53 - 1` ends in a fuel limit report. For `indexOf`, `lastIndexOf`, `includes` (with a defined search value), `sort` and the deletion of leftover slots after `sort`, a range longer than 65536 indices on an ordinary object or array whose prototype chain holds no integer keys visits only the keys that exist. If a getter changes the object during such a visit, indices added after the walk started are not seen; this differs from the specification only for objects that mutate themselves from accessors on a length above 65536.
