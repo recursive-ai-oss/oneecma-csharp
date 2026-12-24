@@ -37,7 +37,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- **Writing `prototype` on an object that inherits from a function whose own `prototype` was not used yet (`Object.create(function () {}).prototype = 1`) no longer fails with an internal error.**
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
 - **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**
 - **Writing `-0` as a string key of a typed array (`a["-0"] = 1`) no longer stores into element 0**; the key names no element (ECMA-262 10.4.5).
@@ -77,6 +76,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `NotSupportedException`, lowering a `LoweringException`, `ToString` of a type, signature or member prints `...`, and `TypeSymbol`
   documents what reading its parts can throw.
 - Some declarations reported an internal error (`OETS0005`) where `TS2502` or `TS2589` belongs.
+- A rare assignment to an inherited property made `Evaluate` throw an internal .NET exception, which script could not catch. It now sets
+  the property.
 - `Intl.NumberFormat` with scientific or engineering notation picks unit and currency names by the whole value: `1E4 bits`, not `1E4 bit`.
 
 ### Added
@@ -105,6 +106,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - A property lookup over 100 nested steps (51 type parameters chained with `&`) is `TS2589`.
   - `JsonSchema` refuses types nested more than 200 deep with a `NotSupportedException`. The name shown for an alias instance is cut at
     500 characters.
+- **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
+  can be reported as `TS2322` although it is correct.
 - A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
   untrusted source.
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
