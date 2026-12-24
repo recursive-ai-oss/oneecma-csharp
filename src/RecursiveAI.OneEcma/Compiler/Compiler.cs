@@ -1014,15 +1014,10 @@ internal sealed partial class Compiler
         code.Functions = [.. f.Funcs];
         code.Scopes = [.. f.Scopes];
         code.Tables = [.. f.Tables];
-        code.Caches = new PropCache[f.CacheCount];
+        code.Caches = f.CacheCount == 0 ? [] : new PropCache?[f.CacheCount];
         code.NumLocals = f.NumLocals;
         code.BindingLocals = f.BindingLocals;
         code.StackSize = f.MaxDepth + 8;
-        for (int i = 0; i < code.Caches.Length; i++)
-        {
-            code.Caches[i] = new PropCache();
-        }
-
         f.Recycle(_fnPool);
     }
 }

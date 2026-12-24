@@ -329,7 +329,7 @@ internal static partial class Vm
                 case Op.DefineField:
                     {
                         JsValue v = st[--sp];
-                        DefineField((JsObject)st[sp - 1].Ref!, fc.Names[ins.A], v, fc.Caches[ins.B]);
+                        DefineField((JsObject)st[sp - 1].Ref!, fc.Names[ins.A], v, fc.Cache(ins.B));
                         break;
                     }
 
