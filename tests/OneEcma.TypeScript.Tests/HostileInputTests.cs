@@ -21,9 +21,6 @@ public class HostileInputTests
         "sum", "members", "calls", "parens", "arrays", "objects", "blocks", "elseif", "arrows", "ternary", "unary", "union",
         "arraytype", "generictype", "objecttype", "templates", "assign", "and", "await", "new", "classes", "index", "nonnull", "as", "decorator", "extends", "aliaschain", "interfacechain", "forwardconst", "qualified", "reexports");
 
-    // one universe for every shape: a refused input must leave it usable for the next check
-    private static readonly TypeUniverse Shared = new();
-
     private static string Source(string shape) => shape switch
     {
         "sum" => "const x = " + Repeat("1+") + "1;",
@@ -65,6 +62,8 @@ public class HostileInputTests
     public void Deep_source_ends_in_a_result_or_a_diagnostic(string shape)
     {
         Exception? failure = null;
+        // one for each shape: a universe that has seen deeply nested text checks on a large stack from then on
+        var universe = new TypeUniverse();
         // a small stack, so the limit is reached with any host's thread
         var thread = new Thread(() =>
         {
@@ -77,7 +76,6 @@ public class HostileInputTests
                     Allow<InvalidOperationException>(() => BrowserJsPrinter.Print(file));
                 }
 
-                var universe = Shared;
                 var files = new Dictionary<string, string>();
                 for (int i = 0; shape == "reexports" && i < Chain; i++)
                 {
@@ -104,7 +102,7 @@ public class HostileInputTests
         thread.Start();
         thread.Join();
         Assert.Null(failure);
-        var after = new ReplEnvironment(Shared).CheckCell("const a: number[] = [1, 2].map(x => x * 2); const s: string = a.join(); Promise.resolve(s);", cancellationToken: TestContext.Current.CancellationToken);
+        var after = new ReplEnvironment(universe).CheckCell("const a: number[] = [1, 2].map(x => x * 2); const s: string = a.join(); Promise.resolve(s);", cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(after.Success, string.Join("\n", after.Diagnostics));
     }
 
@@ -184,7 +182,7 @@ public class HostileInputTests
     public void A_checked_cell_stays_checked_when_its_types_are_read_later()
     {
         // the second `tag` is only resolved when something reads it
-        var cell = new ReplEnvironment(Shared).CheckCell("class R { readonly tag?: string; n = 1; readonly tag?: s }\nconst r = new R();", cancellationToken: TestContext.Current.CancellationToken);
+        var cell = new ReplEnvironment(new TypeUniverse()).CheckCell("class R { readonly tag?: string; n = 1; readonly tag?: s }\nconst r = new R();", cancellationToken: TestContext.Current.CancellationToken);
         var success = cell.Success;
         var count = cell.Diagnostics.Count;
         foreach (var declaration in cell.Declarations)
@@ -205,7 +203,7 @@ public class HostileInputTests
     {
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        var repl = new ReplEnvironment(Shared);
+        var repl = new ReplEnvironment(new TypeUniverse());
         Assert.Throws<OperationCanceledException>(() => repl.CheckCell("const a = 1;", cancellationToken: cancelled.Token));
         Assert.True(repl.CheckCell("const a = 1;", cancellationToken: TestContext.Current.CancellationToken).Success);
     }

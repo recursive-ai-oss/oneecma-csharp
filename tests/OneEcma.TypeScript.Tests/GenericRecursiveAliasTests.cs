@@ -104,4 +104,17 @@ public class GenericRecursiveAliasTests
     {
         Assert.Equal("{ a: number; b: string[] }", C.TypeOf("type P<A, B> = { a: A; b: B[] };\ndeclare const p: P<number, string>;\nconst x = p;", "x"));
     }
+
+    // while its body is read, such an alias names itself where its members are not known yet
+    [Theory]
+    [InlineData("type All<T> = T extends [infer H, ...infer R] ? H & All<R> : unknown;\nconst v: All<[{ a: 1 }, { b: 2 }]> = { a: 1, b: 2 };\nconst n: number = v.a + v.b;", "const s: string = v.b;")]
+    [InlineData("type Params<P> = P extends `${string}:${infer N}/${infer R}` ? { [K in N | keyof Params<`/${R}`>]: string } : {};\ndeclare const v: Params<'/:a/:b/'>;\nconst s: string = v.a + v.b;", "const n: number = v.b;")]
+    public void A_recursive_alias_may_name_itself_under_and_or_keyof(string source, string wrong)
+    {
+        var right = new ReplEnvironment(new TypeUniverse()).CheckCell(source, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(right.Success, string.Join("\n", right.Diagnostics));
+
+        var refused = new ReplEnvironment(new TypeUniverse()).CheckCell(source + "\n" + wrong, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains(refused.Diagnostics, d => d.Code == "TS2322");
+    }
 }

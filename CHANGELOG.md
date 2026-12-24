@@ -2,7 +2,67 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-25
+
+### Fixed
+
+- **A script could still end the host process with a stack overflow** in 1.4.0 and 1.5.0, although the notes of 1.5.0 said such scripts
+  now run or end in an error. A script chooses how deeply it recurses before it calls a .NET function, and the engine left that function
+  as little as about 96 KiB of stack. There were two ways in: recursion through hot, compiled calls, and recursion through built-ins and
+  operations that call back into script (`toString`, iterators, spread, `Symbol.hasInstance`, Proxy traps, `replace` and more).
+  No setting in 1.4.0 or 1.5.0 rules it out, neither `CompileHotCode = false` nor a larger thread: update. Host functions that use little
+  stack make it much less likely; none of our runs with functions using 100 KiB crashed.
+- **Checking TypeScript could end the host process or use gigabytes of memory** (`RecursiveAI.OneEcma.TypeScript`, every version before
+  this one). Update if you check source you did not write.
+  - Short declarations of types that expand without end or contain themselves did it on a thread of any size, and a cancellation did not
+    stop them. They now end in an error (such as `TS2589` or `TS2456`), and a cancellation or
+    deadline stops the check. Some short declarations still take minutes: set a deadline.
+  - Long chains of declarations that name each other (type aliases, interfaces, classes) did it from a few hundred on a thread with 1 MiB
+    of stack and a few thousand on 8 MiB. They are now checked, or end in an error (`OETS0003`) where the thread has no room.
+- **A check stopped by a limit could leave half-made types behind** for later checks on the same `TypeUniverse`.
+  What it leaves half made is now dropped, and its modules are not kept for later checks. A cell that ran although its check was stopped
+  declares its names as `any`.
+- **Reading the types of a check that succeeded** could throw where no exception was documented. `JsonSchema` now throws its
+  `NotSupportedException`, lowering a `LoweringException`, `ToString` of a type, signature or member prints `...`, and `TypeSymbol`
+  documents what reading its parts can throw.
+- Some declarations reported an internal error (`OETS0005`) where `TS2502` or `TS2589` belongs.
+- A rare assignment to an inherited property made `Evaluate` throw an internal .NET exception, which script could not catch. It now sets
+  the property.
+- `Intl.NumberFormat` with scientific or engineering notation picks unit and currency names by the whole value: `1E4 bits`, not `1E4 bit`.
+
+### Added
+
+- **`EngineLimits.HostStackReserve`**, the stack that .NET code reached from script finds free. Unset, it is 64 KiB on a thread with
+  256 KiB of stack, 192 KiB with 512 KiB, 400 KiB with 1 MiB, 512 KiB with 1.5 MiB and 1 MiB from 2 MiB up. **A .NET function that
+  needs more stack than that can still overflow it and end the process**: set the property for such functions. See "Stack for host
+  functions" in `docs/host-api.md`.
+
+### Changed
+
+- Deep recursion through built-ins ends in `RangeError: Maximum call stack size exceeded` sooner, because the reserve is kept free. On a
+  thread with 1 MB of stack or less this can come before the `MaxNativeDepth` of 120. Such a run is not replayable, as before when the
+  stack ran out. Deep recursion between hot functions moves to the interpreter sooner and runs as deep as before.
+- **Calling an engine from deep in your own code** can now end in that RangeError where 1.5.0 ran the script: when the thread has less free
+  than the reserve at that moment (about 1.2 MB on threads of 2 MB and more, 512 KB on 1.5 MB). Enter the engine from higher up, use a
+  larger thread or set a smaller `HostStackReserve`. The figures above hold on threads where the host has entered an engine near the top
+  of the stack; one entered only from deep code counts as a small thread.
+- **The TypeScript checker reports some mistakes it used to miss:** a recursive type that names itself inside `&` or `keyof` keeps that
+  part, which could silently become `never` before.
+- **Limits in the TypeScript checker,** so that no single check can grow without end. All give the same answer on every machine.
+  - One check may make 60,000 instances of type aliases, and 2,000,000 union, intersection and tuple entries while instantiating types;
+    past either it reports `TS2589`. The packages we measured stay below 4,000 and 120,000.
+  - A chain of 251 or more generic interfaces or classes, each extending the one before, is reported as
+    `TS2589`, and so is one of generic type aliases that each use one declared later. `tsc` accepts such chains.
+  - A property lookup over 100 nested steps (51 type parameters chained with `&`) is `TS2589`.
+  - `JsonSchema` refuses types nested more than 200 deep with a `NotSupportedException`. The name shown for an alias instance is cut at
+    500 characters.
+- **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
+  can be reported as `TS2322` although it is correct.
+- A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
+  untrusted source.
+- A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
+- `structuredClone` says so when it is the stack that ran out, instead of advising a higher `MaxDepth`.
+- The engine now contains one piece of unsafe code, which reads the address of the stack and nothing through it.
 
 ## [1.5.0] - 2026-12-24
 
@@ -225,7 +285,8 @@ First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMASc
 - **Command line:** `oneecma run`, `check` (every syntax and early error, optional `--repair`) and `repl`, with `--format json`, `--compact` and `--locals`.
 - **Packages:** `RecursiveAI.OneEcma` (the engine, Intl included, no dependencies beyond the .NET base class library), `RecursiveAI.OneEcma.Generators` (analyzer-only) and `RecursiveAI.OneEcma.Cli` (the `oneecma` dotnet tool). NativeAOT binaries of `oneecma` for win-x64, linux-x64, linux-arm64 and osx-arm64 are attached to the GitHub release.
 
-[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.2.0...v1.3.0

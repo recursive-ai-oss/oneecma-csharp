@@ -57,6 +57,10 @@ public static class JsonSchema
         {
             throw new NotSupportedException(DeepSource.Message, e);
         }
+        catch (TypeLimitException e)
+        {
+            throw new NotSupportedException(e.Message, e);
+        }
     }
 
     private static JsonObject MakeCore(TypeSymbol type, bool strict)
@@ -79,6 +83,8 @@ public static class JsonSchema
 
     private sealed class Builder(bool strict)
     {
+        private const int NestingLimit = 200;
+
         public Dictionary<string, JsonNode> Defs { get; } = [];
 
         private readonly List<TypeSymbol> _stack = [];
@@ -286,6 +292,12 @@ public static class JsonSchema
             {
                 _recursive.Add(t.Id);
                 return new JsonObject { ["$ref"] = "#/$defs/" + DefName(t) };
+            }
+
+            // a type that grows as it is read has no `$ref` to close it
+            if (_stack.Count >= NestingLimit)
+            {
+                throw new NotSupportedException(DeepSource.Message);
             }
 
             _stack.Add(t);

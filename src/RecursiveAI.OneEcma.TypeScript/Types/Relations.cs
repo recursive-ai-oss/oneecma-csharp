@@ -33,6 +33,9 @@ internal sealed partial class TypeStore
         finally { _relEntry--; }
     }
 
+    // what was found related may rest on a type that was only half there
+    internal void ForgetRelations() => _relCache.Clear();
+
     /// <summary>Whether a value of type <paramref name="source"/> can be assigned to <paramref name="target"/>.</summary>
     public bool IsAssignable(TypeSymbol source, TypeSymbol target) => IsAssignable(source, target, out _);
 
