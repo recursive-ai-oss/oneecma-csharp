@@ -474,6 +474,9 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
   does not depend on the thread's stack size.
+- **Calls from native code.** A callback, getter or other function called by a built-in or by .NET that is already compiled is
+  entered directly, without the interpreter loop, which clears a large stack frame on each entry. The loop takes over if the
+  function leaves compiled code or throws.
 - **Limits.** Fuel is charged at the same calls and back-edges and memory at the same allocations as in the interpreter, so a limit
   stops a script at the same instruction in either tier and in a replay.
 - **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are

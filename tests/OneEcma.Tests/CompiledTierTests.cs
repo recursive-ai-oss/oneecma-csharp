@@ -41,6 +41,15 @@ public class CompiledTierTests
         "function f(x) { return ~x; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? i : i < 35 ? 2n : Symbol())); } catch (e) { t.push(e.message); } t.join()",
         "function f(i) { return [() => i, () => this, () => () => arguments[0]]; } var t = []; for (var i = 0; i < 60; i++) t.push(f(i)); t[5][0]() + t[9][2]()() + typeof t[0][1]()",
         "class A {} class B extends A { constructor(i) { const a = () => this; super(); this.i = a() === this; } } function f(i) { return new B(i).i; } var t = 0; for (var i = 0; i < 60; i++) t += f(i); t",
+        // Functions called from native code (callbacks, getters, call): a compiled one is entered without the interpreter loop.
+        "var o = { get p() { return this.q.r; }, q: { r: 1 } }; var t = []; try { for (var i = 0; i < 40; i++) { if (i === 30) o.q = null; t.push(o.p); } } catch (e) { t.push(e.message, e.stack); } t.join()",
+        "function cb(x) { try { if (x % 3 === 0) null.p; return x; } catch (e) { return -x; } finally { x++; } } var a = []; for (var i = 0; i < 30; i++) a.push(i); a.map(cb).map(cb).join()",
+        "function thr(x) { if (x > 20) throw new Error('at ' + x); return x; } var t = []; for (var k = 0; k < 2; k++) { try { [1, 2, 25, 3].forEach(function each(x) { t.push(thr(x + k)); }); } catch (e) { t.push(e.stack); } } t.join()",
+        "var n = 0; function late(x) { return x + 1; } function cb(x) { return x < 25 ? x : late(x) + inner(x); } function inner(x) { var s = 0; for (var i = 0; i < 3; i++) s += x; return s; } var a = []; for (var i = 0; i < 40; i++) a.push(i); String(a.map(cb))",
+        "function thr(x) { if (x === 33) null.p; return x; } function cb(x) { return thr(x) + 1; } function g(x) { try { return cb.call(null, x); } catch (e) { return e.stack; } } var t = []; for (var i = 0; i < 40; i++) t.push(g(i)); t.join()",
+        "function down(n) { return n === 0 ? 0 : 1 + [n - 1].map(down1)[0]; } function down1(n) { return down(n); } var t = []; for (var i = 0; i < 20; i++) t.push(down(5)); try { t.push(down(5000)); } catch (e) { t.push(e.message); } t.join()",
+        "function rec(n) { return n === 0 ? 0 : rec.call(null, n - 1); } var o = { get d() { return deep(0); } }; function deep(n) { return deep(n + 1) + 1; } var t = []; for (var i = 0; i < 20; i++) t.push(rec(3)); try { o.d } catch (e) { t.push(e.message, e.stack.length) } t.join()",
+        "async function af(x) { await x; if (x === 3) throw x; return x; } function cb(x) { return af(x); } var out = []; [1, 2, 3].map(cb).forEach(p => p.then(v => out.push(v), e => out.push('r' + e))); out",
     ];
 
     public static TheoryData<int> Cases()

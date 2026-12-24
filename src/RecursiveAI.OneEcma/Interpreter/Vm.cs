@@ -69,7 +69,7 @@ internal static partial class Vm
             f.NativeCallerThis = savedNativeThis;
             f.NativeCallerNew = savedNativeNew;
             ag.CurrentNative = null;
-            JsValue result = Run(ag, f);
+            JsValue result = ag.Trace is null && f.Code.Compiled is { } compiled ? RunCompiledEntry(ag, f, compiled) : Run(ag, f);
 
             // A frame that returned normally is finished with, like one a script call returns from.
             f.IsEntry = false;
@@ -94,6 +94,56 @@ internal static partial class Vm
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
         }
+    }
+
+    /// <summary>
+    /// Runs a fresh entry frame whose function is compiled without going through the interpreter loop, whose own frame is large and
+    /// cleared on every entry. It does what the loop does around compiled code, and hands over to the loop for everything else: a call
+    /// that left compiled code, or an exception.
+    /// </summary>
+    private static JsValue RunCompiledEntry(Agent ag, Frame f, CompiledCode compiled)
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return Run(ag, f);
+        }
+
+        ag.Frame = f;
+        SetRealm(ag, f.Realm);
+        if (++ag.CallDepth > ag.Limits.MaxCallDepth)
+        {
+            ag.CallDepth--;
+            throw Errors.Range("Maximum call stack size exceeded");
+        }
+
+        JsException? raised = null;
+        try
+        {
+            JsValue result = compiled(ag, f, 0);
+            if (!Jit.IsExit(result))
+            {
+                ag.CallDepth--;
+                ag.Frame = f.Caller;
+                return result;
+            }
+        }
+        catch (JsException e)
+        {
+            // Handled outside the catch block, which would keep the stack of the throw alive below the loop.
+            raised = e;
+        }
+        catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
+        {
+            Frame at = ag.Frame!;
+            throw new InvalidOperationException("internal error in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ": " + e.Message, e);
+        }
+
+        // The loop takes over at the frame that is current now; it counts the entry frame's level again.
+        f.HandoverFrame = ag.Frame;
+        f.HandoverError = raised;
+        f.State = FrameState.HandedOver;
+        ag.CallDepth--;
+        return Run(ag, f);
     }
 
     /// <summary>Runs a prepared frame (script, module, eval) to completion from native code.</summary>
@@ -303,7 +353,34 @@ internal static partial class Vm
         JsValue thrown = default;
         bool hasThrown = false;
 
-        if (f.State != FrameState.Running)
+        // Where compiled code takes over: the start of a function or a loop header. -1: compiled code has just handed over to the loop.
+        int hot = 0;
+
+        if (f.State == FrameState.HandedOver)
+        {
+            f.State = FrameState.Running;
+            f = f.HandoverFrame!;
+            ag.Frame = f;
+            SetRealm(ag, f.Realm);
+            st = f.Stack;
+            sp = f.Sp;
+            pc = f.Pc;
+            code = f.Code.Ops;
+            fc = f.Code;
+            hot = -1;
+            if (entry.HandoverError is { } raised)
+            {
+                // What the handler of a JsException below does.
+                ag.CurrentNative = null;
+                thrown = raised.Value;
+                ag.Unwinding = raised.Site.IsNone ? ThrowPoint.At(f) : raised.Site;
+                hasThrown = true;
+            }
+
+            entry.HandoverFrame = null;
+            entry.HandoverError = null;
+        }
+        else if (f.State != FrameState.Running)
         {
             // Resuming a suspended generator, async function or module (the sent value was stored by the resumer).
             // Copies, so that the dispatch loop's own registers are never address-taken (which would keep them in memory).
@@ -320,9 +397,7 @@ internal static partial class Vm
             }
         }
 
-        // Where compiled code takes over: the start of a function or a loop header.
-        int hot = 0;
-        bool enterCompiled = typeof(TTrace) == typeof(NoTrace) && !hasThrown && f.State == FrameState.Running && pc == 0 && Compiled(ag, fc) is not null;
+        bool enterCompiled = hot == 0 && typeof(TTrace) == typeof(NoTrace) && !hasThrown && f.State == FrameState.Running && pc == 0 && Compiled(ag, fc) is not null;
 
         while (true)
         {

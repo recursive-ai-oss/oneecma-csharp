@@ -620,6 +620,9 @@ internal enum FrameState : byte
     SuspendedYield,
     Awaiting,
     Completed,
+
+    /// <summary>An entry frame whose compiled run left a frame for the interpreter loop to go on with.</summary>
+    HandedOver,
 }
 
 /// <summary>
@@ -673,6 +676,11 @@ internal sealed class Frame : ThisContext
     internal bool StarUnwrap;
     internal ResumeMode StarMode;
     internal bool RawYield;
+
+    /// <summary>For an entry frame compiled code ran without the interpreter loop (<see cref="FrameState.HandedOver"/>): where the loop goes on.</summary>
+    internal Frame? HandoverFrame;
+
+    internal JsException? HandoverError;
 
     /// <summary>Estimated bytes of a frame besides its value stack: the fields, a handler list slot and the array header.</summary>
     internal const int FrameBytes = 240;
