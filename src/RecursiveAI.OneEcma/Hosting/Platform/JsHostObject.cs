@@ -86,20 +86,9 @@ public class JsHostObject : JsObject
         if (Interface is { } iface && key.Ref is string name && !OverridesGet)
         {
             MemberCache cache = iface.Members;
-            for (int i = 0; i < cache.Count; i++)
+            if (cache.Find(this, name) is { } hit)
             {
-                MemberCache.Entry e = cache.Entries[i];
-                if (e.Holder is not null && string.Equals(e.Name, name, StringComparison.Ordinal) && e.Matches(this))
-                {
-                    JsValue v = e.Holder!.Slots[e.Slot];
-                    if (!e.IsAccessor)
-                    {
-                        return v;
-                    }
-
-                    JsObject? getter = ((AccessorPair)v.Ref!).Getter;
-                    return getter is null ? default : getter.Call(receiver, default);
-                }
+                return Read(hit, receiver);
             }
 
             // The receiver's own property (a Window's global, an expando on a node) is one lookup away and never in the cache.
@@ -110,18 +99,23 @@ public class JsHostObject : JsObject
 
             if (cache.TryFill(this, iface, name, key) is { } filled)
             {
-                JsValue v = filled.Holder!.Slots[filled.Slot];
-                if (!filled.IsAccessor)
-                {
-                    return v;
-                }
-
-                JsObject? getter = ((AccessorPair)v.Ref!).Getter;
-                return getter is null ? default : getter.Call(receiver, default);
+                return Read(filled, receiver);
             }
         }
 
         return base.Get(key, receiver);
+    }
+
+    private protected static JsValue Read(MemberCache.Entry e, JsValue receiver)
+    {
+        JsValue v = e.Holder!.Slots[e.Slot];
+        if (!e.IsAccessor)
+        {
+            return v;
+        }
+
+        JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+        return getter is null ? default : getter.Call(receiver, default);
     }
 }
 
@@ -136,6 +130,21 @@ internal sealed class MemberCache
     internal readonly Entry[] Entries = new Entry[Capacity];
     internal int Count;
     private int _next;
+
+    /// <summary>The remembered hit for <paramref name="name"/> that holds for <paramref name="receiver"/> and its prototypes as they are now.</summary>
+    internal Entry? Find(JsObject receiver, string name)
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            Entry e = Entries[i];
+            if (e.Holder is not null && string.Equals(e.Name, name, StringComparison.Ordinal) && e.Matches(receiver))
+            {
+                return e;
+            }
+        }
+
+        return null;
+    }
 
     internal void Clear()
     {
@@ -181,7 +190,8 @@ internal sealed class MemberCache
         JsObject? o = receiver;
         for (int depth = 1; o is not null && depth <= MaxDepth; depth++)
         {
-            if (o.OverridesGet || o.Lazy || o.Shape.IsDictionary)
+            // A receiver with named properties may be asked: its caller has already found that it does not have the name itself.
+            if ((o.OverridesGet && depth > 1) || o.Lazy || o.Shape.IsDictionary)
             {
                 return null;
             }

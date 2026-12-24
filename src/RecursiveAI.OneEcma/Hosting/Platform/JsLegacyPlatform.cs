@@ -410,6 +410,25 @@ internal sealed class JsLegacyHostObject : JsHostObject
         return base.TryGetOwn(key, receiver, out value);
     }
 
+    // With named properties, the object is asked first, as the standard has it; only a name it does not have goes on to the prototypes,
+    // where the interface's members are found through the cache.
+    internal override JsValue Get(PropertyKey key, JsValue receiver)
+    {
+        if (!_named || Interface is not { } iface || key.Ref is not string name || Shape.Proto is not { OverridesGet: false } proto
+            || (_indexed && PropertyKey.TryParseIndex(name, out _)))
+        {
+            return base.Get(key, receiver);
+        }
+
+        if (TryGetOwn(key, receiver, out JsValue value))
+        {
+            return value;
+        }
+
+        MemberCache cache = iface.Members;
+        return (cache.Find(this, name) ?? cache.TryFill(this, iface, name, key)) is { } member ? Read(member, receiver) : proto.Get(key, receiver);
+    }
+
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
     {
         if (key.Ref is string s && ReferenceEquals(receiver.Ref, this))

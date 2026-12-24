@@ -107,4 +107,44 @@ public sealed class HostObjectReadTests
             " Object.defineProperty(nodes[1], 'own', { value: 9 }); read(); delete nodes[0].own; read(); out.join('')", "t.js", Ct));
         Assert.Equal("123123193" + "93", result.Replace("undefined", string.Empty, StringComparison.Ordinal));
     }
+
+    private sealed class Names(HashSet<string> names, bool overrideBuiltIns) : JsLegacyPlatformHandler
+    {
+        public override bool SupportsNamed => true;
+
+        public override bool OverrideBuiltIns => overrideBuiltIns;
+
+        public override bool TryGetNamed(JsHostObject self, string name, out JsValue value)
+        {
+            value = JsValue.FromString("named");
+            return names.Contains(name);
+        }
+
+        public override void GetSupportedNames(JsHostObject self, List<string> list) => list.AddRange(names);
+    }
+
+    [Theory]
+    [InlineData(false, "1,1,2,2,2")]
+    [InlineData(true, "1,1,2,named,2")]
+    public void AMemberOfAnObjectWithNamesFollowsTheNamesAndThePrototype(bool overrideBuiltIns, string expected)
+    {
+        var names = new HashSet<string>();
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        JsInterface list = realm.DefineInterface(new JsInterfaceDefinition("List", new JsBrand("List")) { LegacyHandler = new Names(names, overrideBuiltIns) });
+        list.Attribute("size", _ => JsValue.FromNumber(1));
+        JsHostObject made = list.NewObject(new object());
+        engine.DefineGlobalFunction("list", 0, (_, _) => JsValue.FromObject(made));
+        engine.DefineGlobalFunction("name", 1, (_, a) =>
+        {
+            bool changed = a[0].AsNumber == 1 ? names.Add("size") : names.Remove("size");
+            Assert.True(changed);
+            return default;
+        });
+        string result = engine.ToDisplayString(engine.Evaluate(
+            "var l = list(), out = []; function read() { out.push(l.size); } read(); read();" +
+            " Object.defineProperty(Object.getPrototypeOf(l), 'size', { get() { return 2 }, configurable: true }); read();" +
+            " name(1); read(); name(0); read(); out.join()", "t.js", Ct));
+        Assert.Equal(expected, result);
+    }
 }
