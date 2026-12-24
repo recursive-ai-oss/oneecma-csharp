@@ -85,6 +85,26 @@ public sealed class LazyBodyTests
         Assert.Contains("did you mean `order.lineItems`?", report, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("const f = new Function('a', body); [f.toString(), f.name, (() => { try { f({}) } catch (e) { return e.stack.split('\\n').slice(0, 3).join('|') } })(), f({ items: [1, 2] })].join()")]
+    [InlineData("try { new Function('function never() { let x; let x; }') } catch (e) { e.message }")]
+    [InlineData("try { new Function('a', '\"use strict\"; ' + body + '; let a') } catch (e) { e.message }")]
+    [InlineData("try { new Function('}) , (function(){') } catch (e) { e.message }")]
+    [InlineData("try { new Function('a){}, function(b', body) } catch (e) { e.message }")]
+    [InlineData("try { new Function('/*', '*/){ return 1') } catch (e) { e.message }")]
+    public void TextGivenToFunctionReadsTheSameOnceBodiesAreLeftOut(string script)
+    {
+        // An engine that has parsed this much leaves bodies out of everything it parses afterwards.
+        string source = "const body = `function total(order) { /* " + new string('.', 100) + " */\n  return order.items.length;\n}\nreturn total(a);`;\n" + script;
+        var fresh = new ScriptEngine();
+        var grown = new ScriptEngine();
+        grown.Evaluate(Large, "large.js", Ct);
+
+        Assert.Equal(
+            fresh.ToDisplayString(fresh.Evaluate(source, "text.js", Ct)),
+            grown.ToDisplayString(grown.Evaluate(source, "text.js", Ct)));
+    }
+
     [Fact]
     public void AMixingErrorStillPointsAtTheOperator()
     {

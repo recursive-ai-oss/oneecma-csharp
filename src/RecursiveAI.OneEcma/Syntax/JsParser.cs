@@ -96,7 +96,7 @@ public sealed class ParseOptions
     }
 
     /// <summary>Bodies shorter than this stay in the tree even then: parsing them again would cost more than keeping them.</summary>
-    internal int LazyBodyMinLength { get; init; } = 128;
+    internal int LazyBodyMinLength { get; init; } = 64;
 
     internal const int DefaultLazySourceMinLength = 512 * 1024;
 
