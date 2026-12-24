@@ -928,10 +928,15 @@ internal static partial class Vm
 
     private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsValue receiver)
     {
-        JsObject? holder = hit.Own ? (JsObject)receiver.Ref! : hit.Holder;
+        JsObject? holder = hit.Holder;
         if (holder is null)
         {
-            return default;
+            if (!hit.Own)
+            {
+                return default;
+            }
+
+            holder = (JsObject)receiver.Ref!;
         }
 
         JsValue v = holder.Slots[hit.Slot];
