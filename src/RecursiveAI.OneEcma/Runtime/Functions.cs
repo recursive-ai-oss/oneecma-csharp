@@ -153,8 +153,10 @@ internal sealed class ScriptFunction : JsFunction
     internal FunctionCode Code;
     internal Env? Env;
     internal ThisContext? OuterThis;
-    internal bool IsClassConstructor;
-    internal bool IsDerived;
+
+    internal bool IsClassConstructor => Code.Kind is FunctionKind.ClassConstructor or FunctionKind.DerivedConstructor;
+
+    internal bool IsDerived => Code.Kind == FunctionKind.DerivedConstructor;
 
     // Only methods and class constructors have these, so other functions, closures above all, carry one reference for them.
     private ClassParts? _class;

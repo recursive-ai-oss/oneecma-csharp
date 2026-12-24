@@ -1858,8 +1858,6 @@ internal static partial class Vm
         proto = new JsObject(protoParent);
         var fn = new ScriptFunction(r, code, f.Env, ctorParent, true, readOnlyPrototype: true)
         {
-            IsClassConstructor = true,
-            IsDerived = code.Kind == FunctionKind.DerivedConstructor,
             HomeObject = proto,
             Module = f.Func?.Module ?? f.Owner as ModuleRecord,
         };

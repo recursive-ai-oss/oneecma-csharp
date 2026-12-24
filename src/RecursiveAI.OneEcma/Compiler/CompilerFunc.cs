@@ -159,7 +159,9 @@ internal sealed partial class Compiler
             Emit(Op.StoreLocal, 0);
         }
 
-        bool paramsTdz = fn.Scope.HasParameterExpressions;
+        // The parameter list's scope flag is also set by a pattern or rest element alone. Only a default value or computed key can
+        // run code that sees an uninitialized parameter or the body's bindings, so only those need the dead zone and a second scope.
+        bool paramsTdz = fn.Scope.HasParameterExpressions && ContainsExpression(fn.Params);
         bool needsArguments = !fn.IsArrow && (fn.UsesArguments || fn.HasDirectEval);
         if (needsArguments)
         {
@@ -301,6 +303,53 @@ internal sealed partial class Compiler
         Finish(f, code);
         _f = outerF;
         _scope = outerScope;
+    }
+
+    /// <summary>ContainsExpression of a parameter list (ECMA-262 8.6.3): a default value or a computed property key anywhere in it.</summary>
+    private static bool ContainsExpression(IReadOnlyList<Node> parameters)
+    {
+        // A list of work, not recursion: patterns nest as deep as the source does.
+        var pending = new Stack<Node>();
+        foreach (Node p in parameters)
+        {
+            pending.Push(p);
+        }
+
+        while (pending.TryPop(out Node? node))
+        {
+            switch (node)
+            {
+                case Identifier:
+                    break;
+                case RestElement rest:
+                    pending.Push(rest.Argument);
+                    break;
+                case ArrayPattern array:
+                    foreach (Node? element in array.Elements)
+                    {
+                        if (element is not null)
+                        {
+                            pending.Push(element);
+                        }
+                    }
+
+                    break;
+                case ObjectPattern pattern:
+                    foreach (Node property in pattern.Properties)
+                    {
+                        pending.Push(property);
+                    }
+
+                    break;
+                case Property property when !property.Computed:
+                    pending.Push(property.Value);
+                    break;
+                default:
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     // ---- classes -------------------------------------------------------------------------------
