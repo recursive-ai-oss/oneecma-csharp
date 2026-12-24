@@ -415,7 +415,8 @@ public sealed partial class JsRealm
 
     /// <summary>
     /// Sets the detach key of a buffer the host made (ECMA-262 25.1.3.5 [[ArrayBufferDetachKey]]): from then on only a call that passes the same
-    /// value to <see cref="Detach"/> can detach it; script's <c>transfer</c> and structured clone of a transferred buffer still can.
+    /// value to <see cref="Detach"/> can detach it; script's <c>transfer</c>, <c>transferToFixedLength</c> and a structured clone that lists the buffer
+    /// for transfer throw a <c>TypeError</c>.
     /// </summary>
     /// <param name="buffer">An ArrayBuffer.</param>
     /// <param name="key">The key; compared with SameValue.</param>

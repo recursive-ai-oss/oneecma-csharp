@@ -90,6 +90,16 @@ internal sealed class StructuredSerializer
 
         Value(value);
 
+        // HTML detaches a transferred buffer without a key, so one that has a key is a TypeError. All are checked before the first
+        // transfer step, so that nothing has moved when it throws.
+        foreach (JsArrayBuffer b in _transferBuffers)
+        {
+            if (!b.DetachKey.IsUndefined)
+            {
+                throw ArrayBuffers.NotDetachable();
+            }
+        }
+
         // StructuredSerializeWithTransfer step 6: the transfer steps run once the graph is serialized.
         var table = new List<HostObjectState>(_transferHosts.Count);
         foreach (JsHostObject h in _transferHosts)

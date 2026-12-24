@@ -29,6 +29,12 @@ internal static class BinaryData
             throw Errors.Type("detachArrayBuffer requires an ArrayBuffer");
         }
 
+        // No key is passed, so a buffer that has one is refused.
+        if (!b.DetachKey.IsUndefined)
+        {
+            throw ArrayBuffers.NotDetachable();
+        }
+
         b.Detach();
         return JsValue.Null;
     }

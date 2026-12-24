@@ -156,6 +156,16 @@ internal static class ArrayBuffers
 
     internal static JsException Detached(string op) => Errors.Type("Cannot perform " + op + " on a detached ArrayBuffer");
 
+    /// <summary>A buffer with a detach key, at a detach that passes none (DetachArrayBuffer 25.1.3.5). The message is V8's.</summary>
+    internal static JsException NotDetachable()
+    {
+        JsException error = Errors.Type("ArrayBuffer is not detachable and could not be cloned.");
+        var info = new HostErrorInfo();
+        info.Help.Add("the host set a detach key on this buffer, so script cannot detach it; copy its bytes with `slice()` instead");
+        HostErrors.Attach((JsObject)error.Value.Ref!, info);
+        return error;
+    }
+
     private static JsArrayBuffer This(JsValue t, bool shared, string method) =>
         t.Ref is JsArrayBuffer b && b.Shared == shared ? b : throw Incompatible(method, t);
 
@@ -342,6 +352,11 @@ internal static class ArrayBuffers
         }
 
         long max = preserve && b.Resizable ? b.MaxByteLength : -1;
+        if (!b.DetachKey.IsUndefined)
+        {
+            throw NotDetachable();
+        }
+
         JsArrayBuffer nb = Create(null, "%ArrayBuffer.prototype%", n, max, false);
         long copy = Math.Min(n, b.ByteLength);
         Agent.Current.Charge(copy >> 4);
