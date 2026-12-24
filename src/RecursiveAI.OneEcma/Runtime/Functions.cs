@@ -274,8 +274,9 @@ internal sealed class ScriptFunction : JsFunction
             return;
         }
 
-        Lazy = false;
+        // Charged first: a refused charge must leave the function as it was, to be completed at the next use.
         Agent.CurrentOrNull?.Alloc(PrototypeObjectBytes);
+        Lazy = false;
         var p = new JsObject(Realm.ObjectPrototype);
         p.AddProperty("constructor", JsValue.FromObject(this), PropFlags.Hidden);
         Shape = Realm.FunctionShape(Shape.Proto!, 1);
