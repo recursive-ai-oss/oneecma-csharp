@@ -22,7 +22,9 @@ public sealed partial class ScriptEngine
     /// Call it from a host function that script called, or between calls into the engine. The charge is recorded, so a replay stops at the
     /// same place whether or not it runs the host function again. In a host method that returns a task, a limit ends the run whether it
     /// is reached before or after an <c>await</c>: script cannot catch it, and after an <c>await</c> it is thrown by the call that runs
-    /// the continuation (<see cref="RunUntilIdle"/>, <see cref="Await"/> or their async versions). A continuation that charges must
+    /// the continuation (<see cref="RunUntilIdle"/>, <see cref="Await"/> or their async versions). It ends a run once: a limit that
+    /// arrives after a limit has already ended a run, or after the budget the task was started in has closed, is dropped and the
+    /// promise stays pending. A host that wraps the limit in an exception of its own makes it catchable for script. A continuation that charges must
     /// run on the engine's thread, so do not leave it with <c>ConfigureAwait(false)</c>. A charge made from other host code the engine runs (a job callback, a
     /// promise reaction, a module host) is counted, but the run can no longer be replayed.
     /// </remarks>

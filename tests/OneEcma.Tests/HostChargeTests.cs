@@ -201,6 +201,57 @@ public sealed class HostChargeTests
         Assert.Equal(recorded.Message, r.Limit?.Message);
     }
 
+    // Three tasks fail; only the first may end a run, and budgets opened after it work as usual.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SeveralTasksReachingLimitsEndOneRun(bool budgeted)
+    {
+        ScriptEngine engine = Engine();
+        void Run(Action body)
+        {
+            if (budgeted)
+            {
+                engine.RunWithBudget(body, freshAllocation: true);
+            }
+            else
+            {
+                body();
+            }
+        }
+
+        JsLimitException? recorded = null;
+        Run(() => recorded = Assert.Throws<JsLimitException>(() =>
+        {
+            engine.Evaluate("var seen = []; for (const p of [waitThenTake(2000000), waitThenTake(3000000), waitThenWork(1000000)]) p.then(() => seen.push('value'), () => seen.push('caught'))", "a.js", Ct);
+            engine.RunUntilIdle(Ct);
+        }));
+        for (int i = 0; i < 3; i++)
+        {
+            Run(() =>
+            {
+                engine.Evaluate("seen.length", "b.js", Ct);
+                engine.RunUntilIdle(Ct);
+            });
+        }
+
+        Assert.Equal("0", engine.ToDisplayString(engine.Evaluate("seen.length", "c.js", Ct)));
+        ReplayResult r = Replay(engine);
+        Assert.Null(r.Limit);
+        Assert.Equal("0", r.Engine.ToDisplayString(r.Value));
+        Assert.Equal(LimitKind.Memory, recorded!.Kind);
+    }
+
+    [Fact]
+    public void ALimitForABudgetThatHasClosedIsDropped()
+    {
+        ScriptEngine engine = Engine();
+        engine.RunWithBudget(() => { engine.Evaluate("var seen = 'pending'; waitThenTake(2000000).then(() => seen = 'value', () => seen = 'caught')", "a.js", Ct); }, freshAllocation: true);
+        engine.RunWithBudget(() => engine.RunUntilIdle(Ct), freshAllocation: true);
+        Assert.Equal("pending", engine.ToDisplayString(engine.Evaluate("seen", "b.js", Ct)));
+        Assert.Null(Replay(engine).Limit);
+    }
+
     // The charges leave so little fuel that the loop after them ends the run: the replay must end it too.
     [Fact]
     public void ChargesBetweenCallsAndInBudgetsAreReplayed()

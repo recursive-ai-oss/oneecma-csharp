@@ -182,8 +182,10 @@ internal sealed partial class Agent
     private int _allocationBudget;
     private int _lastAllocationBudget;
     private long _deadlinePolls;
+    private long _budgetsOpened;
+    private long _runsEndedByLimit;
 
-    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged, long HostCharged);
+    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged, long HostCharged, long Serial);
 
     // Written by any thread (ScriptEngine.Terminate/Interrupt), read by the engine's thread at every fuel refill. 0 none, 1 interrupt
     // (consumed when it ends a run), 2 terminate (permanent).
@@ -229,7 +231,7 @@ internal sealed partial class Agent
     internal int OpenNewBudget(in BudgetSpec spec, bool inScript, bool logged)
     {
         bool fresh = spec.AllocationLimit >= 0;
-        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged, _hostCharged));
+        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged, _hostCharged, ++_budgetsOpened));
         _fuelLimit = spec.Fuel;
         Fuel = Math.Clamp(spec.Fuel, 0, 4096);
         _fuelTotal = spec.Fuel - Fuel;
@@ -258,6 +260,15 @@ internal sealed partial class Agent
 
         return _budgets.Count;
     }
+
+    /// <summary>What work started now belongs to: the innermost open budget (0 for none) and how many runs a limit has ended.</summary>
+    internal (long Budget, long Limits) RunMark => (_budgets is { Count: > 0 } open ? open[^1].Serial : 0, _runsEndedByLimit);
+
+    /// <summary>Whether that run or budget is over, so that a limit which arrives for it late has nothing left to end.</summary>
+    internal bool IsOver((long Budget, long Limits) mark)
+        => mark.Limits != _runsEndedByLimit || (mark.Budget != 0 && !(_budgets?.Exists(b => b.Serial == mark.Budget) ?? false));
+
+    internal void NoteRunEndedByLimit() => _runsEndedByLimit++;
 
     /// <summary>Closes the budget at <paramref name="depth"/> and any left open inside it; true when the log has its start.</summary>
     internal bool CloseBudget(int depth)

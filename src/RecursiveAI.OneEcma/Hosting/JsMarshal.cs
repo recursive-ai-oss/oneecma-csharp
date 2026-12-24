@@ -912,6 +912,7 @@ public static class JsMarshal
         bool buildNotRerun = rec is { Replaying: false, HostFnNotRerun: true };
 
         JsPromise promise = realm.NewPromise();
+        (long Budget, long Limits) started = Agent.Current.RunMark;
         List<StackFrameInfo> callSite = Agent.Current.CaptureFrames(10);
         Task task;
         SynchronizationContext? previous = SynchronizationContext.Current;
@@ -991,6 +992,13 @@ public static class JsMarshal
             // After an await it ends the run that is pumping the task's completion; the promise stays pending.
             if (LimitOf(task) is { } limit)
             {
+                // It ends a run once: a limit for a run or budget that is over already is dropped. Nothing is logged, so the
+                // promise stays pending in a replay too.
+                if (agent.IsOver(started))
+                {
+                    return;
+                }
+
                 Log(inCall, () => rec!.LogLimitSettlement(callId, limit));
                 ExceptionDispatchInfo.Throw(limit);
             }
