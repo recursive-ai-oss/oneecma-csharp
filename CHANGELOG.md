@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Loading a large script allocates far less.** The parser uses the same objects again for each function body it only checks, a large function passed to a call (as module loaders are given) is read once, expression nodes are smaller, and compiling no longer copies large buffers or makes caches for code that never runs. On the scripts of two recorded page loads, parsing and compiling allocate about 45% and 55% less. Error reports are unchanged.
 - **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the lists of finished frames and scopes start short, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
 - **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.
 - **Syntax errors in minified code allocate far less.** Explaining one no longer copies the line it is on, which there is the whole file. Reports are unchanged.

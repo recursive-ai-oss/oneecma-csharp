@@ -57,8 +57,13 @@ internal sealed partial class Parser
 
         lazy = null;
         if (!_opt.LazyBodies || _diags is not null || _s.Length < _opt.LazySourceMinLength || !simple || body.End - body.Start < _opt.LazyBodyMinLength
-            || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start)))
+            || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start, body.End - body.Start - fn.LeftOut)))
         {
+            if (fn.Parent is { } around)
+            {
+                around.LeftOut += fn.LeftOut;
+            }
+
             return body;
         }
 
@@ -69,6 +74,11 @@ internal sealed partial class Parser
             scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies, _opt.KeepReparsedBodies);
         _lazyBodies[body.Start] = lazy;
         scope.Forget();
+        if (fn.Parent is { } outer)
+        {
+            outer.LeftOut += body.End - body.Start;
+        }
+
         // Everything read for the body goes back to be used again, the block itself included.
         var stub = new BlockStatement(body.Start, body.End, [], null);
         _nodes.Release(fn.PoolMark);
@@ -98,11 +108,18 @@ internal sealed partial class Parser
     }
 
     // A function written after `!`, or after a `(` that only groups (not one that starts an argument list), is usually a wrapper
-    // around much of a script that is called at once; keeping its tree saves parsing all of that twice. Guessing wrong either way
-    // only costs time or memory.
-    private bool IsRunAtOnce(int start)
+    // around much of a script that is called at once; keeping its tree saves parsing all of that twice. So is one passed to a call
+    // that holds a great deal of code of its own, as module loaders are given. Guessing wrong either way only costs time or memory.
+    private const int WrapperCodeLength = 64 * 1024;
+
+    private bool IsRunAtOnce(int start, int ownCode)
     {
         int i = BeforeSpace(start);
+        if (i >= 0 && ownCode >= WrapperCodeLength && _s[i] is '(' or ',')
+        {
+            return true;
+        }
+
         if (i < 0 || _s[i] is not ('(' or '!'))
         {
             return false;

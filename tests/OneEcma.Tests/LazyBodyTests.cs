@@ -1,5 +1,6 @@
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
+using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Tests;
 
@@ -112,5 +113,74 @@ public sealed class LazyBodyTests
 
         Assert.Equal("Unexpected token '||'", pr.Diagnostics[0].Headline);
         Assert.Equal(22, pr.Diagnostics[0].PrimarySpan.Start);
+    }
+
+    // The parser reads a body it is going to leave out into objects it then uses again, so what is kept must not be among them.
+    [Fact]
+    public void WhatIsKeptIsNotChangedByTheBodiesLeftOutAfterIt()
+    {
+        var source = new System.Text.StringBuilder("let seen = [];\n");
+        for (int i = 0; i < 40; i++)
+        {
+            source.Append($$"""
+                var v{{i}} = [...[{{i}}], (function () { {{Padding}} let a = { k{{i}}: [{{i}}, 'x\n'] }; return a; }), ...[]];
+                function f{{i}}(p, q = () => { {{Padding}} return p + {{i}}; }) { {{Padding}}
+                  for (let j = 0; j < 1; j++) { const inner = (z) => { {{Padding}} with_{{i}}: return `t${z}`; }; seen.push(inner(j)); }
+                  { function g{{i}}() { {{Padding}} return q(); } }
+                  return g{{i}}();
+                }
+
+                """);
+        }
+
+        string text = source.ToString();
+        var options = new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 };
+        ParseResult deferred = JsParser.Parse(text, options, Ct);
+        ParseResult whole = JsParser.Parse(text, cancellationToken: Ct);
+        Assert.False(deferred.HasErrors);
+        AssertSameTree(new SourceText(text, "x"), whole.Program, deferred.Program);
+    }
+
+    // A module loader is handed the code it runs; what such a function holds itself is read once.
+    [Theory]
+    [InlineData(70_000, false)]
+    [InlineData(1_000, true)]
+    public void ALargeFunctionPassedToACallKeepsItsBody(int ownCode, bool leftOut)
+    {
+        string source = "load(1, function () { var a = 0;" + string.Concat(Enumerable.Repeat("a++;", ownCode / 4)) + "});";
+        ParseResult result = JsParser.Parse(source, new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 }, Ct);
+        var call = (CallExpression)((ExpressionStatement)result.Program.Body[0]).Expression;
+
+        Assert.Equal(leftOut, ((FunctionNode)call.Arguments[1]).Lazy is not null);
+    }
+
+    private static void AssertSameTree(SourceText source, Node whole, Node deferred)
+    {
+        var pending = new Stack<(Node Whole, Node Deferred)>([(whole, deferred)]);
+        List<Node?> a = [], b = [];
+        while (pending.TryPop(out (Node Whole, Node Deferred) pair))
+        {
+            (Node x, Node y) = pair;
+            if (y is FunctionNode { Lazy: not null } left)
+            {
+                y = Parser.Reparse(source, left)!;
+            }
+
+            Assert.Equal((x.Kind, x.Start, x.End), (y.Kind, y.Start, y.End));
+            Assert.True(NodeShape.SameScalars(x, y), $"{x.Kind} at {x.Start}");
+            a.Clear();
+            b.Clear();
+            NodeShape.Children(x, a);
+            NodeShape.Children(y, b);
+            Assert.Equal(a.Count, b.Count);
+            foreach ((Node? first, Node? second) in a.Zip(b))
+            {
+                Assert.Equal(first is null, second is null);
+                if (first is not null)
+                {
+                    pending.Push((first, second!));
+                }
+            }
+        }
     }
 }

@@ -57,6 +57,9 @@ internal sealed class FnState
     /// <summary>The <see cref="NodePool.Open"/> mark of the body, -1 when its nodes are not to be reused.</summary>
     internal int PoolMark = -1;
 
+    /// <summary>How much of the function lies in bodies left out of it.</summary>
+    internal int LeftOut;
+
     // Makes a discarded state over, as a new one would be.
     internal void Reset()
     {
@@ -65,7 +68,7 @@ internal sealed class FnState
         AllowSuperProperty = AllowSuperCall = AllowNewTarget = InClassFieldInit = InStaticBlock = false;
         UsesThis = UsesArguments = HasDirectEval = InParameters = false;
         Labels = null;
-        LoopDepth = BreakDepth = 0;
+        LoopDepth = BreakDepth = LeftOut = 0;
         YieldPos = AwaitPos = AwaitIdentPos = PoolMark = -1;
     }
 
