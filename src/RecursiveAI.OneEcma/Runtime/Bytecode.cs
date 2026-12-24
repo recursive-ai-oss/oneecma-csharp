@@ -172,8 +172,17 @@ internal sealed class Env
     internal Env? Parent;
     internal readonly JsValue[] Slots;
     internal readonly ScopeInfo? Info;
-    internal readonly JsObject? WithObject;
-    internal Dictionary<string, Cell>? Extra;
+
+    // A <c>with</c> environment's object, or the names a sloppy direct eval added: no environment has both, so they share a field.
+    private object? _named;
+
+    internal JsObject? WithObject => _named as JsObject;
+
+    internal Dictionary<string, Cell>? Extra
+    {
+        get => _named as Dictionary<string, Cell>;
+        set => _named = value;
+    }
 
     /// <summary>
     /// Set once something that outlives the call (a closure, a mapped arguments object) holds this environment. It is set on every
@@ -266,7 +275,7 @@ internal sealed class Env
     {
         Agent.CurrentOrNull?.Alloc(EnvBytes);
         Parent = parent;
-        WithObject = withObject;
+        _named = withObject;
         Slots = [];
     }
 
