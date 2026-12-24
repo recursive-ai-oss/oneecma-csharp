@@ -54,6 +54,9 @@ internal sealed class ModuleRecord
     internal Frame? Frame;
     internal Env? Env;
     internal ModuleStatus Status;
+
+    /// <summary>The host has forgotten the module: it keeps working for what holds it, and an import of its id loads it again.</summary>
+    internal bool Forgotten;
     internal JsValue Error;
     internal readonly Dictionary<string, ModuleRecord> Requested = new(StringComparer.Ordinal);
     internal readonly List<string> RequestOrder = [];
@@ -1009,6 +1012,8 @@ internal static partial class ModuleLoader
 
         var execList = new List<ModuleRecord>();
         GatherAvailableAncestors(module, execList);
+        // The parents have been counted; kept, the list would hold importers the host later forgets.
+        module.AsyncParents.Clear();
         execList.Sort(static (a, b) => a.AsyncOrder.CompareTo(b.AsyncOrder));
         foreach (ModuleRecord m in execList)
         {
@@ -1036,6 +1041,7 @@ internal static partial class ModuleLoader
 
             m.AsyncOrder = -1;
             m.Status = ModuleStatus.Evaluated;
+            m.AsyncParents.Clear();
             if (m.EvalPromise is not null)
             {
                 Promises.ResolveWith(m.EvalPromise, default);
@@ -1102,6 +1108,8 @@ internal static partial class ModuleLoader
             {
                 pending.Push(module.AsyncParents[i]);
             }
+
+            module.AsyncParents.Clear();
         }
     }
 
