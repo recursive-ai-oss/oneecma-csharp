@@ -334,7 +334,7 @@ internal sealed partial class Compiler
                 Emit(r.Var is not null ? Op.StoreLocal : Op.StoreSlot, r.Var is not null ? r.Slot : r.Hops, r.Var is not null ? 0 : r.Slot);
                 break;
             case RefKind.Global:
-                Emit(Op.StoreGlobal, NameConst(name), 0);
+                Emit(Op.StoreGlobal, NameConst(name), NewCache() << 1);
                 break;
             default:
                 Emit(Op.StoreVarDyn, NameConst(name), 0);

@@ -250,7 +250,7 @@ internal static partial class Vm
 
         internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f, fc.Names[name], fc.Caches[cache]);
 
-        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int strict) => Vm.StoreGlobal(f, fc.Names[name], v, strict != 0);
+        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int operand) => Vm.StoreGlobal(f, fc.Names[name], v, fc.Caches[operand >> 1], (operand & 1) != 0);
 
         internal static void PushScope(Frame f, FunctionCode fc, int scope) => f.Env = Env.Obtain(f.Env, fc.Scopes[scope]);
 

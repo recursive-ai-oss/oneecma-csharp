@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Objects, arrays, functions and small maps and sets take less memory.**
+- **Writing a global is as cheap as reading one**, several times faster than before, for `var` and `let` bindings and for properties of the global object.
 - **Calls into hot script from .NET and from built-ins are faster** (callbacks, getters, `call`, `apply`): a compiled function is entered directly.
 - **Reading what a host object has itself, or a name it does not have, allocates nothing.** A Window's global accessors, `window.name` through the window proxy and expandos on platform objects cost about 100 bytes a read before.
 - **A Window's attributes are read several times faster**, as global names (`document`) and through `window`.

@@ -363,7 +363,7 @@ internal sealed partial class Compiler
 
                 break;
             case RefKind.Global:
-                Emit(Op.StoreGlobal, NameConst(name), _f.Strict ? 1 : 0);
+                Emit(Op.StoreGlobal, NameConst(name), (NewCache() << 1) | (_f.Strict ? 1 : 0));
                 break;
             default:
                 Emit(Op.StoreDyn, NameConst(name), _f.Strict ? 1 : 0);

@@ -825,7 +825,7 @@ internal static partial class Vm
                             st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Caches[ins.B]);
                             break;
                         case Op.StoreGlobal:
-                            StoreGlobal(f, fc.Names[ins.A], st[--sp], ins.B != 0);
+                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Caches[ins.B >> 1], (ins.B & 1) != 0);
                             break;
                         case Op.PushScope:
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);

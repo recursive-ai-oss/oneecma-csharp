@@ -50,6 +50,7 @@ public class CompiledTierTests
         "function down(n) { return n === 0 ? 0 : 1 + [n - 1].map(down1)[0]; } function down1(n) { return down(n); } var t = []; for (var i = 0; i < 20; i++) t.push(down(5)); try { t.push(down(5000)); } catch (e) { t.push(e.message); } t.join()",
         "function rec(n) { return n === 0 ? 0 : rec.call(null, n - 1); } var o = { get d() { return deep(0); } }; function deep(n) { return deep(n + 1) + 1; } var t = []; for (var i = 0; i < 20; i++) t.push(rec(3)); try { o.d } catch (e) { t.push(e.message, e.stack.length) } t.join()",
         "async function af(x) { await x; if (x === 3) throw x; return x; } function cb(x) { return af(x); } var out = []; [1, 2, 3].map(cb).forEach(p => p.then(v => out.push(v), e => out.push('r' + e))); out",
+        "var g = 0; let h = 0; const k = 1; function f(i) { 'use strict'; g = i; h += i; if (i === 30) Object.defineProperty(globalThis, 'g2', { value: 1 }); if (i > 30) g2 = i; } var t = []; try { for (var i = 0; i < 40; i++) f(i); } catch (e) { t.push(e.message, e.stack); } [g, h, t].join()",
     ];
 
     public static TheoryData<int> Cases()

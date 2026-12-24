@@ -139,9 +139,27 @@ internal static partial class Vm
     /// <summary>Reads an accessor property found on the receiver itself: the call its [[Get]] would make.</summary>
     private static JsValue CallGetter(JsValue pair, JsValue receiver) => ((AccessorPair)pair.Ref!).Getter is { } getter ? getter.Call(receiver, default) : default;
 
-    private static void StoreGlobal(Frame f, string name, JsValue v, bool strict)
+    private static void StoreGlobal(Frame f, string name, JsValue v, PropCache c, bool strict)
     {
         Realm r = f.Realm;
+
+        // The hits of LoadGlobal, for a binding that takes the value as it is: a lexical binding that is not const, or a writable data
+        // property of the global object itself that a write may go straight to.
+        if (c.Cell is { } cell)
+        {
+            if (!cell.IsConst && !cell.Value.IsTdz)
+            {
+                cell.Value = v;
+                return;
+            }
+        }
+        else if (c.GlobalObject is { } cg && ReferenceEquals(cg, r.Global) && ReferenceEquals(cg.Shape, c.Shape) && cg.Shape.Version == c.GlobalVersion
+            && r.GlobalLexicalCount == c.GlobalLexicalCount && !cg.SlowWrite)
+        {
+            JsValue.Copy(ref cg.Slots[c.Slot], v);
+            return;
+        }
+
         if (r.GlobalLexicals.TryGetValue(name, out Cell? lc))
         {
             if (lc.Value.IsTdz)
@@ -155,6 +173,7 @@ internal static partial class Vm
             }
 
             lc.Value = v;
+            c.Cell = lc;
             return;
         }
 
@@ -168,6 +187,27 @@ internal static partial class Vm
         if (!g.Set(key, v, JsValue.FromObject(g)) && strict)
         {
             throw Errors.Type(Ops.SetFailureMessage(g, key));
+        }
+
+        RememberGlobalStore(r, g, key, c);
+    }
+
+    /// <summary>After a write the general way: remembers where the property is, if the next write may go straight there.</summary>
+    private static void RememberGlobalStore(Realm r, JsObject g, PropertyKey key, PropCache c)
+    {
+        if (g.OverridesGet || g.Lazy || g.SlowWrite || !g.IsPlainStorage || !ReferenceEquals(g, r.Global))
+        {
+            return;
+        }
+
+        int slot = g.Shape.Lookup(key, out PropFlags flags);
+        if (slot >= 0 && (flags & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable)
+        {
+            c.GlobalObject = g;
+            c.Shape = g.Shape;
+            c.GlobalVersion = g.Shape.Version;
+            c.GlobalLexicalCount = r.GlobalLexicalCount;
+            c.Slot = slot;
         }
     }
 
