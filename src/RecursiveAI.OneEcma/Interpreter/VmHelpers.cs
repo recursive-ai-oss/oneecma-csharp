@@ -1018,7 +1018,41 @@ internal static partial class Vm
         return getter is null ? default : getter.Call(receiver, default);
     }
 
+    /// <summary>
+    /// A read the site's newest entry does not answer. The other shapes the site remembers are looked at here, apart from the rest,
+    /// so that a site that sees a few shapes pays for a small method and not for the large one.
+    /// </summary>
     private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
+    {
+        if (c.Others is { } others && !obj.OverridesGet)
+        {
+            Shape shape = obj.Shape;
+            for (int i = 0; i < others.Length; i++)
+            {
+                ref PropHit other = ref others[i];
+                if (ReferenceEquals(other.Shape, shape))
+                {
+                    JsObject? holder = other.Holder;
+                    if (holder is null)
+                    {
+                        return obj.Slots[other.Slot];
+                    }
+
+                    if (ReferenceEquals(holder.Shape, other.HolderShape))
+                    {
+                        return holder.Slots[other.Slot];
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return GetPropMiss(ag, obj, receiver, name, c);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
         // An array's length is not in its shape, so no cache entry can answer for it.
         if (obj is JsArray array && name == "length")
@@ -1029,25 +1063,6 @@ internal static partial class Vm
         if (!obj.OverridesGet)
         {
             Shape shape = obj.Shape;
-            if (c.Others is { } others)
-            {
-                foreach (ref readonly PropHit other in others.AsSpan())
-                {
-                    if (ReferenceEquals(other.Shape, shape))
-                    {
-                        if (other.Holder is null)
-                        {
-                            return obj.Slots[other.Slot];
-                        }
-
-                        if (ReferenceEquals(other.Holder.Shape, other.HolderShape))
-                        {
-                            return other.Holder.Slots[other.Slot];
-                        }
-                    }
-                }
-            }
-
             for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
             {
                 if (hit.Valid(shape))
@@ -1181,12 +1196,13 @@ internal static partial class Vm
 
     private static void SetPropSlow(JsObject obj, string name, JsValue v, PropCache c, bool strict)
     {
-        Shape shape = obj.Shape;
         if (c.Others is { } others)
         {
-            foreach (ref readonly PropHit other in others.AsSpan())
+            Shape current = obj.Shape;
+            for (int i = 0; i < others.Length; i++)
             {
-                if (ReferenceEquals(other.Shape, shape))
+                ref PropHit other = ref others[i];
+                if (ReferenceEquals(other.Shape, current))
                 {
                     JsValue.Copy(ref obj.Slots[other.Slot], v);
                     return;
@@ -1194,6 +1210,13 @@ internal static partial class Vm
             }
         }
 
+        SetPropMiss(obj, name, v, c, strict);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void SetPropMiss(JsObject obj, string name, JsValue v, PropCache c, bool strict)
+    {
+        Shape shape = obj.Shape;
         for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
         {
             if (hit.Own || !hit.Valid(shape))

@@ -90,4 +90,46 @@ public class FrameReuseTests
         Assert.Equal("75025", Run("function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(25);"));
         Assert.Equal("6", Run("class A { constructor(x) { this.x = x; } } class B extends A { constructor(x) { super(x * 2); this.y = () => this.x; } } var b = new B(3); new A(1); new B(9); b.y();"));
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AReusedFrameShowsNothingOfTheCallBefore(int compileAfter)
+    {
+        // Small and large frames, with locals, block scopes and arguments that only the first of two calls fills.
+        string many = string.Join(", ", Enumerable.Range(0, 40).Select(i => "v" + i));
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
+        string source = $$"""
+            function small(set, p, q) { var a; if (set) { a = {}; } let b; { let c; if (set) { b = c = 's'; } return [a, p, q, b, c, arguments.length]; } }
+            function large(set) { var {{many}}; if (set) { v0 = v39 = {}; v20 = 1; } return [{{many}}].filter(x => x !== undefined).length; }
+            var out = [];
+            for (var i = 0; i < 6; i++) { small(true, {}, 2); large(true); out.push(JSON.stringify(small(false)), large(false)); }
+            [...new Set(out)].join(' ')
+            """;
+        Assert.Equal("[null,null,null,null,null,1] 0", engine.ToDisplayString(engine.Evaluate(source, cancellationToken: Ct)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AReusedFrameHoldsNothingAlive(int compileAfter)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
+        List<WeakReference> seen = [];
+        engine.MainRealm.DefineData(engine.MainRealm.Global, "watch", JsValue.FromObject(engine.MainRealm.NewFunction("watch", 1, (_, a) =>
+        {
+            seen.Add(new WeakReference(a[0].Ref));
+            return default;
+        })), JsAttributes.Method);
+        Evaluate(engine, "function hold(x) { var a = x, b = [x, x, x]; { let c = x; watch(c); } return 1; } function run() { for (var i = 0; i < 5; i++) hold({ i }); } run(); run();");
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.Equal(10, seen.Count);
+        Assert.Equal(0, seen.Count(w => w.IsAlive));
+        GC.KeepAlive(engine);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void Evaluate(ScriptEngine engine, string source) => engine.Evaluate(source, cancellationToken: Ct);
 }
