@@ -976,7 +976,7 @@ internal sealed class Lexer
 
     private static StringBuilder Spare(ref StringBuilder? kept)
     {
-        if (kept is null || kept.Capacity > 4096)
+        if (kept is null || kept.Capacity > 1 << 20)
         {
             return kept = new StringBuilder();
         }
