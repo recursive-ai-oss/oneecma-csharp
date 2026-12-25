@@ -115,7 +115,7 @@ public class JsHostObject : JsObject
         }
 
         var pair = (AccessorPair)v.Ref!;
-        return pair.Getter is { } getter ? getter.Call(receiver, default) : pair is DeferredProperty deferred ? deferred.Read(receiver) : default;
+        return pair.Getter is { } getter ? getter.Call(receiver, default) : e.Holder.ReadWithoutGetter(e.Slot, pair, receiver);
     }
 }
 

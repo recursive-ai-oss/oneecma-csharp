@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
+- **Attributes cost little until they are used.** `JsInterface.Attribute` makes its getter and setter functions when something first needs them, and the new `JsInterface.Attributes(names, factory, flags)` asks the host for their delegates only then. For an interface of 1,916 attributes of which a realm uses few, what the engine holds falls from about 2 MB to 0.3 MB with `Attribute` and under 0.2 MB with `Attributes`. Nothing script can observe changes.
+- `JsInterface.LegacyFactoryFunction(..., exposeOnGlobal: false)` leaves the global property to the host.
 
 ## [1.7.0] - 2026-12-26
 

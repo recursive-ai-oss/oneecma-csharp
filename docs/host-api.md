@@ -900,6 +900,32 @@ the types are `JsBrand`, `JsHostObject`, `JsInterface`, `JsInterfaceDefinition`,
 and the members of `JsRealm` and `ScriptEngine` listed at the end. `tests/OneEcma.Tests/MiniDom/MiniDom.cs` is a complete example built only on
 these (nodes, elements, a NodeList, an HTMLCollection, a dataset, custom elements, a Window global); read it with this section.
 
+### Many attributes, made when first used
+
+`JsInterface.Attribute` defines the property at once and makes its `get name` and `set name` functions when something first needs them:
+a read, a write, `getOwnPropertyDescriptor`. For an interface with hundreds of attributes, where also the host's delegates cost memory
+in every realm, give the names as one list and a factory:
+
+```csharp
+style.Attributes(CssNames, i => (
+    declaration => Read(declaration, CssNames[i]),
+    (declaration, value) => Write(declaration, CssNames[i], value)));
+```
+
+- To script this is the same as `Attribute(names[i], get, set, flags)` for each name in order: key order, descriptors, function names,
+  brand checks and messages, and the same function objects at every later read.
+- `factory(i)` runs once per realm, when a function of `names[i]` is first needed. `in`, `hasOwnProperty`, key listings, `delete`,
+  `freeze` and `seal`, and a redefinition that replaces both functions do not run it.
+- The list is kept and must not change; one instance can serve every realm. `flags` apply to all of them. A setter of `null` makes a
+  read-only attribute.
+- The factory only makes delegates. It must not use the realm, and it is not recorded, so it must give the same behavior each time,
+  also in a replay. What it allocates is not counted. If it throws, the script gets the error, nothing is kept, and the next use runs it
+  again.
+- The allocation limit is charged at the definition, as for `Attribute` with a setter, whether or not the functions are ever made.
+
+A legacy factory function (`Image`) can be made late too: `LegacyFactoryFunction(name, length, construct, exposeOnGlobal: false)`
+writes no global, so the host can define it with `DefineDeferredData`.
+
 ### Interfaces made when first needed
 
 A window has hundreds of interfaces and a page uses a few. `realm.DefineDeferredData(target, name, attributes, create)` (or a symbol or

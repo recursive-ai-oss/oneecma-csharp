@@ -488,6 +488,12 @@ internal static partial class Builtins
             Agent.Link(ref links);
             if (p.PeekOwnProperty(k, out PropertyDescriptor d))
             {
+                // A look that makes nothing does not have an accessor's functions.
+                if (d.IsAccessor)
+                {
+                    p.GetOwnProperty(k, out d);
+                }
+
                 return d.IsAccessor ? (getter ? d.Get : d.Set) : default;
             }
         }

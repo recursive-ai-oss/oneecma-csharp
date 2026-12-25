@@ -898,7 +898,7 @@ public sealed partial class ScriptEngine
                 return (false, default);
             }
 
-            if (o.GetOwnProperty(key, out PropertyDescriptor d))
+            if (o.PeekOwnProperty(key, out PropertyDescriptor d))
             {
                 return d.IsAccessor ? (false, default) : (true, d.Value);
             }

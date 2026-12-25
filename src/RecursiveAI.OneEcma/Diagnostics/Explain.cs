@@ -200,7 +200,7 @@ internal static partial class Explain
                 return false;
             }
 
-            if (!o.IsDeferred(new PropertyKey(key)) && o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            if (!o.IsDeferred(new PropertyKey(key)) && o.PeekOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 if (d.IsAccessor)
                 {
@@ -426,7 +426,7 @@ internal static partial class Explain
     {
         for (JsObject? o = start; o is not null; o = o.Proto)
         {
-            if (!o.IsDeferred(new PropertyKey(key)) && o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            if (!o.IsDeferred(new PropertyKey(key)) && o.PeekOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 return d.IsAccessor;
             }
