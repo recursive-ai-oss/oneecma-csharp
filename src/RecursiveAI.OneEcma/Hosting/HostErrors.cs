@@ -429,7 +429,13 @@ internal static class HostCalls
                 // The call leaves no event, so a replay does not start its task: the task's settlement must not be logged either.
                 if (rec.TaskStarted)
                 {
-                    (rec.StoppedCalls ??= []).Add(rec.CurrentCall);
+                    (rec.CutCalls ??= []).Add(rec.CurrentCall);
+
+                    // Script may hold the promise and see it settle, or the host may hear of its rejection: a replay has no promise.
+                    if (rec.ExposedTaskCalls?.Contains(rec.CurrentCall) == true)
+                    {
+                        rec.Log.MarkNotReplayable("a limit ended a host function whose task's promise script may hold or the host may hear of");
+                    }
                 }
 
                 if (rec.CutHere && rec.Log.IsReplayable)

@@ -63,6 +63,12 @@ public sealed class CutTaskReplayTests
         catch (JsLimitException) when (outcome == "limit")
         {
         }
+        catch (JsException) when (outcome == "error")
+        {
+            // The rejection nobody can handle is the host's to hear of; a replay would not, and the log says so.
+            Assert.NotNull(engine.RecordLog.NotReplayableReason);
+            return;
+        }
 
         Assert.Equal(2, engine.Evaluate("1 + 1", cancellationToken: Ct).AsNumber);
 
@@ -71,10 +77,100 @@ public sealed class CutTaskReplayTests
         Assert.True(r.Divergence is null, r.Divergence);
         Assert.Equal(2, r.Value.AsNumber);
 
-        // The pump took what the task left and nothing waits any more. Script never got the promise, so its value is not converted,
-        // except where the task was done before the call ended.
+        // The pump took what the task left and nothing waits any more. The promise settled and its value was converted, though no script held it.
         Assert.False(engine.HasPendingHostOperations);
-        Assert.Equal(outcome == "done before the call ends" ? 1 : 0, ran);
+        Assert.Equal(outcome is "result" or "done before the call ends" ? 1 : 0, ran);
+    }
+
+    // Script was given the promise before the call was cut: it settles as any other, and the log says that no replay can follow.
+    public static TheoryData<string, bool, string, bool> Held()
+    {
+        var data = new TheoryData<string, bool, string, bool>();
+        foreach (string handedOver in (string[])["argument", "global"])
+        {
+            foreach (bool doneBefore in (bool[])[false, true])
+            {
+                foreach (string stop in (string[])["interrupt", "fuel"])
+                {
+                    data.Add(handedOver, doneBefore, stop, false);
+                    data.Add(handedOver, doneBefore, stop, true);
+                }
+            }
+        }
+
+        return data;
+    }
+
+    // Script was given the promise before the call was cut: it settles as any other, and the log says that no replay can follow.
+    [Theory]
+    [MemberData(nameof(Held))]
+    public void APromiseScriptHoldsSettlesAfterItsCallIsCut(string handedOver, bool doneBefore, string stop, bool rejected)
+    {
+        var task = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void End()
+        {
+            if (rejected)
+            {
+                task.TrySetException(new InvalidOperationException("no"));
+            }
+            else
+            {
+                task.TrySetResult(7);
+            }
+        }
+
+        void Configure(ScriptEngine e) => e.DefineGlobalFunction("work", 2, (_, a) =>
+        {
+            if (doneBefore)
+            {
+                End();
+            }
+
+            JsValue promise = JsMarshal.FromTask(e.MainRealm, "work", () => task.Task, (_, x) => JsValue.FromNumber(x));
+            if (handedOver == "global")
+            {
+                e.MainRealm.DefineData(e.MainRealm.Global, "held", promise);
+            }
+            else
+            {
+                e.MainRealm.Call(a[0], default, [promise]);
+            }
+
+            if (stop == "interrupt")
+            {
+                e.Interrupt();
+            }
+
+            e.MainRealm.Call(a[1], default, []);
+            return promise;
+        });
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, Limits = new EngineLimits { Fuel = 100_000 } });
+        string loop = stop == "fuel" ? "() => { for (;;) {} }" : "() => 1";
+        string take = handedOver == "global" ? "() => 0" : "p => { globalThis.held = p }";
+        Assert.Throws<JsLimitException>(() => engine.Evaluate("var seen = 'none'; work(" + take + ", " + loop + ")", cancellationToken: Ct));
+        End();
+
+        // What is left of the engine's own fuel may be nothing: the host goes on under a budget.
+        string seen = engine.RunWithBudget(() =>
+        {
+            try
+            {
+                engine.RunUntilIdle(Ct);
+            }
+            catch (JsException) when (rejected)
+            {
+                // Reported before script could attach a handler.
+            }
+
+            engine.Evaluate("held.then(v => { seen = v }, e => { seen = 'rejected' }); 0", cancellationToken: Ct);
+            engine.RunUntilIdle(Ct);
+            return engine.ToDisplayString(engine.Evaluate("String(seen)", cancellationToken: Ct));
+        });
+
+        Assert.Equal(rejected ? "rejected" : "7", seen);
+        Assert.False(engine.HasPendingHostOperations);
+        Assert.NotNull(engine.RecordLog.NotReplayableReason);
     }
 
     // The function a limit ended is not run again, so the replay has to be told what it had counted: a later stop is numbered by it.
