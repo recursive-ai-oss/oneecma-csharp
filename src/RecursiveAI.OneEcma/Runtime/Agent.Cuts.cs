@@ -30,6 +30,8 @@ internal sealed partial class Agent
         NativeCalls = 0;
     }
 
+    internal void SkipStopChecks(long made) => _stopChecks = Math.Max(_stopChecks, made);
+
     private void NoteCut(CutAt at, long position, int cause, double limitMs)
     {
         if (Recorder is not { Replaying: false, Deferring: true } rec || !rec.Log.IsReplayable || _describingLimit > 0 || Observing > 0)
@@ -91,15 +93,15 @@ internal sealed partial class Agent
             return;
         }
 
-        if (!Alarm.Rung)
-        {
-            return;
-        }
-
         // A token that has fired ends the run here; the end of the host function records it.
         if (FiredStop() is { } fired)
         {
             throw Halt(fired.Cause, fired.LimitMs);
+        }
+
+        if (!Alarm.Rung)
+        {
+            return;
         }
 
         // Lowered before the sources are read, as in Look.

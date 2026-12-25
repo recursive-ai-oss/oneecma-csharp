@@ -456,7 +456,9 @@ public sealed partial class ScriptEngine
         ThrowIfCapturing();
         _agent.ThrowIfAsking();
         // These run script: a host function that makes them in a loop meets a limit here.
-        if (_active > 0 && kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get or OpKind.Set)
+        // Not in a hook the engine calls (a rejection tracker, a job callback): the call marks the log there, and must reach that.
+        // Once the log cannot replay there is nothing to protect, and host functions are no longer told apart, so always look.
+        if (_active > 0 && (_recorder.Replaying || !_recorder.Log.IsReplayable || _recorder.InHostFn || _inHostContinuation) && kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get or OpKind.Set)
         {
             _agent.LookForHost();
         }

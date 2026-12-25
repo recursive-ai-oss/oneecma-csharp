@@ -437,7 +437,7 @@ internal static class HostCalls
     // A function that caught a limit of the run and went on: without budgets a replay does not run it, and ends at the cut.
     private static void MarkSwallowedCut(Agent ag, Recorder rec, Site site)
     {
-        if (rec.CutHere && !ag.BudgetsUsed && !site.Live)
+        if (rec.CutHere && !ag.BudgetsUsed)
         {
             rec.Log.MarkNotReplayable("a host function went on after a limit of the run had ended a call it made");
         }

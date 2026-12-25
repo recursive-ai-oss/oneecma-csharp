@@ -180,12 +180,14 @@ public sealed class HostCutTests
     }
 
     // The function goes on after the limit of the run ended a call it made, and a replay would not run it.
-    [Fact]
-    public void ASwallowedCutMarksTheLog()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASwallowedCutMarksTheLog(bool again)
     {
         var clock = new TickHost();
         var work = new Work();
-        ScriptEngine engine = Make(work, clock, new EngineLimits { WallClockMs = 1000 });
+        ScriptEngine engine = Make(work, clock, new EngineLimits { WallClockMs = 1000 }, again);
         work.Body = (e, f) =>
         {
             clock.Advance(2000);
@@ -200,6 +202,73 @@ public sealed class HostCutTests
         };
         Record.Exception(() => engine.Evaluate(Script.Replace("SCRIPT", "() => {}", StringComparison.Ordinal), "a.js", Ct));
         Assert.False(engine.RecordLog.IsReplayable);
+    }
+
+    private sealed class HookHost : DefaultHost
+    {
+        internal Action? Rejected;
+        internal Action? Enqueued;
+
+        public override void PromiseRejectionTracker(JsObject promise, bool handled) => Interlocked.Exchange(ref Rejected, null)?.Invoke();
+
+        public override void JobEnqueued() => Interlocked.Exchange(ref Enqueued, null)?.Invoke();
+    }
+
+    // A call from a hook cannot be repeated by a replay, and says so also when a stop is waiting for it.
+    [Theory]
+    [InlineData("Promise.reject(1)")]
+    [InlineData("Promise.resolve().then(() => {})")]
+    public void AHookThatCallsInWithAStopPendingMarksTheLog(string script)
+    {
+        var host = new HookHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, ThrowOnUnhandledRejection = false });
+        Action act = () =>
+        {
+            engine.Interrupt();
+            engine.Evaluate("1", "hook.js", Ct);
+        };
+        host.Rejected = host.Enqueued = act;
+        Record.Exception(() => engine.Evaluate(script, "a.js", Ct));
+        Assert.False(engine.RecordLog.IsReplayable);
+    }
+
+    // Host functions run unrecorded then, and their loops must still meet the clock.
+    [Fact]
+    public void AHostLoopEndsAlsoWhenTheLogCannotReplay()
+    {
+        var clock = new TickHost();
+        var work = new Work();
+        ScriptEngine engine = Make(work, clock, new EngineLimits { WallClockMs = 1000 });
+        engine.RecordLog.MarkNotReplayable("a test");
+        work.Body = (e, f) =>
+        {
+            clock.Advance(2000);
+            var real = System.Diagnostics.Stopwatch.StartNew();
+            while (real.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                e.Call(f, default, default, default);
+            }
+        };
+        JsLimitException x = Assert.Throws<JsLimitException>(() => engine.Evaluate(Script.Replace("SCRIPT", "() => {}", StringComparison.Ordinal), "a.js", Ct));
+        Assert.Equal(LimitKind.WallClock, x.Kind);
+    }
+
+    // A log that ends in a stop token's event ends there, not where the replay's own clock runs out.
+    [Fact]
+    public void AReplayWithAClockOfItsOwnReachesTheStopOfAToken()
+    {
+        var clock = new TickHost();
+        Action<ScriptEngine> configure = e => e.DefineGlobalFunction("work", 0, (_, _) =>
+        {
+            // Past the deadline already, so the token fires as it is read.
+            clock.Advance(1_000_000);
+            Assert.True(e.StopToken.IsCancellationRequested);
+            return default;
+        });
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = clock, Limits = new EngineLimits { WallClockMs = 600_000 }, Configure = configure });
+        Assert.Throws<JsLimitException>(() => engine.Evaluate("for (let i = 0; i < 3000000; i++) {} work()", "a.js", Ct));
+        ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = configure, Limits = new EngineLimits { WallClockMs = 1 }, Trace = false }, Ct);
+        Assert.True(r.Divergence is null, r.Divergence);
     }
 
     private sealed class QueueHost : DefaultHost, IJsJobQueueHost
@@ -242,6 +311,14 @@ public sealed class HostCutTests
 
         tcs.SetResult();
         await Assert.ThrowsAsync<JsLimitException>(() => run);
+
+        // The stop found at the next entry call has a number that counts the looks of the loop, which the replay did not make.
+        if (!terminate)
+        {
+            engine.Interrupt();
+        }
+
+        Assert.Throws<JsLimitException>(() => engine.Evaluate("1", "b.js", Ct));
         ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = configure }, Ct);
         Assert.True(r.Divergence is null, r.Divergence);
         Assert.Equal(LimitKind.Terminated, r.Limit!.Kind);

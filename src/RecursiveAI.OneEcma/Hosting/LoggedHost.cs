@@ -177,7 +177,7 @@ internal sealed class Recorder
         if (_lastCut == -2)
         {
             // A reader of its own: reading times moves state in a reader.
-            _lastCut = Log.LastOf(LogTag.Cut);
+            _lastCut = Math.Max(Log.LastOf(LogTag.Cut), Log.LastOf(LogTag.HostStop));
         }
 
         return reader.Pos < _lastCut;
