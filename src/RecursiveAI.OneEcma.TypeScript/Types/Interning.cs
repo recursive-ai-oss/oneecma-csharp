@@ -45,6 +45,7 @@ internal sealed partial class TypeStore
         if (_intern.TryGetValue(key, out var reference) && reference.TryGetTarget(out type))
         {
             Pin(type);
+            Use(type);
             return true;
         }
 
@@ -178,6 +179,7 @@ internal sealed class AliasCache(bool ofLibrary)
         if (_entries is not null && _entries.TryGetValue(key, out var entry) && entry.Value.TryGetTarget(out type))
         {
             type.Store.Pin(type);
+            type.Store.Use(type);
             return true;
         }
 

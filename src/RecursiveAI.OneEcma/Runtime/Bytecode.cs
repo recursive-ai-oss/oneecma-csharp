@@ -46,7 +46,7 @@ internal enum Op : byte
     TryEnter, TryLeave, Throw, SaveThrow, Rethrow, ThrowError, Return, ReturnUndef,
 
     // calls
-    Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, SuperConstructor, SuperCallOn, SuperCallSpreadOn, SetPropStrict, SetElemStrict, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
+    Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, SuperConstructor, SuperCallOn, SuperCallSpreadOn, SetPropStrict, SetElemStrict, SetSuperStrict, SetSuperElemStrict, SetFnNameArg, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
 
     // iteration
     GetIterator, GetIteratorLit, IterCloseLit, IterNext, IterClose, IterCloseIfNotDone, IterCloseSilent, IterStep, IterRest,

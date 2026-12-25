@@ -239,6 +239,17 @@ internal static partial class Vm
                         break;
                     }
 
+                case Op.SetSuperStrict:
+                    SuperSet(f, new PropertyKey(fc.Names[ins.A]), st[sp - 1], true);
+                    break;
+                case Op.SetSuperElemStrict:
+                    {
+                        JsValue v = st[--sp];
+                        SuperSetRef((SuperRefBox)st[sp - 1].Ref!, f, v, true);
+                        st[sp - 1] = v;
+                        break;
+                    }
+
                 case Op.ToPropKey:
                     {
                         JsValue k = st[sp - 1];
@@ -406,6 +417,9 @@ internal static partial class Vm
                 case Op.TemplateObject:
                     st[sp++] = JsValue.FromObject(f.Realm.GetTemplateObject((TemplateSite)fc.Tables[ins.A]));
                     break;
+                case Op.SetFnNameArg:
+                    SetFunctionNameFromKey(st[sp - 1], f.ArgArr![f.ArgOff], 0);
+                    break;
                 case Op.SetFnNameKey:
                     SetFunctionNameFromKey(st[sp - 1], st[sp - 2], ins.A);
                     break;
@@ -555,18 +569,6 @@ internal static partial class Vm
                         JsValue k = st[--sp];
                         SetElem(st[sp - 1], k, v, true);
                         st[sp - 1] = v;
-                        break;
-                    }
-
-                case Op.SuperConstructor:
-                    st[sp++] = SuperConstructorOf(f);
-                    break;
-                case Op.SuperCallOn:
-                    {
-                        var args = new JsValue[ins.A];
-                        Array.Copy(st, sp - ins.A, args, 0, ins.A);
-                        sp -= ins.A;
-                        st[sp - 1] = SuperCall(f, st[sp - 1].Ref as JsObject, args);
                         break;
                     }
 
