@@ -17,7 +17,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
-- **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. Results, limits and recordings are unchanged.
+- **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
 - Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step

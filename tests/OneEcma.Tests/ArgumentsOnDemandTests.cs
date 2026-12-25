@@ -69,17 +69,44 @@ public class ArgumentsOnDemandTests
     }
 
     // The object is billed on entry whether or not it is ever made, so every budget ends all three runs at the same place.
-    [Fact]
-    public void EveryModeBillsAlike()
+    [Theory]
+    [InlineData("var kept = []; function f(a) { if (arguments.length > 2) kept.push([].slice.call(arguments, 2)); else if (arguments.length > 1) kept.push(arguments); return a; } for (var i = 0; i < 200; i++) { f(i); f(i, 1); f(i, 1, 2, 3); } kept.length")]
+    // The parameters' environment is reused by calls that make no object, and billed to each of them as if it were held.
+    [InlineData("var n = 0; function f(a, b) { n += arguments.length; return a; } for (var i = 0; i < 600; i++) f(i, 1); n")]
+    // A closure that holds it, and an object made after that, pay for it no second time.
+    [InlineData("var kept = []; function f(a) { if (arguments.length > 1) { let k = a; kept.push(() => k + a, function () { return a; }); if (a % 2) kept.push(arguments); } return arguments[0]; } for (var i = 0; i < 300; i++) { f(i); f(i, 1); } kept.length")]
+    public void EveryModeBillsAlike(string source)
     {
-        const string Source = "var kept = []; function f(a) { if (arguments.length > 2) kept.push([].slice.call(arguments, 2)); else if (arguments.length > 1) kept.push(arguments); return a; } for (var i = 0; i < 200; i++) { f(i); f(i, 1); f(i, 1, 2, 3); } kept.length";
         foreach (long bytes in (long[])[2_000, 20_000, 100_000, 180_000, 1 << 20])
         {
             var limits = new EngineLimits { MaxAllocatedBytes = bytes };
-            string friendly = Billed(Source, limits, ExecutionMode.Friendly, 0);
-            Assert.Equal(friendly, Billed(Source, limits, ExecutionMode.Fast, 0));
-            Assert.Equal(friendly, Billed(Source, limits, ExecutionMode.Fast, 1));
+            string friendly = Billed(source, limits, ExecutionMode.Friendly, 0);
+            Assert.Equal(friendly, Billed(source, limits, ExecutionMode.Fast, 0));
+            Assert.Equal(friendly, Billed(source, limits, ExecutionMode.Fast, 1));
         }
+    }
+
+    // Whatever outlives a call keeps its own parameters while the calls around it reuse environments.
+    [Theory]
+    [InlineData("var kept = []; function f(a, b) { var n = arguments.length; if (a % 3 == 0) kept.push(arguments); else if (a % 3 == 1) kept.push(function () { return b; }); return n + arguments[0]; } for (var i = 0; i < 12; i++) f(i, 'b' + i); kept.map(function (k) { return typeof k == 'function' ? k() : k[0] + k[1]; }).join()", "0b0,b1,3b3,b4,6b6,b7,9b9,b10")]
+    [InlineData("var x; function f(a) { if (a == 'keep') { x = arguments; a = 'changed'; } return arguments.length; } f('keep'); for (var i = 0; i < 50; i++) f(i); x[0]", "changed")]
+    [InlineData("var x; function f(a, deeper) { var n = arguments.length; if (deeper) { f('inner'); x = arguments; a = 'later'; } return arguments[0]; } var r = [f('outer', true)]; for (var i = 0; i < 50; i++) f(i); r.concat(x[0], x.length).join()", "later,later,2")]
+    public void HeldEnvironmentsAreNotReused(string source, string expected) => BothModesAgree(source, expected);
+
+    [Theory]
+    [InlineData("function f(a) { return arguments.length; }")]
+    [InlineData("function f(a) { return arguments[0]; }")]
+    [InlineData("function g() {} function f(a) { return g.apply(null, arguments); }")]
+    public void ReadingWithoutTheObjectAllocatesNoEnvironment(string function)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
+        engine.Evaluate(function + " function run() { for (var i = 0; i < 1000; i++) f(i); }", "t.js", Ct);
+        engine.Evaluate("run()", "t.js", Ct);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        engine.Evaluate("run()", "t.js", Ct);
+        long perCall = (GC.GetAllocatedBytesForCurrentThread() - before) / 1000;
+        // `apply` copies the arguments into a list; an environment on top of that would be another 90 bytes or so.
+        Assert.InRange(perCall, 0, function.Contains("apply", StringComparison.Ordinal) ? 60 : 20);
     }
 
     private static string Billed(string source, EngineLimits limits, ExecutionMode mode, int compileAfter)
