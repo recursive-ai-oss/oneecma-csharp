@@ -1442,6 +1442,12 @@ internal static class Ops
 
     internal static void IteratorClose(JsObject iterator)
     {
+        // Looking up return may hand the iterator to script, so it is not the engine's to use again.
+        if (iterator is ArrayIteratorObject own)
+        {
+            own.Literal = null;
+        }
+
         JsValue ret = GetMethod(Obj(iterator), "return");
         if (ret.IsUndefined)
         {
@@ -1458,6 +1464,12 @@ internal static class Ops
     /// <summary>IteratorClose for a throw completion: errors from return() are swallowed.</summary>
     internal static void IteratorCloseSilently(IteratorRecord rec)
     {
+        // Looking up return may hand the iterator to script, so it is not the engine's to use again.
+        if (rec.Iterator is ArrayIteratorObject own)
+        {
+            own.Literal = null;
+        }
+
         try
         {
             JsValue ret = GetMethod(Obj(rec.Iterator), "return");

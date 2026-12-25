@@ -37,6 +37,54 @@ public sealed class LiteralDestructuringTests
         (AIP + "var o = { set v(x) { AIP.next = function () { throw new Error('too late'); }; } }; var b; [o.v, b] = [1, 2]; b", "2"),
         ("var kept, it = Array.prototype[Symbol.iterator]; Array.prototype[Symbol.iterator] = function () { kept = this; return it.call(this); }; var [a] = [1]; var first = kept; var [b] = [2]; [first.join(), kept.join(), first === kept].join()", "1,2,false"),
         ("var [a] = [1]; Object.defineProperty(Array.prototype, Symbol.iterator, { get() { return function () { return { next() { return { done: false, value: 'mine' }; } }; }; } }); var [b] = [1]; a + b", "1mine"),
+        // An iterator kept by return, handed back for a later literal, is never taken for the realm's own.
+        (
+            """
+            var kept, out = [];
+            var AIP = Object.getPrototypeOf([][Symbol.iterator]()), values = Array.prototype[Symbol.iterator];
+            AIP.return = function () { kept = this; return {}; };
+            (function () { let [a] = [1, 2]; out.push(a); })();
+            delete AIP.return;
+            Array.prototype[Symbol.iterator] = function () { return kept; };
+            (function () { let [b] = [3]; out.push(b); })();
+            Array.prototype[Symbol.iterator] = values;
+            var seen = [];
+            var o = { set v(x) { seen.push(JSON.stringify(kept.next())); } };
+            (function () { [o.v, o.w] = [10, 20]; })();
+            out.push(seen.join(), o.w);
+            out.join('|')
+            """, "1|2|{\"done\":true}|20"),
+        // The same through a getter for return, with a next of its own.
+        (
+            """
+            var kept, out = [];
+            var AIP = Object.getPrototypeOf([][Symbol.iterator]()), values = Array.prototype[Symbol.iterator];
+            Object.defineProperty(AIP, 'return', { configurable: true, get() { kept = this; return undefined; } });
+            (function () { let [a] = [1, 2]; out.push(a); })();
+            delete AIP.return;
+            kept.next = function () { return { done: false, value: 'other' }; };
+            Array.prototype[Symbol.iterator] = function () { return kept; };
+            (function () { let [b] = [3]; out.push(b); })();
+            Array.prototype[Symbol.iterator] = values;
+            (function () { let [y, z] = [10, 20]; out.push(y, z); })();
+            out.join('|')
+            """, "1|other|10|20"),
+        // The same after a target that throws.
+        (
+            """
+            var kept, out = [];
+            var AIP = Object.getPrototypeOf([][Symbol.iterator]()), values = Array.prototype[Symbol.iterator];
+            AIP.return = function () { kept = this; return {}; };
+            var o = { set v(x) { throw new Error('t'); } };
+            try { (function () { [o.v, o.w] = [1, 2]; })(); } catch (e) { out.push(e.message); }
+            delete AIP.return;
+            Array.prototype[Symbol.iterator] = function () { return kept; };
+            (function () { let [b] = [3]; out.push(b); })();
+            Array.prototype[Symbol.iterator] = values;
+            kept.next = function () { return { done: false, value: 'other' }; };
+            (function () { let [y, z] = [10, 20]; out.push(y, z); })();
+            out.join('|')
+            """, "t|2|10|20"),
     ];
 
     public static TheoryData<int> Indexes()
