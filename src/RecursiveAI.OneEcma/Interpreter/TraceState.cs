@@ -629,6 +629,7 @@ internal struct RecordingTrace : ITracer
         }
 
         long calls = ag?.NativeCalls ?? 0;
+        long checks = ag?.StackChecks ?? 0;
         try
         {
             Trace(frame, ins, pc, st, sp);
@@ -638,6 +639,7 @@ internal struct RecordingTrace : ITracer
             if (ag is not null)
             {
                 ag.NativeCalls = calls;
+                ag.StackChecks = checks;
                 ag.Observing--;
             }
         }

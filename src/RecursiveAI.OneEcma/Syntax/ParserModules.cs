@@ -302,7 +302,9 @@ internal sealed partial class Parser
             case TokenType.Function:
             case TokenType.Class:
                 return ParseExportedDeclaration(start);
-            case TokenType.Identifier when IsContextual("let") || IsContextual("async"):
+            case TokenType.Identifier when IsContextual("let"):
+            // 16.2.3: `export async` is only the start of an async function declaration, with `function` on the same line.
+            case TokenType.Identifier when IsContextual("async") && PeekToken() is { Type: TokenType.Function, NewlineBefore: false }:
                 return ParseExportedDeclaration(start);
             default:
                 Unexpected();

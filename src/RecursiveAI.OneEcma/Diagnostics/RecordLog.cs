@@ -689,6 +689,9 @@ internal enum LogTag : byte
     /// </summary>
     NativeStop = 43,
 
+    /// <summary>The thread had no stack for one more level of calls: the number of the check.</summary>
+    StackOut = 44,
+
     /// <summary>The host charged or gave back budget: a byte (0 steps, 1 memory, 2 memory given back) and the amount.</summary>
     HostCharge = 45,
 
@@ -854,6 +857,21 @@ internal sealed class LogReader
 
     internal void SkipEvent() => SkipBody(Tag());
 
+    /// <summary>The message of the next event, when that is the end of an entry call that failed; nothing is consumed.</summary>
+    internal string? TryPeekEntryFailure()
+    {
+        if (!HasMore || Peek != LogTag.EntryEnd)
+        {
+            return null;
+        }
+
+        int save = Pos;
+        Tag();
+        string? failure = Next() == 1 ? Str() : null;
+        SeekTo(save);
+        return failure;
+    }
+
     /// <summary>Skips the payload of an event whose tag has been read.</summary>
     internal void SkipBody(LogTag t)
     {
@@ -892,6 +910,7 @@ internal sealed class LogReader
             case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;
+            case LogTag.StackOut: Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;

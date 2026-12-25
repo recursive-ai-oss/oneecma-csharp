@@ -106,6 +106,9 @@ internal sealed class Recorder
     /// <summary>True while a recorded host call runs; <see cref="Deferred"/> is made when the first write needs it (most calls have none).</summary>
     internal bool Deferring;
 
+    /// <summary>Set by a replay that met a level of nesting its thread has no stack for.</summary>
+    internal bool NeedsStack;
+
     /// <summary>Runs <paramref name="write"/> now, or after the current host call's entry when one is being recorded.</summary>
     internal void Emit(Action write)
     {
@@ -1293,7 +1296,7 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
             // where refusing it would keep the host from hearing of a rejection that it always heard of.
             if (_inTracker > 0 && Agent.Current is { } agent && !agent.HasHostRoom())
             {
-                agent.StackRanOut();
+                throw agent.StackRanOutBeforeHostCode();
             }
 
             _inTracker++;

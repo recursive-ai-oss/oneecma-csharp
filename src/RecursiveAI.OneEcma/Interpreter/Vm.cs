@@ -35,9 +35,9 @@ internal static partial class Vm
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
         }
 
-        if (!ag.HasHostRoom())
+        if (!ag.HasStack())
         {
-            ag.StackRanOut();
+            throw Agent.StackRanOut();
         }
 
         Frame? savedFrame = ag.Frame;
@@ -176,9 +176,9 @@ internal static partial class Vm
         }
 
         // Generators, async functions and modules re-enter here, and can nest as callbacks do.
-        if (!ag.HasHostRoom())
+        if (!ag.HasStack())
         {
-            ag.StackRanOut();
+            throw Agent.StackRanOut();
         }
 
         Frame? savedFrame = ag.Frame;

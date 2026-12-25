@@ -20,6 +20,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Deep recursion through .NET code is a `RangeError` script can catch.** Recursion through `map`, `forEach`, `call`, getters,
+  constructors, proxies, host functions that call back into script and `[JsExport]` bindings used to end the run with a
+  `JsLimitException` after 120 levels, whatever the stack. It now goes as deep as the thread allows, up to `MaxCallDepth`.
+  `EngineLimits.MaxNativeDepth` therefore has no bound by default: a run that used to end in that limit now continues. A host that
+  wants the limit sets it, and gets it as before. A recording that ended at the old limit replays to that end with
+  `MaxNativeDepth = 120` in `ReplayOptions.Limits`, and reports a divergence without it. Through a host function that calls back
+  into script, a 1 MB thread goes about as deep as in 1.6.0, where the stack already ended such a run (57 levels against 58), and
+  an 8 MB thread about 870 levels where 1.6.0 stopped at 120.
+- **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
+  that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice.
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
@@ -66,6 +76,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
 - A logical assignment to a computed `super` property (`super[k] ||= v`, `&&=`, `??=`) that did not assign left a value behind, so that using the result, as in `[super[k] ||= v]`, was an internal error.
+- **A generator survives a `next()` that is refused.** Where `next()`, `throw()` or `return()` of a generator or async generator
+  got a `RangeError` for the stack or the call depth before its body ran, the generator was completed. It now stays where it was.
+  Recordings made by earlier versions replay as they ran (record log event 47).
+- **A replay of a run that reached a limit inside a host call ends at that limit.** Where the engine reached the limit while working
+  for a host function (most often making the promise of a task), `ScriptEngine.Replay` threw `InvalidOperationException`
+  ("Internal engine error: ReplayDivergedException") instead. The recorded run itself and its report were right.
+- `0x`, `0o` and `0b` text converted to a number is rounded once and gives `Infinity` past the range.
+- Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
+- A rejection over a platform object is explained as fully as a replay of its log explains it.
+- `export async` without `function` on the same line is a syntax error, and an unexpected `async` is worded as Node words it.
 - **A host hook that throws while an `await` is being set up** no longer leaves a job behind that resumes the function later. Jobs run from `IJsHost.JobEnqueued` while the job is an `await`'s now wait for the next drain, after the function has suspended.
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).

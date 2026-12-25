@@ -15,8 +15,8 @@ public sealed class HostStackTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // What a host function uses, by the size of the thread: what the documentation promises for the default limits.
-    private static readonly (int ThreadKb, int HostKb)[] Quick = [(256, 64), (1024, 400), (1536, 512)];
-    private static readonly (int ThreadKb, int HostKb)[] Full = [(256, 64), (512, 192), (1024, 400), (1536, 512), (2048, 1024), (8192, 1024), (16384, 1024)];
+    private static readonly (int ThreadKb, int HostKb)[] Quick = [(256, 64), (1024, 400), (1536, 512), (4096, 1024)];
+    private static readonly (int ThreadKb, int HostKb)[] Full = [(256, 64), (512, 192), (1024, 400), (1536, 512), (2048, 1024), (4096, 1024), (8192, 1024), (16384, 1024)];
 
     // The script's way to recurse: "rec" is what f does to call itself. host() is called once at every level.
     private static readonly (string Name, string Rec)[] Forms =
@@ -65,6 +65,8 @@ public sealed class HostStackTests
         ("host-calls-back", "back(f)"),
         ("host-calls-back-for-each", "[1].forEach(function() { back(f) })"),
         ("host-constructor", "new Back(f)"),
+        ("exported", "api.run(f)"),
+        ("host-rethrows", "again(f)"),
         ("host-getter", "d % 2 ? f() : (holder.fn = f, holder.run)"),
     ];
 
@@ -215,7 +217,7 @@ public sealed class HostStackTests
             }
         }
 
-        foreach (int threadKb in full ? (int[])[256, 512, 1024, 1536, 2048, 8192, 16384] : [1536, 8192])
+        foreach (int threadKb in full ? (int[])[256, 512, 1024, 1536, 2048, 4096, 8192, 16384] : [1536, 4096, 8192])
         {
             foreach ((int hostKb, int? reserve) in LargeFrameHosts)
             {
@@ -254,7 +256,7 @@ public sealed class HostStackTests
             Write((outcome == "ok" ? "" : "wrong ") + id + ": " + outcome);
         }
 
-        foreach ((int threadKb, int hostKb) in full ? (((int, int)[])[(512, 192), (1024, 400), (1536, 512), (8192, 512)]) : [(1024, 400), (1536, 512)])
+        foreach ((int threadKb, int hostKb) in full ? (((int, int)[])[(512, 192), (1024, 400), (1536, 512), (4096, 512), (8192, 512)]) : [(1024, 400), (1536, 512), (4096, 512)])
         {
             // The host first uses the engine from deep in its own code, then from a shallow point.
             foreach ((int entries, int leftKb) in ((int, int)[])[(1, 250), (2, 250), (3, 300), (8, 250), (2, 600)])
@@ -522,6 +524,20 @@ public sealed class HostStackTests
             Use(hostKb);
             return JsValue.FromObject(realm.NewObject());
         }, out _)));
+        JsExports.InstallAll(realm);
+        realm.DefineData(realm.Global, "api", realm.Wrap(new RecursionApi()));
+        realm.DefineData(realm.Global, "again", JsValue.FromObject(realm.NewFunction("again", 1, (_, args) =>
+        {
+            try
+            {
+                return realm.Call(args[0], default);
+            }
+            catch (JsException)
+            {
+                Use(1);
+                throw;
+            }
+        })));
         JsObject holder = realm.NewObject();
         realm.DefineAccessor(holder, "value", realm.NewFunction("value", 0, host), realm.NewFunction("value", 1, host));
         JsValue fn = default;

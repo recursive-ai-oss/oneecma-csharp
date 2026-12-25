@@ -27,14 +27,14 @@ public sealed class RethrowStackTests
     private static readonly string[] Paths =
     [
         "call", "engine-call", "evaluate", "get", "set", "construct", "to-number", "host-constructor", "exported", "async", "host-only", "host-accessor",
-        "for-each", "getter", "proxy", "sort", "replace", "iterator", "to-primitive", "generator", "async-function", "promise", "bound", "mixed",
+        "for-each", "getter", "proxy", "sort", "replace", "iterator", "to-primitive", "generator", "super", "await-getter", "await-thenable", "yield-star", "async-gen", "bound-chain", "compiled-loop", "job-callback", "async-function", "promise", "bound", "mixed",
     ];
 
     // How the run ends at the bottom.
     private static readonly string[] Ends =
         ["fuel", "allocation", "wall-clock", "terminate", "interrupt", "cancel", "native-depth", "throw", "host-throws", "fault", "out-of-memory", "stack", "return"];
 
-    private static readonly int[] Sizes = [256, 512, 1024, 1536, 2048, 8192, 16384];
+    private static readonly int[] Sizes = [256, 512, 1024, 1536, 2048, 4096, 8192, 16384];
 
     // Leaving n levels must cost in proportion to n. Three times the depth allocates about three times as much; a boundary that copies
     // the stack trace gathered so far would make it about nine times.
@@ -195,14 +195,17 @@ public sealed class RethrowStackTests
         if (!full)
         {
             // The depths around which released versions overflowed.
-            return limit == 0 ? [30, 55, 80, 95, 105, 110, 118, 125] : [200, 500, 1000];
+            // Under the default limits also far past 120, where released versions ended recursion through built-ins: now only the
+            // stack, MaxCallDepth and what the run is billed bound it.
+            return limit == 0 ? [30, 55, 80, 95, 105, 110, 118, 125, 200, 500, 1000] : [200, 500, 1000];
         }
 
         // Released versions overflowed on 1 to 2 MiB threads, at single depths: every one of them there. Elsewhere every third.
         int step = kb is 1024 or 1536 or 2048 ? 1 : 3;
         IEnumerable<int> near = Enumerable.Range(0, 130 / step).Select(i => 1 + (i * step));
         IEnumerable<int> beyond = Enumerable.Range(0, 110 / (7 * step)).Select(i => 131 + (i * 7 * step));
-        return limit == 0 ? near.Concat(beyond) : near.Concat(beyond).Concat(Enumerable.Range(1, 16).Select(i => 240 + (i * 241)));
+        // Both kinds of limits go as deep as the stack allows; with the default ones in longer steps, as their cases are many more.
+        return near.Concat(beyond).Concat(limit == 0 ? [300, 450, 650, 900, 1300, 1900, 2700, 3900] : Enumerable.Range(1, 16).Select(i => 240 + (i * 241)));
     }
 
     // limit 0: the default limits; limit 1: a host that has lifted the engine's own counts, so that only the stack bounds the depth.
@@ -213,7 +216,7 @@ public sealed class RethrowStackTests
 
         if (!full)
         {
-            foreach (int kb in (int[])[1024, 1536, 2048])
+            foreach (int kb in (int[])[1024, 1536, 2048, 4096])
             {
                 foreach (string handler in (string[])["rethrow", "log", "nested", "wrap-all"])
                 {
@@ -231,6 +234,22 @@ public sealed class RethrowStackTests
                 foreach (string end in Ends)
                 {
                     yield return Case(kb, false, 0, "rethrow", "call", end);
+                }
+            }
+
+            foreach (int kb in (int[])[512, 1024, 1536, 2048, 4096, 8192])
+            {
+                foreach (bool c in (bool[])[false, true])
+                {
+                    foreach (string path in (string[])["super", "await-getter", "await-thenable", "yield-star", "async-gen", "bound-chain", "compiled-loop", "job-callback"])
+                    {
+                        foreach (string end in (string[])["fuel", "wall-clock", "terminate", "cancel"])
+                        {
+                            yield return Case(kb, c, 0, "rethrow", path, end);
+                        }
+
+                        yield return Case(kb, c, 0, "log", path, "fuel");
+                    }
                 }
             }
 
@@ -334,7 +353,7 @@ public sealed class RethrowStackTests
         }
 
         reached = state.Reached;
-        if (!reached || handler is "wrap" or "wrap-all" or "replace-script-error" or "finally-throws" or "using-throws" || path is "promise" or "async" or "async-function")
+        if (!reached || handler is "wrap" or "wrap-all" or "replace-script-error" or "finally-throws" or "using-throws" || path is "promise" or "async" or "async-function" or "await-getter" or "await-thenable" or "async-gen")
         {
             // The handler or the path turns what passes into something else; that the process is still here is the point.
             return null;
@@ -387,6 +406,14 @@ public sealed class RethrowStackTests
         "generator" => "function* gen() { down(g) } function g() { gen().next() } function start() { down(g) }",
         "async-function" => "function g() { (async function () { down(g) })() } function start() { down(g) }",
         "promise" => "function g() { new Promise(function () { down(g) }) } function start() { down(g) }",
+        "super" => "class B { constructor(f) { down(f) } } class D extends B { constructor(f) { super(f) } } function g() { new D(g) } function start() { down(g) }",
+        "await-getter" => "function g() { var p = Promise.resolve(); Object.defineProperty(p, 'constructor', { get() { down(g); return Promise } }); (async function () { await p })() } function start() { down(g) }",
+        "await-thenable" => "function g() { (async function () { await { get then() { down(g) } } })() } function start() { down(g) }",
+        "yield-star" => "function g() { (function* () { yield* { [Symbol.iterator]() { down(g); return [1][Symbol.iterator]() } } })().next() } function start() { down(g) }",
+        "async-gen" => "async function* a() { down(g) } function g() { a().next() } function start() { down(g) }",
+        "bound-chain" => "var b = down.bind(null).bind(null).bind(null); function g() { b(g) } function start() { b(g) }",
+        "compiled-loop" => "function h(f) { down(f) } function m(f) { h(f) } function g() { m(g) } for (var i = 0; i < 20000; i++) m(function () {}); function start() { down(g) }",
+        "job-callback" => "function g() { Promise.resolve().then(function () {}); down(g) } function start() { down(g) }",
         "bound" => "function g() { b() } var b = (function () { down(g) }).bind(); function start() { down(g) }",
         _ => "var n = 0, o = { get x() { down(g) } }, p = new Proxy({}, { get() { down(g) } });\n"
             + "function g() { switch (n++ % 6) { case 0: return [1].forEach(function () { down(g) }); case 1: return o.x; case 2: return p.x; case 3: return down(g); case 4: return down(g); default: return Reflect.apply(down, null, [g]) } }\n"

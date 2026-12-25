@@ -18,8 +18,8 @@ public sealed class LegacyHandlerStackTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // What each handler call uses, by the size of the thread: what the documentation promises for the default limits.
-    private static readonly (int ThreadKb, int HostKb)[] Quick = [(256, 64), (1024, 400)];
-    private static readonly (int ThreadKb, int HostKb)[] Full = [(256, 64), (512, 192), (1024, 400), (1536, 512), (2048, 1024), (8192, 1024)];
+    private static readonly (int ThreadKb, int HostKb)[] Quick = [(256, 64), (1024, 400), (4096, 1024)];
+    private static readonly (int ThreadKb, int HostKb)[] Full = [(256, 64), (512, 192), (1024, 400), (1536, 512), (2048, 1024), (4096, 1024), (8192, 1024)];
 
     // How long the chain is; the last is more than the thread of any row has room for.
     private static readonly int[] Depths = [1, 5, 10, 20, 30, 45, 70, 100, 150, 220, 320, 500, 800, 1500, 3000];
