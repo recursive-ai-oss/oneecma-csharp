@@ -37,6 +37,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **An array iterator reads its index before the length**, so a `length` getter that advances it no longer changes which element is returned.
 - **`Array.prototype.sort` neither reads nor writes the element** of an array-like whose length is 1.
 - **A block-level `function arguments() {}` in sloppy code replaces the arguments object** once it is evaluated, as ECMA-262 B.3.2 says now.
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.

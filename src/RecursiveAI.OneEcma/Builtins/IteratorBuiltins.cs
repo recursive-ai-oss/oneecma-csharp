@@ -79,13 +79,16 @@ internal static partial class Builtins
             throw Errors.Type("Method Array Iterator.prototype.next called on incompatible receiver " + Ops.DisplayValue(t));
         }
 
-        if (it.Target is null)
+        // Held here: a length getter that exhausts this iterator clears it.
+        JsObject? target = it.Target;
+        if (target is null)
         {
             return JsValue.FromObject(Ops.CreateIterResult(default, true));
         }
 
-        long len = it.Target is JsTypedArray ita ? BinaryData.IteratedLength(ita) : Ops.LengthOfArrayLike(it.Target);
+        // The index is read before the length: a length getter may advance this iterator.
         long i = it.Index;
+        long len = target is JsTypedArray ita ? BinaryData.IteratedLength(ita) : Ops.LengthOfArrayLike(target);
         if (i >= len)
         {
             it.Target = null;
@@ -98,7 +101,7 @@ internal static partial class Builtins
             return JsValue.FromObject(Ops.CreateIterResult(Ops.Num(i), false));
         }
 
-        JsValue v = ArrayAlgo.Get(it.Target, i);
+        JsValue v = ArrayAlgo.Get(target, i);
         return JsValue.FromObject(Ops.CreateIterResult(it.Kind == IterValues ? v : JsValue.FromObject(Ops.CreateArray([Ops.Num(i), v])), false));
     }
 
