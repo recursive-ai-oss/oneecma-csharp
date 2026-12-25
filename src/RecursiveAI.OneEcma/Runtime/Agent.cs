@@ -613,6 +613,9 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>The number of errors the host has made on this engine (see <see cref="JsError.HostStamp"/>).</summary>
+    internal long HostErrorsMade;
+
     // How many stop checks this engine has made. A stop is logged with its number, and a replay stops at the same check.
     private long _stopChecks;
 

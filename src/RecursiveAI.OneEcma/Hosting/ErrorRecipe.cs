@@ -19,7 +19,7 @@ internal sealed class ErrorRecipe
     private readonly List<(string Key, PropFlags Flags, JsValue Value)> _properties = [];
 
     /// <summary>The recipe for <paramref name="error"/>, or null when a replay could not make it.</summary>
-    internal static ErrorRecipe? Of(JsError error, ScriptEngine engine)
+    internal static ErrorRecipe? Of(JsError error, ScriptEngine engine, JsValue? stack = null)
     {
         var recipe = new ErrorRecipe { _kindName = error.KindName ?? string.Empty };
         JsObject? prototype = error.Shape.Proto;
@@ -41,6 +41,14 @@ internal sealed class ErrorRecipe
         error.OwnKeys(keys);
         foreach (PropertyKey key in keys)
         {
+            // A caller that says what `stack` holds gets it recorded without the read, which would format it now.
+            if (stack is { } text && key.String == "stack")
+            {
+                error.Shape.Lookup("stack", out PropFlags stackFlags);
+                recipe._properties.Add(("stack", stackFlags, text));
+                continue;
+            }
+
             if (key.String is not { } name || !error.GetOwnProperty(key, out PropertyDescriptor d) || d.IsAccessor)
             {
                 return null;
@@ -104,7 +112,7 @@ internal sealed class ErrorRecipe
     }
 
     /// <summary>Reads a recipe (its outcome byte already read) and makes the error, as the guard did.</summary>
-    internal static JsObject Read(LogReader r, Recorder recorder)
+    internal static JsObject Read(LogReader r, Recorder recorder, bool exact = false)
     {
         JsRealm realm = recorder.Engine!.RealmAt(checked((int)r.Varint()));
         bool numbered = r.Next() == 1;
@@ -120,6 +128,17 @@ internal sealed class ErrorRecipe
         JsObject error = prototype is null
             ? realm.NewError(name, message).AsObject!
             : realm.NewErrorObject(prototype, name.Length == 0 ? null : name, message);
+        if (exact)
+        {
+            // Only the recorded properties, in their order: a new error brings a message and a stack of its own.
+            var own = new List<PropertyKey>();
+            error.OwnKeys(own);
+            foreach (PropertyKey key in own)
+            {
+                error.Delete(key);
+            }
+        }
+
         foreach ((string key, PropFlags flags, JsValue value) in properties)
         {
             error.DefineDirect(key, value, flags);

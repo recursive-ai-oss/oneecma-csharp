@@ -520,6 +520,14 @@ internal sealed class JsError : JsObject
     /// <summary>True until <c>stack</c> is first read: V8 formats the header ("Name: message") then, so a name or message set after construction shows.</summary>
     internal bool StackPending;
 
+    /// <summary>
+    /// For an error the host made, which of them it was (from 1, per engine; 0 otherwise), and whether by <c>NewErrorObject</c>. A
+    /// recording tells by this that a host function made the error it throws during that very call.
+    /// </summary>
+    internal long HostStamp;
+
+    internal bool HostMadeWithPrototype;
+
     internal JsError(JsObject? proto)
         : base(proto)
     {

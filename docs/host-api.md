@@ -199,6 +199,22 @@ A function or wrapper the host made itself (`NewFunction`, `NewHostObject`) cann
 function until it has crossed (a host function returned it to script, or script handed it back to a host function). Inside a host
 function it is allowed, and makes that function run again in a replay (`docs/record-log.md`). The record log lists what is left.
 
+**When a replay runs a host function again.** A replay normally runs none of your host functions: it gives script what was recorded. A
+function is run again when the log cannot hold what it returned or threw. An error of the engine that it throws is held when the function made
+it during that call, with `NewError`, `NewException`, or `NewErrorObject` and a prototype of your own that has reached .NET, and left it
+as it was; or when it is an error that has already reached .NET, such as an argument. These are not, and run the function again:
+
+- an error object of **another engine**, such as a `JsException` from a second `ScriptEngine` that your function let out;
+- any other thrown object that is not plain data, for example one that holds a function;
+- an error made before the call (in `Configure`, say), or one of script's that your code only met as a `JsException`;
+- an error you made and then changed with `Set`, `DefineData` or `DefineAccessor`, or one that holds an accessor, a symbol key or an
+  object that is not data.
+
+A function that runs again sees the state your program has at replay time, and the calls that were not run again did not change it. So
+**a host function that keeps state can do something else the second time, and the replay then reports a divergence.** Where that
+matters, make such a function decide from its arguments alone, or catch the exception in it and throw a new error of this engine
+(`throw realm.NewException("RangeError", e.Message)`).
+
 
 ## Buffers
 

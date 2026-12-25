@@ -596,7 +596,7 @@ internal sealed class Recorder
                     case LogTag.HostCall when depth == 0:
                         r.Member();
                         byte outcome = r.Next();
-                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint())) || (live && outcome is 0 or 1 or 2 or 5 or 7 or 8);
+                        return outcome == 3 || outcome == 6 || (outcome == 4 && LiveSettles.Contains((long)r.Varint())) || (live && outcome is 0 or 1 or 2 or 5 or 7 or 8 or ThrownErrorOutcome);
                     default:
                         r.SkipBody(t);
                         break;
@@ -742,7 +742,7 @@ internal sealed class Recorder
         }
     }
 
-    internal void WriteHostThrow(string member, JsException thrown)
+    internal void WriteHostThrow(string member, JsException thrown, long errorsBefore)
     {
         Log.Tag(LogTag.HostCall);
         Log.Member(member);
@@ -755,6 +755,10 @@ internal sealed class Recorder
             // The host let the error of one of its callbacks escape: replay throws the error the callback threw, not a copy of it.
             Log.Byte(5);
         }
+        else if (thrown.Value.Ref is JsError error && IsOwnError(error) && TryWriteError(error, errorsBefore))
+        {
+            // Written: the replay throws the same error without running the function.
+        }
         else if (ValueCodec.CanEncode(thrown.Value))
         {
             Log.Byte(2);
@@ -764,6 +768,87 @@ internal sealed class Recorder
         {
             Log.Byte(3);
         }
+    }
+
+    /// <summary>
+    /// The outcome of a host function that threw an error object of this engine: 1 then the object's number when it has one, or 0, a
+    /// byte that says whether <c>stack</c> is still to be formatted at its first read, and the error's recipe.
+    /// </summary>
+    internal const byte ThrownErrorOutcome = 11;
+
+    // Another engine's objects may carry numbers of that engine's log, so an error is only taken for one of this engine by what it
+    // inherits from.
+    private bool IsOwnError(JsError error)
+    {
+        int links = 0;
+        for (JsObject? p = error.Shape.Proto; p is not null && links++ < 100; p = p.Shape.Proto)
+        {
+            if (Engine!.ErrorTypeOf(p).Name is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Writes an error that has a number, or one that the function made during this call, which script cannot have seen. Any other may
+    // be one that script holds, and a copy of it would not be equal to it. The recording must not change the error: in particular a
+    // stack that is still to be formatted stays so.
+    private bool TryWriteError(JsError error, long errorsBefore)
+    {
+        if (TryGetId(error, out int id))
+        {
+            Log.Byte(ThrownErrorOutcome);
+            Log.Byte(1);
+            Log.Varint((ulong)id);
+            return true;
+        }
+
+        // The replay makes it again as `NewError` does for a built-in prototype and as `NewErrorObject` does for another, which give
+        // different stacks; what the boundary attaches to an error for reports is not in the recipe.
+        if (error.HostStamp <= errorsBefore || !error.Extensible || error.HostInfo is not null || error.Shape.Proto is not { } prototype
+            || (Engine!.ErrorTypeOf(prototype).Name is null) != error.HostMadeWithPrototype
+            || (!error.HostMadeWithPrototype && error.KindName is not null))
+        {
+            return false;
+        }
+
+        bool pending = error.StackPending;
+        JsValue? stack = null;
+        if (pending && error.Shape.Lookup("stack", out PropFlags flags) is var slot and >= 0 && (flags & PropFlags.Accessor) == 0)
+        {
+            stack = error.Slots[slot];
+        }
+
+        if (ErrorRecipe.Of(error, Engine!, stack) is not { } recipe)
+        {
+            return false;
+        }
+
+        Log.Byte(ThrownErrorOutcome);
+        Log.Byte(0);
+        Log.Byte(pending ? (byte)1 : (byte)0);
+        recipe.Write(Log);
+
+        // Numbered as the replay numbers the one it makes: thrown again, it is the same object there too.
+        Number(error);
+        return true;
+    }
+
+    /// <summary>Reads what <see cref="ThrownErrorOutcome"/> holds (the outcome byte already read) and returns the error.</summary>
+    internal JsObject ReadThrownError(LogReader r)
+    {
+        if (r.Next() == 1)
+        {
+            return ById(checked((int)r.Varint()));
+        }
+
+        bool pending = r.Next() == 1;
+        var error = (JsError)ErrorRecipe.Read(r, this, exact: true);
+        error.StackPending = pending;
+        Number(error);
+        return error;
     }
 
     internal void WriteDotNet(string tag, string member, Exception e, long settleId = -1)

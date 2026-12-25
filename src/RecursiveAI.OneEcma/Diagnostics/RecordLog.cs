@@ -1042,6 +1042,18 @@ internal sealed class LogReader
             case 7: break;
             case 8: SkipObjectNumber(); break;
             case Recorder.LimitOutcome: Next(); Str(); break;
+            case Recorder.ThrownErrorOutcome:
+                if (Next() == 1)
+                {
+                    SkipObjectNumber();
+                }
+                else
+                {
+                    Next();
+                    ErrorRecipe.Skip(this);
+                }
+
+                break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }
