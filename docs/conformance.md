@@ -9,7 +9,7 @@
 
 ## Conformance
 
-Results on the [test262](https://github.com/tc39/test262) suite at commit `3bdf15a6` of 2026-12-20 (pinned in `tools/test262/pin.txt`), measured on 2026-12-24 with `tools/OneEcma.Test262` in strict and sloppy variants. The counts are test files, and are the same in fast mode, friendly mode and with every function compiled.
+Results on the [test262](https://github.com/tc39/test262) suite at commit `3bdf15a6` of 2026-12-20 (pinned in `tools/test262/pin.txt`), measured on 2026-12-25 with `tools/OneEcma.Test262` in strict and sloppy variants. The counts are test files, and are the same in fast mode, friendly mode and with every function compiled.
 
 | Directory | Pass | Fail | Documented failures | Skipped |
 |---|---:|---:|---:|---:|

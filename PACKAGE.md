@@ -1,6 +1,6 @@
 # OneEcma
 
-**A JavaScript engine for .NET in pure C#, an implementation of ECMA-262 / ECMAScript®, that tells you why a script failed: where the bad value came from and how to fix it, in a report short enough for an LLM's context.** It passes every test262 test outside the unfinished (below stage 4) proposals, runs faster than Jint, and keeps `err.message` and `err.stack` exactly as V8 prints them, so code that parses them keeps working.
+**A JavaScript engine for .NET in pure C#, an implementation of ECMA-262 / ECMAScript®, that tells you why a script failed: where the bad value came from and how to fix it, in a report short enough for an LLM's context.** Of test262's reviewed tests outside the unfinished (below stage 4) proposals it passes all but one; it runs faster than Jint, and keeps `err.message` and `err.stack` exactly as V8 prints them, so code that parses them keeps working.
 
 OneEcma is not affiliated with or endorsed by Ecma International. ECMAScript® is a registered trademark of Ecma International.
 

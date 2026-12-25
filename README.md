@@ -4,9 +4,9 @@
 
 **A JavaScript engine for .NET in pure C#, an implementation of ECMA-262 /
 ECMAScript®, that tells you why a script failed: where the bad value came
-from and how to fix it, in a report short enough for an LLM's context.** It
-passes every test262 test outside the unfinished (below stage 4) proposals,
-runs faster than Jint, and keeps `err.message` and `err.stack` exactly as V8
+from and how to fix it, in a report short enough for an LLM's context.** Of
+test262's reviewed tests outside the unfinished (below stage 4) proposals it
+passes all but one; it runs faster than Jint, and keeps `err.message` and `err.stack` exactly as V8
 prints them, so code that parses them keeps working.
 
 OneEcma is not affiliated with or endorsed by Ecma International. ECMAScript®
@@ -120,8 +120,8 @@ it is timed.
   own RegExp engine with the `v` flag, Intl for every CLDR locale, source
   maps, and TypeScript run with no source map needed. The
   [TypeScript package](docs/typescript-package.md) also checks types, as a
-  [preview](docs/typescript-package.md#type-checking-is-a-preview). 51,124
-  test262 tests pass and none fail ([conformance](docs/conformance.md)).
+  [preview](docs/typescript-package.md#type-checking-is-a-preview). 51,678
+  test262 tests pass and one fails ([conformance](docs/conformance.md)).
 - **Safe to run untrusted code.** A script reaches only what the host passes
   in: no file, network, process or environment access. Fuel, memory,
   wall-clock, call-depth and string-length limits end a runaway script with a
