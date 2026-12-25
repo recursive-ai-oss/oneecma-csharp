@@ -57,4 +57,32 @@ public sealed class PromiseOrderTests
             }
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuiltInHandlersKeepTheOrderNodeRunsThemIn(bool hostQueue)
+    {
+        string source = File.ReadAllText(Path.Combine(Folder, "builtins.js"));
+        string[] expected = File.ReadAllLines(Path.Combine(Folder, "builtins.txt"));
+        var names = new ScriptEngine();
+        names.Evaluate(source, "builtins.js", Ct);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            LoopHost? host = hostQueue ? new LoopHost() : null;
+            var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, ThrowOnUnhandledRejection = false });
+            engine.Evaluate(source, "builtins.js", Ct);
+            engine.Evaluate($"var out; run(names[{i}], log => {{ out = log; }});", "run.js", Ct);
+            while (host?.Jobs.TryDequeue(out HostJob? job) == true)
+            {
+                job.Run(Ct);
+            }
+
+            Assert.Equal(expected[i], engine.ToDisplayString(engine.Evaluate("out", "out.js", Ct)));
+            Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+            ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Trace = i % 2 == 0, ThrowOnUnhandledRejection = false }, Ct);
+            Assert.True(replay.Divergence is null, $"case {i}: {replay.Divergence}");
+            Assert.Equal(expected[i], replay.Engine.ToDisplayString(replay.Value));
+        }
+    }
 }

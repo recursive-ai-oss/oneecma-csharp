@@ -83,6 +83,9 @@ internal sealed partial class Realm
     internal JsObject AsyncGeneratorFunctionPrototype { get => _asyncGeneratorFunctionPrototype ?? Need(Area.Generators, ref _asyncGeneratorFunctionPrototype); set => _asyncGeneratorFunctionPrototype = value; }
     internal JsObject AsyncFromSyncIteratorPrototype { get => _asyncFromSyncIteratorPrototype ?? Need(Area.Generators, ref _asyncFromSyncIteratorPrototype); set => _asyncFromSyncIteratorPrototype = value; }
     internal JsObject PromisePrototype { get => _promisePrototype ?? Need(Area.Promise, ref _promisePrototype); set => _promisePrototype = value; }
+    /// <summary>The body of this realm's own <c>Promise.prototype.then</c>, to tell it from any other function.</summary>
+    internal NativeFn? PromiseThen;
+
     internal JsObject PromiseConstructor { get => _promiseConstructor ?? Need(Area.Promise, ref _promiseConstructor); set => _promiseConstructor = value; }
     internal JsObject ThrowTypeError { get => _throwTypeError ?? Need(Area.Function, ref _throwTypeError); set => _throwTypeError = value; }
     internal JsObject EvalFunction { get => _evalFunction ?? Need(Area.Globals, ref _evalFunction); set => _evalFunction = value; }
