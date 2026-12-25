@@ -230,7 +230,25 @@ public sealed class QualifiedName : Expression
     public Identifier Right { get; internal set; } = null!;
 
     /// <summary>The dotted name.</summary>
-    public string FullName => (DeepSource.Checked(Left) is QualifiedName q ? q.FullName : ((Identifier)Left).Name) + "." + Right.Name;
+    public string FullName
+    {
+        get
+        {
+            // a loop: joining each level to the one before would copy a long name once for each of its parts
+            var parts = new List<string>();
+            Expression at = this;
+            while (at is QualifiedName q)
+            {
+                DeepSource.Check();
+                parts.Add(q.Right.Name);
+                at = q.Left;
+            }
+
+            parts.Add(((Identifier)at).Name);
+            parts.Reverse();
+            return string.Join('.', parts);
+        }
+    }
 }
 
 /// <summary><c>{ a, b: c }</c> in a binding position.</summary>
