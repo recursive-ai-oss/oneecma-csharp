@@ -935,7 +935,7 @@ sealed class Dom
         {
             realm.DefineDeferredData(holder, name, JsAttributes.All, r => Build(r, name, parent));
             realm.DefineDeferredData(realm.GlobalThisValue, name, JsAttributes.Writable | JsAttributes.Configurable,
-                r => r.Get(holders.GetValue(r, null!), name));
+                r => r.Get(holder, name));
         }
     }
 
@@ -947,7 +947,8 @@ sealed class Dom
             return built;
         }
 
-        realm.Get(holders.GetValue(realm, null!), name);
+        holders.TryGetValue(realm, out JsObject? holder);
+        realm.Get(holder!, name);
         return realm.GetInterface(brands[name])!;
     }
 
