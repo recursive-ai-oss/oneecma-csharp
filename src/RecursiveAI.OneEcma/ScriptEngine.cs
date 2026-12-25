@@ -624,6 +624,26 @@ public sealed partial class ScriptEngine
             && !(e is FormatException && _recorder.Replaying);
     }
 
+    // At the end of an entry call or an event loop. A cancellation whose callback has not run yet fires the tokens here, before the
+    // registration that would have run it is dropped.
+    private void EndStopScopes(CancellationToken token)
+    {
+        if (_agent.Stop is null)
+        {
+            return;
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            _agent.FireStop(StopCause.Cancel);
+        }
+
+        if (_active == 0)
+        {
+            _agent.StopRunEnded();
+        }
+    }
+
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
     private CancellationToken _entryToken;
 
@@ -665,7 +685,7 @@ public sealed partial class ScriptEngine
         _entryToken = token;
         Agent? old = Agent.Enter(_agent);
         _agent.SetCancellation(token);
-        using CancellationTokenRegistration ring = token.CanBeCanceled ? token.UnsafeRegister(static s => ((Alarm)s!).Ring(), _agent.Alarm) : default;
+        using CancellationTokenRegistration ring = token.CanBeCanceled ? token.UnsafeRegister(static s => ((Agent)s!).TokenCancelled(), _agent) : default;
         _agent.Frame = null;
         _agent.CurrentNative = null;
         _agent.CallDepth = 0;
@@ -734,7 +754,14 @@ public sealed partial class ScriptEngine
         finally
         {
             _active--;
+            if (_active == 0)
+            {
+                // What was cut short concerns the events of this run only.
+                _recorder.CutShort = false;
+            }
+
             EndRealmUse();
+            EndStopScopes(token);
             _agent.SetCancellation(default);
             Agent.Leave(old);
             Volatile.Write(ref _ownerThread, 0);

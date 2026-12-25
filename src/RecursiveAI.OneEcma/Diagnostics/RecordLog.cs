@@ -679,6 +679,9 @@ internal enum LogTag : byte
 
     /// <summary>A suspended function went on in a way earlier versions did not (see <see cref="Agent.NewResumption"/>). No payload.</summary>
     Resumption = 47,
+
+    /// <summary>A stop token had fired when a host function ended: the cause (<see cref="Runtime.StopCause"/>), then the limit in ms for the wall clock.</summary>
+    HostStop = 48,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -862,6 +865,7 @@ internal sealed class LogReader
             case LogTag.ClearKept: break;
             case LogTag.LongConversion: break;
             case LogTag.Resumption: break;
+            case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Stop: Varint(); break;
             case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;

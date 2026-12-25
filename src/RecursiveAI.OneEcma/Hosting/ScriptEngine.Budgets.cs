@@ -170,7 +170,9 @@ public sealed partial class ScriptEngine
             }
         }
 
-        return _agent.OpenNewBudget(spec, inScript, logged);
+        // After an await a host task opens a budget with no script waiting for it, and it is the task's own all the same.
+        bool ofTask = AsyncStackContext.Current is { ForTask: true } task && ReferenceEquals(task.Owner, _agent);
+        return _agent.OpenNewBudget(spec, inScript, logged, ofTask);
     }
 
     private void CloseBudgetForHost(int depth)

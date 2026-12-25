@@ -245,12 +245,19 @@ public sealed partial class ScriptEngine
             }, token);
         }
 
-        while (_inbox is not null && _inbox.TryDequeue(out Action? a))
+        // Taken off the queue inside the entry call: a stop request found on the way in leaves it for the next pump. Losing the
+        // continuation of an async host method there would leave its task unfinished and the loop waiting for it for ever.
+        while (_inbox is { IsEmpty: false })
         {
             // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
             // callback it makes is an entry call of its own in the record log.
             Guard(() =>
             {
+                if (!_inbox.TryDequeue(out Action? a))
+                {
+                    return 0;
+                }
+
                 using Agent.JobContextScope task = _agent.EnterHostTask();
                 bool before = _inHostContinuation;
                 _inHostContinuation = true;
@@ -274,12 +281,20 @@ public sealed partial class ScriptEngine
 
     private void Pump(Func<bool>? done, bool block, CancellationToken token)
     {
-        while (!PumpStep(done, token, out _))
+        using CancellationTokenRegistration watch = WatchLoopToken(token);
+        try
         {
-            if (block)
+            while (!PumpStep(done, token, out _))
             {
-                WaitForPost(token);
+                if (block)
+                {
+                    WaitForPost(token);
+                }
             }
+        }
+        finally
+        {
+            EndStopScopes(token);
         }
     }
 
@@ -345,11 +360,23 @@ public sealed partial class ScriptEngine
         }
     }
 
+    // While the loop waits for host work no entry call is running, and the work may be watching the stop token.
+    private CancellationTokenRegistration WatchLoopToken(CancellationToken token)
+        => token.CanBeCanceled ? token.UnsafeRegister(static s => ((Agent)s!).FireStop(StopCause.Cancel), _agent) : default;
+
     private async Task PumpAsync(Func<bool>? done, CancellationToken token)
     {
-        while (!PumpStep(done, token, out _))
+        using CancellationTokenRegistration watch = WatchLoopToken(token);
+        try
         {
-            await WaitForPostAsync(token).ConfigureAwait(false);
+            while (!PumpStep(done, token, out _))
+            {
+                await WaitForPostAsync(token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            EndStopScopes(token);
             }
     }
 

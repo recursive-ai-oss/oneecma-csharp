@@ -157,6 +157,15 @@ internal sealed class Recorder
     /// <summary>Host call whose nested operations used an operand the log cannot name: its replay runs the host function again.</summary>
     internal bool ForceOpaque;
 
+    /// <summary>An operation a host function asked for was ended by a limit or a cancellation: the log has its start and no matching end a replay can follow.</summary>
+    internal bool CutShort;
+
+    /// <summary>A platform member was ended by its stop token; a replay does not run it, so the host state it rebuilds is behind.</summary>
+    internal bool LiveStopped;
+
+    /// <summary>The calls the run ended at because a stop token had fired; what their tasks produce is not logged.</summary>
+    internal HashSet<long>? StoppedCalls;
+
     /// <summary>Depth of host functions that run again in a replay; while above zero the host's calls into the engine are matched with the log.</summary>
     internal int LiveDepth;
 
@@ -550,6 +559,8 @@ internal sealed class Recorder
                         break;
                     case LogTag.EntryEnd when depth == 0:
                         return false; // a limit ended the run inside the function: it has no host call event
+                    case LogTag.HostStop when depth == 0:
+                        return false; // the run ends here: what the function did is in the log, and it is not run
                     case LogTag.HostCall when depth == 0:
                         r.Member();
                         byte outcome = r.Next();

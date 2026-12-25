@@ -992,13 +992,14 @@ public static class JsMarshal
         }
 
         // The host method's continuations carry the frames that called it, so a callback it makes after an await is stitched to this call.
-        var stitched = new AsyncStackContext(Agent.Current, StitchableFrames(callSite)) { InSyncCall = true };
+        var stitched = new AsyncStackContext(Agent.Current, StitchableFrames(callSite)) { InSyncCall = true, ForTask = true };
         Agent agent = Agent.Current;
         if (agent.JobContextHook is not null)
         {
             // The continuations of the method, and the settlement of its task, run on behalf of this call.
             stitched.Job = new HostFlow(agent, promise.MadeUnder!.Value, null);
         }
+        (long Serial, double Deadline) mark = agent.StopMark;
         AsyncStackScope scope = AsyncStackContext.Enter(stitched);
         try
         {
@@ -1035,6 +1036,52 @@ public static class JsMarshal
             ExceptionDispatchInfo.Throw(early);
         }
 
+        // A budget the method opened for itself running out of time is the method's own affair; every other reason reaches the run.
+        bool Ends(StopScope read)
+            => read.Cause != StopCause.None
+                && (read.Cause != StopCause.WallClock || !read.Own || read.Serial == mark.Serial || read.Deadline == mark.Deadline);
+
+        // Whether a token the task read, before it returned or later, has fired; the task stops being watched.
+        bool Done()
+        {
+            if (agent.Stop is not { } signal)
+            {
+                return false;
+            }
+
+            lock (signal.Gate)
+            {
+                if (stitched.StopDone)
+                {
+                    return false;
+                }
+
+                signal.TaskDone(stitched);
+                return stitched.StopReads?.Exists(Ends) == true;
+            }
+        }
+
+        if (agent.Stop is { } stopSignal && agent.TokenRead is { } before)
+        {
+            lock (stopSignal.Gate)
+            {
+                // The host function read it before it started the task.
+                StopSignal.Note(stitched, before);
+                if (stitched.StopReads!.Exists(Ends) && agent.FiredStop() is not null)
+                {
+                    // It fired while the method started: the call ends the run, and nothing of the task is delivered.
+                    stopSignal.TaskDone(stitched);
+                    return promise.Value;
+                }
+            }
+        }
+
+        // A task that is done already is covered by the look at the token when the host function ends.
+        if (replayingLive || task.IsCompleted)
+        {
+            Done();
+        }
+
         void Settle(bool inCall)
         {
             if (FaultOf(task) is { } fault)
@@ -1056,6 +1103,27 @@ public static class JsMarshal
 
                 Log(inCall, () => rec!.LogLimitSettlement(callId, limit));
                 ExceptionDispatchInfo.Throw(limit);
+            }
+
+            bool stopped = Done();
+
+            // The run ended at the call that started the task: script never got the promise, and a replay knows no such task.
+            if (rec?.StoppedCalls?.Contains(callId) == true)
+            {
+                return;
+            }
+
+            // The method may have returned early because its token fired: the run it belongs to ends, and the promise stays pending.
+            if (stopped)
+            {
+                if (!agent.IsOver(started) && agent.FiredStop() is { } stop)
+                {
+                    JsLimitException over = agent.Halt(stop.Cause, stop.LimitMs);
+                    Log(inCall, () => rec!.LogLimitSettlement(callId, over));
+                    throw over;
+                }
+
+                return;
             }
 
             if (task.IsCompletedSuccessfully)

@@ -156,6 +156,11 @@ public sealed partial class ScriptEngine
                         result.Exception = null;
                         result.Limit = e;
                     }
+                    catch (OperationCanceledException e) when (RecordedCancellation(e) is { } cancelled)
+                    {
+                        result.Exception = null;
+                        result.Limit = cancelled;
+                    }
 
                     if (r.Peek == LogTag.Settle)
                     {
@@ -377,13 +382,17 @@ public sealed partial class ScriptEngine
         {
             result.Limit = e;
         }
+        catch (OperationCanceledException e) when (RecordedCancellation(e) is { } cancelled)
+        {
+            result.Limit = cancelled;
+        }
 
         result.Entries = rec.EntryCount;
         LogReader end = rec.Expect(LogTag.EntryEnd);
         bool failed = end.Next() == 1;
         string headline = failed ? end.Str() : string.Empty;
         bool gotFailure = result.Exception is not null || result.Limit is not null;
-        string? gotHeadline = result.Exception?.Report?.Headline ?? result.Limit?.Message;
+        string? gotHeadline = result.Exception?.Report?.Headline ?? (result.Limit?.Kind == LimitKind.Cancelled ? "cancelled" : result.Limit?.Message);
         if (failed != gotFailure || (failed && headline != gotHeadline))
         {
             rec.Divergence ??= failed
@@ -392,6 +401,10 @@ public sealed partial class ScriptEngine
             throw new ReplayDivergedException(rec.Divergence);
         }
     }
+
+    // A cancellation the recorded run met, as opposed to the host cancelling the replay.
+    private static JsLimitException? RecordedCancellation(OperationCanceledException e)
+        => !e.CancellationToken.IsCancellationRequested && e.InnerException is JsLimitException { Kind: LimitKind.Cancelled } limit ? limit : null;
 
     private void DefineReplayStub(string name, int length)
     {

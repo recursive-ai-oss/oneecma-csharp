@@ -568,9 +568,11 @@ public sealed partial class ScriptEngine
             rec.InHostFn = false;
             JsException? failed = null;
             JsLimitException? limited = null;
+            bool ended = false;
             try
             {
                 JsValue v = Raw(kind, a, token);
+                ended = true;
                 rec.WriteCallbackEnd(false);
                 Cross(kind, v);
                 return v;
@@ -596,6 +598,8 @@ public sealed partial class ScriptEngine
                 {
                     rec.WriteCallbackLimit();
                 }
+
+                rec.CutShort |= !ended && failed is null;
 
                 rec.InHostFn = true;
             }

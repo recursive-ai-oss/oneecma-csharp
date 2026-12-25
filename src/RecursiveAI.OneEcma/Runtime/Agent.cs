@@ -201,7 +201,7 @@ internal sealed partial class Agent
     private long _budgetsOpened;
     private long _runsEndedByLimit;
 
-    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged, long HostCharged, long Serial);
+    private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged, long HostCharged, long Serial, bool OwnBefore);
 
     // Written by any thread (ScriptEngine.Terminate/Interrupt), read by the engine's thread at every fuel refill. 0 none, 1 interrupt
     // (consumed when it ends a run), 2 terminate (permanent).
@@ -217,6 +217,8 @@ internal sealed partial class Agent
             _deadline = (host is LoggedHost lh0 ? lh0.Inner.MonotonicMs() : host.MonotonicMs()) + limits.WallClockMs;
         }
 
+        _scopeDeadline = _deadline;
+        _scopeLimit = limits.WallClockMs;
         Fuel = 0;
         Refill();
         if (_deadline > 0)
@@ -244,10 +246,10 @@ internal sealed partial class Agent
     /// Opens a budget and returns its depth, for <see cref="CloseBudget"/>. <paramref name="inScript"/> says script is waiting for this
     /// work to return: it then cannot run past the outer wall-clock deadline. A replay sets no deadline; the log says where one ran out.
     /// </summary>
-    internal int OpenNewBudget(in BudgetSpec spec, bool inScript, bool logged)
+    internal int OpenNewBudget(in BudgetSpec spec, bool inScript, bool logged, bool ofTask = false)
     {
         bool fresh = spec.AllocationLimit >= 0;
-        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged, _hostCharged, ++_budgetsOpened));
+        (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged, _hostCharged, ++_budgetsOpened, _scopeOwn));
         _fuelLimit = spec.Fuel;
         Fuel = Math.Clamp(spec.Fuel, 0, 4096);
         _fuelTotal = spec.Fuel - Fuel;
@@ -266,6 +268,7 @@ internal sealed partial class Agent
             }
         }
 
+        EnterScope(_budgetsOpened, inScript || ofTask);
         if (fresh)
         {
             _allocated = 0;
@@ -308,6 +311,15 @@ internal sealed partial class Agent
             }
 
             logged = outer.Logged;
+            if (Stop is { } signal)
+            {
+                lock (signal.Gate)
+                {
+                    signal.Close(outer.Serial);
+                }
+            }
+
+            EnterScope(open.Count > 0 ? open[^1].Serial : 0, outer.OwnBefore);
         }
 
         // The alarm was set for the budget that closed: the next look reads the clock and sets it for this one.
@@ -499,15 +511,7 @@ internal sealed partial class Agent
     /// <summary>Asks the running script to stop at its next fuel check; callable from any thread.</summary>
     internal void RequestStop(bool permanent)
     {
-        if (permanent)
-        {
-            Volatile.Write(ref _stopRequest, 2);
-        }
-        else
-        {
-            Interlocked.CompareExchange(ref _stopRequest, 1, 0);
-        }
-
+        RequestStopAndFire(permanent);
         Alarm.Ring();
         AtomicsBuiltin.WakeAgent(this);
     }
@@ -519,7 +523,21 @@ internal sealed partial class Agent
     internal bool InterruptPending => Volatile.Read(ref _stopRequest) == 1;
 
     /// <summary>Withdraws a pending interrupt (not a termination); true when there was one.</summary>
-    internal bool ClearInterrupt() => Interlocked.CompareExchange(ref _stopRequest, 0, 1) == 1;
+    internal bool ClearInterrupt(bool running)
+        => Stop is { } signal ? ClearInterrupt(running, signal) : Interlocked.CompareExchange(ref _stopRequest, 0, 1) == 1;
+
+    // Both are full barriers, so that a thread which makes the first token after this sees the request.
+    private void SetStopRequest(bool permanent)
+    {
+        if (permanent)
+        {
+            Interlocked.Exchange(ref _stopRequest, 2);
+        }
+        else
+        {
+            Interlocked.CompareExchange(ref _stopRequest, 1, 0);
+        }
+    }
 
     // How many stop checks this engine has made. A stop is logged with its number, and a replay stops at the same check.
     private long _stopChecks;

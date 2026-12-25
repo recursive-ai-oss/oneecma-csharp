@@ -18,6 +18,11 @@ public sealed class AsyncStackContext
 {
     private static readonly AsyncLocal<AsyncStackContext?> s_current = new();
 
+    // The stop tokens a host task read, for the engine to settle it by. Under the lock of the engine's stop signal.
+    internal bool ForTask;
+    internal bool StopDone;
+    internal List<Runtime.StopScope>? StopReads;
+
     internal AsyncStackContext(Agent owner, IReadOnlyList<StackFrameInfo> frames)
     {
         Owner = owner;

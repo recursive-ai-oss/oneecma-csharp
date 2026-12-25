@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -195,8 +196,23 @@ internal static class HostCalls
 
     internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
-        string member = site.Member;
+        // A task the call starts is told apart by whether the call read the stop token.
         Agent ag = Agent.Current;
+        StopScope? read = ag.TokenRead;
+        ag.TokenRead = null;
+        try
+        {
+            return Run(ag, fn, site, t, a);
+        }
+        finally
+        {
+            ag.TokenRead = read;
+        }
+    }
+
+    private static JsValue Run(Agent ag, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
+    {
+        string member = site.Member;
         Recorder? rec = ag.Recorder;
 
         // Nothing is recorded for a log no replay can use (it outgrew its limit, or the run did something it cannot hold), nor for what
@@ -205,7 +221,23 @@ internal static class HostCalls
         {
             try
             {
-                JsValue unrecorded = fn(t, a);
+                JsValue unrecorded;
+                (long Serial, double Deadline) mark = ag.StopMark;
+                try
+                {
+                    unrecorded = fn(t, a);
+                }
+                catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
+                {
+                    throw ag.Halt(over.Cause, over.LimitMs);
+                }
+
+                // A token the function watched has fired: whatever it returned, script does not see it.
+                if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
+                {
+                    throw ag.Halt(stop.Cause, stop.LimitMs);
+                }
+
                 ValueCodec.Charge(ag, unrecorded);
                 return unrecorded;
             }
@@ -266,6 +298,11 @@ internal static class HostCalls
         }
 
         rec.Deferring = true;
+        if (site.Live && rec.LiveStopped)
+        {
+            rec.Log.MarkNotReplayable("a platform member ran after another was ended by its stop token, and a replay does not run that one");
+        }
+
         bool written = false;
         rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
@@ -274,7 +311,29 @@ internal static class HostCalls
         JsLimitException? passing = null;
         try
         {
-            JsValue result = fn(t, a);
+            JsValue result;
+            (long Serial, double Deadline) mark = ag.StopMark;
+            try
+            {
+                result = fn(t, a);
+            }
+            catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && ag.FiredStop(mark) is { } over
+                && (e is not JsLimitException l || l.Kind == KindOf(over.Cause)))
+            {
+                written = true;
+                throw Stop(ag, rec, site, over.Cause, over.LimitMs);
+            }
+            catch (JsLimitException) when (ag.FiredStop(mark) is not null && Unrepeatable(rec))
+            {
+                throw; // the filter declines: never reached
+            }
+
+            if (ag.FiredStop() is { } stop)
+            {
+                written = true;
+                throw Stop(ag, rec, site, stop.Cause, stop.LimitMs);
+            }
+
             if (rec.Dirty is not null)
             {
                 rec.FlushDirty();
@@ -373,6 +432,49 @@ internal static class HostCalls
         }
     }
 
+    // Marks the log. Returns false, so an exception filter can use it and let the exception pass.
+    private static bool Unrepeatable(Recorder rec)
+    {
+        rec.Log.MarkNotReplayable("a host function was ended by its stop token after work in the engine that a replay cannot repeat");
+        return false;
+    }
+
+    private static LimitKind KindOf(int cause) => cause switch
+    {
+        StopCause.WallClock => LimitKind.WallClock,
+        StopCause.Cancel => LimitKind.Cancelled,
+        _ => LimitKind.Terminated,
+    };
+
+    // A token the host function watched has fired: script does not see what the function did, and the run ends here. The log gets
+    // this in place of the call's result, so a replay ends at the same call without running the function.
+    private static JsLimitException Stop(Agent ag, Recorder rec, Site site, int cause, double limitMs)
+    {
+        rec.FlushDirty();
+
+        // A budget the function opened, or an operation of its own that a limit cut short, only happens again if the function runs
+        // again, and there its token would not fire. So does a task that an inner call finished, which is dropped here.
+        if (rec.ForceOpaque || rec.CutShort || (rec.Deferred is not null && rec.NextCallId > rec.CurrentCall + 1))
+        {
+            Unrepeatable(rec);
+        }
+
+        rec.Deferred = null;
+        rec.LiveStopped |= site.Live;
+        (rec.StoppedCalls ??= []).Add(rec.CurrentCall);
+        if (rec.Log.IsReplayable)
+        {
+            rec.Log.Tag(LogTag.HostStop);
+            rec.Log.Varint((ulong)cause);
+            if (cause == StopCause.WallClock)
+            {
+                rec.Log.Double(limitMs);
+            }
+        }
+
+        return ag.Halt(cause, limitMs);
+    }
+
     private static JsValue Replay(Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
         string member = site.Member;
@@ -396,6 +498,13 @@ internal static class HostCalls
 
             rec.Reader.Tag();
             lastThrown = rec.RunNestedOp();
+        }
+
+        if (rec.Reader.HasMore && rec.Reader.Peek == LogTag.HostStop)
+        {
+            rec.Reader.Tag();
+            int cause = (int)rec.Reader.Varint();
+            throw Agent.Current.Halt(cause, cause == StopCause.WallClock ? rec.Reader.Double() : 0);
         }
 
         LogReader r = rec.Expect(LogTag.HostCall);

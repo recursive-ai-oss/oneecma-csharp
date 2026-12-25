@@ -37,8 +37,29 @@ public sealed partial class ScriptEngine
     /// <summary>
     /// Withdraws an interrupt that has not fired yet, from any thread. A termination (<see cref="Terminate"/>) cannot be withdrawn.
     /// </summary>
-    /// <returns><see langword="true"/> when a request was pending.</returns>
-    public bool ClearInterrupt() => _agent.ClearInterrupt();
+    /// <returns>
+    /// <see langword="true"/> when a request was pending and is withdrawn. <see langword="false"/> also when the engine is running and a
+    /// <see cref="StopToken"/> has already fired for the interrupt: it can no longer be withdrawn.
+    /// </returns>
+    public bool ClearInterrupt() => _agent.ClearInterrupt(Volatile.Read(ref _active) > 0);
+
+    /// <summary>
+    /// A token for work a host does that may take long: a host function that compiles or computes, also on threads of its own. It is
+    /// cancelled by <see cref="Terminate"/> and <see cref="Interrupt"/>, when the wall-clock limit of the current run or budget runs
+    /// out on the host clock, and when the token of the running evaluation or event loop is cancelled. Read it inside the host
+    /// function, on every call, and dispose what you register on it: without a budget one token lives as long as the engine, until it
+    /// fires, and a budget has one of its own. Any thread may read it, and reading it is not
+    /// recorded.
+    /// </summary>
+    /// <remarks>
+    /// <para>Once it is cancelled the host function may return anything or throw anything (<see cref="OperationCanceledException"/>
+    /// is the natural choice): the engine drops that and ends the run with the limit or cancellation that fired the token, before
+    /// script runs again. A task-returning method that read the token, also after an <c>await</c> or on a thread it started, is treated the same way: script never
+    /// sees what such a task produced after the token was cancelled.</para>
+    /// <para>For the wall-clock limit <see cref="IJsHost.MonotonicMs"/> is also read on a timer's thread once a token has been asked
+    /// for, so a host of its own must allow that.</para>
+    /// </remarks>
+    public CancellationToken StopToken => _agent.StopToken();
 
     /// <summary>Whether an <see cref="Interrupt"/> was requested and has neither fired nor been withdrawn.</summary>
     public bool IsInterruptPending => _agent.InterruptPending;
