@@ -212,9 +212,16 @@ internal sealed class ScriptFunction : JsFunction
     {
         for (Frame? fr = Agent.Current.Frame; fr is not null; fr = fr.Caller)
         {
-            if (ReferenceEquals(fr.Func, this))
+            // Code run by eval is no frame of its own here: neither the running function nor its caller.
+            if (ReferenceEquals(fr.Func, this) && fr.Code.Kind != FunctionKind.Eval)
             {
-                return fr.Caller?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
+                Frame? from = fr.Caller;
+                while (from?.Code.Kind == FunctionKind.Eval)
+                {
+                    from = from.Caller;
+                }
+
+                return from?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
             }
         }
 
