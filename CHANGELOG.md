@@ -37,6 +37,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A wall-clock time in a named time zone whose instant is out of range is a `RangeError`**; before, such a value could be made.
 - **`Temporal.PlainMonthDay.from` accepts any integer year** with the ISO calendar, where the year only decides whether February has 29 days.
 - **`withCalendar` and other calendar arguments accept an instant string** such as `2000-10-11T11:30Z[u-ca=buddhist]`.
 - **An array iterator reads its index before the length**, so a `length` getter that advances it no longer changes which element is returned.

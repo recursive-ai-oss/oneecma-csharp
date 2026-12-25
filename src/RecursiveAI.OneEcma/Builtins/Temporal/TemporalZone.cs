@@ -47,7 +47,8 @@ internal static partial class Temporal
         if (IsOffsetZone(zone))
         {
             Int128 t = localNs - TimeZoneData.OffsetOf(zone) * 1_000_000L;
-            if (IsValidEpochNs(t)) result.Add(t);
+            RequireValidPossible(t);
+            result.Add(t);
             return result;
         }
 
@@ -57,11 +58,21 @@ internal static partial class Temporal
         foreach (long off in seen)
         {
             Int128 candidate = localNs - off;
-            if (ZoneOffsetNs(zone, candidate) == off && IsValidEpochNs(candidate) && !result.Contains(candidate)) result.Add(candidate);
+            if (ZoneOffsetNs(zone, candidate) == off && !result.Contains(candidate))
+            {
+                RequireValidPossible(candidate);
+                result.Add(candidate);
+            }
         }
 
         result.Sort();
         return result;
+    }
+
+    // GetPossibleEpochNanoseconds: an instant outside the representable range is an error, not a candidate to drop.
+    private static void RequireValidPossible(Int128 ns)
+    {
+        if (!IsValidEpochNs(ns)) throw Errors.Range("The resulting instant is outside the range of valid instants");
     }
 
     /// <summary>GetEpochNanosecondsFor: picks one instant for a wall-clock time under a disambiguation.</summary>
