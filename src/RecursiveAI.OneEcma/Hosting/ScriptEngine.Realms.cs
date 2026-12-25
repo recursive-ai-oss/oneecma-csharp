@@ -89,7 +89,22 @@ public sealed partial class ScriptEngine
         foreach (JsRealm? realm in _realms)
         {
             realm?.ForgetWrappers();
+            realm?.ForgetHeld();
         }
+    }
+
+    /// <summary>The live realm that gives out this object as the wrapper of its target.</summary>
+    internal JsRealm? RealmRemembering(JsHostObject wrapper)
+    {
+        foreach (JsRealm? realm in _realms)
+        {
+            if (realm is not null && realm.Remembers(wrapper))
+            {
+                return realm;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Set by <see cref="ReleaseWrappers"/>: no realm remembers a wrapper any more.</summary>
@@ -123,6 +138,7 @@ public sealed partial class ScriptEngine
 
         // In a replay too, which keeps the realm: what Wrap returns afterwards must be the same as in the recording.
         realm.ForgetWrappers();
+        realm.ForgetHeld();
         _agent.Discard(realm.Inner);
         _recorder.ForgetNumberedReceiver();
         _forgetCachedReferences = true;

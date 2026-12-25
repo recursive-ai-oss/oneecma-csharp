@@ -204,6 +204,11 @@ public sealed partial class ScriptEngine
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
         _recorder.Engine = this;
         _agent = new Agent(new LoggedHost(new MarkingHost(options?.Host ?? new DefaultHost()), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
+        if (_agent.Limits.BoundWrapperChains)
+        {
+            _agent.Retention = new WrapperRetention(this);
+        }
+
         if (_recorder.Replaying)
         {
             _agent.Alarm.Ring();

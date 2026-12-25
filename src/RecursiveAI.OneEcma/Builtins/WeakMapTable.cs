@@ -67,6 +67,7 @@ internal sealed class WeakMapTable
             return;
         }
 
+        (key as JsObject)?.NoteOwnState();
         KeyData data = key is JsObject o ? o.EnsureWeakData() : KeyData.Of((JsSymbol)key);
         if (!data.TryReplace(_id, value))
         {

@@ -641,6 +641,59 @@ members the type exports on its prototype. Only exported members exist in script
 `InvalidOperationException` that says what to install. `NewHostObject(target, prototype)` is the primitive underneath.
 For classes that untrusted script can link together, see "Objects that hold their wrappers".
 
+## Chains of wrappers and the collector
+
+A realm finds the wrapper of a .NET object in a weak table, so that the wrapper lives exactly as long as the object. When what script put
+on one wrapper leads, through references between your own .NET objects (a list object that refers to its element, say), to the object of
+the next one, the .NET collector follows that chain of table entries one link per pass, with every thread stopped: quadratic in its
+length. 6,000 links take seconds, 64,000 can be built in under a second and then take over 100 seconds, and no limit can intervene.
+
+**If you run strangers' scripts and they can reach .NET objects of yours, turn this on:**
+
+```csharp
+var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { BoundWrapperChains = true } });
+```
+
+It covers every way of making a host object (`JsInterface.NewObject`, `NewHostObject`, `Wrap`, script subclasses). It is off by default,
+and **while it is off such a script can stall your process this way.** For classes of your own you can also remove the cause instead:
+`[JsExport(HoldsWrappers = true)]` makes each object hold its wrapper, with none of the costs below.
+
+### How it works
+
+- A wrapper is **changed** once it has a property, a private element or a `WeakMap` value of its own, another prototype, or serves as a
+  prototype. Wrappers made by `NewHostObject`, or for a script subclass, count as changed from the start. Unchanged wrappers cannot be
+  part of a chain and are never held.
+- Up to 64 changed wrappers per engine are all weak.
+- Beyond that they are taken in blocks of 8 neighbours, in the order they changed, and after each full collection each block is held
+  strongly with probability 1/2. A wrapper held strongly cuts the chain, so a collection takes a number of passes that grows with the
+  logarithm of the chain length. The draw cannot be observed or predicted by script.
+
+The setting shortens these collections; it does not make long chains free. One full collection over a chain of 6,000 links took
+0.01 to 1.2 s with it, against 5 to 13 s without. At 50,000 links it took 0.1 to 37 s, so a script that builds chains that long can
+still stop the process for many seconds. These ranges come from heavily loaded 16-core machines (load from about 50 to over 200,
+chains linked through properties, symbols, object graphs, prototypes, private fields, `WeakMap`, closures, accessors and host
+functions); the higher figures are from the most loaded one, and an idle machine should be nearer the low end.
+
+### What it costs
+
+A wrapper is the same object for as long as its .NET object lives, held or not. What changes is **when a dropped object is freed**:
+
+- An object that only its own wrapper leads to is freed within a few further full collections.
+- **Dropped objects whose wrappers lead to each other must be weak at the same time. A large group is in practice not freed until the
+  realm is released.** A test in the shape of a view library shows it: a page mounts and drops 50 trees of 1,000 elements, each element
+  holding a record that refers to its parent's and siblings' records. Without the setting 2 elements were still alive at the end; with
+  it 50,002, about 25 MB.
+- **An engine that is dropped without `ReleaseWrappers` while an object wrapped in it lives on keeps what it held.** 20 engines, each
+  sharing one object and having made 5,000 elements with a property each: without the setting none of the 100,000 elements stayed
+  alive; with it 46,512 did.
+- A `WeakRef` to a held wrapper is not found dead while the wrapper is held.
+- The engine draws again only when it wraps an object or a wrapper first changes, so an idle engine keeps what it holds until then.
+- The first change to each wrapper costs more: a loop that only creates wrappers and adds properties to them ran 2 to 5 times as long,
+  about 1 to 2 microseconds more for each changed wrapper (indicative). Writes to properties a wrapper already has cost the same.
+
+`ReleaseRealm` and `ReleaseWrappers` let go of everything held. The setting changes nothing a script computes, so it does not affect
+recording or replay.
+
 ## Errors across the boundary
 
 | Direction | What happens |

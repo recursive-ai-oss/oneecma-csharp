@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>A property descriptor with presence bits (ECMA-262 6.2.6).</summary>
@@ -85,13 +86,21 @@ public class JsObject
     /// <summary>The root shape of objects that have this one as their prototype.</summary>
     internal Shape? ChildRoot => _rare?.ChildRoot;
 
-    internal Shape EnsureChildRoot() => (_rare ??= new Rare()).ChildRoot ??= new Shape(null, default, 0, this, false);
+    internal Shape EnsureChildRoot()
+    {
+        NoteOwnState();
+        return (_rare ??= new Rare()).ChildRoot ??= new Shape(null, default, 0, this, false);
+    }
 
     /// <summary>
     /// The root shape of objects with this prototype whose reads are exotic (see <see cref="ReadsApart"/>). It is not
     /// <see cref="ChildRoot"/>, so no ordinary object ever has the shape of one of them.
     /// </summary>
-    internal Shape EnsureApartRoot() => (_rare ??= new Rare()).ApartRoot ??= new Shape(null, default, 0, this, false);
+    internal Shape EnsureApartRoot()
+    {
+        NoteOwnState();
+        return (_rare ??= new Rare()).ApartRoot ??= new Shape(null, default, 0, this, false);
+    }
 
     /// <summary>
     /// For the constructor of an object whose [[Get]] is its own: sets <see cref="OverridesGet"/> and moves the still empty object
@@ -162,10 +171,37 @@ public class JsObject
     }
 
     /// <summary><see cref="OverridesSet"/> or <see cref="Guarded"/>: a write to this object as receiver may not go straight to its storage, so no fast path and no inline cache may serve it.</summary>
-    internal bool SlowWrite => _writes != 0;
+    internal bool SlowWrite => (_writes & (ExoticWrites | GuardedWrites)) != 0;
 
     private const byte ExoticWrites = 1;
     private const byte GuardedWrites = 2;
+
+    // Set, when the engine bounds wrapper chains, on a remembered wrapper until it first gets state of its own (see WrapperRetention). It
+    // does not make writes slow: a write that skips every check only overwrites a property, and the property was added through one.
+    private const byte UnchangedWrapper = 4;
+
+    internal void AwaitChange() => _writes |= UnchangedWrapper;
+
+    /// <summary>Called by whatever can make this object lead to another one: a new property, prototype, private element or weak-map value.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void NoteOwnState()
+    {
+        // The test is inlined: every property that is added passes here, with the setting off too.
+        if ((_writes & UnchangedWrapper) != 0)
+        {
+            FirstOwnState();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void FirstOwnState()
+    {
+        // Left set when the object's engine is not the one running, so that a later change is still noticed.
+        if (Agent.CurrentOrNull?.Retention is { } retention && retention.Changed((JsHostObject)this))
+        {
+            _writes = (byte)(_writes & ~UnchangedWrapper);
+        }
+    }
 
     // One byte for both, so that asking "may this write go straight to storage" stays one test and objects do not grow.
     private byte _writes;
@@ -267,6 +303,7 @@ public class JsObject
 
     internal void PrivateFieldAdd(PrivateName n, JsValue v)
     {
+        NoteOwnState();
         if (!EnsurePrivates().TryAdd(n, new PrivateElement { Kind = 0, Value = v }))
         {
             throw Errors.Type("Cannot initialize " + n.Description + " twice on the same object");
@@ -275,6 +312,7 @@ public class JsObject
 
     internal void PrivateAddMethod(PrivateMethodDef m)
     {
+        NoteOwnState();
         Dictionary<PrivateName, PrivateElement> privates = EnsurePrivates();
         // A getter and a setter of one name arrive as two definitions and merge; a slot that is already filled is a double initialization.
         if (privates.TryGetValue(m.Name, out PrivateElement? ex) && ex.Kind == 2 && m.Method is null
@@ -341,6 +379,7 @@ public class JsObject
         }
 
         AskBeforeChange(JsMutationKind.SetPrototype);
+        NoteOwnState();
         Shape = Shape.WithProto(p, apart: OverridesGet);
         return true;
     }
@@ -529,6 +568,7 @@ public class JsObject
             Realize();
         }
 
+        NoteOwnState();
         int slot = Shape.Count;
         Shape root = Shape;
         Shape = Shape.Add(key, flags);
@@ -550,6 +590,7 @@ public class JsObject
     /// </summary>
     internal void AppendProperty(Shape next, JsValue value)
     {
+        NoteOwnState();
         int slot = Shape.Count;
         Shape root = Shape;
         Shape = next;

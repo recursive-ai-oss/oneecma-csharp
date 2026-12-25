@@ -84,8 +84,14 @@ public sealed partial class JsRealm
         }
     }
 
-    /// <summary>Records the wrapper just made for a target, unless wrappers are no longer remembered.</summary>
-    internal void Remember(object target, JsHostObject wrapper)
+    // The wrappers the engine holds strongly for now (see WrapperRetention); none of them is in the weak table.
+    private Dictionary<object, JsHostObject>? _held;
+
+    /// <summary>
+    /// Records the wrapper just made for a target, unless wrappers are no longer remembered. <paramref name="unchanged"/>: it has a
+    /// prototype the realm holds anyway and nothing of its own that could lead to another wrapper, until script or the host changes it.
+    /// </summary>
+    internal void Remember(object target, JsHostObject wrapper, bool unchanged)
     {
         if (Engine.WrappersReleased)
         {
@@ -102,6 +108,19 @@ public sealed partial class JsRealm
             else
             {
                 (_wrapperTable ??= new()).AddOrUpdate(target, wrapper);
+                if (Engine.AgentInternal.Retention is { } retention)
+                {
+                    _held?.Remove(target);
+                    if (unchanged)
+                    {
+                        wrapper.AwaitChange();
+                        retention.Tick();
+                    }
+                    else
+                    {
+                        retention.Add(this, wrapper);
+                    }
+                }
             }
         }
     }
@@ -162,8 +181,13 @@ public sealed partial class JsRealm
             return wrapper is not null;
         }
 
+        if (_wrapperTable is not null && _wrapperTable.TryGetValue(target, out wrapper))
+        {
+            return true;
+        }
+
         wrapper = null;
-        return _wrapperTable is not null && _wrapperTable.TryGetValue(target, out wrapper);
+        return _held is not null && _held.TryGetValue(target, out wrapper);
     }
 
     // ---- interfaces ----------------------------------------------------------------------------------------------
@@ -206,6 +230,30 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         return TryFindWrapper(target, out wrapper);
+    }
+
+    /// <summary>Whether this is still the wrapper the realm gives out for its target.</summary>
+    internal bool Remembers(JsHostObject wrapper) => TryFindWrapper(wrapper.Target, out JsHostObject? found) && ReferenceEquals(found, wrapper);
+
+    /// <summary>Lets go of what a released realm held strongly.</summary>
+    internal void ForgetHeld()
+    {
+        _held = null;
+        Engine.AgentInternal.Retention?.Forget(this);
+    }
+
+    /// <summary>Moves a wrapper from the weak table to the strong one.</summary>
+    internal void HoldStrongly(JsHostObject wrapper)
+    {
+        (_held ??= new(ReferenceEqualityComparer.Instance))[wrapper.Target] = wrapper;
+        _wrapperTable?.Remove(wrapper.Target);
+    }
+
+    /// <summary>Moves a wrapper back to the weak table.</summary>
+    internal void HoldWeakly(JsHostObject wrapper)
+    {
+        (_wrapperTable ??= new()).AddOrUpdate(wrapper.Target, wrapper);
+        _held?.Remove(wrapper.Target);
     }
 
     /// <summary>

@@ -547,9 +547,14 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(prototype);
+        return MakeHostObject(target, prototype, unchanged: false);
+    }
+
+    private JsHostObject MakeHostObject(object target, JsObject prototype, bool unchanged)
+    {
         Engine.ChargeAllocation(64);
         var wrapper = new JsHostObject(prototype, target);
-        Remember(target, wrapper);
+        Remember(target, wrapper, unchanged);
         return wrapper;
     }
 
@@ -889,7 +894,8 @@ public sealed partial class JsRealm
             throw Faults.Usage(new InvalidOperationException("The .NET type " + target.GetType().FullName + " has not been installed in this realm. Mark it [JsExport] and call the generated JsExports.InstallAll(realm), or install its JsHostType."));
         }
 
-        return JsValue.FromObject(NewHostObject(target, proto));
+        // The prototype is the installed one, which the realm holds.
+        return JsValue.FromObject(MakeHostObject(target, proto, unchanged: true));
     }
 
     /// <summary>Installs an exported .NET type: creates its constructor and prototype, defines the class as a global, and returns its prototype. Does nothing if already installed here.</summary>

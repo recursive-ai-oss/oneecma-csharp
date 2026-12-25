@@ -367,7 +367,7 @@ public sealed partial class JsInterface
 
         if (remember)
         {
-            Realm.Remember(target, o);
+            Realm.Remember(target, o, unchanged: ReferenceEquals(proto, Prototype));
         }
 
         return o;

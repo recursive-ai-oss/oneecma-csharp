@@ -90,6 +90,22 @@ public sealed class EngineLimits
 
     internal const int SmallThreadStackReserve = 512 << 10;
 
+    /// <summary>
+    /// Keeps the .NET collector from stalling over chains of wrappers. Off by default; turn it on when you run scripts you do not trust
+    /// and they can reach .NET objects of yours. Read when the engine is created.
+    /// <para>
+    /// A script can link wrapped objects into a chain through references between the .NET objects themselves, and a full collection
+    /// over such a chain takes quadratic time with every thread stopped, which no other limit can end. With this set, the engine holds
+    /// some changed wrappers strongly for a while, which cuts the chains.
+    /// </para>
+    /// <para>
+    /// The price is memory: a .NET object you drop is freed later, and a group of dropped objects whose wrappers lead to each other
+    /// can stay until the realm is released. An engine dropped without <see cref="ScriptEngine.ReleaseWrappers"/> while a wrapped object
+    /// lives on keeps what it held. See "Chains of wrappers and the collector" in the host API documentation.
+    /// </para>
+    /// </summary>
+    public bool BoundWrapperChains { get; set; }
+
     /// <summary>Nesting of native-to-script re-entry before the run ends. Default 120.</summary>
     public int MaxNativeDepth { get; set; } = 120;
 
@@ -173,6 +189,9 @@ public sealed record StackFrameInfo(string Function, SourceText Source, Span Spa
 /// </summary>
 internal sealed partial class Agent
 {
+    /// <summary>Set when <see cref="EngineLimits.BoundWrapperChains"/> is: holds some changed wrappers strongly for a while.</summary>
+    internal WrapperRetention? Retention;
+
     [ThreadStatic]
     private static Agent? t_current;
 

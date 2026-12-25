@@ -22,6 +22,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   (6,000 links) or much longer, whatever the engine limits. This is opt-in: set `[JsExport(HoldsWrappers = true)]` on a `partial` class,
   or implement `IJsWrapperHolder`. Do not use it on objects that get copied (a record's `with`, `MemberwiseClone`): a copy keeps the
   original's wrappers and their engine in memory until it is wrapped or collected. Objects without it behave as before.
+- `EngineLimits.BoundWrapperChains`, **off by default**, for hosts that run scripts they do not trust. A script can link your .NET
+  objects into a chain, through what it puts on their wrappers, so that every full collection stops all threads for seconds or
+  minutes. With the setting on such collections are much shorter, but long chains are not free (at 50,000 links, 0.1 to 37 s on
+  heavily loaded machines), and dropped objects whose wrappers lead to each other can stay until the realm is released. **Unless
+  you turn it on (or your classes hold their own wrappers), the stall is still there.** See "Chains of wrappers and the collector"
+  in `docs/host-api.md`.
 
 ### Changed
 
