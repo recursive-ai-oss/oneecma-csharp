@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace RecursiveAI.OneEcma;
@@ -13,20 +14,27 @@ namespace RecursiveAI.OneEcma;
 /// </para>
 /// <para>
 /// That would keep a released realm in memory for as long as a long-lived object is a key in one of its maps. So the maps of a
-/// released realm hold their entries themselves, in an ordinary dictionary from the key's holder to the value: no key leads to such
-/// a map any more. A holder does not lead back to its key, so keys die as before; only the value of a dead key stays until the map
-/// dies.
+/// released realm hold their entries themselves, in an ordinary dictionary from a token of the key to the value: no key leads to such
+/// a map any more. A token refers to nothing, so keys die as before; only the value of a dead key stays until the map dies. (The
+/// key's holder would not do: it has the key's values in other maps, which would then outlive the key, and keep it if they refer to
+/// it.)
 /// </para>
 /// </summary>
 internal sealed class WeakMapTable
 {
     private static long _lastId;
 
+    // One token for each key that ever had an entry in a released realm's map. A ConditionalWeakTable may be used here: a token
+    // leads nowhere, so no chain can form.
+    private static readonly ConditionalWeakTable<KeyData, object> Tokens = [];
+
+    private static object TokenOf(KeyData data) => Tokens.GetValue(data, static _ => new object());
+
     // What a key knows this map by: a number, so that the key does not keep the map alive.
     private readonly long _id = Interlocked.Increment(ref _lastId);
 
     // Before the first entry: the registry of the map's realm, or null if that realm is never released. Then the Holders, made only now so that an empty map costs no
-    // finalization. Once the realm is released: the Dictionary<KeyData, JsValue> of the entries.
+    // finalization. Once the realm is released: the Dictionary<object, JsValue> from key tokens to values.
     private object? _state;
 
     // A well-known symbol is shared by every engine of the process, so nothing of one engine may be kept on it.
@@ -36,7 +44,7 @@ internal sealed class WeakMapTable
     internal WeakMapTable(WeakMapRegistry? registry) => _state = registry;
 
     // The map's own entries, once its realm is released; only the map's engine reaches them.
-    private Dictionary<KeyData, JsValue>? Own => _state as Dictionary<KeyData, JsValue>;
+    private Dictionary<object, JsValue>? Own => _state as Dictionary<object, JsValue>;
 
     private static bool Permanent(object key) => key is JsSymbol s && WellKnown.Contains(s);
 
@@ -54,7 +62,7 @@ internal sealed class WeakMapTable
         {
             if (Own is { } own)
             {
-                return own.TryGetValue(data, out value);
+                return own.TryGetValue(TokenOf(data), out value);
             }
 
             found = data.TryGetValue(_id, out value);
@@ -89,7 +97,7 @@ internal sealed class WeakMapTable
         KeyData data = key is JsObject o ? o.EnsureWeakData() : KeyData.Of((JsSymbol)key);
         if (Own is { } own)
         {
-            own[data] = value;
+            own[TokenOf(data)] = value;
         }
         else if (!data.TryReplace(_id, value))
         {
@@ -99,7 +107,7 @@ internal sealed class WeakMapTable
                 {
                     if (registry.Released)
                     {
-                        _state = new Dictionary<KeyData, JsValue> { [data] = value };
+                        _state = new Dictionary<object, JsValue> { [TokenOf(data)] = value };
                         return;
                     }
 
@@ -121,7 +129,7 @@ internal sealed class WeakMapTable
     {
         bool removed = Permanent(key)
             ? _permanent is not null && _permanent.Remove((JsSymbol)key)
-            : Slot(key) is { } data && (Own is { } own ? own.Remove(data) : data.Remove(_id));
+            : Slot(key) is { } data && (Own is { } own ? own.Remove(TokenOf(data)) : data.Remove(_id));
         GC.KeepAlive(this);
         return removed;
     }
@@ -134,7 +142,7 @@ internal sealed class WeakMapTable
     {
         if (_state is Holders holders)
         {
-            var own = new Dictionary<KeyData, JsValue>(holders.Count);
+            var own = new Dictionary<object, JsValue>(holders.Count);
             holders.TakeFromKeys(own);
             _state = own;
         }
@@ -143,7 +151,7 @@ internal sealed class WeakMapTable
     /// <summary>The weak handles to the keys' holders, one for each pair of this map and a key that ever had an entry.</summary>
     private sealed class Holders(long id) : WeakHandles
     {
-        internal void TakeFromKeys(Dictionary<KeyData, JsValue> own)
+        internal void TakeFromKeys(Dictionary<object, JsValue> own)
         {
             lock (this)
             {
@@ -154,7 +162,7 @@ internal sealed class WeakMapTable
                         // Not one whose entry was deleted.
                         if (data.TryGetValue(id, out JsValue value))
                         {
-                            own.Add(data, value);
+                            own.Add(TokenOf(data), value);
                         }
 
                         data.Clear(id);
@@ -175,7 +183,7 @@ internal sealed class WeakMapTable
 /// </summary>
 internal sealed class WeakMapRegistry : WeakHandles
 {
-    /// <summary>True once the realm is released: a map then holds its own entries from the start.</summary>
+    /// <summary>True once the realm is released: a map that had no entry then holds its own from the first one.</summary>
     internal bool Released { get; private set; }
 
     internal void Release()

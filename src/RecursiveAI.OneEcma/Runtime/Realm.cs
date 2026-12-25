@@ -20,9 +20,13 @@ internal sealed partial class Realm
 
     /// <summary>
     /// The <c>WeakMap</c>s made by this realm's constructor, for <see cref="ScriptEngine.ReleaseRealm"/>; null for the main realm,
-    /// which is never released, so that its maps cost nothing more.
+    /// which is never released, so that its maps cost nothing more, and once this realm is released, so that maps made from then
+    /// on work like those of a live realm.
     /// </summary>
-    internal WeakMapRegistry? WeakMaps => _main ? null : _weakMaps ??= new();
+    internal WeakMapRegistry? WeakMaps => _main || IsReleased ? null : _weakMaps ??= new();
+
+    /// <summary>Moves the entries of the maps made so far from their keys into them.</summary>
+    internal void ReleaseWeakMaps() => _weakMaps?.Release();
 
     internal Dictionary<string, Cell> GlobalLexicals => _globalLexicals ??= new(StringComparer.Ordinal);
 

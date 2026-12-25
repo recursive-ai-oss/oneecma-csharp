@@ -40,10 +40,10 @@ public sealed partial class ScriptEngine
     /// returns false. A host that needs one object for a target keeps it itself.
     /// </para>
     /// <para>
-    /// A key that lives on does not keep the realm through a <c>WeakMap</c> the realm made: such a map, also one made by the realm
-    /// afterwards, holds its entries itself from now on. It answers as before. If something else still holds it, the value of a key
+    /// A key that lives on does not keep the realm through a <c>WeakMap</c> the realm made: such a map holds its entries itself from now on. It answers as before. If something else still holds it, the value of a key
     /// that dies stays in memory until the map dies, and a value that refers to its key keeps that key alive. A <c>WeakMap</c> of a
-    /// live realm is not changed, and neither are private fields that the released realm's classes added to other realms' objects.
+    /// live realm is not changed, nor one that the released realm's
+    /// constructor makes after the release; neither are private fields that the released realm's classes added to other realms' objects.
     /// </para>
     /// </summary>
     /// <param name="realm">The realm; not the main realm.</param>
@@ -140,7 +140,7 @@ public sealed partial class ScriptEngine
         // In a replay too, which keeps the realm: what Wrap returns afterwards must be the same as in the recording.
         realm.ForgetWrappers();
         realm.ForgetHeld();
-        realm.Inner.WeakMaps!.Release();
+        realm.Inner.ReleaseWeakMaps();
         _agent.Discard(realm.Inner);
         _recorder.ForgetNumberedReceiver();
         _forgetCachedReferences = true;

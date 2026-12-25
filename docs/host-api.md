@@ -97,8 +97,9 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
   if you need the same one. `GetWrapper` runs its factory on every call and `TryGetWrapper` returns false.
 - **Weak maps.** A page that puts a long-lived object, another realm's global say, into one of its `WeakMap`s as a key would stay in
   memory with that object, because the value leads back to the realm. So **call `ReleaseRealm`** when you are done with a realm: it moves
-  the entries of every `WeakMap` the realm's constructor made from the keys into the maps, in time linear in the entries, and maps that
-  constructor makes later hold their own from the start. Every map answers as before. What stays as it is:
+  the entries of every `WeakMap` the realm's constructor has made from the keys into the maps, in time linear in the entries. Every map
+  answers as before. What stays as it is:
+  - a `WeakMap` that the constructor makes after the release (code of the realm that still runs): it works like a live realm's;
   - a `WeakMap` of a live realm: its key keeps the value, and whatever the value leads to, for as long as the key lives, also when
     nothing else refers to the map;
   - a released realm's map that something still holds: the value of a key that has died stays until the map dies, and a value that

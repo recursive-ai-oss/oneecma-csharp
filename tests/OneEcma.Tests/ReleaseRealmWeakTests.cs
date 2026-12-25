@@ -95,6 +95,48 @@ public sealed class ReleaseRealmWeakTests
         return new WeakReference(key.AsObject);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference SetKeyOfBothMaps(ScriptEngine engine, string use)
+    {
+        JsValue key = engine.Evaluate("(() => { const k = {}; live.set(k, { k }); " + use + "; return k; })()", "page.js", Ct);
+        return new WeakReference(key.AsObject);
+    }
+
+    // The released realm's collection has had the key too: a live map's value, which refers to the key, must not be held through it.
+    [Theory]
+    [InlineData("new WeakMap()", "kept.set(k, 1)")]
+    [InlineData("new WeakMap()", "kept.set(k, 1); kept.delete(k)")]
+    [InlineData("new WeakSet()", "kept.add(k)")]
+    public void AKeyAlsoInALiveMapStillDies(string collection, string use)
+    {
+        var engine = new ScriptEngine();
+        engine.Evaluate("var live = new WeakMap();", "page.js", Ct);
+        JsRealm frame = engine.CreateRealm();
+        frame.Evaluate("var m = " + collection + ";", "frame.js", Ct);
+        engine.SetProperty(engine.Global, "kept", frame.Get(frame.Global, "m"));
+        engine.ReleaseRealm(frame);
+        WeakReference key = SetKeyOfBothMaps(engine, use);
+        engine.Evaluate("0", "page.js", Ct);
+        Assert.True(Collected(key));
+        GC.KeepAlive(engine);
+    }
+
+    // The same with the entries made before the release, so that the release itself moves them.
+    [Fact]
+    public void AKeyOfAMapMovedAtTheReleaseAndOfALiveMapStillDies()
+    {
+        var engine = new ScriptEngine();
+        engine.Evaluate("var live = new WeakMap();", "page.js", Ct);
+        JsRealm frame = engine.CreateRealm();
+        frame.Evaluate("var m = new WeakMap();", "frame.js", Ct);
+        engine.SetProperty(engine.Global, "kept", frame.Get(frame.Global, "m"));
+        WeakReference key = SetKeyOfBothMaps(engine, "kept.set(k, 1)");
+        engine.Evaluate("0", "page.js", Ct);
+        engine.ReleaseRealm(frame);
+        Assert.True(Collected(key));
+        GC.KeepAlive(engine);
+    }
+
     [Fact]
     public void AKeyOfAReleasedRealmsMapStillDies()
     {
