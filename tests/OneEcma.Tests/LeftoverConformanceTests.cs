@@ -154,6 +154,27 @@ public sealed class LeftoverConformanceTests
         "local local global",
         Run("var t = 'global'; function f() { var t = 'local'; return [(eval)('t'), ((eval))('t'), (0, eval)('t')].join(' '); } f()"));
 
+    [Fact]
+    public void AParenthesizedEvalIsADirectEval() => Assert.Equal(
+        "local local global",
+        Run("var t = 'global'; function f() { var t = 'local'; return [(eval)('t'), ((eval))('t'), (0, eval)('t')].join(' '); } f()"));
+
+    [Theory]
+    [InlineData("[{a = 0}.x] = [];")]
+    [InlineData("[...{a = 0}.x] = [];")]
+    [InlineData("({a: {b = 0}.x} = {});")]
+    [InlineData("({...{b = 0}.x} = {});")]
+    [InlineData("[{__proto__: 1, __proto__: 2}.x] = [];")]
+    [InlineData("var f; [f() = 1] = [];")]
+    [InlineData("var f; ({a: f() = 1} = {});")]
+    [InlineData("var f; for ([f() = 1] of []) ;")]
+    public void WhatOnlyAPatternOrNoPatternAllowsIsASyntaxError(string source) => Assert.Throws<JsException>(() => Run(source));
+
+    [Fact]
+    public void SubscriptedLiteralsAreStillTargets() => Assert.Equal(
+        "1 2",
+        Run("var o = {}; [{a: o}.a.x] = [1]; ({b: [o][0].y} = {b: 2}); o.x + ' ' + o.y"));
+
     private static string Run(string source)
     {
         var engine = new ScriptEngine();

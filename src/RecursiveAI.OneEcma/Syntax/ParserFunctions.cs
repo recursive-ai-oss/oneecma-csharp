@@ -1020,7 +1020,7 @@ internal sealed partial class Parser
                 case AssignmentExpression { Operator: AssignOp.Assign, IsParenthesized: false } ae:
                     {
                         Node left = ae.Left;
-                        if (binding && left is MemberExpression)
+                        if (left is CallExpression || (binding && left is MemberExpression))
                         {
                             Report("invalid-destructuring-target", Messages.InvalidDestructuringTarget, left.Start, left.End);
                         }
