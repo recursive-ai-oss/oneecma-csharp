@@ -121,6 +121,26 @@ public class LazyAttributeTests
         }
     }
 
+    // The trap answers once: a second call would give nothing.
+    [Theory]
+    [InlineData("get", "{ get a() {} }", "get a")]
+    [InlineData("set", "{ set a(v) {} }", "set a")]
+    public void LookingUpAnAccessorThroughAProxyCallsItsTrapOnce(string which, string target, string expected)
+    {
+        string method = which == "get" ? "__lookupGetter__" : "__lookupSetter__";
+        string trap = "var n = 0; const trap = { getOwnPropertyDescriptor: (t, k) => n++ ? undefined : Reflect.getOwnPropertyDescriptor(t, k) };";
+        foreach (string holder in new[] { "new Proxy(" + target + ", trap)", "Object.create(new Proxy(" + target + ", trap))" })
+        {
+            Assert.Equal(expected + ",1", Run(Things(false).Engine, trap + "const f = " + holder + "." + method + "('a'); f.name + ',' + n"));
+        }
+
+        // An attribute that is not made yet, behind a proxy further up the chain.
+        foreach (bool list in new[] { false, true })
+        {
+            Assert.Equal(which + " a,1", Run(Things(list).Engine, trap + "const f = Object.create(new Proxy(p, trap))." + method + "('a'); f.name + ',' + n"));
+        }
+    }
+
     [Fact]
     public void TheFactoryRunsOncePerNameAndOnlyForThoseUsed()
     {

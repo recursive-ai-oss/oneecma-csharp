@@ -488,8 +488,9 @@ internal static partial class Builtins
             Agent.Link(ref links);
             if (p.PeekOwnProperty(k, out PropertyDescriptor d))
             {
-                // A look that makes nothing does not have an accessor's functions.
-                if (d.IsAccessor)
+                // A look that makes nothing does not have an accessor's functions. Only then is the property read again: a second read of
+                // a proxy would call its trap again.
+                if (d.IsAccessor && p.IsUnmadeAccessor(k))
                 {
                     p.GetOwnProperty(k, out d);
                 }
