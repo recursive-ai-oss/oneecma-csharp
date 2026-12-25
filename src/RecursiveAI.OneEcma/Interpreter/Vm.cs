@@ -47,6 +47,7 @@ internal static partial class Vm
         JsValue savedNativeThis = ag.CurrentNativeThis;
         bool savedNativeNew = ag.CurrentNativeNew;
         ag.NativeDepth++;
+        Profiling.HostEnter(ag, null);
         ExceptionDispatchInfo held;
         try
         {
@@ -97,6 +98,7 @@ internal static partial class Vm
             ag.CurrentNativeThis = savedNativeThis;
             ag.CurrentNativeNew = savedNativeNew;
             ag.NativeDepth--;
+            Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
@@ -192,6 +194,7 @@ internal static partial class Vm
         JsValue savedNativeThis = ag.CurrentNativeThis;
         bool savedNativeNew = ag.CurrentNativeNew;
         ag.NativeDepth++;
+        Profiling.HostEnter(ag, null);
         ExceptionDispatchInfo held;
         try
         {
@@ -213,6 +216,7 @@ internal static partial class Vm
             ag.CurrentNativeThis = savedNativeThis;
             ag.CurrentNativeNew = savedNativeNew;
             ag.NativeDepth--;
+            Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;

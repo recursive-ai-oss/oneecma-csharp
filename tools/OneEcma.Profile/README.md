@@ -10,6 +10,14 @@ lines of the assembled program, whose path the first line gives.
 A run is one evaluation of the whole script in a new engine, or with `--call NAME` one call of that function in an engine that
 loaded the script once. The report has the first run, then the warm runs after `--warmup` unmeasured ones.
 
+## A program that hosts the engine
+
+The same build watches a program that embeds the engine, without a change to it. Give the program an engine package made with
+`-p:OneEcmaProfile=true`, and start it with `DOTNET_STARTUP_HOOKS=<path of oneecma-profile.dll>` and
+`ONEECMA_PROFILE_OUT=<directory>`. It needs a build that keeps startup hooks and event sources (trimmed and NativeAOT builds do
+not). A report is written there every few seconds and at exit: every engine with its thread and scripts, script functions by
+their own time, and the time in host functions apart, by function and by the script function that called it.
+
 ## Reading the report
 
 - **Compiled but NOT optimized by .NET** comes first. The engine compiles hot functions to .NET code; .NET leaves a method

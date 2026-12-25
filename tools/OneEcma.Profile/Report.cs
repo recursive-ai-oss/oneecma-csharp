@@ -121,7 +121,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
 
     private static void Add(Dictionary<string, long> map, string key, long n) => map[key] = map.GetValueOrDefault(key) + n;
 
-    private static string Reason(ProfileExit why, object? other)
+    internal static string Reason(ProfileExit why, object? other)
     {
         string callee = other is FunctionCode code ? Name(code) + " (" + Where(code) + ")" : "";
         return why switch
@@ -134,7 +134,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         };
     }
 
-    private static string Name(FunctionCode code) =>
+    internal static string Name(FunctionCode code) =>
         code.Kind == FunctionKind.Script ? "(top level)" : code.Name.Length > 0 ? code.Name : code.InferredName is { Length: > 0 } inferred ? inferred : "(anonymous)";
 
     private static string Where(FunctionCode code)
@@ -189,7 +189,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         }
     }
 
-    private static string Why(CompiledCode compiled)
+    internal static string Why(CompiledCode compiled)
     {
         if (IlSize.Of(compiled) is not { } size)
         {
@@ -264,7 +264,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         }
     }
 
-    private static string Interpreted(FunctionCode code)
+    internal static string Interpreted(FunctionCode code)
     {
         if (code.IsAsync || code.IsGenerator)
         {

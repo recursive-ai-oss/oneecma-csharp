@@ -29,6 +29,7 @@ internal static class Profiling
         internal readonly Dictionary<(ProfileExit Why, object? Other), long> Exits = [];
         internal readonly Dictionary<(string Name, bool Write), long> Misses = [];
         internal readonly Dictionary<NativeFunction, long> Builtins = new(ReferenceEqualityComparer.Instance);
+        internal readonly Dictionary<string, long> HostCalls = new(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -71,6 +72,84 @@ internal static class Profiling
         }
     }
 #endif
+
+#if ONEECMA_PROFILE
+    /// <summary>Every engine of the process, for a profiler that watches all of them. They stay alive.</summary>
+    internal static readonly List<Agent> Engines = [];
+
+    /// <summary>The counts so far, copied so that they can be read while the engines go on.</summary>
+    internal static Dictionary<FunctionCode, Counts> Snapshot()
+    {
+        var copy = new Dictionary<FunctionCode, Counts>(ReferenceEqualityComparer.Instance);
+        lock (s_gate)
+        {
+            foreach ((FunctionCode code, Counts c) in Functions ?? [])
+            {
+                var one = new Counts { Calls = c.Calls, NewFrames = c.NewFrames };
+                foreach ((var key, long n) in c.Exits)
+                {
+                    one.Exits[key] = n;
+                }
+
+                foreach ((var key, long n) in c.Misses)
+                {
+                    one.Misses[key] = n;
+                }
+
+                foreach ((NativeFunction key, long n) in c.Builtins)
+                {
+                    one.Builtins[key] = n;
+                }
+
+                foreach ((var key, long n) in c.HostCalls)
+                {
+                    one.HostCalls[key] = n;
+                }
+
+                copy[code] = one;
+            }
+        }
+
+        return copy;
+    }
+#endif
+
+    [Conditional(Symbol)]
+    internal static void Engine(Agent agent)
+    {
+#if ONEECMA_PROFILE
+        lock (Engines)
+        {
+            Engines.Add(agent);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// A host function is entered (<paramref name="member"/> names it), or, with null, script is entered from native code, whose time
+    /// is script's again.
+    /// </summary>
+    [Conditional(Symbol)]
+    internal static void HostEnter(Agent agent, string? member)
+    {
+#if ONEECMA_PROFILE
+        (agent.ProfileHosts ??= new Stack<string?>()).Push(agent.ProfileHost);
+        agent.ProfileHost = member;
+        agent.ProfileThread = Thread.CurrentThread;
+        if (member is not null && agent.Frame is { } f)
+        {
+            Count(f.Code, static c => c.HostCalls, member);
+        }
+#endif
+    }
+
+    [Conditional(Symbol)]
+    internal static void HostLeave(Agent agent)
+    {
+#if ONEECMA_PROFILE
+        agent.ProfileHost = agent.ProfileHosts!.Pop();
+#endif
+    }
 
     [Conditional(Symbol)]
     internal static void Call(Frame f)
@@ -165,5 +244,13 @@ internal static class Profiling
 internal sealed partial class Frame
 {
     internal bool ProfileCompiled;
+}
+
+internal sealed partial class Agent
+{
+    /// <summary>The host function the engine is in, if script is waiting for one.</summary>
+    internal string? ProfileHost;
+    internal Stack<string?>? ProfileHosts;
+    internal Thread? ProfileThread;
 }
 #endif
