@@ -39,6 +39,8 @@ public class LongNumberReplayTests
         ("format of a long string", 1_000, "var n = 0, f = new Intl.NumberFormat('en-US'), s = '9'.repeat(9000); for (;;) { f.format(s); n++ }"),
         ("toLocaleString of a BigInt", 1_000, "var n = 0, b = 10n ** 5000n; for (;;) { b.toLocaleString('en-US'); n++ }"),
         ("plural rules", 0, "var n = 0, r = new Intl.PluralRules('pl'); for (;;) { r.select(10n ** 40n + 2n); n++ }"),
+        ("range of two numbers of 8,000 digits", 0, "var n = 0, f = new Intl.NumberFormat('en-US'); f.formatRangeToParts('1'.repeat(8000), '2'.repeat(8000)); for (;;) n++"),
+        ("10,000 digits rounded up to 10,001", 0, "var n = 0, f = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 }); f.format(BigInt('9'.repeat(10000))); for (;;) n++"),
     ];
 
     private const string LongScript = "var n = 0, s = '1'.repeat(20000); for (;;) { BigInt(s); n++ }";

@@ -390,8 +390,8 @@ internal static partial class IntlJs
         var list = new List<JsValue>();
         foreach (NumberPart p in parts)
         {
-            // Only a number of many more than LongDigits digits has this many parts.
-            if (numberParts && list.Count >= BigMath.LongDigits && (list.Count & 1023) == 0)
+            // A range has two numbers, and grouping by twos makes a part a digit: only longer numbers than LongDigits have this many.
+            if (numberParts && list.Count >= 4 * BigMath.LongDigits && (list.Count & 1023) == 0)
             {
                 Agent.CurrentOrNull?.CheckInterrupts();
             }

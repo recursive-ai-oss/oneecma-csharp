@@ -982,7 +982,8 @@ internal sealed partial class NumberFormatService
         Agent? agent = Agent.CurrentOrNull;
         foreach (int c in cuts)
         {
-            if (integer.Length > BigMath.LongDigits && parts.Count > 0 && (parts.Count & 2047) == 0)
+            // Rounding can add a digit to a number of exactly LongDigits, which is not a long one.
+            if (integer.Length > BigMath.LongDigits + 1 && parts.Count > 0 && (parts.Count & 2047) == 0)
             {
                 agent?.CheckInterrupts();
             }
