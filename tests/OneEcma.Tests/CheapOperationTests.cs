@@ -38,4 +38,16 @@ public class CheapOperationTests
         ]) + ';' + each(function (x) { try { return x.length; } catch (e) { return e.message; } }, [null, undefined])
         """,
         "2,0,4294967295,1,1,3,0,3,2,7,3,2,trapped,getter,inherited,4,0,own,,3,4,2,2,,;Cannot read properties of null (reading 'length'),Cannot read properties of undefined (reading 'length')");
+
+    // Compiled code is shared by functions with the same bytecode, which holds neither names nor strings.
+    [Fact]
+    public void FunctionsThatDifferOnlyInANameOrAWordKeepTheirOwnAnswers() => Check(
+        """
+        var a = [1, 2]; a.size = 'size'; a.lengtx = 'x';
+        [each(function (x) { return x.length; }, [a]), each(function (x) { return x.size; }, [a]), each(function (x) { return x.lengtx; }, [a]),
+            each(function (x) { return typeof x === 'number'; }, [1, 's']), each(function (x) { return typeof x === 'string'; }, [1, 's']),
+            each(function (x) { return typeof x === 'nope'; }, [1, 's']), each(function (x) { return typeof x === 'a longer word than a type has'; }, [1, 's']),
+            each(function (x) { return 'object' == typeof x; }, [null, 's']), each(function (x) { return 'string' == typeof x; }, [null, 's'])].join(';')
+        """,
+        "2;size;x;true,false;false,true;false,false;false,false;true,false;false,true");
 }

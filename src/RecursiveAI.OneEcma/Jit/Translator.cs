@@ -657,7 +657,8 @@ internal sealed class Translator
                 LoadValue(d - 1, s[d - 1]);
                 Int(ins.A);
                 Int(ins.B);
-                Call(_code.Names[ins.A] == "length" ? nameof(Vm.Jit.GetLength) : nameof(Vm.Jit.GetProp));
+                // Asked of the instruction, not of the name: compiled code is shared by bytecode, which does not hold names.
+                Call(_code.Ops[pc].Op == Op.FGetLength ? nameof(Vm.Jit.GetLength) : nameof(Vm.Jit.GetProp));
                 StoreValue(d - 1);
                 break;
             case Op.SetProp:
