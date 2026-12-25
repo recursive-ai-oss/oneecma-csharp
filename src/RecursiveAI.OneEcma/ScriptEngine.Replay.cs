@@ -51,7 +51,7 @@ public sealed class ReplayResult
     /// <summary>True when a traced replay stopped because its explanation ran out of work budget.</summary>
     internal bool BudgetSpent { get; set; }
 
-    /// <summary>The limit the last entry call hit, or null.</summary>
+    /// <summary>The limit the last entry call hit, or null. A host charge that failed between calls, which threw to the host and not out of a call, leaves it null.</summary>
     public JsLimitException? Limit { get; internal set; }
 
     /// <summary>The number of entry calls replayed.</summary>
@@ -142,11 +142,20 @@ public sealed partial class ScriptEngine
                     DefineReplayStub(fnName, fnLength);
                     break;
                 case LogTag.Settle:
-                    Guard(() =>
+                    try
                     {
-                        rec.SettleReady();
-                        return 0;
-                    }, token);
+                        Guard(() =>
+                        {
+                            rec.SettleReady();
+                            return 0;
+                        }, token);
+                    }
+                    catch (JsLimitException e) when (!TraceState.IsBudget(e))
+                    {
+                        result.Exception = null;
+                        result.Limit = e;
+                    }
+
                     if (r.Peek == LogTag.Settle)
                     {
                         throw rec.Diverged("an entry call", LogTag.Settle);
@@ -217,6 +226,17 @@ public sealed partial class ScriptEngine
                     r.Tag();
                     r.Varint();
                     r.Double();
+                    break;
+                case LogTag.HostCharge:
+                    // Made by host code between entry calls. A limit it reaches went to that code, not to an entry call.
+                    try
+                    {
+                        ReplayCharge(r);
+                    }
+                    catch (JsLimitException e) when (!TraceState.IsBudget(e))
+                    {
+                    }
+
                     break;
                 case LogTag.Config:
                     r.Tag();

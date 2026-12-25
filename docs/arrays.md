@@ -4,12 +4,14 @@ Implementation notes for `Array`, the array iterators, `Iterator` and the iterat
 
 ## Where the specification leaves room
 
-- **Cyclic `join`/`toString`/`toLocaleString`.** An array that is already being joined contributes the empty string (`a = [1]; a.push(a); String(a) === "1,"`), the behaviour of Node. Nesting past the bound on host recursion (600 levels, see [runtime.md](runtime.md)), or a host stack running low, is a `RangeError: Maximum call stack size exceeded`.
+- **Cyclic `join`/`toString`/`toLocaleString`.** An array that is already being joined contributes the empty string (`a = [1]; a.push(a); String(a) === "1,"`), the behaviour of Node. Turning an array nested more than 300 levels deep into a string (`String(a)`, `toString`, `join`), or more than 600 with `toLocaleString`, is a `RangeError: Maximum call stack size exceeded`. These follow from the bound on host recursion, 600 levels, of which each array takes two in `join` and one in `toLocaleString` ([runtime.md](runtime.md)); on a thread with less than 1 MB of stack the error can come earlier.
 - **`sort` comparator order.** The sort is a stable bottom-up merge sort. A comparison passes the element from the right-hand run first, so a degenerate comparator such as `() => -1` reverses the input and `() => 1` keeps it, as in Node. The result for a comparator that contradicts itself is always a permutation of the input.
 - **`toLocaleString`.** Each element's `toLocaleString` is called with exactly two arguments, `locales` and `options` (ECMA-402 behaviour). The base-language test that expects no arguments only holds in a build without `Intl`.
 - **`flat` and `flatMap`.** Nesting is walked with an explicit stack that is capped at the call-depth limit; a cyclic array flattened with `Infinity` ends in a `RangeError`.
 - **`take`/`drop`.** A finite limit above 2^53 - 1 is a `RangeError`, as the conformance suite requires (the edition text only rejects `NaN` and negative limits).
 - **Dense fast paths.** `push`, `unshift`, `shift`, `splice`, `reverse` and `slice` copy a dense array's storage directly only when the result is the same as the specification's element-by-element algorithm: every property is a default data property, the array is extensible with a writable length, and no object on the prototype chain can hold or intercept an integer key. Anything else takes the generic path.
+
+- **What stays dense.** An array stays dense whatever the order its elements are written in while the index is below 128, or inside the capacity it has; beyond that, the store grows over a gap only while about one slot in nine is in use, and otherwise the elements become string-keyed properties. Holes in a dense array are missing properties: reading or writing one consults the prototype chain.
 
 ## Huge and sparse lengths
 

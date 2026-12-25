@@ -29,6 +29,8 @@ public class CompiledTierTests
         "function thr() { throw 1; } function mid() { var k = 5; thr(); return k; } function c(i) { var keep = i * 2, z = [i]; try { keep++; mid(); } catch (e) { return keep + z[0] + e; } } var s = 0; for (var i = 0; i < 30; i++) s += i + c(i); s",
         "function f(i) { var n = i, m = 0; try { try { m = n + 1; if (i % 2) throw m; } finally { m += 10; } } catch (e) { m += e; } return m + n; } var s = 0; for (var i = 0; i < 30; i++) s += f(i); s",
         "function f(o) { var out = ''; for (var k in o) { out += k; } for (const v of [o.a, o.b]) { out += v; } var { a, ...rest } = o; var [p, , q = 9] = [a, 2]; return out + p + q + Object.keys(rest); } var r; for (var i = 0; i < 20; i++) r = f({ a: i, b: 's' }); r",
+        "var s = Symbol('k'); function f(i) { var o = { a: i, b: [i], [s]: i, get c() { if (i === 33) null.p; return this.a + 1; }, 2: 'two' }; var k = 'b'; var { a, [k]: b, ...rest } = o; return a + b.length + Object.keys(rest) + rest.c + rest[s]; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i)); } catch (e) { t.push(e.message, e.stack); } t.join()",
+        "function f(n, v) { var t = n + 0.5, u = n * 2; var { length, ...r } = v; return t + u + length + Object.values(r).join(''); } function g({ x, ...y }) { return x + JSON.stringify(y); } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i, i % 2 ? 'ab' : [i, i]), g(i < 35 ? { x: i, y: i + 1 } : i < 37 ? new Proxy({ x: 1, z: 2 }, {}) : null)); } catch (e) { t.push(e.message, e.stack); } t.join()",
         "function g(x) { if (x === 7) return; for (const y of x === 5 ? 5 : [x]) return y; } var out = []; try { for (var i = 0; i < 12; i++) out.push(g(i)); } catch (e) { out.push(e.message, e.stack); } out.join()",
         "function* gen() { yield 1; yield 2; } function f() { var t = 0, l = 100; for (var i = 0; i < 20; i++) { for (const x of gen()) { if (x === 2) break; t += x + l; } } return t; } f()",
         "function f(i, ...r) { var a = [i, i, i, i, i]; a.push(i, i); return [...a, , ...r].map(x => x).concat(a).length; } var t = 0; for (var i = 0; i < 60; i++) t += f(i, 1, 2); t",
@@ -39,6 +41,18 @@ public class CompiledTierTests
         "function f(k, o) { return k in o; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f('a', i < 30 ? { a: 1 } : 'str')); } catch (e) { t.push(e.message, e.stack); } t.join()",
         "function f(o) { var { a, b } = o; return a + b; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? { a: i, b: 1 } : null)); } catch (e) { t.push(e.message, e.stack); } t.join()",
         "function f(x) { return ~x; } var t = []; try { for (var i = 0; i < 40; i++) t.push(f(i < 30 ? i : i < 35 ? 2n : Symbol())); } catch (e) { t.push(e.message); } t.join()",
+        "function f(i) { return [() => i, () => this, () => () => arguments[0]]; } var t = []; for (var i = 0; i < 60; i++) t.push(f(i)); t[5][0]() + t[9][2]()() + typeof t[0][1]()",
+        "class A {} class B extends A { constructor(i) { const a = () => this; super(); this.i = a() === this; } } function f(i) { return new B(i).i; } var t = 0; for (var i = 0; i < 60; i++) t += f(i); t",
+        // Functions called from native code (callbacks, getters, call): a compiled one is entered without the interpreter loop.
+        "var o = { get p() { return this.q.r; }, q: { r: 1 } }; var t = []; try { for (var i = 0; i < 40; i++) { if (i === 30) o.q = null; t.push(o.p); } } catch (e) { t.push(e.message, e.stack); } t.join()",
+        "function cb(x) { try { if (x % 3 === 0) null.p; return x; } catch (e) { return -x; } finally { x++; } } var a = []; for (var i = 0; i < 30; i++) a.push(i); a.map(cb).map(cb).join()",
+        "function thr(x) { if (x > 20) throw new Error('at ' + x); return x; } var t = []; for (var k = 0; k < 2; k++) { try { [1, 2, 25, 3].forEach(function each(x) { t.push(thr(x + k)); }); } catch (e) { t.push(e.stack); } } t.join()",
+        "var n = 0; function late(x) { return x + 1; } function cb(x) { return x < 25 ? x : late(x) + inner(x); } function inner(x) { var s = 0; for (var i = 0; i < 3; i++) s += x; return s; } var a = []; for (var i = 0; i < 40; i++) a.push(i); String(a.map(cb))",
+        "function thr(x) { if (x === 33) null.p; return x; } function cb(x) { return thr(x) + 1; } function g(x) { try { return cb.call(null, x); } catch (e) { return e.stack; } } var t = []; for (var i = 0; i < 40; i++) t.push(g(i)); t.join()",
+        "function down(n) { return n === 0 ? 0 : 1 + [n - 1].map(down1)[0]; } function down1(n) { return down(n); } var t = []; for (var i = 0; i < 20; i++) t.push(down(5)); try { t.push(down(5000)); } catch (e) { t.push(e.message); } t.join()",
+        "function rec(n) { return n === 0 ? 0 : rec.call(null, n - 1); } var o = { get d() { return deep(0); } }; function deep(n) { return deep(n + 1) + 1; } var t = []; for (var i = 0; i < 20; i++) t.push(rec(3)); try { o.d } catch (e) { t.push(e.message, e.stack.length) } t.join()",
+        "async function af(x) { await x; if (x === 3) throw x; return x; } function cb(x) { return af(x); } var out = []; [1, 2, 3].map(cb).forEach(p => p.then(v => out.push(v), e => out.push('r' + e))); out",
+        "var g = 0; let h = 0; const k = 1; function f(i) { 'use strict'; g = i; h += i; if (i === 30) Object.defineProperty(globalThis, 'g2', { value: 1 }); if (i > 30) g2 = i; } var t = []; try { for (var i = 0; i < 40; i++) f(i); } catch (e) { t.push(e.message, e.stack); } [g, h, t].join()",
     ];
 
     public static TheoryData<int> Cases()

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -172,8 +173,17 @@ internal sealed class Env
     internal Env? Parent;
     internal readonly JsValue[] Slots;
     internal readonly ScopeInfo? Info;
-    internal readonly JsObject? WithObject;
-    internal Dictionary<string, Cell>? Extra;
+
+    // A <c>with</c> environment's object, or the names a sloppy direct eval added: no environment has both, so they share a field.
+    private object? _named;
+
+    internal JsObject? WithObject => _named as JsObject;
+
+    internal Dictionary<string, Cell>? Extra
+    {
+        get => _named as Dictionary<string, Cell>;
+        set => _named = value;
+    }
 
     /// <summary>
     /// Set once something that outlives the call (a closure, a mapped arguments object) holds this environment. It is set on every
@@ -266,7 +276,7 @@ internal sealed class Env
     {
         Agent.CurrentOrNull?.Alloc(EnvBytes);
         Parent = parent;
-        WithObject = withObject;
+        _named = withObject;
         Slots = [];
     }
 
@@ -386,7 +396,14 @@ internal sealed class FunctionCode
     internal FunctionCode[] Functions = [];
     internal ScopeInfo[] Scopes = [];
     internal object[] Tables = [];
-    internal PropCache[] Caches = [];
+    // One place per instruction that caches a lookup, filled when it first runs: much of a compiled function is never reached.
+    internal PropCache?[] Caches = [];
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal PropCache Cache(int index) => Caches[index] ?? NewCache(index);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private PropCache NewCache(int index) => Caches[index] = new PropCache();
     internal string Name = "";
 
     /// <summary>For an anonymous function assigned to a member (<c>o.handler = function () {}</c>), the target's text, which stack traces show as V8 does; null otherwise.</summary>
@@ -395,6 +412,12 @@ internal sealed class FunctionCode
     /// <summary>The name stack traces show instead of <see cref="Name"/> (<c>eval</c> for code made by <c>new Function</c>).</summary>
     internal string? StackName;
     internal int Length;
+
+    /// <summary>The values of <c>length</c> and <c>name</c> that the arrow functions made from this code share.</summary>
+    internal JsValue[]? ArrowSlots;
+
+    /// <summary>The same for plain functions whose <c>prototype</c> object is still to be made.</summary>
+    internal JsValue[]? PlainSlots;
     internal bool Strict;
     internal bool IsAsync;
     internal bool IsGenerator;
@@ -426,6 +449,9 @@ internal sealed class FunctionCode
     internal bool InFieldInit;
 
     internal bool IsArrow => Kind == FunctionKind.Arrow;
+
+    /// <summary>An arrow function that reads its creator's <c>this</c>, <c>super</c> or <c>new.target</c>, itself or through a nested arrow or direct eval.</summary>
+    internal bool UsesOuterThis;
 
     /// <summary>Finished plain-call frames of this code, ready for the next call; see <see cref="Frame.Recycle"/>.</summary>
     internal Frame[]? FreeFrames;
@@ -487,6 +513,20 @@ internal sealed class PropCache
     /// <summary>How many receiver shapes beside the newest a site remembers.</summary>
     private const int OtherHits = 4;
 
+    /// <summary>Forgets every hit, leaving the cache as a new one, but keeping the array of <see cref="Others"/>.</summary>
+    internal void Reset()
+    {
+        Shape = HolderShape = null;
+        Holder = GlobalObject = null;
+        Cell = null;
+        Chain = null;
+        Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
+        if (Others is { } others)
+        {
+            Array.Clear(others);
+        }
+    }
+
     /// <summary>
     /// Records a hit: a property of the receiver itself (<paramref name="holder"/> null) or of its prototype. The previous hit is kept
     /// when it was for another shape, so a site that sees a few shapes stays cached for all of them.
@@ -539,6 +579,12 @@ internal sealed class ChainHit
     internal int Slot;
     internal bool IsAccessor;
 
+    /// <summary>
+    /// An accessor the receiver has itself (a host object's attribute): <see cref="Slot"/> is read from the receiver, for reads only. The
+    /// receiver's shape alone says it is there, so keys added elsewhere in a dictionary shape do not matter.
+    /// </summary>
+    internal bool Own;
+
     /// <summary>For an assignment that adds: the shape the receiver moves to. Null for a read.</summary>
     internal Shape? Next;
 
@@ -548,7 +594,7 @@ internal sealed class ChainHit
     /// <summary>Whether this hit applies to a receiver that has <paramref name="receiver"/> now.</summary>
     internal bool Valid(Shape receiver)
     {
-        if (!ReferenceEquals(receiver, Receiver) || receiver.Version != ReceiverVersion)
+        if (!ReferenceEquals(receiver, Receiver) || (receiver.Version != ReceiverVersion && !Own))
         {
             return false;
         }
@@ -594,22 +640,34 @@ internal enum FrameState : byte
     SuspendedYield,
     Awaiting,
     Completed,
+
+    /// <summary>An entry frame whose compiled run left a frame for the interpreter loop to go on with.</summary>
+    HandedOver,
+}
+
+/// <summary>
+/// What <c>this</c>, <c>super</c> and <c>new.target</c> read. A call's frame is its own context until an arrow function or direct
+/// eval needs it beyond the call; the values then move to a small object of their own, so that nothing keeps the frame.
+/// </summary>
+internal class ThisContext
+{
+    internal ScriptFunction? Func;
+    internal JsValue This;
+    internal JsObject? NewTarget;
 }
 
 /// <summary>An activation: operand stack, locals, environment and the bookkeeping the interpreter needs to suspend it.</summary>
-internal sealed class Frame
+internal sealed class Frame : ThisContext
 {
     internal FunctionCode Code;
-    internal ScriptFunction? Func;
     internal Frame? Caller;
     internal Realm Realm;
     internal JsValue[] Stack;
     internal int Sp;
     internal int Pc;
     internal Env? Env;
-    internal JsValue This;
-    internal JsObject? NewTarget;
-    internal Frame ThisFrame;
+    /// <summary>This frame, or the detached context it shares with its arrow functions; every read of <c>this</c> inside a function goes through here.</summary>
+    internal ThisContext Context;
     internal JsValue[]? ArgArr;
     internal int ArgOff;
     internal int ArgCount;
@@ -639,8 +697,13 @@ internal sealed class Frame
     internal ResumeMode StarMode;
     internal bool RawYield;
 
-    /// <summary>Set once something outside the call chain can reach this frame (an arrow function keeps its defining frame for <c>this</c>), which forbids reuse.</summary>
-    internal bool Escaped;
+    /// <summary>For an entry frame compiled code ran without the interpreter loop (<see cref="FrameState.HandedOver"/>): where the loop goes on.</summary>
+    internal Frame? HandoverFrame;
+
+    /// <summary>What resumes this frame after an await, made at its first one.</summary>
+    internal AwaitReaction? Resumption;
+
+    internal JsException? HandoverError;
 
     /// <summary>Estimated bytes of a frame besides its value stack: the fields, a handler list slot and the array header.</summary>
     internal const int FrameBytes = 240;
@@ -671,21 +734,34 @@ internal sealed class Frame
         Stack = new JsValue[slots];
         Base = code.NumLocals;
         Sp = Base;
-        ThisFrame = this;
+        Context = this;
+    }
+
+    /// <summary>
+    /// The context of this frame's <c>this</c> as something that may outlive the call. Arrow functions and eval code made from the
+    /// same call share it, so <c>super()</c> in any of them is seen by all.
+    /// </summary>
+    internal ThisContext DetachContext()
+    {
+        if (ReferenceEquals(Context, this))
+        {
+            Context = new ThisContext { Func = Func, This = This, NewTarget = NewTarget };
+        }
+
+        return Context;
     }
 
     private const int MaxFreePerCode = 64;
 
     /// <summary>
     /// Returns a finished frame to its code's free list. Only a frame of a plain function that returned normally and that nothing
-    /// else references qualifies: generator, async and module frames are suspended and resumed, and an arrow function created in
-    /// the frame holds it, so those are never reused.
+    /// else references qualifies: generator, async and module frames are suspended and resumed, so those are never reused.
     /// </summary>
     internal static void Recycle(Frame f)
     {
         FunctionCode c = f.Code;
         // Eval code runs in its caller's environment, which it does not own, so its frame must never release it.
-        if (f.Escaped || c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.FreeCount >= MaxFreePerCode)
+        if (c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.FreeCount >= MaxFreePerCode)
         {
             return;
         }
@@ -714,9 +790,9 @@ internal sealed class Frame
         f.CallReceiver = default;
         // Calls nest like a stack, so a frame mostly returns to the slot it was taken from, and a field mostly holds what it
         // is about to be given; testing first saves the collector's write barrier on every call.
-        if (!ReferenceEquals(f.ThisFrame, f))
+        if (!ReferenceEquals(f.Context, f))
         {
-            f.ThisFrame = f;
+            f.Context = f;
         }
 
         Frame[] free = c.FreeFrames ??= new Frame[MaxFreePerCode];
@@ -733,7 +809,7 @@ internal sealed class Frame
     internal static void NoteRecycled(Frame f)
     {
         FunctionCode c = f.Code;
-        if (f.Escaped || c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.FreeCount + c.VirtualFree >= MaxFreePerCode)
+        if (c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.FreeCount + c.VirtualFree >= MaxFreePerCode)
         {
             return;
         }
@@ -795,7 +871,7 @@ internal sealed class Frame
         int pc = Math.Clamp(at, 0, Math.Max(0, Code.SpanStart.Length - 1));
         var span = Code.SpanStart.Length == 0 ? new Span(0, 0) : new Span(Code.SpanStart[pc], Code.SpanEnd[pc]);
         bool top = Code.Kind is FunctionKind.Script or FunctionKind.Module || Code.IsBody;
-        JsValue receiver = Code.Kind == FunctionKind.Arrow ? CallReceiver : This;
+        JsValue receiver = Code.Kind == FunctionKind.Arrow ? CallReceiver : Code.Kind == FunctionKind.DerivedConstructor ? Context.This : This;
         string? type = null;
         if (!top && !IsConstruct && Func is not null && !receiver.IsNullish && !receiver.IsTdz && !(receiver.Ref is JsObject g && ReferenceEquals(g, Realm.Global)))
         {

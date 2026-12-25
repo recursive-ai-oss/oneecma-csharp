@@ -96,10 +96,10 @@ internal sealed partial class TypeStore
         }
 
         string key = "tl:" + string.Join(",", outTypes.Select(t => t.Id)) + ":" + string.Concat(outTexts.Select(t => t.Length + ":" + t));
-        if (!_intern.TryGetValue(key, out var r))
+        if (!TryFind(key, out var r))
         {
             r = new TypeSymbol(this, _nextId++, TypeKind.TemplateLiteral) { Texts = outTexts, Types = outTypes, IsGeneric = outTypes.Any(t => t.IsGeneric) };
-            _intern[key] = r;
+            Intern(key, r);
         }
 
         return r;

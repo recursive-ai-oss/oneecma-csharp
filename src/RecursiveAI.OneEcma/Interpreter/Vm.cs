@@ -69,7 +69,7 @@ internal static partial class Vm
             f.NativeCallerThis = savedNativeThis;
             f.NativeCallerNew = savedNativeNew;
             ag.CurrentNative = null;
-            JsValue result = Run(ag, f);
+            JsValue result = ag.Trace is null && f.Code.Compiled is { } compiled ? RunCompiledEntry(ag, f, compiled) : Run(ag, f);
 
             // A frame that returned normally is finished with, like one a script call returns from.
             f.IsEntry = false;
@@ -94,6 +94,57 @@ internal static partial class Vm
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
         }
+    }
+
+    /// <summary>
+    /// Runs a fresh entry frame whose function is compiled without going through the interpreter loop, whose own frame is large and
+    /// cleared on every entry. It does what the loop does around compiled code, and hands over to the loop for everything else: a call
+    /// that left compiled code, or an exception.
+    /// </summary>
+    private static JsValue RunCompiledEntry(Agent ag, Frame f, CompiledCode compiled)
+    {
+        // the frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted
+        if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
+        {
+            return Run(ag, f);
+        }
+
+        ag.Frame = f;
+        SetRealm(ag, f.Realm);
+        if (++ag.CallDepth > ag.Limits.MaxCallDepth)
+        {
+            ag.CallDepth--;
+            throw Errors.Range("Maximum call stack size exceeded");
+        }
+
+        JsException? raised = null;
+        try
+        {
+            JsValue result = compiled(ag, f, 0);
+            if (!Jit.IsExit(result))
+            {
+                ag.CallDepth--;
+                ag.Frame = f.Caller;
+                return result;
+            }
+        }
+        catch (JsException e)
+        {
+            // Handled outside the catch block, which would keep the stack of the throw alive below the loop.
+            raised = e;
+        }
+        catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
+        {
+            Frame at = ag.Frame!;
+            throw new InvalidOperationException("internal error in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ": " + e.Message, e);
+        }
+
+        // The loop takes over at the frame that is current now; it counts the entry frame's level again.
+        f.HandoverFrame = ag.Frame;
+        f.HandoverError = raised;
+        f.State = FrameState.HandedOver;
+        ag.CallDepth--;
+        return Run(ag, f);
     }
 
     /// <summary>Runs a prepared frame (script, module, eval) to completion from native code.</summary>
@@ -168,7 +219,7 @@ internal static partial class Vm
         f.IsConstruct = newTarget is not null;
         if (code.Kind == FunctionKind.Arrow)
         {
-            f.ThisFrame = fn.OuterFrame!.ThisFrame;
+            f.Context = fn.OuterThis ?? (ThisContext)f;
             f.This = default;
             f.CallReceiver = thisValue;
         }
@@ -303,7 +354,34 @@ internal static partial class Vm
         JsValue thrown = default;
         bool hasThrown = false;
 
-        if (f.State != FrameState.Running)
+        // Where compiled code takes over: the start of a function or a loop header. -1: compiled code has just handed over to the loop.
+        int hot = 0;
+
+        if (f.State == FrameState.HandedOver)
+        {
+            f.State = FrameState.Running;
+            f = f.HandoverFrame!;
+            ag.Frame = f;
+            SetRealm(ag, f.Realm);
+            st = f.Stack;
+            sp = f.Sp;
+            pc = f.Pc;
+            code = f.Code.Ops;
+            fc = f.Code;
+            hot = -1;
+            if (entry.HandoverError is { } raised)
+            {
+                // What the handler of a JsException below does.
+                ag.CurrentNative = null;
+                thrown = raised.Value;
+                ag.Unwinding = raised.Site.IsNone ? ThrowPoint.At(f) : raised.Site;
+                hasThrown = true;
+            }
+
+            entry.HandoverFrame = null;
+            entry.HandoverError = null;
+        }
+        else if (f.State != FrameState.Running)
         {
             // Resuming a suspended generator, async function or module (the sent value was stored by the resumer).
             // Copies, so that the dispatch loop's own registers are never address-taken (which would keep them in memory).
@@ -320,9 +398,7 @@ internal static partial class Vm
             }
         }
 
-        // Where compiled code takes over: the start of a function or a loop header.
-        int hot = 0;
-        bool enterCompiled = typeof(TTrace) == typeof(NoTrace) && !hasThrown && f.State == FrameState.Running && pc == 0 && Compiled(ag, fc) is not null;
+        bool enterCompiled = hot == 0 && typeof(TTrace) == typeof(NoTrace) && !hasThrown && f.State == FrameState.Running && pc == 0 && Compiled(ag, fc) is not null;
 
         while (true)
         {
@@ -747,10 +823,10 @@ internal static partial class Vm
                             }
 
                         case Op.LoadGlobal:
-                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Caches[ins.B]);
+                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Cache(ins.B));
                             break;
                         case Op.StoreGlobal:
-                            StoreGlobal(f, fc.Names[ins.A], st[--sp], ins.B != 0);
+                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
                             break;
                         case Op.PushScope:
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
@@ -766,7 +842,7 @@ internal static partial class Vm
                             break;
                         case Op.LoadThis:
                             {
-                                JsValue t = f.ThisFrame.This;
+                                JsValue t = f.Context.This;
                                 if (t.IsTdz)
                                 {
                                     throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
@@ -799,7 +875,7 @@ internal static partial class Vm
                                 JsValue o = st[sp - 1];
                                 if (o.Ref is JsObject obj)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape))
                                     {
                                         if (c.Holder is null)
@@ -819,7 +895,7 @@ internal static partial class Vm
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
-                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Caches[ins.B]);
+                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                                 }
                                 else
                                 {
@@ -835,7 +911,7 @@ internal static partial class Vm
                                 JsValue fnv;
                                 if (o.Ref is JsObject obj)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape) && (c.Holder is null ? true : ReferenceEquals(c.Holder.Shape, c.HolderShape)))
                                     {
                                         fnv = c.Holder is null ? obj.Slots[c.Slot] : c.Holder.Slots[c.Slot];
@@ -847,7 +923,7 @@ internal static partial class Vm
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
-                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Caches[ins.B]);
+                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                                 }
                                 else
                                 {
@@ -865,7 +941,7 @@ internal static partial class Vm
                                 JsValue o = st[sp - 1];
                                 if (o.Ref is JsObject obj && !obj.SlowWrite)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
                                     {
                                         JsValue.Copy(ref obj.Slots[c.Slot], v);
@@ -1423,12 +1499,11 @@ internal static partial class Vm
                                     JsValue r;
                                     JsValue cv = st[bs + 1];
                                     JsValue c0 = argc == 1 ? st[bs + 2] : default;
-                                    string? cs;
-                                    if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && (cs = cv.Ref as string ?? (cv.Ref is Rope crp ? crp.Flatten() : null)) is not null && c0.Num >= 0 && c0.Num < cs.Length)
+                                    if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && TryCharCode(cv.Ref, c0.Num, out char unit))
                                     {
                                         // A string receiver and an index in range: the answer needs no conversion and cannot throw, so the
                                         // native-call bookkeeping (which only matters to errors raised inside the function) is skipped.
-                                        r = JsValue.FromNumber(cs[(int)c0.Num]);
+                                        r = JsValue.FromNumber(unit);
                                     }
                                     else
                                     {
@@ -1547,9 +1622,8 @@ internal static partial class Vm
                                 JsValue[] args;
                                 if (ins.A < 0)
                                 {
-                                    Frame tf = f.ThisFrame;
-                                    args = new JsValue[tf.ArgCount];
-                                    Array.Copy(tf.ArgArr!, tf.ArgOff, args, 0, tf.ArgCount);
+                                    args = new JsValue[f.ArgCount];
+                                    Array.Copy(f.ArgArr!, f.ArgOff, args, 0, f.ArgCount);
                                 }
                                 else
                                 {

@@ -4,7 +4,8 @@ internal sealed class PromiseObject : JsObject
 {
     internal int State; // 0 pending, 1 fulfilled, 2 rejected
     internal JsValue Result;
-    internal List<Reaction>? Reactions;
+    /// <summary>What waits for a pending promise: one <see cref="PromiseJob"/>, or a list of them in the order they were added.</summary>
+    internal object? Reactions;
     internal bool IsHandled;
 
     /// <summary>Where the reason of a rejected promise was thrown or passed to reject.</summary>
@@ -24,19 +25,13 @@ internal sealed class PromiseObject : JsObject
     internal override string ClassName => "Promise";
 }
 
-internal sealed class Reaction
+/// <summary>
+/// A promise reaction, which becomes the job once its promise settles: one object for both, so that settling allocates nothing.
+/// A reaction is added to one promise, once, and runs once.
+/// </summary>
+internal abstract class PromiseJob
 {
-    internal PromiseCapability? Capability;
-    internal JsValue OnFulfilled;
-    internal JsValue OnRejected;
-    internal Action<JsValue>? NativeFulfilled;
-    internal Action<JsValue>? NativeRejected;
-
-    /// <summary>The handlers as the host that owns the job queue captured them (HostMakeJobCallback); null when the engine runs its own queue.</summary>
-    internal HostJobCallback? FulfilledJob;
-    internal HostJobCallback? RejectedJob;
-
-    /// <summary>For native handlers, the realm that was running when they were registered: the realm of the job that calls them.</summary>
+    /// <summary>The realm that was running when the reaction was registered, for one whose job the engine does itself.</summary>
     internal Realm? NativeRealm;
 
     /// <summary>Bytes billed when this reaction was made; given back when it fires.</summary>
@@ -47,6 +42,143 @@ internal sealed class Reaction
 
     /// <summary>The host's job context when the reaction was registered.</summary>
     internal object? Context;
+
+    /// <summary>What the promise settled with, from then on.</summary>
+    internal JsValue Argument;
+    internal bool Fulfilled;
+    internal ThrowPoint At;
+
+    /// <summary>HTML's job realm: the realm of the function the job calls.</summary>
+    internal virtual Realm? JobRealm => NativeRealm;
+
+    /// <summary>PromiseReactionJob (27.2.2.1).</summary>
+    internal void Run()
+    {
+        Agent? agent = Agent.CurrentOrNull;
+        agent?.Release(Charged, ChargedTo);
+        using Agent.JobContextScope context = agent?.EnterJobContext(Context) ?? default;
+        React(agent ?? Agent.Current);
+    }
+
+    protected abstract void React(Agent agent);
+}
+
+/// <summary>A reaction with handlers of the engine's or the host's own, called in the realm that registered them.</summary>
+internal sealed class NativeReaction(Action<JsValue> fulfilled, Action<JsValue> rejected) : PromiseJob
+{
+    protected override void React(Agent agent)
+    {
+        Realm saved = agent.Realm;
+        agent.Realm = NativeRealm ?? saved;
+        try
+        {
+            (Fulfilled ? fulfilled : rejected)(Argument);
+        }
+        finally
+        {
+            agent.Realm = saved;
+        }
+    }
+}
+
+/// <summary>Await's continuation: resumes the suspended frame. A frame waits for one thing at a time, so it keeps one and reuses it.</summary>
+internal sealed class AwaitReaction(Frame frame) : PromiseJob
+{
+    protected override void React(Agent agent)
+    {
+        // Read everything first: the frame may await again, with this same object, before it gives control back.
+        JsValue value = Argument;
+        bool fulfilled = Fulfilled;
+        ThrowPoint at = At;
+        Argument = default;
+        Context = null;
+        Realm saved = agent.Realm;
+        agent.Realm = NativeRealm ?? saved;
+        try
+        {
+            Generators.ResumeFrame(frame, fulfilled ? ResumeMode.Next : ResumeMode.Throw, value, fulfilled ? default : at);
+        }
+        finally
+        {
+            agent.Realm = saved;
+        }
+    }
+}
+
+/// <summary>A reaction of <c>then</c>.</summary>
+internal sealed class Reaction : PromiseJob
+{
+    internal PromiseCapability? Capability;
+
+    /// <summary>
+    /// The promise <c>then</c> returned, when it made it with %Promise%: its resolving functions would be seen by nobody, so none are
+    /// made and the job settles it itself, as they would in the realm of that call (<see cref="PromiseJob.NativeRealm"/>).
+    /// </summary>
+    internal PromiseObject? Derived;
+    internal JsValue OnFulfilled;
+    internal JsValue OnRejected;
+
+    /// <summary>The handlers as the host that owns the job queue captured them (HostMakeJobCallback); null when the engine runs its own queue.</summary>
+    internal HostJobCallback? FulfilledJob;
+    internal HostJobCallback? RejectedJob;
+
+    // A reaction with no handler runs no script and has no job realm.
+    internal override Realm? JobRealm => ScriptEngine.RealmOfCallee(Fulfilled ? OnFulfilled : OnRejected);
+
+    protected override void React(Agent agent)
+    {
+        bool fulfilled = Fulfilled;
+        ThrowPoint at = At;
+        JsValue handler = fulfilled ? OnFulfilled : OnRejected;
+        JsValue result;
+        bool threw = false;
+        if (handler.IsUndefined)
+        {
+            result = Argument;
+            threw = !fulfilled;
+        }
+        else
+        {
+            agent.ReactionReasonAt = at;
+            // A built-in as the handler of a rejection passes the reason on (the resolving functions that adopt a promise).
+            ThrowPoint outer = agent.RejectingAt;
+            agent.RejectingAt = !fulfilled && handler.Ref is NativeFunction ? at : default;
+            try
+            {
+                // 27.2.2.1 step: HostCallJobCallback (9.5) when the host captured the handler
+                HostJobCallback? captured = fulfilled ? FulfilledJob : RejectedJob;
+                result = captured is not null
+                    ? agent.JobHost!.Call(captured, default, [Argument])
+                    : ((JsObject)handler.Ref!).Call(default, [Argument]);
+            }
+            catch (JsException e)
+            {
+                result = e.Value;
+                threw = true;
+                at = e.Site;
+            }
+            finally
+            {
+                agent.RejectingAt = outer;
+            }
+        }
+
+        if (Derived is { } derived)
+        {
+            Promises.SettleAsResolvingFunction(agent, NativeRealm!, derived, threw, result, at);
+        }
+        else if (Capability is { } cap)
+        {
+            if (threw)
+            {
+                Promises.CallReject(cap.Reject, result, at);
+            }
+            else
+            {
+                Ops.Call(cap.Resolve, default, [result]);
+            }
+        }
+    }
 }
 
 internal sealed class PromiseCapability
@@ -72,32 +204,45 @@ internal static class Promises
         return new(r.PromisePrototype);
     }
 
+    /// <summary>What the two resolving functions of one pair share. They read it from the function being called, so neither needs a delegate of its own.</summary>
+    private sealed class Resolving(PromiseObject promise)
+    {
+        internal readonly PromiseObject Promise = promise;
+        internal bool Already;
+    }
+
+    private static readonly NativeFn ResolveFunction = static (t, a, nt) =>
+    {
+        var pair = (Resolving)((NativeFunction)Agent.Current.CurrentNative!).State!;
+        if (!pair.Already)
+        {
+            pair.Already = true;
+            ResolveWith(pair.Promise, Ops.Arg(a, 0));
+        }
+
+        return default;
+    };
+
+    private static readonly NativeFn RejectFunction = static (t, a, nt) =>
+    {
+        var pair = (Resolving)((NativeFunction)Agent.Current.CurrentNative!).State!;
+        if (!pair.Already)
+        {
+            pair.Already = true;
+            Reject(pair.Promise, Ops.Arg(a, 0));
+        }
+
+        return default;
+    };
+
     /// <summary>CreateResolvingFunctions (27.2.1.3).</summary>
     internal static (JsObject Resolve, JsObject Reject) ResolvingFunctions(Realm r, PromiseObject p)
     {
-        bool already = false;
-        var resolve = r.FnUncharged(string.Empty, 1, (t, a, nt) =>
-        {
-            if (already)
-            {
-                return default;
-            }
-
-            already = true;
-            ResolveWith(p, Ops.Arg(a, 0));
-            return default;
-        });
-        var reject = r.FnUncharged(string.Empty, 1, (t, a, nt) =>
-        {
-            if (already)
-            {
-                return default;
-            }
-
-            already = true;
-            Reject(p, Ops.Arg(a, 0));
-            return default;
-        });
+        var pair = new Resolving(p);
+        NativeFunction resolve = r.AnonymousFn(ResolveFunction);
+        NativeFunction reject = r.AnonymousFn(RejectFunction);
+        resolve.State = pair;
+        reject.State = pair;
         return (resolve, reject);
     }
 
@@ -114,6 +259,42 @@ internal static class Promises
         finally
         {
             agent.RejectingAt = saved;
+        }
+    }
+
+    /// <summary>
+    /// What calling a resolving function of <paramref name="p"/> does, for one that would never have been visible to script and so is not
+    /// made. It counts as that call of a built-in all the same: stops are recorded by the number of the call.
+    /// </summary>
+    internal static void SettleAsResolvingFunction(Agent agent, Realm realm, PromiseObject p, bool reject, JsValue value, ThrowPoint at = default)
+    {
+        agent.Descend();
+        Realm saved = agent.Realm;
+        ThrowPoint rejecting = agent.RejectingAt;
+        NativeFunction? caller = agent.CurrentNative;
+        try
+        {
+            agent.EnterNative();
+
+            // A stack leaves a resolving function out, as it does no built-in at all.
+            agent.CurrentNative = null;
+            agent.Realm = realm;
+            if (reject)
+            {
+                agent.RejectingAt = at;
+                Reject(p, value);
+            }
+            else
+            {
+                ResolveWith(p, value);
+            }
+        }
+        finally
+        {
+            agent.RejectingAt = rejecting;
+            agent.CurrentNative = caller;
+            agent.Realm = saved;
+            agent.Ascend();
         }
     }
 
@@ -154,6 +335,12 @@ internal static class Promises
             return;
         }
 
+        EnqueueThenableJob(p, resolution, then);
+    }
+
+    // A method of its own, so that resolving with anything else allocates no closure.
+    private static void EnqueueThenableJob(PromiseObject p, JsValue resolution, JsValue then)
+    {
         Realm realm = Agent.Current.Realm;
         HostJobCallback? thenJob = Agent.Current.JobHost?.Make((JsObject)then.Ref!, realm);
         Agent.Current.EnqueueJob(() =>
@@ -181,16 +368,13 @@ internal static class Promises
 
     internal static void Fulfill(PromiseObject p, JsValue v)
     {
-        List<Reaction>? rs = p.Reactions;
+        object? waiting = p.Reactions;
         p.Reactions = null;
         p.Result = v;
         p.State = 1;
-        if (rs is not null)
+        if (waiting is not null)
         {
-            foreach (Reaction r in rs)
-            {
-                EnqueueReaction(r, v, true);
-            }
+            EnqueueAll(waiting, v, true);
         }
     }
 
@@ -209,7 +393,7 @@ internal static class Promises
 
         p.RejectedAt = at;
 
-        List<Reaction>? rs = p.Reactions;
+        object? waiting = p.Reactions;
         p.Reactions = null;
         p.Result = reason;
         p.State = 2;
@@ -219,105 +403,46 @@ internal static class Promises
             Agent.Current.UnhandledRejections.Add(p);
         }
 
-        if (rs is not null)
+        if (waiting is not null)
         {
-            foreach (Reaction r in rs)
-            {
-                EnqueueReaction(r, reason, false, p.RejectedAt);
-            }
+            EnqueueAll(waiting, reason, false, p.RejectedAt);
         }
     }
 
-    private static void EnqueueReaction(Reaction r, JsValue arg, bool fulfilled, ThrowPoint at = default)
+    private static void EnqueueAll(object waiting, JsValue arg, bool fulfilled, ThrowPoint at = default)
     {
-        // HTML's job realm: the realm of the function the job calls; a reaction with no handler runs no script and has none.
-        Realm? jobRealm = (fulfilled ? r.NativeFulfilled : r.NativeRejected) is not null ? r.NativeRealm : ScriptEngine.RealmOfCallee(fulfilled ? r.OnFulfilled : r.OnRejected);
-        Agent.Current.EnqueueCaptured(() => RunReaction(r, arg, fulfilled, at), jobRealm);
+        if (waiting is PromiseJob one)
+        {
+            EnqueueReaction(one, arg, fulfilled, at);
+            return;
+        }
+
+        foreach (PromiseJob r in (List<PromiseJob>)waiting)
+        {
+            EnqueueReaction(r, arg, fulfilled, at);
+        }
     }
 
-    /// <summary>PromiseReactionJob (27.2.2.1).</summary>
-    private static void RunReaction(Reaction r, JsValue arg, bool fulfilled, ThrowPoint at)
+    private static void EnqueueReaction(PromiseJob r, JsValue arg, bool fulfilled, ThrowPoint at = default)
     {
-        Agent.CurrentOrNull?.Release(r.Charged, r.ChargedTo);
-        using Agent.JobContextScope context = Agent.CurrentOrNull?.EnterJobContext(r.Context) ?? default;
-        if (fulfilled ? r.NativeFulfilled is not null : r.NativeRejected is not null)
-        {
-            Agent agent = Agent.Current;
-            Realm saved = agent.Realm;
-            agent.Realm = r.NativeRealm ?? saved;
-            try
-            {
-                (fulfilled ? r.NativeFulfilled : r.NativeRejected)!(arg);
-            }
-            finally
-            {
-                agent.Realm = saved;
-            }
-
-            return;
-        }
-
-        JsValue handler = fulfilled ? r.OnFulfilled : r.OnRejected;
-        PromiseCapability? cap = r.Capability;
-        JsValue result;
-        bool threw = false;
-        if (handler.IsUndefined)
-        {
-            result = arg;
-            threw = !fulfilled;
-        }
-        else
-        {
-            Agent agent = Agent.Current;
-            agent.ReactionReasonAt = at;
-            // A built-in as the handler of a rejection passes the reason on (the resolving functions that adopt a promise).
-            ThrowPoint outer = agent.RejectingAt;
-            agent.RejectingAt = !fulfilled && handler.Ref is NativeFunction ? at : default;
-            try
-            {
-                // 27.2.2.1 step: HostCallJobCallback (9.5) when the host captured the handler
-                HostJobCallback? captured = fulfilled ? r.FulfilledJob : r.RejectedJob;
-                result = captured is not null
-                    ? agent.JobHost!.Call(captured, default, [arg])
-                    : ((JsObject)handler.Ref!).Call(default, [arg]);
-            }
-            catch (JsException e)
-            {
-                result = e.Value;
-                threw = true;
-                at = e.Site;
-            }
-            finally
-            {
-                agent.RejectingAt = outer;
-            }
-        }
-
-        if (cap is null)
-        {
-            return;
-        }
-
-        if (threw)
-        {
-            CallReject(cap.Reject, result, at);
-        }
-        else
-        {
-            Ops.Call(cap.Resolve, default, [result]);
-        }
+        r.Argument = arg;
+        r.Fulfilled = fulfilled;
+        r.At = at;
+        Agent.Current.EnqueueCaptured(r, r.JobRealm);
     }
 
     /// <summary>PerformPromiseThen (27.2.5.4.1).</summary>
-    internal static void PerformThen(PromiseObject p, JsValue onFulfilled, JsValue onRejected, PromiseCapability? cap)
+    internal static void PerformThen(PromiseObject p, JsValue onFulfilled, JsValue onRejected, PromiseCapability? cap, PromiseObject? derived = null)
     {
-        int charged = ReactionBytes + (cap is null ? 0 : CapabilityBytes);
+        int charged = ReactionBytes + (cap is null && derived is null ? 0 : CapabilityBytes);
         Agent.CurrentOrNull?.Alloc(charged);
         var r = new Reaction
         {
             Charged = charged,
             ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0,
             Capability = cap,
+            Derived = derived,
+            NativeRealm = derived is null ? null : Agent.Current.Realm,
             OnFulfilled = Ops.IsCallable(onFulfilled) ? onFulfilled : default,
             OnRejected = Ops.IsCallable(onRejected) ? onRejected : default,
         };
@@ -339,16 +464,58 @@ internal static class Promises
     internal static void ThenNative(Realm? realm, PromiseObject p, Action<JsValue> ok, Action<JsValue> err)
     {
         Agent.CurrentOrNull?.Alloc(ReactionBytes);
-        AddReaction(p, new Reaction { NativeRealm = realm, NativeFulfilled = ok, NativeRejected = err, Charged = ReactionBytes, ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0 });
+        AddReaction(p, new NativeReaction(ok, err) { NativeRealm = realm, Charged = ReactionBytes, ChargedTo = Agent.CurrentOrNull?.AllocationBudget ?? 0 });
     }
 
-    private static void AddReaction(PromiseObject p, Reaction r)
+    /// <summary>Await on <paramref name="p"/>: PerformPromiseThen whose handlers resume <paramref name="f"/>.</summary>
+    internal static void ThenResume(Realm realm, PromiseObject p, Frame f)
+    {
+        Agent agent = Agent.Current;
+        agent.Alloc(ReactionBytes);
+        AddReaction(p, Resumption(agent, realm, f));
+    }
+
+    /// <summary>
+    /// Await on a value that is no object: the promise it would be wrapped in is fulfilled at once and seen by nobody, so only its bill
+    /// and the job remain.
+    /// </summary>
+    internal static void ResumeWith(Realm realm, JsValue value, Frame f)
+    {
+        Agent agent = Agent.Current;
+        agent.Alloc(PromiseBytes);
+        agent.Alloc(ReactionBytes);
+        AwaitReaction r = Resumption(agent, realm, f);
+        r.Context = agent.CaptureJobContext();
+        EnqueueReaction(r, value, true);
+    }
+
+    private static AwaitReaction Resumption(Agent agent, Realm realm, Frame f)
+    {
+        AwaitReaction r = f.Resumption ??= new AwaitReaction(f);
+        r.NativeRealm = realm;
+        r.Charged = ReactionBytes;
+        r.ChargedTo = agent.AllocationBudget;
+        return r;
+    }
+
+    private static void AddReaction(PromiseObject p, PromiseJob r)
     {
         // 27.2.5.4.1: the job this reaction becomes is set up here, whenever the promise settles.
         r.Context = Agent.CurrentOrNull?.CaptureJobContext();
         if (p.State == 0)
         {
-            (p.Reactions ??= []).Add(r);
+            switch (p.Reactions)
+            {
+                case null:
+                    p.Reactions = r;
+                    break;
+                case List<PromiseJob> list:
+                    list.Add(r);
+                    break;
+                case var one:
+                    p.Reactions = new List<PromiseJob> { (PromiseJob)one, r };
+                    break;
+            }
         }
         else if (p.State == 1)
         {

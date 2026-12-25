@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
@@ -889,6 +890,10 @@ public static class JsMarshal
         return skip == 0 ? callSite : callSite.GetRange(skip, callSite.Count - skip);
     }
 
+    /// <summary>The resource limit a failed host task carries, wherever in the method it was thrown: it ends the run, so it never becomes a rejection script could catch.</summary>
+    private static JsLimitException? LimitOf(Task task)
+        => task.IsFaulted ? task.Exception!.InnerExceptions.OfType<JsLimitException>().FirstOrDefault() : null;
+
     private static JsValue Bridge(JsRealm realm, string member, Func<Task> start, Action<Task, JsPromise> succeed)
     {
         ScriptEngine engine = realm.Engine;
@@ -907,6 +912,7 @@ public static class JsMarshal
         bool buildNotRerun = rec is { Replaying: false, HostFnNotRerun: true };
 
         JsPromise promise = realm.NewPromise();
+        (long Budget, long Limits) started = Agent.Current.RunMark;
         List<StackFrameInfo> callSite = Agent.Current.CaptureFrames(10);
         Task task;
         SynchronizationContext? previous = SynchronizationContext.Current;
@@ -975,8 +981,29 @@ public static class JsMarshal
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 
+        // Thrown before the method's first await: it passes through the host call as a limit from a synchronous host function does.
+        if (LimitOf(task) is { } early)
+        {
+            ExceptionDispatchInfo.Throw(early);
+        }
+
         void Settle(bool inCall)
         {
+            // After an await it ends the run that is pumping the task's completion; the promise stays pending.
+            if (LimitOf(task) is { } limit)
+            {
+                // It ends a run once: a limit for a run or budget that is over already is dropped. Nothing is logged, so the
+                // promise stays pending in a replay too. The host's request to stop (Terminated) is never dropped: it is about what is
+                // running now, and an interrupt has been consumed by being noticed.
+                if (limit.Kind != LimitKind.Terminated && agent.IsOver(started))
+                {
+                    return;
+                }
+
+                Log(inCall, () => rec!.LogLimitSettlement(callId, limit));
+                ExceptionDispatchInfo.Throw(limit);
+            }
+
             if (task.IsCompletedSuccessfully)
             {
                 if (rec is not null)

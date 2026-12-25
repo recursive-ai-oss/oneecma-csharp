@@ -24,7 +24,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `ImportAttrs` (25) | the first read of `SupportedImportAttributes` | byte 0 for "all", or 1, a count and the keys |
 | `Csp` (23) | `EnsureCanCompileStrings` refused | byte 0 and the policy text, or byte 1 and the thrown value; an allowance writes nothing |
 | `Import` (24) | `ScriptEngine.ImportModule` (an entry call) | the specifier |
-| `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name, span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
+| `AsyncTail` (26) | just before a callback entry call that continues host work started earlier | count, then per frame: function, source name (for the source of a forgotten module, a key `\0n`, n counting the sources forgotten), span start and end, position, flags (1 construct, 2 top level, 4 async, 8 has a type name) and the type name when flagged |
 | `HostCall` (11) | a host function returned or threw | member name (see Member names), outcome |
 | `Settle` (12) | a host task settled | call id, outcome |
 | `Weak` (13) | a weak-reference collection point | count, ids |
@@ -47,8 +47,9 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `BudgetEnd` (37) | the innermost open budget closed | none |
 | `Deadline` (38) | the wall clock ran out inside a budget | the number of the deadline poll (varint), the limit in ms (double) |
 | `Refused` (42) | an object guard (`JsRealm.GuardObject`) refused a change | the number of the question (varint, the first of the engine is 1), then what it threw (below) |
+| `HostCharge` (45) | the host charged or gave back budget (`ChargeSteps`, `ChargeMemory`, `ReleaseMemory`) | a byte (0 steps, 1 memory, 2 memory given back), the amount (varint) |
 
-Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only).
+Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only), 10 a resource limit ended the host task (the limit kind as a byte, then the message; `Settle` only): the replay throws it there.
 
 ### Member names
 
@@ -97,6 +98,7 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | ReleaseRealm (21) | `ScriptEngine.ReleaseRealm` | none (the event's realm number is the realm released) |
 | HostDefaultsChanged (22) | `ScriptEngine.ReloadHostDefaults` | none (it applies to every realm; the event's realm number is 0) |
 | GuardObject (23) | `JsRealm.GuardObject` | object |
+| ForgetModules (24) | `ScriptEngine.ForgetModules`, `JsRealm.ForgetModules` | the module ids (a list of strings); only ids the realm had, and no event when it had none |
 
 Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
 discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.
@@ -160,6 +162,8 @@ none); property count; then per own property its name, attribute byte and value.
 
 ### Budgets
 
+A host's own charge is an event of its own, written before it is applied, between entry calls or among the events of the host function that made it. A replay that does not run that function makes the charge where the event stands; one that does checks the function's charge against it. A host function in which a charge failed runs again if it returns at all, since it must have caught the limit.
+
 A budget opened between entry calls brackets the events of those calls with `Budget` and `BudgetEnd`; a replay opens and closes it at the same points, so fuel and allocation limits are reached at the same instruction. A budget opened by a host function is written inside that call's events, and the function runs again in a replay (outcome 3), like one whose result is not data.
 
 After an engine has opened a budget, a limit can end one call without ending the engine's work, and the host function may catch it. So when a limit leaves an operation made by a host function, the operation ends with `CallbackEnd` byte 2, and that host function's `HostCall` has outcome 3, also when the limit passes on through it.
@@ -211,3 +215,5 @@ A run with no host interaction logs its script source plus about 20 bytes. `Date
 ## Trees
 
 The events `TreeEval`, `TreeAsyncBody`, `TreeCell` and load kind 7 name a syntax tree by its number in the in-memory `RecordLog.Trees` list; the tree itself is not part of the byte encoding. Replaying a log in the same process uses that list. A log read from bytes has no trees, so its replay stops with a divergence that names the syntax tree.
+
+The list keeps its trees alive, so their source counts against the log's limit: 2 bytes per UTF-16 code unit, once per distinct tree, in a budget of its own of `MaxBytes`. Past it the log is not replayable and keeps no trees.

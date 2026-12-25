@@ -32,7 +32,8 @@ internal static partial class ModuleLoader
     internal static void RequestModule(Realm realm, ModuleRecord? referrer, ReferrerInfo info, ModuleRequest rq, bool dynamic, Action<ModuleRecord?, JsValue> done)
     {
         string key = RequestKey(rq.Specifier, rq.Attributes);
-        if (referrer is not null && referrer.Requested.TryGetValue(key, out ModuleRecord? known))
+        // import() of a forgotten module asks the host again; a static import stays bound to the record it was linked with.
+        if (referrer is not null && referrer.Requested.TryGetValue(key, out ModuleRecord? known) && !(dynamic && known.Forgotten))
         {
             done(known, default);
             return;
@@ -66,7 +67,8 @@ internal static partial class ModuleLoader
             finish = (m, err) =>
             {
                 referrer.Inflight.Remove(key);
-                if (m is not null)
+                // A static import's entry is what its bindings and namespace resolve through; only import() may see a newer record.
+                if (m is not null && !(dynamic && referrer.Requests.ContainsKey(key) && referrer.Requested.ContainsKey(key)))
                 {
                     referrer.Requested[key] = m;
                 }

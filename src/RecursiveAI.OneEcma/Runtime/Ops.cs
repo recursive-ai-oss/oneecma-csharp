@@ -1438,15 +1438,17 @@ internal static class Ops
     }
 
     /// <summary>IteratorClose (7.4.11) for a normal completion.</summary>
-    internal static void IteratorClose(IteratorRecord rec)
+    internal static void IteratorClose(IteratorRecord rec) => IteratorClose(rec.Iterator);
+
+    internal static void IteratorClose(JsObject iterator)
     {
-        JsValue ret = GetMethod(Obj(rec.Iterator), "return");
+        JsValue ret = GetMethod(Obj(iterator), "return");
         if (ret.IsUndefined)
         {
             return;
         }
 
-        JsValue r = ((JsObject)ret.Ref!).Call(Obj(rec.Iterator), default);
+        JsValue r = ((JsObject)ret.Ref!).Call(Obj(iterator), default);
         if (!r.IsObject)
         {
             throw Errors.Type("Iterator result " + DisplayValue(r) + " is not an object");

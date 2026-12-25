@@ -1,5 +1,6 @@
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
+using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma.Tests;
 
@@ -85,6 +86,26 @@ public sealed class LazyBodyTests
         Assert.Contains("did you mean `order.lineItems`?", report, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("const f = new Function('a', body); [f.toString(), f.name, (() => { try { f({}) } catch (e) { return e.stack.split('\\n').slice(0, 3).join('|') } })(), f({ items: [1, 2] })].join()")]
+    [InlineData("try { new Function('function never() { let x; let x; }') } catch (e) { e.message }")]
+    [InlineData("try { new Function('a', '\"use strict\"; ' + body + '; let a') } catch (e) { e.message }")]
+    [InlineData("try { new Function('}) , (function(){') } catch (e) { e.message }")]
+    [InlineData("try { new Function('a){}, function(b', body) } catch (e) { e.message }")]
+    [InlineData("try { new Function('/*', '*/){ return 1') } catch (e) { e.message }")]
+    public void TextGivenToFunctionReadsTheSameOnceBodiesAreLeftOut(string script)
+    {
+        // An engine that has parsed this much leaves bodies out of everything it parses afterwards.
+        string source = "const body = `function total(order) { /* " + new string('.', 100) + " */\n  return order.items.length;\n}\nreturn total(a);`;\n" + script;
+        var fresh = new ScriptEngine();
+        var grown = new ScriptEngine();
+        grown.Evaluate(Large, "large.js", Ct);
+
+        Assert.Equal(
+            fresh.ToDisplayString(fresh.Evaluate(source, "text.js", Ct)),
+            grown.ToDisplayString(grown.Evaluate(source, "text.js", Ct)));
+    }
+
     [Fact]
     public void AMixingErrorStillPointsAtTheOperator()
     {
@@ -92,5 +113,93 @@ public sealed class LazyBodyTests
 
         Assert.Equal("Unexpected token '||'", pr.Diagnostics[0].Headline);
         Assert.Equal(22, pr.Diagnostics[0].PrimarySpan.Start);
+    }
+
+    // The parser reads a body it is going to leave out into objects it then uses again, so what is kept must not be among them.
+    [Fact]
+    public void WhatIsKeptIsNotChangedByTheBodiesLeftOutAfterIt()
+    {
+        var source = new System.Text.StringBuilder("let seen = [];\n");
+        for (int i = 0; i < 40; i++)
+        {
+            source.Append($$"""
+                var v{{i}} = [...[{{i}}], (function () { {{Padding}} let a = { k{{i}}: [{{i}}, 'x\n'] }; return a; }), ...[]];
+                function f{{i}}(p, q = () => { {{Padding}} return p + {{i}}; }) { {{Padding}}
+                  for (let j = 0; j < 1; j++) { const inner = (z) => { {{Padding}} with_{{i}}: return `t${z}`; }; seen.push(inner(j)); }
+                  { function g{{i}}() { {{Padding}} return q(); } }
+                  return g{{i}}();
+                }
+
+                """);
+        }
+
+        string text = source.ToString();
+        var options = new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 };
+        ParseResult deferred = JsParser.Parse(text, options, Ct);
+        ParseResult whole = JsParser.Parse(text, cancellationToken: Ct);
+        Assert.False(deferred.HasErrors);
+        AssertSameTree(new SourceText(text, "x"), whole.Program, deferred.Program);
+    }
+
+    // A literal with a comma after its spread is remembered, as it cannot become a pattern. The memory must not pass to whatever
+    // the parser makes of the same object in a later body.
+    [Theory]
+    [InlineData("x = {...a,}", "({b, ...c} = d)")]
+    [InlineData("x = [...a,]", "[b, ...c] = d")]
+    [InlineData("x = {...a,}", "x = ({b, ...c}) => 1")]
+    [InlineData("x = [...a,]", "for ([b, ...c] of d);")]
+    public void ALiteralOfABodyLeftOutIsForgotten(string first, string second)
+    {
+        string text = $"function f() {{ {Padding} {first} }} function g() {{ {Padding} {second} }}";
+        var options = new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 };
+
+        // The parser itself: <see cref="JsParser"/> would hide a false report by parsing everything again.
+        ParseResult result = new Parser(new SourceText(text, "x"), options, Ct).Run();
+
+        Assert.Empty(result.Diagnostics);
+        Assert.All(result.Program.Body, s => Assert.NotNull(((FunctionDeclaration)s).Function.Lazy));
+    }
+
+    // A module loader is handed the code it runs; what such a function holds itself is read once.
+    [Theory]
+    [InlineData(70_000, false)]
+    [InlineData(1_000, true)]
+    public void ALargeFunctionPassedToACallKeepsItsBody(int ownCode, bool leftOut)
+    {
+        string source = "load(1, function () { var a = 0;" + string.Concat(Enumerable.Repeat("a++;", ownCode / 4)) + "});";
+        ParseResult result = JsParser.Parse(source, new ParseOptions { LazyBodies = true, LazySourceMinLength = 0 }, Ct);
+        var call = (CallExpression)((ExpressionStatement)result.Program.Body[0]).Expression;
+
+        Assert.Equal(leftOut, ((FunctionNode)call.Arguments[1]).Lazy is not null);
+    }
+
+    private static void AssertSameTree(SourceText source, Node whole, Node deferred)
+    {
+        var pending = new Stack<(Node Whole, Node Deferred)>([(whole, deferred)]);
+        List<Node?> a = [], b = [];
+        while (pending.TryPop(out (Node Whole, Node Deferred) pair))
+        {
+            (Node x, Node y) = pair;
+            if (y is FunctionNode { Lazy: not null } left)
+            {
+                y = Parser.Reparse(source, left)!;
+            }
+
+            Assert.Equal((x.Kind, x.Start, x.End), (y.Kind, y.Start, y.End));
+            Assert.True(NodeShape.SameScalars(x, y), $"{x.Kind} at {x.Start}");
+            a.Clear();
+            b.Clear();
+            NodeShape.Children(x, a);
+            NodeShape.Children(y, b);
+            Assert.Equal(a.Count, b.Count);
+            foreach ((Node? first, Node? second) in a.Zip(b))
+            {
+                Assert.Equal(first is null, second is null);
+                if (first is not null)
+                {
+                    pending.Push((first, second!));
+                }
+            }
+        }
     }
 }

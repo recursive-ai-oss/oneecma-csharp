@@ -132,7 +132,7 @@ public sealed class ScriptEngineOptions
 public sealed partial class ScriptEngine
 {
     /// <summary>The library version, as a constant so reading it needs no reflection.</summary>
-    public const string Version = "1.6.0";
+    public const string Version = "1.7.0";
 
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
@@ -653,10 +653,12 @@ public sealed partial class ScriptEngine
         }
         catch (JsLimitException e) when (e.Kind == LimitKind.Cancelled)
         {
+            _agent.NoteRunEndedByLimit();
             throw new OperationCanceledException(e.Message, e, token);
         }
         catch (JsLimitException e)
         {
+            _agent.NoteRunEndedByLimit();
             if (e.Kind == LimitKind.Terminated)
             {
                 // The killed run's pending jobs must not resume the runaway chain at the next checkpoint.
@@ -669,6 +671,7 @@ public sealed partial class ScriptEngine
         catch (OutOfMemoryException)
         {
             // An allocation no charge covered failed: the run ends as a memory limit, with a report, as any other.
+            _agent.NoteRunEndedByLimit();
             JsLimitException limit = _agent.MemoryExhausted();
             limit.Report ??= ErrorReport.ForLimit(limit);
             throw limit;

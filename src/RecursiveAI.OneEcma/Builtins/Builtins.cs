@@ -342,7 +342,7 @@ internal static partial class Builtins
                     continue;
                 }
 
-                var keys = new List<PropertyKey>();
+                List<PropertyKey> keys = KeyLists.Rent();
                 from.OwnKeys(keys);
                 foreach (PropertyKey k in keys)
                 {
@@ -351,6 +351,8 @@ internal static partial class Builtins
                         to.SetOrThrow(k, from.Get(k));
                     }
                 }
+
+                KeyLists.Return(keys);
             }
 
             return JsValue.FromObject(to);
@@ -790,34 +792,22 @@ internal static partial class Builtins
         string src = prefix + " anonymous(" + ps + "\n) {\n" + body + "\n}";
         // 20.2.1.1.1 step: HostEnsureCanCompileStrings, after the arguments became strings and before anything is parsed.
         EnsureCanCompile(r, kind switch { "generator" => CompileStringsKind.GeneratorFunction, "async" => CompileStringsKind.AsyncFunction, "asyncGenerator" => CompileStringsKind.AsyncGeneratorFunction, _ => CompileStringsKind.Function }, parameterStrings, body, src, a.ToArray());
-        // The parameters and the body must each be valid on their own (no "}) , (function(){" tricks).
-        string check1 = "(" + prefix + " (" + ps + "\n) {\n})";
-        string check2 = "(" + prefix + " () {\n" + body + "\n})";
-        foreach (string c in new[] { check1, check2 })
-        {
-            Syntax.ParseResult cr = Syntax.JsParser.Parse(c, new Syntax.ParseOptions { FileName = "<anonymous>" });
-            if (cr.HasErrors)
-            {
-                throw Errors.Syntax(cr.Diagnostics[0].Headline);
-            }
-        }
-
-        Syntax.ParseResult pr = Syntax.JsParser.Parse("(" + src + ")", new Syntax.ParseOptions { FileName = r.Agent.Frame?.EvalOrigin() ?? "<anonymous>" });
-        if (pr.HasErrors)
-        {
-            throw Errors.Syntax(pr.Diagnostics[0].Headline);
-        }
-
-        // 20.2.1.1.1: the assembled text must be exactly one function whose parameters end and whose body block begins and ends
-        // where the pieces were joined. Text that closes the parameter list or the body early, or opens a second construct, is not that.
-        int braceAt = 1 + (prefix + " anonymous(" + ps + "\n) ").Length;
-        if (pr.Program.Body.Count != 1
+        // 20.2.1.1.1: the parameters and the body must each be valid on their own, and the assembled text must be exactly one
+        // function made of the two (no "}) , (function(){" tricks). The body is the longest part by far and is read once: in a
+        // function that starts and ends where the pieces were joined it is the same text in the same context, and the parameters
+        // can only add to what is wrong with it. It is parsed alone only to word the error.
+        CheckAlone("(" + prefix + " (" + ps + "\n) {\n})");
+        Syntax.ParseResult pr = Syntax.JsParser.Parse("(" + src + ")", new Syntax.ParseOptions { FileName = r.Agent.Frame?.EvalOrigin() ?? "<anonymous>", LazyBodies = true, LazySourceMinLength = r.Agent.TreeThreshold(src.Length) });
+        int braceAt = 1 + prefix.Length + " anonymous(".Length + ps.Length + "\n) ".Length;
+        if (pr.HasErrors
+            || pr.Program.Body.Count != 1
             || pr.Program.Body[0] is not Syntax.ExpressionStatement { Expression: Syntax.FunctionNode fn }
             || fn.Start != 1
             || fn.Body.Start != braceAt
             || fn.Body.End != 1 + src.Length)
         {
-            throw Errors.Syntax("Unexpected token '}'");
+            CheckAlone("(" + prefix + " () {\n" + body + "\n})");
+            throw Errors.Syntax(pr.HasErrors ? pr.Diagnostics[0].Headline : "Unexpected token '}'");
         }
 
         FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
@@ -843,6 +833,15 @@ internal static partial class Builtins
         }
 
         return fv;
+    }
+
+    private static void CheckAlone(string text)
+    {
+        Syntax.ParseResult parsed = Syntax.JsParser.Parse(text, new Syntax.ParseOptions { FileName = "<anonymous>" });
+        if (parsed.HasErrors)
+        {
+            throw Errors.Syntax(parsed.Diagnostics[0].Headline);
+        }
     }
 
     // ---- Error ------------------------------------------------------------------------------------------------------

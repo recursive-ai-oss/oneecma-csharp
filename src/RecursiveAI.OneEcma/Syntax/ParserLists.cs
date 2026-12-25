@@ -12,9 +12,9 @@ internal sealed partial class Parser
     private static List<Node> RentNodes() => _spareLists is { Count: > 0 } spare ? spare.Pop() : [];
 
     /// <summary>The nodes of <paramref name="list"/> as an array, giving the list back.</summary>
-    private static Node[] TakeNodes(List<Node> list)
+    private Node[] TakeNodes(List<Node> list)
     {
-        Node[] nodes = list.Count == 0 ? [] : list.ToArray();
+        Node[] nodes = _nodes.Nodes(list);
         ReturnNodes(list);
         return nodes;
     }

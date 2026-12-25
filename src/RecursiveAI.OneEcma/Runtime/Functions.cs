@@ -17,6 +17,12 @@ internal abstract class JsFunction : JsObject
         Realm = realm;
     }
 
+    private protected JsFunction(Shape shape, JsValue[] shared, Realm realm)
+        : base(shape, shared)
+    {
+        Realm = realm;
+    }
+
     internal override string ClassName => "Function";
 
     internal override bool IsCallable => true;
@@ -43,6 +49,17 @@ internal sealed class NativeFunction : JsFunction
         Slots[0] = JsValue.FromNumber(length);
         Slots[1] = JsValue.FromString(name);
     }
+
+    /// <summary>A nameless built-in whose two slots are shared until one of them is written (see <see cref="Realm.AnonymousFn"/>).</summary>
+    internal NativeFunction(Realm realm, NativeFn fn, JsValue[] shared)
+        : base(realm.FunctionShape(realm.FunctionPrototype, 0), shared, realm)
+    {
+        _fn = fn;
+        InitialName = string.Empty;
+    }
+
+    /// <summary>What a function the engine makes many of keeps for itself, instead of a delegate that closes over it.</summary>
+    internal object? State;
 
     /// <summary>True for %ThrowTypeError% (10.2.4), the accessor behind the restricted <c>caller</c> and <c>arguments</c> properties.</summary>
     internal bool IsThrowTypeError;
@@ -146,13 +163,39 @@ internal sealed class ScriptFunction : JsFunction
 {
     internal FunctionCode Code;
     internal Env? Env;
-    internal JsObject? HomeObject;
-    internal Frame? OuterFrame;
-    internal bool IsClassConstructor;
-    internal bool IsDerived;
-    internal List<ClassFieldDef>? Fields;
-    internal List<PrivateMethodDef>? PrivateMethods;
-    internal string ModuleId = "";
+    internal ThisContext? OuterThis;
+
+    internal bool IsClassConstructor => Code.Kind is FunctionKind.ClassConstructor or FunctionKind.DerivedConstructor;
+
+    internal bool IsDerived => Code.Kind == FunctionKind.DerivedConstructor;
+
+    // Only methods and class constructors have these, so other functions, closures above all, carry one reference for them.
+    private ClassParts? _class;
+
+    private sealed class ClassParts
+    {
+        internal JsObject? HomeObject;
+        internal List<ClassFieldDef>? Fields;
+        internal List<PrivateMethodDef>? PrivateMethods;
+    }
+
+    internal JsObject? HomeObject
+    {
+        get => _class?.HomeObject;
+        set => (_class ??= new ClassParts()).HomeObject = value;
+    }
+
+    internal List<ClassFieldDef>? Fields
+    {
+        get => _class?.Fields;
+        set => (_class ??= new ClassParts()).Fields = value;
+    }
+
+    internal List<PrivateMethodDef>? PrivateMethods
+    {
+        get => _class?.PrivateMethods;
+        set => (_class ??= new ClassParts()).PrivateMethods = value;
+    }
     internal ModuleRecord? Module;
 
     /// <summary>Estimated bytes of a script function object: fields, three property slots and the shape reference.</summary>
@@ -178,17 +221,46 @@ internal sealed class ScriptFunction : JsFunction
         return JsValue.Null;
     }
 
-    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false, bool lazyPrototype = false)
-        : base(realm.FunctionShape(proto, withPrototype ? (lazyPrototype ? 3 : readOnlyPrototype ? 2 : 1) : 0), realm)
+    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false)
+        : base(realm.FunctionShape(proto, withPrototype ? (readOnlyPrototype ? 2 : 1) : 0), realm)
+    {
+        Code = code;
+        Env = env;
+        Created();
+        Slots[0] = JsValue.FromNumber(code.Length);
+        Slots[1] = JsValue.FromString(code.Name);
+    }
+
+    /// <summary>
+    /// A plain function whose <c>prototype</c> is still to be made. Until it is, every closure of one code holds the same three values,
+    /// so <paramref name="shared"/> is one array for all of them, as for arrow functions; see <see cref="Realize"/>.
+    /// </summary>
+    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, JsValue[] shared)
+        : base(realm.FunctionShape(proto, 3), shared, realm)
+    {
+        Lazy = true;
+        Code = code;
+        Env = env;
+        Created();
+    }
+
+    /// <summary>
+    /// An arrow function. Its own properties are <c>length</c> and <c>name</c>, the same for every closure of one code, so they all
+    /// start with the same array of values (see <see cref="JsObject(Shape, JsValue[])"/>).
+    /// </summary>
+    internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto)
+        : base(realm.FunctionShape(proto, 0), code.ArrowSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name)], realm)
+    {
+        Code = code;
+        Env = env;
+        Created();
+    }
+
+    private void Created()
     {
         // 10.2.3 OrdinaryFunctionCreate: the object and its slots are billed when it is made.
         Agent.CurrentOrNull?.Alloc(ClosureBytes);
-        Lazy = withPrototype && lazyPrototype;
-        Code = code;
-        Env = env;
-        env?.MarkCaptured();
-        Slots[0] = JsValue.FromNumber(code.Length);
-        Slots[1] = JsValue.FromString(code.Name);
+        Env?.MarkCaptured();
     }
 
     internal override bool IsConstructor => Code.Kind switch
@@ -213,11 +285,13 @@ internal sealed class ScriptFunction : JsFunction
             return;
         }
 
-        Lazy = false;
+        // Charged first: a refused charge must leave the function as it was, to be completed at the next use.
         Agent.CurrentOrNull?.Alloc(PrototypeObjectBytes);
+        Lazy = false;
         var p = new JsObject(Realm.ObjectPrototype);
         p.AddProperty("constructor", JsValue.FromObject(this), PropFlags.Hidden);
         Shape = Realm.FunctionShape(Shape.Proto!, 1);
+        OwnSlots();
         Slots[2] = JsValue.FromObject(p);
     }
 
@@ -396,7 +470,7 @@ internal sealed class JsError : JsObject
     internal JsError(JsObject? proto)
         : base(proto)
     {
-        OverridesGet = true;
+        ReadsApart();
     }
 
     private static bool IsStack(PropertyKey key) => key.String == "stack";
@@ -464,6 +538,18 @@ internal sealed class JsError : JsObject
         }
 
         return base.Set(key, value, receiver);
+    }
+
+    internal override bool Delete(PropertyKey key)
+    {
+        bool deleted = base.Delete(key);
+        if (deleted && StackPending && IsStack(key))
+        {
+            // A stack added again after this is the script's own value, not one to format over.
+            StackPending = false;
+        }
+
+        return deleted;
     }
 
     internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)

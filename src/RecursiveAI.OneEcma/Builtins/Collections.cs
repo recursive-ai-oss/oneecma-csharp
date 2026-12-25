@@ -56,28 +56,67 @@ internal sealed class OrderedTable
         internal bool Removed;
     }
 
-    private readonly Dictionary<JsValue, Node> _index = new(SameValueZeroComparer.Instance);
-    private Node _tail;
+    /// <summary>The most entries found by walking the list. Most maps and sets in object-heavy programs hold a few, and an index costs more than their entries do.</summary>
+    private const int MaxUnindexed = 8;
 
-    internal OrderedTable()
-    {
-        Head = new Node();
-        _tail = Head;
-    }
+    private Dictionary<JsValue, Node>? _index;
+    private int _count;
+    private Node? _tail;
 
-    /// <summary>The sentinel before the first entry; an iterator starts here.</summary>
-    internal Node Head { get; }
+    /// <summary>The first live entry. There is no sentinel before it: most maps hold a few entries, and it would be one object more in each.</summary>
+    internal Node? First { get; private set; }
 
-    internal int Count => _index.Count;
+    internal int Count => _count;
 
     internal static JsValue Canonicalize(JsValue key) => key.IsNumber && key.Num == 0 ? JsValue.FromNumber(0) : key;
 
-    internal Node? Find(JsValue key) => _index.TryGetValue(key, out Node? n) ? n : null;
+    internal Node? Find(JsValue key)
+    {
+        // A long string key is hashed by the index, which is where its fuel is charged, so it never takes the walk.
+        if (_index is null && !IsLongText(key))
+        {
+            for (Node? e = First; e is not null; e = e.Next)
+            {
+                if (Ops.SameValueZero(e.Key, key))
+                {
+                    return e;
+                }
+            }
+
+            return null;
+        }
+
+        return Index().TryGetValue(key, out Node? n) ? n : null;
+    }
+
+    private static bool IsLongText(JsValue key) => key.Ref switch
+    {
+        string s => s.Length >= Agent.LongTextChars,
+        Rope r => r.Length >= Agent.LongTextChars,
+        _ => false,
+    };
+
+    private Dictionary<JsValue, Node> Index()
+    {
+        if (_index is null)
+        {
+            var index = new Dictionary<JsValue, Node>(SameValueZeroComparer.Instance);
+            for (Node? e = First; e is not null; e = e.Next)
+            {
+                index.Add(e.Key, e);
+            }
+
+            _index = index;
+        }
+
+        return _index;
+    }
 
     /// <summary>Adds or updates; the key must already be canonical.</summary>
     internal void Set(JsValue key, JsValue value)
     {
-        if (_index.TryGetValue(key, out Node? n))
+        Node? n = Find(key);
+        if (n is not null)
         {
             n.Value = value;
             return;
@@ -85,18 +124,38 @@ internal sealed class OrderedTable
 
         Agent.CurrentOrNull?.Alloc(80);
         n = new Node { Key = key, Value = value, Prev = _tail };
-        _tail.Next = n;
+        if (_tail is null)
+        {
+            First = n;
+        }
+        else
+        {
+            _tail.Next = n;
+        }
+
         _tail = n;
-        _index[key] = n;
+        if (_index is not null)
+        {
+            _index[key] = n;
+        }
+        else if (_count >= MaxUnindexed || IsLongText(key))
+        {
+            Index();
+        }
+
+        _count++;
     }
 
     internal bool Remove(JsValue key)
     {
-        if (!_index.Remove(key, out Node? n))
+        Node? n = Find(key);
+        if (n is null)
         {
             return false;
         }
 
+        _index?.Remove(key);
+        _count--;
         Unlink(n);
         return true;
     }
@@ -104,7 +163,15 @@ internal sealed class OrderedTable
     private void Unlink(Node n)
     {
         n.Removed = true;
-        n.Prev!.Next = n.Next;
+        if (n.Prev is null)
+        {
+            First = n.Next;
+        }
+        else
+        {
+            n.Prev.Next = n.Next;
+        }
+
         if (n.Next is not null)
         {
             n.Next.Prev = n.Prev;
@@ -119,7 +186,7 @@ internal sealed class OrderedTable
 
     internal void Clear()
     {
-        for (Node? n = Head.Next; n is not null;)
+        for (Node? n = First; n is not null;)
         {
             Node? next = n.Next;
             n.Removed = true;
@@ -127,28 +194,29 @@ internal sealed class OrderedTable
             n = next;
         }
 
-        // Removed nodes still point back to Head (possibly through other removed nodes), so parked iterators resume at the first new entry.
-        Head.Next = null;
-        _tail = Head;
-        _index.Clear();
+        // Removed nodes still point back (possibly through other removed nodes) to nothing, so parked iterators resume at the first new entry.
+        First = null;
+        _tail = null;
+        _index = null;
+        _count = 0;
     }
 
-    /// <summary>The first live entry after <paramref name="cursor"/>, which may be a node that has since been removed.</summary>
-    internal static Node? Advance(Node cursor)
+    /// <summary>The first live entry after <paramref name="cursor"/> (null: before all of them), which may be a node that has since been removed.</summary>
+    internal Node? Advance(Node? cursor)
     {
-        Node n = cursor;
-        while (n.Removed)
+        Node? n = cursor;
+        while (n is { Removed: true })
         {
-            n = n.Prev!;
+            n = n.Prev;
         }
 
-        return n.Next;
+        return n is null ? First : n.Next;
     }
 
     internal List<Node> Snapshot()
     {
-        var l = new List<Node>(_index.Count);
-        for (Node? n = Head.Next; n is not null; n = n.Next)
+        var l = new List<Node>(_count);
+        for (Node? n = First; n is not null; n = n.Next)
         {
             l.Add(n);
         }
@@ -185,7 +253,7 @@ internal sealed class JsSet : JsObject
 internal sealed class CollectionIterator : JsObject
 {
     internal OrderedTable? Table;
-    internal OrderedTable.Node Cursor;
+    internal OrderedTable.Node? Cursor;
     internal readonly int Kind;
     internal readonly bool IsSet;
 
@@ -193,7 +261,6 @@ internal sealed class CollectionIterator : JsObject
         : base(proto)
     {
         Table = table;
-        Cursor = table.Head;
         Kind = kind;
         IsSet = isSet;
     }
@@ -290,14 +357,14 @@ internal static partial class Builtins
     /// The shared body of the Map, Set, WeakMap and WeakSet constructors: create from newTarget, then feed the
     /// iterable through the (looked-up) adder method. <paramref name="pairs"/> reads each item as a [key, value] entry.
     /// </summary>
-    private static JsValue ConstructCollection(string name, JsObject? nt, JsValue iterable, string protoName, Func<JsObject, JsObject> create, string adderName, bool pairs)
+    private static JsValue ConstructCollection(string name, JsObject? nt, JsValue iterable, Func<Realm, JsObject> fallback, Func<JsObject, JsObject> create, string adderName, bool pairs)
     {
         if (nt is null)
         {
             throw Errors.Type("Constructor " + name + " requires 'new'");
         }
 
-        JsObject obj = create(Ops.GetPrototypeFromConstructor(nt, x => x.Intrinsics[protoName]));
+        JsObject obj = create(Ops.GetPrototypeFromConstructor(nt, fallback));
         if (iterable.IsNullish)
         {
             return JsValue.FromObject(obj);
@@ -363,7 +430,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%Map.prototype%"] = proto;
         NativeFunction ctor = r.Ctor("Map", 0, (t, a, nt) =>
-            ConstructCollection("Map", nt, A(a, 0), "%Map.prototype%", p => new JsMap(p), "set", true), proto);
+            ConstructCollection("Map", nt, A(a, 0), static x => x.Intrinsics["%Map.prototype%"], p => new JsMap(p), "set", true), proto);
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
 
         // 24.1.2.1 Map.groupBy ( items, callbackfn )
@@ -414,8 +481,8 @@ internal static partial class Builtins
                 throw NotFunction(A(a, 0));
             }
 
-            OrderedTable.Node cursor = m.Table.Head;
-            while (OrderedTable.Advance(cursor) is { } n)
+            OrderedTable.Node? cursor = null;
+            while (m.Table.Advance(cursor) is { } n)
             {
                 cursor = n;
                 Agent.Current.Tick();
@@ -489,7 +556,7 @@ internal static partial class Builtins
                     return JsValue.FromObject(Ops.CreateIterResult(default, true));
                 }
 
-                if (OrderedTable.Advance(it.Cursor) is not { } n)
+                if (it.Table.Advance(it.Cursor) is not { } n)
                 {
                     it.Table = null;
                     return JsValue.FromObject(Ops.CreateIterResult(default, true));
@@ -566,7 +633,7 @@ internal static partial class Builtins
     private static JsSet CopySet(Realm r, JsSet src)
     {
         var res = new JsSet(r.Intrinsics["%Set.prototype%"]);
-        for (OrderedTable.Node? n = src.Table.Head.Next; n is not null; n = n.Next)
+        for (OrderedTable.Node? n = src.Table.First; n is not null; n = n.Next)
         {
             res.Table.Set(n.Key, default);
         }
@@ -579,7 +646,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%Set.prototype%"] = proto;
         NativeFunction ctor = r.Ctor("Set", 0, (t, a, nt) =>
-            ConstructCollection("Set", nt, A(a, 0), "%Set.prototype%", p => new JsSet(p), "add", false), proto);
+            ConstructCollection("Set", nt, A(a, 0), static x => x.Intrinsics["%Set.prototype%"], p => new JsSet(p), "add", false), proto);
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
 
         r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisSet(t, "Set.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null));
@@ -618,8 +685,8 @@ internal static partial class Builtins
                 throw NotFunction(A(a, 0));
             }
 
-            OrderedTable.Node cursor = s.Table.Head;
-            while (OrderedTable.Advance(cursor) is { } n)
+            OrderedTable.Node? cursor = null;
+            while (s.Table.Advance(cursor) is { } n)
             {
                 cursor = n;
                 Agent.Current.Tick();
@@ -662,8 +729,8 @@ internal static partial class Builtins
             var result = new JsSet(r.Intrinsics["%Set.prototype%"]);
             if (o.Table.Count <= other.Size)
             {
-                OrderedTable.Node cursor = o.Table.Head;
-                while (OrderedTable.Advance(cursor) is { } n)
+                OrderedTable.Node? cursor = null;
+                while (o.Table.Advance(cursor) is { } n)
                 {
                     cursor = n;
                     Agent.Current.Tick();
@@ -754,8 +821,8 @@ internal static partial class Builtins
                 return JsValue.False;
             }
 
-            OrderedTable.Node cursor = o.Table.Head;
-            while (OrderedTable.Advance(cursor) is { } n)
+            OrderedTable.Node? cursor = null;
+            while (o.Table.Advance(cursor) is { } n)
             {
                 cursor = n;
                 Agent.Current.Tick();
@@ -795,8 +862,8 @@ internal static partial class Builtins
             SetRecord other = GetSetRecord(A(a, 0), "Set.prototype.isDisjointFrom");
             if (o.Table.Count <= other.Size)
             {
-                OrderedTable.Node cursor = o.Table.Head;
-                while (OrderedTable.Advance(cursor) is { } n)
+                OrderedTable.Node? cursor = null;
+                while (o.Table.Advance(cursor) is { } n)
                 {
                     cursor = n;
                     Agent.Current.Tick();

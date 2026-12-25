@@ -10,8 +10,6 @@ internal sealed partial class TypeStore
     internal Checking.TypeUniverse Universe { get; }
 
     private int _nextId = 1;
-    private readonly Dictionary<string, TypeSymbol> _intern = [];
-
     /// <summary>The <c>any</c> type.</summary>
     public TypeSymbol Any { get; }
     /// <summary>The <c>unknown</c> type.</summary>
@@ -69,11 +67,12 @@ internal sealed partial class TypeStore
         True = Literal(true);
         Boolean = Union([False, True]);
         Boolean.DisplayName = "boolean";
-        Error = new TypeSymbol(this, _nextId++, TypeKind.Any) { IsError = true };
+        Error = new TypeSymbol(this, _nextId++, TypeKind.Any) { IsError = true, IsKept = true };
         EmptyObject = NewObject([], [], [], null, null, []);
+        EmptyObject.IsKept = true;
     }
 
-    private TypeSymbol Prim(TypeKind k) => new(this, _nextId++, k);
+    private TypeSymbol Prim(TypeKind k) => new(this, _nextId++, k) { IsKept = true };
 
     internal TypeSymbol Create(TypeKind kind) => new(this, _nextId++, kind);
 
@@ -99,10 +98,11 @@ internal sealed partial class TypeStore
             key = "f" + key;
         }
 
-        if (!_intern.TryGetValue(key, out var t))
+        if (!TryFind(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, kind) { Value = value, IsFresh = fresh };
-            _intern[key] = t;
+            t.IsKept = value is not string { Length: > KeptLiteralLength };
+            Intern(key, t);
         }
 
         return t;
@@ -125,14 +125,14 @@ internal sealed partial class TypeStore
             case TypeKind.EnumMember:
                 {
                     string key = "fresh:" + t.Id;
-                    if (!_intern.TryGetValue(key, out var f))
+                    if (!TryFind(key, out var f))
                     {
                         f = new TypeSymbol(this, _nextId++, TypeKind.EnumMember)
                         {
                             Name = t.Name, Value = t.Value, Target = t.Target, IsFresh = true, Span = t.Span, Doc = t.Doc,
                         };
-                        _intern[key] = f;
-                        _regularOf[f.Id] = t;
+                        f.RegularMember = t;
+                        Intern(key, f);
                     }
 
                     return f;
@@ -141,8 +141,6 @@ internal sealed partial class TypeStore
 
         return t;
     }
-
-    private readonly Dictionary<int, TypeSymbol> _regularOf = [];
 
     /// <summary>The non-fresh form of a literal or object literal type.</summary>
     public TypeSymbol Regular(TypeSymbol t)
@@ -159,7 +157,7 @@ internal sealed partial class TypeStore
             TypeKind.NumberLiteral => Literal((double)t.Value!),
             TypeKind.BooleanLiteral => Literal((bool)t.Value!),
             TypeKind.BigIntLiteral => BigIntLiteral((string)t.Value!),
-            TypeKind.EnumMember => _regularOf.TryGetValue(t.Id, out var r) ? r : t,
+            TypeKind.EnumMember => t.RegularMember ?? t,
             _ => t,
         };
     }
@@ -207,7 +205,7 @@ internal sealed partial class TypeStore
     internal long ConditionSteps { get; set; }
 
     /// <summary>Alias instances cached by the instantiations now under way, to be forgotten if one does not finish.</summary>
-    internal List<(Dictionary<string, TypeSymbol> Cache, string Key)> AddedInstances { get; } = [];
+    internal List<(AliasCache Cache, string Key)> AddedInstances { get; } = [];
 
     internal int InstanceNesting { get; set; }
 
@@ -290,11 +288,11 @@ internal sealed partial class TypeStore
 
         members.Sort((a, b) => a.Id.CompareTo(b.Id)); // TS orders union members by type id; keep that so printed types match
         string key = "u:" + string.Join(",", members.Select(m => m.Id));
-        if (!_intern.TryGetValue(key, out var u))
+        if (!TryFind(key, out var u))
         {
             CountListed(members.Count);
             u = new TypeSymbol(this, _nextId++, TypeKind.Union) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
-            _intern[key] = u;
+            Intern(key, u);
         }
 
         return u;
@@ -381,11 +379,11 @@ internal sealed partial class TypeStore
         }
 
         string key = "i:" + string.Join(",", members.Select(m => m.Id));
-        if (!_intern.TryGetValue(key, out var r))
+        if (!TryFind(key, out var r))
         {
             CountListed(members.Count);
             r = new TypeSymbol(this, _nextId++, TypeKind.Intersection) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
-            _intern[key] = r;
+            Intern(key, r);
         }
 
         return r;
@@ -424,11 +422,11 @@ internal sealed partial class TypeStore
         }
 
         string key = "t:" + (isReadonly ? "r" : "") + string.Join(",", elements.Select((e, i) => e.Id + (infos[i].IsVariadic ? "^" : "") + (infos[i].IsOptional ? "?" : "") + (infos[i].IsRest ? "*" : "") + (infos[i].Name is { } n ? "@" + n : "")));
-        if (!_intern.TryGetValue(key, out var t))
+        if (!TryFind(key, out var t))
         {
             CountListed(elements.Count);
             t = new TypeSymbol(this, _nextId++, TypeKind.Tuple) { Types = elements, TupleElements = infos, IsReadonlyTuple = isReadonly, IsGeneric = elements.Any(e => e.IsGeneric) };
-            _intern[key] = t;
+            Intern(key, t);
         }
 
         return t;
@@ -531,7 +529,7 @@ internal sealed partial class TypeStore
 
         // identity instantiation (class C<T> referring to itself as C<T>) is the declaration's own "self" reference
         string key = "r:" + target.Id + ":" + string.Join(",", args.Select(a => a.Id));
-        if (!_intern.TryGetValue(key, out var r))
+        if (!TryFind(key, out var r))
         {
             r = new TypeSymbol(this, _nextId++, target.Kind)
             {
@@ -548,7 +546,7 @@ internal sealed partial class TypeStore
             var mapper = new TypeMapper(target.TypeParameters, args);
             r.Mapper = mapper;
             r.Resolver = self => InstantiateInto(self, target, mapper);
-            _intern[key] = r;
+            Intern(key, r);
         }
 
         return r;
@@ -600,10 +598,10 @@ internal sealed partial class TypeStore
         }
 
         string key = "k:" + operand.Id;
-        if (!_intern.TryGetValue(key, out var t))
+        if (!TryFind(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, TypeKind.KeyOf) { Operand = operand, IsGeneric = true };
-            _intern[key] = t;
+            Intern(key, t);
         }
 
         return t;
@@ -630,10 +628,10 @@ internal sealed partial class TypeStore
         }
 
         string key = "x:" + obj.Id + ":" + index.Id;
-        if (!_intern.TryGetValue(key, out var t))
+        if (!TryFind(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, TypeKind.IndexedAccess) { Operand = obj, Index = index, IsGeneric = true };
-            _intern[key] = t;
+            Intern(key, t);
         }
 
         return t;
@@ -653,13 +651,13 @@ internal sealed partial class TypeStore
     private TypeSymbol DeferredConditional(TypeSymbol check, TypeSymbol ext, TypeSymbol whenTrue, TypeSymbol whenFalse, bool distributive, IReadOnlyList<TypeSymbol> infer)
     {
         string key = "c:" + check.Id + ":" + ext.Id + ":" + whenTrue.Id + ":" + whenFalse.Id + (distributive ? "d" : "");
-        if (!_intern.TryGetValue(key, out var t))
+        if (!TryFind(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, TypeKind.Conditional)
             {
                 Operand = check, Index = ext, TrueType = whenTrue, FalseType = whenFalse, IsDistributive = distributive, IsGeneric = true, InferParameters = infer,
             };
-            _intern[key] = t;
+            Intern(key, t);
         }
 
         return t;
@@ -685,14 +683,14 @@ internal sealed partial class TypeStore
         }
 
         string k = key.ToString();
-        if (!_intern.TryGetValue(k, out var t))
+        if (!TryFind(k, out var t))
         {
             t = new TypeSymbol(this, _nextId++, TypeKind.Conditional)
             {
                 Operand = check, Index = ext, IsDistributive = root.IsDistributive, IsGeneric = true, InferParameters = root.InferParameters,
                 ConditionalRoot = root, ConditionalMapper = mapper,
             };
-            _intern[k] = t;
+            Intern(k, t);
         }
 
         return t;
@@ -1883,7 +1881,7 @@ internal sealed partial class TypeStore
         if (m.Owner is { UsesThisType: true } owner && ty.IsGeneric)
         {
             var self = owner.Declaration;
-            var thisTp = self.BaseTypesRaw.Count >= 0 ? FindThisParam(self) : null;
+            var thisTp = self.BaseTypesRaw.Count >= 0 ? self.ThisParameter : null;
             if (thisTp is not null)
             {
                 return Substitute(ty, new TypeMapper([thisTp], [receiver]));
@@ -1893,19 +1891,16 @@ internal sealed partial class TypeStore
         return ty;
     }
 
-    private readonly Dictionary<int, TypeSymbol> _thisParams = [];
-
+    // kept on the declaration, so that the two live exactly as long as each other
     internal TypeSymbol ThisParamOf(TypeSymbol decl)
     {
-        if (!_thisParams.TryGetValue(decl.Id, out var tp))
+        if (decl.ThisParameter is not { } tp)
         {
             tp = NewTypeParameter("this", isThis: true);
             tp.Constraint = decl;
-            _thisParams[decl.Id] = tp;
+            decl.ThisParameter = tp;
         }
 
         return tp;
     }
-
-    private TypeSymbol? FindThisParam(TypeSymbol decl) => _thisParams.TryGetValue(decl.Id, out var tp) ? tp : null;
 }

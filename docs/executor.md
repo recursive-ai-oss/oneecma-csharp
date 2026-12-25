@@ -245,13 +245,17 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   - generator, async and module frames (they are suspended and resumed);
   - the entry frames of scripts and eval (a function called from native code is reused once it returns);
   - eval frames, which run in their caller's environment and so do not own it;
-  - a frame whose `Escaped` flag is set: creating an arrow function stores its defining frame (the arrow reads `this`,
-    `new.target` and `super` through it), so the frame and its `this` frame are marked;
   - an `Env` whose `Captured` flag is set: the constructor of `ScriptFunction` and the creation of a mapped `arguments` object
     mark the environment and every ancestor. Holding an environment holds its parents, so the invariant is "an ancestor of a
     captured environment is captured".
   - frames that leave by an exception, and the frame of a tail call (its arguments still sit in the old frame's stack): they are
     simply left to the collector.
+
+- **Arrow functions do not hold frames.** A call reads `this`, `new.target` and the function `super` belongs to through its
+  `ThisContext`, which is the frame itself. When an arrow that uses one of them (or contains a direct `eval`) is created, or
+  `eval` code is run, the three values move to a small object that the call, the arrow and the eval code share, so a later
+  `super()` in any of them is seen by all (ECMA-262 9.1.1.3, BindThisValue). Other arrows keep nothing of the call but their
+  scope.
 - **Traced runs** (`RecordingTrace`) never recycle, because the explainer keeps environments and frames alive for the report.
 - Anything new that stores a `Frame` or an `Env` beyond the call must set `Escaped` / call `MarkCaptured`.
 
@@ -350,7 +354,7 @@ A nested block or `for` scope in script (global) code is treated like one in a f
 
 ### Global reads
 
-A read of a global name (`Math`, a top-level `var` or function, a host-defined global) used to ask the global lexical table and then hash the name in the global object's shape on every execution. Each read site now remembers the global object, its shape and shape version, the slot, and how many global lexical bindings existed. While all four are unchanged the read is one slot load. Any added, removed or reconfigured property (an ordinary shape is replaced; a dictionary shape bumps its version), a new global `let`/`const`/`class` that could shadow the name, or another realm's global object makes the site take the full lookup and fill again. Globals that override reads (window proxies, module namespaces) and accessors are never cached. A loop that only reads a global dropped from 52 ms to 34 ms per million reads, and `Math.abs(3)` in a loop from 7.4 to 6.4 ms per 100,000 calls.
+A read of a global name (`Math`, a top-level `var` or function, a host-defined global) used to ask the global lexical table and then hash the name in the global object's shape on every execution. Each read site now remembers the global object, its shape and shape version, the slot, and how many global lexical bindings existed. While all four are unchanged the read is one slot load, or for an accessor (a Window's attribute) one slot load and the call of the getter. Any added, removed or reconfigured property (an ordinary shape is replaced; a dictionary shape bumps its version), a new global `let`/`const`/`class` that could shadow the name, or another realm's global object makes the site take the full lookup and fill again. A global object that overrides reads is never cached. Each write site remembers the same things (or the lexical cell) once it has written the general way: it writes the slot directly while the property is a writable data property and nothing has to be asked about writes to the global object (no guard, no exotic `[[Set]]`). A loop that only reads a global dropped from 52 ms to 34 ms per million reads, and `Math.abs(3)` in a loop from 7.4 to 6.4 ms per 100,000 calls.
 
 ### The dispatch loop must stay small enough to compile well
 
@@ -428,14 +432,20 @@ bytes; the one-line script `1 + 1;` from 3,904 to 2,296 bytes.
 Most functions of a large script are never called, so the engine does nothing for them that can wait.
 
 - **Parsing is complete.** Every body is parsed and checked before anything runs, so syntax and early errors are reported as the
-  specification requires (ECMA-262 17). In sources of 512K characters or more, the
+  specification requires (ECMA-262 17). In sources of 512K characters or more, and in everything an engine parses once it has parsed that much, the
   engine's parse then drops the body: the tree keeps the function's place,
-  parameters and flags, and what the parser knew there. Bodies that are short, hold a direct `eval` or `with`, or belong to a
+  parameters and flags, and what the parser knew there. Text given to `eval` and the `Function` constructors is read the same
+  way, and counts towards the engine's total. Bodies under 64 characters, those that hold a direct `eval` or `with`, or belong to a
   function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
-  usually a wrapper called at once.
+  usually a wrapper called at once, and a function passed to a call (written after `(` or `,`) that holds 64K characters or more
+  outside the bodies dropped from it, as module loaders are given: parsing that much twice costs more than holding its tree.
+- **A dropped body costs little to check.** The parser keeps the nodes, scopes and bindings it made for the body and uses the
+  same objects for what it reads next, so reading a script allocates about what its kept tree and its largest dropped body need.
+  A parse that keeps every body (`JsParser.Parse`) makes each node once.
 - **The first call parses the body again and compiles it.** Nothing else of the script is read. Bodies of the functions inside
   are dropped again.
-- **Bytecode is made at the first call** for every function, from built syntax trees too. The settings that shape it (execution
+- **Bytecode is made at the first call** for every function, from built syntax trees too, and each property cache when its
+  instruction first runs. The settings that shape it (execution
   mode, proper tail calls) are the ones in force when the script was compiled.
 - Neither step is billed as fuel or memory, so limits are met at the same instruction in a run and in its replay.
 
@@ -469,6 +479,9 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
   does not depend on the thread's stack size.
+- **Calls from native code.** A callback, getter or other function called by a built-in or by .NET that is already compiled is
+  entered directly, without the interpreter loop, which clears a large stack frame on each entry. The loop takes over if the
+  function leaves compiled code or throws.
 - **Limits.** Fuel is charged at the same calls and back-edges and memory at the same allocations as in the interpreter, so a limit
   stops a script at the same instruction in either tier and in a replay.
 - **Compiling** happens on a pool thread while the interpreter carries on; a change of tier is not observable. Compiled methods are

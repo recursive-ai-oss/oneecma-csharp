@@ -15,6 +15,9 @@ internal sealed class InferenceContext
 
     public IReadOnlyList<TypeSymbol> TypeParameters { get; }
 
+    /// <summary>Set while one property of a mapped type is matched: candidates for what <c>T[K]</c> stands for there.</summary>
+    public (TypeSymbol Object, TypeSymbol Key, List<TypeSymbol> Candidates)? Element { get; init; }
+
     public List<TypeSymbol>[] Candidates { get; }
 
     public List<TypeSymbol>[] Contra { get; }
@@ -126,6 +129,12 @@ internal sealed partial class TypeStore
                 InferFrom(m, target, ctx, contra, depth + 1);
             }
 
+            return;
+        }
+
+        if (ctx.Element is { } element && target.Kind == TypeKind.IndexedAccess && ReferenceEquals(target.Operand, element.Object) && ReferenceEquals(target.Index, element.Key))
+        {
+            element.Candidates.Add(source);
             return;
         }
 
@@ -314,14 +323,79 @@ internal sealed partial class TypeStore
     private bool IsAssignableIgnoringGenerics(TypeSymbol s, TypeSymbol g) =>
         g.Target is not null && FindReference(s, g.Target) is not null;
 
-    private static void InferFromMapped(TypeSymbol source, TypeSymbol target, InferenceContext ctx, bool contra, int depth)
+    private void InferFromMapped(TypeSymbol source, TypeSymbol target, InferenceContext ctx, bool contra, int depth)
     {
-        // { [K in keyof T]: X } from an object: T is the object (homomorphic reverse inference), shallowly
+        // { [K in keyof T]: X } from an object: T is built from the object property by property (homomorphic reverse inference)
         var mi = target.Mapped!;
-        if (mi.Source is { Kind: TypeKind.TypeParameter } sp && ctx.IndexOf(sp) >= 0 && (IsObjectKind(source.Kind)))
+        if (mi.Source is { Kind: TypeKind.TypeParameter } sp && ctx.IndexOf(sp) >= 0)
         {
-            (mi.OptionalModifier is "?" or "+?" ? ctx.Partials : ctx.Candidates)[ctx.IndexOf(sp)].Add(source);
+            var whole = ReverseMapped(source, sp, mi, depth) ?? (IsObjectKind(source.Kind) ? source : null);
+            if (whole is not null)
+            {
+                (mi.OptionalModifier is "?" or "+?" ? ctx.Partials : ctx.Candidates)[ctx.IndexOf(sp)].Add(whole);
+            }
         }
+    }
+
+    /// <summary>
+    /// Where the template wraps <c>T[K]</c>, as in <c>{ [K in keyof T]: Box&lt;T[K]&gt; }</c>, what each property of <paramref name="source"/>
+    /// says <c>T[K]</c> is. Null when the template is <c>T[K]</c> itself or nothing can be read out of it: then the source stands for T.
+    /// </summary>
+    private TypeSymbol? ReverseMapped(TypeSymbol source, TypeSymbol sp, MappedInfo mi, int depth)
+    {
+        var template = mi.Template;
+        if (!template.IsGeneric || template.Kind == TypeKind.IndexedAccess && ReferenceEquals(template.Operand, sp) && ReferenceEquals(template.Index, mi.Parameter))
+        {
+            return null;
+        }
+
+        bool read = false;
+        TypeSymbol Element(TypeSymbol held)
+        {
+            var found = new List<TypeSymbol>();
+            var inner = new InferenceContext([]) { Element = (sp, mi.Parameter, found) };
+            InferFrom(held, template, inner, false, depth + 1);
+            if (found.Count == 0)
+            {
+                return Unknown;
+            }
+
+            read = true;
+            return found.FirstOrDefault(x => found.All(y => IsAssignable(y, x))) ?? Union(found);
+        }
+
+        TypeSymbol result;
+        if (source.Kind == TypeKind.Tuple)
+        {
+            result = Tuple(source.Types.Select(Element).ToList(), source.TupleElements, source.IsReadonlyTuple);
+        }
+        else if (IsArrayReference(source))
+        {
+            result = ArrayOf(Element(source.TypeArguments[0]));
+        }
+        else if (IsObjectKind(source.Kind))
+        {
+            var members = new List<MemberSymbol>();
+            foreach (var m in AllMembers(source).Values)
+            {
+                CheckCancellation.Poll();
+                members.Add(new MemberSymbol(m.Name, Element(m.Type))
+                {
+                    Kind = MemberKind.Property,
+                    IsOptional = m.IsOptional && mi.OptionalModifier is not ("?" or "+?"),
+                    IsReadonly = m.IsReadonly,
+                    Span = m.Span,
+                });
+            }
+
+            result = NewObject(members, [], [], null, null, []);
+        }
+        else
+        {
+            return null;
+        }
+
+        return read ? result : null;
     }
 
     private void InferFromSignature(SignatureSymbol source, SignatureSymbol target, InferenceContext ctx, bool contra, int depth)

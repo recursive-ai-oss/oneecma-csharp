@@ -637,15 +637,23 @@ internal sealed partial class ModuleChecker
     private void CheckTry(TryStatement tr)
     {
         var start = _ctx.Flow.Clone();
-        InvalidateAssignedIn(tr.Block);
-        var tryEnd = RunBranch(_ctx.Flow, tr.Block);
+        _tryDepth++;
+        int mark = _assignedInTry.Count;
+        Flow tryEnd;
+        try
+        {
+            tryEnd = RunBranch(_ctx.Flow, tr.Block);
+        }
+        finally
+        {
+            _tryDepth--;
+        }
+
         Flow end = tryEnd;
         if (tr.Handler is { } h)
         {
             var scope = NewScope();
-            var catchFlow = start.Clone();
-            catchFlow.Unreachable = false;
-            catchFlow.Narrowed.Clear();
+            var catchFlow = CatchEntry(start, mark);
             var catchEnd = InScope(scope, () =>
             {
                 if (h.Param is not null)
@@ -673,7 +681,58 @@ internal sealed partial class ModuleChecker
             }
         }
 
+        if (_tryDepth == 0)
+        {
+            _assignedInTry.Clear();
+        }
+
         SetFlow(end);
+    }
+
+    private int _tryDepth;
+
+    // what each assignment inside a try block left its reference narrowed to; null for the declared type
+    private readonly List<(string Key, TypeSymbol? Type)> _assignedInTry = [];
+
+    private void NoteAssignedInTry(string key)
+    {
+        if (_tryDepth > 0)
+        {
+            _assignedInTry.Add((key, _ctx.Flow.Narrowed.TryGetValue(key, out var t) ? t : null));
+        }
+    }
+
+    /// <summary>
+    /// What is known where a handler starts. The try block may have thrown anywhere, so a reference it assigns may hold what it
+    /// held before or anything assigned to it, and every other narrowing still stands.
+    /// </summary>
+    private Flow CatchEntry(Flow start, int mark)
+    {
+        var entry = start.Clone();
+        entry.Unreachable = false;
+        var held = new Dictionary<string, List<TypeSymbol?>>(StringComparer.Ordinal);
+        for (int i = mark; i < _assignedInTry.Count; i++)
+        {
+            var (key, type) = _assignedInTry[i];
+            if (!held.TryGetValue(key, out var types))
+            {
+                held[key] = types = [];
+            }
+
+            types.Add(type);
+        }
+
+        foreach (var (key, types) in held)
+        {
+            bool narrowed = entry.Narrowed.TryGetValue(key, out var before);
+            entry.Invalidate(key);
+            if (narrowed && types.TrueForAll(t => t is not null))
+            {
+                entry.Set(key, Store.Union(types.Select(t => t!).Prepend(before!)), false);
+            }
+        }
+
+        return entry;
     }
 
     private void CheckSwitch(SwitchStatement sw)
@@ -695,7 +754,7 @@ internal sealed partial class ModuleChecker
             if (c.Test is not null)
             {
                 var ct = CheckExpr(c.Test, dt);
-                if (!dt.IsError && !ct.IsError && !(literals?.Covers(c.Test) ?? false) && !Store.IsComparable(Store.Regular(dt), Store.Regular(ct)) && dt.Kind != TypeKind.Any)
+                if (!dt.IsError && !ct.IsError && !(literals?.Covers(c.Test) ?? false) && !Store.MayOverlap(Store.Regular(dt), Store.Regular(ct)) && dt.Kind != TypeKind.Any)
                 {
                     Err("TS2678", $"Type '{Store.Regular(ct)}' is not comparable to type '{Store.Regular(dt)}'.", c.Test);
                 }
@@ -869,7 +928,7 @@ internal sealed partial class ModuleChecker
         }
     }
 
-    // kept for each loop and try block, so that loops inside loops are not read again for every one around them
+    // kept for each loop, so that loops inside loops are not read again for every one around them
     private readonly Dictionary<Node, HashSet<string>> _assignedIn = new(ReferenceEqualityComparer.Instance);
 
     private HashSet<string> AssignedIn(Node node)
@@ -902,11 +961,6 @@ internal sealed partial class ModuleChecker
                 RootNames(fl2, names);
                 break;
             // assignments inside closures still happen while the loop runs, so they are scanned too
-        }
-
-        if (n is TryStatement tried)
-        {
-            AssignedIn(tried.Block); // found in the cache when the walk below gets to it
         }
 
         SyntaxWalk.ForEachChild(n, child =>

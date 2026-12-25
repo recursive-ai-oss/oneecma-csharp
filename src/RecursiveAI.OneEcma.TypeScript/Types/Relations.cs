@@ -95,6 +95,58 @@ internal sealed partial class TypeStore
         });
     }
 
+    /// <summary>
+    /// Whether <c>===</c>, <c>switch</c> or <c>as</c> may set the two side by side: they are comparable, or one is a type parameter (or
+    /// a property read through one) that nothing bounds, which could turn out to be the other.
+    /// </summary>
+    public bool MayOverlap(TypeSymbol a, TypeSymbol b) => IsComparable(a, b) || Unbounded(a, b) || Unbounded(b, a);
+
+    // two type parameters are never taken to be each other
+    private bool Unbounded(TypeSymbol open, TypeSymbol other) =>
+        Constituents(open).Any(x => IsUnbounded(x, 0)) && Constituents(other).Any(y => y.Kind != TypeKind.TypeParameter);
+
+    private bool IsUnbounded(TypeSymbol t, int depth)
+    {
+        DeepSource.Check();
+        CheckCancellation.Poll();
+        if (depth > 8)
+        {
+            return false;
+        }
+
+        if (t.Kind is TypeKind.Unknown or TypeKind.Any)
+        {
+            return true;
+        }
+
+        if (t.Kind == TypeKind.TypeParameter)
+        {
+            return t.Constraint is not { } bound || IsUnbounded(bound, depth + 1);
+        }
+
+        if (t.Kind != TypeKind.IndexedAccess)
+        {
+            return false;
+        }
+
+        // `Partial<T>[K]` and the like read what the template says
+        if (t.Operand is { Kind: TypeKind.Mapped, Mapped: { NameType: null } mapped })
+        {
+            var read = Substitute(mapped.Template, new TypeMapper([mapped.Parameter], [t.Index!]));
+            return Constituents(read).Any(x => IsUnbounded(x, depth + 1));
+        }
+
+        if (IsUnbounded(t.Operand!, depth + 1))
+        {
+            return true;
+        }
+
+        // whichever key is meant, a constraint does not say what the keys it does not name hold
+        var holder = BaseConstraint(t.Operand!) ?? t.Operand!;
+        bool anyKey = t.Index!.Kind == TypeKind.KeyOf || t.Index is { Kind: TypeKind.TypeParameter, Constraint.Kind: TypeKind.KeyOf };
+        return anyKey && (holder.StringIndex is not { } index || index.ValueType.Kind is TypeKind.Unknown or TypeKind.Any);
+    }
+
     private bool Rel(TypeSymbol s, TypeSymbol t, RelCtx c, bool cmp)
     {
         DeepSource.Check();

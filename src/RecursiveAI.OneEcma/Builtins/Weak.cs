@@ -432,7 +432,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%WeakMap.prototype%"] = proto;
         r.Ctor("WeakMap", 0, (t, a, nt) =>
-            ConstructCollection("WeakMap", nt, A(a, 0), "%WeakMap.prototype%", p => new JsWeakMap(p), "set", true), proto);
+            ConstructCollection("WeakMap", nt, A(a, 0), static x => x.Intrinsics["%WeakMap.prototype%"], p => new JsWeakMap(p), "set", true), proto);
         JsWeakMap This(JsValue t, string m) => t.Ref as JsWeakMap ?? throw Incompat(m, t);
         r.Method(proto, "delete", 1, (t, a, nt) =>
         {
@@ -517,7 +517,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%WeakSet.prototype%"] = proto;
         r.Ctor("WeakSet", 0, (t, a, nt) =>
-            ConstructCollection("WeakSet", nt, A(a, 0), "%WeakSet.prototype%", p => new JsWeakSet(p), "add", false), proto);
+            ConstructCollection("WeakSet", nt, A(a, 0), static x => x.Intrinsics["%WeakSet.prototype%"], p => new JsWeakSet(p), "add", false), proto);
         JsWeakSet This(JsValue t, string m) => t.Ref as JsWeakSet ?? throw Incompat(m, t);
         var present = new WeakValue();
         r.Method(proto, "delete", 1, (t, a, nt) =>

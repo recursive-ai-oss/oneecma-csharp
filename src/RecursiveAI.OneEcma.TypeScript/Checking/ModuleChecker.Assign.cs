@@ -187,6 +187,19 @@ internal sealed partial class ModuleChecker
                         continue;
                     }
 
+                    bool absent = false;
+                    var member = value.Kind == TypeKind.Union ? UnionElementType(value, i, el is SpreadElement, out absent) : null;
+                    if (member is not null)
+                    {
+                        if (absent)
+                        {
+                            Err("TS2339", $"Property '{i}' does not exist on type '{value}'.", el);
+                        }
+
+                        AssignElement(el is SpreadElement s ? s.Expression : el, absent ? Store.Error : member, rhs);
+                        continue;
+                    }
+
                     if (el is SpreadElement sp)
                     {
                         var rest = value.Kind == TypeKind.Tuple ? Store.ArrayOf(Store.Union(value.Types.Skip(i))) : Store.ArrayOf(Store.IterationElementType(value) ?? Store.Error);
@@ -278,6 +291,7 @@ internal sealed partial class ModuleChecker
                         if (r.Auto != AutoKind.None)
                         {
                             AssignEvolving(r, value, rhs);
+                            NoteAssignedInTry(key);
                             return;
                         }
 
@@ -286,6 +300,8 @@ internal sealed partial class ModuleChecker
                         {
                             _ctx.Flow.Set(key, nar, r.IsConst);
                         }
+
+                        NoteAssignedInTry(key);
                     }
 
                     return;
@@ -373,6 +389,8 @@ internal sealed partial class ModuleChecker
                 {
                     _ctx.Flow.Set(key, nar, false);
                 }
+
+                NoteAssignedInTry(key);
             }
         }
     }
@@ -447,6 +465,7 @@ internal sealed partial class ModuleChecker
             {
                 _ctx.Flow.Invalidate(key);
                 _ctx.Flow.Assigned.Add(key);
+                NoteAssignedInTry(key);
             }
         }
     }

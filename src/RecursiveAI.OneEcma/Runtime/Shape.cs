@@ -211,7 +211,10 @@ internal sealed class Shape
         Pending = pending,
     };
 
-    internal static Shape RootFor(JsObject? proto) => proto is null ? (Agent.CurrentOrNull?.NullProtoRoot ?? new Shape(null, default, 0, null, false)) : proto.ChildRoot ??= new Shape(null, default, 0, proto, false);
+    internal static Shape RootFor(JsObject? proto) => proto is null ? (Agent.CurrentOrNull?.NullProtoRoot ?? new Shape(null, default, 0, null, false)) : proto.ChildRoot ?? proto.EnsureChildRoot();
+
+    /// <summary>The root for an object with exotic reads; without a prototype each such object gets its own.</summary>
+    internal static Shape ApartRootFor(JsObject? proto) => proto is null ? new Shape(null, default, 0, null, false) : proto.EnsureApartRoot();
 
     internal int Lookup(PropertyKey key, out PropFlags flags)
     {
@@ -748,7 +751,7 @@ internal sealed class Shape
     }
 
     /// <summary>The shape with the same properties and another prototype.</summary>
-    internal Shape WithProto(JsObject? proto)
+    internal Shape WithProto(JsObject? proto, bool apart)
     {
         if (IsDictionary)
         {
@@ -765,7 +768,7 @@ internal sealed class Shape
             flags.Add(s.Flags);
         }
 
-        Shape r = RootFor(proto);
+        Shape r = apart ? ApartRootFor(proto) : RootFor(proto);
         for (int i = keys.Count - 1; i >= 0; i--)
         {
             r = r.Add(keys[i], flags[i]);

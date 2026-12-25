@@ -166,11 +166,18 @@ public sealed class Identifier : Expression
         Name = @name;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, string @name)
+    {
+        ResetSpan(start, end);
+        Name = @name;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.Identifier;
 
     /// <summary>The name, with Unicode escapes decoded.</summary>
-    public string Name { get; }
+    public string Name { get; private set; }
 }
 
 /// <summary>A private name such as <c>#x</c> in a member access, class element key or <c>#x in obj</c>.</summary>
@@ -182,11 +189,18 @@ public sealed class PrivateIdentifier : Node
         Name = @name;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, string @name)
+    {
+        ResetSpan(start, end);
+        Name = @name;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.PrivateIdentifier;
 
     /// <summary>The name without the leading <c>#</c>.</summary>
-    public string Name { get; }
+    public string Name { get; private set; }
 }
 
 /// <summary>A numeric literal.</summary>
@@ -198,11 +212,18 @@ public sealed class NumberLiteral : Expression
         Value = @value;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, double @value)
+    {
+        ResetSpan(start, end);
+        Value = @value;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.NumberLiteral;
 
     /// <summary>The value.</summary>
-    public double Value { get; }
+    public double Value { get; private set; }
 }
 
 /// <summary>A BigInt literal.</summary>
@@ -214,11 +235,18 @@ public sealed class BigIntLiteral : Expression
         Value = @value;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, System.Numerics.BigInteger @value)
+    {
+        ResetSpan(start, end);
+        Value = @value;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BigIntLiteral;
 
     /// <summary>The value.</summary>
-    public System.Numerics.BigInteger Value { get; }
+    public System.Numerics.BigInteger Value { get; private set; }
 }
 
 /// <summary>A string literal.</summary>
@@ -230,11 +258,18 @@ public sealed class StringLiteral : Expression
         Value = @value;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, string @value)
+    {
+        ResetSpan(start, end);
+        Value = @value;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.StringLiteral;
 
     /// <summary>The cooked value.</summary>
-    public string Value { get; }
+    public string Value { get; private set; }
 }
 
 /// <summary>A <c>true</c> or <c>false</c> literal.</summary>
@@ -246,11 +281,18 @@ public sealed class BooleanLiteral : Expression
         Value = @value;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, bool @value)
+    {
+        ResetSpan(start, end);
+        Value = @value;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BooleanLiteral;
 
     /// <summary>The value.</summary>
-    public bool Value { get; }
+    public bool Value { get; private set; }
 }
 
 /// <summary>The <c>null</c> literal.</summary>
@@ -259,6 +301,12 @@ public sealed class NullLiteral : Expression
     internal NullLiteral(int start, int end)
         : base(start, end)
     {
+    }
+
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end)
+    {
+        ResetSpan(start, end);
     }
 
     /// <inheritdoc/>
@@ -275,14 +323,22 @@ public sealed class RegExpLiteral : Expression
         Flags = @flags;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, string @pattern, string @flags)
+    {
+        ResetSpan(start, end);
+        Pattern = @pattern;
+        Flags = @flags;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.RegExpLiteral;
 
     /// <summary>The source between the slashes.</summary>
-    public string Pattern { get; }
+    public string Pattern { get; private set; }
 
     /// <summary>The flags.</summary>
-    public string Flags { get; }
+    public string Flags { get; private set; }
 }
 
 /// <summary>One literal chunk of a template.</summary>
@@ -296,17 +352,26 @@ public sealed class TemplateElement : Node
         Tail = @tail;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, string? @cooked, string @raw, bool @tail)
+    {
+        ResetSpan(start, end);
+        Cooked = @cooked;
+        Raw = @raw;
+        Tail = @tail;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TemplateElement;
 
     /// <summary>The template value, or <see langword="null"/> when an escape is invalid (allowed only in tagged templates).</summary>
-    public string? Cooked { get; }
+    public string? Cooked { get; private set; }
 
     /// <summary>The raw template value with line endings normalised to LF.</summary>
-    public string Raw { get; }
+    public string Raw { get; private set; }
 
     /// <summary>True for the last chunk.</summary>
-    public bool Tail { get; }
+    public bool Tail { get; private set; }
 }
 
 /// <summary>A template literal.</summary>
@@ -319,14 +384,22 @@ public sealed class TemplateLiteral : Expression
         Expressions = @expressions;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<TemplateElement> @quasis, IReadOnlyList<Expression> @expressions)
+    {
+        ResetSpan(start, end);
+        Quasis = @quasis;
+        Expressions = @expressions;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TemplateLiteral;
 
     /// <summary>The literal chunks; one more than <see cref="Expressions"/>.</summary>
-    public IReadOnlyList<TemplateElement> Quasis { get; }
+    public IReadOnlyList<TemplateElement> Quasis { get; private set; }
 
     /// <summary>The substitutions.</summary>
-    public IReadOnlyList<Expression> Expressions { get; }
+    public IReadOnlyList<Expression> Expressions { get; private set; }
 }
 
 /// <summary>A tagged template call.</summary>
@@ -339,14 +412,22 @@ public sealed class TaggedTemplate : Expression
         Quasi = @quasi;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @tag, TemplateLiteral @quasi)
+    {
+        ResetSpan(start, end);
+        Tag = @tag;
+        Quasi = @quasi;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TaggedTemplate;
 
     /// <summary>The tag expression.</summary>
-    public Expression Tag { get; }
+    public Expression Tag { get; private set; }
 
     /// <summary>The template.</summary>
-    public TemplateLiteral Quasi { get; }
+    public TemplateLiteral Quasi { get; private set; }
 }
 
 /// <summary>The <c>this</c> keyword.</summary>
@@ -355,6 +436,12 @@ public sealed class ThisExpression : Expression
     internal ThisExpression(int start, int end)
         : base(start, end)
     {
+    }
+
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end)
+    {
+        ResetSpan(start, end);
     }
 
     /// <inheritdoc/>
@@ -367,6 +454,12 @@ public sealed class SuperExpression : Expression
     internal SuperExpression(int start, int end)
         : base(start, end)
     {
+    }
+
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end)
+    {
+        ResetSpan(start, end);
     }
 
     /// <inheritdoc/>
@@ -382,11 +475,18 @@ public sealed class ArrayLiteral : Expression
         Elements = @elements;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Node?> @elements)
+    {
+        ResetSpan(start, end);
+        Elements = @elements;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ArrayLiteral;
 
     /// <summary>Expressions or <see cref="SpreadElement"/>; <see langword="null"/> for a hole.</summary>
-    public IReadOnlyList<Node?> Elements { get; }
+    public IReadOnlyList<Node?> Elements { get; private set; }
 }
 
 /// <summary>An object literal.</summary>
@@ -398,11 +498,18 @@ public sealed class ObjectLiteral : Expression
         Properties = @properties;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Node> @properties)
+    {
+        ResetSpan(start, end);
+        Properties = @properties;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ObjectLiteral;
 
     /// <summary><see cref="Property"/> and <see cref="SpreadElement"/> nodes.</summary>
-    public IReadOnlyList<Node> Properties { get; }
+    public IReadOnlyList<Node> Properties { get; private set; }
 }
 
 /// <summary>A property of an object literal or object pattern.</summary>
@@ -418,23 +525,34 @@ public sealed class Property : Node
         Shorthand = @shorthand;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, PropertyKind @propertyKind, Node @key, bool @computed, Node @value, bool @shorthand)
+    {
+        ResetSpan(start, end);
+        PropertyKind = @propertyKind;
+        Key = @key;
+        Computed = @computed;
+        Value = @value;
+        Shorthand = @shorthand;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.Property;
 
     /// <summary>Plain, accessor or method.</summary>
-    public PropertyKind PropertyKind { get; }
+    public PropertyKind PropertyKind { get; private set; }
 
     /// <summary>An <see cref="Identifier"/> (name), literal, or when <see cref="Computed"/> any expression.</summary>
-    public Node Key { get; }
+    public Node Key { get; private set; }
 
     /// <summary>True for <c>[expr]</c> keys.</summary>
-    public bool Computed { get; }
+    public bool Computed { get; private set; }
 
     /// <summary>The value expression, a <see cref="FunctionNode"/> for methods and accessors, or a pattern in an object pattern.</summary>
-    public Node Value { get; }
+    public Node Value { get; private set; }
 
     /// <summary>True for <c>{ a }</c> and <c>{ a = 1 }</c>.</summary>
-    public bool Shorthand { get; }
+    public bool Shorthand { get; private set; }
 }
 
 /// <summary>Any function: declaration, expression, arrow, method, accessor or constructor.</summary>
@@ -458,53 +576,74 @@ public sealed class FunctionNode : Expression
         HasDirectEval = @hasDirectEval;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Identifier? @id, IReadOnlyList<Node> @params, Node @body, bool @isAsync, bool @isGenerator, bool @isArrow, FunctionFlavor @flavor, bool @isStrict, bool @hasSimpleParameterList, Scope @scope, bool @usesArguments, bool @usesThis, bool @hasDirectEval)
+    {
+        ResetSpan(start, end);
+        Id = @id;
+        Params = @params;
+        Body = @body;
+        IsAsync = @isAsync;
+        IsGenerator = @isGenerator;
+        IsArrow = @isArrow;
+        Flavor = @flavor;
+        IsStrict = @isStrict;
+        HasSimpleParameterList = @hasSimpleParameterList;
+        Scope = @scope;
+        UsesArguments = @usesArguments;
+        UsesThis = @usesThis;
+        HasDirectEval = @hasDirectEval;
+        HostData = null;
+        Lazy = null;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.FunctionNode;
 
     /// <summary>The name, or <see langword="null"/>.</summary>
-    public Identifier? Id { get; }
+    public Identifier? Id { get; private set; }
 
     /// <summary>Binding patterns: <see cref="Identifier"/>, <see cref="ArrayPattern"/>, <see cref="ObjectPattern"/>, <see cref="AssignmentPattern"/> and a final <see cref="RestElement"/>.</summary>
-    public IReadOnlyList<Node> Params { get; }
+    public IReadOnlyList<Node> Params { get; private set; }
 
     /// <summary>A <see cref="BlockStatement"/>, or an expression for a concise arrow body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 
     /// <summary>True for <c>async</c> functions.</summary>
-    public bool IsAsync { get; }
+    public bool IsAsync { get; private set; }
 
     /// <summary>True for generators.</summary>
-    public bool IsGenerator { get; }
+    public bool IsGenerator { get; private set; }
 
     /// <summary>True for arrow functions.</summary>
-    public bool IsArrow { get; }
+    public bool IsArrow { get; private set; }
 
     /// <summary>Where the function appears.</summary>
-    public FunctionFlavor Flavor { get; }
+    public FunctionFlavor Flavor { get; private set; }
 
     /// <summary>True when the body is strict mode code.</summary>
-    public bool IsStrict { get; }
+    public bool IsStrict { get; private set; }
 
     /// <summary>True when every parameter is a plain identifier (ECMA-262 15.1.1 IsSimpleParameterList).</summary>
-    public bool HasSimpleParameterList { get; }
+    public bool HasSimpleParameterList { get; private set; }
 
     /// <summary>The function scope: parameters, body-level declarations, flags.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; }
 
     /// <summary>The body (or a nested arrow) refers to <c>arguments</c>.</summary>
-    public bool UsesArguments { get; }
+    public bool UsesArguments { get; private set; }
 
     /// <summary>The body (or a nested arrow) uses <c>this</c>, <c>super</c> or <c>new.target</c>.</summary>
-    public bool UsesThis { get; }
+    public bool UsesThis { get; private set; }
 
     /// <summary>The body (or a nested arrow) contains a direct <c>eval</c> call.</summary>
-    public bool HasDirectEval { get; }
+    public bool HasDirectEval { get; private set; }
 
     /// <summary>An opaque value the host attached when it built the function (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the function values this node creates. A class constructor reports the value of its class instead.</summary>
     public object? HostData { get; internal set; }
 
     /// <summary>Set when the parser left the body out, to be parsed again at the first call.</summary>
-    internal LazyBody? Lazy { get; init; }
+    internal LazyBody? Lazy { get; set; }
 }
 
 /// <summary>A class declaration or expression body.</summary>
@@ -519,20 +658,31 @@ public sealed class ClassNode : Expression
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Identifier? @id, Expression? @superClass, IReadOnlyList<Node> @members, Scope @scope)
+    {
+        ResetSpan(start, end);
+        Id = @id;
+        SuperClass = @superClass;
+        Members = @members;
+        Scope = @scope;
+        HostData = null;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ClassNode;
 
     /// <summary>The class name, or <see langword="null"/>.</summary>
-    public Identifier? Id { get; }
+    public Identifier? Id { get; private set; }
 
     /// <summary>The <c>extends</c> expression.</summary>
-    public Expression? SuperClass { get; }
+    public Expression? SuperClass { get; private set; }
 
     /// <summary><see cref="MethodDefinition"/>, <see cref="PropertyDefinition"/> and <see cref="StaticBlock"/> nodes.</summary>
-    public IReadOnlyList<Node> Members { get; }
+    public IReadOnlyList<Node> Members { get; private set; }
 
     /// <summary>The class scope: the inner name binding and the private names.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; }
 
     /// <summary>An opaque value the host attached when it built the class (null for parsed code); <c>JsRealm.TryGetHostData</c> reads it from the class constructor.</summary>
     public object? HostData { get; internal set; }
@@ -551,23 +701,34 @@ public sealed class MethodDefinition : Node
         Value = @value;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, ClassMemberKind @memberKind, Node @key, bool @computed, bool @isStatic, FunctionNode @value)
+    {
+        ResetSpan(start, end);
+        MemberKind = @memberKind;
+        Key = @key;
+        Computed = @computed;
+        IsStatic = @isStatic;
+        Value = @value;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.MethodDefinition;
 
     /// <summary>Method, getter, setter or constructor.</summary>
-    public ClassMemberKind MemberKind { get; }
+    public ClassMemberKind MemberKind { get; private set; }
 
     /// <summary>The key: identifier, literal, <see cref="PrivateIdentifier"/> or computed expression.</summary>
-    public Node Key { get; }
+    public Node Key { get; private set; }
 
     /// <summary>True for <c>[expr]</c> keys.</summary>
-    public bool Computed { get; }
+    public bool Computed { get; private set; }
 
     /// <summary>True for <c>static</c> members.</summary>
-    public bool IsStatic { get; }
+    public bool IsStatic { get; private set; }
 
     /// <summary>The function.</summary>
-    public FunctionNode Value { get; }
+    public FunctionNode Value { get; private set; }
 }
 
 /// <summary>A class field.</summary>
@@ -583,23 +744,35 @@ public sealed class PropertyDefinition : Node
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @key, bool @computed, bool @isStatic, Expression? @value, Scope? @scope)
+    {
+        ResetSpan(start, end);
+        Key = @key;
+        Computed = @computed;
+        IsStatic = @isStatic;
+        Value = @value;
+        Scope = @scope;
+        HostData = null;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.PropertyDefinition;
 
     /// <summary>The key: identifier, literal, <see cref="PrivateIdentifier"/> or computed expression.</summary>
-    public Node Key { get; }
+    public Node Key { get; private set; }
 
     /// <summary>True for <c>[expr]</c> keys.</summary>
-    public bool Computed { get; }
+    public bool Computed { get; private set; }
 
     /// <summary>True for <c>static</c> fields.</summary>
-    public bool IsStatic { get; }
+    public bool IsStatic { get; private set; }
 
     /// <summary>The initializer, evaluated as the body of a method with <c>this</c> bound to the instance (or the class when static).</summary>
-    public Expression? Value { get; }
+    public Expression? Value { get; private set; }
 
     /// <summary>The scope the initializer runs in.</summary>
-    public Scope? Scope { get; }
+    public Scope? Scope { get; private set; }
 
     /// <summary>An opaque value the host attached when it built the field (null for parsed code); <c>JsRealm.TryGetClassMembers</c> reports it with the field.</summary>
     public object? HostData { get; internal set; }
@@ -615,14 +788,22 @@ public sealed class StaticBlock : Node
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Node> @body, Scope @scope)
+    {
+        ResetSpan(start, end);
+        Body = @body;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.StaticBlock;
 
     /// <summary>The statements.</summary>
-    public IReadOnlyList<Node> Body { get; }
+    public IReadOnlyList<Node> Body { get; private set; }
 
     /// <summary>The block scope; it behaves as a method body.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; }
 }
 
 /// <summary>A prefix operator expression other than <c>++</c> and <c>--</c>.</summary>
@@ -635,14 +816,22 @@ public sealed class UnaryExpression : Expression
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, UnaryOp @operator, Expression @argument)
+    {
+        ResetSpan(start, end);
+        Operator = @operator;
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.UnaryExpression;
 
     /// <summary>The operator.</summary>
-    public UnaryOp Operator { get; }
+    public UnaryOp Operator { get; private set; }
 
     /// <summary>The operand.</summary>
-    public Expression Argument { get; }
+    public Expression Argument { get; private set; }
 }
 
 /// <summary>An increment or decrement.</summary>
@@ -656,17 +845,26 @@ public sealed class UpdateExpression : Expression
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, bool @isIncrement, bool @isPrefix, Expression @argument)
+    {
+        ResetSpan(start, end);
+        IsIncrement = @isIncrement;
+        IsPrefix = @isPrefix;
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.UpdateExpression;
 
     /// <summary>True for <c>++</c>, false for <c>--</c>.</summary>
-    public bool IsIncrement { get; }
+    public bool IsIncrement { get; private set; }
 
     /// <summary>True for the prefix form.</summary>
-    public bool IsPrefix { get; }
+    public bool IsPrefix { get; private set; }
 
     /// <summary>The operand: an identifier or member expression.</summary>
-    public Expression Argument { get; }
+    public Expression Argument { get; private set; }
 }
 
 /// <summary>A binary operator expression (not logical).</summary>
@@ -680,17 +878,26 @@ public sealed class BinaryExpression : Expression
         Right = @right;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, BinaryOp @operator, Node @left, Expression @right)
+    {
+        ResetSpan(start, end);
+        Operator = @operator;
+        Left = @left;
+        Right = @right;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BinaryExpression;
 
     /// <summary>The operator.</summary>
-    public BinaryOp Operator { get; }
+    public BinaryOp Operator { get; private set; }
 
     /// <summary>The left operand; a <see cref="PrivateIdentifier"/> for <c>#x in obj</c>.</summary>
-    public Node Left { get; }
+    public Node Left { get; private set; }
 
     /// <summary>The right operand.</summary>
-    public Expression Right { get; }
+    public Expression Right { get; private set; }
 }
 
 /// <summary>A short-circuit expression.</summary>
@@ -704,17 +911,26 @@ public sealed class LogicalExpression : Expression
         Right = @right;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, LogicalOp @operator, Expression @left, Expression @right)
+    {
+        ResetSpan(start, end);
+        Operator = @operator;
+        Left = @left;
+        Right = @right;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.LogicalExpression;
 
     /// <summary>The operator.</summary>
-    public LogicalOp Operator { get; }
+    public LogicalOp Operator { get; private set; }
 
     /// <summary>The left operand.</summary>
-    public Expression Left { get; }
+    public Expression Left { get; private set; }
 
     /// <summary>The right operand.</summary>
-    public Expression Right { get; }
+    public Expression Right { get; private set; }
 }
 
 /// <summary>An assignment.</summary>
@@ -728,17 +944,26 @@ public sealed class AssignmentExpression : Expression
         Right = @right;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, AssignOp @operator, Node @left, Expression @right)
+    {
+        ResetSpan(start, end);
+        Operator = @operator;
+        Left = @left;
+        Right = @right;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.AssignmentExpression;
 
     /// <summary>The operator.</summary>
-    public AssignOp Operator { get; }
+    public AssignOp Operator { get; private set; }
 
     /// <summary>The target: identifier, member expression, or for <c>=</c> an <see cref="ArrayPattern"/> or <see cref="ObjectPattern"/>.</summary>
-    public Node Left { get; }
+    public Node Left { get; private set; }
 
     /// <summary>The assigned value.</summary>
-    public Expression Right { get; }
+    public Expression Right { get; private set; }
 }
 
 /// <summary>The <c>?:</c> operator.</summary>
@@ -752,17 +977,26 @@ public sealed class ConditionalExpression : Expression
         Alternate = @alternate;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @test, Expression @consequent, Expression @alternate)
+    {
+        ResetSpan(start, end);
+        Test = @test;
+        Consequent = @consequent;
+        Alternate = @alternate;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ConditionalExpression;
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; }
+    public Expression Test { get; private set; }
 
     /// <summary>The value when true.</summary>
-    public Expression Consequent { get; }
+    public Expression Consequent { get; private set; }
 
     /// <summary>The value when false.</summary>
-    public Expression Alternate { get; }
+    public Expression Alternate { get; private set; }
 }
 
 /// <summary>A function call.</summary>
@@ -777,20 +1011,30 @@ public sealed class CallExpression : Expression
         IsDirectEvalCandidate = @isDirectEvalCandidate;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @callee, IReadOnlyList<Node> @arguments, bool @isOptional, bool @isDirectEvalCandidate)
+    {
+        ResetSpan(start, end);
+        Callee = @callee;
+        Arguments = @arguments;
+        IsOptional = @isOptional;
+        IsDirectEvalCandidate = @isDirectEvalCandidate;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.CallExpression;
 
     /// <summary>The callee; a <see cref="SuperExpression"/> for <c>super(...)</c>.</summary>
-    public Expression Callee { get; }
+    public Expression Callee { get; private set; }
 
     /// <summary>Expressions and <see cref="SpreadElement"/> nodes.</summary>
-    public IReadOnlyList<Node> Arguments { get; }
+    public IReadOnlyList<Node> Arguments { get; private set; }
 
     /// <summary>True for <c>?.(</c>.</summary>
-    public bool IsOptional { get; }
+    public bool IsOptional { get; private set; }
 
     /// <summary>True for a call whose callee is the plain identifier <c>eval</c> (a direct eval when it resolves to the intrinsic).</summary>
-    public bool IsDirectEvalCandidate { get; }
+    public bool IsDirectEvalCandidate { get; private set; }
 }
 
 /// <summary>A <c>new</c> expression.</summary>
@@ -803,14 +1047,22 @@ public sealed class NewExpression : Expression
         Arguments = @arguments;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @callee, IReadOnlyList<Node> @arguments)
+    {
+        ResetSpan(start, end);
+        Callee = @callee;
+        Arguments = @arguments;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.NewExpression;
 
     /// <summary>The constructor expression.</summary>
-    public Expression Callee { get; }
+    public Expression Callee { get; private set; }
 
     /// <summary>Expressions and <see cref="SpreadElement"/> nodes.</summary>
-    public IReadOnlyList<Node> Arguments { get; }
+    public IReadOnlyList<Node> Arguments { get; private set; }
 }
 
 /// <summary>A property access.</summary>
@@ -825,20 +1077,30 @@ public sealed class MemberExpression : Expression
         IsOptional = @isOptional;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @object, Node @property, bool @computed, bool @isOptional)
+    {
+        ResetSpan(start, end);
+        Object = @object;
+        Property = @property;
+        Computed = @computed;
+        IsOptional = @isOptional;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.MemberExpression;
 
     /// <summary>The object; a <see cref="SuperExpression"/> for <c>super.x</c>.</summary>
-    public Expression Object { get; }
+    public Expression Object { get; private set; }
 
     /// <summary>An <see cref="Identifier"/> (the name), a <see cref="PrivateIdentifier"/>, or when <see cref="Computed"/> any expression.</summary>
-    public Node Property { get; }
+    public Node Property { get; private set; }
 
     /// <summary>True for <c>a[b]</c>.</summary>
-    public bool Computed { get; }
+    public bool Computed { get; private set; }
 
     /// <summary>True for <c>?.</c>.</summary>
-    public bool IsOptional { get; }
+    public bool IsOptional { get; private set; }
 }
 
 /// <summary>The extent of an optional chain: short-circuiting ends here.</summary>
@@ -850,11 +1112,18 @@ public sealed class ChainExpression : Expression
         Expression = @expression;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @expression)
+    {
+        ResetSpan(start, end);
+        Expression = @expression;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ChainExpression;
 
     /// <summary>The chain, whose members and calls may be optional.</summary>
-    public Expression Expression { get; }
+    public Expression Expression { get; private set; }
 }
 
 /// <summary>A comma expression.</summary>
@@ -866,11 +1135,18 @@ public sealed class SequenceExpression : Expression
         Expressions = @expressions;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Expression> @expressions)
+    {
+        ResetSpan(start, end);
+        Expressions = @expressions;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SequenceExpression;
 
     /// <summary>Two or more expressions.</summary>
-    public IReadOnlyList<Expression> Expressions { get; }
+    public IReadOnlyList<Expression> Expressions { get; private set; }
 }
 
 /// <summary>A <c>...x</c> in an array literal, call arguments or object literal.</summary>
@@ -882,11 +1158,18 @@ public sealed class SpreadElement : Node
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @argument)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SpreadElement;
 
     /// <summary>The spread operand.</summary>
-    public Expression Argument { get; }
+    public Expression Argument { get; private set; }
 }
 
 /// <summary>A <c>yield</c> expression.</summary>
@@ -899,14 +1182,22 @@ public sealed class YieldExpression : Expression
         IsDelegate = @isDelegate;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression? @argument, bool @isDelegate)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+        IsDelegate = @isDelegate;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.YieldExpression;
 
     /// <summary>The operand, or <see langword="null"/>.</summary>
-    public Expression? Argument { get; }
+    public Expression? Argument { get; private set; }
 
     /// <summary>True for <c>yield*</c>.</summary>
-    public bool IsDelegate { get; }
+    public bool IsDelegate { get; private set; }
 }
 
 /// <summary>An <c>await</c> expression.</summary>
@@ -918,11 +1209,18 @@ public sealed class AwaitExpression : Expression
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @argument)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.AwaitExpression;
 
     /// <summary>The operand.</summary>
-    public Expression Argument { get; }
+    public Expression Argument { get; private set; }
 }
 
 /// <summary><c>new.target</c> or <c>import.meta</c>.</summary>
@@ -935,14 +1233,22 @@ public sealed class MetaProperty : Expression
         Property = @property;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, string @meta, string @property)
+    {
+        ResetSpan(start, end);
+        Meta = @meta;
+        Property = @property;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.MetaProperty;
 
     /// <summary><c>new</c> or <c>import</c>.</summary>
-    public string Meta { get; }
+    public string Meta { get; private set; }
 
     /// <summary><c>target</c> or <c>meta</c>.</summary>
-    public string Property { get; }
+    public string Property { get; private set; }
 }
 
 /// <summary>A dynamic <c>import(...)</c>.</summary>
@@ -955,14 +1261,22 @@ public sealed class ImportCall : Expression
         Options = @options;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @source, Expression? @options)
+    {
+        ResetSpan(start, end);
+        Source = @source;
+        Options = @options;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportCall;
 
     /// <summary>The specifier.</summary>
-    public Expression Source { get; }
+    public Expression Source { get; private set; }
 
     /// <summary>The second argument, or <see langword="null"/>.</summary>
-    public Expression? Options { get; }
+    public Expression? Options { get; private set; }
 }
 
 /// <summary>A placeholder the recovering parser puts where an expression was expected but not found.</summary>
@@ -986,11 +1300,18 @@ public sealed class ArrayPattern : Node
         Elements = @elements;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Node?> @elements)
+    {
+        ResetSpan(start, end);
+        Elements = @elements;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ArrayPattern;
 
     /// <summary>Patterns, <see cref="AssignmentPattern"/> for defaults, a final <see cref="RestElement"/>; <see langword="null"/> for an elision.</summary>
-    public IReadOnlyList<Node?> Elements { get; }
+    public IReadOnlyList<Node?> Elements { get; private set; }
 }
 
 /// <summary>An object destructuring pattern.</summary>
@@ -1002,11 +1323,18 @@ public sealed class ObjectPattern : Node
         Properties = @properties;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Node> @properties)
+    {
+        ResetSpan(start, end);
+        Properties = @properties;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ObjectPattern;
 
     /// <summary><see cref="Property"/> nodes and a final <see cref="RestElement"/>.</summary>
-    public IReadOnlyList<Node> Properties { get; }
+    public IReadOnlyList<Node> Properties { get; private set; }
 }
 
 /// <summary>A pattern with a default value.</summary>
@@ -1019,14 +1347,22 @@ public sealed class AssignmentPattern : Node
         Right = @right;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @left, Expression @right)
+    {
+        ResetSpan(start, end);
+        Left = @left;
+        Right = @right;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.AssignmentPattern;
 
     /// <summary>The pattern.</summary>
-    public Node Left { get; }
+    public Node Left { get; private set; }
 
     /// <summary>The default.</summary>
-    public Expression Right { get; }
+    public Expression Right { get; private set; }
 }
 
 /// <summary>A rest parameter or rest element.</summary>
@@ -1038,11 +1374,18 @@ public sealed class RestElement : Node
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @argument)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.RestElement;
 
     /// <summary>The pattern collecting the rest.</summary>
-    public Node Argument { get; }
+    public Node Argument { get; private set; }
 }
 
 /// <summary>A <c>var</c>, <c>let</c>, <c>const</c>, <c>using</c> or <c>await using</c> declaration.</summary>
@@ -1055,14 +1398,22 @@ public sealed class VariableDeclaration : Statement
         Declarations = @declarations;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, VarKind @declarationKind, IReadOnlyList<VariableDeclarator> @declarations)
+    {
+        ResetSpan(start, end);
+        DeclarationKind = @declarationKind;
+        Declarations = @declarations;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.VariableDeclaration;
 
     /// <summary>The keyword.</summary>
-    public VarKind DeclarationKind { get; }
+    public VarKind DeclarationKind { get; private set; }
 
     /// <summary>The declarators.</summary>
-    public IReadOnlyList<VariableDeclarator> Declarations { get; }
+    public IReadOnlyList<VariableDeclarator> Declarations { get; private set; }
 }
 
 /// <summary>One binding of a declaration.</summary>
@@ -1075,14 +1426,22 @@ public sealed class VariableDeclarator : Node
         Init = @init;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @id, Expression? @init)
+    {
+        ResetSpan(start, end);
+        Id = @id;
+        Init = @init;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.VariableDeclarator;
 
     /// <summary>The binding pattern.</summary>
-    public Node Id { get; }
+    public Node Id { get; private set; }
 
     /// <summary>The initializer.</summary>
-    public Expression? Init { get; }
+    public Expression? Init { get; private set; }
 }
 
 /// <summary>An expression used as a statement.</summary>
@@ -1095,14 +1454,22 @@ public sealed class ExpressionStatement : Statement
         Directive = @directive;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @expression, string? @directive)
+    {
+        ResetSpan(start, end);
+        Expression = @expression;
+        Directive = @directive;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExpressionStatement;
 
     /// <summary>The expression.</summary>
-    public Expression Expression { get; }
+    public Expression Expression { get; private set; }
 
     /// <summary>For a directive prologue entry, its raw text between the quotes; otherwise <see langword="null"/>.</summary>
-    public string? Directive { get; }
+    public string? Directive { get; private set; }
 }
 
 /// <summary>A <c>{ }</c> block or function body.</summary>
@@ -1115,14 +1482,22 @@ public sealed class BlockStatement : Statement
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<Node> @body, Scope? @scope)
+    {
+        ResetSpan(start, end);
+        Body = @body;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BlockStatement;
 
     /// <summary>The statements.</summary>
-    public IReadOnlyList<Node> Body { get; }
+    public IReadOnlyList<Node> Body { get; private set; }
 
     /// <summary>The block scope; null for a function body (the function scope holds its declarations).</summary>
-    public Scope? Scope { get; }
+    public Scope? Scope { get; private set; }
 }
 
 /// <summary>A lone <c>;</c>.</summary>
@@ -1131,6 +1506,12 @@ public sealed class EmptyStatement : Statement
     internal EmptyStatement(int start, int end)
         : base(start, end)
     {
+    }
+
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end)
+    {
+        ResetSpan(start, end);
     }
 
     /// <inheritdoc/>
@@ -1148,17 +1529,26 @@ public sealed class IfStatement : Statement
         Alternate = @alternate;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @test, Node @consequent, Node? @alternate)
+    {
+        ResetSpan(start, end);
+        Test = @test;
+        Consequent = @consequent;
+        Alternate = @alternate;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.IfStatement;
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; }
+    public Expression Test { get; private set; }
 
     /// <summary>The statement run when true.</summary>
-    public Node Consequent { get; }
+    public Node Consequent { get; private set; }
 
     /// <summary>The <c>else</c> statement.</summary>
-    public Node? Alternate { get; }
+    public Node? Alternate { get; private set; }
 }
 
 /// <summary>A <c>for(;;)</c> loop.</summary>
@@ -1174,23 +1564,34 @@ public sealed class ForStatement : Statement
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node? @init, Expression? @test, Expression? @update, Node @body, Scope? @scope)
+    {
+        ResetSpan(start, end);
+        Init = @init;
+        Test = @test;
+        Update = @update;
+        Body = @body;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ForStatement;
 
     /// <summary>A declaration or expression.</summary>
-    public Node? Init { get; }
+    public Node? Init { get; private set; }
 
     /// <summary>The condition.</summary>
-    public Expression? Test { get; }
+    public Expression? Test { get; private set; }
 
     /// <summary>The update expression.</summary>
-    public Expression? Update { get; }
+    public Expression? Update { get; private set; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 
     /// <summary>The loop scope when the init is a lexical declaration.</summary>
-    public Scope? Scope { get; }
+    public Scope? Scope { get; private set; }
 }
 
 /// <summary>A <c>for-in</c> loop.</summary>
@@ -1205,20 +1606,30 @@ public sealed class ForInStatement : Statement
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @left, Expression @right, Node @body, Scope? @scope)
+    {
+        ResetSpan(start, end);
+        Left = @left;
+        Right = @right;
+        Body = @body;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ForInStatement;
 
     /// <summary>A declaration or assignment target.</summary>
-    public Node Left { get; }
+    public Node Left { get; private set; }
 
     /// <summary>The object expression.</summary>
-    public Expression Right { get; }
+    public Expression Right { get; private set; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 
     /// <summary>The loop scope when the left side is a lexical declaration.</summary>
-    public Scope? Scope { get; }
+    public Scope? Scope { get; private set; }
 }
 
 /// <summary>A <c>for-of</c> or <c>for await-of</c> loop.</summary>
@@ -1234,23 +1645,34 @@ public sealed class ForOfStatement : Statement
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @left, Expression @right, Node @body, bool @isAwait, Scope? @scope)
+    {
+        ResetSpan(start, end);
+        Left = @left;
+        Right = @right;
+        Body = @body;
+        IsAwait = @isAwait;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ForOfStatement;
 
     /// <summary>A declaration or assignment target.</summary>
-    public Node Left { get; }
+    public Node Left { get; private set; }
 
     /// <summary>The iterable expression.</summary>
-    public Expression Right { get; }
+    public Expression Right { get; private set; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 
     /// <summary>True for <c>for await</c>.</summary>
-    public bool IsAwait { get; }
+    public bool IsAwait { get; private set; }
 
     /// <summary>The loop scope when the left side is a lexical declaration.</summary>
-    public Scope? Scope { get; }
+    public Scope? Scope { get; private set; }
 }
 
 /// <summary>A <c>while</c> loop.</summary>
@@ -1263,14 +1685,22 @@ public sealed class WhileStatement : Statement
         Body = @body;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @test, Node @body)
+    {
+        ResetSpan(start, end);
+        Test = @test;
+        Body = @body;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.WhileStatement;
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; }
+    public Expression Test { get; private set; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 }
 
 /// <summary>A <c>do-while</c> loop.</summary>
@@ -1283,14 +1713,22 @@ public sealed class DoWhileStatement : Statement
         Test = @test;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @body, Expression @test)
+    {
+        ResetSpan(start, end);
+        Body = @body;
+        Test = @test;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.DoWhileStatement;
 
     /// <summary>The body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 
     /// <summary>The condition.</summary>
-    public Expression Test { get; }
+    public Expression Test { get; private set; }
 }
 
 /// <summary>A <c>return</c> statement.</summary>
@@ -1302,11 +1740,18 @@ public sealed class ReturnStatement : Statement
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression? @argument)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ReturnStatement;
 
     /// <summary>The value.</summary>
-    public Expression? Argument { get; }
+    public Expression? Argument { get; private set; }
 }
 
 /// <summary>A <c>break</c> statement.</summary>
@@ -1318,11 +1763,18 @@ public sealed class BreakStatement : Statement
         Label = @label;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Identifier? @label)
+    {
+        ResetSpan(start, end);
+        Label = @label;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.BreakStatement;
 
     /// <summary>The target label.</summary>
-    public Identifier? Label { get; }
+    public Identifier? Label { get; private set; }
 }
 
 /// <summary>A <c>continue</c> statement.</summary>
@@ -1334,11 +1786,18 @@ public sealed class ContinueStatement : Statement
         Label = @label;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Identifier? @label)
+    {
+        ResetSpan(start, end);
+        Label = @label;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ContinueStatement;
 
     /// <summary>The target label.</summary>
-    public Identifier? Label { get; }
+    public Identifier? Label { get; private set; }
 }
 
 /// <summary>A <c>throw</c> statement.</summary>
@@ -1350,11 +1809,18 @@ public sealed class ThrowStatement : Statement
         Argument = @argument;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @argument)
+    {
+        ResetSpan(start, end);
+        Argument = @argument;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ThrowStatement;
 
     /// <summary>The thrown value.</summary>
-    public Expression Argument { get; }
+    public Expression Argument { get; private set; }
 }
 
 /// <summary>A <c>try</c> statement.</summary>
@@ -1368,17 +1834,26 @@ public sealed class TryStatement : Statement
         Finalizer = @finalizer;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, BlockStatement @block, CatchClause? @handler, BlockStatement? @finalizer)
+    {
+        ResetSpan(start, end);
+        Block = @block;
+        Handler = @handler;
+        Finalizer = @finalizer;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.TryStatement;
 
     /// <summary>The protected block.</summary>
-    public BlockStatement Block { get; }
+    public BlockStatement Block { get; private set; }
 
     /// <summary>The <c>catch</c> clause.</summary>
-    public CatchClause? Handler { get; }
+    public CatchClause? Handler { get; private set; }
 
     /// <summary>The <c>finally</c> block.</summary>
-    public BlockStatement? Finalizer { get; }
+    public BlockStatement? Finalizer { get; private set; }
 }
 
 /// <summary>A <c>catch</c> clause.</summary>
@@ -1392,17 +1867,26 @@ public sealed class CatchClause : Node
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node? @param, BlockStatement @body, Scope @scope)
+    {
+        ResetSpan(start, end);
+        Param = @param;
+        Body = @body;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.CatchClause;
 
     /// <summary>The binding pattern, or <see langword="null"/> for <c>catch { }</c>.</summary>
-    public Node? Param { get; }
+    public Node? Param { get; private set; }
 
     /// <summary>The block.</summary>
-    public BlockStatement Body { get; }
+    public BlockStatement Body { get; private set; }
 
     /// <summary>The scope holding the parameter bindings.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; }
 }
 
 /// <summary>A <c>switch</c> statement.</summary>
@@ -1416,17 +1900,26 @@ public sealed class SwitchStatement : Statement
         Scope = @scope;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @discriminant, IReadOnlyList<SwitchCase> @cases, Scope @scope)
+    {
+        ResetSpan(start, end);
+        Discriminant = @discriminant;
+        Cases = @cases;
+        Scope = @scope;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SwitchStatement;
 
     /// <summary>The switched value.</summary>
-    public Expression Discriminant { get; }
+    public Expression Discriminant { get; private set; }
 
     /// <summary>The clauses.</summary>
-    public IReadOnlyList<SwitchCase> Cases { get; }
+    public IReadOnlyList<SwitchCase> Cases { get; private set; }
 
     /// <summary>The scope of the case block.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; }
 }
 
 /// <summary>A <c>case</c> or <c>default</c> clause.</summary>
@@ -1439,14 +1932,22 @@ public sealed class SwitchCase : Node
         Consequent = @consequent;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression? @test, IReadOnlyList<Node> @consequent)
+    {
+        ResetSpan(start, end);
+        Test = @test;
+        Consequent = @consequent;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.SwitchCase;
 
     /// <summary>The case value; null for <c>default</c>.</summary>
-    public Expression? Test { get; }
+    public Expression? Test { get; private set; }
 
     /// <summary>The statements.</summary>
-    public IReadOnlyList<Node> Consequent { get; }
+    public IReadOnlyList<Node> Consequent { get; private set; }
 }
 
 /// <summary>A labelled statement.</summary>
@@ -1459,14 +1960,22 @@ public sealed class LabeledStatement : Statement
         Body = @body;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Identifier @label, Node @body)
+    {
+        ResetSpan(start, end);
+        Label = @label;
+        Body = @body;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.LabeledStatement;
 
     /// <summary>The label.</summary>
-    public Identifier Label { get; }
+    public Identifier Label { get; private set; }
 
     /// <summary>The statement.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 }
 
 /// <summary>A <c>with</c> statement.</summary>
@@ -1479,14 +1988,22 @@ public sealed class WithStatement : Statement
         Body = @body;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Expression @object, Node @body)
+    {
+        ResetSpan(start, end);
+        Object = @object;
+        Body = @body;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.WithStatement;
 
     /// <summary>The object.</summary>
-    public Expression Object { get; }
+    public Expression Object { get; private set; }
 
     /// <summary>The body.</summary>
-    public Node Body { get; }
+    public Node Body { get; private set; }
 }
 
 /// <summary>A <c>debugger</c> statement.</summary>
@@ -1495,6 +2012,12 @@ public sealed class DebuggerStatement : Statement
     internal DebuggerStatement(int start, int end)
         : base(start, end)
     {
+    }
+
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end)
+    {
+        ResetSpan(start, end);
     }
 
     /// <inheritdoc/>
@@ -1511,11 +2034,19 @@ public sealed class FunctionDeclaration : Statement
         IsAnnexBHoisted = @isAnnexBHoisted;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, FunctionNode @function, bool @isAnnexBHoisted)
+    {
+        ResetSpan(start, end);
+        Function = @function;
+        IsAnnexBHoisted = @isAnnexBHoisted;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.FunctionDeclaration;
 
     /// <summary>The function.</summary>
-    public FunctionNode Function { get; }
+    public FunctionNode Function { get; private set; }
 
     /// <summary>True when the declaration is in a block of sloppy code and also creates a function-level <c>var</c> binding (ECMA-262 B.3.2.1).</summary>
     public bool IsAnnexBHoisted { get; internal set; }
@@ -1530,11 +2061,18 @@ public sealed class ClassDeclaration : Statement
         Class = @class;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, ClassNode @class)
+    {
+        ResetSpan(start, end);
+        Class = @class;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ClassDeclaration;
 
     /// <summary>The class.</summary>
-    public ClassNode Class { get; }
+    public ClassNode Class { get; private set; }
 }
 
 /// <summary>A placeholder for source the recovering parser skipped.</summary>
@@ -1560,17 +2098,26 @@ public sealed class ImportDeclaration : Statement
         Attributes = @attributes;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, IReadOnlyList<ImportSpecifier> @specifiers, StringLiteral @source, IReadOnlyList<ImportAttribute> @attributes)
+    {
+        ResetSpan(start, end);
+        Specifiers = @specifiers;
+        Source = @source;
+        Attributes = @attributes;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportDeclaration;
 
     /// <summary>The imported bindings; empty for <c>import "m"</c>.</summary>
-    public IReadOnlyList<ImportSpecifier> Specifiers { get; }
+    public IReadOnlyList<ImportSpecifier> Specifiers { get; private set; }
 
     /// <summary>The module specifier.</summary>
-    public StringLiteral Source { get; }
+    public StringLiteral Source { get; private set; }
 
     /// <summary>The <c>with</c> attributes.</summary>
-    public IReadOnlyList<ImportAttribute> Attributes { get; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; private set; }
 }
 
 /// <summary>One imported binding.</summary>
@@ -1584,17 +2131,26 @@ public sealed class ImportSpecifier : Node
         Local = @local;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, ImportSpecifierKind @specifierKind, Node? @imported, Identifier @local)
+    {
+        ResetSpan(start, end);
+        SpecifierKind = @specifierKind;
+        Imported = @imported;
+        Local = @local;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportSpecifier;
 
     /// <summary>Named, default or namespace.</summary>
-    public ImportSpecifierKind SpecifierKind { get; }
+    public ImportSpecifierKind SpecifierKind { get; private set; }
 
     /// <summary>For a named import the exported name (<see cref="Identifier"/> or <see cref="StringLiteral"/>); otherwise null.</summary>
-    public Node? Imported { get; }
+    public Node? Imported { get; private set; }
 
     /// <summary>The local binding.</summary>
-    public Identifier Local { get; }
+    public Identifier Local { get; private set; }
 }
 
 /// <summary>A <c>with { key: "value" }</c> entry.</summary>
@@ -1607,14 +2163,22 @@ public sealed class ImportAttribute : Node
         Value = @value;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @key, StringLiteral @value)
+    {
+        ResetSpan(start, end);
+        Key = @key;
+        Value = @value;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ImportAttribute;
 
     /// <summary>An <see cref="Identifier"/> or <see cref="StringLiteral"/>.</summary>
-    public Node Key { get; }
+    public Node Key { get; private set; }
 
     /// <summary>The value.</summary>
-    public StringLiteral Value { get; }
+    public StringLiteral Value { get; private set; }
 }
 
 /// <summary>An <c>export</c> of a declaration or a list of names.</summary>
@@ -1629,20 +2193,30 @@ public sealed class ExportNamedDeclaration : Statement
         Attributes = @attributes;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node? @declaration, IReadOnlyList<ExportSpecifier> @specifiers, StringLiteral? @source, IReadOnlyList<ImportAttribute> @attributes)
+    {
+        ResetSpan(start, end);
+        Declaration = @declaration;
+        Specifiers = @specifiers;
+        Source = @source;
+        Attributes = @attributes;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportNamedDeclaration;
 
     /// <summary>The exported declaration, or null for an export list.</summary>
-    public Node? Declaration { get; }
+    public Node? Declaration { get; private set; }
 
     /// <summary>The listed names.</summary>
-    public IReadOnlyList<ExportSpecifier> Specifiers { get; }
+    public IReadOnlyList<ExportSpecifier> Specifiers { get; private set; }
 
     /// <summary>The module re-exported from.</summary>
-    public StringLiteral? Source { get; }
+    public StringLiteral? Source { get; private set; }
 
     /// <summary>The <c>with</c> attributes.</summary>
-    public IReadOnlyList<ImportAttribute> Attributes { get; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; private set; }
 }
 
 /// <summary>One name in an export list.</summary>
@@ -1655,14 +2229,22 @@ public sealed class ExportSpecifier : Node
         Exported = @exported;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @local, Node @exported)
+    {
+        ResetSpan(start, end);
+        Local = @local;
+        Exported = @exported;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportSpecifier;
 
     /// <summary>The local (or, with a source, the imported) name: <see cref="Identifier"/> or <see cref="StringLiteral"/>.</summary>
-    public Node Local { get; }
+    public Node Local { get; private set; }
 
     /// <summary>The exported name: <see cref="Identifier"/> or <see cref="StringLiteral"/>.</summary>
-    public Node Exported { get; }
+    public Node Exported { get; private set; }
 }
 
 /// <summary>An <c>export default</c>.</summary>
@@ -1674,11 +2256,18 @@ public sealed class ExportDefaultDeclaration : Statement
         Declaration = @declaration;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node @declaration)
+    {
+        ResetSpan(start, end);
+        Declaration = @declaration;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportDefaultDeclaration;
 
     /// <summary>A <see cref="FunctionDeclaration"/>, <see cref="ClassDeclaration"/> or an expression.</summary>
-    public Node Declaration { get; }
+    public Node Declaration { get; private set; }
 }
 
 /// <summary>An <c>export * from</c>.</summary>
@@ -1692,17 +2281,26 @@ public sealed class ExportAllDeclaration : Statement
         Attributes = @attributes;
     }
 
+    /// <summary>Makes a discarded node over, as the constructor would; only <see cref="NodePool"/> may call it.</summary>
+    internal void Reset(int start, int end, Node? @exported, StringLiteral @source, IReadOnlyList<ImportAttribute> @attributes)
+    {
+        ResetSpan(start, end);
+        Exported = @exported;
+        Source = @source;
+        Attributes = @attributes;
+    }
+
     /// <inheritdoc/>
     public override NodeKind Kind => NodeKind.ExportAllDeclaration;
 
     /// <summary>The namespace name for <c>export * as x</c>; otherwise null.</summary>
-    public Node? Exported { get; }
+    public Node? Exported { get; private set; }
 
     /// <summary>The module.</summary>
-    public StringLiteral Source { get; }
+    public StringLiteral Source { get; private set; }
 
     /// <summary>The <c>with</c> attributes.</summary>
-    public IReadOnlyList<ImportAttribute> Attributes { get; }
+    public IReadOnlyList<ImportAttribute> Attributes { get; private set; }
 }
 
 /// <summary>A parsed script, module or eval body.</summary>

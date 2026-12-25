@@ -4,8 +4,62 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **A host can charge its own work and memory to a script's budget.** `ScriptEngine.ChargeSteps`, `ChargeMemory` and `ReleaseMemory` count against the current budget's limits, and `JsRealm.NewArrayBuffer(bytes, charge: false)` adopts an array the host has already charged. Recorded runs replay (record log event 45 and settlement outcome 10, additive). A resource limit reached inside a host method that returns a task ends the run, before or after an `await`; script can no longer catch it as a rejection.
+- **A host that keeps wrappers itself can skip the realm's wrapper table.** `JsInterface.NewObject(target, newTarget, remember: false)` creates a platform object the realm does not remember, which costs less time and memory per object. The host then keeps one object per target and realm (see *Keeping wrappers yourself* in docs/host-api.md).
+- **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
+
+### Changed
+
+- Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
+  limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
+  charges and replays are as before.
+- **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
+- **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
+- **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
+- **Promises make less garbage.** The resolving functions of a promise share one small object instead of closures of their own, and resolving a promise with a value that is no thenable allocates nothing.
+- **Recordings from 1.6.0 that ended at the allocation limit can replay past it.** The same script now allocates less, so it may finish where it used to be stopped; the replay reports that as a divergence.
+- **Loading a large script allocates far less.** The parser uses the same objects again for each function body it only checks, a large function passed to a call (as module loaders are given) is read once, expression nodes are smaller, and compiling no longer copies large buffers or makes caches for code that never runs. On the scripts of two recorded page loads, parsing and compiling allocate about 45% and 55% less. A function of 64K characters or more passed to a call keeps its tree even if it is never called. Error reports are unchanged.
+- **Less garbage and less kept per function.** Plain functions share their `length` and `name` values until one changes, the walk over an object a host returns reuses its collections, and compiled regular expressions share the sets for single characters.
+- **Reading a character of a string that is being built no longer copies it.** A loop that appends and reads by index or `charCodeAt` allocates a small fraction of what it did. Limits are reached at the same point as before.
+- **Syntax errors in minified code allocate far less.** Explaining one no longer copies the line it is on, which there is the whole file. Reports are unchanged.
+- **Spread, rest, `Object.assign`, `join` and new collections allocate less.**
+- **A property read or write at a place that sees a few object shapes costs about what one shape does** (four shapes: about a quarter less than before).
+- **A named getter of a legacy platform object is no longer called for a name the object or its prototype chain plainly has** (`collection.length`, `.item`), so such a read does not search the collection. A proxy or another object that answers for itself on the chain keeps the earlier order.
+- **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
+- **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.
+- **Closures, environments, Maps and Sets take less memory.**
+- **Objects, arrays, functions and small maps and sets take less memory.**
+- **Typed array elements are read and written faster**: about 1.7 times as fast in a loop of reads, 1.3 times in a loop of writes.
+- **Small arrays filled out of order are many times faster.** An array that was written from the top down (`for (i = n - 1; i >= 0; --i) a[i] = ...`) kept its elements as string-keyed properties for good; with an index below 128 it now stays dense. The other side: an array with a single element at such an index takes up to 2 KB, and is billed that. Reading a hole or past the end of an array is faster too.
+- **Reading a global in compiled code costs about half** what it did, for properties of the global object.
+- **Writing a global is as cheap as reading one**, several times faster than before, for `var` and `let` bindings and for properties of the global object.
+- **Calls into hot script from .NET and from built-ins are faster** (callbacks, getters, `call`, `apply`): a compiled function is entered directly.
+- **Reading what a host object has itself, or a name it does not have, allocates nothing.** A Window's global accessors, `window.name` through the window proxy and expandos on platform objects cost about 100 bytes a read before.
+- **A Window's attributes are read several times faster**, as global names (`document`) and through `window`.
+- **Interface members of objects with named properties** (`HTMLCollection`, forms, documents) are found through the member cache once the object has said it does not have the name.
+- **Releasing a realm no longer replaces every inline cache.** They are emptied where they are, so a release makes no garbage per property site.
+- **Loading a large script keeps much less.** Function bodies from 64 characters (before: 128) wait for their first call, and so do those in text given to the `Function` constructors, which also reads that text once instead of twice.
+- **Syntax trees count against the record log's size limit.** The source of each distinct tree the log keeps counts (2 bytes per character, in a budget of its own of `MaxBytes`), so a long-running host that keeps building new trees no longer holds them all; past it the run can no longer be replayed.
+
 ### Fixed
 
+- **A function whose `prototype` could not be made for lack of memory is no longer broken for good.** After a memory limit, every later use of that function's `prototype` on the same engine failed with an internal error (also in 1.5.0 and 1.6.0).
+- **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
+- **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**
+- **Writing `-0` as a string key of a typed array (`a["-0"] = 1`) no longer stores into element 0**; the key names no element (ECMA-262 10.4.5).
+- **Script can no longer detach a buffer that has a detach key** (`JsRealm.SetDetachKey`): `transfer`, `transferToFixedLength` and a structured clone that lists it for transfer throw a `TypeError` and leave it attached.
+- **An arrow function no longer keeps the call that created it in memory.** The call's arguments and temporary values are freed even while the arrow lives. Scripts that create many closures allocate less, and are billed less against `MaxAllocatedBytes`.
+- A tagged template's array no longer stays in memory after the code that made it is gone.
+- TypeScript checker: a `catch` block keeps what was known about everything its `try` block does not assign.
+- TypeScript checker: destructuring a union of tuples gives each name the type at its own position, not anything in any member.
+- TypeScript checker: spreading a value with an index signature keeps the signature (`{ ...record }` is no longer `{}`).
+- TypeScript checker: a type parameter is inferred through a mapped type that wraps each property (`{ [K in keyof T]: Box<T[K]> }`).
+- TypeScript checker: `as`, `===` and `switch` accept a value of an unbounded type parameter, or `d[k]` with a generic key, against any concrete type.
+- TypeScript checker: the type expected of a generic call reaches a generic call written as its argument when that type is a function (`sort(people, then(by("age")))`).
+- TypeScript checker: no false TS7022 when a function with a written return type calls, from a callback inside it, the variable being initialized.
+- **A long-lived `TypeUniverse` lets go of types nobody refers to.** A server that checked new versions of its modules in one universe kept every old version in memory. Types made of checked code are now held weakly: once nothing refers to an old version, its types and checked program are collected. No call is needed. While anything holds a type, it stays the one type for that shape.
 - **Long numbers in text no longer take quadratic time.** `BigInt()` and comparing a string with a BigInt take linear time for hex,
   octal and binary and far less than before for decimal; BigInt literals in `eval` code, which no limit could stop (1 million hex digits
   took over a minute), are now fast and end at the wall clock, a cancellation or `Terminate`. `Number()` of a BigInt above 2^100064 and
@@ -14,9 +68,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Formatting a number of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
   half a minute that `Terminate` could not end. It now takes a few seconds for a million bits, the text is charged by its length, and
   every limit ends it.
-- Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
-  limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
-  charges and replays are as before.
 - `ScriptEngine.Replay` threw an `InvalidOperationException` for some replays that went a different way from their recording; it
   reports them in `ReplayResult.Divergence`.
 
@@ -34,7 +85,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   this one). Update if you check source you did not write.
   - Short declarations of types that expand without end or contain themselves did it on a thread of any size, and a cancellation did not
     stop them. They now end in an error (such as `TS2589` or `TS2456`), and a cancellation or
-    deadline stops the check. Some short declarations still take minutes: set a deadline.
+    deadline stops the check. Constructed source can still take minutes, and up to about 2 GB of memory, without a deadline: set one for source you did not write.
   - Long chains of declarations that name each other (type aliases, interfaces, classes) did it from a few hundred on a thread with 1 MiB
     of stack and a few thousand on 8 MiB. They are now checked, or end in an error (`OETS0003`) where the thread has no room.
 - **A check stopped by a limit could leave half-made types behind** for later checks on the same `TypeUniverse`.
@@ -44,6 +95,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `NotSupportedException`, lowering a `LoweringException`, `ToString` of a type, signature or member prints `...`, and `TypeSymbol`
   documents what reading its parts can throw.
 - Some declarations reported an internal error (`OETS0005`) where `TS2502` or `TS2589` belongs.
+- A rare assignment to an inherited property made `Evaluate` throw an internal .NET exception, which script could not catch. It now sets
+  the property.
 - `Intl.NumberFormat` with scientific or engineering notation picks unit and currency names by the whole value: `1E4 bits`, not `1E4 bit`.
 
 ### Added
@@ -72,6 +125,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - A property lookup over 100 nested steps (51 type parameters chained with `&`) is `TS2589`.
   - `JsonSchema` refuses types nested more than 200 deep with a `NotSupportedException`. The name shown for an alias instance is cut at
     500 characters.
+- **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
+  can be reported as `TS2322` although it is correct.
 - A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
   untrusted source.
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.

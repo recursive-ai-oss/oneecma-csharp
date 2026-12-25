@@ -1149,10 +1149,13 @@ internal sealed partial class ModuleChecker
                         Store.InferFrom(expected, sig.ReturnType, ictx, contra: false);
                     }
 
+                    // a function type expected of the result says what its parameters are, which is a hint like any other
                     for (int i = 0; i < ictx.Candidates.Length; i++)
                     {
                         ictx.ReturnCands[i].AddRange(ictx.Candidates[i]);
+                        ictx.ReturnCands[i].AddRange(ictx.Contra[i]);
                         ictx.Candidates[i].Clear();
+                        ictx.Contra[i].Clear();
                     }
                 }
 

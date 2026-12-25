@@ -9,7 +9,11 @@ internal sealed class JsArray : JsObject
     internal JsValue[]? Dense;
     internal int Count;
     internal uint Length;
-    internal bool LengthWritable = true;
+    internal bool LengthWritable
+    {
+        get => !LengthFrozen;
+        set => LengthFrozen = !value;
+    }
 
     /// <summary>An empty array with a ready-made shape (the array prototype of a host-defined realm, whose properties are created on demand).</summary>
     internal JsArray(Shape shape)
@@ -37,6 +41,13 @@ internal sealed class JsArray : JsObject
 
     /// <summary>Largest element count a .NET array can hold; a bigger request is an invalid array length.</summary>
     internal const int MaxDenseCapacity = 0x7FFFFFC7;
+
+    /// <summary>
+    /// An array stays dense for any index below this, however its elements are filled: programs that compute often fill a small array
+    /// from the top, and as string-keyed properties every later access would cost many times more. The most one write can reserve is
+    /// this many elements, 2 KB.
+    /// </summary>
+    private const uint AlwaysDense = 128;
 
     /// <summary>
     /// Reallocates the dense store to hold <paramref name="capacity"/> elements. The new size is charged to the allocation budget
@@ -221,10 +232,11 @@ internal sealed class JsArray : JsObject
                 if (Dense is not null)
                 {
                     bool plain = !desc.IsAccessor && (!desc.HasWritable || desc.Writable) && (!desc.HasEnumerable || desc.Enumerable) && (!desc.HasConfigurable || desc.Configurable);
-                    // The dense store grows over a gap only while it stays at least about one slot in nine used, so a script writing x[2^k] cannot make it reserve gigabytes.
+                    // Beyond the small indexes, and what is reserved already, the dense store grows over a gap only while it stays at least about
+                    // one slot in nine used, so a script writing x[2^k] cannot make it reserve gigabytes.
                     bool exists = idx < (uint)Count && !Dense[idx].IsHole;
                     bool full = desc.HasValue && desc.HasWritable && desc.HasEnumerable && desc.HasConfigurable;
-                    if (plain && (exists || full) && (exists || Extensible) && (idx < (uint)Count || idx - (uint)Count <= 16u + ((uint)Count / 8u)))
+                    if (plain && (exists || full) && (exists || Extensible) && (idx < AlwaysDense || idx < (uint)Dense.Length || idx - (uint)Count <= 16u + ((uint)Count / 8u)))
                     {
                         if (exists)
                         {

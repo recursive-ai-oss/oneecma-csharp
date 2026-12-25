@@ -191,13 +191,13 @@ realm.DefineData(crypto, "getRandomValues", JsValue.FromObject(realm.NewFunction
 | Buffer state | `IsDetached`, `IsShared`, `IsResizable`, `GetBufferByteLength`, `GetMaxByteLength` (static; a view answers for its buffer) |
 | View state | `JsRealm.GetViewInfo(view)` -> `JsViewInfo`: `Buffer`, `ByteOffset`, `ByteLength`, `Length`, `ElementSize`, `Kind` (`JsTypedArrayKind?`, null for a DataView), `IsDataView`, `IsOutOfBounds`, `IsLengthTracking` |
 | Bytes | `GetBytes(obj)` (`ReadOnlySpan<byte>`), `GetWritableBytes(obj)` (`Span<byte>`), `GetWritableMemory(obj)` (`Memory<byte>`), `WriteBytes(obj, source, offset)` |
-| Make | `NewArrayBuffer(length, maxByteLength?)`, `NewArrayBuffer(byte[])` (adopts the array, no copy), `NewArrayBuffer(ReadOnlySpan<byte>, maxByteLength?)` (copies), `NewSharedArrayBuffer(length, maxByteLength?)`, `NewTypedArray(kind, buffer, byteOffset, length?)`, `NewTypedArray(kind, length)`, `NewDataView(buffer, byteOffset, byteLength?)` |
+| Make | `NewArrayBuffer(length, maxByteLength?)`, `NewArrayBuffer(byte[])` (adopts the array, no copy), `NewArrayBuffer(byte[], charge)` (the same, optionally without charging an array the host has charged itself), `NewArrayBuffer(ReadOnlySpan<byte>, maxByteLength?)` (copies), `NewSharedArrayBuffer(length, maxByteLength?)`, `NewTypedArray(kind, buffer, byteOffset, length?)`, `NewTypedArray(kind, length)`, `NewDataView(buffer, byteOffset, byteLength?)` |
 | Detach | `Detach(buffer, detachKey)`, `SetDetachKey(buffer, key)` |
 
 - **The bytes of an object.** For a buffer they are the whole block; for a typed array or DataView exactly the bytes the view covers (`[[ByteOffset]]` for `ByteLength` bytes), also for a length-tracking view over a resizable buffer. A detached buffer, and a view that is out of bounds (IsTypedArrayOutOfBounds 10.4.5.14, IsViewOutOfBounds 25.3.1.3: detached, or the resizable buffer shrank below the view's end), have no bytes: `GetBytes`, `GetWritableBytes`, `WriteBytes` throw a `JsException` (`TypeError`, which script can catch) that says which, and `GetViewInfo` reports length 0 and `IsOutOfBounds`. A value that is not a buffer source is an `ArgumentException`.
 - **No copy, short lifetime.** The span is the engine's block. A `resize`, `transfer`, `Detach` or `grow` replaces or drops it, so do not keep a span or `Memory` across anything that can run script. A SharedArrayBuffer's bytes may be written by another agent while the host reads them; nothing orders those accesses, as for any shared memory, and the engine does not log or replay what other agents write.
-- **Charging.** Every buffer made through these methods is charged to `MaxAllocatedBytes` before it is allocated, as `new ArrayBuffer(n)` is (a growable SharedArrayBuffer is charged at its maximum, a resizable ArrayBuffer at its current length and again on each resize); `NewArrayBuffer(byte[])` charges the array's length. Over the limit throws `JsLimitException`.
-- **Detaching** is DetachArrayBuffer (25.1.3.5): `byteLength` reads 0, `detached` is true, views report length 0 and methods that need their bytes throw `TypeError`. Detaching a detached buffer does nothing; detaching a SharedArrayBuffer is an `ArgumentException`. A buffer made with a detach key (`SetDetachKey`) only detaches for `Detach(buffer, sameKey)` (SameValue); otherwise a `TypeError`. A transfer for HTML's structured clone is `Detach` after the bytes have been taken.
+- **Charging.** Every buffer made through these methods is charged to `MaxAllocatedBytes` before it is allocated, as `new ArrayBuffer(n)` is (a growable SharedArrayBuffer is charged at its maximum, a resizable ArrayBuffer at its current length and again on each resize); `NewArrayBuffer(byte[])` charges the array's length, unless `charge` is false. Over the limit throws `JsLimitException`.
+- **Detaching** is DetachArrayBuffer (25.1.3.5): `byteLength` reads 0, `detached` is true, views report length 0 and methods that need their bytes throw `TypeError`. Detaching a detached buffer does nothing; detaching a SharedArrayBuffer is an `ArgumentException`. A buffer made with a detach key (`SetDetachKey`) only detaches for `Detach(buffer, sameKey)` (SameValue); otherwise a `TypeError`. Script's `transfer` and `transferToFixedLength` pass no key, so they throw a `TypeError` on such a buffer and leave it as it was. A transfer for HTML's structured clone is `Detach` after the bytes have been taken.
 - **Replay.** A replay does not run host functions, so what a host function wrote into a script's buffer has to be in the log (see `record-log.md`, "Buffer writes"). `GetWritableBytes` / `GetWritableMemory` inside a host function are logged when the function ends, as the bytes the view covers then; `WriteBytes` and `Detach` are operations and are logged wherever they are made. A host function that returns the buffer or view it was given returns that object by number in the replay. Rules for the host: take the span of the object script gave the function (not of its `.buffer`, which has no number); finish writing before the function returns (a write after that, or from a task's continuation, is not seen: use `WriteBytes`); a span taken outside any host function makes the log not replayable. A buffer the host made itself and script has not seen is private: writes to it are not logged, and a host function that returns it runs again in a replay, which rebuilds it.
 - **`[JsExport]`.** Exported members take and return `JsObject` (passed through) for buffer sources; the bytes are reached through `JsRealm` as above. The generator has no `byte[]`/`Memory<byte>` parameter type on purpose: a copy would give up the in-place semantics that make the replay rule above work, and an exported method has no realm to take a span from.
 
@@ -525,6 +525,7 @@ public override void HostLoadImportedModule(ModuleLoadRequest request)
 }
 ```
 
+- **Forgetting.** `engine.ForgetModules(ids)` (`JsRealm.ForgetModules` for another realm) drops modules from the cache, so the next import of each id asks the host again; see below.
 - **Request.** `Specifier`, `Attributes`, `ReferrerKind` (`Script` or `Module`), `ReferrerId` (the importing module's id, null for a script: the `referrerId` of `ResolveModule`), `ReferrerName` (module id, or the script's or async body's file name), `ReferrerSpan` (the specifier literal of a static import, the `import(…)` call otherwise, as offsets into the referrer's source) and `IsDynamic`.
 - **Finishing.** `Complete(HostModule)` (source text, parsed by the engine), `CompleteJson(id, json)`, `CompleteSynthetic(id, value)`, `CompleteSynthetic(id, exports)`, `CompleteSynthetic(id, realm => value)` and `CompleteSyntheticExports(id, realm => exports)`, `NotFound()`, `Fail(kind, message)`, `Fail(message)` (a `TypeError`), `Fail(JsValue)` and `Fail(Exception)` (an `Error` naming the .NET type). A second finish throws `InvalidOperationException`. The factory overloads run on the engine's thread when the request is delivered: build script objects there, never on the thread that fetched.
 - **Cache.** The engine caches records by `HostModule.Id` (and the id given to a synthetic module) per realm, so every request that resolves to one id shares one module; give the same id for the same module every time. A request that failed is not cached: asking again asks the host again.
@@ -577,6 +578,30 @@ error[SyntaxError]: The requested module './lib.js' does not provide an export n
 - `err.message` is V8's (`The requested module … does not provide an export named …`, `… contains conflicting star exports for name …`) or, for a module the host does not have, `Cannot find module '<specifier>' imported from <module id>` (`Cannot find module '<specifier>'` from a script). The suggestions come only from the exports the module has (and, for a missing module, from the modules already loaded).
 - A syntax error in a dependency is reported over the dependency's own source, with the note `imported by module <id>`.
 - A `ModuleLoadRequest` failed with `Fail(…)` keeps the host's error.
+
+### Forgetting modules
+
+A host that reloads changed code forgets the old modules, replaces their source and imports them again:
+
+```csharp
+host.Add("app.js", newText);
+engine.ForgetModules(["app.js"]);
+JsValue ns = engine.EvaluateModule("app.js");
+```
+
+- **What was taken keeps working**: the namespace, functions, classes and bindings, `import.meta`, and the reports and stack traces
+  of what they throw.
+- **Importers stay bound.** A module that statically imports a forgotten one keeps the old one, evaluated or not; the same holds inside
+  an import cycle. Forget the importers too, up to the modules imported from .NET, to rebind them and to let the old ones be
+  collected. An `import()` evaluated afterwards asks the host again, in any module.
+- **A module in flight** (loading, evaluating, waiting at a top-level `await`) can be forgotten: the import under way finishes with it and
+  settles as it would have; a later import loads the id anew. Dependencies the load has yet to ask for are loaded as they are then. A
+  request the host has not answered is not a module yet: forgetting its id does nothing, and the answer is loaded.
+- **Calls.** It may be made from a host function while script runs, and on the engine's thread only. Unknown ids are ignored; the
+  result is the number forgotten. It is also how to retry a module whose linking or evaluation failed.
+- **Memory.** Once nothing refers to a forgotten module (the host's values, listeners it registered, objects made from its classes) it
+  can be collected. The record log keeps the text or tree of each module loaded, up to its `MaxBytes`; a host that does not replay
+  can pass `Log = new RecordLog(0)`.
 
 ## .NET objects in script
 
@@ -656,6 +681,29 @@ Web IDL section 3.7 describes, with the receiver checks and error messages scrip
 the types are `JsBrand`, `JsHostObject`, `JsInterface`, `JsInterfaceDefinition`, `JsExtendedAttributes`, `JsLegacyPlatformHandler`, `JsPlatform`
 and the members of `JsRealm` and `ScriptEngine` listed at the end. `tests/OneEcma.Tests/MiniDom/MiniDom.cs` is a complete example built only on
 these (nodes, elements, a NodeList, an HTMLCollection, a dataset, custom elements, a Window global); read it with this section.
+
+### Keeping wrappers yourself
+
+A realm remembers the wrapper of each target in a weak table. A host with very many objects (a DOM with a node for every element) may keep the
+wrapper itself, in a field of the node, and save the table entry: `iface.NewObject(node, newTarget, remember: false)`. The default is to remember.
+The object behaves the same in script; what changes is that the engine holds no link from the target to it, so this becomes the host's job:
+
+- **One object per target.** Look at what you kept before you create. Wherever the target goes back to script (a result, an argument of a
+  callback, an event's `target`), pass that object. `TryGetWrapper` returns false, `GetWrapper` runs its factory on every call (so the factory must
+  return the kept object) and `Wrap` knows nothing of it.
+- **One per realm.** Key what you keep by `JsRealm` if several realms see the same targets and each needs its own prototype chain, as the table
+  does. Sharing one object between realms is now your choice.
+- **Replay.** A replay runs your members again in another engine, and reports are explained by a replay. It needs its own wrappers: keyed by
+  `JsRealm`, or kept on a model that `Configure` builds anew. A wrapper of the recording engine handed to the replay makes it differ or diverge.
+  Keep and create the same way in both, so that `===` answers alike.
+- **Lifetime.** Keep the object as long as script could see it again: added properties live on it, and a weak reference would lose them. A wrapper
+  keeps its realm, and with it the engine, alive. So drop what you keep for a realm when you release it, and for targets that outlive the engine
+  when you are done with it: `ReleaseRealm` and `ReleaseWrappers` cannot reach what you hold.
+
+`Wrap` of an installed `[JsExport]` type would make a second object for a target it cannot find, so the two do not mix in one realm: `NewObject` with
+`remember: false` for a target of an installed type, and `Install` of a type that covers such a target, throw `InvalidOperationException`. A realm
+that does not have the type installed refuses to `Wrap` it, as before, and another realm that does makes its own object, as for any target.
+Structured cloning, the conversion of arguments (`TryGetTarget<T>`, `RequireInstance`), error reports and the memory limit do not use the table.
 
 ### Brands and interfaces
 
@@ -933,7 +981,7 @@ the inherited one. Each interface shares one function object per realm among its
 Realms share one thread, one job queue and one set of limits, and values cross freely. A brand is realm-independent, so a method of one realm works
 on another realm's objects and a `TypeError` is thrown in the realm of the function. Each `JsRealm` has its own wrapper cache: `realm.GetWrapper(target,
 create)` returns the platform object that stands for a .NET object in that realm, creating it with the realm's interface the first time, so one .NET
-object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache). The
+object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache; see *Keeping wrappers yourself*). The
 host owns the policy (which realm sees which object, access checks between them). `realm.RealmOf(function)` is GetFunctionRealm for `new.target`.
 
 ### WindowProxy
@@ -959,6 +1007,13 @@ under the same limits and can end the run with `JsLimitException`. The time and 
 
 A long-lived engine gives each piece of work its own budget with `ScriptEngine.RunWithBudget` (or `RunWithBudgetAsync`); see
 [runtime.md](runtime.md), "Budgets per host entry".
+
+A host that does work or holds memory for a script (an interpreter for another language, a native codec) counts it against the same budget with `ScriptEngine.ChargeSteps`, `ChargeMemory` and `ReleaseMemory`, from a host function or between calls. Charge before doing the work or allocating. Going over throws `JsLimitException`, which script cannot catch. `ReleaseMemory` gives back only what `ChargeMemory` charged in the current allocation count.
+
+- **Release in the budget that was charged.** The engine does not track which charge a release belongs to: releasing outside a fresh budget what was charged inside it lowers the outer count, and lets the host then hold more than the limit.
+- **Host tasks.** A limit reached in a method that returns a task ends the run, before or after an `await`; script cannot catch it. After an `await` it is thrown by the call that runs the continuation. It ends a run once: a limit from a task whose run a limit has already ended, or whose budget has closed, is dropped, and the promise stays pending. A `Terminated` stop (`Interrupt`, `Terminate`) is never dropped: it ends the run that is going on. A host that wraps the limit in an exception of its own makes it catchable for script. A continuation that charges must run on the engine's thread (no `ConfigureAwait(false)`).
+- **Between calls.** A charge that fails between calls throws to the host; in a replay it leaves `ReplayResult.Limit` null.
+- **How often a charge looks.** The wall clock, cancellation and `Terminate` are looked at about every 4,096 steps spent or 1 MiB charged, not at every charge.
 
 ## Errors made by host code
 

@@ -57,7 +57,7 @@ internal sealed class Recorder
         foreach (StackFrameInfo f in tail)
         {
             Log.Str(f.Function);
-            Log.Str(f.Source.Name);
+            Log.Str(ag.SourceKey(f.Source));
             Log.Varint((ulong)f.Span.Start);
             Log.Varint((ulong)f.Span.End);
             Log.Zigzag(f.Pos);
@@ -84,7 +84,7 @@ internal sealed class Recorder
             int pos = (int)r.Zigzag();
             byte flags = r.Next();
             string? type = (flags & 8) != 0 ? r.Str() : null;
-            if (ag.Sources.TryGetValue(source, out Text.SourceText? text))
+            if (ag.TryFindSource(source, out Text.SourceText? text))
             {
                 frames.Add(new StackFrameInfo(function, text, new Text.Span(start, end), (flags & 4) != 0, (flags & 1) != 0) { Pos = pos, IsTopLevel = (flags & 2) != 0, TypeName = type });
             }
@@ -548,6 +548,8 @@ internal sealed class Recorder
                         r.Next();
                         depth--;
                         break;
+                    case LogTag.EntryEnd when depth == 0:
+                        return false; // a limit ended the run inside the function: it has no host call event
                     case LogTag.HostCall when depth == 0:
                         r.Member();
                         byte outcome = r.Next();
@@ -780,6 +782,23 @@ internal sealed class Recorder
         }
     }
 
+    /// <summary>The outcome of a task settlement that a resource limit ended: the kind (a byte) and the message.</summary>
+    internal const byte LimitOutcome = 10;
+
+    internal void LogLimitSettlement(long callId, JsLimitException limit)
+    {
+        if (Replaying || callId < 0)
+        {
+            return;
+        }
+
+        Log.Tag(LogTag.Settle);
+        Log.Varint((ulong)callId);
+        Log.Byte(LimitOutcome);
+        Log.Byte((byte)limit.Kind);
+        Log.Str(limit.Message);
+    }
+
     /// <summary>Writes a host call whose nested operations used something the log cannot name: the replay runs the host function again.</summary>
     internal void WriteOpaqueCall(string member)
     {
@@ -798,6 +817,19 @@ internal sealed class Recorder
         {
             r.Tag();
             long id = (long)r.Varint();
+            int outcome = r.Pos;
+            if (r.Next() == LimitOutcome)
+            {
+                // The recorded run ended here. A task that runs again is left alone: the charges that ended it are events of the log.
+                var kind = (LimitKind)r.Next();
+                string message = r.Str();
+                LiveTasks.Remove(id);
+                PendingTasks.Remove(id);
+                PendingSites.Remove(id);
+                throw Agent.Current.Limit(kind, message);
+            }
+
+            r.SeekTo(outcome);
             if (LiveTasks.Remove(id, out Action? settleLive))
             {
                 // The host function that started this task ran again: wait for its task and settle as the recording did.

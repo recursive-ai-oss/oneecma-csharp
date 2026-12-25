@@ -157,6 +157,22 @@ public sealed partial class JsRealm
         return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes));
     }
 
+    /// <summary>
+    /// <see cref="NewArrayBuffer(byte[])"/>, saying whether the array is charged to the memory limit. A host that has already charged
+    /// the array, with <see cref="ScriptEngine.ChargeMemory"/>, passes <see langword="false"/>.
+    /// </summary>
+    /// <param name="bytes">The bytes, shared with the buffer and not copied.</param>
+    /// <param name="charge">Whether to charge the array's length.</param>
+    /// <returns>A fixed-length buffer.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bytes"/> is null.</exception>
+    /// <exception cref="JsException">A <c>RangeError</c> when the array is longer than the engine can hold.</exception>
+    public JsObject NewArrayBuffer(byte[] bytes, bool charge)
+    {
+        RequireReady("NewArrayBuffer");
+        ArgumentNullException.ThrowIfNull(bytes);
+        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, charge));
+    }
+
     /// <summary>Creates an ArrayBuffer holding a copy of <paramref name="bytes"/>, optionally resizable.</summary>
     /// <param name="bytes">The initial contents; the buffer's length is their length.</param>
     /// <param name="maxByteLength">When given, the buffer is resizable up to this length.</param>
@@ -415,7 +431,8 @@ public sealed partial class JsRealm
 
     /// <summary>
     /// Sets the detach key of a buffer the host made (ECMA-262 25.1.3.5 [[ArrayBufferDetachKey]]): from then on only a call that passes the same
-    /// value to <see cref="Detach"/> can detach it; script's <c>transfer</c> and structured clone of a transferred buffer still can.
+    /// value to <see cref="Detach"/> can detach it; script's <c>transfer</c>, <c>transferToFixedLength</c> and a structured clone that lists the buffer
+    /// for transfer throw a <c>TypeError</c>.
     /// </summary>
     /// <param name="buffer">An ArrayBuffer.</param>
     /// <param name="key">The key; compared with SameValue.</param>

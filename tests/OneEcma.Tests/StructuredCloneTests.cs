@@ -187,6 +187,24 @@ public class StructuredCloneTests
     }
 
     [Fact]
+    public void ABufferWithADetachKeyCannotBeTransferred()
+    {
+        ScriptEngine a = Fresh();
+        JsObject plain = a.Eval("new ArrayBuffer(2)").AsObject!;
+        JsValue keyed = a.Eval("new Uint8Array([5, 6]).buffer");
+        JsRealm.SetDetachKey(keyed.AsObject!, JsValue.FromString("owner"));
+
+        JsException ex = Assert.Throws<JsException>(() => a.Serialize(keyed, new StructuredCloneOptions { Transfer = [plain, keyed.AsObject!] }));
+        Assert.Equal("TypeError", a.ToDisplayString(a.GetProperty(ex.Value.AsObject!, "name")));
+        Assert.False(JsRealm.IsDetached(plain));
+        Assert.False(JsRealm.IsDetached(keyed.AsObject!));
+
+        // Copying it is not detaching it.
+        ScriptEngine b = Fresh();
+        Assert.Equal("AB(5 6)", Show(b, b.Deserialize(a.Serialize(keyed))));
+    }
+
+    [Fact]
     public void ViewsKeepSharingTheirBufferAfterTransfer()
     {
         ScriptEngine a = Fresh();

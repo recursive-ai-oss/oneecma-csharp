@@ -251,6 +251,10 @@ internal sealed class Rope
     private object? _right;
     private string? _flat;
 
+    // Single characters read so far without flattening, and whether the script has already been charged for the flat string.
+    private byte _reads;
+    private bool _charged;
+
     internal Rope(object left, object right, int length)
     {
         _left = left;
@@ -303,6 +307,57 @@ internal sealed class Rope
         return sb.ToString();
     }
 
+    /// <summary>
+    /// The character at <paramref name="index"/>, which must be in range. A script that reads a character between two appends would
+    /// flatten a new string every time, so the first few reads of a long rope walk it instead. The script is charged as if the rope
+    /// had been flattened at the first read, so limits are reached at the same point either way.
+    /// </summary>
+    internal char CharAt(int index)
+    {
+        const int ShortestWalked = 1024, MostReads = 4, DeepestWalk = 32;
+        if (_flat is not null)
+        {
+            return _flat[index];
+        }
+
+        if (Length < ShortestWalked || _reads == MostReads || Agent.CurrentOrNull is not { Diagnosing: false } agent)
+        {
+            return Flatten()[index];
+        }
+
+        if (!_charged)
+        {
+            agent.Alloc((long)Length * 2);
+            _charged = true;
+        }
+
+        _reads++;
+        object cur = this;
+        int offset = index;
+        for (int steps = 0; steps < DeepestWalk; steps++)
+        {
+            string? leaf = cur as string ?? ((Rope)cur)._flat;
+            if (leaf is not null)
+            {
+                return leaf[offset];
+            }
+
+            var r = (Rope)cur;
+            int left = r._left is string s ? s.Length : ((Rope)r._left).Length;
+            if (offset < left)
+            {
+                cur = r._left;
+            }
+            else
+            {
+                offset -= left;
+                cur = r._right!;
+            }
+        }
+
+        return Flatten()[index];
+    }
+
     /// <summary>Flattens with an explicit stack: ropes built in a loop are as deep as the loop ran.</summary>
     internal string Flatten()
     {
@@ -314,7 +369,7 @@ internal sealed class Rope
         // While diagnostics run, flattening is free and leaves no trace: the script is charged for its own flattening exactly once, when
         // it happens, so a traced replay spends the same as the recorded run.
         bool quiet = Agent.CurrentOrNull is { Diagnosing: true };
-        if (!quiet)
+        if (!quiet && !_charged)
         {
             Agent.CurrentOrNull?.Alloc((long)Length * 2);
         }

@@ -44,6 +44,9 @@ public sealed class RecordLog
     /// </summary>
     internal List<BuiltUnit> Trees { get; } = [];
 
+    private HashSet<object>? _treesSeen;
+    private long _treeBytes;
+
     /// <summary>
     /// Keeps a tree for a replay and returns its number. A log that can no longer be replayed (capped, or marked not replayable) keeps nothing: the number
     /// is -1 and no event will name it, so a long-lived engine running many built trees does not hold them all.
@@ -52,6 +55,14 @@ public sealed class RecordLog
     {
         if (_closed || NotReplayableReason is not null)
         {
+            return -1;
+        }
+
+        // A tree costs the log a few bytes but is itself kept, so the source of each one counts against the limit too (once per tree):
+        // a host that keeps loading new versions of its code would otherwise hold them all.
+        if ((_treesSeen ??= new(ReferenceEqualityComparer.Instance)).Add(unit.Tree) && (_treeBytes += 2L * unit.Source.Text.Length) > MaxBytes)
+        {
+            MarkNotReplayable("the source of the syntax trees the log holds grew past its limit of " + MaxBytes + " bytes");
             return -1;
         }
 
@@ -204,6 +215,7 @@ public sealed class RecordLog
         // Nothing can replay this log, so the trees it held are not needed any more.
         Trees.Clear();
         Trees.TrimExcess();
+        _treesSeen = null;
     }
 
     internal void Tag(LogTag tag)
@@ -659,6 +671,9 @@ internal enum LogTag : byte
     /// </summary>
     NativeStop = 43,
 
+    /// <summary>The host charged or gave back budget: a byte (0 steps, 1 memory, 2 memory given back) and the amount.</summary>
+    HostCharge = 45,
+
     /// <summary>A conversion of a long number began (see <see cref="Agent.LongConversion"/>). No payload.</summary>
     LongConversion = 46,
 }
@@ -844,6 +859,7 @@ internal sealed class LogReader
             case LogTag.ClearKept: break;
             case LogTag.LongConversion: break;
             case LogTag.Stop: Varint(); break;
+            case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;
             case LogTag.Config: Next(); break;
@@ -946,6 +962,7 @@ internal sealed class LogReader
             case 6: Varint(); break;
             case 7: break;
             case 8: Varint(); break;
+            case Recorder.LimitOutcome: Next(); Str(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }
