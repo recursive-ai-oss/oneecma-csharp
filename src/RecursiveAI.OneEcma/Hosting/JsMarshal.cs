@@ -311,7 +311,7 @@ public static class JsMarshal
             var names = new List<string>();
             foreach (PropertyKey k in keys)
             {
-                if (!k.IsSymbol && o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+                if (!k.IsSymbol && o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
                 {
                     names.Add(k.ToString());
                 }
@@ -690,7 +690,7 @@ public static class JsMarshal
     {
         try
         {
-            return o.GetOwnProperty(key, out PropertyDescriptor d) && d.Enumerable;
+            return o.PeekOwnProperty(key, out PropertyDescriptor d) && d.Enumerable;
         }
         catch (Exception e) when (Faults.IsUnexpected(e))
         {

@@ -8,6 +8,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 
 | Event | Recorded when | Payload |
 |---|---|---|
+| `DeferredMade` (54) | the delegate of a deferred data property is about to run, outside `Configure`, a global factory and another such delegate | the number of the definition (varint): 1 for the first one made in code a replay runs again, counting up |
 | `Eval` (1) | `ScriptEngine.Evaluate` (outermost call) | source, file name |
 | `Module` (2) | `EvaluateModule` | specifier |
 | `Jobs` (3) | `RunJobs` | none |
@@ -120,6 +121,13 @@ A host function whose result is a buffer, typed array or DataView that already h
 ### Host functions that run again
 
 Replay does not run host functions: it returns their recorded results, so their side effects do not happen again. Two things make the exception. A result that is not data (a function, a host object, a promise it made) cannot be copied, and an operand of a nested operation the log cannot carry (a function or wrapper the function made itself) cannot be rebuilt. For both, the replay runs the host function again, from the live host's code in `ScriptEngineOptions.Configure` (outcome 3, or 6 for a task). While it runs, each call it makes into the engine is matched with the next event of the log, performed for real with the host's own arguments, and its end checked; so a host function that builds a wrapper, installs it in a new realm and calls a callback with it replays in step. A host function that runs again must make the same calls in the same order as in the recording.
+
+### Deferred data properties
+
+The delegate of a property made with `JsRealm.DefineDeferredData` is part of the host's world, like a global factory: the definition is not
+an event, and neither is anything the delegate asks of the engine. That the delegate runs is one (`DeferredMade`), because .NET code that a
+replay does not run can be what needs the value. A replay runs the delegate when its script reaches the value, or, meeting the event
+first, right there. A definition made elsewhere has no number; if its value is made, the log is marked not replayable.
 
 ### Platform members
 

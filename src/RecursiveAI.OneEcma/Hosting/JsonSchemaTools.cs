@@ -476,7 +476,7 @@ public static class JsonSchemaTools
             o.OwnKeys(keys);
             foreach (PropertyKey k in keys)
             {
-                if (k.IsSymbol || !o.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable || known.Contains(k.ToString()) || IsDropped(o.Get(k)))
+                if (k.IsSymbol || !o.PeekOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable || known.Contains(k.ToString()) || IsDropped(o.Get(k)))
                 {
                     continue;
                 }
@@ -639,7 +639,7 @@ public static class JsonSchemaTools
             w.WriteStartObject();
             foreach (PropertyKey k in keys)
             {
-                if (k.IsSymbol || !o.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable)
+                if (k.IsSymbol || !o.PeekOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable)
                 {
                     continue;
                 }

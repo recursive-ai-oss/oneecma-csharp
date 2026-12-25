@@ -32,9 +32,9 @@ internal static partial class Explain
             o.OwnKeys(keys);
             foreach (PropertyKey k in keys)
             {
-                if (k.String is { } s && !k.TryGetIndex(out _) && seen.Add(s) && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor)
+                if (k.String is { } s && !k.TryGetIndex(out _) && seen.Add(s) && o.PeekOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor)
                 {
-                    result.Add((s, d.Value));
+                    result.Add((s, o.IsDeferred(k) ? NotMade : d.Value));
                     if (result.Count >= 600)
                     {
                         return result;
@@ -367,7 +367,7 @@ internal static partial class Explain
             var cands = new List<(string, JsValue)>();
             foreach (string k in OwnKeys(owner))
             {
-                if (TryData(owner, k, out JsValue kv, out _))
+                if (TryCandidate(owner, k, out JsValue kv))
                 {
                     cands.Add((k, kv));
                 }
@@ -571,7 +571,7 @@ internal static partial class Explain
                     var cands = new List<(string, JsValue)>();
                     foreach (string k in OwnKeys(owner))
                     {
-                        if (TryData(owner, k, out JsValue kv, out _))
+                        if (TryCandidate(owner, k, out JsValue kv))
                         {
                             cands.Add((k, kv));
                         }
@@ -1165,7 +1165,7 @@ internal static partial class Explain
     private static bool SuggestMember(Diagnostic d, string ownerText, string member, JsValue receiver, Realm realm)
     {
         List<(string Name, JsValue Value)> all = Members(receiver, realm);
-        var callable = all.Where(m => m.Value.Ref is JsFunction && m.Name != "constructor").ToList();
+        var callable = all.Where(m => (m.Value.Ref is JsFunction || IsNotMade(m.Value)) && m.Name != "constructor").ToList();
         if (Closest(member, callable, null, realm) is { } best)
         {
             Suggest(d, ownerText + "." + best.Name, Short(best.Value));
@@ -1173,7 +1173,7 @@ internal static partial class Explain
         }
 
         // A property is only offered for a near-certain typo: `lenght` for `length`, not `a` for `map`.
-        if (Closest(member, all.Where(m => m.Value.Ref is not JsFunction && Closeness(member, m.Name) <= 2), null, realm) is { } prop)
+        if (Closest(member, all.Where(m => m.Value.Ref is not JsFunction && !IsNotMade(m.Value) && Closeness(member, m.Name) <= 2), null, realm) is { } prop)
         {
             Suggest(d, ownerText + "." + prop.Name, Short(prop.Value) + "; it is a property, so read it without `()`");
             return true;

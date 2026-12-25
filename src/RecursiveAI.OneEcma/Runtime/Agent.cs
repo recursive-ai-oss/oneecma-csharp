@@ -516,6 +516,19 @@ internal sealed partial class Agent
 
     internal long Allocated => _allocated;
 
+    /// <summary>While a deferred value is being made: what to take back if that fails.</summary>
+    internal List<Action>? DeferredJournal;
+
+    /// <summary>For engine work a script did not cause: what is allocated until <see cref="ResumeAllocationBilling"/> is not counted.</summary>
+    internal (long, long?) SuspendAllocationBilling()
+    {
+        (long, long?) saved = (_allocated, _allocationLimit);
+        _allocationLimit = long.MaxValue;
+        return saved;
+    }
+
+    internal void ResumeAllocationBilling((long Allocated, long? Limit) saved) => (_allocated, _allocationLimit) = saved;
+
     internal static Agent? Enter(Agent a)
     {
         Agent? old = t_current;

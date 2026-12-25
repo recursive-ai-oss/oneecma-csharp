@@ -900,6 +900,85 @@ the types are `JsBrand`, `JsHostObject`, `JsInterface`, `JsInterfaceDefinition`,
 and the members of `JsRealm` and `ScriptEngine` listed at the end. `tests/OneEcma.Tests/MiniDom/MiniDom.cs` is a complete example built only on
 these (nodes, elements, a NodeList, an HTMLCollection, a dataset, custom elements, a Window global); read it with this section.
 
+### Interfaces made when first needed
+
+A window has hundreds of interfaces and a page uses a few. `realm.DefineDeferredData(target, name, attributes, create)` (or a symbol or
+string `JsValue` as the key) defines a data property whose value `create(realm)` makes at the first read or `getOwnPropertyDescriptor`.
+
+- Until then `in`, `hasOwnProperty`, key listings and their order, `defineProperty` of attributes alone and `freeze` see an ordinary data
+  property and do not make the value. A write or `delete` that comes first means it is never made.
+- Spread, `Object.assign` and `JSON.stringify` make only the enumerable values, which they read. Through a `Proxy`, anything that asks
+  for a property's descriptor, `Object.keys` included, makes the value.
+- The value is made once. `create` may define interfaces (with `ExposeOnGlobal = false`), call `GetInterface` and `PrototypeFor`, and
+  read other deferred properties. Reading its own property is a `TypeError`.
+- If `create` throws, the reader gets the error, the interfaces and deferred values made during the attempt are taken back, and the next
+  read tries again. Other things the delegate changed stay changed.
+- What it allocates counts against the limits of the script that caused it; nothing is counted when .NET causes it and no script runs.
+- It is not recorded: a replay runs it again, as it does `Configure`. Define deferred properties in `Configure`, a global factory, another
+  `create`, a platform member or a function made with `runAgainInReplay`; elsewhere the log is marked not replayable.
+- `JsRealm.TryGetData` answers false for a value that is not made yet, and error reports never make one.
+
+For interfaces with a parent chain, keep one object per realm that script never sees, with a deferred property per interface. The global
+property reads it, and so does the host's .NET code, so an interface is always built inside a `create` (all or nothing), and script
+replacing `Element` does not take it away from the host:
+
+```csharp
+sealed class Dom
+{
+    static readonly (string Name, string? Parent)[] All = [("EventTarget", null), ("Node", "EventTarget"), ("Element", "Node")];
+    readonly Dictionary<string, JsBrand> brands = All.ToDictionary(i => i.Name, i => new JsBrand(i.Name));
+    readonly ConditionalWeakTable<JsRealm, JsObject> holders = new();
+
+    public void Install(JsRealm realm)
+    {
+        JsObject holder = realm.NewObject();
+        holders.Add(realm, holder);
+        foreach (var (name, parent) in All)
+        {
+            realm.DefineDeferredData(holder, name, JsAttributes.All, r => Build(r, name, parent));
+            realm.DefineDeferredData(realm.GlobalThisValue, name, JsAttributes.Writable | JsAttributes.Configurable,
+                r => r.Get(holder, name));
+        }
+    }
+
+    // For wrapping an instance, and before PrototypeFor.
+    public JsInterface Interface(JsRealm realm, string name)
+    {
+        if (realm.GetInterface(brands[name]) is { } built)
+        {
+            return built;
+        }
+
+        holders.TryGetValue(realm, out JsObject? holder);
+        realm.Get(holder!, name);
+        return realm.GetInterface(brands[name])!;
+    }
+
+    JsValue Build(JsRealm r, string name, string? parent)
+    {
+        if (r.GetInterface(brands[name]) is { } made)
+        {
+            return JsValue.FromObject(made.Constructor);
+        }
+
+        JsInterface i = r.DefineInterface(new JsInterfaceDefinition(name, brands[name])
+        {
+            ExposeOnGlobal = false,
+            Parent = parent is null ? null : Interface(r, parent),
+        });
+        // i.Operation(...), i.Attribute(...)
+        return JsValue.FromObject(i.Constructor);
+    }
+}
+```
+
+- To wrap an instance: `Interface(realm, "Element").NewObject(element)`.
+- **`PrototypeFor(newTarget)` does not build an interface in another realm.** If `newTarget` has no `prototype` object and comes from a
+  realm that has not built the interface, you get this realm's prototype, without an error. Call
+  `Interface(realm.RealmOf(newTarget), "Element")` first.
+- `JsRealm.Get` is not available while a global factory runs. Define the interfaces the factory itself needs (the global's own chain)
+  directly with `DefineInterface`, parents first; `Build` then finds them.
+
 ### Keeping wrappers yourself
 
 A realm remembers the wrapper of each target in a weak table. A host with very many objects (a DOM with a node for every element) may keep the
@@ -1214,7 +1293,7 @@ behavior, the security check of 3.7.6/3.7.7, frames as indexed properties), is i
 
 `JsHostObject` is no longer sealed and has `Brand` and `Interface`. `JsRealm` gained `DefineInterface`, `GetInterface`, `GetWrapper`, `TryGetWrapper`,
 `RealmOf`, `SetPrototypeOf`, `IsConstructor`, `GlobalThisValue`, `SetGlobalThisValue`, `NewWindowProxy`, `SetWindowProxyTarget` and `GetWindowProxyTarget`;
-`DefineNamespace`, `GetNamespace` and `DefineCallbackInterface`; `JsInterface` gained `LegacyFactoryFunction` and `AsyncIterable`;
+`DefineNamespace`, `GetNamespace`, `DefineCallbackInterface` and `DefineDeferredData`; `JsInterface` gained `LegacyFactoryFunction` and `AsyncIterable`;
 `ScriptEngine` gained `CreateRealm(JsGlobalFactory)`; `ScriptEngineOptions` and `ReplayOptions` gained `CreateGlobal`.
 
 ## Limits

@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
+
 ## [1.7.0] - 2026-12-26
 
 In short:

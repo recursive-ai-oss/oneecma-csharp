@@ -17,6 +17,7 @@ internal sealed class JsWindowProxy : JsObject
         Window = window;
         OverridesGet = true;
         OverridesSet = true;
+        NoteMayDefer();
     }
 
     internal override bool IsPlainStorage => false;
