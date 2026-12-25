@@ -53,6 +53,17 @@ public class CompiledTierTests
         "function rec(n) { return n === 0 ? 0 : rec.call(null, n - 1); } var o = { get d() { return deep(0); } }; function deep(n) { return deep(n + 1) + 1; } var t = []; for (var i = 0; i < 20; i++) t.push(rec(3)); try { o.d } catch (e) { t.push(e.message, e.stack.length) } t.join()",
         "async function af(x) { await x; if (x === 3) throw x; return x; } function cb(x) { return af(x); } var out = []; [1, 2, 3].map(cb).forEach(p => p.then(v => out.push(v), e => out.push('r' + e))); out",
         "var g = 0; let h = 0; const k = 1; function f(i) { 'use strict'; g = i; h += i; if (i === 30) Object.defineProperty(globalThis, 'g2', { value: 1 }); if (i > 30) g2 = i; } var t = []; try { for (var i = 0; i < 40; i++) f(i); } catch (e) { t.push(e.message, e.stack); } [g, h, t].join()",
+        "class A { constructor(x) { this.x = x; } } class B extends A { constructor(x) { this.y = x; super(x); } } var t = []; for (var i = 0; i < 30; i++) { try { new B(i); } catch (e) { t.push(e.stack); } } t.join()",
+        "class A {} class B extends A { constructor(i) { super(); if (i % 3 === 0) super(); this.i = i; } } var t = []; for (var i = 0; i < 30; i++) { try { t.push(new B(i).i); } catch (e) { t.push(e.stack); } } t.join()",
+        "class A {} class B extends A { constructor(i) { if (i < 20) super(); if (i % 4 === 1) return {r: i}; if (i % 4 === 2) return i; if (i % 4 === 3) return undefined; } } var t = []; for (var i = 0; i < 30; i++) { try { t.push(Object.keys(new B(i))); } catch (e) { t.push(e.stack); } } t.join()",
+        "class A { constructor() { this.n = new.target.name; } } class B extends A { #p = 1; q = this.#p + 1; constructor(...r) { try { super(...r); } finally { this.done = true; } } get p() { return this.#p; } set p(v) { this.#p = v; } has(o) { return #p in o; } } var t = []; for (var i = 0; i < 30; i++) { const b = new B(); b.p += i; t.push(b.n, b.p, b.q, b.has(b), b.has({}), Reflect.construct(B, [], A).constructor.name); try { b.has.call(b, 1); } catch (e) { t.push(e.stack); } } t.join()",
+        "class A { m(x) { return x + 1; } get v() { return this.k; } set v(n) { this.k = n; } } class B extends A { m(x) { const k = 'm'; return super.m(x) + super[k](x) + super['m'].call(this, x); } w(i) { super.v = i; super.v += 2; super['v'] += 3; super.v ||= 9; return super.v; } } var o = new B(), t = []; for (var i = 0; i < 40; i++) t.push(o.m(i), o.w(i)); Object.setPrototypeOf(B.prototype, null); try { o.m(1); } catch (e) { t.push(e.stack); } t.join()",
+        "class E extends Error {} class R extends Array {} class M extends Map { constructor(k) { super(); this.set(k, 1); } } class P extends Promise {} var t = []; for (var i = 0; i < 30; i++) { t.push(new E('x' + i).message, new R(1, 2, i).length, new M(i).size, new P(r => r(i)) instanceof P); } t.join()",
+        "class A { constructor(i) { if (i > 25) null.p; } } class B extends A { constructor(i) { try { super(i); } catch (e) { super(0); this.e = e.stack; } } } var t = []; for (var i = 0; i < 40; i++) t.push(new B(i).e); t.join()",
+        "class A { constructor(n) { if (n > 0) this.next = new B(n - 1); } } class B extends A {} var t = []; for (var i = 0; i < 20; i++) t.push(typeof new B(5).next); try { new B(5000); } catch (e) { t.push(e.message); } t.join()",
+        "class A {} class B extends A { constructor() { super(); } } var t = []; for (var i = 0; i < 20; i++) t.push(new B() instanceof A); Object.setPrototypeOf(B, {}); try { new B(); } catch (e) { t.push(e.stack); } Object.setPrototypeOf(B, function () { return { other: 1 }; }); t.push(new B().other); t.join()",
+        "class A { get g() { return this.v; } set g(x) { this.v = x; } } class B extends A { #p = 0; m(i) { this.v = i % 3 === 0 ? 0 : i % 3 === 1 ? null : i; var k = 'g'; var d = (super[k] ||= 5); var e = (super[k] &&= d + 1); var n = (super[k] ??= 7); super[k] ||= 9; super.g ||= 2; this.#p ||= i; this.#p &&= this.#p + 1; this.#p ??= 3; var r = [super[k] ||= 1, super[k] &&= 2, super[k] ??= 3, super.g ||= 4, this.#p ||= 6, [super[k] ||= super[k] &&= 8]]; try { r.push(super[k] ||= null.x, f(super[k] ??= 4, super[k] ||= 5)); } catch (x) { r.push(x.message); } function f(a, b) { return a + b; } return [d, e, n, f(super[k] ||= 1, super[k] &&= 6), r].join(); } } var o = new B(), t = []; for (var i = 0; i < 30; i++) t.push(o.m(i)); t.join(';')",
+        "class P { constructor(...a) { this.a = a.join(); } } class Q { constructor() { this.a = 'Q'; } } function f(x) { return x; } class C extends P { constructor(o) { super(f(o.v), o.v); } } class D extends P { constructor(...r) { super(...r); } } var t = []; for (var i = 0; i < 30; i++) t.push(new C({ v: i }).a, new D(i, 2).a); t.push(new C({ get v() { Object.setPrototypeOf(C, Q); return 9; } }).a, new C({ v: 1 }).a); Object.setPrototypeOf(C, {}); try { new C({ v: 1 }); } catch (e) { t.push(e.stack); } t.join()",
     ];
 
     public static TheoryData<int> Cases()
@@ -64,6 +75,32 @@ public class CompiledTierTests
         }
 
         return data;
+    }
+
+    // What Node prints: the tiers agreeing would not show a wrong answer they share.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ALogicalAssignmentToAComputedSuperPropertyLeavesOneValue(int compileAfter)
+    {
+        const string source = "class A { get g() { return 1; } set g(x) {} } class B extends A { m() { var d = (super['g'] ||= 5); return [d, super['g'] ||= 6, super['g'] &&= 7, super['g'] ??= 8, 9].join(); } } var o = new B(), r; for (var i = 0; i < 5; i++) r = o.m(); r";
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
+
+        Assert.Equal("1,1,7,1,9", engine.Evaluate(source, cancellationToken: TestContext.Current.CancellationToken).ToString());
+    }
+
+    [Fact]
+    public void ASuperCallWhoseArgumentsRunCodeStillCompiles()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
+        var ct = TestContext.Current.CancellationToken;
+        engine.Evaluate("function f() {} class P {} class A extends P { constructor() { super(f()); } } class B extends P { constructor(...r) { super(...r); } } new A(); new B();", cancellationToken: ct);
+
+        foreach (string name in (string[])["A", "B"])
+        {
+            var constructor = (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
+            Assert.NotNull(Jit.Analysis.Of(constructor.Code));
+        }
     }
 
     [Theory]

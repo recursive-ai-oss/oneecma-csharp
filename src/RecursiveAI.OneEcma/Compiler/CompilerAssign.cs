@@ -113,7 +113,7 @@ internal sealed partial class Compiler
                     IterableOperand(a.Right, isAwait: false);
                 }
 
-                Expr(a.Right);
+                PatternSource(left, a.Right, unused: discard);
                 if (!discard)
                 {
                     Emit(Op.Dup);
@@ -212,13 +212,20 @@ internal sealed partial class Compiler
                 Jump(LogicalJump(a.Operator), end);
                 Expr(a.Right);
                 SuperStore(computed, name);
-                Mark(end);
                 if (computed)
                 {
-                    // [key, val] on the short-circuit path: drop the key.
+                    // The short-circuit path still holds [reference, value]: drop the reference.
                     JumpLabel done = NewLabel();
                     Jump(Op.Jmp, done);
+                    _f.Depth++;
+                    Mark(end);
+                    Emit(Op.Swap);
+                    Emit(Op.Pop);
                     Mark(done);
+                }
+                else
+                {
+                    Mark(end);
                 }
 
                 if (discard)
@@ -745,8 +752,42 @@ internal sealed partial class Compiler
         return p;
     }
 
+    // Set while the next array pattern takes a source that PatternSource made private to it.
+    private bool _literalSource;
+
+    /// <summary>
+    /// Compiles the value a pattern is applied to. An array literal written there is seen by nothing but the pattern, so an array pattern
+    /// can take one that the realm uses again, and need no iterator object, while iteration is untouched (checked at run time).
+    /// </summary>
+    private void PatternSource(Node pattern, Node source, bool unused)
+    {
+        int at = _f.Ops.Count;
+        Expr(source);
+        if (_fast && unused && pattern is ArrayPattern && source is ArrayLiteral { Elements.Count: > 0 and <= LiteralSources.MaxLength } literal
+            && _f.Ops[at].Op == Op.NewArray && IsDense(literal))
+        {
+            _f.Ops[at] = new Instr { Op = Op.NewArrayLit, A = literal.Elements.Count };
+            _literalSource = true;
+        }
+    }
+
+    private static bool IsDense(ArrayLiteral literal)
+    {
+        foreach (Node? element in literal.Elements)
+        {
+            if (element is null or SpreadElement)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private void ArrayPatternBind(ArrayPattern arr, BindMode mode)
     {
+        bool literalSource = _literalSource;
+        _literalSource = false;
         int ds = _f.CurS;
         int de = _f.CurE;
         if (_destructureSpan is var (spS, spE))
@@ -759,7 +800,7 @@ internal sealed partial class Compiler
         }
 
         // V8 names the source expression only for a plain declaration initializer; every other pattern names the value's type.
-        Emit(Op.GetIterator, 0, NameConst(_paramPattern ? "\u0002" : _iterText));
+        Emit(literalSource ? Op.GetIteratorLit : Op.GetIterator, 0, NameConst(_paramPattern ? "\u0002" : _iterText));
         _iterText = "\u0002";
         SetSpan(ds, de);
         int done = NewTemp();
@@ -796,7 +837,7 @@ internal sealed partial class Compiler
 
         PopControl(tc);
         Emit(Op.TryLeave);
-        Emit(Op.IterCloseIfNotDone, done);
+        Emit(literalSource ? Op.IterCloseLit : Op.IterCloseIfNotDone, done);
         Emit(Op.Pop);
         Emit(Op.Pop);
         Jump(Op.Jmp, end);

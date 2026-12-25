@@ -186,7 +186,9 @@ internal sealed partial class Compiler
         bool splitBody = paramsTdz && fn.Body is BlockStatement;
         // A mapped arguments object holds the parameters' environment, so such a function keeps it.
         bool mappedArguments = needsArguments && !fn.IsStrict && fn.HasSimpleParameterList;
-        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, cell ? static _ => false : splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: !paramsTdz && !mappedArguments && !(fn.Body is BlockStatement fb && HasUsing(fb.Body)));
+        // The parameter and body scopes are told apart at compile time only, so both can live in the frame when nothing can capture them.
+        bool canElide = !cell && !mappedArguments && !(fn.Body is BlockStatement fb && HasUsing(fb.Body));
+        CScope? top = EnterScope(fn.Scope, true, needsArguments ? ["arguments"] : null, fn.HasDirectEval, paramsTdz, cell ? static _ => false : splitBody ? static b => b.Kind == BindingKind.Parameter : null, canElide: canElide);
         _f.FunctionTopScope = top;
         if (splitBody && top?.Info is not null)
         {
@@ -260,13 +262,23 @@ internal sealed partial class Compiler
         {
             if (splitBody)
             {
-                CScope? bodyTop = EnterScope(fn.Scope, true, null, fn.HasDirectEval, false, static b => b.Kind != BindingKind.Parameter || b.AlsoVar);
+                CScope? bodyTop = EnterScope(fn.Scope, true, null, fn.HasDirectEval, false, static b => b.Kind != BindingKind.Parameter || b.AlsoVar, canElide);
                 foreach (Binding b in fn.Scope.Bindings.Iter())
                 {
                     // A var that shares a parameter's name starts with the parameter's value.
                     if ((b.Kind == BindingKind.Parameter && b.AlsoVar) || (needsArguments && b.Name == "arguments" && b.Kind != BindingKind.Parameter))
                     {
-                        if (bodyTop is not null && top!.Slots!.TryGetValue(b.Name, out int fromSlot) && bodyTop.Slots!.TryGetValue(b.Name, out int toSlot))
+                        if (bodyTop is { Elided: true })
+                        {
+                            // Both scopes are decided by the same facts, so the parameter is a frame slot too.
+                            if (top!.Locals!.TryGetValue(b.Name, out FrameVar? from) && bodyTop.Locals!.TryGetValue(b.Name, out FrameVar? to))
+                            {
+                                Emit(Op.LoadLocal, from.Index);
+                                Emit(Op.StoreLocal, to.Index);
+                                to.Initialized = true;
+                            }
+                        }
+                        else if (bodyTop is not null && top!.Slots!.TryGetValue(b.Name, out int fromSlot) && bodyTop.Slots!.TryGetValue(b.Name, out int toSlot))
                         {
                             Emit(Op.LoadSlot, 1, fromSlot);
                             Emit(Op.InitSlot, 0, toSlot);

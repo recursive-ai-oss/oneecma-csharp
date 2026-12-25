@@ -26,4 +26,3 @@ staging/sm/extensions/function-properties.js | not specified: f.arguments is nul
 staging/sm/extensions/recursion.js | limit: recursion through built-ins ends at the engine's native re-entry limit of 120 levels, which script cannot catch
 staging/sm/RegExp/unicode-braced.js | limit: two patterns of 16 million characters are billed 768 MiB each, over the runner's allocation limit; the script passes with the default limit
 staging/sm/RegExp/unicode-class-braced.js | limit: as unicode-braced.js
-staging/sm/regress/regress-1507322-deep-weakmap.js | performance: a WeakMap chain of 99,999 entries does not finish in the time limit

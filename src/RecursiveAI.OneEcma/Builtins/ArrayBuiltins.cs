@@ -11,7 +11,7 @@ internal static partial class Builtins
     /// The default order of <c>values</c>, <c>keys</c> and <c>entries</c> kinds for <see cref="ArrayIteratorObject"/>.
     /// </summary>
     private const int IterKeys = 1;
-    private const int IterValues = 2;
+    internal const int IterValues = 2;
     private const int IterEntries = 3;
 
     private static readonly string[] UnscopableNames = ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"];

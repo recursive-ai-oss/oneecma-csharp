@@ -15,6 +15,7 @@ public sealed class NativeCallNumberTests
         function g() { return Math.max.apply(null, arguments); }
         class R extends RegExp {}
         for (var i = 0; i < 40; i++) {
+          var [p, q] = [i, i]; [p, q] = [q, p]; var [o] = [p, q];
           f(i); g(i, 2); new R('a').test(s); eval('Math.abs(i)'); Reflect.apply(Math.abs, null, [i]); Math.abs.call(null, 1); Math.abs.bind(null)(1);
           a.push(1); a.sort((x, y) => Math.sign(x - y)); [...a].join(); host({ toString() { return String(1); } }); new Proxy({}, Reflect).z;
           try { JSON.parse('{') } catch (e) {} try { null.x } catch (e) {}

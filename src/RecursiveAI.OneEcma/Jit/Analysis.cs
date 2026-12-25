@@ -79,7 +79,7 @@ internal sealed class Analysis
     internal static Analysis? Of(FunctionCode code)
     {
         if (code.IsAsync || code.IsGenerator || code.Ops.Length > MaxOps || code.NumLocals + code.StackSize > MaxSlots
-            || code.Kind is FunctionKind.Module or FunctionKind.Eval or FunctionKind.DerivedConstructor)
+            || code.Kind is FunctionKind.Module or FunctionKind.Eval)
         {
             return null;
         }
@@ -137,7 +137,7 @@ internal sealed class Analysis
                     Pinned[l] |= LiveIn(ins.A, l);
                 }
             }
-            else if (ins.Op is Op.IterStep or Op.IterRest or Op.IterCloseIfNotDone or Op.IterCloseSilent && ins.A >= 0)
+            else if (ins.Op is Op.IterStep or Op.IterRest or Op.IterCloseIfNotDone or Op.IterCloseSilent or Op.IterCloseLit && ins.A >= 0)
             {
                 Pinned[ins.A] = true;
             }
@@ -161,14 +161,17 @@ internal sealed class Analysis
         or Op.DefineField or Op.Typeof or Op.BitNot or Op.In or Op.CheckObjectCoercibleDestructure or Op.ForInNext;
 
     /// <summary>Instructions the compiled code runs through the interpreter's out-of-loop handler: they work on the frame's operand stack.</summary>
-    internal static bool Shared(Op op) => op is Op.Exp or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
+    internal static bool Shared(Op op) => op is Op.SuperCall or Op.SuperConstructor or Op.SuperCallOn or Op.SuperCallSpreadOn
+        or Op.Exp or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
         or Op.DefineFieldComputed or Op.SetProtoLiteral or Op.CopyDataProps or Op.ObjectRest or Op.NewRegExp or Op.TemplateObject
         or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.InstanceOf or Op.TypeofGlobal
         or Op.LoadNewTarget or Op.LoadFunction or Op.ToPropKey or Op.DefineMethodOp or Op.SetFnNameKey or Op.CollectRest
         or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction
-        or Op.ForInStart or Op.GetIterator or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
+        or Op.ForInStart or Op.NewArrayLit or Op.GetIterator or Op.GetIteratorLit or Op.IterCloseLit or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
         or Op.ThrowIfNotObject or Op.Debugger or Op.CallSpread or Op.NewSpread
-        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem or Op.ArgsForApply or Op.ArgsObject or Op.SaveThrow || Jumps(op);
+        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem or Op.ArgsForApply or Op.ArgsObject or Op.SaveThrow
+        or Op.SuperCallSpread or Op.GetSuper or Op.SuperRefElem or Op.GetSuperElem or Op.SetSuper or Op.SetSuperElem
+        or Op.PrivateGet or Op.PrivateSet or Op.PrivateIn || Jumps(op);
 
     /// <summary>Shared instructions that may also go to their target, leaving the operand stack as it was.</summary>
     internal static bool Jumps(Op op) => op is Op.ForInNext or Op.IterNext;

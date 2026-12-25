@@ -49,8 +49,12 @@ public sealed class ReplayResult
     /// <summary>The report of <see cref="Exception"/> (also in <c>Exception.Report</c>), or null.</summary>
     public Diagnostic? Report => Exception?.Report;
 
-    /// <summary>True when a traced replay stopped because its explanation ran out of work budget.</summary>
-    internal bool BudgetSpent { get; set; }
+    /// <summary>
+    /// True when a traced replay stopped because tracing used up its own budget (500,000,000 units of work or 1,000,000 retained
+    /// entries), which a long loop does. The log and the code may well agree: replay again with <see cref="ReplayOptions.Trace"/>
+    /// off, which has no such budget. <see cref="Divergence"/> is set too, and the rest of the result is not to be used.
+    /// </summary>
+    public bool TraceBudgetExceeded { get; internal set; }
 
     /// <summary>The limit the last entry call hit, or null. A host charge that failed between calls, which threw to the host and not out of a call, leaves it null.</summary>
     public JsLimitException? Limit { get; internal set; }
@@ -121,8 +125,8 @@ public sealed partial class ScriptEngine
         catch (JsLimitException e) when (TraceState.IsBudget(e))
         {
             // Tracing costs more than running; when it spends its budget the replay stops, and what it learned so far is not used.
-            result.BudgetSpent = true;
-            result.Divergence = "the traced replay exceeded its work budget";
+            result.TraceBudgetExceeded = true;
+            result.Divergence = "the traced replay exceeded its work budget; replay with ReplayOptions.Trace off";
         }
 
         result.Divergence ??= rec.Divergence;
@@ -141,6 +145,15 @@ public sealed partial class ScriptEngine
                     string fnName = r.Str();
                     int fnLength = (int)r.Varint();
                     DefineReplayStub(fnName, fnLength);
+                    break;
+                case LogTag.Stop:
+                    // The event loop found the request between entry calls, and nothing ran: the run ends and its jobs are dropped.
+                    r.Tag();
+                    ulong request = r.Varint();
+                    _agent.SkipStopChecks((long)(request >> 1));
+                    _agent.DropJobs();
+                    result.Exception = null;
+                    result.Limit = _agent.Limit(LimitKind.Terminated, (request & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
                     break;
                 case LogTag.Settle:
                     try
@@ -429,7 +442,7 @@ public sealed partial class ScriptEngine
                 NoteNotReplayable("a host function ran an entry call (a module, an async body, a job drain or a wait) inside script, where a replay cannot repeat it");
             }
 
-            return body(state);
+            return Reenter(state, body);
         }
 
         int index = _recorder.EntryCount++;
@@ -494,25 +507,10 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>Runs <paramref name="body"/> with the engine's agent current: as is inside a running call, in a guarded call otherwise.</summary>
-    private T InAgent<T>(Func<T> body) => InAgent(body, static f => f());
+    private T InAgent<T>(Func<T> body) => _active > 0 ? Reenter(body, static f => f()) : Guard(body, default);
 
     /// <summary>The same with the body's inputs in <paramref name="state"/>, so the call needs no closure.</summary>
-    private T InAgent<T, TState>(TState state, Func<TState, T> body)
-    {
-        if (_active == 0)
-        {
-            return Guard(state, body, default);
-        }
-
-        try
-        {
-            return body(state);
-        }
-        catch (Exception e) when (NoteFault(e))
-        {
-            throw Faults.Wrap(e);
-        }
-    }
+    private T InAgent<T, TState>(TState state, Func<TState, T> body) => _active > 0 ? Reenter(state, body) : Guard(state, body, default);
 
     private void EndEntry(string? failure)
     {
@@ -706,7 +704,7 @@ public sealed partial class ScriptEngine
                 }, _entryToken);
                 // Nothing keeps the replay's engine, but what Configure wrapped in it would.
                 r.Engine?.ReleaseWrappers();
-                if (r.BudgetSpent)
+                if (r.TraceBudgetExceeded)
                 {
                     lost = TraceState.BudgetMessage;
                 }

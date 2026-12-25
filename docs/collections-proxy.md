@@ -18,8 +18,19 @@ Normative notes for the places where ECMA-262 leaves room or where the engine ch
 
 ## Weak references
 
-`WeakMap` and `WeakSet` use `ConditionalWeakTable`, an ephemeron table: a value that refers to its own key does not keep
-the key alive, and nothing leaks. Their contents cannot be observed, so the collector may act on them whenever it likes.
+A `WeakMap`'s value is held by its key, through ordinary references, and the map holds weak handles to those holders, which its
+finalizer clears when it dies; a `WeakSet` is a `ConditionalWeakTable` whose entries all share one empty value. An entry dies with
+its key, also when the value refers back to the key. It also goes, some collections later, when the map dies, unless the value leads
+back to the map: then the value, and the map with it, stay as long as the key does (every object leads back to the globals of its
+realm through its prototype, so a map that a global holds is such a case for any object value of that realm). Nothing of this can
+be observed, so the collector may act whenever it likes. `ConditionalWeakTable` cannot hold `WeakMap` values: where values lead to
+further keys, the .NET collector follows such a chain in quadratic time, with every thread stopped and no limit able to intervene.
+The entries of a well-known symbol key stay with the map.
+
+What a key keeps: an object or symbol that was ever a `WeakMap` key holds a small record (about 48 bytes) as long as it lives.
+When a map dies, its value and any further room on the key are freed; `delete` frees the value at once, and the map's place on the
+key when the map dies. A host may give one symbol to engines on different threads: each sees only the entries of its own maps.
+A host finalizer that brings a dead `WeakMap` back finds it usable, but entries it had may be gone.
 
 `WeakRef` and `FinalizationRegistry` are observable, so they must not depend on when the .NET collector runs:
 

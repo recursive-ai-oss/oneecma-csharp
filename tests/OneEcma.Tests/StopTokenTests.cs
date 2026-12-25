@@ -334,26 +334,39 @@ public sealed class StopTokenTests
         Assert.Equal(7, engine.Evaluate("got", "b.js", Ct).AsNumber);
     }
 
-    // Work in the engine that only happens again if the function runs again, where its token would not fire.
+    // A budget the function opened only happens again if the function runs again, where its token would not fire. A call into the
+    // engine made after the token fired is refused before it starts, and leaves nothing to repeat. The token's timer and the
+    // engine's own come due together, in either order, so the test makes each of them first.
     [Theory]
-    [InlineData("budget")]
-    [InlineData("loop")]
-    [InlineData("evaluate")]
-    public void WhatAReplayCannotRepeatMarksTheLog(string act)
+    [InlineData("budget", false)]
+    [InlineData("budget", true)]
+    [InlineData("loop", false)]
+    [InlineData("loop", true)]
+    [InlineData("evaluate", false)]
+    [InlineData("evaluate", true)]
+    public void AReplayOfWorkAfterTheStopIsExactOrRefused(string act, bool alarmFirst)
     {
         var work = new Work();
         var clock = new ClockHost();
-        ScriptEngine engine = Make(work, wallClockMs: 1000, host: clock);
+
+        // Long enough that neither timer comes due by itself while the test runs.
+        ScriptEngine engine = Make(work, wallClockMs: 600_000, host: clock);
         work.Body = e =>
         {
-            CancellationToken token = e.StopToken;
             if (act == "budget")
             {
                 e.RunWithBudget(() => e.Evaluate("1", "b.js", Ct));
             }
 
-            clock.Advance(2000);
-            Fired(token);
+            clock.Advance(1_000_000);
+            if (alarmFirst)
+            {
+                e.AgentInternal.Alarm.Ring();
+            }
+
+            // The deadline has passed on the host clock, so the token fires as it is read.
+            Assert.True(e.StopToken.IsCancellationRequested);
+            Assert.Equal(alarmFirst, e.AgentInternal.Alarm.Rung);
             if (act != "budget")
             {
                 try
@@ -368,7 +381,14 @@ public sealed class StopTokenTests
             return default;
         };
         Assert.Equal(LimitKind.WallClock, Assert.Throws<JsLimitException>(() => engine.Evaluate(Script, "a.js", Ct)).Kind);
-        Assert.False(engine.RecordLog.IsReplayable);
+        if (act == "budget")
+        {
+            Assert.False(engine.RecordLog.IsReplayable);
+        }
+        else
+        {
+            Assert.Equal(LimitKind.WallClock, Replay(engine, work).Limit!.Kind);
+        }
     }
 
     [Theory]

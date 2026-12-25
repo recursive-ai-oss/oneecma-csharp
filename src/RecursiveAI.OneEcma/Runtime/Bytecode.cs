@@ -31,7 +31,7 @@ internal enum Op : byte
     In, InstanceOf,
 
     // literals and classes
-    NewObject, NewArray, ArrayPush, ArrayPushHole, ArraySpread, DefineField, DefineFieldComputed, DefineMethodOp,
+    NewObject, NewArray, NewArrayLit, ArrayPush, ArrayPushHole, ArraySpread, DefineField, DefineFieldComputed, DefineMethodOp,
     CopyDataProps, SetProtoLiteral, NewRegExp, TemplateObject, SetFnNameKey, ObjectRest,
     NewClass, DefineClassField, AddPrivateMethod, RunStaticBlock, NewPrivateName,
 
@@ -49,7 +49,7 @@ internal enum Op : byte
     Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, SuperConstructor, SuperCallOn, SuperCallSpreadOn, SetPropStrict, SetElemStrict, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
 
     // iteration
-    GetIterator, IterNext, IterClose, IterCloseIfNotDone, IterCloseSilent, IterStep, IterRest,
+    GetIterator, GetIteratorLit, IterCloseLit, IterNext, IterClose, IterCloseIfNotDone, IterCloseSilent, IterStep, IterRest,
     ForInStart, ForInNext,
     AsyncIterNextStart, AsyncIterResult, AsyncIterCloseStart,
 
@@ -99,6 +99,9 @@ internal sealed class ScopeInfo
 
     /// <summary>The parameter environment of a function with parameter expressions; the body's vars live in a separate scope.</summary>
     internal bool IsParamScope;
+
+    /// <summary>The names of a catch pattern: lexical until initialized, but a direct eval may still declare them with var (B.3.4).</summary>
+    internal bool IsCatchPatternScope;
     internal bool IsStrict;
     private Dictionary<string, int>? _index;
 

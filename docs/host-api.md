@@ -734,10 +734,37 @@ engine.DefineGlobalFunction("compile", 1, (_, args) =>
 - **Interrupts that come late.** An `Interrupt()` with nothing running cancels the token and stays pending, as before; `ClearInterrupt()` withdraws it, and the next read gives a fresh token. While the engine is running, an interrupt that has already cancelled a token can no longer be withdrawn: `ClearInterrupt()` returns `false`.
 - **Task-returning methods.** The token may be read before the method returns its task, after an `await`, or on a thread the method starts. When it fires before the task ends, script never sees the task's result or exception: if the run it was started in is still going on, it ends with the limit; otherwise the promise stays pending. A task that did not read the token is treated as before.
 - **The host clock.** Once a token has been asked for, a timer reads `IJsHost.MonotonicMs` on its own thread, so that the token fires by the same clock that ends the run. A host clock of your own must allow that. An engine whose host never reads the token starts no timer and does no extra work.
-- **Replay.** Reading the token is not recorded. A recorded run either replays to the same end or says that it cannot (`RecordLog.IsReplayable`), with the exception below.
+- **Replay.** Reading the token is not recorded. A recorded run either replays to the same end or says that it cannot (`RecordLog.IsReplayable`), except in the cases listed under *What a replay does not follow* in [record-log.md](record-log.md).
   - A synchronous function ended by its token records one event at the end of the call (`HostStop`, see [record-log.md](record-log.md)). The replay performs what the function had done in the engine, ends with the same limit at that call and does not run the function, a platform member included.
   - The log is marked not replayable when the function had opened a budget, when a limit, a stop request or a cancellation cut short a call it made into the engine or a charge, and when a platform member runs after another one was ended by its token.
-  - **Exception: asynchronous work that `Interrupt()` or `Terminate()` ended does not replay.** When the event loop finds the request between entry calls (a task that watched the token, or any pending host work), the log is not marked, and the replay reports a divergence.
+  - Asynchronous work that `Interrupt()` or `Terminate()` ended replays too: a stop found by the event loop stands between entry calls in the log.
+
+## Limits and calls from host code
+
+A run's wall clock, cancellation, `Interrupt()` and `Terminate()` also end a host function that calls into the engine in a loop: `Call`, `Construct`, `Evaluate`, `Get` and `Set`, made by a host function or by the continuation of a host task, look for them before they start, however little the script they run does. A call made from a hook the engine calls (`PromiseRejectionTracker`, `JobEnqueued`) is not repeated by a replay and marks the record log not replayable. The call throws `JsLimitException`; let it pass. A function that catches it and goes on marks the record log not replayable, unless a budget is open (then it runs again in a replay). Work that does not call into the engine is not looked at: watch `StopToken`, or call `ChargeSteps`.
+
+A recorded run that ended this way replays to the same end (see *Limits met under a host call* in [record-log.md](record-log.md)), with the exceptions under *What a replay does not follow* there. Tracing has a work budget of its own; replay a long run with `ReplayOptions.Trace` off.
+
+## Exceptions that pass through your functions
+
+A run can end while script and .NET functions are nested in each other: at a limit, a cancellation, `Terminate` or `Interrupt`, or with an
+exception nobody catches. A function of yours may catch what passes and throw it again. .NET keeps the dispatch of an exception on the
+stack below every `catch` block that rethrows, so a chain of such blocks would use far more stack than the calls did.
+
+So every call from .NET into the engine, and every .NET function reached from script, catches what is on its way out and throws the same
+exception again from there. Each handler of yours then starts a few frames above the engine, however deep the throw started. The
+exception object and its type are kept. Its .NET stack trace keeps the frames from the throw to the first of these points and those from
+the last one outwards, joined by an "End of stack trace from previous location" line. **The frames between are lost**: keeping them would
+make leaving a deep recursion cost time and memory that grow with the square of its depth. An exception that you throw a second time
+(`throw e`) gets a new trace.
+
+What this does not cover:
+
+- Handlers in your own recursion, with no call into the engine between them, still add up: a function that walks a deep structure and
+  rethrows at every step needs stack for that as any .NET code does.
+- A handler and the logging it does run on the stack left where it is entered. The figures under "Stack for host functions" are about
+  host code that script reaches, not about `catch` blocks that run while an exception unwinds, though those start with the dispatch of one
+  exception below them and no more.
 
 ## Stack for host functions
 
@@ -769,6 +796,15 @@ The guarantee rests on the following.
 
 - The size of a thread is what lies below the highest point at which the host has entered an engine on it, and the host enters with the
   reserve and 128 KiB free.
+- A legacy platform handler may answer by reading another platform object through the engine, so that script, by choosing the objects,
+  chooses how deep that goes. The reserve is checked before every handler call: where it is no longer free, script gets the `RangeError`,
+  and the run's record log is marked not replayable. The handler's flags (`SupportsNamed`, `HasNamedSetter` and the others) are not calls
+  of this kind: they are read once, when the interface is defined.
+- `IJsHost.PromiseRejectionTracker` is checked the same way when it is called from inside itself: a tracker that rejects a further promise
+  from what it reads in the reason is called again for that one. Where the reserve is no longer free, that call is not made and the
+  `RangeError` is thrown into the rejecting call instead. The host is not told of that rejection; it stays unhandled, and is reported at
+  the end of the entry call where the engine reports unhandled rejections. A tracker that does not call into the engine is told of every
+  rejection.
 - It covers the stack at the moment .NET code is reached, not what that code then does. A host function that recurses by itself, over a
   deeply nested value for example, is on its own. When it calls back into script, what is free is checked again there.
 

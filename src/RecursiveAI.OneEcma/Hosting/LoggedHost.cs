@@ -160,6 +160,29 @@ internal sealed class Recorder
     /// <summary>An operation a host function asked for was ended by a limit or a cancellation: the log has its start and no matching end a replay can follow.</summary>
     internal bool CutShort;
 
+    /// <summary>The log holds a <see cref="LogTag.Cut"/> of this run.</summary>
+    internal bool CutHere;
+
+    // Where the log's last cut ends, found when first asked: -2 not looked yet, -1 none.
+    private int _lastCut = -2;
+
+    /// <summary>True in a replay whose log still holds a cut.</summary>
+    internal bool CutAhead()
+    {
+        if (Reader is not { } reader)
+        {
+            return false;
+        }
+
+        if (_lastCut == -2)
+        {
+            // A reader of its own: reading times moves state in a reader.
+            _lastCut = Math.Max(Log.LastOf(LogTag.Cut), Log.LastOf(LogTag.HostStop));
+        }
+
+        return reader.Pos < _lastCut;
+    }
+
     /// <summary>A platform member was ended by its stop token; a replay does not run it, so the host state it rebuilds is behind.</summary>
     internal bool LiveStopped;
 
@@ -1256,13 +1279,32 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         }
     }
 
+    // How many calls of the host's tracker are on the stack.
+    private int _inTracker;
+
     public void PromiseRejectionTracker(JsObject promise, bool handled)
     {
         // The promise reaches the host here (it may fire unhandledrejection with it later), so it is numbered, with or without a host.
         rec.Register(JsValue.FromObject(promise));
         if (!rec.Replaying)
         {
-            inner.PromiseRejectionTracker(promise, handled);
+            // A tracker that follows the reason and rejects a promise for what it finds is here again, as deep as script linked its values,
+            // so a call from inside one asks for room. The first call does not: it often comes right after a RangeError for the stack,
+            // where refusing it would keep the host from hearing of a rejection that it always heard of.
+            if (_inTracker > 0 && Agent.Current is { } agent && !agent.HasHostRoom())
+            {
+                agent.StackRanOut();
+            }
+
+            _inTracker++;
+            try
+            {
+                inner.PromiseRejectionTracker(promise, handled);
+            }
+            finally
+            {
+                _inTracker--;
+            }
         }
     }
 
