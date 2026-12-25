@@ -31,25 +31,44 @@ internal static class Profiling
         internal readonly Dictionary<NativeFunction, long> Builtins = new(ReferenceEqualityComparer.Instance);
     }
 
-    internal static Dictionary<FunctionCode, Counts> Functions = new(ReferenceEqualityComparer.Instance);
+    /// <summary>
+    /// Null until the profiler asks for counts: the table keeps the code it counts alive, which a build of this kind running
+    /// anything else must not do.
+    /// </summary>
+    internal static Dictionary<FunctionCode, Counts>? Functions;
+
+    private static readonly Lock s_gate = new();
 
     private static int s_names;
 
-    private static Counts Of(FunctionCode code)
+    // Under s_gate. Engines on several threads share the table.
+    private static Counts? Of(FunctionCode code)
     {
-        if (!Functions.TryGetValue(code, out Counts? counts))
+        if (Functions is not { } functions)
         {
-            Functions[code] = counts = new Counts();
+            return null;
+        }
+
+        if (!functions.TryGetValue(code, out Counts? counts))
+        {
+            functions[code] = counts = new Counts();
         }
 
         return counts;
     }
 
-    private static void Add<TKey>(Dictionary<TKey, long> map, TKey key)
+    private static void Count<TKey>(FunctionCode code, Func<Counts, Dictionary<TKey, long>> of, TKey key)
         where TKey : notnull
     {
-        map.TryGetValue(key, out long n);
-        map[key] = n + 1;
+        lock (s_gate)
+        {
+            if (Of(code) is { } counts)
+            {
+                Dictionary<TKey, long> map = of(counts);
+                map.TryGetValue(key, out long n);
+                map[key] = n + 1;
+            }
+        }
     }
 #endif
 
@@ -59,7 +78,13 @@ internal static class Profiling
 #if ONEECMA_PROFILE
         // A function with a compiled form runs it from its first instruction, so the time spent setting up the call is its too.
         f.ProfileCompiled = f.Code.Compiled is not null;
-        Of(f.Code).Calls++;
+        lock (s_gate)
+        {
+            if (Of(f.Code) is { } counts)
+            {
+                counts.Calls++;
+            }
+        }
 #endif
     }
 
@@ -67,7 +92,13 @@ internal static class Profiling
     internal static void NewFrame(FunctionCode code)
     {
 #if ONEECMA_PROFILE
-        Of(code).NewFrames++;
+        lock (s_gate)
+        {
+            if (Of(code) is { } counts)
+            {
+                counts.NewFrames++;
+            }
+        }
 #endif
     }
 
@@ -85,7 +116,7 @@ internal static class Profiling
     {
 #if ONEECMA_PROFILE
         f.ProfileCompiled = false;
-        Add(Of(f.Code).Exits, (why, other));
+        Count(f.Code, static c => c.Exits, (why, other));
 #endif
     }
 
@@ -94,7 +125,7 @@ internal static class Profiling
     internal static void Leaves(Frame f, int op)
     {
         f.ProfileCompiled = false;
-        Add(Of(f.Code).Exits, (ProfileExit.Instruction, ((Op)op).ToString()));
+        Count(f.Code, static c => c.Exits, (ProfileExit.Instruction, (object?)((Op)op).ToString()));
     }
 #endif
 
@@ -104,7 +135,7 @@ internal static class Profiling
 #if ONEECMA_PROFILE
         if (Agent.CurrentOrNull?.Frame is { } f)
         {
-            Add(Of(f.Code).Misses, (name, write));
+            Count(f.Code, static c => c.Misses, (name, write));
         }
 #endif
     }
@@ -115,7 +146,7 @@ internal static class Profiling
 #if ONEECMA_PROFILE
         if (agent.Frame is { } f)
         {
-            Add(Of(f.Code).Builtins, function);
+            Count(f.Code, static c => c.Builtins, function);
         }
 #endif
     }

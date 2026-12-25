@@ -106,8 +106,10 @@ internal static class Program
             source = workload.Build(inputs);
             name = target + ".js";
 
-            // The program is put together from several files; lines in the report are lines of this one.
-            File.WriteAllText(name, source);
+            // The program is put together from several files; lines in the report are lines of this one, written beside the tool.
+            string written = Path.Combine(AppContext.BaseDirectory, name);
+            File.WriteAllText(written, source);
+            Console.WriteLine("program: " + written);
             call ??= "__run";
         }
         else
@@ -195,7 +197,7 @@ internal static class Program
             double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
             long executed = (instructions?.Read() ?? 0) - i0;
             sampler.Leave();
-            var result = new PhaseResult { Counts = Profiling.Functions, Milliseconds = ms, Instructions = executed, Runs = count };
+            var result = new PhaseResult { Counts = Profiling.Functions!, Milliseconds = ms, Instructions = executed, Runs = count };
             Profiling.Functions = new(ReferenceEqualityComparer.Instance);
             return result;
         }

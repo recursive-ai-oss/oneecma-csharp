@@ -4,8 +4,8 @@
 tools/profile.sh my-script.js 100        # or a benchmark program: react-ssr, react-client, vue, preact-dom
 ```
 
-Workloads read their inputs from `~/oneecma/bench-inputs` (`tools/bench-inputs/fetch.sh`; `--inputs DIR` otherwise). The program
-is written to `<workload>.js` in the current directory, and the report's line numbers are lines of that file.
+Workloads read their inputs from `~/oneecma/bench-inputs` (`tools/bench-inputs/fetch.sh`; `--inputs DIR` otherwise). The report's line numbers are
+lines of the assembled program, whose path the first line gives.
 
 A run is one evaluation of the whole script in a new engine, or with `--call NAME` one call of that function in an engine that
 loaded the script once. The report has the first run, then the warm runs after `--warmup` unmeasured ones.
@@ -26,7 +26,8 @@ Another thread looks 20,000 times a second at which function the script is in. O
 instruction counter (`perf_event_open`; needs `kernel.perf_event_paranoid` of 2 or less, no `perf` program); elsewhere, or with
 `--no-counter`, functions are ranked by time. Counts are exact and come from hooks in a build of the engine made with
 `OneEcmaProfile=true`, kept apart under `artifacts/profile`. The hooks are conditional methods: any other build has no calls to
-them. Results, limits and recordings are the same in both builds.
+them. Results, limits and recordings are the same in both builds. While it counts, the profiler keeps every function it has
+counted alive, so the process holds more memory than the script alone would.
 
 Samples are statistical: rows under about 1% move from one report to the next. A look that lands during a call may name the
 caller. Instruction counts include what the script's thread runs for .NET itself (compiling the engine's methods on first use).
