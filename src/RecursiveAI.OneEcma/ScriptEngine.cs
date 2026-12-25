@@ -808,6 +808,8 @@ public sealed partial class ScriptEngine
     {
         if (_recorder.Reader is { } reader)
         {
+            // A host function that the limit ended wrote the engine's counts ahead of the mark.
+            _agent.ReplayCutStates(reader);
             if (reader.Peek == LogTag.JobsKept)
             {
                 reader.Tag();

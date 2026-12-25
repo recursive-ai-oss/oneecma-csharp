@@ -818,6 +818,12 @@ internal sealed class Recorder
     {
         // Making an error is charged, and a replay that does not run the function makes only the one it reads here: with any other
         // made during the call, dropped ones too, a memory limit would be reached later.
+        // After a limit ended a call of this run, only the function running again meets the cut where the recording made it.
+        if (CutHere)
+        {
+            return false;
+        }
+
         bool known = TryGetId(error, out int id);
         long made = Agent.Current.HostErrorsMade - errorsBefore;
         if (made != (known ? 0 : 1))

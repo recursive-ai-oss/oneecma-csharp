@@ -264,6 +264,45 @@ public sealed class ThrownErrorReplayTests
         Assert.Equal(reached, replay.Value.ToString());
     }
 
+    // A function that caught a limit of the run and then threw is run again: written from the log, its error would leave the cut
+    // unread. Without a limit the same error is in the log and the function is not run.
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void AnErrorThrownAfterACaughtLimitIsNotWrittenToTheLog(bool interrupt, int runsInReplay)
+    {
+        int runs = 0;
+        bool stop = interrupt;
+        void Install(ScriptEngine e) => e.DefineGlobalFunction("work", 1, (_, a) =>
+        {
+            runs++;
+            if (stop)
+            {
+                stop = false;
+                e.Interrupt();
+            }
+
+            try
+            {
+                e.Call(a[0], default, [], Ct);
+            }
+            catch (JsLimitException)
+            {
+            }
+
+            throw e.MainRealm.NewException("TypeError", "made");
+        });
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Install, ExplainErrors = false });
+        string ran = engine.Evaluate("var s; try { work(() => {}) } catch (x) { s = x.name + x.message + x.stack } s", "a.js", Ct).ToString()!;
+        Assert.Null(engine.RecordLog.NotReplayableReason);
+        runs = 0;
+        ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = Install, Trace = false }, Ct);
+        Assert.True(replay.Divergence is null, replay.Divergence);
+        Assert.Equal(ran, replay.Value.ToString());
+        Assert.Equal(runsInReplay, runs);
+    }
+
     // Recorded by 1.6.0: "var s=''; try { err() } catch (x) { s = x.name + x.message } s", err throwing NewError("RangeError", "x"). The
     // function runs again there, as it did.
     [Fact]
