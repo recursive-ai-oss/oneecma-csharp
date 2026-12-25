@@ -61,6 +61,7 @@ internal sealed class HostProfiler : IDisposable
     internal static void Start(string directory)
     {
         Profiling.Functions ??= new(ReferenceEqualityComparer.Instance);
+        Profiling.Engines ??= [];
         var profiler = new HostProfiler(directory);
         var thread = new Thread(profiler.Loop) { IsBackground = true, Name = "script profiler" };
         thread.Start();
@@ -99,11 +100,12 @@ internal sealed class HostProfiler : IDisposable
 
     private void Look(long time, long collected)
     {
-        lock (Profiling.Engines)
+        List<Agent> engines = Profiling.Engines!;
+        lock (engines)
         {
-            while (_engines.Count < Profiling.Engines.Count)
+            while (_engines.Count < engines.Count)
             {
-                _engines.Add(new Engine(Profiling.Engines[_engines.Count], _engines.Count + 1));
+                _engines.Add(new Engine(engines[_engines.Count], _engines.Count + 1));
             }
         }
 
@@ -254,7 +256,7 @@ internal sealed class HostProfiler : IDisposable
             return "interpreted";
         }
 
-        string form = _jit.Tier(compiled.Method.Name) == JitListener.MinOptimized ? "NOT OPTIMIZED" : "compiled";
+        string form = Report.Form(_jit.Tier(compiled.Method.Name));
         double share = row.Script <= 0 ? 100 : 100.0 * row.Time.Compiled / row.Script;
         return share >= 90 ? form : share <= 10 ? "interpreted*" : string.Create(CultureInfo.InvariantCulture, $"{form} {share:N0}%");
     }
@@ -323,6 +325,8 @@ internal sealed class HostProfiler : IDisposable
             Row r = byScript[i];
             Line($"{i + 1,4} {Seconds(r.Script),8:N3} {Seconds(r.Time.Builtin),10:N3} {Seconds(r.Time.Host),8:N3} {Seconds(r.Time.Total),8:N3} {r.Calls,10:N0}  {How(r),-18}  {Function(r)}");
         }
+
+        Line($"{Report.Legend}");
 
         Line($"");
         Line($"== Host (DOM and web API) functions by time, with the script functions that call them ==");

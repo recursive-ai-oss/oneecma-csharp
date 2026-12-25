@@ -40,6 +40,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         Line();
         Line("== Warm runs ==");
         Table(rows, warm, Phase.Warm, Math.Max(top * 2, 20));
+        Line(Legend);
         Line();
         Line($"== The top {Math.Min(top, rows.Count)} of the warm runs in detail (counts are per run) ==");
         for (int i = 0; i < Math.Min(top, rows.Count); i++)
@@ -156,12 +157,23 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
             return "interpreted";
         }
 
-        string form = Unoptimized(row) ? "NOT OPTIMIZED" : "compiled";
+        string form = Form(jit.Tier(Compiled(row)!.Method.Name));
         return share < 0 ? form
             : share >= 90 ? form
             : share <= 10 ? "interpreted*"
             : string.Create(CultureInfo.InvariantCulture, $"{form} {share:N0}%");
     }
+
+    /// <summary>What a compiled method is called, by the tier the JIT gave it; the event that tells it can be lost.</summary>
+    internal static string Form(int? tier) => tier switch
+    {
+        null => "compiled (?)",
+        JitListener.MinOptimized => "NOT OPTIMIZED",
+        _ => "compiled",
+    };
+
+    /// <summary>The marks the how-it-ran column uses.</summary>
+    internal const string Legend = "interpreted* = has a compiled form, but spent 10% of its time in it or less. (?) = the runtime did not say whether it optimized it.";
 
     private (double Self, double Total) Share(Row row, Phase phase)
     {
@@ -188,6 +200,13 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
             Line("  " + Why(Compiled(row)!));
         }
     }
+
+    internal static string Optimized(int? tier) => tier switch
+    {
+        null => "not known whether .NET optimized it",
+        JitListener.MinOptimized => ".NET did NOT optimize it",
+        _ => ".NET optimized it",
+    };
 
     internal static string Why(CompiledCode compiled)
     {
@@ -237,7 +256,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         double share = row.Samples.Time == 0 ? 0 : 100.0 * row.Samples.CompiledTime / row.Samples.Time;
         Line(compiled is null
             ? "   ran: interpreted, because " + Interpreted(code)
-            : string.Create(CultureInfo.InvariantCulture, $"   ran: {share:N0}% of its time in compiled code, {100 - share:N0}% in the interpreter; .NET {(Unoptimized(row) ? "did NOT optimize" : "optimized")} the compiled method"));
+            : string.Create(CultureInfo.InvariantCulture, $"   ran: {share:N0}% of its time in compiled code, {100 - share:N0}% in the interpreter\n   compiled method: {Optimized(jit.Tier(compiled.Method.Name))}"));
         if (compiled is not null)
         {
             Line("   size: " + Why(compiled));

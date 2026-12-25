@@ -74,8 +74,11 @@ internal static class Profiling
 #endif
 
 #if ONEECMA_PROFILE
-    /// <summary>Every engine of the process, for a profiler that watches all of them. They stay alive.</summary>
-    internal static readonly List<Agent> Engines = [];
+    /// <summary>
+    /// Every engine of the process, once a profiler that watches all of them has asked by setting the list; they stay alive, so
+    /// it is null otherwise, like <see cref="Functions"/>.
+    /// </summary>
+    internal static List<Agent>? Engines;
 
     /// <summary>The counts so far, copied so that they can be read while the engines go on.</summary>
     internal static Dictionary<FunctionCode, Counts> Snapshot()
@@ -118,9 +121,12 @@ internal static class Profiling
     internal static void Engine(Agent agent)
     {
 #if ONEECMA_PROFILE
-        lock (Engines)
+        if (Engines is { } engines)
         {
-            Engines.Add(agent);
+            lock (engines)
+            {
+                engines.Add(agent);
+            }
         }
 #endif
     }

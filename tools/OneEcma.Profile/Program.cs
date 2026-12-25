@@ -103,7 +103,16 @@ internal static class Program
         {
             inputs ??= Environment.GetEnvironmentVariable("ONEECMA_BENCH_INPUTS")
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "oneecma", "bench-inputs");
-            source = workload.Build(inputs);
+            try
+            {
+                source = workload.Build(inputs);
+            }
+            catch (IOException e)
+            {
+                Console.Error.WriteLine($"cannot read the inputs of {target} in {inputs}: {e.Message}\nfetch them with tools/bench-inputs/fetch.sh, or name their directory with --inputs");
+                return 2;
+            }
+
             name = target + ".js";
 
             // The program is put together from several files; lines in the report are lines of this one, written beside the tool.

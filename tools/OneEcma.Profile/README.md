@@ -24,7 +24,8 @@ their own time, and the time in host functions apart, by function and by the scr
   unoptimized when it is past a size limit, which makes a large hot function several times slower than it could be. The report
   gives each limit, the function's size against it, and which it passed.
 - **The table** ranks functions by what they cost themselves (`self%`); `total%` includes the functions they call. `how it ran`:
-  `compiled`, `interpreted`, `NOT OPTIMIZED`, or a share when a function was partly in each.
+  `compiled`, `interpreted`, `NOT OPTIMIZED`, or a share when a function was partly in each. `interpreted*` has a compiled form
+  but spent 10% of its time in it or less; `(?)` means the runtime did not say whether it optimized the method.
 - **The details** say why a function ran in the interpreter, what made it leave compiled code, how many calls it got and how many
   frames had to be allocated, which property accesses missed their cache, which built-ins it called and what was allocated.
 
