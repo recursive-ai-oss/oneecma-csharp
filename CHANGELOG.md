@@ -14,6 +14,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
+- Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
+  limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
+  charges and replays are as before.
 - **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
 - **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
@@ -59,6 +62,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - TypeScript checker: the type expected of a generic call reaches a generic call written as its argument when that type is a function (`sort(people, then(by("age")))`).
 - TypeScript checker: no false TS7022 when a function with a written return type calls, from a callback inside it, the variable being initialized.
 - **A long-lived `TypeUniverse` lets go of types nobody refers to.** A server that checked new versions of its modules in one universe kept every old version in memory. Types made of checked code are now held weakly: once nothing refers to an old version, its types and checked program are collected. No call is needed. While anything holds a type, it stays the one type for that shape.
+- **Long numbers in text no longer take quadratic time.** `BigInt()` and comparing a string with a BigInt take linear time for hex,
+  octal and binary and far less than before for decimal; BigInt literals in `eval` code, which no limit could stop (1 million hex digits
+  took over a minute), are now fast and end at the wall clock, a cancellation or `Terminate`. `Number()` of a BigInt above 2^100064 and
+  `parseInt` of a very long text in a radix other than 10 ended in an internal error instead of `Infinity`. `Intl.NumberFormat` reads
+  long hex, octal and binary strings under the step limit.
+- **Formatting a number of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
+  half a minute that `Terminate` could not end. It now takes a few seconds for a million bits, the text is charged by its length, and
+  every limit ends it.
+- `ScriptEngine.Replay` threw an `InvalidOperationException` for some replays that went a different way from their recording; it
+  reports them in `ReplayResult.Divergence`.
 
 ## [1.6.0] - 2026-12-25
 
