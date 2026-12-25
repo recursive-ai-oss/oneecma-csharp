@@ -203,6 +203,67 @@ public sealed class ThrownErrorReplayTests
         Assert.Equal(ran, replay.Value.ToString());
     }
 
+    // "inner" makes an error and keeps it, "outer" throws it once the script that called "inner" has returned. Its stack names frames
+    // that are gone by then, so the log must not say the error can be made again at that point.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnErrorANestedHostFunctionMadeIsNotReplayedWithOtherFrames(bool trace)
+    {
+        JsException? kept = null;
+        int runs = 0;
+        void Install(ScriptEngine e)
+        {
+            e.DefineGlobalFunction("inner", 0, (_, _) =>
+            {
+                kept = e.MainRealm.NewException("RangeError", "deep");
+                return default;
+            });
+            e.DefineGlobalFunction("outer", 1, (_, a) =>
+            {
+                runs++;
+                e.Call(a[0], default, [], Ct);
+                throw kept!;
+            });
+        }
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Install, ExplainErrors = false });
+        string ran = engine.Evaluate("var s; try { outer(function b() { inner() }) } catch (x) { s = x.stack } s", "a.js", Ct).ToString()!;
+        Assert.Contains("at inner", ran, StringComparison.Ordinal);
+        ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = Install, Trace = trace }, Ct);
+
+        // The function runs again. The inner one does not, so what it throws is what this process still holds: the same error.
+        Assert.Equal(2, runs);
+        Assert.True(replay.Divergence is null, replay.Divergence);
+        Assert.Equal(ran, replay.Value.ToString());
+    }
+
+    // Errors made and dropped are charged; a replay that did not run the function would reach a memory limit later.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(200)]
+    public void ARunEndedByTheMemoryLimitEndsAtTheSamePlace(int dropped)
+    {
+        void Install(ScriptEngine e) => e.DefineGlobalFunction("fail", 0, (_, _) =>
+        {
+            for (int i = 0; i < dropped; i++)
+            {
+                e.MainRealm.NewError("Error", new string('d', 500));
+            }
+
+            throw e.MainRealm.NewException("RangeError", "x");
+        });
+        var limits = new EngineLimits { MaxAllocatedBytes = 2_000_000 };
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Install, ExplainErrors = false, Limits = limits });
+        JsLimitException ended = Assert.Throws<JsLimitException>(() => engine.Evaluate(
+            "var n = 0, hold = []; try { fail() } catch {} for (;;) { hold.push([n, n, n, n]); n++ }", "a.js", Ct));
+        Assert.Equal(LimitKind.Memory, ended.Kind);
+        string reached = engine.GetProperty(engine.Global, "n").ToString()!;
+        ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = Install, Trace = false, Limits = limits }, Ct);
+        Assert.True(replay.Divergence is null, replay.Divergence);
+        Assert.Equal(reached, replay.Value.ToString());
+    }
+
     // Recorded by 1.6.0: "var s=''; try { err() } catch (x) { s = x.name + x.message } s", err throwing NewError("RangeError", "x"). The
     // function runs again there, as it did.
     [Fact]

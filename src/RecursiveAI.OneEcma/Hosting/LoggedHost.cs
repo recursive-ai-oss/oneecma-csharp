@@ -797,7 +797,16 @@ internal sealed class Recorder
     // stack that is still to be formatted stays so.
     private bool TryWriteError(JsError error, long errorsBefore)
     {
-        if (TryGetId(error, out int id))
+        // Making an error is charged, and a replay that does not run the function makes only the one it reads here: with any other
+        // made during the call, dropped ones too, a memory limit would be reached later.
+        bool known = TryGetId(error, out int id);
+        long made = Agent.Current.HostErrorsMade - errorsBefore;
+        if (made != (known ? 0 : 1))
+        {
+            return false;
+        }
+
+        if (known)
         {
             Log.Byte(ThrownErrorOutcome);
             Log.Byte(1);
@@ -809,7 +818,9 @@ internal sealed class Recorder
         // different stacks; what the boundary attaches to an error for reports is not in the recipe.
         if (error.HostStamp <= errorsBefore || !error.Extensible || error.HostInfo is not null || error.Shape.Proto is not { } prototype
             || (Engine!.ErrorTypeOf(prototype).Name is null) != error.HostMadeWithPrototype
-            || (!error.HostMadeWithPrototype && error.KindName is not null))
+            || (!error.HostMadeWithPrototype && error.KindName is not null)
+            // The replay captures its frames here. A nested host function, say, has more of them than are left by now.
+            || !ErrorRecipe.HasFramesOfThisPoint(error))
         {
             return false;
         }

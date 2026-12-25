@@ -70,6 +70,25 @@ internal sealed class ErrorRecipe
         return recipe;
     }
 
+    /// <summary>Whether the error's frames are those it would get if it were made here and now, by the way the host made it.</summary>
+    internal static bool HasFramesOfThisPoint(JsError error)
+    {
+        List<StackFrameInfo> here = Agent.Current.CaptureFrames(11);
+
+        // NewErrorObject leaves the host function's own frame out.
+        if (error.HostMadeWithPrototype && here.Count > 0 && here[0].IsNative)
+        {
+            here.RemoveAt(0);
+        }
+
+        if (here.Count > 10)
+        {
+            here.RemoveRange(10, here.Count - 10);
+        }
+
+        return error.Frames is { } frames && frames.SequenceEqual(here);
+    }
+
     internal void Write(RecordLog log)
     {
         log.Varint((ulong)_realm);
