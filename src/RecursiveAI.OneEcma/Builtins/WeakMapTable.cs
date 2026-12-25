@@ -11,6 +11,12 @@ namespace RecursiveAI.OneEcma;
 /// An entry dies with its key. It also goes when the map dies, unless its value leads back to the map: the key keeps the value,
 /// and so the map, as <c>ConditionalWeakTable</c> does too.
 /// </para>
+/// <para>
+/// That would keep a released realm in memory for as long as a long-lived object is a key in one of its maps. So the maps of a
+/// released realm hold their entries themselves, in an ordinary dictionary from the key's holder to the value: no key leads to such
+/// a map any more. A holder does not lead back to its key, so keys die as before; only the value of a dead key stays until the map
+/// dies.
+/// </para>
 /// </summary>
 internal sealed class WeakMapTable
 {
@@ -19,11 +25,18 @@ internal sealed class WeakMapTable
     // What a key knows this map by: a number, so that the key does not keep the map alive.
     private readonly long _id = Interlocked.Increment(ref _lastId);
 
-    // Made with the first entry, so that an empty map costs no finalization.
-    private Holders? _holders;
+    // Before the first entry: the registry of the map's realm, or null if that realm is never released. Then the Holders, made only now so that an empty map costs no
+    // finalization. Once the realm is released: the Dictionary<KeyData, JsValue> of the entries.
+    private object? _state;
 
     // A well-known symbol is shared by every engine of the process, so nothing of one engine may be kept on it.
     private Dictionary<JsSymbol, JsValue>? _permanent;
+
+    /// <param name="registry">The registry of the realm whose <c>WeakMap</c> constructor makes the map.</param>
+    internal WeakMapTable(WeakMapRegistry? registry) => _state = registry;
+
+    // The map's own entries, once its realm is released; only the map's engine reaches them.
+    private Dictionary<KeyData, JsValue>? Own => _state as Dictionary<KeyData, JsValue>;
 
     private static bool Permanent(object key) => key is JsSymbol s && WellKnown.Contains(s);
 
@@ -39,6 +52,11 @@ internal sealed class WeakMapTable
         }
         else if (Slot(key) is { } data)
         {
+            if (Own is { } own)
+            {
+                return own.TryGetValue(data, out value);
+            }
+
             found = data.TryGetValue(_id, out value);
         }
         else
@@ -69,10 +87,30 @@ internal sealed class WeakMapTable
 
         (key as JsObject)?.NoteOwnState();
         KeyData data = key is JsObject o ? o.EnsureWeakData() : KeyData.Of((JsSymbol)key);
-        if (!data.TryReplace(_id, value))
+        if (Own is { } own)
         {
+            own[data] = value;
+        }
+        else if (!data.TryReplace(_id, value))
+        {
+            if (_state is not Holders holders)
+            {
+                if (_state is WeakMapRegistry registry)
+                {
+                    if (registry.Released)
+                    {
+                        _state = new Dictionary<KeyData, JsValue> { [data] = value };
+                        return;
+                    }
+
+                    registry.Add(this);
+                }
+
+                _state = holders = new Holders(_id);
+            }
+
             // The handle first: an entry the finalizer does not know of would outlive the map.
-            (_holders ??= new Holders(_id)).Add(data);
+            holders.Add(data);
             data.Add(_id, value);
         }
 
@@ -83,81 +121,165 @@ internal sealed class WeakMapTable
     {
         bool removed = Permanent(key)
             ? _permanent is not null && _permanent.Remove((JsSymbol)key)
-            : Slot(key) is { } data && data.Remove(_id);
+            : Slot(key) is { } data && (Own is { } own ? own.Remove(data) : data.Remove(_id));
         GC.KeepAlive(this);
         return removed;
     }
 
-    /// <summary>The weak handles to the keys' holders, one for each pair of this map and a key that ever had an entry.</summary>
-    private sealed class Holders(long id)
+    /// <summary>
+    /// Moves the entries from the keys into the map, at the release of its realm. Time is linear in the keys that ever had an entry.
+    /// Nothing is running in another thread that reaches this map: a release is an operation of the map's engine.
+    /// </summary>
+    internal void TakeFromKeys()
     {
-        private GCHandle[] _handles = new GCHandle[4];
-        private int _count;
-        private bool _finalized;
+        if (_state is Holders holders)
+        {
+            var own = new Dictionary<KeyData, JsValue>(holders.Count);
+            holders.TakeFromKeys(own);
+            _state = own;
+        }
+    }
 
-        // A host's finalizer can bring a dead map back, also while this object's finalizer is running: hence the lock.
-        internal void Add(KeyData data)
+    /// <summary>The weak handles to the keys' holders, one for each pair of this map and a key that ever had an entry.</summary>
+    private sealed class Holders(long id) : WeakHandles
+    {
+        internal void TakeFromKeys(Dictionary<KeyData, JsValue> own)
         {
             lock (this)
             {
-                if (_count == _handles.Length)
+                for (int i = 0; i < Count; i++)
                 {
-                    Compact();
-                }
-
-                _handles[_count] = GCHandle.Alloc(data, GCHandleType.Weak);
-                _count++;
-                if (_finalized)
-                {
-                    _finalized = false;
-                    GC.ReRegisterForFinalize(this);
-                }
-            }
-        }
-
-        // Drops the handles of keys that have died, and doubles the room if more than half are still in use.
-        private void Compact()
-        {
-            int live = 0;
-            for (int i = 0; i < _count; i++)
-            {
-                if (_handles[i].Target is null)
-                {
-                    _handles[i].Free();
-                }
-                else
-                {
-                    _handles[live++] = _handles[i];
-                }
-            }
-
-            Array.Clear(_handles, live, _count - live);
-            _count = live;
-            if (live > _handles.Length / 2)
-            {
-                Array.Resize(ref _handles, _handles.Length * 2);
-            }
-        }
-
-        // Runs on the finalizer thread, while the keys' engines may be running: see KeyData.Clear. Nothing here allocates, and an
-        // exception would end the process.
-        ~Holders()
-        {
-            lock (this)
-            {
-                for (int i = 0; i < _count; i++)
-                {
-                    if (_handles[i].Target is KeyData data)
+                    if (this[i] is KeyData data)
                     {
+                        // Not one whose entry was deleted.
+                        if (data.TryGetValue(id, out JsValue value))
+                        {
+                            own.Add(data, value);
+                        }
+
                         data.Clear(id);
                     }
-
-                    _handles[i].Free();
                 }
 
-                _count = 0;
-                _finalized = true;
+                FreeAll();
             }
+        }
+
+        // On the finalizer thread, while the keys' engines may be running: see KeyData.Clear.
+        protected override void Dying(object target) => ((KeyData)target).Clear(id);
+    }
+}
+
+/// <summary>
+/// The maps of one realm that have entries on their keys, held weakly: the ones whose entries the release of the realm takes back.
+/// </summary>
+internal sealed class WeakMapRegistry : WeakHandles
+{
+    /// <summary>True once the realm is released: a map then holds its own entries from the start.</summary>
+    internal bool Released { get; private set; }
+
+    internal void Release()
+    {
+        Released = true;
+        lock (this)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                (this[i] as WeakMapTable)?.TakeFromKeys();
+            }
+
+            FreeAll();
+        }
+    }
+}
+
+/// <summary>
+/// A growing list of weak handles that its finalizer frees. Dead targets are dropped when the list is full.
+/// </summary>
+internal abstract class WeakHandles
+{
+    private GCHandle[] _handles = new GCHandle[4];
+    private bool _finalized;
+
+    internal int Count { get; private set; }
+
+    protected object? this[int i] => _handles[i].Target;
+
+    // A host's finalizer can bring a dead map back, also while this object's finalizer is running: hence the lock.
+    internal void Add(object target)
+    {
+        lock (this)
+        {
+            if (Count == _handles.Length)
+            {
+                Compact();
+            }
+
+            _handles[Count] = GCHandle.Alloc(target, GCHandleType.Weak);
+            Count++;
+            if (_finalized)
+            {
+                _finalized = false;
+                GC.ReRegisterForFinalize(this);
+            }
+        }
+    }
+
+    /// <summary>For each target that is still alive when the list itself dies. Must not allocate or throw.</summary>
+    protected virtual void Dying(object target)
+    {
+    }
+
+    /// <summary>Frees every handle. The caller holds the lock.</summary>
+    protected void FreeAll()
+    {
+        for (int i = 0; i < Count; i++)
+        {
+            _handles[i].Free();
+        }
+
+        Count = 0;
+    }
+
+    // Drops the handles of targets that have died, and doubles the room if more than half are still in use.
+    private void Compact()
+    {
+        int live = 0;
+        for (int i = 0; i < Count; i++)
+        {
+            if (_handles[i].Target is null)
+            {
+                _handles[i].Free();
+            }
+            else
+            {
+                _handles[live++] = _handles[i];
+            }
+        }
+
+        Array.Clear(_handles, live, Count - live);
+        Count = live;
+        if (live > _handles.Length / 2)
+        {
+            Array.Resize(ref _handles, _handles.Length * 2);
+        }
+    }
+
+    // Runs on the finalizer thread. Nothing here allocates, and an exception would end the process.
+    ~WeakHandles()
+    {
+        lock (this)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                if (_handles[i].Target is { } target)
+                {
+                    Dying(target);
+                }
+            }
+
+            FreeAll();
+            _finalized = true;
         }
     }
 }
@@ -168,7 +290,7 @@ internal sealed class WeakMapTable
 /// this holder for good.
 /// <para>
 /// Threads: an object key belongs to one engine, which alone reads and adds; the finalizer of a dead map only removes that map's
-/// place, which the engine no longer touches. The first place is handed over by writing the map number last, and the dictionary is
+/// place, which the engine no longer touches, and so does the release of the map's realm, on the engine's own thread. The first place is handed over by writing the map number last, and the dictionary is
 /// reached under a lock on this holder. A symbol can be handed to engines on several threads: see <see cref="SharedKeyData"/>.
 /// </para>
 /// </summary>

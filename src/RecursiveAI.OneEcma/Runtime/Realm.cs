@@ -10,11 +10,19 @@ internal sealed partial class Realm
     private ConditionalWeakTable<TemplateSite, JsArray>? _templates;
     private Dictionary<string, Cell>? _globalLexicals;
     private Dictionary<string, ModuleRecord>? _modules;
+    private WeakMapRegistry? _weakMaps;
+    private bool _main;
     private IntrinsicTable? _intrinsics;
     private ErrorPrototypeTable? _errorPrototypes;
 
     /// <summary>Which areas of built-ins have been created (a bit per <see cref="Area"/>; set when creation starts, so a nested request returns at once).</summary>
     private uint _areas;
+
+    /// <summary>
+    /// The <c>WeakMap</c>s made by this realm's constructor, for <see cref="ScriptEngine.ReleaseRealm"/>; null for the main realm,
+    /// which is never released, so that its maps cost nothing more.
+    /// </summary>
+    internal WeakMapRegistry? WeakMaps => _main ? null : _weakMaps ??= new();
 
     internal Dictionary<string, Cell> GlobalLexicals => _globalLexicals ??= new(StringComparer.Ordinal);
 
@@ -334,6 +342,7 @@ internal sealed partial class Realm
     {
         var r = new Realm(agent);
         Realm saved = agent.Realm;
+        r._main = saved is null;
         agent.Realm = r;
         try
         {

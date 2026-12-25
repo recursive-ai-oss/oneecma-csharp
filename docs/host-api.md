@@ -95,8 +95,18 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
 - **Wrappers are forgotten.** An object that was wrapped in the realm and lives on does not keep the realm. Wrappers already held keep
   their members and added properties, but `Wrap` through the released realm returns a new object on every call. Keep the wrapper yourself
   if you need the same one. `GetWrapper` runs its factory on every call and `TryGetWrapper` returns false.
-- **One limit.** A `WeakMap` of the released realm whose value refers back to the map (any object of the realm does, if a variable of the
-  realm holds the map) stays in memory while its key is alive in another realm.
+- **Weak maps.** A page that puts a long-lived object, another realm's global say, into one of its `WeakMap`s as a key would stay in
+  memory with that object, because the value leads back to the realm. So **call `ReleaseRealm`** when you are done with a realm: it moves
+  the entries of every `WeakMap` the realm's constructor made from the keys into the maps, in time linear in the entries, and maps that
+  constructor makes later hold their own from the start. Every map answers as before. What stays as it is:
+  - a `WeakMap` of a live realm: its key keeps the value, and whatever the value leads to, for as long as the key lives, also when
+    nothing else refers to the map;
+  - a released realm's map that something still holds: the value of a key that has died stays until the map dies, and a value that
+    refers to its key keeps that key alive;
+  - private fields and methods that a released realm's class added to another realm's object (through a base class constructor that
+    returns it): the object holds them, and with them the realm.
+
+  `WeakSet`, `WeakRef` and `FinalizationRegistry` do not keep a released realm through a long-lived key or target.
 - **Use after the release.** What surviving code caches about the realm's objects when it uses them afterwards can keep the realm
   in memory until the engine next releases a realm.
 - **The `JsRealm`** still creates values, errors and platform objects and makes calls (host members of surviving objects need that), and
