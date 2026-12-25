@@ -867,7 +867,8 @@ internal sealed partial class Compiler
         Mark(skip);
         Emit(Op.TryLeave);
         Jump(Op.Jmp, done);
-        _f.Depth = Math.Max(0, _f.Depth);
+        // The handler is entered with the error on the stack, where the path that jumped over it has nothing.
+        _f.Depth++;
         Mark(caught);
         Emit(Op.Pop);
         Mark(done);
@@ -964,10 +965,11 @@ internal sealed partial class Compiler
         }
     }
 
-    private void EmitAsyncClose()
+    // above: how many operands lie on the loop's iterator record.
+    private void EmitAsyncClose(int above = 0)
     {
         JumpLabel skip = NewLabel();
-        Jump(Op.AsyncIterCloseStart, skip);
+        Jump(Op.AsyncIterCloseStart, skip, above);
         Emit(Op.Await);
         Emit(Op.ThrowIfNotObject);
         Mark(skip);
@@ -1013,14 +1015,16 @@ internal sealed partial class Compiler
 
                 break;
             case Control.K.IterLoop:
+                // A return leaves what lies above the record (inner loops' iterators and for-in state, operands of the
+                // expression it was in) on the stack; a break or continue has popped it.
+                int above = forReturn ? _f.Depth - c.RecordDepth : 0;
                 if (c.Async)
                 {
-                    EmitAsyncClose();
+                    EmitAsyncClose(above);
                 }
                 else
                 {
-                    // Operands above the record (an array destructuring in the loop head) are still on the stack.
-                    Emit(Op.IterClose, 0, forReturn ? _f.Depth - c.RecordDepth : 0);
+                    Emit(Op.IterClose, 0, above);
                 }
 
                 if (!forReturn)

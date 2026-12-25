@@ -1743,7 +1743,7 @@ internal static partial class Vm
                         // ---- iteration ----
                         case Op.AsyncIterCloseStart:
                             {
-                                var it = st[sp - 2];
+                                var it = st[sp - 2 - ins.B];
                                 JsValue ret = Ops.GetMethod(it, "return");
                                 if (ret.IsUndefined)
                                 {
