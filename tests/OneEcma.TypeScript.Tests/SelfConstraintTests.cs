@@ -10,6 +10,7 @@ public class SelfConstraintTests
     [InlineData("interface A<T extends B<any> = any> { b?: T } interface B<T extends A<any> = any> { a?: T }\nconst a: A = { b: { a: {} } };")]
     [InlineData("interface Cm<T extends Cm<T>> { cmp(o: T): number } class V implements Cm<V> { cmp(o: V) { return 0 } } let c: Cm<V>;")]
     [InlineData("interface N<T extends N<T>> { v?: T } interface E extends N<E> { e: 1 } let a: N<E>; let b: N<{ v?: any }>; let c: N<any>; let d: N<never>;")]
+    [InlineData("interface W<T> { x?: T } interface F<T extends W<T>> {} let a: F<Object>;")]
     [InlineData("type T<U extends T<any> = any> = { k?: U }; const t: T<T> = { k: {} };")]
     [InlineData("interface W { w?: number } interface M<T extends W> { next?: T } interface F extends W, M<F> { z: 1 }\ndeclare const g: F; const z: 1 = g.next!.next!.z;")]
     public void Is_accepted(string source) => C.Clean(source);

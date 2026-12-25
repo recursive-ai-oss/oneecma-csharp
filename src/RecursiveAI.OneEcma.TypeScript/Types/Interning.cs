@@ -153,6 +153,12 @@ internal sealed partial class TypeStore
 
         // answers by type id, worked out again when asked: ids of dead types are never used again
         _relCache.Clear();
+        // and lets go of the table: it stays as large as the busiest stretch between two collections made it, which
+        // depends on when the collector happened to run
+        if (_relCache.Capacity > 1024)
+        {
+            _relCache.TrimExcess();
+        }
     }
 
     // between two collections the entries of dead types pile up, and a table does not shrink by itself
