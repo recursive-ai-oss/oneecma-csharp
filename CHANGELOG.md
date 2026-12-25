@@ -124,9 +124,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   of the stack; one entered only from deep code counts as a small thread.
 - **The TypeScript checker reports some mistakes it used to miss:** a recursive type that names itself inside `&` or `keyof` keeps that
   part, which could silently become `never` before.
-- **Limits in the TypeScript checker** for types that expand or contain themselves. **They do not bound memory in every case:** without a
-  deadline, a few hundred bytes of constructed source can still take minutes, or gigabytes of memory, and more source takes more, as in
-  1.5.0. Set a deadline for source you did not write: with one of 500 ms, our cases stayed below 200 MB.
+- **Limits in the TypeScript checker** for types that expand or contain themselves. **They do not bound memory:** as in 1.5.0, a few
+  hundred bytes of constructed source can take minutes and gigabytes, and more source takes more. Set a short deadline for source you did
+  not write. It ends the check, but does not bound its memory: in our tests a few hundred bytes reached 660 MB within 500 ms and 2.4 GB
+  within 2 s. If that is too much, run the check in a process with a memory limit of its own.
   - One check may make 60,000 instances of type aliases, and 2,000,000 union, intersection and tuple entries while instantiating types;
     past either it reports `TS2589`. The packages we measured stay below 4,000 and 120,000.
   - A chain of 251 or more generic interfaces or classes, each extending the one before, is reported as
