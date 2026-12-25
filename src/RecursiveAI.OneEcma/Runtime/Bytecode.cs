@@ -262,24 +262,45 @@ internal sealed class Env
         while (e is not null && !e.Captured && e.Info is { } info)
         {
             Env? parent = e.Parent;
-            if (info.FreeCount < ScopeInfo.MaxFree)
-            {
-                e.Extra = null;
-                // The next call that holds on to it pays for it again, as for a new one.
-                e.Charged = info.ChargeAtCreate;
-                Array.Clear(e.Slots);
-                e.Parent = null;
-                info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
-                int n = info.FreeCount;
-                if (!ReferenceEquals(info.FreeEnvs[n], e))
-                {
-                    info.FreeEnvs[n] = e;
-                }
+            e.Free(info);
+            e = parent;
+        }
+    }
 
-                info.FreeCount = n + 1;
+    /// <summary>
+    /// Leaves the block scope <paramref name="e"/> and returns the one around it, putting it on its scope's free list unless a closure
+    /// holds it. Nothing else does once the block is left: a suspended call keeps only its current chain, a handler the chain at its
+    /// <c>try</c>, which is left after it, and a mapped arguments object the function's own scope, which no block end leaves. Not for a
+    /// traced run, which keeps environments to explain errors with.
+    /// </summary>
+    internal static Env? Leave(Env e)
+    {
+        Env? parent = e.Parent;
+        if (!e.Captured && e.Info is { } info)
+        {
+            e.Free(info);
+        }
+
+        return parent;
+    }
+
+    private void Free(ScopeInfo info)
+    {
+        if (info.FreeCount < ScopeInfo.MaxFree)
+        {
+            Extra = null;
+            // The next call that holds on to it pays for it again, as for a new one.
+            Charged = info.ChargeAtCreate;
+            Array.Clear(Slots);
+            Parent = null;
+            info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
+            int n = info.FreeCount;
+            if (!ReferenceEquals(info.FreeEnvs[n], this))
+            {
+                info.FreeEnvs[n] = this;
             }
 
-            e = parent;
+            info.FreeCount = n + 1;
         }
     }
 

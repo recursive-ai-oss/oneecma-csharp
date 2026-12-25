@@ -618,7 +618,7 @@ internal sealed partial class ModuleChecker
                     {
                         // a constraint that names its parameter leads back to declarations that may be half read here, the
                         // argument among them (`class V implements Cmp<V>`): it is asked when the file has been checked
-                        _selfChecks.Add(() => CheckConstraint(given, c, before, node));
+                        _selfChecks.Add(() => CheckConstraint(given, c, before, node, namesItself: true));
                     }
                     else if (_heritageChecks is { } later)
                     {
@@ -646,13 +646,33 @@ internal sealed partial class ModuleChecker
         return args;
     }
 
-    private void CheckConstraint(TypeSymbol argument, TypeSymbol constraint, TypeMapper before, TypeNode at)
+    private void CheckConstraint(TypeSymbol argument, TypeSymbol constraint, TypeMapper before, TypeNode at, bool namesItself = false)
     {
         var cons = Store.Substitute(constraint, before);
         if (!cons.IsGeneric && !argument.IsGeneric && !Store.IsAssignable(argument, cons))
         {
             Err("TS2344", $"Type '{argument}' does not satisfy the constraint '{cons}'.", at);
         }
+        else if (namesItself && !cons.IsGeneric && !argument.IsGeneric && SharesNoProperty(argument, cons))
+        {
+            Err("TS2559", $"Type '{argument}' has no properties in common with type '{cons}'.", at);
+        }
+    }
+
+    // TypeScript's rule for a type whose properties are all optional: what has properties, and none of those, is not one
+    private bool SharesNoProperty(TypeSymbol argument, TypeSymbol weak)
+    {
+        if (weak.Kind is not (TypeKind.Interface or TypeKind.Class or TypeKind.Object)
+            || weak.Members.Count == 0 || weak.Members.Values.Any(m => !m.IsOptional)
+            || weak.CallSignatures.Count > 0 || weak.ConstructSignatures.Count > 0 || weak.StringIndex is not null || weak.NumberIndex is not null)
+        {
+            return false;
+        }
+
+        bool hasProperties = argument.Kind is TypeKind.String or TypeKind.Number or TypeKind.BigInt or TypeKind.Symbol
+            or TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.BooleanLiteral or TypeKind.BigIntLiteral
+            || (argument.Kind is TypeKind.Interface or TypeKind.Class or TypeKind.Object && argument.Members.Count > 0);
+        return hasProperties && weak.Members.Keys.All(name => Store.FindProperty(argument, name) is null);
     }
 
     // set while an interface reads what it extends: what its arguments satisfy is asked once it has its members, so that

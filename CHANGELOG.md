@@ -10,10 +10,15 @@ In short:
   uncatchable limit after 120 levels.
 - `super[key] ||= value` (and `&&=`, `??=`) could give a wrong value without an error in every earlier version. It is fixed.
 - One TypeScript check is now limited in what it makes.
+- A `return` out of a `for`...`of` loop around a class with a private name or a `static {}` block did not close the loop's iterator, in
+  every earlier version. It is fixed.
 - Much less garbage, above all from promises, `await` and generators. The speed figures below are for single operations: we do not
   promise that pages or whole programs run faster.
 - **Known issue:** a script that links your wrapped .NET objects into a long chain can still stall the whole process in garbage
   collection, unless you turn on one of two new switches: `HoldsWrappers` or `EngineLimits.BoundWrapperChains` (see Added).
+- **Known issue,** in 1.6.0 too: the replay of a run can diverge where a host function that calls back into script lets another
+  engine's `JsException` out instead on some call. The run itself is not affected; `ScriptEngine.Replay` says so in
+  `ReplayResult.Divergence`. To avoid it, catch that exception in the host function and throw one of your own.
 
 ### Changed
 
@@ -53,6 +58,7 @@ In short:
   and `Promise.all` are also faster. A host with its own job queue gains less, since it is shown the functions; `HostJob.Run` allocates
   less than half of what it did. These changes do not alter the order of jobs.
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
+- **Loops with blocks allocate less.** The scope of a block that no closure holds is used again by the next one. What a script is billed for is unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
 - **Functions with default parameter values allocate less.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
@@ -93,6 +99,8 @@ In short:
 ### Fixed
 
 - **`super[key] ||= value`, and the same with `&&=` or `??=`, could give a wrong value without an error** (all versions up to 1.6.0). When it did not assign, it left a value behind. Used inside a larger expression it could then change the result: with `super[k]` = 5, `1 + (super[k] ??= 7)` gives 5 instead of 6 in 1.6.0. It could also end the run with an `InvalidOperationException`, and as a statement of its own it failed inside a `for-of` or `for-in` loop. The notes of 1.6.0 name only the exception.
+- **After a class with a private name (`#x`), a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. With several private names it could end in an internal error (1.0.0 to 1.3.0) or in `TypeError: Cannot read properties of undefined (reading 'return')` (1.4.0 to 1.6.0). A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
+- **After a class with a `static {}` block, a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. Where a second loop stood between the class and the `return`, 1.4.0 to 1.6.0 threw `TypeError: Cannot read properties of undefined (reading 'return')` and 1.2.0 and 1.3.0 ended with an internal error. A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
 - **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
   that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
   of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.
@@ -155,7 +163,7 @@ In short:
 - TypeScript checker: no false TS7022 when a function with a written return type calls, from a callback inside it, the variable being initialized.
 - **A constraint that leads back to itself no longer overruns a deadline.** A method constrained by its own interface ran thousands of frames deep before it was given up with `OETS0003`, and leaving them took seconds; it is now refused with `OETS0004` in milliseconds.
 - **A very long dotted type name is read in time that grows with its length.** 200 KB of `typeof a.b.c…` took many seconds.
-- **Constraints that name their own type parameter are checked.** `N<number>` for `interface N<T extends N<T>>` passed, as did `T extends T` and `T extends L<T>['a']` where `a` is a `T` (now `TS2313`).
+- **Constraints that name their own type parameter are checked.** `N<number>` for `interface N<T extends N<T>>` passed, as did `T extends T` and `T extends L<T>['a']` where `a` is a `T` (now `TS2313`). Against such a constraint whose members are all optional, an argument that shares none of them is now `TS2559`.
 - **A few lines of recursive types with a large type argument no longer take minutes to check.** Each instance's name was written out whole before it was cut; five lines took 146 s and now take a few.
 - **`import("...")` types are checked.** `import("./b").Name`, with type arguments, and `typeof import("./b")` were refused with `OETS0006`.
 - **A generic interface, class or alias may name itself in its constraints and defaults.** `interface N<T extends N<T> = any>` failed with `TS2315` "Type 'N' is not generic", or left an interface that extends it without its members.

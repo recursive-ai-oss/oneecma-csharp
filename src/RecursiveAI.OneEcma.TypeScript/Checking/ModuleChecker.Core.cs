@@ -315,7 +315,7 @@ internal sealed partial class ModuleChecker
         }
         else if (e is RelationBudgetException)
         {
-            Err(TypeScriptDiagnosticCodes.TypesTooComplex, $"These types are too large or too alike to compare: {e.Message}. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.{at}", span);
+            Err(TypeScriptDiagnosticCodes.TypesTooComplex, e.Message + at, span);
         }
         else if (e is TypeLimitException limit && Store.Exhausted)
         {
