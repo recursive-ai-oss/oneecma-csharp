@@ -185,13 +185,13 @@ The wall clock and cancellation do not follow from the work done. Where one of t
 - at a numbered stop check inside script the function called (every fuel refill, and so every charge that causes one), numbered from the start of the entry call;
 - at a built-in call inside that script, numbered as for `NativeStop`.
 
-A replay ends the run at that place and does not end by its own wall clock while a `Cut` is still ahead, so a call without an end is cut in the replay too. A function that the limit passed through is not run; its recorded calls are performed. A function that runs again (a budget, a platform member) makes its calls and meets the `Cut` in turn. The recording marks the log not replayable when a function caught such a limit and went on while no budget was open, and when a BigInt operation too long for the time left is refused inside a host call.
+A replay ends the run at that place and does not end by its own wall clock while a `Cut` is still ahead, or a budget's `Deadline` of the same entry call, so a call without an end is cut in the replay too. A function that the limit passed through is not run; its recorded calls are performed. A function that runs again (a budget, a platform member) makes its calls and meets the `Cut` in turn. The recording marks the log not replayable when a function caught such a limit and went on while no budget was open, and when a BigInt operation too long for the time left is refused inside a host call.
 
 ### What a replay does not follow
 
 In these cases the log is not marked and a replay can report a divergence or go on past the point where the recorded run ended:
 
-- a cancellation, or the engine's own wall clock, met by script outside any host call (a plain loop). A replay stops only by a wall clock of its own, and not at all for a cancellation. The same holds after a function with a budget of its own swallowed a cancellation, and with a host job queue;
+- a cancellation, or the engine's own wall clock, met by script outside any host call (a plain loop). A replay stops only by a wall clock of its own, and not at all for a cancellation. The same goes for a later entry call of an engine whose wall clock is spent: the recorded call fails at once, and a faster replay can run it. The same holds after a function with a budget of its own swallowed a cancellation, and with a host job queue;
 - the wall clock running out inside work of the host that the log does not hold, such as `Serialize` or `ToDisplayString` of a very large BigInt, which also moves the numbers of later stop checks.
 
 ### Object guards

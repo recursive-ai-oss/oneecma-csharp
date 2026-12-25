@@ -4,15 +4,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-### Fixed
-
-- **A `return` out of a loop inside a `for await`...`of` loop closed the wrong iterator**, without an error, in every version up to and
-  including 1.7.0: from a `for`...`in` loop the outer iterator stayed open, and from a `for`...`of` loop the inner iterator's `return()`
-  was called twice and the outer one's not at all. This was a known issue of 1.7.0; it is gone.
-- **A `break` or `continue` in a `finally` block that a `return` ran through** left the iterators and `for`...`in` state of the inner loops
-  behind, in every version up to and including 1.7.0: an outer iterator could stay open without an error, or a later step failed with a
-  `TypeError` or an internal error.
-
 ### Added
 
 - **A host can make an `ArrayBuffer` over the first part of a .NET array.** `JsRealm.NewArrayBuffer(bytes, length, charge)` shows script the first `length` bytes and nothing of the rest, so a host that keeps spare room at the end of an array can grow a buffer without copying: detach it and make a longer one over the same array.
@@ -33,6 +24,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A `return` out of a loop inside a `for await`...`of` loop closed the wrong iterator**, without an error, in every version up to and
+  including 1.7.0: from a `for`...`in` loop the outer iterator stayed open, and from a `for`...`of` loop the inner iterator's `return()`
+  was called twice and the outer one's not at all. This was a known issue of 1.7.0; it is gone.
+- **A `break` or `continue` in a `finally` block that a `return` ran through** left the iterators and `for`...`in` state of the inner loops
+  behind, in every version up to and including 1.7.0: an outer iterator could stay open without an error, or a later step failed with a
+  `TypeError` or an internal error.
 - **A recorded run replays when a host function threw an error of the engine** (one it made with `NewError`, `NewException` or `NewErrorObject`, or an
   error script passed to it). The replay ran the function again, and one that kept state could then do something else, so that the replay
   diverged. In all versions from 1.0.0 to 1.7.0. Errors of another engine and other thrown objects still run the function again; see
@@ -45,6 +42,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   wall-clock limit did nothing until the host posted something, so a wait for work that never came did not end; the blocking loops and
   cancellation were not affected. In all versions from 1.0.0 to 1.7.0.
 - **A released realm no longer stays in memory because one of its `WeakMap`s has a long-lived key.** `m.set(window, {})` in a frame kept the whole frame for as long as the window lived. `ReleaseRealm` now moves the entries of the realm's weak maps from the keys into the maps; they answer as before. A map of a live realm is unchanged.
+- **A replay of a run that the wall clock ended under `RunWithBudget` could diverge,** where a host function ran the script under
+  its own budget: the replay ended by its own clock before it got there. 1.6.0 and 1.7.0 have the fault.
 
 ## [1.7.0] - 2026-12-26
 

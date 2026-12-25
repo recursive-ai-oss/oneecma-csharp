@@ -146,6 +146,37 @@ public sealed class RecordLog
         return last;
     }
 
+    /// <summary>Per entry call that holds a <see cref="LogTag.Deadline"/>: where the call starts, and the position after its last one.</summary>
+    internal (int[] From, int[] To) DeadlinesByEntry()
+    {
+        var r = new LogReader(this);
+        List<int> from = [], to = [];
+        int start = 0, last = -1;
+        while (r.HasMore)
+        {
+            LogTag read = r.Tag();
+            r.SkipBody(read);
+            if (read == LogTag.Deadline)
+            {
+                last = r.Pos;
+            }
+
+            if (read == LogTag.EntryEnd || !r.HasMore)
+            {
+                if (last >= 0)
+                {
+                    from.Add(start);
+                    to.Add(last);
+                }
+
+                start = r.Pos;
+                last = -1;
+            }
+        }
+
+        return ([.. from], [.. to]);
+    }
+
     internal byte[] Buffer
     {
         get

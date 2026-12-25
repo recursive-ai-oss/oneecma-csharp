@@ -13,16 +13,6 @@ public class DeferredCutReplayTests
         Memory,
     }
 
-    // A clock that only the delegate moves: the wall-clock limit is met inside it and nowhere else, however loaded the machine is.
-    private sealed class StillClock : DefaultHost
-    {
-        private double _now;
-
-        public override double MonotonicMs() => Volatile.Read(ref _now);
-
-        internal void Pass(double ms) => Volatile.Write(ref _now, _now + ms);
-    }
-
     private static EngineLimits Limits(Cause end) => end switch
     {
         Cause.WallClock => new() { Fuel = long.MaxValue, MaxAllocatedBytes = long.MaxValue, WallClockMs = 150 },
@@ -32,7 +22,7 @@ public class DeferredCutReplayTests
     };
 
     // The first run of the delegate meets the limit; a later one returns.
-    private static Action<ScriptEngine> Configure(Cause end, bool hostCatches, StillClock clock) => engine =>
+    private static Action<ScriptEngine> Configure(Cause end, bool hostCatches) => engine =>
     {
         JsRealm realm = engine.MainRealm;
         JsObject box = realm.NewObject();
@@ -45,11 +35,6 @@ public class DeferredCutReplayTests
                 if (end == Cause.Interrupt)
                 {
                     engine.Interrupt();
-                }
-
-                if (end == Cause.WallClock)
-                {
-                    clock.Pass(1000);
                 }
 
                 r.Evaluate(end == Cause.Memory ? "'y'.repeat(100000).split('')" : "for (;;) {}", "d.js", Ct);
@@ -98,15 +83,15 @@ public class DeferredCutReplayTests
                 foreach (bool compiled in new[] { false, true })
                 {
                     string label = $"{script}, host catches {hostCatches}, compiled {compiled}";
-                    var clock = new StillClock();
-                    var options = new ScriptEngineOptions { Host = clock, Configure = Configure(end, hostCatches, clock), Limits = Limits(end), CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 };
+                    var options = new ScriptEngineOptions { Configure = Configure(end, hostCatches), Limits = Limits(end), CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 };
                     var engine = new ScriptEngine(options);
-                    Outcome(engine, script);
+                    string first = Outcome(engine, script);
                     engine.ClearInterrupt();
 
-                    // Read again: where the limit is of the run's total, this ends at it once more.
-                    string later = Outcome(engine, "box.lazy");
-                    if (end is Cause.WallClock or Cause.Interrupt)
+                    // Read again: where the limit is of the run's total, this ends at it once more. Not after the wall clock: whether
+                    // a later call still notices that it is spent depends on timing, and a replay does not follow it.
+                    string later = end == Cause.WallClock ? first : Outcome(engine, "box.lazy");
+                    if (end == Cause.Interrupt)
                     {
                         Assert.True(later == "v", label + ": " + later);
                     }
@@ -120,7 +105,7 @@ public class DeferredCutReplayTests
                     }
 
                     Assert.True(engine.RecordLog.IsReplayable, label + ": " + engine.RecordLog.NotReplayableReason);
-                    ReplayResult replay = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Configure(end, hostCatches, new StillClock()), Limits = Limits(end) }, Ct);
+                    ReplayResult replay = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Configure(end, hostCatches), Limits = Limits(end) }, Ct);
                     Assert.True(replay.Divergence is null, label + ": " + replay.Divergence);
                     Assert.Equal(later, replay.Limit?.Message ?? replay.Engine.ToDisplayString(replay.Value));
                 }

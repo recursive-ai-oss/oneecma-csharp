@@ -165,7 +165,13 @@ internal sealed class Recorder
     // Where the log's last cut ends, found when first asked: -2 not looked yet, -1 none.
     private int _lastCut = -2;
 
-    /// <summary>True in a replay whose log still holds a cut.</summary>
+    // For each entry call in which a budget's deadline ran out: where the call starts in the log, and where its last deadline ends.
+    private (int[] From, int[] To)? _deadlines;
+
+    /// <summary>
+    /// True in a replay whose log still holds a place where the run is to be ended: a cut or a stop anywhere ahead, or a budget's
+    /// deadline in the entry call being replayed. A deadline of a later call says nothing about how far this one got.
+    /// </summary>
     internal bool CutAhead()
     {
         if (Reader is not { } reader)
@@ -179,7 +185,15 @@ internal sealed class Recorder
             _lastCut = Math.Max(Log.LastOf(LogTag.Cut), Log.LastOf(LogTag.HostStop));
         }
 
-        return reader.Pos < _lastCut;
+        if (reader.Pos < _lastCut)
+        {
+            return true;
+        }
+
+        (int[] from, int[] to) = _deadlines ??= Log.DeadlinesByEntry();
+        int next = Array.BinarySearch(to, reader.Pos + 1);
+        next = next < 0 ? ~next : next;
+        return next < to.Length && reader.Pos >= from[next];
     }
 
     /// <summary>A platform member was ended by its stop token; a replay does not run it, so the host state it rebuilds is behind.</summary>
