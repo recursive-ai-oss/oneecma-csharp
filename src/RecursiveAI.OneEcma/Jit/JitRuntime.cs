@@ -419,6 +419,27 @@ internal static partial class Vm
             return RunCold(ag, f, f.Stack, fc, fc.Ops[pc], sp, pc + 1).Pc;
         }
 
+        /// <summary><c>super(...)</c> with the arguments in the frame; the interpreter has it in its loop, so it is not one of the shared instructions.</summary>
+        internal static int SuperCall(Agent ag, Frame f, int pc, int sp)
+        {
+            Instr ins = f.Code.Ops[pc];
+            JsValue[] args;
+            if (ins.A < 0)
+            {
+                args = new JsValue[f.ArgCount];
+                Array.Copy(f.ArgArr!, f.ArgOff, args, 0, f.ArgCount);
+            }
+            else
+            {
+                args = new JsValue[ins.A];
+                Array.Copy(f.Stack, sp - ins.A, args, 0, ins.A);
+                sp -= ins.A;
+            }
+
+            f.Stack[sp] = Vm.SuperCall(f, args);
+            return pc + 1;
+        }
+
         internal static void TryEnter(Frame f, int handler, int sp) => (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = handler, Sp = sp, Env = f.Env });
 
         internal static void TryLeave(Frame f) => f.Handlers!.RemoveAt(f.Handlers.Count - 1);
