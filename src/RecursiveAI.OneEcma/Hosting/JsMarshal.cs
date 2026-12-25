@@ -964,7 +964,8 @@ public static class JsMarshal
         // log entry is written. The log must read "call, then settlement", as a replay consumes it, so such entries wait for the call.
         void Log(bool inCall, Action write)
         {
-            if (rec is null || replayingLive)
+            // A replay knows no task of a call that left no event.
+            if (rec is null || replayingLive || rec.StoppedCalls?.Contains(callId) == true)
             {
                 return;
             }

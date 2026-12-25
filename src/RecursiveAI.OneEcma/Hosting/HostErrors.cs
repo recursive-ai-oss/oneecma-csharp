@@ -424,6 +424,11 @@ internal static class HostCalls
                 rec.FlushDirty();
                 rec.WriteOpaqueCall(member);
             }
+            else if (passing is not null && rec.TaskStarted)
+            {
+                // The call leaves no event, so a replay does not start its task: the task's settlement must not be logged either.
+                (rec.StoppedCalls ??= []).Add(rec.CurrentCall);
+            }
 
             rec.CurrentCall = previous;
             // Without a budget the limit ends the run inside this call, which leaves no event: nothing may stand between it and the
