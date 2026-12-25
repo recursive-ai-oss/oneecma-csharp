@@ -240,6 +240,20 @@ public class DeferredDataTests
     }
 
     [Fact]
+    public void ANamespaceOfAFailedDelegateCanBeDefinedAgain()
+    {
+        int calls = 0;
+        ScriptEngine engine = Engine(e => e.MainRealm.DefineDeferredData(e.Global, "ns", JsAttributes.All, r =>
+        {
+            JsNamespace ns = r.DefineNamespace("NS", exposeOnGlobal: false);
+            return ++calls == 1 ? throw new InvalidOperationException("broken") : JsValue.FromObject(ns.ScriptObject);
+        }), false);
+        Assert.Equal("Error", Run(engine, "try { ns } catch (e) { e.name }"));
+        Assert.Null(engine.MainRealm.GetNamespace("NS"));
+        Assert.Equal("[object NS]", Run(engine, "String(ns)"));
+    }
+
+    [Fact]
     public void ALimitInsideABuildLeavesNothingBehind()
     {
         (ScriptEngine engine, Dom dom) = Page(false);

@@ -63,7 +63,7 @@ internal sealed class DeferredProperty : AccessorPair
                 }
 
                 int mark = agent.DeferredJournal?.Count ?? -1;
-                List<DeferredUndo> journal = agent.DeferredJournal ??= [];
+                List<Action> journal = agent.DeferredJournal ??= [];
 
                 // .NET code that reaches the value while no script runs is not under a script's limits.
                 bool unbilled = agent.Frame is null && agent.CurrentNative is null && mark < 0;
@@ -75,7 +75,7 @@ internal sealed class DeferredProperty : AccessorPair
                 }
                 catch
                 {
-                    Undo(journal, Math.Max(mark, 0));
+                    Undo(agent, journal, Math.Max(mark, 0));
                     throw;
                 }
                 finally
@@ -104,41 +104,40 @@ internal sealed class DeferredProperty : AccessorPair
         }
     }
 
-    private void Install(JsValue value, List<DeferredUndo> journal)
+    private void Install(JsValue value, List<Action> journal)
     {
         int slot = _target.Shape.Lookup(_key, out PropFlags flags);
         if (slot >= 0 && ReferenceEquals(_target.Slots[slot].Ref, this))
         {
             _target.ReplaceSlot(slot, flags & ~PropFlags.Accessor, value);
-            journal.Add(new DeferredUndo(this, value, default, default));
+            journal.Add(() => TakeBack(value));
+        }
+    }
+
+    private void TakeBack(JsValue value)
+    {
+        int slot = _target.Shape.Lookup(_key, out PropFlags flags);
+        if (slot >= 0 && (flags & PropFlags.Accessor) == 0 && Ops.SameValue(_target.Slots[slot], value))
+        {
+            _target.ReplaceSlot(slot, flags | PropFlags.Accessor, new JsValue(this, 0));
         }
     }
 
     /// <summary>
-    /// Takes back what a failed delegate, and whatever it caused to be made, left behind: the interfaces it defined, so they can be
-    /// defined again, and the deferred values made for it, which may refer to those interfaces.
+    /// Takes back what a failed delegate, and whatever it caused to be made, left behind, newest first: the interfaces and namespaces it
+    /// defined, so they can be defined again, the wrappers it had a realm remember, which may have those interfaces' prototypes, and the
+    /// deferred values made for it.
     /// </summary>
-    private static void Undo(List<DeferredUndo> journal, int mark)
+    private static void Undo(Agent agent, List<Action> journal, int mark)
     {
+        // Taking a step back is not a step to take back.
+        agent.DeferredJournal = null;
         for (int i = journal.Count - 1; i >= mark; i--)
         {
-            (DeferredProperty? property, JsValue value, JsRealm? realm, JsBrand? brand) = journal[i];
-            if (property is null)
-            {
-                realm!.ForgetInterface(brand!);
-                continue;
-            }
-
-            int slot = property._target.Shape.Lookup(property._key, out PropFlags flags);
-            if (slot >= 0 && (flags & PropFlags.Accessor) == 0 && Ops.SameValue(property._target.Slots[slot], value))
-            {
-                property._target.ReplaceSlot(slot, flags | PropFlags.Accessor, new JsValue(property, 0));
-            }
+            journal[i]();
         }
 
         journal.RemoveRange(mark, journal.Count - mark);
+        agent.DeferredJournal = journal;
     }
 }
-
-/// <summary>One thing to take back if a deferred value's delegate fails: a value made (<see cref="Property"/>) or an interface defined.</summary>
-internal readonly record struct DeferredUndo(DeferredProperty? Property, JsValue Value, JsRealm? Realm, JsBrand? Brand);

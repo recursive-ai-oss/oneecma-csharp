@@ -110,6 +110,7 @@ public sealed partial class JsRealm
         obj.DefineDirect(new PropertyKey(WellKnown.ToStringTag), JsValue.FromString(name), PropFlags.Configurable);
         var ns = new JsNamespace(this, name, obj);
         _namespaces[name] = ns;
+        Engine.AgentInternal.DeferredJournal?.Add(() => _namespaces.Remove(name));
         if (exposeOnGlobal)
         {
             WhenReady(() => _realm.Global.DefineDirect(name, JsValue.FromObject(obj), PropFlags.Hidden));

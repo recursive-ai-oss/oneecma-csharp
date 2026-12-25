@@ -517,7 +517,7 @@ internal sealed partial class Agent
     internal long Allocated => _allocated;
 
     /// <summary>While a deferred value is being made: what to take back if that fails.</summary>
-    internal List<DeferredUndo>? DeferredJournal;
+    internal List<Action>? DeferredJournal;
 
     /// <summary>For engine work a script did not cause: what is allocated until <see cref="ResumeAllocationBilling"/> is not counted.</summary>
     internal (long, long?) SuspendAllocationBilling()
