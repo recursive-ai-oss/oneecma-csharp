@@ -33,6 +33,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="steps"/> is negative.</exception>
     /// <exception cref="InvalidOperationException">Another thread is inside the engine, or an object guard is calling.</exception>
     /// <exception cref="JsLimitException">A limit is reached; let it pass through the host function, which ends the run. Script cannot catch it.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public void ChargeSteps(long steps) => ChargeFromHost(HostChargeKind.Steps, steps);
 
     /// <summary>
@@ -45,6 +46,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bytes"/> is negative.</exception>
     /// <exception cref="InvalidOperationException">Another thread is inside the engine, or an object guard is calling.</exception>
     /// <exception cref="JsLimitException">A limit is reached; let it pass through the host function, which ends the run. Script cannot catch it.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public void ChargeMemory(long bytes) => ChargeFromHost(HostChargeKind.Memory, bytes);
 
     /// <summary>

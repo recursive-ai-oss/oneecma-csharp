@@ -51,7 +51,10 @@ internal readonly struct PluralOperands
         Exponent = exponent;
     }
 
-    /// <summary>Operand <c>i</c>: the integer digits of the absolute value (after the exponent shift).</summary>
+    /// <summary>
+    /// Operand <c>i</c>: the integer digits of the absolute value (after the exponent shift). Past 18 digits only the last 18 are kept,
+    /// plus 10^18: no rule tells the difference.
+    /// </summary>
     internal BigInteger IntegerPart { get; }
 
     /// <summary>False when <c>n</c> is a whole number (so <c>n = 1</c> matches 1.0 and 1.00).</summary>
@@ -134,11 +137,16 @@ internal readonly struct PluralOperands
             fracDigits = fracDigits[take..];
         }
 
-        BigInteger integer = BigInteger.Zero;
-        foreach (char ch in intDigits)
+        // A rule compares i with small numbers, or takes it modulo a power of ten of at most seven digits. The last 18 digits, with
+        // 10^18 added when there were more, answer both, and a number of a million digits is not built to be asked.
+        ReadOnlySpan<char> significant = intDigits.AsSpan().TrimStart('0');
+        long low = 0;
+        foreach (char ch in significant[Math.Max(significant.Length - 18, 0)..])
         {
-            integer = (integer * 10) + (ch - '0');
+            low = (low * 10) + (ch - '0');
         }
+
+        BigInteger integer = significant.Length > 18 ? low + 1_000_000_000_000_000_000 : low;
 
         string trimmed = fracDigits.TrimEnd('0');
         long f = DigitsToNumber(fracDigits.Length > 18 ? fracDigits[..18] : fracDigits, 18);

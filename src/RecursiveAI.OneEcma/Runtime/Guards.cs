@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
 
@@ -139,7 +140,7 @@ internal sealed partial class Agent
             rec?.WriteRefusal(question, e);
             throw;
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException))
         {
             rec?.WriteRefusal(question, GuardMember, e);
             throw HostErrors.FromException(e, GuardMember);
@@ -161,7 +162,7 @@ internal sealed partial class Agent
     {
         if (AskingGuard)
         {
-            throw new InvalidOperationException("An object guard must not run script or call into the engine.");
+            throw Faults.Usage(new InvalidOperationException("An object guard must not run script or call into the engine."));
         }
     }
 }

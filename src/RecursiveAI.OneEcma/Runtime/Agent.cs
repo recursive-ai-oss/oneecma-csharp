@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
 
@@ -229,7 +230,7 @@ internal sealed partial class Agent
         }
     }
 
-    internal static Agent Current => t_current ?? throw new InvalidOperationException("No engine is running on this thread.");
+    internal static Agent Current => t_current ?? throw Faults.Usage(new InvalidOperationException("No engine is running on this thread."));
 
     internal static Agent? CurrentOrNull => t_current;
 
@@ -591,6 +592,23 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>
+    /// <paramref name="count"/> calls of <see cref="Tick"/> at once: the fuel runs out, and the clock is polled, exactly where they
+    /// would, in time proportional to the number of chunks and not to the count.
+    /// </summary>
+    internal void Ticks(long count)
+    {
+        // While a limit is being described a refill gives nothing, so a chunk may be overdrawn: then one unit goes at a time.
+        while (count > 0 && count > Fuel)
+        {
+            count -= Math.Max(Fuel, 0) + 1;
+            Fuel = 0;
+            Tick();
+        }
+
+        Fuel -= count;
+    }
+
     internal void Charge(long units)
     {
         Fuel -= units;
@@ -716,6 +734,12 @@ internal sealed partial class Agent
     {
         if (_describingLimit > 0)
         {
+            return;
+        }
+
+        if (UnnumberedPolls)
+        {
+            PollUnnumbered();
             return;
         }
 
@@ -1051,7 +1075,14 @@ internal sealed partial class Agent
             string name = f.Source.Name;
             if (!_stackMapCache.TryGetValue(name, out SourceMaps.SourceMap? map))
             {
-                map = StackMaps!(name);
+                try
+                {
+                    map = StackMaps!(name);
+                }
+                catch (Exception e) when (Faults.NoteHost(e, "source map resolver"))
+                {
+                    throw; // the filter declines: never reached
+                }
                 _stackMapCache[name] = map;
             }
 

@@ -1086,7 +1086,7 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         {
             request.Fail(e.Value);
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException or JsException) && !request.IsFinished)
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException or JsException) && !request.IsFinished)
         {
             request.Fail(e);
         }
@@ -1289,6 +1289,8 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         // point), and every other event after the end of a job drain is the tag of the next entry call, never a Weak.
         return rec.Replaying ? rec.Reader!.Peek == LogTag.Weak : inner.WantsWeakCollection();
     }
+
+    public void CollectForWeakReferences() => inner.CollectForWeakReferences();
 
     public IReadOnlyList<long>? ReplayWeakCollection()
     {

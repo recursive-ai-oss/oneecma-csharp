@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
@@ -494,7 +495,16 @@ internal sealed class StructuredSerializer
 
     private void HostObject(JsHostObject h)
     {
-        HostObjectState? state = _opt.Host?.Serialize(h);
+        HostObjectState? state;
+        try
+        {
+            state = _opt.Host?.Serialize(h);
+        }
+        catch (Exception e) when (Faults.NoteHost(e, "structured clone host"))
+        {
+            throw; // the filter declines: never reached
+        }
+
         if (state is null)
         {
             throw Fail(h, _opt.Host is null ? "this is a host object and no StructuredCloneOptions.Host was given to clone it" : "the host cannot serialize this object");

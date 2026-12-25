@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>Creates the global object of a host-defined realm (ECMA-262 9.6 InitializeHostDefinedRealm); see <see cref="ScriptEngineOptions.CreateGlobal"/>.</summary>
@@ -51,7 +52,7 @@ public sealed partial class JsRealm
     {
         if (_pending is not null)
         {
-            throw new InvalidOperationException(what + " needs the realm's built-ins, which do not exist while the global factory runs. Do it after the factory returns, or in JsRealm.WhenReady.");
+            throw Faults.Usage(new InvalidOperationException(what + " needs the realm's built-ins, which do not exist while the global factory runs. Do it after the factory returns, or in JsRealm.WhenReady."));
         }
     }
 
@@ -71,7 +72,14 @@ public sealed partial class JsRealm
         {
             foreach (Action a in p)
             {
-                a();
+                try
+                {
+                    a();
+                }
+                catch (Exception e) when (Faults.NoteHost(e, nameof(WhenReady)))
+                {
+                    throw; // the filter declines: never reached
+                }
             }
         }
     }
@@ -152,7 +160,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(definition);
         if (_interfaces.ContainsKey(definition.Brand))
         {
-            throw new InvalidOperationException("The interface '" + definition.Name + "' is already defined in this realm.");
+            throw Faults.Usage(new InvalidOperationException("The interface '" + definition.Name + "' is already defined in this realm."));
         }
 
         JsInterface iface = Run(() => new JsInterface(this, definition));
@@ -269,7 +277,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(window);
         if (proxy is not JsWindowProxy wp)
         {
-            throw new ArgumentException("The object is not a window proxy.", nameof(proxy));
+            throw Faults.Usage(new ArgumentException("The object is not a window proxy.", nameof(proxy)));
         }
 
         wp.Window = window;

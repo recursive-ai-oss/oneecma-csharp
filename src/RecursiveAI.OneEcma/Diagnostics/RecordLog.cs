@@ -676,6 +676,9 @@ internal enum LogTag : byte
 
     /// <summary>The host charged or gave back budget: a byte (0 steps, 1 memory, 2 memory given back) and the amount.</summary>
     HostCharge = 45,
+
+    /// <summary>A conversion of a long number began (see <see cref="Agent.LongConversion"/>). No payload.</summary>
+    LongConversion = 46,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -872,6 +875,7 @@ internal sealed class LogReader
                 break;
             case LogTag.HostJob: Varint(); break;
             case LogTag.ClearKept: break;
+            case LogTag.LongConversion: break;
             case LogTag.Stop: Varint(); break;
             case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;

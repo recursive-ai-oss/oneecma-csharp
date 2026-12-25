@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 
 namespace RecursiveAI.OneEcma;
@@ -316,7 +317,17 @@ internal sealed class StructuredDeserializer
             case StructuredFormat.HostObject:
                 {
                     HostObjectState state = ReadState(ref r);
-                    JsObject o = _opt.Host?.Deserialize(state, _jsRealm!)
+                    JsObject? made;
+                    try
+                    {
+                        made = _opt.Host?.Deserialize(state, _jsRealm!);
+                    }
+                    catch (Exception e) when (Faults.NoteHost(e, "structured clone host"))
+                    {
+                        throw; // the filter declines: never reached
+                    }
+
+                    JsObject o = made
                         ?? throw StructuredSerializer.MakeError("A " + state.Tag + " object could not be cloned.", "while reading the serialized value", "give StructuredCloneOptions.Host that implements Deserialize for '" + state.Tag + "'");
                     Register(o);
                     return o;

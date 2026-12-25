@@ -106,6 +106,18 @@ public static class TsLowering
 
     private static LoweredProgram Run(CheckedModule module, bool isCell, LoweringOptions options)
     {
+        try
+        {
+            return Lower(module, isCell, options);
+        }
+        catch (Exception e) when (TypeScriptFaults.IsOrMissingKey(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private static LoweredProgram Lower(CheckedModule module, bool isCell, LoweringOptions options)
+    {
         LoweredProgram lowered = module.Checker.Session.Universe.Locked(() =>
         {
             var file = module.File.File;

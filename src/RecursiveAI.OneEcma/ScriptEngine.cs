@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 
@@ -178,9 +179,9 @@ public sealed partial class ScriptEngine
             _agent.ThrowIfAsking();
             if (_agent.JobContextHook is null || _agent.CapturingJobContext)
             {
-                throw new InvalidOperationException(_agent.CapturingJobContext
+                throw Faults.Usage(new InvalidOperationException(_agent.CapturingJobContext
                     ? "The job context hook returns the context; it must not set it."
-                    : "Set ScriptEngineOptions.CaptureJobContext to track a job context.");
+                    : "Set ScriptEngineOptions.CaptureJobContext to track a job context."));
             }
 
             HostFlow.Forget(_agent);
@@ -201,7 +202,7 @@ public sealed partial class ScriptEngine
         _options = options;
         _recorder = options?.ReplayRecorder ?? new Recorder(options?.Log ?? new RecordLog(), null);
         _recorder.Engine = this;
-        _agent = new Agent(new LoggedHost(options?.Host ?? new DefaultHost(), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
+        _agent = new Agent(new LoggedHost(new MarkingHost(options?.Host ?? new DefaultHost()), _recorder), options?.Limits ?? new EngineLimits()) { InstallTest262Host = options?.InstallTest262Host ?? false, ProperTailCalls = options?.ProperTailCalls ?? false, Recorder = _recorder };
         if (_recorder.Replaying)
         {
             _agent.Alarm.Ring();
@@ -290,6 +291,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The script has a syntax error or threw; <see cref="JsException.Report"/> explains it.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -313,6 +315,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentException"><paramref name="script"/> is a module.</exception>
     /// <exception cref="JsException">The script has a syntax error or threw; <see cref="JsException.Report"/> explains it.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue Evaluate(PreparedSource script, CancellationToken cancellationToken = default)
     {
         ThrowIfNotScript(script);
@@ -329,7 +332,7 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(script);
         if (script.IsModule)
         {
-            throw new ArgumentException("A module is run by importing it: the host returns it as a HostModule.", nameof(script));
+            throw Faults.Usage(new ArgumentException("A module is run by importing it: the host returns it as a HostModule.", nameof(script)));
         }
     }
 
@@ -376,6 +379,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="fileName"/> is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The body has a syntax error, or threw or rejected without being handled; <see cref="JsException.Report"/> explains it.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue EvaluateAsyncBody(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -410,6 +414,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException"><paramref name="specifier"/> is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The module is missing, has an error, or its evaluation threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue EvaluateModule(string specifier, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(specifier);
@@ -438,6 +443,7 @@ public sealed partial class ScriptEngine
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <exception cref="JsException">A job threw outside any promise.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public void RunJobs(CancellationToken cancellationToken = default) => Entry(LogTag.Jobs, null, null, () => Guard(() =>
     {
         DrainJobs();
@@ -448,7 +454,7 @@ public sealed partial class ScriptEngine
     {
         if (_agent.CapturingJobContext)
         {
-            throw new InvalidOperationException("The job context hook must not run script or call into the engine.");
+            throw Faults.Usage(new InvalidOperationException("The job context hook must not run script or call into the engine."));
         }
     }
 
@@ -473,6 +479,7 @@ public sealed partial class ScriptEngine
     /// <returns>The function result.</returns>
     /// <exception cref="JsException">The function threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue Call(JsValue function, JsValue thisValue, ReadOnlySpan<JsValue> args = default, CancellationToken cancellationToken = default)
     {
         JsValue[] copy = RentArgs(args);
@@ -590,6 +597,30 @@ public sealed partial class ScriptEngine
         }
     }
 
+    /// <summary>
+    /// True once a fault of the engine (<see cref="JsInternalException"/>) has left a call on this engine, even one a host function caught. The engine
+    /// still accepts calls, but what the interrupted run had changed is only partly changed and the engine's internal state cannot be
+    /// vouched for: discard it as soon as the host can.
+    /// </summary>
+    public bool HasFaulted { get; private set; }
+
+    /// <summary>For an exception filter: true for a fault that still has to be typed. Notes every fault that passes.</summary>
+    private bool NoteFault(Exception e)
+    {
+        // A damaged log is the replay's to report.
+        bool raw = Faults.IsUnexpected(e) && !(e is FormatException && _recorder.Replaying);
+        HasFaulted |= raw || e is JsInternalException;
+        return raw;
+    }
+
+    /// <summary>For the handler around an outermost call: everything that is not a script error, a limit or a cancellation.</summary>
+    private bool LeavesAsAnother(Exception e)
+    {
+        HasFaulted |= e is JsInternalException;
+        return e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException or ReplayDivergedException)
+            && !(e is FormatException && _recorder.Replaying);
+    }
+
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
     private CancellationToken _entryToken;
 
@@ -608,14 +639,22 @@ public sealed partial class ScriptEngine
                 throw Concurrent();
             }
 
-            // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
-            if (_agent.JobContextHook is null || !HostFlow.TryFind(_agent, out object? flowed))
+            // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting. A fault is still
+            // typed here, so that the host function it passes through does not turn it into an error script can catch.
+            try
             {
+                if (_agent.JobContextHook is null || !HostFlow.TryFind(_agent, out object? flowed))
+                {
+                    return body(state);
+                }
+
+                using Agent.JobContextScope flow = _agent.EnterJobContext(flowed);
                 return body(state);
             }
-
-            using Agent.JobContextScope flow = _agent.EnterJobContext(flowed);
-            return body(state);
+            catch (Exception e) when (NoteFault(e))
+            {
+                throw Faults.Wrap(e);
+            }
         }
 
         _active++;
@@ -638,51 +677,57 @@ public sealed partial class ScriptEngine
         using Agent.JobContextScope context = _agent.EnterEntryContext();
         try
         {
-            _agent.CheckStop();
-            return body(state);
-        }
-        catch (JsException e)
-        {
-            e.MapThrowSite(_agent);
-            e.Report ??= ErrorReport.ForException(e);
-            if (e.InnerException is null && HostErrors.CauseOf(e.Value) is Exception cause)
+            try
             {
-                // A .NET exception became this script error at the host boundary; hand it back to C# as the inner exception.
-                var wrapped = new JsException(e.Value, cause) { Report = e.Report, Site = e.Site };
-                wrapped.MapThrowSite(_agent);
-                throw wrapped;
+                _agent.CheckStop();
+                return body(state);
             }
-
-            throw;
-        }
-        catch (JsLimitException e) when (e.Kind == LimitKind.Cancelled)
-        {
-            _agent.NoteRunEndedByLimit();
-            throw new OperationCanceledException(e.Message, e, token);
-        }
-        catch (JsLimitException e)
-        {
-            _agent.NoteRunEndedByLimit();
-            if (e.Kind == LimitKind.Terminated)
+            catch (JsException e)
             {
-                // The killed run's pending jobs must not resume the runaway chain at the next checkpoint.
-                _agent.DropJobs();
-            }
+                e.MapThrowSite(_agent);
+                e.Report ??= ErrorReport.ForException(e);
+                if (e.InnerException is null && HostErrors.CauseOf(e.Value) is Exception cause)
+                {
+                    // A .NET exception became this script error at the host boundary; hand it back to C# as the inner exception.
+                    var wrapped = new JsException(e.Value, cause) { Report = e.Report, Site = e.Site };
+                    wrapped.MapThrowSite(_agent);
+                    throw wrapped;
+                }
 
-            e.Report ??= ErrorReport.ForLimit(e);
-            throw;
+                throw;
+            }
+            catch (JsLimitException e) when (e.Kind == LimitKind.Cancelled)
+            {
+                _agent.NoteRunEndedByLimit();
+                throw new OperationCanceledException(e.Message, e, token);
+            }
+            catch (JsLimitException e)
+            {
+                _agent.NoteRunEndedByLimit();
+                if (e.Kind == LimitKind.Terminated)
+                {
+                    // The killed run's pending jobs must not resume the runaway chain at the next checkpoint.
+                    _agent.DropJobs();
+                }
+
+                e.Report ??= ErrorReport.ForLimit(e);
+                throw;
+            }
+            catch (OutOfMemoryException)
+            {
+                // An allocation no charge covered failed: the run ends as a memory limit, with a report, as any other.
+                _agent.NoteRunEndedByLimit();
+                JsLimitException limit = _agent.MemoryExhausted();
+                limit.Report ??= ErrorReport.ForLimit(limit);
+                throw limit;
+            }
         }
-        catch (OutOfMemoryException)
+        catch (Exception e) when (LeavesAsAnother(e))
         {
-            // An allocation no charge covered failed: the run ends as a memory limit, with a report, as any other.
-            _agent.NoteRunEndedByLimit();
-            JsLimitException limit = _agent.MemoryExhausted();
-            limit.Report ??= ErrorReport.ForLimit(limit);
-            throw limit;
-        }
-        catch (Exception e) when (e is not (OperationCanceledException or ReplayDivergedException))
-        {
-            throw new InvalidOperationException("Internal engine error: " + e.GetType().Name + ": " + e.Message, e);
+            // Around the handlers above, so that a fault met while describing an error comes out typed too.
+            InvalidOperationException surfaced = Faults.Surface(e);
+            HasFaulted |= surfaced is JsInternalException;
+            throw surfaced;
         }
         finally
         {

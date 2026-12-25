@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A fault inside the engine has its own type, `JsInternalException`**, derived from the `InvalidOperationException` it was before. `InnerException` is now the original exception, script cannot catch it (two paths can still give script a catchable error for a fault: an engine operation that a host function calls on a `JsRealm` or object directly, and the replay of a run whose synthetic module factory failed), and `ScriptEngine.HasFaulted` says the engine should be discarded. What host code throws reaches the application with the same type as before. *What a call can throw* in docs/host-api.md lists everything a host has to handle.
+- **A host decides about the collections weak references ask for.** `IJsHost.CollectForWeakReferences` (virtual on `DefaultHost`) is called where the engine asked the runtime for a background collection of the whole heap; the default does the same as before. A host that collects by itself can do nothing there and avoid that pause.
 - **A host can charge its own work and memory to a script's budget.** `ScriptEngine.ChargeSteps`, `ChargeMemory` and `ReleaseMemory` count against the current budget's limits, and `JsRealm.NewArrayBuffer(bytes, charge: false)` adopts an array the host has already charged. Recorded runs replay (record log event 45 and settlement outcome 10, additive). A resource limit reached inside a host method that returns a task ends the run, before or after an `await`; script can no longer catch it as a rejection.
 - **A host that keeps wrappers itself can skip the realm's wrapper table.** `JsInterface.NewObject(target, newTarget, remember: false)` creates a platform object the realm does not remember, which costs less time and memory per object. The host then keeps one object per target and realm (see *Keeping wrappers yourself* in docs/host-api.md).
 - **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
@@ -17,9 +19,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `JsLimitException` after 120 levels, whatever the stack. It now goes as deep as the thread allows, up to `MaxCallDepth`.
   `EngineLimits.MaxNativeDepth` therefore has no bound by default: a run that used to end in that limit now continues. A host that
   wants the limit sets it, and gets it as before. A recording that ended at the old limit replays to that end with
-  `MaxNativeDepth = 120` in `ReplayOptions.Limits`, and reports a divergence without it.
+  `MaxNativeDepth = 120` in `ReplayOptions.Limits`, and reports a divergence without it. Through a host function that calls back
+  into script, a 1 MB thread goes about as deep as in 1.6.0, where the stack already ended such a run (57 levels against 58), and
+  an 8 MB thread about 870 levels where 1.6.0 stopped at 120.
 - **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
   that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice.
+- **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
+- Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
+  limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
+  charges and replays are as before.
 - **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
 - **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
@@ -51,7 +59,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - **A replay of a run that reached a limit inside a host call ends at that limit.** Where the engine reached the limit while working
-  for a host function (most often making the promise of a task), `ScriptEngine.Replay` reported a divergence instead.
+  for a host function (most often making the promise of a task), `ScriptEngine.Replay` threw `InvalidOperationException`
+  ("Internal engine error: ReplayDivergedException") instead. The recorded run itself and its report were right.
 - `0x`, `0o` and `0b` text converted to a number is rounded once and gives `Infinity` past the range.
 - Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
 - A rejection over a platform object is explained as fully as a replay of its log explains it.
@@ -71,6 +80,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - TypeScript checker: the type expected of a generic call reaches a generic call written as its argument when that type is a function (`sort(people, then(by("age")))`).
 - TypeScript checker: no false TS7022 when a function with a written return type calls, from a callback inside it, the variable being initialized.
 - **A long-lived `TypeUniverse` lets go of types nobody refers to.** A server that checked new versions of its modules in one universe kept every old version in memory. Types made of checked code are now held weakly: once nothing refers to an old version, its types and checked program are collected. No call is needed. While anything holds a type, it stays the one type for that shape.
+- **Long numbers in text no longer take quadratic time.** `BigInt()` and comparing a string with a BigInt take linear time for hex,
+  octal and binary and far less than before for decimal; BigInt literals in `eval` code, which no limit could stop (1 million hex digits
+  took over a minute), are now fast and end at the wall clock, a cancellation or `Terminate`. `Number()` of a BigInt above 2^100064 and
+  `parseInt` of a very long text in a radix other than 10 ended in an internal error instead of `Infinity`. `Intl.NumberFormat` reads
+  long hex, octal and binary strings under the step limit.
+- **Formatting a number of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
+  half a minute that `Terminate` could not end. It now takes a few seconds for a million bits, the text is charged by its length, and
+  every limit ends it.
+- `ScriptEngine.Replay` threw an `InvalidOperationException` for some replays that went a different way from their recording; it
+  reports them in `ReplayResult.Divergence`.
 
 ## [1.6.0] - 2026-12-25
 
@@ -133,6 +152,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
 - `structuredClone` says so when it is the stack that ran out, instead of advising a higher `MaxDepth`.
 - The engine now contains one piece of unsafe code, which reads the address of the stack and nothing through it.
+- **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
+  `yield*` in it fails with "The iterator does not provide a 'throw' method".
 
 ## [1.5.0] - 2026-12-24
 

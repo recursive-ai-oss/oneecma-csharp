@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>The element type of a typed array (ECMA-262 Table 71, plus <c>Float16Array</c>).</summary>
@@ -230,7 +231,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(buffer);
         if (buffer is not JsArrayBuffer)
         {
-            throw new ArgumentException("The object is not an ArrayBuffer or SharedArrayBuffer.", nameof(buffer));
+            throw Faults.Usage(new ArgumentException("The object is not an ArrayBuffer or SharedArrayBuffer.", nameof(buffer)));
         }
 
         ArgumentOutOfRangeException.ThrowIfNegative(byteOffset);
@@ -270,7 +271,7 @@ public sealed partial class JsRealm
     {
         if (!Enum.IsDefined(kind))
         {
-            throw new ArgumentException("Not a typed array kind.", nameof(kind));
+            throw Faults.Usage(new ArgumentException("Not a typed array kind.", nameof(kind)));
         }
 
         return (JsObject)_realm.Intrinsics["%" + ElementIo.Names[(int)kind] + "%"];
@@ -292,7 +293,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(buffer);
         if (buffer is not JsArrayBuffer)
         {
-            throw new ArgumentException("The object is not an ArrayBuffer or SharedArrayBuffer.", nameof(buffer));
+            throw Faults.Usage(new ArgumentException("The object is not an ArrayBuffer or SharedArrayBuffer.", nameof(buffer)));
         }
 
         ArgumentOutOfRangeException.ThrowIfNegative(byteOffset);
@@ -309,7 +310,7 @@ public sealed partial class JsRealm
     private static JsArrayBuffer BufferOfSource(JsObject value, string parameter)
     {
         ArgumentNullException.ThrowIfNull(value);
-        return HostBuffers.BufferOf(value) ?? throw new ArgumentException("The object is not an ArrayBuffer, SharedArrayBuffer, typed array or DataView.", parameter);
+        return HostBuffers.BufferOf(value) ?? throw Faults.Usage(new ArgumentException("The object is not an ArrayBuffer, SharedArrayBuffer, typed array or DataView.", parameter));
     }
 
     /// <summary>Whether the buffer (or the buffer a view looks at) is detached (DetachArrayBuffer 25.1.3.5). A SharedArrayBuffer never is.</summary>
@@ -359,7 +360,7 @@ public sealed partial class JsRealm
                 int bytes = d.IsOutOfBounds ? 0 : d.ViewByteLength;
                 return new JsViewInfo(d.Buffer, d.ByteOffset, bytes, bytes, 1, null, d.IsOutOfBounds, d.FixedLength < 0);
             default:
-                throw new ArgumentException("The object is not a typed array or DataView.", nameof(view));
+                throw Faults.Usage(new ArgumentException("The object is not a typed array or DataView.", nameof(view)));
         }
     }
 
@@ -442,7 +443,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(buffer);
         if (buffer is not JsArrayBuffer { Shared: false } b)
         {
-            throw new ArgumentException("The object is not an ArrayBuffer.", nameof(buffer));
+            throw Faults.Usage(new ArgumentException("The object is not an ArrayBuffer.", nameof(buffer)));
         }
 
         b.DetachKey = key;
@@ -462,7 +463,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(buffer);
         if (buffer is not JsArrayBuffer { Shared: false })
         {
-            throw new ArgumentException("The object is not an ArrayBuffer.", nameof(buffer));
+            throw Faults.Usage(new ArgumentException("The object is not an ArrayBuffer.", nameof(buffer)));
         }
 
         Engine.HostOp(OpKind.Detach, new OpArgs { Realm = Index, A = JsValue.FromObject(buffer), B = detachKey });

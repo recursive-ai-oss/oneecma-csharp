@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 using RecursiveAI.OneEcma.Text;
@@ -18,6 +19,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The tree is invalid or the script threw; <see cref="JsException.Report"/> explains it.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue Evaluate(Program program, SourceText source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(program);
@@ -63,6 +65,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The tree is invalid, or the body threw or rejected without being handled.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue EvaluateAsyncBody(Program body, SourceText source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -113,7 +116,14 @@ public sealed partial class ScriptEngine
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(source);
-        return TreeBinder.Bind(program, source, goal, cancellationToken).Diagnostics;
+        try
+        {
+            return TreeBinder.Bind(program, source, goal, cancellationToken).Diagnostics;
+        }
+        catch (Exception e) when (Faults.IsSourceFault(e))
+        {
+            throw Faults.Wrap(e);
+        }
     }
 
     /// <summary>
@@ -137,6 +147,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The cell has a syntax error or redeclares a global lexical name, or threw or rejected without being handled.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue EvaluateCell(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -155,6 +166,7 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The tree is invalid or redeclares a global lexical name, or the cell threw or rejected without being handled.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public JsValue EvaluateCell(Program cell, SourceText source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(cell);

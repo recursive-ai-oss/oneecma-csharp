@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -190,7 +191,7 @@ public sealed partial class JsRealm
     {
         if (_realm.IsReleased)
         {
-            throw new InvalidOperationException("The realm was released: it takes no new source from the host.");
+            throw Faults.Usage(new InvalidOperationException("The realm was released: it takes no new source from the host."));
         }
     }
 
@@ -211,6 +212,7 @@ public sealed partial class JsRealm
     /// <returns>The completion value.</returns>
     /// <exception cref="JsException">The script has a syntax error or threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="ScriptEngine.HasFaulted"/>.</exception>
     public JsValue Evaluate(string source, string fileName = "<anonymous>", CancellationToken cancellationToken = default)
     {
         RequireReady("Evaluate");
@@ -226,6 +228,7 @@ public sealed partial class JsRealm
     /// <exception cref="ArgumentException"><paramref name="script"/> is a module.</exception>
     /// <exception cref="JsException">The script has a syntax error or threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="ScriptEngine.HasFaulted"/>.</exception>
     public JsValue Evaluate(PreparedSource script, CancellationToken cancellationToken = default)
     {
         RequireReady("Evaluate");
@@ -241,6 +244,7 @@ public sealed partial class JsRealm
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="JsException">The tree is invalid or the script threw.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="ScriptEngine.HasFaulted"/>.</exception>
     public JsValue Evaluate(Syntax.Program program, Text.SourceText source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(program);
@@ -357,7 +361,7 @@ public sealed partial class JsRealm
         RequireReady("WellKnownSymbol");
         ArgumentNullException.ThrowIfNull(name);
         JsValue symbol = _realm.Global.Get("Symbol") is { Ref: JsObject sym } ? sym.Get(name) : default;
-        return symbol.IsSymbol ? symbol : throw new ArgumentException("There is no well-known symbol named '" + name + "'.", nameof(name));
+        return symbol.IsSymbol ? symbol : throw Faults.Usage(new ArgumentException("There is no well-known symbol named '" + name + "'.", nameof(name)));
     }
 
     /// <summary>Creates an error object of the given kind with the V8 <c>stack</c> text. Throw it with <c>throw new JsException(value)</c>.</summary>
@@ -488,7 +492,7 @@ public sealed partial class JsRealm
             {
                 return construct(a, nt);
             }
-            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
             {
                 throw HostErrors.FromException(e, name + " constructor");
             }
@@ -850,7 +854,7 @@ public sealed partial class JsRealm
 
         if (proto is null)
         {
-            throw new InvalidOperationException("The .NET type " + target.GetType().FullName + " has not been installed in this realm. Mark it [JsExport] and call the generated JsExports.InstallAll(realm), or install its JsHostType.");
+            throw Faults.Usage(new InvalidOperationException("The .NET type " + target.GetType().FullName + " has not been installed in this realm. Mark it [JsExport] and call the generated JsExports.InstallAll(realm), or install its JsHostType."));
         }
 
         return JsValue.FromObject(NewHostObject(target, proto));
@@ -941,5 +945,15 @@ public sealed class JsHostType
     /// <summary>The name of the class in script.</summary>
     public string JsName { get; }
 
-    internal JsObject InstallCore(JsRealm realm, JsHostTypeState state) => _install(realm);
+    internal JsObject InstallCore(JsRealm realm, JsHostTypeState state)
+    {
+        try
+        {
+            return _install(realm);
+        }
+        catch (Exception e) when (Faults.NoteHost(e, nameof(JsHostType)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
 }

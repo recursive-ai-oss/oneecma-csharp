@@ -80,10 +80,22 @@ public sealed partial class Parser
     /// <summary>Parses a whole .ts file (module or script). Errors are in <see cref="SourceFileNode.Diagnostics"/>; <paramref name="extension"/> may reject syntax.</summary>
     public static SourceFileNode Parse(string path, string text, TypeScriptExtension? extension = null)
     {
+        try
+        {
+            return ParseSource(path, text, extension);
+        }
+        catch (Exception e) when (TypeScriptFaults.IsOrMissingKey(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private static SourceFileNode ParseSource(string path, string text, TypeScriptExtension? extension)
+    {
         // the extension is host code, so it is read and asked on this thread only, never on the large one: the caller may hold
         // a lock that it takes
         extension ??= TypeScriptExtension.None;
-        IReadOnlyCollection<string> links = extension.LinkMarkers, transients = extension.TransientMarkers;
+        IReadOnlyCollection<string> links = extension.AskLinkMarkers(), transients = extension.AskTransientMarkers();
 
         // shallow source is read here; parsing changes nothing outside itself, so for the rest it can simply start again
         Read? read = null;
@@ -102,7 +114,7 @@ public sealed partial class Parser
         var (p, file, stmts) = read;
         foreach (var use in p._features)
         {
-            if (extension.RejectFeature(use.Feature, use.Construct, use.Span) is { } rejection)
+            if (extension.AskRejectFeature(use.Feature, use.Construct, use.Span) is { } rejection)
             {
                 p._diags.Add(new TypeScriptDiagnostic(rejection.Code, rejection.Message, use.Span));
             }

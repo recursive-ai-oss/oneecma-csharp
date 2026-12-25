@@ -175,7 +175,7 @@ internal sealed class WeakTracker
 
             if (weak && !everything)
             {
-                RequestBackgroundCollectionIfDue();
+                RequestBackgroundCollectionIfDue(agent.Host);
             }
 
             dead.Sort();
@@ -217,11 +217,11 @@ internal sealed class WeakTracker
 
     /// <summary>
     /// Old targets are reclaimed only by a collection of the whole heap. The runtime makes them on its own as a heap grows;
-    /// for one that does not, this asks for a background collection, which stops the threads only briefly, once the process
+    /// for one that does not, this asks the host for one (by default a background collection) once the process
     /// has allocated enough since the last full one. A later point declares what it found. A process without concurrent
     /// collection is left to the runtime, since the request would block.
     /// </summary>
-    private void RequestBackgroundCollectionIfDue()
+    private void RequestBackgroundCollectionIfDue(IJsHost host)
     {
         int count = GC.CollectionCount(GC.MaxGeneration);
         long allocated = GC.GetTotalAllocatedBytes();
@@ -234,7 +234,7 @@ internal sealed class WeakTracker
 
             if (GCSettings.LatencyMode != GCLatencyMode.Batch)
             {
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
+                host.CollectForWeakReferences();
             }
         }
 
