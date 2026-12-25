@@ -384,7 +384,8 @@ internal static class ValueCodec
             case VT.Number: r.Double(); break;
             case VT.Int: r.Zigzag(); break;
             case VT.String: case VT.BigInt: r.Str(); break;
-            case VT.Ref: case VT.Handle: r.Varint(); break;
+            case VT.Ref: r.Varint(); break;
+            case VT.Handle: r.SkipObjectNumber(); break;
             case VT.Array:
                 r.Varint();
                 for (ulong n = r.Varint(); n > 0; n--)

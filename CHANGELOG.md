@@ -90,6 +90,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A replay no longer keeps every object that crossed between script and .NET alive.** It held all of them, so a long run took far more memory to replay than to record, and a host that counts or gives back memory as objects are collected could refuse in the replay what it allowed in the run, without a divergence. A replay now holds an object only until the last event of the log that names it, except that up to the last collection point at which a weak target died it still holds them all, so that a `FinalizationRegistry` only the host keeps cleans up as it did. The log format is unchanged. When .NET collects an object still differs between runs.
 - **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
 - **A generator survives a `next()` that is refused.** Where `next()`, `throw()` or `return()` of a generator or async generator
   got a `RangeError` for the stack or the call depth before its body ran, the generator was completed. It now stays where it was.

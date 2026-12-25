@@ -91,7 +91,7 @@ internal sealed class ErrorRecipe
         r.Varint();
         if (r.Next() == 1)
         {
-            r.Varint();
+            r.SkipObjectNumber();
         }
 
         r.Str();

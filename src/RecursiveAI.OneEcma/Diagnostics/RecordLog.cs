@@ -758,6 +758,21 @@ internal sealed class LogReader
         return v;
     }
 
+    /// <summary>
+    /// When set, skipping an event notes here, for each object number the event names, where the last such name ends: every
+    /// place that writes an object's number must be skipped through <see cref="SkipObjectNumber"/>.
+    /// </summary>
+    internal Dictionary<int, int>? ObjectNames;
+
+    internal void SkipObjectNumber()
+    {
+        ulong id = Varint();
+        if (ObjectNames is not null && id <= int.MaxValue)
+        {
+            ObjectNames[(int)id] = Pos;
+        }
+    }
+
     internal LogTag Peek => Pos < _end ? (LogTag)_buf[Pos] : 0;
 
     internal LogTag Tag() => (LogTag)Next();
@@ -988,7 +1003,7 @@ internal sealed class LogReader
         switch (Next())
         {
             case 0: ValueCodec.Skip(this); break;
-            case 1: Varint(); break;
+            case 1: SkipObjectNumber(); break;
             case 2: break;
             case 3: Blob(); break;
             default: throw new FormatException("Bad callback value in the record log.");
@@ -1017,7 +1032,7 @@ internal sealed class LogReader
             case 5: break;
             case 6: Varint(); break;
             case 7: break;
-            case 8: Varint(); break;
+            case 8: SkipObjectNumber(); break;
             case Recorder.LimitOutcome: Next(); Str(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
