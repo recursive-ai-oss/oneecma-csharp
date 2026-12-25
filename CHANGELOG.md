@@ -16,9 +16,11 @@ In short:
   promise that pages or whole programs run faster.
 - **Known issue:** a script that links your wrapped .NET objects into a long chain can still stall the whole process in garbage
   collection, unless you turn on one of two new switches: `HoldsWrappers` or `EngineLimits.BoundWrapperChains` (see Added).
-- **Known issue,** in 1.6.0 too: the replay of a run can diverge where a host function that calls back into script lets another
-  engine's `JsException` out instead on some call. The run itself is not affected; `ScriptEngine.Replay` says so in
-  `ReplayResult.Divergence`. To avoid it, catch that exception in the host function and throw one of your own.
+- **Known issue,** in 1.6.0 too: the replay of a run can diverge where a host function throws an object that the record log cannot
+  hold: an error object, one of this engine's (`throw new JsException(realm.NewError(...))`) or of another engine's, or an object
+  that contains functions. The replay then runs the host function again, and if the function keeps state, so that it does something
+  else the second time, the replay goes another way. The run itself is not affected; `ScriptEngine.Replay` says so in
+  `ReplayResult.Divergence`. To avoid it, throw a .NET exception of your own that is not a `JsException`.
 
 ### Changed
 
