@@ -285,8 +285,14 @@ internal static class Generators
         {
             p = Promises.ForAwait(r, v);
         }
-        catch (JsException)
+        catch (JsException e)
         {
+            if (!Agent.Current.NewResumption())
+            {
+                ThrowLater(f, e.Value, e.Site);
+                return;
+            }
+
             f.State = FrameState.Running;
             Agent.Current.CallDepth++;
             throw;
@@ -299,6 +305,10 @@ internal static class Generators
 
         Promises.ThenResume(Agent.Current.Realm, p, f);
     }
+
+    // How earlier versions threw an abrupt PromiseResolve, one job late; kept for the replay of their recordings.
+    private static void ThrowLater(Frame f, JsValue reason, ThrowPoint at)
+        => Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, reason, at), f.Realm);
 
     /// <summary>
     /// The await of the value a <c>return</c> brought to an async <c>yield*</c>. ECMA-262 AsyncGeneratorUnwrapYieldResumption hands an

@@ -153,6 +153,34 @@ internal sealed partial class Agent
     }
 
     /// <summary>
+    /// Called where a suspended function goes on differently than in earlier versions: an await whose value cannot be turned into
+    /// a promise. True for the present behaviour, which a recording marks. False in a replay of a log without the mark: it was made
+    /// by an earlier version and replays as that version ran it.
+    /// </summary>
+    internal bool NewResumption()
+    {
+        // As in LongConversion: a replay does not run diagnostics, nor host code outside an operation.
+        if (Recorder is not { InHostFn: false } rec || _describingLimit > 0 || Observing > 0)
+        {
+            return true;
+        }
+
+        if (rec.Reader is not { } reader)
+        {
+            rec.Log.Tag(LogTag.Resumption);
+            return true;
+        }
+
+        if (reader.HasMore && reader.Peek == LogTag.Resumption)
+        {
+            reader.Tag();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Called before a conversion of more than <see cref="BigMath.LongDigits"/> digits, whose charges and polls earlier versions did
     /// not make. The log gets a mark, and a replay that does not find it says so instead of going on to a different result.
     /// </summary>

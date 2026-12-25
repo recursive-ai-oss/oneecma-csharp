@@ -160,6 +160,35 @@ public class SuspendableFrameReuseTests
         (async function* () { yield* nx; })().next().catch(e => out.push(e));
         """));
 
+    // Logs written before an await could throw at once, with what their runs gave. They replay as recorded.
+    private const string OldAwaitLog =
+            "T0VSTAIBlgR2YXIgb3V0ID0gW107IGNvbnN0IHAgPSBQcm9taXNlLnJlc29sdmUoMSk7IE9iamVjdC5kZWZpbmVQcm9wZXJ0eShwLCAnY29uc3RydWN0b3In" +
+            "LCB7IGdldCgpIHsgdGhyb3cgJ2MnOyB9IH0pOyBsZXQgcSA9IFByb21pc2UucmVzb2x2ZSgpOyBmb3IgKGxldCBpID0gMTsgaSA8IDQ7IGkrKykgcSA9IHEu" +
+            "dGhlbigoKSA9PiBvdXQucHVzaCgndCcgKyBpKSk7IChhc3luYyAoKSA9PiB7IHRyeSB7IGF3YWl0IHA7IH0gY2F0Y2ggKGUpIHsgb3V0LnB1c2goZSk7IH0g" +
+            "fSkoKTsMb2xkLmpzDgABFG91dC5qb2luKCkMb3V0LmpzDgA=";
+
+    [Fact]
+    public void AnOlderRecordingOfAnAwaitThatThrowsReplaysAsRecorded() => Assert.Equal("t1,c,t2,t3", Replayed(Convert.FromBase64String(OldAwaitLog)));
+
+    [Fact]
+    public void ARecordingOfAnAwaitThatThrowsReplaysInTheSameOrder()
+    {
+        var engine = new ScriptEngine();
+        engine.Evaluate(
+            "var out = []; const p = Promise.resolve(1); Object.defineProperty(p, 'constructor', { get() { throw 'c'; } }); let q = Promise.resolve(); for (let i = 1; i < 4; i++) q = q.then(() => out.push('t' + i)); (async () => { try { await p; } catch (e) { out.push(e); } })();",
+            "new.js", Ct);
+        string ran = engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct));
+        Assert.Equal("c,t1,t2,t3", ran);
+        Assert.Equal(ran, Replayed(engine.RecordLog.ToArray()));
+    }
+
+    private static string Replayed(byte[] log)
+    {
+        ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(log), new ReplayOptions(), Ct);
+        Assert.Null(replay.Divergence);
+        return replay.Engine.ToDisplayString(replay.Value);
+    }
+
     [Theory]
     [InlineData(150_000)]
     [InlineData(400_000)]
