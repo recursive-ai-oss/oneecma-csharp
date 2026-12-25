@@ -7,14 +7,21 @@ internal sealed partial class Compiler
 {
     // ---- functions ----------------------------------------------------------------------------
 
+    // Set for the script that CreateDynamicFunction assembles: its outermost function expression is the first one compiled.
+    private bool _unboundFunctionName;
+
     private void FunctionExpr(FunctionNode fn)
     {
+        bool unbound = _unboundFunctionName;
+        _unboundFunctionName = false;
         if (fn.Id is not null && !fn.IsArrow && fn.Flavor == FunctionFlavor.Normal)
         {
             // A named function expression sees its own name in an extra scope (15.2.5 InstantiateOrdinaryFunctionExpression).
-            var info = new ScopeInfo { Names = [fn.Id.Name], Kinds = [ScopeInfo.KFuncName], Template = new JsValue[1], ChargeAtCreate = ChargeScopesAtCreate };
+            // CreateDynamicFunction (20.2.1.1.1) names its function without binding the name, so its scope holds an unnameable slot.
+            string binding = unbound ? "" : fn.Id.Name;
+            var info = new ScopeInfo { Names = [binding], Kinds = [ScopeInfo.KFuncName], Template = new JsValue[1], ChargeAtCreate = ChargeScopesAtCreate };
             _f.Scopes.Add(info);
-            var cs = new CScope { Parent = _scope, Info = info, Slots = new Dictionary<string, int> { [fn.Id.Name] = 0 } };
+            var cs = new CScope { Parent = _scope, Info = info, Slots = new Dictionary<string, int> { [binding] = 0 } };
             _scope = cs;
             Emit(Op.PushScope, _f.Scopes.Count - 1);
             CompileClosure(fn);
