@@ -212,13 +212,20 @@ internal sealed partial class Compiler
                 Jump(LogicalJump(a.Operator), end);
                 Expr(a.Right);
                 SuperStore(computed, name);
-                Mark(end);
                 if (computed)
                 {
-                    // [key, val] on the short-circuit path: drop the key.
+                    // The short-circuit path still holds [reference, value]: drop the reference.
                     JumpLabel done = NewLabel();
                     Jump(Op.Jmp, done);
+                    _f.Depth++;
+                    Mark(end);
+                    Emit(Op.Swap);
+                    Emit(Op.Pop);
                     Mark(done);
+                }
+                else
+                {
+                    Mark(end);
                 }
 
                 if (discard)

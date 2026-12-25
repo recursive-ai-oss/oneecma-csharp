@@ -62,6 +62,7 @@ public class CompiledTierTests
         "class A { constructor(i) { if (i > 25) null.p; } } class B extends A { constructor(i) { try { super(i); } catch (e) { super(0); this.e = e.stack; } } } var t = []; for (var i = 0; i < 40; i++) t.push(new B(i).e); t.join()",
         "class A { constructor(n) { if (n > 0) this.next = new B(n - 1); } } class B extends A {} var t = []; for (var i = 0; i < 20; i++) t.push(typeof new B(5).next); try { new B(5000); } catch (e) { t.push(e.message); } t.join()",
         "class A {} class B extends A { constructor() { super(); } } var t = []; for (var i = 0; i < 20; i++) t.push(new B() instanceof A); Object.setPrototypeOf(B, {}); try { new B(); } catch (e) { t.push(e.stack); } Object.setPrototypeOf(B, function () { return { other: 1 }; }); t.push(new B().other); t.join()",
+        "class A { get g() { return this.v; } set g(x) { this.v = x; } } class B extends A { #p = 0; m(i) { this.v = i % 3 === 0 ? 0 : i % 3 === 1 ? null : i; var k = 'g'; var d = (super[k] ||= 5); var e = (super[k] &&= d + 1); var n = (super[k] ??= 7); super[k] ||= 9; super.g ||= 2; this.#p ||= i; this.#p &&= this.#p + 1; this.#p ??= 3; var r = [super[k] ||= 1, super[k] &&= 2, super[k] ??= 3, super.g ||= 4, this.#p ||= 6, [super[k] ||= super[k] &&= 8]]; try { r.push(super[k] ||= null.x, f(super[k] ??= 4, super[k] ||= 5)); } catch (x) { r.push(x.message); } function f(a, b) { return a + b; } return [d, e, n, f(super[k] ||= 1, super[k] &&= 6), r].join(); } } var o = new B(), t = []; for (var i = 0; i < 30; i++) t.push(o.m(i)); t.join(';')",
     ];
 
     public static TheoryData<int> Cases()
@@ -73,6 +74,18 @@ public class CompiledTierTests
         }
 
         return data;
+    }
+
+    // What Node prints: the tiers agreeing would not show a wrong answer they share.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ALogicalAssignmentToAComputedSuperPropertyLeavesOneValue(int compileAfter)
+    {
+        const string source = "class A { get g() { return 1; } set g(x) {} } class B extends A { m() { var d = (super['g'] ||= 5); return [d, super['g'] ||= 6, super['g'] &&= 7, super['g'] ??= 8, 9].join(); } } var o = new B(), r; for (var i = 0; i < 5; i++) r = o.m(); r";
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
+
+        Assert.Equal("1,1,7,1,9", engine.Evaluate(source, cancellationToken: TestContext.Current.CancellationToken).ToString());
     }
 
     [Theory]
