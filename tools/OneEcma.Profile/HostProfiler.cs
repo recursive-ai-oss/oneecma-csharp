@@ -114,8 +114,8 @@ internal sealed class HostProfiler : IDisposable
         foreach (Engine engine in _engines)
         {
             Agent agent = engine.Agent;
-            Frame? frame = agent.Frame;
-            if (frame?.Code is not { } code)
+            var walk = new Profiling.Walk(agent);
+            if (!walk.Next(out FunctionCode? code, out bool compiled) || code is null)
             {
                 continue;
             }
@@ -147,13 +147,19 @@ internal sealed class HostProfiler : IDisposable
             }
             else
             {
-                self.Compiled += frame.ProfileCompiled ? time : 0;
+                self.Compiled += compiled ? time : 0;
                 self.Builtin += agent.CurrentNative is not null ? time : 0;
             }
 
-            for (int depth = 0; frame is not null && depth < MaxDepth; frame = frame.Caller, depth++)
+            FunctionCode? above = code;
+            for (int depth = 0; depth < MaxDepth; depth++)
             {
-                if (frame.Code is { } above)
+                if (depth > 0 && !walk.Next(out above, out _))
+                {
+                    break;
+                }
+
+                if (above is not null)
                 {
                     Sample sample = Of(engine, above);
                     if (sample.Seen != _samples)

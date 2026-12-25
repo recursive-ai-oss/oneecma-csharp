@@ -19,8 +19,34 @@ internal sealed class Translator
     private static readonly FieldInfo FrameStack = typeof(Frame).GetField("Stack", Members)!;
     private static readonly FieldInfo FrameCode = typeof(Frame).GetField("Code", Members)!;
 
+    private static readonly FieldInfo FuncCode = typeof(ScriptFunction).GetField("Code", Members)!;
+    private static readonly FieldInfo FuncEnv = typeof(ScriptFunction).GetField("Env", Members)!;
+    private static readonly FieldInfo ActPc = typeof(Act).GetField("Pc", Members)!;
+
     private readonly FunctionCode _code;
     private readonly Analysis _a;
+
+    // The frameless form (Frameless.cs): argument 2 is the function and not the frame, 3 is `this`, 4 and up are the parameters.
+    private readonly bool _free;
+    private readonly int _arity;
+    private readonly LocalBuilder _act = null!;
+    private readonly LocalBuilder _env = null!;
+    private readonly LocalBuilder _context = null!;
+    private readonly bool _scopes;
+
+    // The .NET try block being emitted: the TryEnter it belongs to (-1: none), where its catch block goes on in the code around it, and the
+    // thrown value on the way there. A return inside one goes through _return.
+    private int _try = -1;
+    private Label _landing;
+    private LocalBuilder _caught = null!;
+    private LocalBuilder? _result;
+    private Label _return;
+
+    // The environment each TryEnter found, for its handler; only when the function has scopes.
+    private readonly Dictionary<int, LocalBuilder> _tryEnvs = [];
+
+    // The ways out at a call, one for all calls with the same operands below them and the same handlers in place: the interpreter goes on in a frame.
+    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try)> _ways = [];
     private readonly ILGenerator _il;
     private readonly LocalBuilder _st;
     private readonly LocalBuilder _fc;
@@ -30,8 +56,9 @@ internal sealed class Translator
     private readonly Label[] _labels;
     private readonly Label _exit;
 
-    private Translator(FunctionCode code, Analysis a, ILGenerator il)
+    private Translator(FunctionCode code, Analysis a, ILGenerator il, bool free = false, int arity = 0)
     {
+        _arity = arity;
         _code = code;
         _a = a;
         _il = il;
@@ -52,6 +79,17 @@ internal sealed class Translator
         }
 
         _exit = il.DefineLabel();
+        _free = free;
+        if (free)
+        {
+            _act = il.DeclareLocal(typeof(Act));
+            _env = il.DeclareLocal(typeof(Env));
+            _context = il.DeclareLocal(typeof(ThisContext));
+            for (int pc = 0; pc < a.Ops.Length; pc++)
+            {
+                _scopes |= a.Stack[pc] is not null && a.Ops[pc].Op is Op.PushScope or Op.CopyScope;
+            }
+        }
     }
 
     /// <summary>The compiled form of <paramref name="code"/>.</summary>
@@ -64,6 +102,572 @@ internal sealed class Translator
         // Closed over an unused first argument: a delegate to a static method without one goes through a thunk that shifts
         // the arguments on every call.
         return method.CreateDelegate<CompiledCode>(null);
+    }
+
+    /// <summary>The frameless form of <paramref name="code"/>, or null when it must have a frame.</summary>
+    internal static Delegate? TranslateFree(FunctionCode code, Analysis a)
+    {
+        int arity = a.FreeArity();
+        if (arity < 0)
+        {
+            return null;
+        }
+
+        var args = new Type[4 + arity];
+        Array.Fill(args, typeof(JsValue));
+        (args[0], args[1], args[2]) = (typeof(object), typeof(Agent), typeof(ScriptFunction));
+        string name = "js:" + code.Name + "~frameless";
+        Profiling.UniqueName(ref name);
+        var method = new DynamicMethod(name, typeof(JsValue), args, typeof(Translator).Module, skipVisibility: true);
+        new Translator(code, a, method.GetILGenerator(), free: true, arity).FreeBody();
+        return method.CreateDelegate(Vm.Jit.FreeTypes[arity], null);
+    }
+
+    private void FreeBody()
+    {
+        Label noRoom = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldarg_2);
+        Call(nameof(Vm.Jit.FreeCharge));
+        if (!_code.Strict && _code.Kind != FunctionKind.Arrow)
+        {
+            _il.Emit(OpCodes.Ldarg_2);
+            _il.Emit(OpCodes.Ldarg_3);
+            Call(_a.ReadsThis() ? nameof(Vm.Jit.FreeSloppyThis) : nameof(Vm.Jit.FreeSloppyUnread));
+            _il.Emit(OpCodes.Starg_S, (byte)3);
+        }
+
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldarg_2);
+        Call(Agent.CompiledMargin(_code) - Agent.FrameMargin <= Agent.FreeFrameBytes ? nameof(Vm.Jit.FreeRoom) : nameof(Vm.Jit.FreeRoomLarge));
+        _il.Emit(OpCodes.Brfalse, noRoom);
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldarg_2);
+        _il.Emit(OpCodes.Ldarg_3);
+        Call(nameof(Vm.Jit.FreeRecord));
+        _il.Emit(OpCodes.Stloc, _act);
+        _il.Emit(OpCodes.Ldarg_2);
+        _il.Emit(OpCodes.Ldfld, FuncCode);
+        _il.Emit(OpCodes.Stloc, _fc);
+        _il.Emit(OpCodes.Ldarg_2);
+        _il.Emit(OpCodes.Ldfld, FuncEnv);
+        _il.Emit(OpCodes.Stloc, _env);
+        FreeRegion(0);
+        if (_result is not null)
+        {
+            _il.MarkLabel(_return);
+            _il.Emit(OpCodes.Ldloc, _result);
+            _il.Emit(OpCodes.Ret);
+        }
+
+        // Called without host stack to run on: a frame ready to start, and out.
+        _il.MarkLabel(noRoom);
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldarg_2);
+        _il.Emit(OpCodes.Ldarg_3);
+        Int(_arity);
+        Call(nameof(Vm.Jit.FreeNoRoom));
+        _il.Emit(OpCodes.Stloc, _st);
+        StoreArguments();
+        Call(nameof(Vm.Jit.Exit));
+        _il.Emit(OpCodes.Ret);
+        if (_ways.Count > 0)
+        {
+            Ways();
+        }
+    }
+
+    /// <summary>
+    /// Emits what runs under the handler <see cref="_try"/>, from <paramref name="pc"/> on, passing over the code of other handlers. So a jump
+    /// out of a try statement, which has its finally block in the middle of the try block's bytecode, lands outside the .NET block. Falling
+    /// from one instruction to the next still works: only TryEnter and TryLeave change the handler, and they see to it themselves.
+    /// </summary>
+    private void FreeRegion(int pc)
+    {
+        int region = _try;
+        for (; pc < _a.Ops.Length; pc++)
+        {
+            if (_a.Region[pc] == region && _a.Stack[pc] is { } stack)
+            {
+                _il.MarkLabel(_labels[pc]);
+                if (_a.Ops[pc].Op == Op.TryEnter)
+                {
+                    FreeTry(pc, stack);
+                }
+                else
+                {
+                    pc = Instruction(pc, stack);
+                }
+            }
+        }
+    }
+
+    /// <summary>Writes the parameters to the array in <see cref="_st"/>.</summary>
+    private void StoreArguments()
+    {
+        for (int i = 0; i < _arity; i++)
+        {
+            _il.Emit(OpCodes.Ldloc, _st);
+            Int(i);
+            _il.Emit(OpCodes.Ldarg_S, (byte)(4 + i));
+            Call(nameof(Vm.Jit.Store));
+        }
+    }
+
+    /// <summary>Whether a parameter may be read after a call, so that a frame made at a call must have them.</summary>
+    private bool ReadsArgumentsLate()
+    {
+        bool called = false;
+        for (int pc = 0; pc < _a.Ops.Length; pc++)
+        {
+            if (_a.Stack[pc] is not null)
+            {
+                called |= _a.Ops[pc].Op is Op.Call or Op.New;
+                if (called && _a.Ops[pc].Op == Op.LoadArg)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private const int OwnWaysUpTo = 1500;
+
+    /// <summary>Whether a closure this function made may hold its <c>this</c>.</summary>
+    private bool SharesThis()
+    {
+        for (int pc = 0; pc < _a.Ops.Length; pc++)
+        {
+            if (_a.Stack[pc] is not null && _a.Ops[pc].Op == Op.MakeClosure && _code.Functions[_a.Ops[pc].A].UsesOuterThis)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Where the call at <paramref name="pc"/> with <paramref name="below"/> operands under it goes when it returned Exit. A frameless function
+    /// writes only the locals that are read after the call: one way for all calls would keep every local alive across every call, which the
+    /// runtime pays for with a store to the native stack at each assignment. A very large function shares them all the same, for its size.
+    /// Under a handler, what the handler reads counts as read after the call, and the frame gets the handlers in place there (Ways).
+    /// </summary>
+    private Label Way(int pc, Kind[] stack, int below)
+    {
+        Kind[] kept = stack[..below];
+        bool[]? live = null;
+        string key = string.Concat(kept.Select(k => k == Kind.Number ? 'n' : 'v'));
+        if (_free && _a.Ops.Length <= OwnWaysUpTo)
+        {
+            live = new bool[_locals.Length];
+            for (int i = 0; i < live.Length; i++)
+            {
+                live[i] = _a.LiveIn(pc + 1, i);
+                for (int t = _try; t >= 0; t = _a.Region[t])
+                {
+                    live[i] |= _a.LiveIn(_a.Ops[t].A, i);
+                }
+            }
+
+            key += ' ' + string.Concat(live.Select(l => l ? '1' : '0'));
+        }
+
+        if (_try >= 0)
+        {
+            key += " try " + _try.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try) way))
+        {
+            _ways[key] = way = (_il.DefineLabel(), kept, live, _try);
+        }
+
+        return way.Label;
+    }
+
+    private void LocalOrNull(LocalBuilder? local)
+    {
+        if (local is null)
+        {
+            _il.Emit(OpCodes.Ldnull);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldloc, local);
+        }
+    }
+
+    /// <summary>
+    /// Gives the frame just made the handlers in place under the TryEnter at <paramref name="pc"/>, the outermost first: the .NET block of
+    /// each has been left with the call.
+    /// </summary>
+    private void Handlers(int pc)
+    {
+        if (pc < 0)
+        {
+            return;
+        }
+
+        Handlers(_a.Region[pc]);
+        _il.Emit(OpCodes.Ldarg_1);
+        Int(_a.Ops[pc].A);
+        Int(_code.NumLocals + _a.Stack[pc]!.Length - _a.Ops[pc].B);
+        LocalOrNull(_tryEnvs.GetValueOrDefault(pc));
+        Call(nameof(Vm.Jit.FreeExitHandler));
+    }
+
+    /// <summary>The ways out at calls, then the common exit.</summary>
+    private void Ways()
+    {
+        bool sharesThis = _free && SharesThis();
+        bool shared = !_free;
+        foreach ((Label label, Kind[] stack, bool[]? live, int handler) in _ways.Values)
+        {
+            _il.MarkLabel(label);
+            if (_free)
+            {
+                // The position is in the record, where the call put it.
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _act);
+                LocalOrNull(_scopes ? _env : null);
+                LocalOrNull(sharesThis ? _context : null);
+                Int(_code.NumLocals + stack.Length);
+                Call(nameof(Vm.Jit.FreeExit));
+                _il.Emit(OpCodes.Stloc, _st);
+                Handlers(handler);
+            }
+
+            Spill(stack, 0, stack.Length);
+            if (live is null)
+            {
+                shared = true;
+                _il.Emit(OpCodes.Br, _exit);
+            }
+            else
+            {
+                StoreLocals(live);
+                Out();
+            }
+        }
+
+        if (shared)
+        {
+            Leave();
+        }
+    }
+
+    /// <summary>
+    /// A handler and the code it covers: a .NET exception block for <see cref="JsException"/> alone, so that limits and faults pass. Entering
+    /// and leaving it costs nothing at run time but the copy of the environment when the function has scopes. The catch block only keeps the
+    /// thrown value and goes on after the block: a local assigned inside a catch block would live in memory in the whole function, and the
+    /// operands and the environment are used everywhere. What is on the operand stack below the handler is in the method's locals and stays.
+    /// </summary>
+    private void FreeTry(int pc, Kind[] s)
+    {
+        Instr ins = _a.Ops[pc];
+        (int outer, Label outerLanding, LocalBuilder outerCaught) = (_try, _landing, _caught);
+        LocalBuilder? env = _scopes ? _il.DeclareLocal(typeof(Env)) : null;
+        if (env is not null)
+        {
+            _il.Emit(OpCodes.Ldloc, _env);
+            _il.Emit(OpCodes.Stloc, env);
+            _tryEnvs[pc] = env;
+        }
+
+        Convert(_a.After[pc]!, pc + 1);
+        _try = pc;
+        _caught = _il.DeclareLocal(typeof(JsValue));
+        _landing = _il.BeginExceptionBlock();
+        FreeRegion(pc + 1);
+        _il.BeginCatchBlock(typeof(JsException));
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldloc, _act);
+        Call(nameof(Vm.Jit.FreeCatch));
+        _il.Emit(OpCodes.Stloc, _caught);
+        _il.EndExceptionBlock(); // marks _landing here
+
+        _il.Emit(OpCodes.Ldloc, _caught);
+        (_try, _landing, _caught) = (outer, outerLanding, outerCaught);
+        int depth = s.Length - ins.B;
+        StoreValue(depth);
+        if (env is not null)
+        {
+            _il.Emit(OpCodes.Ldloc, env);
+            _il.Emit(OpCodes.Stloc, _env);
+        }
+
+        Goto([.. s[..depth], Kind.Any], ins.A);
+    }
+
+    /// <summary>With the thrown value on the IL stack: a throw whose handler is in this function goes there without a .NET exception.</summary>
+    private void FreeLand()
+    {
+        _il.Emit(OpCodes.Stloc, _caught);
+        _il.Emit(OpCodes.Leave, _landing);
+    }
+
+    /// <summary>Ends the method with the value on the IL stack; a .NET try block can only be left by a jump.</summary>
+    private void FreeRet()
+    {
+        if (_try < 0)
+        {
+            _il.Emit(OpCodes.Ret);
+            return;
+        }
+
+        if (_result is null)
+        {
+            _result = _il.DeclareLocal(typeof(JsValue));
+            _return = _il.DefineLabel();
+        }
+
+        _il.Emit(OpCodes.Stloc, _result);
+        _il.Emit(OpCodes.Leave, _return);
+    }
+
+    /// <summary>Emits an instruction that is different without a frame; false for the others.</summary>
+    private bool FreeInstruction(int pc, Instr ins, Kind[] s)
+    {
+        int d = s.Length;
+        switch (ins.Op)
+        {
+            case Op.TryLeave:
+                Convert(_a.After[pc]!, pc + 1);
+                _il.Emit(OpCodes.Leave, _labels[pc + 1]);
+                return true;
+            case Op.SaveThrow:
+                BoxNumbers(s, d);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                Call(nameof(Vm.Jit.FreeSaveThrow));
+                StoreValue(d - 1);
+                return true;
+            case Op.Rethrow when _try >= 0:
+                _il.Emit(OpCodes.Ldarg_1);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.FreeRethrowHere));
+                FreeLand();
+                return true;
+            case Op.Rethrow:
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.FreeRethrow));
+                _il.Emit(OpCodes.Ret);
+                return true;
+            case Op.Throw when _try >= 0:
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(pc);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.FreeThrowHere));
+                FreeLand();
+                return true;
+            case Op.Throw:
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(pc);
+                LoadValue(d - 1, s[d - 1]);
+                Call(nameof(Vm.Jit.FreeThrow));
+                _il.Emit(OpCodes.Ret);
+                return true;
+            case Op.ThrowError:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeThrowError));
+                FreeRet();
+                return true;
+            case Op.ThrowConstAssignLocal:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _locals[ins.A]);
+                if (_a.Locals[ins.A] == Kind.Number)
+                {
+                    Call(nameof(Vm.Jit.Box));
+                }
+
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeThrowConstLocal));
+                FreeRet();
+                return true;
+            case Op.ThrowConstAssign:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _env);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeThrowConst));
+                FreeRet();
+                return true;
+            case Op.LoadSlot or Op.LoadSlotChecked:
+                if (ins.Op == Op.LoadSlotChecked)
+                {
+                    Position(pc);
+                }
+
+                _il.Emit(OpCodes.Ldloc, _env);
+                Int(ins.A);
+                Int(ins.B);
+                Call(ins.Op == Op.LoadSlot ? nameof(Vm.Jit.FreeLoadSlot) : nameof(Vm.Jit.FreeLoadSlotChecked));
+                StoreValue(d);
+                return true;
+            case Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot:
+                if (ins.Op == Op.StoreSlotChecked)
+                {
+                    Position(pc);
+                }
+
+                _il.Emit(OpCodes.Ldloc, _env);
+                Int(ins.A);
+                Int(ins.B);
+                LoadValue(d - 1, s[d - 1]);
+                Call(ins.Op == Op.StoreSlotChecked ? nameof(Vm.Jit.FreeStoreSlotChecked) : nameof(Vm.Jit.FreeStoreSlot));
+                return true;
+            case Op.LoadGlobal:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_2);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeLoadGlobal));
+                StoreValue(d);
+                return true;
+            case Op.StoreGlobal:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_2);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                LoadValue(d - 1, s[d - 1]);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeStoreGlobal));
+                return true;
+            case Op.PushScope:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _env);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Call(nameof(Vm.Jit.FreePushScope));
+                _il.Emit(OpCodes.Stloc, _env);
+                return true;
+            case Op.PopScope or Op.CopyScope:
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, _env);
+                Call(ins.Op == Op.PopScope ? nameof(Vm.Jit.FreePopScope) : nameof(Vm.Jit.FreeCopyScope));
+                _il.Emit(OpCodes.Stloc, _env);
+                return true;
+            case Op.ForInStart:
+                BoxNumbers(s, d);
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                Call(nameof(Vm.Jit.FreeForIn));
+                StoreValue(d - 1);
+                return true;
+            case Op.ForInNext:
+                BoxNumbers(s, d);
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                Call(nameof(Vm.Jit.ForInNext));
+                StoreValue(d);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d));
+                Call(nameof(Vm.Jit.IsExit));
+                _il.Emit(OpCodes.Brtrue, _labels[ins.A]);
+                return true;
+            case Op.DeleteProp:
+                BoxNumbers(s, d);
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeDeleteProp));
+                StoreValue(d - 1);
+                return true;
+            case Op.DeleteElem:
+                BoxNumbers(s, d);
+                Position(pc);
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 2));
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                Int(ins.B);
+                Call(nameof(Vm.Jit.FreeDeleteElem));
+                StoreValue(d - 2);
+                return true;
+            case Op.LoadArg:
+                _il.Emit(OpCodes.Ldarg_S, (byte)(4 + ins.A));
+                StoreValue(d);
+                return true;
+            case Op.LoadThis:
+                if (_code.Kind == FunctionKind.Arrow)
+                {
+                    Position(pc);
+                    _il.Emit(OpCodes.Ldarg_2);
+                    Call(nameof(Vm.Jit.FreeOuterThis));
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldarg_3);
+                }
+
+                StoreValue(d);
+                return true;
+            case Op.MakeClosure:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_2);
+                _il.Emit(OpCodes.Ldloc, _env);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.A);
+                _il.Emit(OpCodes.Ldarg_3);
+                _il.Emit(OpCodes.Ldloca, _context);
+                Call(nameof(Vm.Jit.FreeClosure));
+                StoreValue(d);
+                return true;
+            case Op.NewObject or Op.NewArray:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldarg_2);
+                Int(ins.A);
+                Call(ins.Op == Op.NewObject ? nameof(Vm.Jit.FreeNewObject) : nameof(Vm.Jit.FreeNewArray));
+                StoreValue(d);
+                return true;
+            case Op.Return or Op.ReturnUndef:
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                if (_scopes)
+                {
+                    _il.Emit(OpCodes.Ldloc, _env);
+                }
+
+                Call(_scopes ? nameof(Vm.Jit.FreeLeaveScopes) : nameof(Vm.Jit.FreeLeave));
+                if (ins.Op == Op.Return)
+                {
+                    LoadValue(d - 1, s[d - 1]);
+                }
+                else
+                {
+                    Call(nameof(Vm.Jit.Undefined));
+                }
+
+                FreeRet();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>After a shared instruction the analysis takes every operand for an arbitrary value.</summary>
+    private void BoxNumbers(Kind[] s, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            if (s[i] == Kind.Number)
+            {
+                LoadNumber(i);
+                Call(nameof(Vm.Jit.Box));
+                StoreValue(i);
+            }
+        }
     }
 
     private void Body()
@@ -103,10 +707,34 @@ internal sealed class Translator
             }
         }
 
-        // The common exit: the operands, position and stack pointer are already in the frame.
+        Ways();
+    }
+
+    /// <summary>The common exit: the operands, position and stack pointer are already in the frame.</summary>
+    private void Leave()
+    {
         _il.MarkLabel(_exit);
+        if (!_free)
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Ldarg_2);
+            Call(nameof(Vm.Jit.Adopt));
+        }
+
+        StoreLocals(null);
+        Out();
+    }
+
+    /// <summary>Writes the locals to the frame's stack, only the <paramref name="live"/> ones when given.</summary>
+    private void StoreLocals(bool[]? live)
+    {
         for (int i = 0; i < _locals.Length; i++)
         {
+            if (live is not null && !live[i])
+            {
+                continue;
+            }
+
             _il.Emit(OpCodes.Ldloc, _st);
             Int(i);
             _il.Emit(OpCodes.Ldloc, _locals[i]);
@@ -116,6 +744,18 @@ internal sealed class Translator
             }
 
             Call(nameof(Vm.Jit.Store));
+        }
+    }
+
+    private void Out()
+    {
+        if (_free && ReadsArgumentsLate())
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            Int(_arity);
+            Call(nameof(Vm.Jit.FreeExitArgs));
+            _il.Emit(OpCodes.Stloc, _st);
+            StoreArguments();
         }
 
         Call(nameof(Vm.Jit.Exit));
@@ -218,7 +858,7 @@ internal sealed class Translator
     /// <summary>Writes a pinned local through to the frame.</summary>
     private void WriteThrough(int local)
     {
-        if (_a.Pinned[local])
+        if (!_free && _a.Pinned[local])
         {
             _il.Emit(OpCodes.Ldloc, _st);
             Int(local);
@@ -358,13 +998,39 @@ internal sealed class Translator
 
     // ---- emitting helpers ----
 
-    private void Int(int v) => _il.Emit(OpCodes.Ldc_I4, v);
+    // The short forms: the runtime stops optimizing a method whose IL is over 60,000 bytes, and large scripts have functions near that.
+    private void Int(int v)
+    {
+        if (v is >= 0 and <= 8)
+        {
+            _il.Emit(SmallInts[v]);
+        }
+        else if (v is >= sbyte.MinValue and <= sbyte.MaxValue)
+        {
+            _il.Emit(OpCodes.Ldc_I4_S, (sbyte)v);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldc_I4, v);
+        }
+    }
+
+    private static readonly OpCode[] SmallInts =
+        [OpCodes.Ldc_I4_0, OpCodes.Ldc_I4_1, OpCodes.Ldc_I4_2, OpCodes.Ldc_I4_3, OpCodes.Ldc_I4_4, OpCodes.Ldc_I4_5, OpCodes.Ldc_I4_6, OpCodes.Ldc_I4_7, OpCodes.Ldc_I4_8];
 
     private void Call(string name) =>
         _il.Emit(OpCodes.Call, typeof(Vm.Jit).GetMethod(name, Members)!);
 
     private void Position(int pc)
     {
+        if (_free)
+        {
+            _il.Emit(OpCodes.Ldloc, _act);
+            Int(pc);
+            _il.Emit(OpCodes.Stfld, ActPc);
+            return;
+        }
+
         _il.Emit(OpCodes.Ldarg_2);
         Int(pc);
         _il.Emit(OpCodes.Stfld, FramePc);
@@ -522,6 +1188,11 @@ internal sealed class Translator
         Instr ins = _a.Ops[pc];
         Op op = ins.Op;
         int d = s.Length;
+        if (_free && FreeInstruction(pc, ins, s))
+        {
+            return Analysis.Leaves(op) || op is Op.Return or Op.ReturnUndef or Op.TryLeave ? pc : Fall(pc, pc + 1);
+        }
+
         if (Analysis.Leaves(op))
         {
             Spill(s, 0, d);
@@ -1117,22 +1788,76 @@ internal sealed class Translator
         int d = s.Length;
         int bs = d - ins.A - (ins.Op == Op.Call ? 2 : 1);
         Position(pc);
-        Spill(s, bs, d);
         LocalBuilder result = ValueAt(bs);
+        string argc = ins.A.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (_free)
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            bool many = ins.A > Analysis.MaxFreeArity;
+            int named = many ? d - ins.A : d;
+            for (int i = bs; i < named; i++)
+            {
+                LoadValue(i, s[i]);
+            }
+
+            if (many)
+            {
+                Int(ins.A);
+                _il.Emit(OpCodes.Newarr, typeof(JsValue));
+                for (int i = named; i < d; i++)
+                {
+                    _il.Emit(OpCodes.Dup);
+                    Int(i - named);
+                    LoadValue(i, s[i]);
+                    _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                }
+            }
+
+            Call(many ? ins.Op == Op.New ? nameof(Vm.Jit.FreeNewMany) : nameof(Vm.Jit.FreeCallMany) : (ins.Op == Op.New ? "FreeNew" : "FreeSite") + argc);
+            _il.Emit(OpCodes.Stloc, result);
+            _il.Emit(OpCodes.Ldloc, result);
+            Call(nameof(Vm.Jit.IsExit));
+            if (_try < 0)
+            {
+                _il.Emit(OpCodes.Brtrue, Way(pc, s, bs));
+                return;
+            }
+
+            // The ways are outside every .NET try block, which can only be left like this.
+            Label stayed = _il.DefineLabel();
+            _il.Emit(OpCodes.Brfalse, stayed);
+            _il.Emit(OpCodes.Leave, Way(pc, s, bs));
+            _il.MarkLabel(stayed);
+            return;
+        }
+
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldarg_2);
         Int(_code.NumLocals + bs);
-        Int(ins.A);
-        Call(ins.Op == Op.Call ? nameof(Vm.Jit.Call) : nameof(Vm.Jit.Construct));
+        if (ins.A <= Analysis.MaxFreeArity)
+        {
+            // Frameless.g.cs. The test for a callee without a frame, the call, and the spill for one with a frame are in helpers, of which
+            // the runtime compiles the test and the call into the site. It gives up optimizing a method not only by its IL size but also
+            // by how often its IL names a local, so a site names each operand once.
+            for (int i = bs; i < d; i++)
+            {
+                LoadValue(i, s[i]);
+            }
+
+            Call((ins.Op == Op.New ? "FramedNew" : "FramedSite") + argc);
+        }
+        else
+        {
+            Spill(s, bs, d);
+            Int(ins.A);
+            Call(ins.Op == Op.Call ? nameof(Vm.Jit.Call) : nameof(Vm.Jit.Construct));
+        }
+
         _il.Emit(OpCodes.Stloc, result);
-        Label stayed = _il.DefineLabel();
         _il.Emit(OpCodes.Ldloc, result);
         Call(nameof(Vm.Jit.IsExit));
-        _il.Emit(OpCodes.Brfalse, stayed);
 
         // The callee runs in the interpreter and returns into this frame: what is below the call must be there.
-        Spill(s, 0, bs);
-        _il.Emit(OpCodes.Br, _exit);
-        _il.MarkLabel(stayed);
+        _il.Emit(OpCodes.Brtrue, Way(pc, s, bs));
     }
 }

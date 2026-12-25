@@ -13,7 +13,16 @@ internal static class CodeCache
     // Bounds what a long-lived process keeps; compiled methods no entry refers to are collected.
     private const int Capacity = 4096;
 
-    private static readonly ConcurrentDictionary<Key, CompiledCode> Methods = new();
+    private static readonly ConcurrentDictionary<Key, Forms> Methods = new();
+
+    /// <summary>What was compiled for one bytecode: the form that runs a frame, and the frameless one (Frameless.cs) when it has one.</summary>
+    private sealed record Forms(CompiledCode Code, Delegate? Free);
+
+    private static void Give(FunctionCode code, Forms forms)
+    {
+        code.Free = forms.Free;
+        code.Compiled = forms.Code;
+    }
 
     // What typeof can answer. A literal's place in this list is all that compiled code takes from it (see CodeCache).
     private static readonly string[] TypeNames = ["undefined", "object", "boolean", "number", "string", "symbol", "bigint", "function"];
@@ -29,9 +38,9 @@ internal static class CodeCache
     internal static void Request(FunctionCode code, bool background)
     {
         var key = Key.Of(code);
-        if (Methods.TryGetValue(key, out CompiledCode? known))
+        if (Methods.TryGetValue(key, out Forms? known))
         {
-            code.Compiled = known;
+            Give(code, known);
             return;
         }
 
@@ -67,12 +76,20 @@ internal static class CodeCache
 
         // The runtime compiles the IL at the first call; make that call here, so a script does not wait for it.
         compiled(null!, null!, -1);
+        Delegate? free = Translator.TranslateFree(code, analysis);
+        if (free is not null)
+        {
+            // The frameless form has no entry number to call it with. The runtime compiles the method of a delegate when asked to
+            // prepare it, and that runs none of it.
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(free);
+        }
+
         if (Methods.Count >= Capacity)
         {
             Methods.Clear();
         }
 
-        code.Compiled = Methods.GetOrAdd(key, compiled);
+        Give(code, Methods.GetOrAdd(key, new Forms(compiled, free)));
     }
 
     private sealed class Key : IEquatable<Key>
@@ -95,7 +112,7 @@ internal static class CodeCache
         internal static Key Of(FunctionCode code)
         {
             // The key is kept, so it is made at its exact length.
-            int length = 4 + (code.Ops.Length * 2);
+            int length = 5 + (code.Ops.Length * 2);
             foreach (Instr ins in code.Ops)
             {
                 length += ins.Op is Op.PushConst or Op.FAddConst ? 2 : 0;
@@ -105,8 +122,9 @@ internal static class CodeCache
             words[0] = code.NumLocals;
             words[1] = code.StackSize;
             words[2] = (long)code.Kind;
-            words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0);
-            int i = 4;
+            words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0) | (code.Strict ? 4 : 0);
+            words[4] = code.Length;
+            int i = 5;
             foreach (Instr ins in code.Ops)
             {
                 words[i++] = (long)ins.Op | ((long)ins.A << 8);

@@ -81,20 +81,18 @@ internal static partial class Vm
     // ---- globals ----------------------------------------------------------------------------------
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static JsValue LoadGlobal(Frame f, string name, PropCache c)
+    private static JsValue LoadGlobal(Realm r, string name, PropCache c)
     {
         // The hit on a data property of the global object, kept apart so that it does not pay for entering the method below.
-        Realm r = f.Realm;
         return c.Cell is null && c.GlobalObject is { } g && ReferenceEquals(g, r.Global) && ReferenceEquals(g.Shape, c.Shape) && g.Shape.Version == c.GlobalVersion
             && r.GlobalLexicalCount == c.GlobalLexicalCount && c.Slot >= 0
             ? g.Slots[c.Slot]
-            : LoadGlobalSlow(f, name, c);
+            : LoadGlobalSlow(r, name, c);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static JsValue LoadGlobalSlow(Frame f, string name, PropCache c)
+    private static JsValue LoadGlobalSlow(Realm r, string name, PropCache c)
     {
-        Realm r = f.Realm;
         if (c.Cell is { } cell)
         {
             if (cell.Value.IsTdz)
@@ -155,10 +153,8 @@ internal static partial class Vm
     /// <summary>Reads an accessor property found on the receiver itself: the call its [[Get]] would make.</summary>
     private static JsValue CallGetter(JsValue pair, JsValue receiver) => ((AccessorPair)pair.Ref!).Getter is { } getter ? getter.Call(receiver, default) : default;
 
-    private static void StoreGlobal(Frame f, string name, JsValue v, PropCache c, bool strict)
+    private static void StoreGlobal(Realm r, string name, JsValue v, PropCache c, bool strict)
     {
-        Realm r = f.Realm;
-
         // The hits of LoadGlobal, for a binding that takes the value as it is: a lexical binding that is not const, or a writable data
         // property of the global object itself that a write may go straight to.
         if (c.Cell is { } cell)
@@ -2152,19 +2148,25 @@ internal static partial class Vm
 
     private static ScriptFunction MakeClosure(Frame f, FunctionCode code)
     {
-        Realm r = f.Realm;
-        JsObject proto = code.IsGenerator ? (code.IsAsync ? r.AsyncGeneratorFunctionPrototype : r.GeneratorFunctionPrototype) : code.IsAsync ? r.AsyncFunctionPrototype : r.FunctionPrototype;
-        bool hasProto = code.IsGenerator || (code.Kind == FunctionKind.Normal && !code.IsAsync);
-        // Only a plain function gets the deferred prototype; generators fill the slot at once below.
-        var fn = code.Kind == FunctionKind.Arrow ? new ScriptFunction(r, code, f.Env, proto)
-            : hasProto && !code.IsGenerator ? new ScriptFunction(r, code, f.Env, proto, code.PlainSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name), default])
-            : new ScriptFunction(r, code, f.Env, proto, hasProto);
+        ScriptFunction fn = NewClosure(f.Realm, f.Env, code);
         if (code.UsesOuterThis)
         {
             fn.OuterThis = f.DetachContext();
         }
 
         fn.Module = f.Func?.Module ?? f.Owner as ModuleRecord;
+        return fn;
+    }
+
+    // Everything but `this` and the module, which a frameless function has elsewhere.
+    private static ScriptFunction NewClosure(Realm r, Env? env, FunctionCode code)
+    {
+        JsObject proto = code.IsGenerator ? (code.IsAsync ? r.AsyncGeneratorFunctionPrototype : r.GeneratorFunctionPrototype) : code.IsAsync ? r.AsyncFunctionPrototype : r.FunctionPrototype;
+        bool hasProto = code.IsGenerator || (code.Kind == FunctionKind.Normal && !code.IsAsync);
+        // Only a plain function gets the deferred prototype; generators fill the slot at once below.
+        var fn = code.Kind == FunctionKind.Arrow ? new ScriptFunction(r, code, env, proto)
+            : hasProto && !code.IsGenerator ? new ScriptFunction(r, code, env, proto, code.PlainSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name), default])
+            : new ScriptFunction(r, code, env, proto, hasProto);
         if (code.IsGenerator)
         {
             fn.Slots[2] = JsValue.FromObject(new JsObject(code.IsAsync ? r.AsyncGeneratorPrototype : r.GeneratorPrototype));

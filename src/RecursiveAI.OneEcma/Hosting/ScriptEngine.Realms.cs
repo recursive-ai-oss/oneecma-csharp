@@ -169,6 +169,7 @@ public sealed partial class ScriptEngine
         _agent.Frame = null;
         _agent.CurrentNative = null;
         _agent.CurrentNativeThis = default;
+        _agent.ForgetActs(0);
         _agent.ForgetThrowSites();
         if (_hostOps == 0)
         {

@@ -43,6 +43,12 @@ internal sealed class Analysis
 
     internal List<int> LoopHeaders { get; } = [];
 
+    /// <summary>
+    /// The handler in place at each instruction, named by the position of the <see cref="Op.TryEnter"/> that set it, or -1; -2 where nothing
+    /// gets to. Filled by <see cref="FreeArity"/>, for the frameless form only.
+    /// </summary>
+    internal int[] Region { get; private set; } = [];
+
     private ulong[][] _liveIn = [];
 
     private Analysis(FunctionCode code, Instr[] ops)
@@ -178,6 +184,126 @@ internal sealed class Analysis
 
     /// <summary>Instructions that always throw: the compiled code leaves for the interpreter, which runs them.</summary>
     internal static bool Leaves(Op op) => op is Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal;
+
+    /// <summary>The most parameters a frameless function has, and the most arguments a call passes as .NET arguments.</summary>
+    internal const int MaxFreeArity = 12;
+
+    /// <summary>
+    /// How many parameters the frameless form of this function takes (Frameless.cs), or -1 when it must have a frame: it runs a shared
+    /// instruction, which works on the frame, its handlers do not nest, or it is not a function that script calls plainly.
+    /// </summary>
+    internal int FreeArity()
+    {
+        if (_code.Kind is not (FunctionKind.Normal or FunctionKind.Arrow or FunctionKind.Method))
+        {
+            return -1;
+        }
+
+        int arity = _code.Length;
+        for (int pc = 0; pc < Ops.Length; pc++)
+        {
+            if (Stack[pc] is null)
+            {
+                continue;
+            }
+
+            Instr ins = Ops[pc];
+            if (Shared(ins.Op) && !SharedFree(ins.Op))
+            {
+                return -1;
+            }
+
+            if (ins.Op == Op.LoadArg)
+            {
+                arity = Math.Max(arity, ins.A + 1);
+            }
+        }
+
+        return arity <= MaxFreeArity && FindRegions() ? arity : -1;
+    }
+
+    /// <summary>
+    /// Finds which handler is in place where. A jump out of a try statement (return, break, continue) takes the handler off first and then
+    /// runs the finally block, in the middle of the bytecode of the try block: that is why this is a walk and not a pair of positions.
+    /// False when an instruction is reached under different handlers, or lies before the one that set its handler: no .NET block fits that.
+    /// </summary>
+    private bool FindRegions()
+    {
+        var region = new int[Ops.Length];
+        Array.Fill(region, -2);
+        Region = region;
+        var work = new Stack<int>();
+        region[0] = -1;
+        work.Push(0);
+        bool nests = true;
+        while (work.Count > 0)
+        {
+            int pc = work.Pop();
+            int here = region[pc];
+            Instr ins = Ops[pc];
+            switch (ins.Op)
+            {
+                case Op.Return or Op.ReturnUndef or Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal:
+                    break;
+                case Op.TryEnter:
+                    To(ins.A, here);
+                    To(pc + 1, pc);
+                    break;
+                case Op.TryLeave:
+                    if (here < 0)
+                    {
+                        return false;
+                    }
+
+                    To(pc + 1, region[here]);
+                    break;
+                case Op.Jmp or Op.JmpBack:
+                    To(ins.A, here);
+                    break;
+                case Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
+                    or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.ForInNext or Op.IterNext:
+                    To(ins.A, here);
+                    To(pc + 1, here);
+                    break;
+                default:
+                    To(pc + 1, here);
+                    break;
+            }
+        }
+
+        return nests;
+
+        void To(int pc, int handler)
+        {
+            if (region[pc] == -2)
+            {
+                region[pc] = handler;
+                nests &= pc > handler;
+                work.Push(pc);
+            }
+            else
+            {
+                nests &= region[pc] == handler;
+            }
+        }
+    }
+
+    /// <summary>Shared instructions that need nothing of the frame but their operands, so frameless code calls a helper with those.</summary>
+    internal static bool SharedFree(Op op) => op is Op.ForInStart or Op.ForInNext or Op.DeleteProp or Op.DeleteElem or Op.SaveThrow;
+
+    /// <summary>Whether the function reads <c>this</c>, itself or perhaps through a closure it makes.</summary>
+    internal bool ReadsThis()
+    {
+        for (int pc = 0; pc < Ops.Length; pc++)
+        {
+            if (Stack[pc] is not null && Ops[pc].Op is Op.LoadThis or Op.MakeClosure)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private bool Flow()
     {

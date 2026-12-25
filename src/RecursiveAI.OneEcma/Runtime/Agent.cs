@@ -863,6 +863,7 @@ internal sealed partial class Agent
         long take = Math.Min(_fuelTotal, 4096);
         _fuelTotal -= take;
         Fuel = take;
+        ForgetActs(CallDepth);
     }
 
     /// <summary>Accounts for an allocation of about <paramref name="bytes"/> bytes before it happens.</summary>
@@ -1013,8 +1014,30 @@ internal sealed partial class Agent
         }
 
         Frame? last = null;
+        int depth = CallDepth;
         for (Frame? f = Frame; f is not null && list.Count < room; f = f.Caller)
         {
+            // Frameless calls made above this frame (Frameless.cs): their records lie between its depth and that of the frame above.
+            for (; depth > f.Depth && list.Count < room; depth--)
+            {
+                list.Add(Acts[depth].ToInfo());
+                if (skipUntil is not null && ReferenceEquals(Acts[depth].Func, skipUntil))
+                {
+                    cut = list.Count - 1;
+                }
+
+                if (Acts[depth].NativeCaller is { } by && list.Count < room && NativeInfo(by, Acts[depth].NativeCallerThis, Acts[depth].NativeCallerNew) is { } byInfo)
+                {
+                    list.Add(byInfo);
+                }
+            }
+
+            if (list.Count >= room)
+            {
+                break;
+            }
+
+            depth = f.Depth - 1;
             list.Add(f.ToInfo());
             if (skipUntil is not null && ReferenceEquals(f.Func, skipUntil))
             {

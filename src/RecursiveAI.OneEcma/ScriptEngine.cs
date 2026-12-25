@@ -716,6 +716,7 @@ public sealed partial class ScriptEngine
         _agent.Frame = null;
         _agent.CurrentNative = null;
         _agent.CallDepth = 0;
+        _agent.ResetFreeRoom();
         _agent.NativeDepth = 0;
         _agent.Realm = realm ?? _realm;
 
