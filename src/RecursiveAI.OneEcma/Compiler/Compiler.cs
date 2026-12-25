@@ -290,8 +290,8 @@ internal sealed partial class Compiler
     // ---- entry points ------------------------------------------------------------------------
 
     /// <summary>Compiles a script (ECMA-262 16.1.7 GlobalDeclarationInstantiation is performed by the DeclareGlobals instruction).</summary>
-    internal static FunctionCode CompileScript(Syntax.Program program, SourceText source)
-        => WithStack(() => new Compiler(source, false).RunScript(program));
+    internal static FunctionCode CompileScript(Syntax.Program program, SourceText source, bool dynamicFunction = false)
+        => WithStack(() => new Compiler(source, false) { _unboundFunctionName = dynamicFunction }.RunScript(program));
 
     /// <summary>
     /// Compiles the result of parsing with <see cref="Syntax.ParseGoal.AsyncFunctionBody"/> as a script whose value is the async function
@@ -396,6 +396,11 @@ internal sealed partial class Compiler
             case Op.Call: case Op.TailCall: case Op.TailCallEval: case Op.CallEval: return -(a + 1);
             case Op.New: return -a;
             case Op.SuperCall: return a < 0 ? 1 : 1 - a;
+            case Op.SuperConstructor: return 1;
+            case Op.SetPropStrict: return -1;
+            case Op.SetElemStrict: return -2;
+            case Op.SuperCallOn: return -a;
+            case Op.SuperCallSpreadOn: return -1;
             case Op.NewClass: return (b & 1) != 0 ? 1 : 2;
             case Op.YieldStar: return -2;
             case Op.DisposeNew: case Op.DisposeStep: return 1;

@@ -311,6 +311,11 @@ internal static partial class Vm
                 }
                 else
                 {
+                    if (fd.NameFromKey is { } key)
+                    {
+                        NameFieldValue(v, key);
+                    }
+
                     o.CreateDataPropertyOrThrow(fd.Key, v);
                 }
             }
@@ -1817,6 +1822,10 @@ internal static partial class Vm
                                 if (yr.Kind == YieldStarKind.Return)
                                 {
                                     pc = ins.A;
+                                }
+                                else if (yr.Kind == YieldStarKind.ReturnNow)
+                                {
+                                    pc = ins.A + 1; // past the Await the return path of an async generator starts with
                                 }
 
                                 break;

@@ -262,6 +262,31 @@ public sealed class DeepRecursionTests
         }
     }
 
+    // How deep such a recursion goes before the stack ends it differs between the tiers, as their frames do. Script sees the same
+    // error either way, and each recording replays to what it recorded.
+    [Theory]
+    [InlineData("function down(n) { return n === 0 ? 0 : 1 + [n - 1].map(down1)[0] } function down1(n) { return down(n) } var f = () => down(100000)")]
+    [InlineData("class A { constructor(n) { if (n > 0) this.next = new B(n - 1) } } class B extends A {} var f = () => new B(100000)")]
+    public void RecursionTheStackEndsIsTheSameErrorInBothTiers(string setup)
+    {
+        foreach (int stackKb in (int[])[1024, 8192])
+        {
+            foreach (int threshold in (int[])[0, 1, 17])
+            {
+                ScriptEngine? engine = null;
+                string outcome = OnThread(stackKb, () =>
+                {
+                    engine = new ScriptEngine(new ScriptEngineOptions { ExplainErrors = false, CompileHotCode = threshold > 0, CompileThreshold = threshold });
+                    return engine.Evaluate(setup + "; try { f(); 'returned' } catch (e) { e.name + ': ' + e.message }", cancellationToken: CancellationToken.None).ToString()!;
+                });
+                Assert.Equal("RangeError: Maximum call stack size exceeded", outcome);
+                ReplayResult replay = ScriptEngine.Replay(engine!.RecordLog, new ReplayOptions { Trace = false }, Ct);
+                Assert.Null(replay.Divergence);
+                Assert.Equal(outcome, replay.Value.ToString());
+            }
+        }
+    }
+
     [Fact]
     public void AnUncaughtOneIsExplained()
     {

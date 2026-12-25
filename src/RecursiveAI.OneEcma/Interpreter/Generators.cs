@@ -55,6 +55,7 @@ internal enum YieldStarKind
     Yield,
     Await,
     Return,
+    ReturnNow,
 }
 
 internal readonly struct YieldStarResult
@@ -270,7 +271,15 @@ internal static class Generators
             JsValue value = io.Get("value");
             sp -= 3;
             st[sp++] = value;
-            return new YieldStarResult(mode == ResumeMode.Return ? YieldStarKind.Return : YieldStarKind.Done, value);
+            if (mode != ResumeMode.Return)
+            {
+                return new YieldStarResult(YieldStarKind.Done, value);
+            }
+
+            // 14.4.14 step 7.c.viii: an async yield* returns what the inner return() answered without awaiting it. Where there is no
+            // inner return(), above, the value is awaited.
+            bool asItIs = isAsync && Agent.Current.NewResumption(LogTag.DelegatedReturn);
+            return new YieldStarResult(asItIs ? YieldStarKind.ReturnNow : YieldStarKind.Return, value);
         }
 
         if (isAsync)

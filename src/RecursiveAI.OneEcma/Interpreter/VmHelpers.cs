@@ -1993,6 +1993,11 @@ internal static partial class Vm
             }
             else
             {
+                if ((flags & 8) != 0)
+                {
+                    NameFieldValue(v, key);
+                }
+
                 ctor.CreateDataPropertyOrThrow(Ops.ToPropertyKey(key), v);
             }
 
@@ -2002,7 +2007,16 @@ internal static partial class Vm
         ctor.Fields ??= [];
         ctor.Fields.Add(isPrivate
             ? new ClassFieldDef { Private = (PrivateName)key.Ref!, Init = initFn }
-            : new ClassFieldDef { Key = Ops.ToPropertyKey(key), Init = initFn });
+            : new ClassFieldDef { Key = Ops.ToPropertyKey(key), Init = initFn, NameFromKey = (flags & 8) != 0 ? key : null });
+    }
+
+    /// <summary>NamedEvaluation of a computed field's initializer (15.7.10): an anonymous class that declares a "name" of its own keeps it.</summary>
+    internal static void NameFieldValue(JsValue value, JsValue key)
+    {
+        if (value.Ref is JsObject o && o.GetOwnProperty("name", out PropertyDescriptor d) && d.Value.IsString && d.Value.AsString.Length == 0)
+        {
+            SetFunctionNameFromKey(value, key, 0);
+        }
     }
 
     private static void AddPrivateMethod(ScriptFunction ctor, PrivateName pn, ScriptFunction fn, int flags)
@@ -2075,6 +2089,22 @@ internal static partial class Vm
         return r;
     }
 
+    // Worded as Node words it: functions by the name they were made with, and the class as the function holding the super call.
+    private static JsException NotASuperConstructor(Frame f, JsObject? parent)
+    {
+        string what = parent switch
+        {
+            null => "null",
+            ScriptFunction s => s.Code.Name.Length > 0 ? s.Code.Name : "null",
+            NativeFunction n => n.InitialName.Length > 0 ? n.InitialName : "null",
+            BoundFunction => "function () { [native code] }",
+            FunctionPrototypeObject => "null",
+            _ => Ops.DisplayValue(JsValue.FromObject(parent)),
+        };
+        string name = f.Code.Kind != FunctionKind.Eval && f.Func is { Code.Name.Length: > 0 } running ? running.Code.Name : "anonymous class";
+        return Errors.Type("Super constructor " + what + " of " + name + " is not a constructor");
+    }
+
     private static JsValue CallValue(JsValue fv, JsValue thisV, JsValue[] args, string text)
     {
         if (fv.Ref is JsObject o && o.IsCallable)
@@ -2086,14 +2116,18 @@ internal static partial class Vm
         throw Errors.NotAFunction(text);
     }
 
-    private static JsValue SuperCall(Frame f, JsValue[] args)
+    /// <summary>GetSuperConstructor (13.3.7.2), as a value the arguments are evaluated on top of.</summary>
+    private static JsValue SuperConstructorOf(Frame f) => f.Context.Func!.GetPrototypeOf() is { } parent ? JsValue.FromObject(parent) : JsValue.Null;
+
+    private static JsValue SuperCall(Frame f, JsValue[] args) => SuperCall(f, f.Context.Func!.GetPrototypeOf(), args);
+
+    private static JsValue SuperCall(Frame f, JsObject? sc, JsValue[] args)
     {
         ThisContext tf = f.Context;
         ScriptFunction func = tf.Func!;
-        JsObject? sc = func.GetPrototypeOf();
         if (sc is null || !sc.IsConstructor)
         {
-            throw Errors.Type("Super constructor " + (sc is null ? "null" : Ops.DisplayValue(JsValue.FromObject(sc))) + " of anonymous class is not a constructor");
+            throw NotASuperConstructor(f, sc);
         }
 
         JsValue result = sc.Construct(args, tf.NewTarget!);

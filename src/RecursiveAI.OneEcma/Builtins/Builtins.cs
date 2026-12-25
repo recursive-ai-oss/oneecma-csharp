@@ -810,7 +810,7 @@ internal static partial class Builtins
             throw Errors.Syntax(pr.HasErrors ? pr.Diagnostics[0].Headline : "Unexpected token '}'");
         }
 
-        FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
+        FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source, dynamicFunction: true);
         var frame = new Frame(code, r) { Env = null, This = JsValue.FromObject(r.GlobalThis), Func = null };
         JsValue fv = Vm.RunEntry(r.Agent, frame);
         if (fv.Ref is ScriptFunction sf)

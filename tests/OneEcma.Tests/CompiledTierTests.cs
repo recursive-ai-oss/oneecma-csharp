@@ -63,6 +63,7 @@ public class CompiledTierTests
         "class A { constructor(n) { if (n > 0) this.next = new B(n - 1); } } class B extends A {} var t = []; for (var i = 0; i < 20; i++) t.push(typeof new B(5).next); try { new B(5000); } catch (e) { t.push(e.message); } t.join()",
         "class A {} class B extends A { constructor() { super(); } } var t = []; for (var i = 0; i < 20; i++) t.push(new B() instanceof A); Object.setPrototypeOf(B, {}); try { new B(); } catch (e) { t.push(e.stack); } Object.setPrototypeOf(B, function () { return { other: 1 }; }); t.push(new B().other); t.join()",
         "class A { get g() { return this.v; } set g(x) { this.v = x; } } class B extends A { #p = 0; m(i) { this.v = i % 3 === 0 ? 0 : i % 3 === 1 ? null : i; var k = 'g'; var d = (super[k] ||= 5); var e = (super[k] &&= d + 1); var n = (super[k] ??= 7); super[k] ||= 9; super.g ||= 2; this.#p ||= i; this.#p &&= this.#p + 1; this.#p ??= 3; var r = [super[k] ||= 1, super[k] &&= 2, super[k] ??= 3, super.g ||= 4, this.#p ||= 6, [super[k] ||= super[k] &&= 8]]; try { r.push(super[k] ||= null.x, f(super[k] ??= 4, super[k] ||= 5)); } catch (x) { r.push(x.message); } function f(a, b) { return a + b; } return [d, e, n, f(super[k] ||= 1, super[k] &&= 6), r].join(); } } var o = new B(), t = []; for (var i = 0; i < 30; i++) t.push(o.m(i)); t.join(';')",
+        "class P { constructor(...a) { this.a = a.join(); } } class Q { constructor() { this.a = 'Q'; } } function f(x) { return x; } class C extends P { constructor(o) { super(f(o.v), o.v); } } class D extends P { constructor(...r) { super(...r); } } var t = []; for (var i = 0; i < 30; i++) t.push(new C({ v: i }).a, new D(i, 2).a); t.push(new C({ get v() { Object.setPrototypeOf(C, Q); return 9; } }).a, new C({ v: 1 }).a); Object.setPrototypeOf(C, {}); try { new C({ v: 1 }); } catch (e) { t.push(e.stack); } t.join()",
     ];
 
     public static TheoryData<int> Cases()
@@ -86,6 +87,20 @@ public class CompiledTierTests
         var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
 
         Assert.Equal("1,1,7,1,9", engine.Evaluate(source, cancellationToken: TestContext.Current.CancellationToken).ToString());
+    }
+
+    [Fact]
+    public void ASuperCallWhoseArgumentsRunCodeStillCompiles()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
+        var ct = TestContext.Current.CancellationToken;
+        engine.Evaluate("function f() {} class P {} class A extends P { constructor() { super(f()); } } class B extends P { constructor(...r) { super(...r); } } new A(); new B();", cancellationToken: ct);
+
+        foreach (string name in (string[])["A", "B"])
+        {
+            var constructor = (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
+            Assert.NotNull(Jit.Analysis.Of(constructor.Code));
+        }
     }
 
     [Theory]

@@ -706,6 +706,9 @@ internal enum LogTag : byte
 
     /// <summary>A limit or a stop request ended script under a host call where no other event says so; see <c>Agent.Cut</c>.</summary>
     Cut = 49,
+
+    /// <summary>An async <c>yield*</c> returned the value of a completed inner <c>return()</c> without awaiting it. No payload.</summary>
+    DelegatedReturn = 50,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -904,6 +907,7 @@ internal sealed class LogReader
             case LogTag.ClearKept: break;
             case LogTag.LongConversion: break;
             case LogTag.Resumption: break;
+            case LogTag.DelegatedReturn: break;
             case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Cut: Varint(); if (Next() == 0) { Double(); } break;
             case LogTag.Stop: Varint(); break;

@@ -161,7 +161,8 @@ internal sealed class Analysis
         or Op.DefineField or Op.Typeof or Op.BitNot or Op.In or Op.CheckObjectCoercibleDestructure or Op.ForInNext;
 
     /// <summary>Instructions the compiled code runs through the interpreter's out-of-loop handler: they work on the frame's operand stack.</summary>
-    internal static bool Shared(Op op) => op is Op.SuperCall or Op.Exp or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
+    internal static bool Shared(Op op) => op is Op.SuperCall or Op.SuperConstructor or Op.SuperCallOn or Op.SuperCallSpreadOn
+        or Op.Exp or Op.ToStringOp or Op.RequireObjectCoercible or Op.TemplateConcat
         or Op.DefineFieldComputed or Op.SetProtoLiteral or Op.CopyDataProps or Op.ObjectRest or Op.NewRegExp or Op.TemplateObject
         or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.InstanceOf or Op.TypeofGlobal
         or Op.LoadNewTarget or Op.LoadFunction or Op.ToPropKey or Op.DefineMethodOp or Op.SetFnNameKey or Op.CollectRest

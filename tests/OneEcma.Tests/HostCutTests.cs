@@ -20,6 +20,11 @@ public sealed class HostCutTests
         internal void Advance(double ms) => Volatile.Write(ref _now, _now + ms);
     }
 
+    // The alarm that has the engine look at the clock is rung by a timer in real time, which may be late. A test that needs the next
+    // look to happen waits for the ring.
+    private static void AwaitAlarm(ScriptEngine e)
+        => Assert.True(SpinWait.SpinUntil(() => e.AgentInternal.Alarm.Rung, TimeSpan.FromSeconds(60)), "the alarm did not ring");
+
     private sealed class Work
     {
         internal Action<ScriptEngine, JsValue> Body = (_, _) => { };
@@ -59,7 +64,7 @@ public sealed class HostCutTests
     public static TheoryData<string, string, bool> Cuts()
     {
         var data = new TheoryData<string, string, bool>();
-        foreach (string by in new[] { "clock", "cancel", "interrupt" })
+        foreach (string by in new[] { "clock", "late alarm", "cancel", "interrupt" })
         {
             foreach (string callee in new[] { "() => {}", "() => { for (let i = 0; i < 5000; i++) {} }" })
             {
@@ -71,14 +76,18 @@ public sealed class HostCutTests
         return data;
     }
 
-    // A host loop of calls that spend no fuel, or some: it ends soon after the cause, and the replay after the same calls.
+    // A host loop of calls that spend no fuel, or some: it ends soon after the cause, and the replay after the same calls. With the
+    // clock past the limit, either the alarm has rung and the next call is refused, or it has not and script runs on to its next
+    // look at the clock ("late alarm").
     [Theory]
     [MemberData(nameof(Cuts))]
     public void AHostLoopOfCallsEndsAndReplays(string by, string callee, bool again)
     {
         var clock = new TickHost();
         var work = new Work();
-        ScriptEngine engine = Make(work, clock, new EngineLimits { WallClockMs = 1000 }, again);
+        // For the late alarm, a limit whose timer does not come due while the test runs: only the host clock passes it.
+        bool late = by == "late alarm";
+        ScriptEngine engine = Make(work, clock, new EngineLimits { WallClockMs = late ? 600_000 : 1000 }, again);
         using var cancel = new CancellationTokenSource();
         int calls = 0;
         work.Body = (e, f) =>
@@ -90,6 +99,11 @@ public sealed class HostCutTests
                     if (by == "clock")
                     {
                         clock.Advance(2000);
+                        AwaitAlarm(e);
+                    }
+                    else if (late)
+                    {
+                        clock.Advance(1_000_000);
                     }
                     else if (by == "cancel")
                     {
@@ -98,12 +112,6 @@ public sealed class HostCutTests
                     else
                     {
                         e.Interrupt();
-                    }
-
-                    // The timer that says when to look runs in real time.
-                    if (by == "clock")
-                    {
-                        Thread.Sleep(1200);
                     }
                 }
 
@@ -119,12 +127,32 @@ public sealed class HostCutTests
         }
         else
         {
-            Assert.Equal(by == "clock" ? LimitKind.WallClock : LimitKind.Terminated, Assert.IsType<JsLimitException>(end).Kind);
+            Assert.Equal(by == "interrupt" ? LimitKind.Terminated : LimitKind.WallClock, Assert.IsType<JsLimitException>(end).Kind);
         }
 
         // The log holds the calls the function made before the end: they are performed, and the last of them leaves its mark.
         ReplayResult r = Replay(engine, work, (_, _) => Assert.Fail("the function is not run"), again);
-        Assert.Equal(calls, r.Engine.Evaluate("made", "b.js", Ct).AsNumber);
+        // The replay ends in the state the recorded run ended in.
+        double made = engine.Global.Get("made").AsNumber;
+        Assert.Equal(made, r.Engine.Global.Get("made").AsNumber);
+        Assert.Equal(engine.Global.Get("n").AsNumber, r.Engine.Global.Get("n").AsNumber);
+
+        // A refused call leaves no mark. A call that began before the look has left one, though the loop never saw it finish; only the
+        // call that loops long enough to meet a look by itself is sure to be that one.
+        if (!late)
+        {
+            Assert.Equal(20, calls);
+            Assert.Equal(20, made);
+        }
+        else if (callee != "() => {}")
+        {
+            Assert.Equal(20, calls);
+            Assert.Equal(21, made);
+        }
+        else
+        {
+            Assert.InRange(made - calls, 0, 1);
+        }
     }
 
     [Theory]
@@ -191,7 +219,7 @@ public sealed class HostCutTests
         work.Body = (e, f) =>
         {
             clock.Advance(2000);
-            Thread.Sleep(1200);
+            AwaitAlarm(e);
             try
             {
                 e.Call(f, default, default, default);
