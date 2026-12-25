@@ -611,9 +611,16 @@ internal sealed partial class ModuleChecker
                 if (tps[i].Constraint is { } c && !a.IsError)
                 {
                     var given = a;
-                    var before = new TypeMapper(tps.Take(i).ToList(), args.ToList());
+                    // the parameter itself included: `N<T extends N<T>>` asks whether the argument is an N of itself
+                    var before = new TypeMapper(tps.Take(i + 1).ToList(), [.. args, a]);
                     var node = argNodes[i];
-                    if (_heritageChecks is { } later)
+                    if (Store.Substitute(c, new TypeMapper(tps.Take(i).ToList(), args.ToList())).IsGeneric)
+                    {
+                        // a constraint that names its parameter leads back to declarations that may be half read here, the
+                        // argument among them (`class V implements Cmp<V>`): it is asked when the file has been checked
+                        _selfChecks.Add(() => CheckConstraint(given, c, before, node));
+                    }
+                    else if (_heritageChecks is { } later)
                     {
                         later.Add(() => CheckConstraint(given, c, before, node));
                     }
@@ -651,6 +658,40 @@ internal sealed partial class ModuleChecker
     // set while an interface reads what it extends: what its arguments satisfy is asked once it has its members, so that
     // nothing takes a list of them gathered too early (`interface E extends N<E>`)
     private List<Action>? _heritageChecks;
+
+    private readonly List<Action> _selfChecks = [];
+
+    private void RunSelfChecks()
+    {
+        // one may lead to more
+        for (int i = 0; i < _selfChecks.Count; i++)
+        {
+            DeepSource.Check();
+            _selfChecks[i]();
+        }
+
+        _selfChecks.Clear();
+    }
+
+    // `T extends T`, two that extend each other, or `T extends L<T>['a']` where `a` is a `T`, which reads as `T`
+    private void CheckCircularConstraints(List<TypeSymbol> tps, IReadOnlyList<TypeParameter> nodes)
+    {
+        for (int i = 0; i < tps.Count; i++)
+        {
+            var c = tps[i].Constraint;
+            for (int step = 0; step < tps.Count && c is { Kind: TypeKind.TypeParameter } && tps.Contains(c); step++)
+            {
+                if (c == tps[i])
+                {
+                    Err("TS2313", $"Type parameter '{tps[i].Name}' has a circular constraint.", nodes[i].Constraint!);
+                    tps[i].Constraint = null;
+                    break;
+                }
+
+                c = c.Constraint;
+            }
+        }
+    }
 
     // ---------- aliases ----------
 
@@ -1112,6 +1153,8 @@ internal sealed partial class ModuleChecker
                 return 0;
             });
         }
+
+        CheckCircularConstraints(list, nodes);
 
         return list;
     }
