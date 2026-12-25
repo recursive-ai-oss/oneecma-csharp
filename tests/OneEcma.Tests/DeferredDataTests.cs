@@ -91,6 +91,21 @@ public class DeferredDataTests
         }
     }
 
+    [Theory]
+    [InlineData("new Lasy()", "Lazy")]
+    [InlineData("Lasy.x", "Lazy")]
+    [InlineData("Lasy()", "Lazy")]
+    [InlineData("box.lzay.x", "box.lazy")]
+    [InlineData("box.lazzy()", "box.lazy")]
+    [InlineData("globalThis.Lasy.x", "globalThis.Lazy")]
+    public void DidYouMeanNamesAValueThatIsNotMade(string script, string expected)
+    {
+        (ScriptEngine engine, Counter made) = Three(false);
+        var e = Assert.Throws<JsException>(() => Run(engine, script));
+        Assert.Contains("did you mean `" + expected + "`?", Diagnostics.DiagnosticRenderer.Render(e.Report!), StringComparison.Ordinal);
+        Assert.Equal(0, made.Calls);
+    }
+
     [Fact]
     public void TryGetDataDoesNotRunTheDelegate()
     {
