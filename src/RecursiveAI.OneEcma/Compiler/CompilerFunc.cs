@@ -361,6 +361,20 @@ internal sealed partial class Compiler
 
     // ---- classes -------------------------------------------------------------------------------
 
+    // A property write takes its strictness from the function it is in. Those of class code inside a sloppy function say so themselves.
+    private void ThrowOnFailedWrites(int from)
+    {
+        for (int at = from; at < _f.Ops.Count; at++)
+        {
+            Instr i = _f.Ops[at];
+            if (i.Op is Op.SetProp or Op.SetElem)
+            {
+                i.Op = i.Op == Op.SetProp ? Op.SetPropStrict : Op.SetElemStrict;
+                _f.Ops[at] = i;
+            }
+        }
+    }
+
     private void ClassExpr(ClassNode cn)
     {
         string className = _nameHint ?? cn.Id?.Name ?? "";
@@ -384,6 +398,11 @@ internal sealed partial class Compiler
             Ref r = Resolve(pn);
             Emit(Op.InitSlot, r.Hops, r.Slot);
         }
+
+        // 15.7: all of a class is strict code, the heritage and the computed keys that run in this function included.
+        bool outerStrict = _f.Strict;
+        _f.Strict = true;
+        int firstOp = _f.Ops.Count;
 
         bool hasHeritage = cn.SuperClass is not null;
         if (hasHeritage)
@@ -488,6 +507,11 @@ internal sealed partial class Compiler
                             }
                         }
 
+                        if (fname is null && pd.Value is not null && IsAnonymousFunctionDefinition(pd.Value))
+                        {
+                            flags |= 8; // the key, known only when the class is defined, names the value
+                        }
+
                         if (pd.IsStatic)
                         {
                             Emit(Op.StoreLocal, tKey);
@@ -502,11 +526,6 @@ internal sealed partial class Compiler
                         else
                         {
                             Emit(Op.PushUndef);
-                        }
-
-                        if (fname is null && pd.Value is not null && IsAnonymousFunctionDefinition(pd.Value))
-                        {
-                            flags |= 8; // the key, known only when the class is defined, names the value
                         }
 
                         if (pd.IsStatic)
@@ -569,6 +588,11 @@ internal sealed partial class Compiler
         }
 
         LeaveScope(cs);
+        _f.Strict = outerStrict;
+        if (!outerStrict)
+        {
+            ThrowOnFailedWrites(firstOp);
+        }
     }
 
     /// <summary>The host data of a built class's methods and fields (those that carry any), for <c>JsRealm.TryGetClassMembers</c>; null when none does.</summary>

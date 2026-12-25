@@ -397,6 +397,8 @@ internal sealed partial class Compiler
             case Op.New: return -a;
             case Op.SuperCall: return a < 0 ? 1 : 1 - a;
             case Op.SuperConstructor: return 1;
+            case Op.SetPropStrict: return -1;
+            case Op.SetElemStrict: return -2;
             case Op.SuperCallOn: return -a;
             case Op.SuperCallSpreadOn: return -1;
             case Op.NewClass: return (b & 1) != 0 ? 1 : 2;
