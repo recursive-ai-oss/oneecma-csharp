@@ -55,6 +55,10 @@ In short:
   that contains functions. The replay then runs the host function again, and if the function keeps state, so that it does something
   else the second time, the replay goes another way. The run itself is not affected; `ScriptEngine.Replay` says so in
   `ReplayResult.Divergence`. To avoid it, throw a .NET exception of your own that is not a `JsException`.
+- **Known issue,** in 1.6.0 too: a `return` from inside a `for...in` or `for...of` loop that is itself inside a `for await...of` loop can
+  close the wrong iterator. From a `for...in` loop, the outer iterator is not closed; from a `for...of` loop, the inner iterator's
+  `return()` is called twice and the outer one's not at all. No error is raised. To avoid it, leave the loops with `break` and return
+  after them.
 
 ### Changed
 

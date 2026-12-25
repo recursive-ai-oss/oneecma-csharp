@@ -185,8 +185,20 @@ internal sealed class Recorder
     /// <summary>A platform member was ended by its stop token; a replay does not run it, so the host state it rebuilds is behind.</summary>
     internal bool LiveStopped;
 
-    /// <summary>The calls the run ended at, by a stop token or a limit, without an event of the call; what their tasks produce is not logged.</summary>
+    /// <summary>The calls the run ended at because a stop token had fired; what their tasks produce is not logged.</summary>
     internal HashSet<long>? StoppedCalls;
+
+    /// <summary>
+    /// The calls a limit or a stop request ended, with no event of the call. Their tasks settle as any other, but nothing of them is
+    /// logged or charged: a replay does not run the function, so it has no such task.
+    /// </summary>
+    internal HashSet<long>? CutCalls;
+
+    /// <summary>
+    /// The calls whose task's promise may be known outside the function before the call is over: it passed the engine a value the log
+    /// cannot hold, which may be the promise, or the promise was rejected and the host may hear of it.
+    /// </summary>
+    internal HashSet<long>? ExposedTaskCalls;
 
     /// <summary>Depth of host functions that run again in a replay; while above zero the host's calls into the engine are matched with the log.</summary>
     internal int LiveDepth;
@@ -432,6 +444,10 @@ internal sealed class Recorder
         {
             Log.Byte(2);
             ForceOpaque = true;
+            if (TaskStarted)
+            {
+                (ExposedTaskCalls ??= []).Add(CurrentCall);
+            }
         }
     }
 
