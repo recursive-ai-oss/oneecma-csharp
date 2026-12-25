@@ -1184,52 +1184,57 @@ internal sealed partial class Agent
 
         // Only loading a module drains while an await is queuing (see QueuingAwait): that needs its own jobs, and no function's.
         List<(object, int, Realm?)>? held = null;
-        while (true)
+        try
         {
-            while (Jobs.Count > 0)
+            while (true)
             {
-                // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
-                CheckStop();
-                (object job, int owner, Realm? jobRealm) = Jobs.Dequeue();
-                if (QueuingAwait && job is AwaitReaction { Frame.Code.Kind: not FunctionKind.Module })
+                while (Jobs.Count > 0)
                 {
-                    (held ??= []).Add((job, owner, jobRealm));
-                    continue;
+                    // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
+                    CheckStop();
+                    (object job, int owner, Realm? jobRealm) = Jobs.Dequeue();
+                    if (QueuingAwait && job is AwaitReaction { Frame.Queuing: true })
+                    {
+                        (held ??= []).Add((job, owner, jobRealm));
+                        continue;
+                    }
+
+                    Release(JobBytes, owner); // the queue holds a job only until it runs
+                    Tick();
+                    RunQueued(job);
+                    _weak?.ClearKept();
                 }
 
-                Release(JobBytes, owner); // the queue holds a job only until it runs
-                Tick();
-                RunQueued(job);
-                _weak?.ClearKept();
-            }
-
-            if (IdleHook is not null && IdleHook())
-            {
-                continue;
-            }
-
-            // A host-defined collection point at the end of the macrotask (9.10.4.1 note): without one a script that only
-            // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
-            if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
-            {
-                Weak.Collect(this, everything: false);
-                if (Jobs.Count > 0)
+                if (IdleHook is not null && IdleHook())
                 {
                     continue;
                 }
-            }
 
-            break;
+                // A host-defined collection point at the end of the macrotask (9.10.4.1 note): without one a script that only
+                // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
+                if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
+                {
+                    Weak.Collect(this, everything: false);
+                    if (Jobs.Count > 0)
+                    {
+                        continue;
+                    }
+                }
+
+                break;
+            }
         }
-
-        if (held is not null)
+        finally
         {
-            // Back to the front, in the order they had.
-            (object, int, Realm?)[] later = [.. Jobs];
-            Jobs.Clear();
-            foreach ((object, int, Realm?) job in held.Concat(later))
+            if (held is not null)
             {
-                Jobs.Enqueue(job);
+                // Back to the front, in the order they had.
+                (object, int, Realm?)[] later = [.. Jobs];
+                Jobs.Clear();
+                foreach ((object, int, Realm?) job in held.Concat(later))
+                {
+                    Jobs.Enqueue(job);
+                }
             }
         }
     }

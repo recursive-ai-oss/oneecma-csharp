@@ -326,6 +326,7 @@ internal static class Generators
         // resume: by the time it runs the frame may be another call's.
         bool outer = agent.QueuingAwait;
         agent.QueuingAwait = true;
+        f.Queuing = true;
         try
         {
             if (p is null)
@@ -356,6 +357,7 @@ internal static class Generators
         finally
         {
             agent.QueuingAwait = outer;
+            f.Queuing = false;
         }
 
         return true;

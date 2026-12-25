@@ -359,6 +359,59 @@ public class SuspendableFrameReuseTests
         Assert.Equal("1,2", engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct)));
     }
 
+    // The module needs function resumptions of its own to finish; only the awaiting caller's has to wait.
+    [Fact]
+    public void AModuleTheHookEvaluatesMayAwaitFunctionsThatAwait()
+    {
+        var host = new HookHost();
+        host.Add("m", "async function f() { await 0; return 'f'; } async function* g() { await 0; yield 'g'; } out.push(await f()); for await (const v of g()) out.push(v);");
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        engine.Evaluate("var out = []; async function o() { await 0; out.push('o'); }", "t.js", Ct);
+        host.OnNextJob = () => engine.EvaluateModule("m", Ct);
+        engine.Evaluate("o(); out.push('after');", "t.js", Ct);
+        Assert.Equal("f,g,after,o", engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct)));
+    }
+
+    [Theory]
+    [InlineData("await 0; for (;;) {}")]
+    [InlineData("stop(); await 0;")]
+    public void ALimitInAModuleTheHookEvaluatesLosesNoHeldResumption(string module)
+    {
+        var host = new HookHost();
+        host.Add("bad", module);
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = new EngineLimits { Fuel = 2000 } });
+        engine.MainRealm.DefineData(engine.MainRealm.Global, "stop", JsValue.FromObject(engine.MainRealm.NewFunction("stop", 0, (_, _) =>
+        {
+            engine.Interrupt();
+            return default;
+        })), JsAttributes.Method);
+        engine.Evaluate("var out = []; async function f(k) { await 0; out.push(k); }", "t.js", Ct);
+        bool limited = false;
+
+        // The third await is the one whose job the hook is told about, so its function is the one held back.
+        void Third() => host.OnNextJob = () => host.OnNextJob = () => host.OnNextJob = () =>
+        {
+            try
+            {
+                engine.RunWithBudget(() => engine.EvaluateModule("bad", Ct));
+            }
+            catch (JsLimitException)
+            {
+                limited = true;
+            }
+        };
+        Third();
+        engine.RunWithBudget(() => engine.Evaluate("f(1); f(2); f(3);", "t.js", Ct));
+        string ran = "";
+        engine.RunWithBudget(() =>
+        {
+            engine.RunJobs(Ct);
+            ran = engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct));
+        });
+        Assert.True(limited);
+        Assert.Equal("1,2,3", ran);
+    }
+
     private static string Replayed(byte[] log)
     {
         ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(log), new ReplayOptions(), Ct);

@@ -697,6 +697,9 @@ internal sealed class Frame : ThisContext
 
     /// <summary>True once the body itself has taken <see cref="Mode"/> (a throw or return resumption): a later <c>yield*</c> must not read it.</summary>
     internal bool ModeSpent;
+
+    /// <summary>True while this frame queues the resumption of its own await: it is still on the stack.</summary>
+    internal bool Queuing;
     internal JsValue Sent;
 
     /// <summary>The throw site of <see cref="Sent"/> when an await resumes with a rejection.</summary>
