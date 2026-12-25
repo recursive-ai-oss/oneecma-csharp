@@ -1,0 +1,55 @@
+name: fuzz
+
+on:
+  push:
+    branches: ['ci-check/fuzz**']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [replay, interp, tier, parser, json, regexp, sourcemap, clone, strip, ts]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Fuzz for 240 s
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          export ONEECMA_ARTIFACTS="$RUNNER_TEMP/artifacts" ONEECMA_TEST262="$RUNNER_TEMP/test262"
+          bash tools/test262/fetch.sh | tail -1
+          dotnet build -c Release fuzz/OneEcma.Fuzz -v quiet -clp:NoSummary
+          t="$ONEECMA_TEST262/test"; o="$RUNNER_TEMP/out"; s=240; seed=${{ github.run_number }}001
+          case "$TARGET" in
+            json|regexp) a=("$TARGET" "$s" "$seed" "$o") ;;
+            sourcemap) a=(sourcemap "$s" "$seed") ;;
+            clone) a=(clone "$s" "$o" "$seed") ;;
+            strip) a=(strip "$s" "$o" "$seed" "$t/language") ;;
+            ts) a=(ts "$s" "$o" "$seed" tests/OneEcma.TypeScript.Tests/corpus) ;;
+            parser) a=(--out "$o" --minutes 4 --seed "$seed" "$t/language" "$t/annexB") ;;
+            replay) a=(replay "$s" "$o" "$seed" "$t/language" "$t/built-ins" testdata) ;;
+            *) a=("$TARGET" "$s" "$o" "$seed" "$t/language" "$t/built-ins") ;;
+          esac
+          status=0
+          dotnet "$ONEECMA_ARTIFACTS/bin/OneEcma.Fuzz/release/OneEcma.Fuzz.dll" "${a[@]}" | tee "$RUNNER_TEMP/log.txt" || status=$?
+          if [ "$status" -ne 0 ] || ! grep -qE 'findings=0( |$)|(^|[^0-9])0 (distinct )?findings' "$RUNNER_TEMP/log.txt"; then
+            echo "::error::$TARGET: exit $status"
+            find "$o" -type f -size -20k -print -exec cat {} \; 2>/dev/null | head -c 60000 || true
+            exit 1
+          fi
