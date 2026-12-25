@@ -1986,7 +1986,7 @@ internal static partial class Vm
 
         if (isStatic)
         {
-            JsValue v = initFn is null ? default : initFn.Call(JsValue.FromObject(ctor), default);
+            JsValue v = initFn is null ? default : initFn.Call(JsValue.FromObject(ctor), (flags & 8) != 0 ? [key] : default);
             if (isPrivate)
             {
                 ctor.PrivateFieldAdd((PrivateName)key.Ref!, v);
@@ -2010,10 +2010,11 @@ internal static partial class Vm
             : new ClassFieldDef { Key = Ops.ToPropertyKey(key), Init = initFn, NameFromKey = (flags & 8) != 0 ? key : null });
     }
 
-    /// <summary>NamedEvaluation of a computed field's initializer (15.7.10): an anonymous class that declares a "name" of its own keeps it.</summary>
+    /// <summary>NamedEvaluation of a computed field's initializer (15.7.10), for the functions, where naming afterwards cannot be told apart.</summary>
     internal static void NameFieldValue(JsValue value, JsValue key)
     {
-        if (value.Ref is JsObject o && o.GetOwnProperty("name", out PropertyDescriptor d) && d.Value.IsString && d.Value.AsString.Length == 0)
+        // A class was named as it was defined (SetFnNameArg), and may have given itself another name since.
+        if (value.Ref is not ScriptFunction { IsClassConstructor: true })
         {
             SetFunctionNameFromKey(value, key, 0);
         }
@@ -2117,7 +2118,17 @@ internal static partial class Vm
     }
 
     /// <summary>GetSuperConstructor (13.3.7.2), as a value the arguments are evaluated on top of.</summary>
-    private static JsValue SuperConstructorOf(Frame f) => f.Context.Func!.GetPrototypeOf() is { } parent ? JsValue.FromObject(parent) : JsValue.Null;
+    internal static JsValue SuperConstructorOf(Frame f) => f.Context.Func!.GetPrototypeOf() is { } parent ? JsValue.FromObject(parent) : JsValue.Null;
+
+    /// <summary>super(...) on the constructor that <see cref="Op.SuperConstructor"/> left under the arguments; returns the new stack top.</summary>
+    internal static int SuperCallOn(Frame f, JsValue[] st, int sp, int argc)
+    {
+        var args = new JsValue[argc];
+        sp -= argc;
+        Array.Copy(st, sp, args, 0, argc);
+        st[sp - 1] = SuperCall(f, st[sp - 1].Ref as JsObject, args);
+        return sp;
+    }
 
     private static JsValue SuperCall(Frame f, JsValue[] args) => SuperCall(f, f.Context.Func!.GetPrototypeOf(), args);
 
