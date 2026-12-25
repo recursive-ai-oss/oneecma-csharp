@@ -499,7 +499,7 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   shared by engines that run identical bytecode.
 - **Exceptions.** `try` keeps the handler list the interpreter keeps. Locals a handler reads are written through to the frame. A
   throw that a compiled callee catches is caught at the call into that callee, so its callers keep what they hold.
-- **Not compiled:** generators, async functions, modules, eval code, derived constructors, direct `eval`, `with`, `using`
-  declarations and very large functions.
+- **Not compiled:** generators, async functions, modules, eval code, direct `eval`, `with`, `using` declarations,
+  class definitions and very large functions.
 - The IL is verifiable: no pointers, no by-reference arithmetic, every array access is bounds checked.
 
