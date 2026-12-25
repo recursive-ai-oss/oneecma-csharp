@@ -242,7 +242,8 @@ internal static partial class Temporal
             // CalendarMonthDayToISOReferenceDate: regulate in the given year when there is one, report in 1972.
             int isoMonth = (int)Math.Min(f.Month!.Value, 1e9);
             double day = f.Day!.Value;
-            int yearForRegulation = f.Year is { } fy ? (int)Math.Clamp(fy, -1e9, 1e9) : 1972;
+            // Month lengths repeat every 400 years, and the year is only used for them: any integer is accepted.
+            int yearForRegulation = f.Year is { } fy ? (int)(fy % 400) : 1972;
             if (isoMonth > 12) { if (ov == Overflow.Reject) throw Errors.Range($"Invalid month {isoMonth}"); isoMonth = 12; }
             int dim = DaysInMonth(yearForRegulation, isoMonth);
             if (day > dim) { if (ov == Overflow.Reject) throw Errors.Range($"Invalid day {day} for month {isoMonth}"); day = dim; }
