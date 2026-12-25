@@ -102,4 +102,24 @@ public class CheapOperationTests
             each(function (x) { return 'object' == typeof x; }, [null, 's']), each(function (x) { return 'string' == typeof x; }, [null, 's'])].join(';')
         """,
         "2;size;x;true,false;false,true;false,false;false,false;true,false;false,true");
+
+    [Fact]
+    public void TruthAndEqualityWithNullOfEveryKindOfValue()
+    {
+        const string Tested = "[undefined, null, true, false, 0, -0, NaN, 1.5, '', 'a', ('a' + 'b').slice(2), Symbol(), 0n, 1n, {}, [], function () {}, new Proxy({}, {}), new Boolean(false)]";
+        const string Falsy = "false,false,true,false,false,false,false,true,false,true,false,true,false,true,true,true,true,true,true";
+        const string Nullish = "true,true,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false";
+        const string NotNullish = "false,false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true";
+        (string Test, string Expected)[] tests =
+        [
+            ("!!x", Falsy), ("x ? true : false", Falsy), ("!x === false", Falsy),
+            ("x == null", Nullish), ("null == x", Nullish), ("x == undefined", Nullish), ("void 0 == x", Nullish),
+            ("x != null", NotNullish), ("null != x", NotNullish), ("x != void 0", NotNullish),
+        ];
+        foreach ((string test, string expected) in tests)
+        {
+            Check("each(function (x) { return " + test + "; }, " + Tested + ")", expected);
+            Check("each(function (x) { if (" + test + ") return true; return false; }, " + Tested + ")", expected);
+        }
+    }
 }

@@ -103,7 +103,14 @@ internal static partial class Vm
         internal static JsValue UShr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber((uint)Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
 
         [MethodImpl(Inline)]
-        internal static bool Eq(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num == b.Num : Ops.LooseEquals(a, b);
+        internal static bool Eq(JsValue a, JsValue b) =>
+            a.IsNumber && b.IsNumber ? a.Num == b.Num
+            // ECMA-262 7.2.14: nothing equals null or undefined but the two of them and an object like document.all (B.3.6).
+            : a.IsNullish ? b.IsNullish || IsHtmlDda(b)
+            : b.IsNullish ? IsHtmlDda(a)
+            : Ops.LooseEquals(a, b);
+
+        private static bool IsHtmlDda(JsValue v) => v.Ref is JsObject o && o.IsHtmlDda;
 
         [MethodImpl(Inline)]
         internal static bool Ne(JsValue a, JsValue b) => !Eq(a, b);
