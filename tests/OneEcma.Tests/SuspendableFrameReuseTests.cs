@@ -227,7 +227,7 @@ public class SuspendableFrameReuseTests
         Assert.Equal(ran, Replayed(engine.RecordLog.ToArray()));
     }
 
-    private class HookHost : DefaultHost
+    private class HookHost : InMemoryModuleHost
     {
         internal Action? OnNextJob;
 
@@ -301,14 +301,62 @@ public class SuspendableFrameReuseTests
             it.next().then(() => { arm(); it.return(5).then(r => out.push(r.value + ' ' + r.done)); });
             """));
 
-    [Fact]
-    public void JobsCannotRunFromTheHookThatAnnouncesOne()
+    // The hook does its work for every job queued, so each await of the script is one of those times.
+    [Theory]
+    [InlineData("RunJobs")]
+    [InlineData("Evaluate")]
+    [InlineData("Call")]
+    public void TheHookThatAnnouncesAJobMayRunScript(string action)
     {
         var host = new HookHost();
         var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
-        host.OnNextJob = () => engine.RunJobs(Ct);
-        var refused = Assert.Throws<InvalidOperationException>(() => engine.Evaluate("(async () => { await 0; })();", "t.js", Ct));
-        Assert.Contains("JobEnqueued", refused.Message, StringComparison.Ordinal);
+        engine.Evaluate("var out = [], hooked = 0; function hook() { hooked++; }", "t.js", Ct);
+        JsValue hook = engine.Evaluate("hook", "t.js", Ct);
+        bool inHook = false;
+        void Act()
+        {
+            if (!inHook)
+            {
+                inHook = true;
+                switch (action)
+                {
+                    case "RunJobs": engine.RunJobs(Ct); hook = engine.Evaluate("hook", "t.js", Ct); engine.Call(hook, default, [], Ct); break;
+                    case "Evaluate": engine.Evaluate("hook()", "hook.js", Ct); break;
+                    default: engine.Call(hook, default, [], Ct); break;
+                }
+
+                inHook = false;
+            }
+
+            host.OnNextJob = Act;
+        }
+
+        host.OnNextJob = Act;
+        engine.Evaluate(
+            """
+            async function leaf(v) { const x = await v; return await Promise.resolve(x); }
+            async function main(k) { let s = 0; for (let i = 0; i < 3; i++) { s += await leaf(i); } out.push(k + ':' + s); }
+            main('a'); main('b'); out.push('caller');
+            Promise.resolve().then(() => out.push('then'));
+            """,
+            "t.js",
+            Ct);
+        engine.RunJobs(Ct);
+        Assert.StartsWith("caller,", engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct)), StringComparison.Ordinal);
+        Assert.Equal("a:3,b:3,caller,then", engine.ToDisplayString(engine.Evaluate("out.sort().join()", "out.js", Ct)));
+        Assert.Equal("true", engine.ToDisplayString(engine.Evaluate("hooked > 0", "out.js", Ct)));
+    }
+
+    [Fact]
+    public void AModuleTheHookEvaluatesLoadsAndDoesNotResumeTheAwaitingFunction()
+    {
+        var host = new HookHost();
+        host.Add("m", "export const v = 1;");
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        engine.Evaluate("var out = []; async function f(k) { await 0; out.push(k); }", "t.js", Ct);
+        host.OnNextJob = () => engine.EvaluateModule("m", Ct);
+        engine.Evaluate("f(1); f(2);", "t.js", Ct);
+        Assert.Equal("1,2", engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct)));
     }
 
     private static string Replayed(byte[] log)

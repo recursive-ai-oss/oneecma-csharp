@@ -324,6 +324,8 @@ internal static class Generators
 
         // Both can reach host code that throws, possibly after it has the job. The frame goes on, so that job must find nothing to
         // resume: by the time it runs the frame may be another call's.
+        bool outer = agent.QueuingAwait;
+        agent.QueuingAwait = true;
         try
         {
             if (p is null)
@@ -350,6 +352,10 @@ internal static class Generators
 
             Unsuspend(agent, f);
             throw;
+        }
+        finally
+        {
+            agent.QueuingAwait = outer;
         }
 
         return true;

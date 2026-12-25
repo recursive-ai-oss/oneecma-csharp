@@ -460,6 +460,12 @@ public sealed partial class ScriptEngine
 
     private void DrainJobs()
     {
+        // Left for the next drain, rejections included: a queued job may still handle them.
+        if (_agent.QueuingAwait)
+        {
+            return;
+        }
+
         _agent.RunJobs();
         List<PromiseObject> pending = _agent.UnhandledRejections;
         PromiseObject? first = pending.Find(static p => !p.IsHandled);

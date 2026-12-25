@@ -1150,20 +1150,14 @@ internal sealed partial class Agent
 
         Jobs.Enqueue((job, _allocationBudget, jobRealm));
 
-        // Jobs must not run from inside the hook: the function that queued this one may still be on the stack.
-        bool outer = _announcingJob;
-        _announcingJob = true;
-        try
-        {
-            Host.JobEnqueued();
-        }
-        finally
-        {
-            _announcingJob = outer;
-        }
+        Host.JobEnqueued();
     }
 
-    private bool _announcingJob;
+    /// <summary>
+    /// True while an await is queuing its resumption. Host code reached from there may evaluate or call, but the queue waits: the
+    /// function is still on the stack, and must not be resumed, ended and its frame reused under itself.
+    /// </summary>
+    internal bool QueuingAwait;
 
     /// <summary>Runs a queued job: a promise reaction, or an action.</summary>
     internal static void RunQueued(object job)
@@ -1181,11 +1175,6 @@ internal sealed partial class Agent
     /// <summary>Runs queued jobs until the queue is empty (HostEnqueuePromiseJob consumer).</summary>
     internal void RunJobs()
     {
-        if (_announcingJob)
-        {
-            throw Faults.Usage(new InvalidOperationException("Jobs cannot run while IJsHost.JobEnqueued is being called."));
-        }
-
         // ClearKeptObjects (9.10.3): the synchronous run that led here has ended, and so has each job below. A host that owns the job
         // queue calls it itself, at the end of its microtask checkpoint.
         if (JobHost is null)
@@ -1193,13 +1182,21 @@ internal sealed partial class Agent
             _weak?.ClearKept();
         }
 
+        // Only loading a module drains while an await is queuing (see QueuingAwait): that needs its own jobs, and no function's.
+        List<(object, int, Realm?)>? held = null;
         while (true)
         {
             while (Jobs.Count > 0)
             {
                 // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
                 CheckStop();
-                (object job, int owner, _) = Jobs.Dequeue();
+                (object job, int owner, Realm? jobRealm) = Jobs.Dequeue();
+                if (QueuingAwait && job is AwaitReaction { Frame.Code.Kind: not FunctionKind.Module })
+                {
+                    (held ??= []).Add((job, owner, jobRealm));
+                    continue;
+                }
+
                 Release(JobBytes, owner); // the queue holds a job only until it runs
                 Tick();
                 RunQueued(job);
@@ -1223,6 +1220,17 @@ internal sealed partial class Agent
             }
 
             break;
+        }
+
+        if (held is not null)
+        {
+            // Back to the front, in the order they had.
+            (object, int, Realm?)[] later = [.. Jobs];
+            Jobs.Clear();
+            foreach ((object, int, Realm?) job in held.Concat(later))
+            {
+                Jobs.Enqueue(job);
+            }
         }
     }
 }

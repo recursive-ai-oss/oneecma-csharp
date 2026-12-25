@@ -90,6 +90,8 @@ internal sealed class AwaitReaction(Frame frame) : PromiseJob
     /// <summary>Set when queuing this failed and the frame went on without it.</summary>
     internal bool Abandoned;
 
+    internal Frame Frame => frame;
+
     protected override void React(Agent agent)
     {
         if (Abandoned)

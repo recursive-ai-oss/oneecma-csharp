@@ -173,8 +173,9 @@ public interface IJsHost
     void Print(string text);
 
     /// <summary>
-    /// Called whenever a promise job is queued, in order; recording hosts log it. It must not run jobs: a call that would
-    /// (<see cref="ScriptEngine.RunJobs"/>, directly or at the end of an evaluation) throws <see cref="InvalidOperationException"/>.
+    /// Called whenever a promise job is queued, in order; recording hosts log it. It may evaluate, call and run jobs. While the job
+    /// is the resumption of an <c>await</c>, the function is still running, so nothing drains the queue: such a call returns with
+    /// its jobs still queued, and they run at the next drain. (Loading a module runs the jobs it needs.)
     /// </summary>
     void JobEnqueued();
 
