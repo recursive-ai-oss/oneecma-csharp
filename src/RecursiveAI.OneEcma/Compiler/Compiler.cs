@@ -630,9 +630,10 @@ internal sealed partial class Compiler
 
                 names.Add(b.Name);
                 byte k = KindOf(b, ast.Kind);
-                if (b.Kind == BindingKind.Parameter && paramsTdz)
+                if (b.Kind is BindingKind.Parameter or BindingKind.CatchParameter && paramsTdz)
                 {
-                    // Parameters are in their temporal dead zone until initialized, so default-value code reads them checked (10.2.11 step 21).
+                    // Parameters, and the names of a catch pattern (14.15.2), are in their temporal dead zone until initialized, so
+                    // default-value code reads them checked (10.2.11 step 21).
                     k = ScopeInfo.KLet;
                 }
 
@@ -677,6 +678,7 @@ internal sealed partial class Compiler
             IsFunctionVarScope = ast is not null && ast.IsVarScope,
             IsStrict = ast?.IsStrict ?? false,
             ChargeAtCreate = ChargeScopesAtCreate,
+            IsCatchPatternScope = paramsTdz && ast?.Kind == ScopeKind.Catch,
         };
         info.Template = new JsValue[names.Count];
         for (int i = 0; i < names.Count; i++)

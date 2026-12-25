@@ -33,6 +33,11 @@ public class ParameterScopeTests
     [InlineData("function f(a = () => b, b = 2) { return a(); } f()", "2")]
     [InlineData("var x = 'o'; function f(a = () => x) { var x = 'i'; return a() + x; } f()", "oi")]
     [InlineData("function f(a = eval('var z = 3; z')) { return a; } f()", "3")]
+    [InlineData("function f() { try { throw {}; } catch ({ p = q, q = 1 }) { return p; } } try { String(f()) } catch (e) { e.message }", "Cannot access 'q' before initialization")]
+    [InlineData("var r = []; for (var i = 0; i < 3; i++) { try { try { throw i ? {} : { p: 0 }; } catch ({ p = q, q = 1 }) { r.push(p, q); } } catch (e) { r.push(e.name); } } r.join()", "0,1,ReferenceError,ReferenceError")]
+    [InlineData("try { throw {}; } catch ({ p = () => q, q = 'late' }) { p() }", "late")]
+    [InlineData("function f() { try { throw {}; } catch ({ p = q, q = 1 }) { return eval('p'); } } try { f() } catch (e) { e.message }", "Cannot access 'q' before initialization")]
+    [InlineData("function f() { try { throw { p: 1 }; } catch ({ p }) { eval('var p = 2'); return p; } } f()", "2")]
     public void BothModesAgree(string source, string expected)
     {
         Assert.Equal(expected, Eval(source, ExecutionMode.Fast));

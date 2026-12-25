@@ -98,6 +98,9 @@ internal sealed class ScopeInfo
 
     /// <summary>The parameter environment of a function with parameter expressions; the body's vars live in a separate scope.</summary>
     internal bool IsParamScope;
+
+    /// <summary>The names of a catch pattern: lexical until initialized, but a direct eval may still declare them with var (B.3.4).</summary>
+    internal bool IsCatchPatternScope;
     internal bool IsStrict;
     private Dictionary<string, int>? _index;
 

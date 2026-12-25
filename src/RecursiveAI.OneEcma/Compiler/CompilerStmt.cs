@@ -1153,7 +1153,7 @@ internal sealed partial class Compiler
             // 14.15.2 CatchClauseEvaluation: a destructuring parameter gets an environment of its own, and the block's
             // declarations live in a second one, so parameter initializers cannot see them.
             bool splitCatch = h.Param is not null and not Identifier && h.Scope is not null;
-            CScope? cs = splitCatch ? EnterScope(h.Scope, filter: static b => b.Kind == BindingKind.CatchParameter, canElide: true) : EnterScope(h.Scope, canElide: true);
+            CScope? cs = splitCatch ? EnterScope(h.Scope, paramsTdz: true, filter: static b => b.Kind == BindingKind.CatchParameter, canElide: true) : EnterScope(h.Scope, canElide: true);
             Control? sc = null;
             if (cs is not null)
             {

@@ -55,6 +55,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
 - **A host hook that throws while an `await` is being set up** no longer leaves a job behind that resumes the function later. Jobs run from `IJsHost.JobEnqueued` while the job is an `await`'s now wait for the next drain, after the function has suspended.
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
