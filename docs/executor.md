@@ -241,6 +241,9 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   local `undefined` exactly like a new one.
 - **Environments.** `PushScope` takes an `Env` from a free list on its `ScopeInfo` (`Env.Obtain`); on return, `Env.Release`
   puts back the environments the call created, from the innermost outwards, stopping at the first one that was captured.
+  `PopScope` gives the scope of a block back as soon as the block is left, unless it was captured (`Env.Leave`): a handler
+  holds only the chain at its `try`, a suspended call only its current chain, and a mapped `arguments` object the function's
+  own scope. A traced run gives back nothing.
 - **What is never reused.**
   - module frames, and generator and async frames that have not completed (see below);
   - the entry frames of scripts and eval (a function called from native code is reused once it returns);

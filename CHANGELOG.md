@@ -33,6 +33,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Loops with blocks allocate less.** The scope of a block that no closure holds is used again by the next one. What a script is billed for is unchanged.
 - **Deep recursion through .NET code is a `RangeError` script can catch.** Recursion through `map`, `forEach`, `call`, getters,
   constructors, proxies, host functions that call back into script and `[JsExport]` bindings used to end the run with a
   `JsLimitException` after 120 levels, whatever the stack. It now goes as deep as the thread allows, up to `MaxCallDepth`.

@@ -286,7 +286,7 @@ internal static partial class Vm
 
         internal static void PushScope(Frame f, FunctionCode fc, int scope) => f.Env = Env.Obtain(f.Env, fc.Scopes[scope]);
 
-        internal static void PopScope(Frame f) => f.Env = f.Env!.Parent;
+        internal static void PopScope(Frame f) => f.Env = Env.Leave(f.Env!);
 
         internal static void CopyScope(Frame f) => f.Env = f.Env!.Copy();
 

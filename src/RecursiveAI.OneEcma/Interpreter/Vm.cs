@@ -870,7 +870,7 @@ internal static partial class Vm
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
                             break;
                         case Op.PopScope:
-                            f.Env = f.Env!.Parent;
+                            f.Env = typeof(TTrace) == typeof(NoTrace) ? Env.Leave(f.Env!) : f.Env!.Parent;
                             break;
                         case Op.CopyScope:
                             f.Env = f.Env!.Copy();
