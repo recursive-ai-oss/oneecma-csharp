@@ -268,12 +268,13 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
 
 ## The arguments object is made on demand
 
-In fast mode a function that only reads `arguments.length` and `arguments[x]`, or passes `arguments` as the second argument
-of a call named `apply`, gets a marker instead of the object. The reads answer from the frame (a mapped one from the
-parameter's environment slot), and `Function.prototype.apply` takes the list from the calling frame. Anything else (a key
-that is not an index in range, or an `apply` that is not the built-in) makes the object then, once per call. Entry bills the
-allocation budget what making the object would, so both modes stop at the same limit. Functions with direct eval, `with`,
-non-simple parameters, arrows that mention `arguments`, generators and async functions always make it.
+In fast mode a function gets a marker instead of the object. `arguments.length`, `arguments[x]` and a call named `apply` that
+passes `arguments` as its second argument answer from the frame (a mapped element from the parameter's environment slot),
+and `Function.prototype.apply` takes the list from the calling frame. Any other read of `arguments` makes the object then,
+once per call, and so does a key that is not an index in range or an `apply` that is not the built-in. A binding that has
+been assigned another value, by an assignment or by a block function named `arguments`, is read as that value. Entry bills
+the allocation budget what making the object would, so both modes stop at the same limit. Functions with direct eval,
+`with`, non-simple parameters, arrows that mention `arguments`, generators and async functions always make it.
 
 A frame's argument values are a region of its caller's stack, which therefore has to stay untouched while the callee runs.
 

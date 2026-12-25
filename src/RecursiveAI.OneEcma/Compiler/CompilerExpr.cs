@@ -255,6 +255,25 @@ internal sealed partial class Compiler
 
     private void LoadIdent(string name)
     {
+        LoadIdentRaw(name);
+        if (_f.LazyArguments && name == "arguments")
+        {
+            Emit(Op.ArgsObject);
+        }
+    }
+
+    /// <summary>Loads <c>arguments</c> as it is stored: the marker while there is no object, for the readers that take it.</summary>
+    private void LoadArgumentsMarker(Node n)
+    {
+        int s = _f.CurS;
+        int e = _f.CurE;
+        SetSpan(n);
+        LoadIdentRaw("arguments");
+        SetSpan(s, e);
+    }
+
+    private void LoadIdentRaw(string name)
+    {
         // V8 reports a failed variable lookup (not defined, before initialization) at the start of the statement.
         if (_f.StmtStart >= 0)
         {
@@ -767,7 +786,15 @@ internal sealed partial class Compiler
             cur = mx.Object;
         }
 
-        Expr(cur);
+        if (spine.Count > floor && TakesArgumentsMarker(spine.Peek()))
+        {
+            LoadArgumentsMarker(cur);
+        }
+        else
+        {
+            Expr(cur);
+        }
+
         while (spine.Count > floor)
         {
             MemberExpression x = spine.Pop();
@@ -791,9 +818,9 @@ internal sealed partial class Compiler
                 Expr(x.Property);
                 SetSpan(x.Object);
                 _f.CurP = MemberPos(x);
-                Emit(IsLazyArguments(x.Object) ? Op.ArgsElem : Op.GetElem);
+                Emit(TakesArgumentsMarker(x) ? Op.ArgsElem : Op.GetElem);
             }
-            else if (IsLazyArguments(x.Object))
+            else if (TakesArgumentsMarker(x))
             {
                 Emit(Op.ArgsLength);
             }
@@ -1181,14 +1208,22 @@ internal sealed partial class Compiler
         }
         else
         {
+            bool applies = _f.LazyArguments && IsApplyOfArguments(call);
             foreach (Node a in call.Arguments.Iter())
             {
-                Expr(a);
+                if (applies && ReferenceEquals(a, call.Arguments[1]))
+                {
+                    LoadArgumentsMarker(a);
+                }
+                else
+                {
+                    Expr(a);
+                }
             }
 
             SetSpan(callSpanS, callSpanE);
             _f.CurP = CallPos(callee);
-            if (_f.LazyArguments && IsApplyOfArguments(call))
+            if (applies)
             {
                 Emit(Op.ArgsForApply);
             }
@@ -1374,7 +1409,9 @@ internal sealed partial class Compiler
         Emit(tailRequested ? Op.TailCall : Op.Call, tt.Quasi.Expressions.Count + 1, ReferenceEquals(tt, _iterableCall) ? NameConst(_iterableCallText) : TextConst(tt.Tag));
     }
 
-    private bool IsLazyArguments(Node n) => _f.LazyArguments && n is Identifier { Name: "arguments" };
+    /// <summary>A read of <c>arguments.length</c> or <c>arguments[x]</c> that needs no arguments object.</summary>
+    private bool TakesArgumentsMarker(MemberExpression m) =>
+        _f.LazyArguments && !m.IsOptional && m.Object is Identifier { Name: "arguments" } && (m.Computed || m.Property is Identifier { Name: "length" });
 
     private void ArrayLit(ArrayLiteral al)
     {
