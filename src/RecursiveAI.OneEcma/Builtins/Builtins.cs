@@ -436,7 +436,7 @@ internal static partial class Builtins
         r.Method(proto, "propertyIsEnumerable", 1, (t, a, nt) =>
         {
             PropertyKey k = Ops.ToPropertyKey(A(a, 0));
-            return Ops.Bool(Ops.ToObject(t).GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable);
+            return Ops.Bool(Ops.ToObject(t).PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable);
         });
         r.Method(proto, "valueOf", 0, (t, a, nt) => JsValue.FromObject(Ops.ToObject(t)));
         r.Method(proto, "toLocaleString", 0, (t, a, nt) => Ops.Invoke(t, "toString", default));
@@ -486,7 +486,7 @@ internal static partial class Builtins
         for (JsObject? p = o; p is not null; p = p.GetPrototypeOf())
         {
             Agent.Link(ref links);
-            if (p.GetOwnProperty(k, out PropertyDescriptor d))
+            if (p.PeekOwnProperty(k, out PropertyDescriptor d))
             {
                 return d.IsAccessor ? (getter ? d.Get : d.Set) : default;
             }
@@ -569,7 +569,7 @@ internal static partial class Builtins
                 continue;
             }
 
-            if (enumerableOnly && !(o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable))
+            if (enumerableOnly && !(o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable))
             {
                 continue;
             }
@@ -665,7 +665,7 @@ internal static partial class Builtins
         foreach (PropertyKey k in keys)
         {
             PropertyDescriptor nd = new() { HasConfigurable = true, Configurable = false };
-            if (frozen && o.GetOwnProperty(k, out PropertyDescriptor cur) && !cur.IsAccessor)
+            if (frozen && o.PeekOwnProperty(k, out PropertyDescriptor cur) && !cur.IsAccessor)
             {
                 nd.HasWritable = true;
                 nd.Writable = false;
@@ -697,7 +697,7 @@ internal static partial class Builtins
         o.OwnKeys(keys);
         foreach (PropertyKey k in keys)
         {
-            if (o.GetOwnProperty(k, out PropertyDescriptor d) && (d.Configurable || (frozen && d.IsData && d.Writable)))
+            if (o.PeekOwnProperty(k, out PropertyDescriptor d) && (d.Configurable || (frozen && d.IsData && d.Writable)))
             {
                 return false;
             }

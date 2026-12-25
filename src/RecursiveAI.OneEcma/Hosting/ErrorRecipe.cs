@@ -41,7 +41,7 @@ internal sealed class ErrorRecipe
         error.OwnKeys(keys);
         foreach (PropertyKey key in keys)
         {
-            if (key.String is not { } name || !error.GetOwnProperty(key, out PropertyDescriptor d) || d.IsAccessor)
+            if (key.String is not { } name || error.IsDeferred(key) || !error.GetOwnProperty(key, out PropertyDescriptor d) || d.IsAccessor)
             {
                 return null;
             }

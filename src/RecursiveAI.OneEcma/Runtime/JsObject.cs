@@ -158,6 +158,7 @@ public class JsObject
     private const byte ExoticReads = 1;
     private const byte FrozenLength = 2;
     private const byte SharedSlots = 4;
+    private const byte DeferredSlots = 8;
     private byte _traits;
 
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
@@ -400,6 +401,131 @@ public class JsObject
         return true;
     }
 
+    // ---- deferred data properties (see DeferredProperty) -------------------------------------
+
+    /// <summary>True once a deferred property was defined here (on a window proxy: always, its window may have some).</summary>
+    internal bool MayDefer => (_traits & DeferredSlots) != 0;
+
+    private protected void NoteMayDefer() => _traits |= DeferredSlots;
+
+    /// <summary>Whether this is an own property whose value is not made yet.</summary>
+    internal bool IsDeferred(PropertyKey key)
+    {
+        if ((_traits & DeferredSlots) == 0)
+        {
+            return false;
+        }
+
+        if (this is JsWindowProxy proxy)
+        {
+            return proxy.Window.IsDeferred(key);
+        }
+
+        int slot = Shape.Lookup(key, out PropFlags f);
+        return slot >= 0 && (f & PropFlags.Accessor) != 0 && Slots[slot].Ref is DeferredProperty;
+    }
+
+    /// <summary>
+    /// [[GetOwnProperty]] for a caller that asks whether the property is there and what its attributes are, and never looks at the
+    /// value: a deferred property is described as the data property it is, with no value, and is not made.
+    /// </summary>
+    internal bool PeekOwnProperty(PropertyKey key, out PropertyDescriptor desc)
+        => (_traits & DeferredSlots) == 0 ? GetOwnProperty(key, out desc) : PeekDeferred(key, out desc);
+
+    /// <summary>For a proxy's invariant checks, which compare values only where the property can no longer change.</summary>
+    internal bool PeekForInvariant(PropertyKey key, out PropertyDescriptor desc)
+    {
+        bool has = PeekOwnProperty(key, out desc);
+        return has && !desc.Configurable && !desc.Writable && IsDeferred(key) ? GetOwnProperty(key, out desc) : has;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool PeekDeferred(PropertyKey key, out PropertyDescriptor desc)
+    {
+        if (this is JsWindowProxy proxy)
+        {
+            return proxy.Window.PeekOwnProperty(key, out desc);
+        }
+
+        if (!IsDeferred(key))
+        {
+            return GetOwnProperty(key, out desc);
+        }
+
+        Shape.Lookup(key, out PropFlags f);
+        desc = PropertyDescriptor.Data(default, f & ~PropFlags.Accessor);
+        return true;
+    }
+
+    /// <summary>Gives an existing slot other attributes and another content.</summary>
+    internal void ReplaceSlot(int slot, PropFlags flags, JsValue value)
+    {
+        if (flags != Shape.FlagsOfSlot(slot))
+        {
+            if (!Shape.IsDictionary)
+            {
+                Shape = Shape.ToDictionary();
+            }
+
+            Shape.SetFlags(slot, flags);
+            Shape = Shape.Reissue();
+        }
+
+        OwnSlots();
+        Slots[slot] = value;
+    }
+
+    /// <summary>Defines <paramref name="key"/> as a data property whose value <paramref name="property"/> makes on first use.</summary>
+    internal void DefineDeferred(PropertyKey key, DeferredProperty property, PropFlags flags)
+    {
+        var placeholder = new JsValue(property, 0);
+        _traits |= DeferredSlots;
+        if (IsPlainStorage && Extensible && Shape.Lookup(key, out _) < 0)
+        {
+            ChargeNewProperty();
+            AddProperty(key, placeholder, flags | PropFlags.Accessor);
+            return;
+        }
+
+        this.DefinePropertyOrThrow(key, PropertyDescriptor.Data(default, flags));
+        int slot = Shape.Lookup(key, out _);
+        if (slot < 0)
+        {
+            throw Errors.Type("Cannot redefine property: " + key.ToString());
+        }
+
+        ReplaceSlot(slot, flags | PropFlags.Accessor, placeholder);
+    }
+
+    /// <summary>ValidateAndApplyPropertyDescriptor where the current value is not made yet: only a change that names a value can touch it.</summary>
+    private bool DefineOverDeferred(PropertyKey key, in PropertyDescriptor desc, PropertyDescriptor current)
+    {
+        if (!desc.IsAccessor && !desc.HasValue)
+        {
+            if (!current.Configurable
+                && ((desc.HasConfigurable && desc.Configurable) || (desc.HasEnumerable && desc.Enumerable != current.Enumerable)
+                    || (desc.HasWritable && desc.Writable && !current.Writable)))
+            {
+                return false;
+            }
+
+            current.Writable = desc.HasWritable ? desc.Writable : current.Writable;
+            current.Enumerable = desc.HasEnumerable ? desc.Enumerable : current.Enumerable;
+            current.Configurable = desc.HasConfigurable ? desc.Configurable : current.Configurable;
+            int slot = Shape.Lookup(key, out _);
+            ReplaceSlot(slot, current.ToFlags() | PropFlags.Accessor, Slots[slot]);
+            return true;
+        }
+
+        // A frozen property takes only the value it has, so that value is needed to answer.
+        if (!current.Configurable && !current.Writable)
+        {
+            GetOwnProperty(key, out current);
+        }
+
+        return ValidateAndApply(key, IsExtensibleOp(), desc, true, current);
+    }
+
     /// <summary>OrdinaryGetOwnProperty (10.1.5.1).</summary>
     internal virtual bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc)
     {
@@ -408,6 +534,12 @@ public class JsObject
         {
             desc = default;
             return false;
+        }
+
+        if ((f & PropFlags.Accessor) != 0 && Slots[slot].Ref is DeferredProperty deferred)
+        {
+            deferred.Make();
+            return GetOwnProperty(key, out desc);
         }
 
         desc = DescriptorFor(slot, f);
@@ -435,7 +567,12 @@ public class JsObject
     /// <summary>OrdinaryDefineOwnProperty for a caller that has asked the guard itself.</summary>
     internal bool OrdinaryDefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
     {
-        bool has = GetOwnProperty(key, out PropertyDescriptor current);
+        bool has = PeekOwnProperty(key, out PropertyDescriptor current);
+        if (has && IsDeferred(key))
+        {
+            return DefineOverDeferred(key, desc, current);
+        }
+
         return ValidateAndApply(key, IsExtensibleOp(), desc, has, current);
     }
 
@@ -737,7 +874,7 @@ public class JsObject
                 return o.HasProperty(key);
             }
 
-            if (o.GetOwnProperty(key, out _))
+            if (o.PeekOwnProperty(key, out _))
             {
                 return true;
             }
@@ -765,7 +902,8 @@ public class JsObject
             return true;
         }
 
-        JsObject? getter = ((AccessorPair)Slots[slot].Ref!).Getter;
+        var pair = (AccessorPair)Slots[slot].Ref!;
+        JsObject? getter = pair.Getter;
         if (getter is NativeFunction { IsThrowTypeError: true } && key.String == "caller" && receiver.Ref is ScriptFunction legacy && legacy.HasLegacyCaller)
         {
             // Legacy Function caller extension (the "caller" feature): a sloppy function reports who is calling it.
@@ -773,7 +911,7 @@ public class JsObject
             return true;
         }
 
-        value = getter is null ? default : getter.Call(receiver, default);
+        value = getter is not null ? getter.Call(receiver, default) : pair is DeferredProperty deferred ? deferred.Read(receiver) : default;
         return true;
     }
 
@@ -817,7 +955,7 @@ public class JsObject
                 return o.Set(key, value, receiver);
             }
 
-            if (o.GetOwnProperty(key, out own))
+            if (o.PeekOwnProperty(key, out own))
             {
                 found = true;
                 break;
@@ -855,8 +993,9 @@ public class JsObject
 
         if (ReferenceEquals(r, this) && found && ReferenceEquals(o, this) && !r.SlowWrite && r.IsPlainStorage)
         {
-            int slot = Shape.Lookup(key, out _);
-            if (slot >= 0)
+            // The property is data here, so an accessor flag means its value is not made: the write goes the long way, over it.
+            int slot = Shape.Lookup(key, out PropFlags stored);
+            if (slot >= 0 && (stored & PropFlags.Accessor) == 0)
             {
                 OwnSlots();
                 Slots[slot] = value;
@@ -864,7 +1003,7 @@ public class JsObject
             }
         }
 
-        if (r.GetOwnProperty(key, out PropertyDescriptor existing))
+        if (r.PeekOwnProperty(key, out PropertyDescriptor existing))
         {
             if (existing.IsAccessor || !existing.Writable)
             {
@@ -1083,13 +1222,13 @@ public class JsObject
             }
 
             // V8 words a refused new property on a non-extensible object differently from a refused change to an existing one.
-            throw Errors.Type(!GetOwnProperty(key, out _) && !Extensible
+            throw Errors.Type(!PeekOwnProperty(key, out _) && !Extensible
                 ? "Cannot define property " + Ops.KeyText(key) + ", object is not extensible"
                 : "Cannot redefine property: " + Ops.KeyText(key));
         }
     }
 
-    internal bool HasOwnProperty(PropertyKey key) => GetOwnProperty(key, out _);
+    internal bool HasOwnProperty(PropertyKey key) => PeekOwnProperty(key, out _);
 
     /// <summary>The Set abstract operation (7.3.4).</summary>
     internal void SetOrThrow(PropertyKey key, JsValue v, bool strict = true)

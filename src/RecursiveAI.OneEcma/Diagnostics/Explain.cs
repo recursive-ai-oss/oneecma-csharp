@@ -200,7 +200,7 @@ internal static partial class Explain
                 return false;
             }
 
-            if (o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            if (!o.IsDeferred(new PropertyKey(key)) && o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 if (d.IsAccessor)
                 {
@@ -230,7 +230,7 @@ internal static partial class Explain
         Agent.CurrentOrNull?.Trace?.Spend(keys.Count);
         foreach (PropertyKey k in keys)
         {
-            if (k.String is { } s && o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable && !(o is JsArray && k.TryGetIndex(out _)))
+            if (k.String is { } s && !o.IsDeferred(k) && o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable && !(o is JsArray && k.TryGetIndex(out _)))
             {
                 result.Add(s);
                 if (result.Count >= 200)
@@ -400,7 +400,7 @@ internal static partial class Explain
     {
         for (JsObject? o = start; o is not null; o = o.Proto)
         {
-            if (o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            if (!o.IsDeferred(new PropertyKey(key)) && o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 return d.IsAccessor;
             }

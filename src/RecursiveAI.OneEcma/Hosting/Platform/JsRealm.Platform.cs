@@ -210,8 +210,11 @@ public sealed partial class JsRealm
 
         JsInterface iface = Run(() => new JsInterface(this, definition));
         _interfaces[definition.Brand] = iface;
+        Engine.AgentInternal.DeferredJournal?.Add(new DeferredUndo(null, default, this, definition.Brand));
         return iface;
     }
+
+    internal void ForgetInterface(JsBrand brand) => _interfaces.Remove(brand);
 
     /// <summary>The interface with this brand in this realm, or <see langword="null"/>.</summary>
     /// <param name="brand">The brand.</param>

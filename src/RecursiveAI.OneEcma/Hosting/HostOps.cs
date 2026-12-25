@@ -312,7 +312,7 @@ public sealed partial class ScriptEngine
                             continue;
                         }
 
-                        if (onlyEnumerable && (!t.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable))
+                        if (onlyEnumerable && (!t.PeekOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable))
                         {
                             continue;
                         }
@@ -534,7 +534,7 @@ public sealed partial class ScriptEngine
         switch (kind)
         {
             case OpKind.Get or OpKind.Set or OpKind.Has or OpKind.Delete or OpKind.DefineData or OpKind.DefineAccessor or OpKind.OwnKeys or OpKind.GetPrototypeOf:
-                return a.A.Ref is JsObject t && !Recorder.TryGetId(t, out _) && InAgent(t, static o => ValueCodec.IsPlain(o));
+                return a.A.Ref is JsObject t && !Recorder.TryGetId(t, out _) && InAgent(t, static o => o.MayDefer || ValueCodec.IsPlain(o));
             case OpKind.WriteBytes or OpKind.Detach:
                 return a.A.Ref is JsObject b && !Recorder.TryGetId(b, out _) && InAgent(b, static o => HostBuffers.IsHostMade(o));
             case OpKind.ToStr or OpKind.ToNum:
@@ -886,6 +886,12 @@ public sealed partial class ScriptEngine
             // Only types whose own-property lookup is the ordinary one and runs nothing.
             Type t = o.GetType();
             if (t != typeof(JsObject) && t != typeof(JsHostObject) && t != typeof(JsArray) && t != typeof(ObjectPrototypeObject))
+            {
+                return (false, default);
+            }
+
+            // Making a deferred value runs host code, which this promises not to do.
+            if (o.IsDeferred(key))
             {
                 return (false, default);
             }

@@ -20,7 +20,7 @@ internal enum PropFlags : byte
 }
 
 /// <summary>A getter/setter pair stored in the slot of an accessor property.</summary>
-internal sealed class AccessorPair
+internal class AccessorPair
 {
     internal JsObject? Getter;
     internal JsObject? Setter;

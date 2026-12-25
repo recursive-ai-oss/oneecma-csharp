@@ -121,6 +121,11 @@ A host function whose result is a buffer, typed array or DataView that already h
 
 Replay does not run host functions: it returns their recorded results, so their side effects do not happen again. Two things make the exception. A result that is not data (a function, a host object, a promise it made) cannot be copied, and an operand of a nested operation the log cannot carry (a function or wrapper the function made itself) cannot be rebuilt. For both, the replay runs the host function again, from the live host's code in `ScriptEngineOptions.Configure` (outcome 3, or 6 for a task). While it runs, each call it makes into the engine is matched with the next event of the log, performed for real with the host's own arguments, and its end checked; so a host function that builds a wrapper, installs it in a new realm and calls a callback with it replays in step. A host function that runs again must make the same calls in the same order as in the recording.
 
+### Deferred data properties
+
+The delegate of a property made with `JsRealm.DefineDeferredData` is part of the host's world, like a global factory: neither the definition
+nor anything the delegate asks of the engine is an event. A replay runs it again at the read that needs the value.
+
 ### Platform members
 
 The members of platform objects are recorded like host functions, and a replay runs them again instead of using the recorded answer, because what they read lives in the host (the DOM a script has been changing), which a replay rebuilds only by running the same members in the same order:

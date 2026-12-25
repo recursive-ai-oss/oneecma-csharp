@@ -262,7 +262,7 @@ internal sealed class ProxyObject : JsObject
             throw Violation("getOwnPropertyDescriptor", "trap returned neither object nor undefined for property '" + KeyName(key) + "'");
         }
 
-        bool hasTarget = target.GetOwnProperty(key, out PropertyDescriptor targetDesc);
+        bool hasTarget = target.PeekForInvariant(key, out PropertyDescriptor targetDesc);
         if (trapResult.IsUndefined)
         {
             desc = default;
@@ -325,7 +325,7 @@ internal sealed class ProxyObject : JsObject
             return false;
         }
 
-        bool hasTarget = target.GetOwnProperty(key, out PropertyDescriptor targetDesc);
+        bool hasTarget = target.PeekForInvariant(key, out PropertyDescriptor targetDesc);
         bool extensibleTarget = target.IsExtensibleOp();
         bool settingConfigFalse = desc.HasConfigurable && !desc.Configurable;
         if (!hasTarget)
@@ -372,7 +372,7 @@ internal sealed class ProxyObject : JsObject
         }
 
         bool result = Ops.ToBoolean(Ops.Call(trap, JsValue.FromObject(handler), [JsValue.FromObject(target), KeyValue(key)]));
-        if (!result && target.GetOwnProperty(key, out PropertyDescriptor td))
+        if (!result && target.PeekOwnProperty(key, out PropertyDescriptor td))
         {
             if (!td.Configurable)
             {
@@ -399,7 +399,7 @@ internal sealed class ProxyObject : JsObject
         }
 
         JsValue v = Ops.Call(trap, JsValue.FromObject(handler), [JsValue.FromObject(target), KeyValue(key), receiver]);
-        if (target.GetOwnProperty(key, out PropertyDescriptor td) && !td.Configurable)
+        if (target.PeekForInvariant(key, out PropertyDescriptor td) && !td.Configurable)
         {
             if (td.IsData && !td.Writable && !Ops.SameValue(v, td.Value))
             {
@@ -432,7 +432,7 @@ internal sealed class ProxyObject : JsObject
             return false;
         }
 
-        if (target.GetOwnProperty(key, out PropertyDescriptor td) && !td.Configurable)
+        if (target.PeekForInvariant(key, out PropertyDescriptor td) && !td.Configurable)
         {
             if (td.IsData && !td.Writable && !Ops.SameValue(value, td.Value))
             {
@@ -463,7 +463,7 @@ internal sealed class ProxyObject : JsObject
             return false;
         }
 
-        if (!target.GetOwnProperty(key, out PropertyDescriptor td))
+        if (!target.PeekOwnProperty(key, out PropertyDescriptor td))
         {
             return true;
         }
@@ -529,7 +529,7 @@ internal sealed class ProxyObject : JsObject
         foreach (PropertyKey k in targetKeys)
         {
             Agent.Current.Tick();
-            if (target.GetOwnProperty(k, out PropertyDescriptor d) && !d.Configurable)
+            if (target.PeekOwnProperty(k, out PropertyDescriptor d) && !d.Configurable)
             {
                 nonconfigurable.Add(k);
             }

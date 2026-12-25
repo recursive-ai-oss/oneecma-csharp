@@ -112,7 +112,7 @@ internal sealed class ForInState
                     return true;
                 }
 
-                if (!_current.GetOwnProperty(k, out PropertyDescriptor d))
+                if (!_current.PeekOwnProperty(k, out PropertyDescriptor d))
                 {
                     (_vanished ??= []).Add(s);
                     continue;

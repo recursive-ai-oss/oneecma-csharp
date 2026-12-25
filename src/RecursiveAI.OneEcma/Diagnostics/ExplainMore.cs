@@ -32,7 +32,7 @@ internal static partial class Explain
             o.OwnKeys(keys);
             foreach (PropertyKey k in keys)
             {
-                if (k.String is { } s && !k.TryGetIndex(out _) && seen.Add(s) && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor)
+                if (k.String is { } s && !k.TryGetIndex(out _) && seen.Add(s) && !o.IsDeferred(k) && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor)
                 {
                     result.Add((s, d.Value));
                     if (result.Count >= 600)

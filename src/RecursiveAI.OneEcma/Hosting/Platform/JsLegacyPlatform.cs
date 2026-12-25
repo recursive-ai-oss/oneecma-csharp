@@ -263,7 +263,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
     /// </summary>
     private NameSight LookFirst(string name)
     {
-        if (base.GetOwnProperty(name, out _))
+        if (IsDeferred(name) || base.GetOwnProperty(name, out _))
         {
             return NameSight.Hidden;
         }
@@ -287,7 +287,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
                 return NameSight.Unknown;
             }
 
-            if (p.GetOwnProperty(name, out _))
+            if (p.PeekOwnProperty(name, out _))
             {
                 return NameSight.Hidden;
             }
@@ -314,7 +314,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
     /// <summary>The named property visibility algorithm (3.9.7), for a name already known to be supported.</summary>
     private bool NamedVisible(string name)
     {
-        if (base.GetOwnProperty(name, out _))
+        if (IsDeferred(name) || base.GetOwnProperty(name, out _))
         {
             return false;
         }
@@ -396,7 +396,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
             // Proxies, window proxies and the objects with named properties all override [[Get]]; the rest answer for themselves.
             if (!p.OverridesGet)
             {
-                if (p.GetOwnProperty(name, out _))
+                if (p.PeekOwnProperty(name, out _))
                 {
                     return true;
                 }
@@ -422,7 +422,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
                     return true;
                 }
             }
-            else if (p.GetOwnProperty(name, out _))
+            else if (p.PeekOwnProperty(name, out _))
             {
                 return true;
             }
@@ -465,7 +465,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
     private static bool Bills(Agent agent) => agent is { Diagnosing: false, Observing: 0 };
 
-    private bool HasOrdinaryOwn(string name) => base.GetOwnProperty(name, out _);
+    private bool HasOrdinaryOwn(string name) => IsDeferred(name) || base.GetOwnProperty(name, out _);
 
     /// <summary>LegacyPlatformObjectGetOwnProperty (3.9.7).</summary>
     private bool LegacyGetOwn(PropertyKey key, bool ignoreNamed, out PropertyDescriptor desc)
@@ -628,7 +628,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
             if (_named && !_global && !(Interface?.IsUnforgeableName(s) ?? false))
             {
                 bool creating = !SupportedName(s);
-                if (_override || !base.GetOwnProperty(key, out _))
+                if (_override || !(IsDeferred(key) || base.GetOwnProperty(key, out _)))
                 {
                     if (!creating && !Handler.HasNamedSetter)
                     {
@@ -773,7 +773,7 @@ internal sealed class JsNamedPropertiesObject : JsObject
 
     private bool Visible(JsHostObject self, string name)
     {
-        if (self.GetOwnProperty(name, out _))
+        if (self.PeekOwnProperty(name, out _))
         {
             return false;
         }
