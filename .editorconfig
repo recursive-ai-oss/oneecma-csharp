@@ -26,3 +26,9 @@ dotnet_sort_system_directives_first = true
 dotnet_diagnostic.CA1305.severity = none
 dotnet_diagnostic.CA1307.severity = none
 dotnet_diagnostic.CA1308.severity = none
+
+# JsValue's two fields are not readonly, because the compiled tier sets them one by one (Jit/Translator.cs). Every instance member
+# is marked readonly instead; one without it would make the compiler copy a value held in a readonly field, or passed with `in`,
+# before each use.
+[src/RecursiveAI.OneEcma/{Runtime/JsValue.cs,Hosting/JsValue.Hosting.cs}]
+dotnet_diagnostic.IDE0251.severity = error

@@ -58,6 +58,18 @@ internal sealed class Analysis
 
     internal bool LiveIn(int pc, int local) => (_liveIn[pc][local >> 6] & (1UL << local)) != 0;
 
+    internal static bool IsCompare(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge;
+
+    /// <summary>Where control goes from a reachable instruction inside the function: its jump target or -1, and whether the next one follows.</summary>
+    internal void Next(int pc, out int jump, out bool falls)
+    {
+        Instr ins = Ops[pc];
+        falls = !(Leaves(ins.Op) || ins.Op is Op.Return or Op.ReturnUndef or Op.Jmp or Op.JmpBack);
+        // A handler is entered by the interpreter, never by a jump.
+        jump = ins.Op is Op.Jmp or Op.JmpBack or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
+            or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.ForInNext or Op.IterNext ? ins.A : -1;
+    }
+
     /// <summary>The instruction an interpreter shortcut replaced: the shortcuts keep the operands the plain form reads and leave the rest of the sequence in place.</summary>
     private static Op Plain(Op op) => op switch
     {

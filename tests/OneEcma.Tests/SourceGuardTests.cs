@@ -62,6 +62,41 @@ public class SourceGuardTests
         Assert.Empty(hits);
     }
 
+    // The compiled tier sets the two fields of a value through the address of an array element, which the runtime bounds-checks.
+    // These three methods of the translator are the only code that takes such an address.
+    [Fact]
+    public void OnlyTheTranslatorTakesTheAddressOfAnArrayElement()
+    {
+        string dir = Path.Combine(RepoPaths.Root, "src", "RecursiveAI.OneEcma");
+        var method = new Regex(@"^    (?:private|internal) [\w<>\[\]?, ]+ (\w+)\(");
+        var hits = new List<string>();
+        foreach (string file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
+        {
+            if (file.Contains("/obj/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string within = "";
+            foreach (string line in File.ReadAllLines(file))
+            {
+                within = method.Match(line) is { Success: true } m ? m.Groups[1].Value : within;
+                if (line.Contains("OpCodes.Ldelema", StringComparison.Ordinal))
+                {
+                    hits.Add(Path.GetRelativePath(dir, file).Replace('\\', '/') + ": " + within + ": " + line.Trim());
+                }
+            }
+        }
+
+        Assert.Equal(
+            [
+                "Jit/Translator.cs: StoreInElement: _il.Emit(OpCodes.Ldelema, typeof(JsValue));",
+                "Jit/Translator.cs: LoadElement: _il.Emit(OpCodes.Ldelema, typeof(JsValue));",
+                "Jit/Translator.cs: Instruction: _il.Emit(OpCodes.Ldelema, typeof(JsValue));",
+            ],
+            hits);
+    }
+
     [Fact]
     public void EngineHasNoPackageReferences()
     {

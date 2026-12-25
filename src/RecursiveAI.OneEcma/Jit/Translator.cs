@@ -6,8 +6,9 @@ namespace RecursiveAI.OneEcma.Jit;
 
 /// <summary>
 /// Translates one function's bytecode to IL. The operand stack and the locals live in IL locals (numbers unboxed); the frame is
-/// written only where the interpreter or something called out needs it, and at every exit back to the interpreter. The IL is
-/// verifiable: no pointers, no by-reference tricks, every array access bounds checked.
+/// written only where the interpreter or something called out needs it, and at every exit back to the interpreter. The IL
+/// uses no pointers and every array access is bounds checked; what C# could not say is that it sets the fields of a JsValue one by one
+/// (see "small operations written in place"), in locals and through the bounds-checked address of an array element.
 /// </summary>
 [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
 internal sealed class Translator
@@ -18,35 +19,83 @@ internal sealed class Translator
     private static readonly FieldInfo FrameSp = typeof(Frame).GetField("Sp", Members)!;
     private static readonly FieldInfo FrameStack = typeof(Frame).GetField("Stack", Members)!;
     private static readonly FieldInfo FrameCode = typeof(Frame).GetField("Code", Members)!;
+    private static readonly FieldInfo FrameEnv = typeof(Frame).GetField("Env", Members)!;
+    private static readonly FieldInfo EnvParent = typeof(Env).GetField("Parent", Members)!;
+    private static readonly FieldInfo EnvSlots = typeof(Env).GetField("Slots", Members)!;
+    private static readonly FieldInfo CodeConsts = typeof(FunctionCode).GetField("Consts", Members)!;
+    private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
+    private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
+    private static readonly FieldInfo ExitMarker = typeof(Vm.Jit).GetField("ExitMarker", Members)!;
 
     private readonly FunctionCode _code;
     private readonly Analysis _a;
-    private readonly ILGenerator _il;
+    private readonly Emitter _il;
+
+    // The instructions this method holds, [_from, _to): all of them, or one range of a function made of several methods (SplitCode).
+    private readonly SplitPlan? _plan;
+    private readonly int _from;
+    private readonly int _to;
+
+    // A range has only the locals its instructions use; what else is live stays in the frame. Those it writes go back there.
+    private readonly bool[] _used;
+    private readonly bool[] _written;
+
+    // Jumps out of the range, by target: each leaves at a stub after the code (Crossings).
+    private readonly Dictionary<int, Label> _crossings = [];
     private readonly LocalBuilder _st;
     private readonly LocalBuilder _fc;
-    private readonly LocalBuilder[] _locals;
+    private readonly LocalBuilder?[] _locals;
     private readonly LocalBuilder?[] _numbers;
     private readonly LocalBuilder?[] _values;
     private readonly Label[] _labels;
     private readonly Label _exit;
 
-    private Translator(FunctionCode code, Analysis a, ILGenerator il)
+    // For the small operations written in place: the slot being stored to, and the payload of a boolean.
+    private readonly LocalBuilder _slot;
+    private readonly LocalBuilder _payload;
+
+    // Operands whose value is known here, as the payload of a value without a reference; numbers already boxed by Ready.
+    private readonly ulong?[] _known;
+    private readonly bool[] _ready;
+
+    // Whether stores and constants are written in place, or as calls the JIT inlines (see "small operations written in place").
+    private readonly bool _inPlace;
+
+    /// <summary>
+    /// The bytecode length from which they are written in place, where the JIT starts to refuse inlining. In every function they took 0.7%
+    /// fewer instructions on warm React, Vue and Preact page scripts, but more IL to compile: 7% more instructions on Vue's first run.
+    /// </summary>
+    private const int InPlaceFrom = 300;
+
+    private Translator(FunctionCode code, Analysis a, Emitter il, SplitPlan? plan, int range)
     {
         _code = code;
         _a = a;
         _il = il;
+        _plan = plan;
+        _from = plan is null ? 0 : plan.Starts[range];
+        _to = plan is null || range + 1 == plan.Starts.Length ? a.Ops.Length : plan.Starts[range + 1];
+        _used = new bool[a.Locals.Length];
+        _written = new bool[a.Locals.Length];
+        FindLocals();
         _st = il.DeclareLocal(typeof(JsValue[]));
         _fc = il.DeclareLocal(typeof(FunctionCode));
-        _locals = new LocalBuilder[a.Locals.Length];
+        _slot = il.DeclareLocal(typeof(JsValue).MakeByRefType());
+        _payload = il.DeclareLocal(typeof(ulong));
+        _known = new ulong?[code.StackSize + 2];
+        _ready = new bool[code.StackSize + 2];
+        _inPlace = a.Ops.Length >= InPlaceFrom;
+        il.LimitsLocals = _inPlace;
+        _locals = new LocalBuilder?[a.Locals.Length];
         for (int i = 0; i < _locals.Length; i++)
         {
-            _locals[i] = il.DeclareLocal(a.Locals[i] == Kind.Number ? typeof(double) : typeof(JsValue));
+            _locals[i] = _used[i] ? il.DeclareLocal(a.Locals[i] == Kind.Number ? typeof(double) : typeof(JsValue)) : null;
         }
 
         _numbers = new LocalBuilder?[code.StackSize + 2];
         _values = new LocalBuilder?[code.StackSize + 2];
         _labels = new Label[a.Ops.Length];
-        for (int i = 0; i < _labels.Length; i++)
+        for (int i = _from; i < _to; i++)
         {
             _labels[i] = il.DefineLabel();
         }
@@ -54,19 +103,107 @@ internal sealed class Translator
         _exit = il.DefineLabel();
     }
 
-    /// <summary>The compiled form of <paramref name="code"/>.</summary>
+    /// <summary>
+    /// The compiled form of <paramref name="code"/>: one method, or several when one would be over the JIT's limits, whose ranges are then
+    /// still to be compiled (<see cref="SplitCode.CompileWarm"/>).
+    /// </summary>
     internal static CompiledCode Translate(FunctionCode code, Analysis a)
     {
-        string name = "js:" + code.Name;
+        int[] bytes = new int[a.Ops.Length];
+        int[] references = new int[a.Ops.Length];
+        int[] locals = new int[a.Ops.Length];
+
+        // A function long enough to need cutting is counted first and written once it is known in which form.
+        if ((a.Ops.Length < CountFrom || Fits(code, a, null, 0, bytes, references, locals))
+            && Translate(code, a, null, 0, bytes, references, locals) is { } whole)
+        {
+            return whole;
+        }
+
+        for (double scale = 1; ; scale *= 0.85)
+        {
+            SplitPlan plan = SplitPlan.Of(a, bytes, references, locals, scale);
+            bool fits = true;
+            for (int range = 0; range < plan.Starts.Length && fits && plan.NearLimits; range++)
+            {
+                fits = Fits(code, a, plan, range, null, null, null);
+            }
+
+            // The last word is for a function no cut helps: its largest ranges run unoptimized, as all of it did.
+            if (fits || scale < 0.1)
+            {
+                return new SplitCode(code, a, plan).Run;
+            }
+        }
+    }
+
+    /// <summary>Shorter functions are far from the limits.</summary>
+    private const int CountFrom = 300;
+
+    /// <summary>Whether the JIT optimizes this method; writes nothing.</summary>
+    private static bool Fits(FunctionCode code, Analysis a, SplitPlan? plan, int range, int[]? bytes, int[]? references, int[]? locals)
+    {
+        var il = new Emitter(null);
+        new Translator(code, a, il, plan, range).Body(bytes, references, locals);
+        return il.JitOptimizes;
+    }
+
+    /// <summary>One range of a function made of several methods.</summary>
+    internal static CompiledCode Translate(FunctionCode code, Analysis a, SplitPlan plan, int range) => Translate(code, a, plan, range, null, null, null)!;
+
+    /// <summary>The method, or null when it is a whole function the JIT would not optimize.</summary>
+    private static CompiledCode? Translate(FunctionCode code, Analysis a, SplitPlan? plan, int range, int[]? bytes, int[]? references, int[]? locals)
+    {
+        string name = "js:" + code.Name + (plan is null ? "" : "[" + (range + 1) + "/" + plan.Starts.Length + "]");
         Profiling.UniqueName(ref name);
         var method = new DynamicMethod(name, typeof(JsValue), [typeof(object), typeof(Agent), typeof(Frame), typeof(int)], typeof(Translator).Module, skipVisibility: true);
-        new Translator(code, a, method.GetILGenerator()).Body();
+        var il = new Emitter(method.GetILGenerator());
+        new Translator(code, a, il, plan, range).Body(bytes, references, locals);
+        if (plan is null && !il.JitOptimizes)
+        {
+            return null;
+        }
+
         // Closed over an unused first argument: a delegate to a static method without one goes through a thunk that shifts
         // the arguments on every call.
         return method.CreateDelegate<CompiledCode>(null);
     }
 
-    private void Body()
+    /// <summary>The locals the instructions of this method use, and those they write. The method of a whole function holds them all.</summary>
+    private void FindLocals()
+    {
+        if (_plan is null)
+        {
+            Array.Fill(_used, true);
+            Array.Fill(_written, true);
+            return;
+        }
+
+        for (int pc = _from; pc < _to; pc++)
+        {
+            Instr ins = _a.Ops[pc];
+            if (_a.Stack[pc] is null)
+            {
+                continue;
+            }
+
+            if (ins.Op is Op.LoadLocal or Op.LoadLocalChecked)
+            {
+                _used[ins.A] = true;
+            }
+            else if (ins.Op is Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal)
+            {
+                _used[ins.A] = _written[ins.A] = true;
+            }
+            else if (ins.Op == Op.InitLocalTdz)
+            {
+                Array.Fill(_used, true, ins.A, ins.B);
+                Array.Fill(_written, true, ins.A, ins.B);
+            }
+        }
+    }
+
+    private void Body(int[]? bytes, int[]? references, int[]? locals)
     {
         // A negative entry runs nothing and reads no frame: calling it makes the runtime compile the method.
         Label run = _il.DefineLabel();
@@ -86,7 +223,7 @@ internal sealed class Translator
 
         // A call enters at the start, with a frame whose locals are all undefined, which is what the method's own locals hold
         // to begin with: nothing is read from the frame. A loop that begins the function is entered with what it has stored.
-        if (!_a.LoopHeaders.Contains(0))
+        if (_from == 0 && !_a.LoopHeaders.Contains(0))
         {
             _il.Emit(OpCodes.Ldarg_3);
             _il.Emit(OpCodes.Brfalse, _labels[0]);
@@ -94,32 +231,110 @@ internal sealed class Translator
 
         Entries();
 
-        for (int pc = 0; pc < _a.Ops.Length; pc++)
+        for (int pc = _from; pc < _to; pc++)
         {
             if (_a.Stack[pc] is { } stack)
             {
+                int first = pc;
+                int offset = _il.Offset;
+                int before = _il.References;
+                int localsBefore = _il.JitLocals;
                 _il.MarkLabel(_labels[pc]);
+                if (pc == _from || _a.IsTarget[pc])
+                {
+                    Array.Clear(_known);
+                }
+
                 pc = Instruction(pc, stack);
+                Array.Clear(_ready);
+                if (bytes is not null)
+                {
+                    bytes[first] = _il.Offset - offset;
+                    references![first] = _il.References - before;
+                    locals![first] = _il.JitLocals - localsBefore;
+                }
             }
         }
 
-        // The common exit: the operands, position and stack pointer are already in the frame.
+        Crossings();
+
+        // The common exit: the operands, position and stack pointer are already in the frame. So is a pinned local, since it was
+        // stored, and this method may hold nothing of it: a range entered in the middle does not take over one that only a handler
+        // still reads (Needed), and would overwrite it here.
         _il.MarkLabel(_exit);
         for (int i = 0; i < _locals.Length; i++)
         {
-            _il.Emit(OpCodes.Ldloc, _st);
-            Int(i);
-            _il.Emit(OpCodes.Ldloc, _locals[i]);
-            if (_a.Locals[i] == Kind.Number)
+            if (_written[i] && !_a.Pinned[i])
             {
-                Call(nameof(Vm.Jit.Box));
+                _il.Emit(OpCodes.Ldloc, _st);
+                Int(i);
+                _il.Emit(OpCodes.Ldloc, _locals[i]!);
+                Call(_a.Locals[i] == Kind.Number ? nameof(Vm.Jit.StoreNumberCold) : nameof(Vm.Jit.StoreCold));
             }
-
-            Call(nameof(Vm.Jit.Store));
         }
 
         Call(nameof(Vm.Jit.Exit));
         _il.Emit(OpCodes.Ret);
+    }
+
+    private void StoreInFrame(int local)
+    {
+        FrameSlot(local);
+        StoreInElement(_locals[local]!, _a.Locals[local], null);
+    }
+
+    private void LoadFromFrame(int local)
+    {
+        FrameValue(local);
+        if (_a.Locals[local] == Kind.Number)
+        {
+            Call(nameof(Vm.Jit.NumberOrZero));
+        }
+
+        _il.Emit(OpCodes.Stloc, _locals[local]!);
+    }
+
+    /// <summary>Where a jump to <paramref name="pc"/> goes: the instruction itself, or the stub that leaves this range for the one that has it.</summary>
+    private Label To(int pc)
+    {
+        if (pc >= _from && pc < _to)
+        {
+            return _labels[pc];
+        }
+
+        if (!_crossings.TryGetValue(pc, out Label stub))
+        {
+            stub = _il.DefineLabel();
+            _crossings.Add(pc, stub);
+        }
+
+        return stub;
+    }
+
+    /// <summary>
+    /// The jumps out of this range. The operands already have the kinds the target expects. Of the locals the frame lacks only what
+    /// this range writes and the target may still read: one not written on the way here was live at the entry too, and taken over there.
+    /// </summary>
+    private void Crossings()
+    {
+        foreach ((int target, Label stub) in _crossings)
+        {
+            _il.MarkLabel(stub);
+            Kind[] stack = _a.Stack[target]!;
+            Spill(stack, 0, stack.Length);
+            for (int i = 0; i < _locals.Length; i++)
+            {
+                if (_written[i] && !_a.Pinned[i] && _a.LiveIn(target, i))
+                {
+                    StoreInFrame(i);
+                }
+            }
+
+            Position(target);
+            StackPointer(stack.Length);
+            Call(nameof(Vm.Jit.Continue));
+            _il.Emit(OpCodes.Ret);
+        }
     }
 
     /// <summary>
@@ -138,6 +353,19 @@ internal sealed class Translator
             }
         }
 
+        if (_plan is not null)
+        {
+            for (int pc = _from; pc < _to; pc++)
+            {
+                if (_plan.IsCrossed[pc])
+                {
+                    entries.Add(pc);
+                }
+            }
+
+            entries.RemoveAll(pc => pc < _from || pc >= _to);
+        }
+
         entries.Sort();
         int distinct = 1;
         for (int i = 1; i < entries.Count; i++)
@@ -148,61 +376,106 @@ internal sealed class Translator
             }
         }
 
+        if (entries.Count == 0)
+        {
+            Call(nameof(Vm.Jit.Exit));
+            _il.Emit(OpCodes.Ret);
+            return;
+        }
+
         entries.RemoveRange(distinct, entries.Count - distinct);
 
-        // One stub per entry takes over its operands; they share the code that takes over the locals.
-        var stubs = new Label[_a.Ops.Length];
+        // One stub per entry takes over its operands. The entries that need the same locals share the code that takes them over: for a
+        // whole function that is every entry and every local; an entry another range jumps to takes only what is still needed there.
+        var stubs = new Label[_to - _from];
         Label none = _il.DefineLabel();
-        Label locals = _il.DefineLabel();
         LocalBuilder target = _il.DeclareLocal(typeof(int));
-        for (int pc = 0; pc < stubs.Length; pc++)
+        for (int pc = _from; pc < _to; pc++)
         {
-            stubs[pc] = entries.BinarySearch(pc) >= 0 ? _il.DefineLabel() : none;
+            stubs[pc - _from] = entries.BinarySearch(pc) >= 0 ? _il.DefineLabel() : none;
         }
 
         _il.Emit(OpCodes.Ldarg_3);
+        if (_from > 0)
+        {
+            Int(_from);
+            _il.Emit(OpCodes.Sub);
+        }
+
         _il.Emit(OpCodes.Switch, stubs);
         _il.MarkLabel(none);
         Call(nameof(Vm.Jit.Exit));
         _il.Emit(OpCodes.Ret);
 
-        var targets = new List<Label>(entries.Count);
+        var groups = new List<(bool[] Locals, Label Label, List<Label> Targets)>();
         foreach (int pc in entries)
         {
-            _il.MarkLabel(stubs[pc]);
+            _il.MarkLabel(stubs[pc - _from]);
             Kind[] stack = _a.Stack[pc]!;
             for (int d = 0; d < stack.Length; d++)
             {
                 Reload(d, stack[d]);
             }
 
-            Int(targets.Count);
-            _il.Emit(OpCodes.Stloc, target);
-            _il.Emit(OpCodes.Br, locals);
-            targets.Add(_labels[pc]);
-        }
-
-        _il.MarkLabel(locals);
-        for (int i = 0; i < _locals.Length; i++)
-        {
-            FrameValue(i);
-            if (_a.Locals[i] == Kind.Number)
+            bool[] needed = Needed(pc);
+            int g = groups.FindIndex(x => x.Locals.AsSpan().SequenceEqual(needed));
+            if (g < 0)
             {
-                Call(nameof(Vm.Jit.NumberOrZero));
+                g = groups.Count;
+                groups.Add((needed, _il.DefineLabel(), []));
             }
 
-            _il.Emit(OpCodes.Stloc, _locals[i]);
+            Int(groups[g].Targets.Count);
+            _il.Emit(OpCodes.Stloc, target);
+            _il.Emit(OpCodes.Br, groups[g].Label);
+            groups[g].Targets.Add(_labels[pc]);
         }
 
-        _il.Emit(OpCodes.Ldloc, target);
-        _il.Emit(OpCodes.Switch, [.. targets]);
-        Call(nameof(Vm.Jit.Exit));
-        _il.Emit(OpCodes.Ret);
+        foreach ((bool[] locals, Label label, List<Label> targets) in groups)
+        {
+            _il.MarkLabel(label);
+            for (int i = 0; i < _locals.Length; i++)
+            {
+                if (locals[i])
+                {
+                    LoadFromFrame(i);
+                }
+            }
+
+            if (targets.Count == 1)
+            {
+                _il.Emit(OpCodes.Br, targets[0]);
+                continue;
+            }
+
+            _il.Emit(OpCodes.Ldloc, target);
+            _il.Emit(OpCodes.Switch, [.. targets]);
+            Call(nameof(Vm.Jit.Exit));
+            _il.Emit(OpCodes.Ret);
+        }
+    }
+
+    /// <summary>The locals an entry takes over from the frame.</summary>
+    private bool[] Needed(int pc)
+    {
+        if (_plan is null || !_plan.IsCrossed[pc])
+        {
+            return _used;
+        }
+
+        var needed = new bool[_used.Length];
+        for (int i = 0; i < needed.Length; i++)
+        {
+            needed[i] = _used[i] && _a.LiveIn(pc, i);
+        }
+
+        return needed;
     }
 
     /// <summary>Reads operand <paramref name="d"/> from the frame.</summary>
     private void Reload(int d, Kind kind)
     {
+        _known[d] = null;
         FrameValue(_code.NumLocals + d);
         if (kind == Kind.Number)
         {
@@ -220,10 +493,7 @@ internal sealed class Translator
     {
         if (_a.Pinned[local])
         {
-            _il.Emit(OpCodes.Ldloc, _st);
-            Int(local);
-            _il.Emit(OpCodes.Ldloc, _locals[local]);
-            Call(nameof(Vm.Jit.Store));
+            StoreInFrame(local);
         }
     }
 
@@ -242,14 +512,265 @@ internal sealed class Translator
 
     private void LoadNumber(int d) => _il.Emit(OpCodes.Ldloc, NumberAt(d));
 
-    private void StoreNumber(int d) => _il.Emit(OpCodes.Stloc, NumberAt(d));
+    private void StoreNumber(int d)
+    {
+        _known[d] = null;
+        _il.Emit(OpCodes.Stloc, NumberAt(d));
+    }
 
-    private void StoreValue(int d) => _il.Emit(OpCodes.Stloc, ValueAt(d));
+    private void StoreValue(int d)
+    {
+        _known[d] = null;
+        _il.Emit(OpCodes.Stloc, ValueAt(d));
+    }
+
+    // ---- small operations written in place ----
+    // The JIT inlines nothing more into a method once it holds 921 locals (0.9 * JitMaxLocalsToTrack: dotnet/runtime v10.0.0
+    // src/coreclr/jit/compiler.hpp:2327, fginline.cpp:1132), and its importer and every inlined helper add some: past about 430
+    // bytecode instructions the helpers below stayed calls. Written here they add none. They set the two fields of a JsValue, which
+    // are not readonly for this reason (Runtime/JsValue.cs). In a short function the JIT inlines all of them, so
+    // stores, constants and boxes can stay calls there (_inPlace), at about half the IL.
+
+    /// <summary>The value without a reference that has payload <paramref name="bits"/>, into <paramref name="to"/>.</summary>
+    private void Constant(LocalBuilder to, ulong bits)
+    {
+        if (!_inPlace && (bits == 0 || bits == JsValue.Null.Bits))
+        {
+            Call(bits == 0 ? nameof(Vm.Jit.Undefined) : nameof(Vm.Jit.Null));
+            _il.Emit(OpCodes.Stloc, to);
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldloca, to);
+        if (bits == 0)
+        {
+            _il.Emit(OpCodes.Initobj, typeof(JsValue));
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldc_I8, (long)bits);
+        NoReference(to);
+    }
+
+    private void StoreConstant(int d, JsValue v)
+    {
+        Constant(ValueAt(d), v.Bits);
+        _known[d] = v.Bits;
+    }
+
+    /// <summary>With a bool on the IL stack: makes it operand <paramref name="d"/>.</summary>
+    private void StoreBoolean(int d)
+    {
+        _known[d] = null;
+        if (!_inPlace)
+        {
+            Call(nameof(Vm.Jit.Boolean));
+            _il.Emit(OpCodes.Stloc, ValueAt(d));
+            return;
+        }
+
+        _il.Emit(OpCodes.Conv_U8);
+        _il.Emit(OpCodes.Ldc_I8, (long)JsValue.FromBoolean(false).Bits);
+        _il.Emit(OpCodes.Add);
+        _il.Emit(OpCodes.Stloc, _payload);
+        _il.Emit(OpCodes.Ldloca, ValueAt(d));
+        _il.Emit(OpCodes.Ldloc, _payload);
+        NoReference(ValueAt(d));
+    }
+
+    /// <summary>With the address of <paramref name="to"/> and a payload on the IL stack: makes it the value without a reference that has it.</summary>
+    private void NoReference(LocalBuilder to)
+    {
+        _il.Emit(OpCodes.Stfld, ValueBits);
+        _il.Emit(OpCodes.Ldloca, to);
+        _il.Emit(OpCodes.Ldnull);
+        _il.Emit(OpCodes.Stfld, ValueRef);
+    }
+
+    /// <summary>The number in <paramref name="from"/> as a value.</summary>
+    private void Box(LocalBuilder to, LocalBuilder from)
+    {
+        if (!_inPlace)
+        {
+            _il.Emit(OpCodes.Ldloc, from);
+            Call(nameof(Vm.Jit.Box));
+            _il.Emit(OpCodes.Stloc, to);
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldloca, to);
+        _il.Emit(OpCodes.Ldloc, from);
+        Call(nameof(Vm.Jit.NumberBits));
+        NoReference(to);
+    }
+
+    /// <summary>Boxes operand <paramref name="d"/>, a number, into its value local; what is known of it stays.</summary>
+    private void BoxOperand(int d)
+    {
+        if (_inPlace && _known[d] is { } bits)
+        {
+            Constant(ValueAt(d), bits);
+        }
+        else
+        {
+            Box(ValueAt(d), NumberAt(d));
+        }
+    }
+
+    /// <summary>
+    /// Boxes the top <paramref name="count"/> operands that are numbers, before anything is on the IL stack (a store to a local whose
+    /// address is taken makes the JIT copy what is there). <see cref="LoadValue"/> then only loads them, until the instruction ends.
+    /// </summary>
+    private void Ready(Kind[] s, int count)
+    {
+        for (int d = s.Length - count; d < s.Length; d++)
+        {
+            if (s[d] == Kind.Number)
+            {
+                BoxOperand(d);
+                _ready[d] = true;
+            }
+        }
+    }
+
+    /// <summary>Pushes the frame's slots and the number of one.</summary>
+    private void FrameSlot(int slot)
+    {
+        _il.Emit(OpCodes.Ldloc, _st);
+        Int(slot);
+    }
+
+    /// <summary>
+    /// With slots and the number of one on the IL stack: stores <paramref name="from"/> there, or the value that is known to be in it. As in
+    /// <see cref="JsValue.Copy"/> a value without a reference is written without the write barrier. The two fields are written
+    /// through the slot's address, with the array's bounds checked: storing the value as a whole (<c>stelem</c>) needs no address, and
+    /// cost 2 to 4% more instructions on React, Vue and Preact page scripts.
+    /// </summary>
+    private void StoreInElement(LocalBuilder from, Kind kind, ulong? known)
+    {
+        if (!_inPlace)
+        {
+            _il.Emit(OpCodes.Ldloc, from);
+            if (kind == Kind.Number)
+            {
+                Call(nameof(Vm.Jit.Box));
+            }
+
+            Call(nameof(Vm.Jit.Store));
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldelema, typeof(JsValue));
+        _il.Emit(OpCodes.Stloc, _slot);
+        _il.Emit(OpCodes.Ldloc, _slot);
+        if (known is { } bits)
+        {
+            _il.Emit(OpCodes.Ldc_I8, (long)bits);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldloc, from);
+            if (kind == Kind.Number)
+            {
+                Call(nameof(Vm.Jit.NumberBits));
+            }
+            else
+            {
+                _il.Emit(OpCodes.Ldfld, ValueBits);
+            }
+        }
+
+        _il.Emit(OpCodes.Stfld, ValueBits);
+        Label done = default;
+        if (known is null && kind == Kind.Any)
+        {
+            Label none = _il.DefineLabel();
+            done = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, from);
+            _il.Emit(OpCodes.Ldfld, ValueRef);
+            _il.Emit(OpCodes.Brfalse, none);
+            _il.Emit(OpCodes.Ldloc, _slot);
+            _il.Emit(OpCodes.Ldloc, from);
+            _il.Emit(OpCodes.Ldfld, ValueRef);
+            _il.Emit(OpCodes.Stfld, ValueRef);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(none);
+        }
+
+        _il.Emit(OpCodes.Ldloc, _slot);
+        _il.Emit(OpCodes.Ldnull);
+        _il.Emit(OpCodes.Stfld, ValueRef);
+        if (known is null && kind == Kind.Any)
+        {
+            _il.MarkLabel(done);
+        }
+    }
+
+    /// <summary>With slots and the number of one on the IL stack: makes its value operand <paramref name="d"/>, field by field as it is stored.</summary>
+    private void LoadElement(int d)
+    {
+        LocalBuilder to = ValueAt(d);
+        _known[d] = null;
+        if (!_inPlace)
+        {
+            _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+            _il.Emit(OpCodes.Stloc, to);
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldelema, typeof(JsValue));
+        _il.Emit(OpCodes.Stloc, _slot);
+        _il.Emit(OpCodes.Ldloca, to);
+        _il.Emit(OpCodes.Ldloc, _slot);
+        _il.Emit(OpCodes.Ldfld, ValueRef);
+        _il.Emit(OpCodes.Stfld, ValueRef);
+        _il.Emit(OpCodes.Ldloca, to);
+        _il.Emit(OpCodes.Ldloc, _slot);
+        _il.Emit(OpCodes.Ldfld, ValueBits);
+        _il.Emit(OpCodes.Stfld, ValueBits);
+    }
+
+    /// <summary>Stores operand <paramref name="d"/> in the slot whose array and number are on the IL stack.</summary>
+    private void StoreOperand(int d, Kind kind) => StoreInElement(kind == Kind.Number ? NumberAt(d) : ValueAt(d), kind, _known[d]);
+
+    /// <summary>Pushes the slots of the environment <paramref name="hops"/> out, and the slot's number.</summary>
+    private void EnvSlot(int hops, int slot)
+    {
+        _il.Emit(OpCodes.Ldarg_2);
+        _il.Emit(OpCodes.Ldfld, FrameEnv);
+        for (; hops > 0; hops--)
+        {
+            _il.Emit(OpCodes.Ldfld, EnvParent);
+        }
+
+        _il.Emit(OpCodes.Ldfld, EnvSlots);
+        Int(slot);
+    }
+
+    /// <summary>With the payload of a binding's value on the IL stack: goes on at the label returned when it has been initialised.</summary>
+    private Label IfInitialised()
+    {
+        Label ok = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldc_I8, (long)JsValue.Tdz.Bits);
+        _il.Emit(OpCodes.Bne_Un, ok);
+        return ok;
+    }
+
+    /// <summary>With nothing on the IL stack: goes to the label returned when the value in <paramref name="v"/> does not mean "exit".</summary>
+    private Label IfNotExit(LocalBuilder v)
+    {
+        Label stayed = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, v);
+        _il.Emit(OpCodes.Ldfld, ValueRef);
+        _il.Emit(OpCodes.Ldsfld, ExitMarker);
+        _il.Emit(OpCodes.Bne_Un, stayed);
+        return stayed;
+    }
 
     /// <summary>Pushes operand <paramref name="d"/> as a <see cref="JsValue"/>.</summary>
     private void LoadValue(int d, Kind kind)
     {
-        if (kind == Kind.Number)
+        if (kind == Kind.Number && !_ready[d])
         {
             LoadNumber(d);
             Call(nameof(Vm.Jit.Box));
@@ -272,6 +793,8 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldloc, ValueAt(from));
             StoreValue(to);
         }
+
+        _known[to] = _known[from];
     }
 
     /// <summary>Writes operands below <paramref name="depth"/> into the frame.</summary>
@@ -279,10 +802,20 @@ internal sealed class Translator
     {
         for (int d = from; d < depth; d++)
         {
+            FrameSlot(_code.NumLocals + d);
+            StoreOperand(d, stack[d]);
+        }
+    }
+
+    /// <summary><see cref="Spill"/> on a way out that is rarely taken: calls, not code in place.</summary>
+    private void SpillCold(Kind[] stack, int depth)
+    {
+        for (int d = 0; d < depth; d++)
+        {
             _il.Emit(OpCodes.Ldloc, _st);
             Int(_code.NumLocals + d);
-            LoadValue(d, stack[d]);
-            Call(nameof(Vm.Jit.Store));
+            LoadValueOrNumber(d, stack[d]);
+            Call(stack[d] == Kind.Number ? nameof(Vm.Jit.StoreNumberCold) : nameof(Vm.Jit.StoreCold));
         }
     }
 
@@ -310,9 +843,7 @@ internal sealed class Translator
         {
             if (want[d] == Kind.Any && have[d] == Kind.Number)
             {
-                LoadNumber(d);
-                Call(nameof(Vm.Jit.Box));
-                StoreValue(d);
+                BoxOperand(d);
             }
         }
     }
@@ -320,7 +851,7 @@ internal sealed class Translator
     private void Goto(Kind[] have, int target)
     {
         Convert(have, target);
-        _il.Emit(OpCodes.Br, _labels[target]);
+        _il.Emit(OpCodes.Br, To(target));
     }
 
     /// <summary>With a bool on the IL stack: goes to <paramref name="target"/> when it equals <paramref name="when"/>.</summary>
@@ -328,7 +859,7 @@ internal sealed class Translator
     {
         if (!Converts(have, target))
         {
-            _il.Emit(when ? OpCodes.Brtrue : OpCodes.Brfalse, _labels[target]);
+            _il.Emit(when ? OpCodes.Brtrue : OpCodes.Brfalse, To(target));
             return;
         }
 
@@ -360,8 +891,9 @@ internal sealed class Translator
 
     private void Int(int v) => _il.Emit(OpCodes.Ldc_I4, v);
 
-    private void Call(string name) =>
-        _il.Emit(OpCodes.Call, typeof(Vm.Jit).GetMethod(name, Members)!);
+    private void Call(string name) => _il.Emit(OpCodes.Call, Helpers.GetOrAdd(name, static n => typeof(Vm.Jit).GetMethod(n, Members)!));
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MethodInfo> Helpers = new();
 
     private void Position(int pc)
     {
@@ -376,8 +908,6 @@ internal sealed class Translator
         Int(_code.NumLocals + depth);
         _il.Emit(OpCodes.Stfld, FrameSp);
     }
-
-    private static bool IsCompare(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge;
 
     /// <summary>Leaves a comparison of the two top operands on the IL stack as a bool.</summary>
     private void Compare(Op op, Kind[] s)
@@ -408,6 +938,7 @@ internal sealed class Translator
             return;
         }
 
+        Ready(s, 2);
         LoadValue(a, s[a]);
         LoadValue(b, s[b]);
         Call(op.ToString());
@@ -489,6 +1020,7 @@ internal sealed class Translator
         }
         else
         {
+            Ready(s, 1);
             LoadValue(d - 1, s[d - 1]);
             Call(test);
         }
@@ -511,8 +1043,7 @@ internal sealed class Translator
             return Fall(pc + 1, pc + 2);
         }
 
-        Call(nameof(Vm.Jit.Boolean));
-        StoreValue(slot);
+        StoreBoolean(slot);
         return Fall(pc, pc + 1);
     }
 
@@ -524,7 +1055,7 @@ internal sealed class Translator
         int d = s.Length;
         if (Analysis.Leaves(op))
         {
-            Spill(s, 0, d);
+            SpillCold(s, d);
             Position(pc);
             StackPointer(d);
 #if ONEECMA_PROFILE
@@ -553,10 +1084,10 @@ internal sealed class Translator
             });
             for (int i = 0; i < _locals.Length; i++)
             {
-                if (_a.Pinned[i])
+                if (_a.Pinned[i] && _used[i])
                 {
                     FrameValue(i);
-                    _il.Emit(OpCodes.Stloc, _locals[i]);
+                    _il.Emit(OpCodes.Stloc, _locals[i]!);
                 }
             }
 
@@ -571,7 +1102,7 @@ internal sealed class Translator
                     Reload(i, _a.Stack[ins.A]![i]);
                 }
 
-                _il.Emit(OpCodes.Br, _labels[ins.A]);
+                _il.Emit(OpCodes.Br, To(ins.A));
                 _il.MarkLabel(next);
             }
             else
@@ -593,34 +1124,32 @@ internal sealed class Translator
             case Op.Nop or Op.Pop:
                 break;
             case Op.PushUndef:
-                Call(nameof(Vm.Jit.Undefined));
-                StoreValue(d);
+                StoreConstant(d, JsValue.Undefined);
                 break;
             case Op.PushNull:
-                Call(nameof(Vm.Jit.Null));
-                StoreValue(d);
+                StoreConstant(d, JsValue.Null);
                 break;
             case Op.PushTrue or Op.PushFalse:
-                Int(op == Op.PushTrue ? 1 : 0);
-                Call(nameof(Vm.Jit.Boolean));
-                StoreValue(d);
+                StoreConstant(d, JsValue.FromBoolean(op == Op.PushTrue));
                 break;
             case Op.PushInt:
                 _il.Emit(OpCodes.Ldc_R8, (double)ins.A);
                 StoreNumber(d);
+                _known[d] = JsValue.FromNumber(ins.A).Bits;
                 break;
             case Op.PushConst:
                 if (_code.Consts[ins.A].IsNumber)
                 {
                     _il.Emit(OpCodes.Ldc_R8, _code.Consts[ins.A].Num);
                     StoreNumber(d);
+                    _known[d] = _code.Consts[ins.A].Bits;
                 }
                 else
                 {
                     _il.Emit(OpCodes.Ldloc, _fc);
+                    _il.Emit(OpCodes.Ldfld, CodeConsts);
                     Int(ins.A);
-                    Call(nameof(Vm.Jit.Const));
-                    StoreValue(d);
+                    LoadElement(d);
                 }
 
                 break;
@@ -646,11 +1175,10 @@ internal sealed class Translator
             case Op.LoadLocal or Op.LoadLocalChecked:
                 if (op == Op.LoadLocalChecked)
                 {
-                    Position(pc);
-                    CheckLocal(ins);
+                    CheckLocal(pc, ins);
                 }
 
-                _il.Emit(OpCodes.Ldloc, _locals[ins.A]);
+                _il.Emit(OpCodes.Ldloc, _locals[ins.A]!);
                 if (_a.Locals[ins.A] == Kind.Number)
                 {
                     StoreNumber(d);
@@ -664,8 +1192,7 @@ internal sealed class Translator
             case Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal:
                 if (op == Op.StoreLocalChecked)
                 {
-                    Position(pc);
-                    CheckLocal(ins);
+                    CheckLocal(pc, ins);
                 }
 
                 if (_a.Locals[ins.A] == Kind.Number)
@@ -674,17 +1201,17 @@ internal sealed class Translator
                 }
                 else
                 {
+                    Ready(s, 1);
                     LoadValue(d - 1, s[d - 1]);
                 }
 
-                _il.Emit(OpCodes.Stloc, _locals[ins.A]);
+                _il.Emit(OpCodes.Stloc, _locals[ins.A]!);
                 WriteThrough(ins.A);
                 break;
             case Op.InitLocalTdz:
                 for (int i = 0; i < ins.B; i++)
                 {
-                    Call(nameof(Vm.Jit.Tdz));
-                    _il.Emit(OpCodes.Stloc, _locals[ins.A + i]);
+                    Constant(_locals[ins.A + i]!, JsValue.Tdz.Bits);
                     WriteThrough(ins.A + i);
                 }
 
@@ -696,20 +1223,41 @@ internal sealed class Translator
                 Call(nameof(Vm.Jit.ChargeEnv));
                 break;
             case Op.LoadSlot or Op.LoadSlotChecked:
-                Position(pc);
-                _il.Emit(OpCodes.Ldarg_2);
-                Int(ins.A);
-                Int(ins.B);
-                Call(op == Op.LoadSlot ? nameof(Vm.Jit.LoadSlot) : nameof(Vm.Jit.LoadSlotChecked));
-                StoreValue(d);
+                EnvSlot(ins.A, ins.B);
+                LoadElement(d);
+                if (op == Op.LoadSlotChecked)
+                {
+                    _il.Emit(OpCodes.Ldloc, ValueAt(d));
+                    _il.Emit(OpCodes.Ldfld, ValueBits);
+                    Label ok = IfInitialised();
+                    Position(pc);
+                    _il.Emit(OpCodes.Ldarg_2);
+                    Int(ins.A);
+                    Int(ins.B);
+                    Call(nameof(Vm.Jit.LoadSlotChecked));
+                    StoreValue(d);
+                    _il.MarkLabel(ok);
+                }
+
                 break;
             case Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot:
-                Position(pc);
-                _il.Emit(OpCodes.Ldarg_2);
-                Int(ins.A);
-                Int(ins.B);
-                LoadValue(d - 1, s[d - 1]);
-                Call(op == Op.StoreSlotChecked ? nameof(Vm.Jit.StoreSlotChecked) : nameof(Vm.Jit.StoreSlot));
+                if (op == Op.StoreSlotChecked)
+                {
+                    EnvSlot(ins.A, ins.B);
+                    _il.Emit(OpCodes.Ldelema, typeof(JsValue));
+                    _il.Emit(OpCodes.Ldfld, ValueBits);
+                    Label ok = IfInitialised();
+                    Position(pc);
+                    _il.Emit(OpCodes.Ldarg_2);
+                    Int(ins.A);
+                    Int(ins.B);
+                    Call(nameof(Vm.Jit.LoadSlotChecked));
+                    _il.Emit(OpCodes.Pop);
+                    _il.MarkLabel(ok);
+                }
+
+                EnvSlot(ins.A, ins.B);
+                StoreOperand(d - 1, s[d - 1]);
                 break;
             case Op.LoadGlobal:
                 Position(pc);
@@ -722,6 +1270,7 @@ internal sealed class Translator
                 break;
             case Op.StoreGlobal:
                 Position(pc);
+                Ready(s, 1);
                 _il.Emit(OpCodes.Ldarg_2);
                 _il.Emit(OpCodes.Ldloc, _fc);
                 Int(ins.A);
@@ -763,6 +1312,7 @@ internal sealed class Translator
                 break;
             case Op.GetProp or Op.GetMethod:
                 Position(pc);
+                Ready(s, 1);
                 if (op == Op.GetMethod)
                 {
                     Move(d - 1, s[d - 1], d);
@@ -779,6 +1329,7 @@ internal sealed class Translator
                 break;
             case Op.SetProp:
                 Position(pc);
+                Ready(s, 2);
                 _il.Emit(OpCodes.Ldloc, _fc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
@@ -789,6 +1340,7 @@ internal sealed class Translator
                 break;
             case Op.GetElem:
                 Position(pc);
+                Ready(s, 2);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.GetElem));
@@ -796,6 +1348,7 @@ internal sealed class Translator
                 break;
             case Op.GetElemMethod:
                 Position(pc);
+                Ready(s, 2);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.GetElem));
@@ -804,6 +1357,7 @@ internal sealed class Translator
                 break;
             case Op.SetElem:
                 Position(pc);
+                Ready(s, 3);
                 _il.Emit(OpCodes.Ldloc, _fc);
                 LoadValue(d - 3, s[d - 3]);
                 LoadValue(d - 2, s[d - 2]);
@@ -821,6 +1375,7 @@ internal sealed class Translator
                 break;
             case Op.DefineField:
                 Position(pc);
+                Ready(s, 2);
                 _il.Emit(OpCodes.Ldloc, _fc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
@@ -834,6 +1389,7 @@ internal sealed class Translator
                     return TypeTest(s, test.Word, test.Compare, test.Result);
                 }
 
+                Ready(s, 1);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.Typeof));
                 StoreValue(d - 1);
@@ -856,6 +1412,7 @@ internal sealed class Translator
                 break;
             case Op.In:
                 Position(pc);
+                Ready(s, 2);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.In));
@@ -863,6 +1420,7 @@ internal sealed class Translator
                 break;
             case Op.CheckObjectCoercibleDestructure:
                 Position(pc);
+                Ready(s, 1);
                 LoadValue(d - 1, s[d - 1]);
                 _il.Emit(OpCodes.Ldloc, _fc);
                 Int(ins.A);
@@ -875,9 +1433,7 @@ internal sealed class Translator
                 {
                     if (s[i] == Kind.Number)
                     {
-                        LoadNumber(i);
-                        Call(nameof(Vm.Jit.Box));
-                        StoreValue(i);
+                        BoxOperand(i);
                     }
                 }
 
@@ -886,12 +1442,13 @@ internal sealed class Translator
                 _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
                 Call(nameof(Vm.Jit.ForInNext));
                 StoreValue(d);
-                _il.Emit(OpCodes.Ldloc, ValueAt(d));
-                Call(nameof(Vm.Jit.IsExit));
-                _il.Emit(OpCodes.Brtrue, _labels[ins.A]);
+                Label more = IfNotExit(ValueAt(d));
+                _il.Emit(OpCodes.Br, To(ins.A));
+                _il.MarkLabel(more);
                 break;
             case Op.ArrayPush:
                 Position(pc);
+                Ready(s, 2);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.ArrayPush));
@@ -951,8 +1508,7 @@ internal sealed class Translator
                 Truthy(d - 1, s[d - 1]);
                 Int(0);
                 _il.Emit(OpCodes.Ceq);
-                Call(nameof(Vm.Jit.Boolean));
-                StoreValue(d - 1);
+                StoreBoolean(d - 1);
                 break;
             case Op.Jmp:
                 Goto(s, ins.A);
@@ -972,6 +1528,7 @@ internal sealed class Translator
                 Branch(op == Op.JmpIfTrueKeep, s, ins.A);
                 break;
             case Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep:
+                Ready(s, 1);
                 LoadValue(d - 1, s[d - 1]);
                 Call(op == Op.JmpIfNotNullishKeep ? nameof(Vm.Jit.IsNullish) : nameof(Vm.Jit.IsUndefined));
                 Branch(false, s, ins.A);
@@ -983,8 +1540,8 @@ internal sealed class Translator
                     LoadValue(at, s[at]);
                     Call(nameof(Vm.Jit.IsNullish));
                     _il.Emit(OpCodes.Brfalse, stay);
-                    Call(nameof(Vm.Jit.Undefined));
-                    StoreValue(at);
+                    // Only on this way: what is known of the operand on the other one stays.
+                    Constant(ValueAt(at), 0);
                     Goto([.. s[..at], Kind.Any], ins.A);
                     _il.MarkLabel(stay);
                     break;
@@ -1009,15 +1566,17 @@ internal sealed class Translator
                 break;
             case Op.Return or Op.ReturnUndef:
                 Position(pc);
-                _il.Emit(OpCodes.Ldarg_2);
                 if (op == Op.Return)
                 {
-                    LoadValue(d - 1, s[d - 1]);
+                    Ready(s, 1);
                 }
                 else
                 {
-                    Call(nameof(Vm.Jit.Undefined));
+                    Constant(ValueAt(d), 0);
                 }
+
+                _il.Emit(OpCodes.Ldarg_2);
+                LoadValue(op == Op.Return ? d - 1 : d, op == Op.Return ? s[d - 1] : Kind.Any);
 
                 Call(nameof(Vm.Jit.Return));
                 _il.Emit(OpCodes.Ret);
@@ -1037,17 +1596,27 @@ internal sealed class Translator
     {
         // A join may expect a wider kind than this way in leaves.
         Convert(_a.After[last]!, next);
+        if (next == _to)
+        {
+            _il.Emit(OpCodes.Br, To(next));
+        }
+
         return last;
     }
 
-    private void CheckLocal(Instr ins)
+    private void CheckLocal(int pc, Instr ins)
     {
         if (_a.Locals[ins.A] == Kind.Any)
         {
-            _il.Emit(OpCodes.Ldloc, _locals[ins.A]);
+            _il.Emit(OpCodes.Ldloc, _locals[ins.A]!);
+            _il.Emit(OpCodes.Ldfld, ValueBits);
+            Label ok = IfInitialised();
+            Position(pc);
+            _il.Emit(OpCodes.Ldloc, _locals[ins.A]!);
             _il.Emit(OpCodes.Ldloc, _fc);
             Int(ins.B);
             Call(nameof(Vm.Jit.CheckLocal));
+            _il.MarkLabel(ok);
         }
     }
 
@@ -1064,6 +1633,8 @@ internal sealed class Translator
             int to = at + ((i + count - 1) % count);
             _il.Emit(OpCodes.Stloc, s[at + i] == Kind.Number ? NumberAt(to) : ValueAt(to));
         }
+
+        Array.Clear(_known, at, count);
     }
 
     private void Arithmetic(int pc, Op op, Kind[] s)
@@ -1093,6 +1664,7 @@ internal sealed class Translator
             Position(pc);
         }
 
+        Ready(s, 2);
         if (op == Op.Add)
         {
             _il.Emit(OpCodes.Ldarg_1);
@@ -1124,14 +1696,11 @@ internal sealed class Translator
         Int(_code.NumLocals + bs);
         Int(ins.A);
         Call(ins.Op == Op.Call ? nameof(Vm.Jit.Call) : nameof(Vm.Jit.Construct));
-        _il.Emit(OpCodes.Stloc, result);
-        Label stayed = _il.DefineLabel();
-        _il.Emit(OpCodes.Ldloc, result);
-        Call(nameof(Vm.Jit.IsExit));
-        _il.Emit(OpCodes.Brfalse, stayed);
+        StoreValue(bs);
+        Label stayed = IfNotExit(result);
 
         // The callee runs in the interpreter and returns into this frame: what is below the call must be there.
-        Spill(s, 0, bs);
+        SpillCold(s, bs);
         _il.Emit(OpCodes.Br, _exit);
         _il.MarkLabel(stayed);
     }
