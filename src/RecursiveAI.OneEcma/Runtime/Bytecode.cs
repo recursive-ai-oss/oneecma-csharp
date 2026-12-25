@@ -641,7 +641,8 @@ internal sealed class ChainHit
         }
 
         long[] ids = ShapeIds;
-        JsObject? p = receiver.Proto;
+        int[] versions = Versions;
+        JsObject? p = receiver.Proto, last = null;
         for (int i = 0; i < ids.Length; i++)
         {
             if (p is null)
@@ -650,17 +651,18 @@ internal sealed class ChainHit
             }
 
             Shape s = p.Shape;
-            if (s.Id != ids[i] || s.Version != Versions[i])
+            if (s.Id != ids[i] || s.Version != versions[i])
             {
                 return false;
             }
 
-            if (Found && i == ids.Length - 1)
-            {
-                holder = p;
-            }
-
+            last = p;
             p = s.Proto;
+        }
+
+        if (Found)
+        {
+            holder = last;
         }
 
         return true;

@@ -1040,10 +1040,11 @@ internal static partial class Vm
         if (c.Others is { } others && !obj.OverridesGet)
         {
             Shape shape = obj.Shape;
+            long id = shape.Id;
             for (int i = 0; i < others.Length; i++)
             {
                 ref PropHit other = ref others[i];
-                if (other.ShapeId == shape.Id)
+                if (other.ShapeId == id)
                 {
                     if (other.HolderShapeId == 0)
                     {
@@ -1221,10 +1222,11 @@ internal static partial class Vm
         if (c.Others is { } others)
         {
             Shape current = obj.Shape;
+            long id = current.Id;
             for (int i = 0; i < others.Length; i++)
             {
                 ref PropHit other = ref others[i];
-                if (other.ShapeId == current.Id)
+                if (other.ShapeId == id)
                 {
                     JsValue.Copy(ref obj.Slots[other.Slot], v);
                     return;
@@ -1262,7 +1264,7 @@ internal static partial class Vm
                     return;
                 }
             }
-            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage && shape.Added(name, PropFlags.Default, hit.NextId) is { } next)
+            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage && shape.Added(name, hit.NextId) is { } next)
             {
                 // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
                 obj.ChargeNewProperty();

@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace RecursiveAI.OneEcma;
 
 /// <summary>Attribute bits stored per property in a <see cref="Shape"/>.</summary>
@@ -455,20 +457,23 @@ internal sealed class Shape
         return s.Flags;
     }
 
-    /// <summary>The shape an earlier <see cref="Add"/> of this key with these flags led to, if it was numbered <paramref name="id"/>.</summary>
-    internal Shape? Added(object key, PropFlags flags, long id)
+    /// <summary>
+    /// The shape an earlier <see cref="Add"/> of <paramref name="key"/> led to, if it was numbered <paramref name="id"/>. No two shapes share
+    /// a number, so the number alone says which one is meant; the key only says where to look beyond the first successor.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal Shape? Added(object key, long id) => _firstNext is { } first && first.Id == id ? first : AddedLater(key, id);
+
+    private Shape? AddedLater(object key, long id)
     {
-        Shape? next = _firstNext;
-        if (_transitions is not null)
+        Shape? next = null;
+        _transitions?.TryGetValue(key, out next);
+        while (next is not null && next.Id != id)
         {
-            _transitions.TryGetValue(key, out next);
-            while (next is not null && next.Flags != flags)
-            {
-                next = next._sameKey;
-            }
+            next = next._sameKey;
         }
 
-        return next is not null && next.Id == id && next.Flags == flags && next.Key.Ref.Equals(key) ? next : null;
+        return next;
     }
 
     /// <summary>The shape after adding <paramref name="key"/> (in place for a dictionary shape).</summary>

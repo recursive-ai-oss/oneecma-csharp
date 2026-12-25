@@ -75,4 +75,40 @@ public sealed class CachedPrototypeTests
             """, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("top,one,top,top,one,changed,mid,mid,changed,other,other,getter,q,8,14,12,0", result.AsString);
     }
+
+    // A site that adds a property through a remembered walk finds the next shape by its number, both where it is the shape's first
+    // successor and where an earlier object led elsewhere first.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ARememberedAddTakesTheRecordedStepAmongSeveral(int compileAfter)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Mode = ExecutionMode.Fast, CompileThreshold = compileAfter });
+        JsValue result = engine.Evaluate("""
+            function add(o) { o.added = 1; return Object.keys(o).join() + ':' + Object.getOwnPropertyDescriptor(o, 'added').writable; }
+            class First {}
+            class Later {}
+            class Flags {}
+            var other = new Later(); other.other = 0;
+            var fixedOne = Object.defineProperty(new Flags(), 'added', { value: 0 });
+            var log = [];
+            for (var i = 0; i < 6; i++) log.push(add(new First()), add(new Later()), add(new Flags()));
+            log.push(Object.keys(other).join(), fixedOne.added);
+            [...new Set(log)].join(' ')
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("added:true other 0", result.AsString);
+    }
+
+    [Fact]
+    public void ASuccessorIsFoundByItsNumber()
+    {
+        Shape root = Shape.RootFor(null);
+        Shape first = root.Add("a", PropFlags.Default);
+        Shape sameKey = root.Add("a", PropFlags.Enumerable);
+        Shape otherKey = root.Add("b", PropFlags.Default);
+        Assert.Same(first, root.Added("a", first.Id));
+        Assert.Same(sameKey, root.Added("a", sameKey.Id));
+        Assert.Same(otherKey, root.Added("b", otherKey.Id));
+        Assert.Null(root.Added("b", long.MaxValue));
+    }
 }
