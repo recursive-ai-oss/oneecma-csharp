@@ -691,7 +691,6 @@ internal sealed partial class Compiler
         LoopBody(fi.Left, fi.Scope, lexical, fi.Body, c, false);
         Jump(Op.JmpBack, top);
         PopControl(c);
-        _f.Depth--;
         Mark(exit);
         Emit(Op.Pop);
         Mark(c.Break!);
