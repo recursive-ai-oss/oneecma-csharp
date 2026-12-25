@@ -14,14 +14,18 @@ internal sealed class DeferredProperty : AccessorPair
     private readonly Func<JsRealm, JsValue> _create;
     private bool _making;
 
-    internal DeferredProperty(JsRealm realm, JsObject target, PropertyKey key, Func<JsRealm, JsValue> create)
+    internal DeferredProperty(JsRealm realm, JsObject target, PropertyKey key, Func<JsRealm, JsValue> create, int number)
         : base(null, null)
     {
+        Number = number;
         _realm = realm;
         _target = target;
         _key = key;
         _create = create;
     }
+
+    /// <summary>What the record log knows this definition by; 0 when a replay does not repeat it.</summary>
+    internal int Number { get; }
 
     /// <summary>Makes the value and returns what a read of the property gives now.</summary>
     internal JsValue Read(JsValue receiver)
@@ -66,6 +70,7 @@ internal sealed class DeferredProperty : AccessorPair
                 (long, long?) billing = unbilled ? agent.SuspendAllocationBilling() : default;
                 try
                 {
+                    engine.NoteDeferredMade(Number);
                     Install(engine.CreateDeferred(_realm, _create, _key), journal);
                 }
                 catch

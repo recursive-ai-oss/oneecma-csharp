@@ -322,6 +322,64 @@ public class DeferredDataTests
         }
     }
 
+    // .NET reads through an object the log does not name, between entry calls and inside a host function a replay does not run.
+    [Theory]
+    [InlineData("buffer", false)]
+    [InlineData("buffer", true)]
+    [InlineData("random", false)]
+    [InlineData("random", true)]
+    public void AValueDotNetCausedReplays(string kind, bool inHostFunction)
+    {
+        JsObject? holder = null;
+        var limits = new EngineLimits { MaxAllocatedBytes = 3 << 20 };
+        void Configure(ScriptEngine e)
+        {
+            holder = e.MainRealm.NewObject();
+            e.MainRealm.DefineDeferredData(holder, "v", JsAttributes.All, r => r.Evaluate(kind == "buffer" ? "new Uint8Array(2 << 20).length" : "Math.random()"));
+            JsObject kept = holder;
+            e.DefineGlobalFunction("poke", 0, (_, _) =>
+            {
+                e.MainRealm.Get(kept, "v");
+                return JsValue.FromNumber(1);
+            });
+        }
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, Limits = limits });
+        engine.Evaluate("1", "a.js", Ct);
+        if (!inHostFunction)
+        {
+            engine.MainRealm.Get(holder!, "v");
+        }
+
+        string script = (inHostFunction ? "poke();" : string.Empty) + "const x = Math.random(); new Uint8Array(1 << 19); missing(x)";
+        string? recorded = null;
+        try
+        {
+            engine.Evaluate(script, "b.js", Ct);
+        }
+        catch (JsException e)
+        {
+            recorded = Diagnostics.DiagnosticRenderer.Render(e.Report!);
+        }
+        catch (JsLimitException e)
+        {
+            recorded = e.Message;
+        }
+
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+        Assert.DoesNotContain("explanation unavailable", recorded, StringComparison.Ordinal);
+        foreach (bool trace in new[] { false, true })
+        {
+            ReplayResult replay = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Configure, Limits = limits, Trace = trace }, Ct);
+            Assert.Null(replay.Divergence);
+            string replayed = replay.Limit is { } limit ? limit.Message : Diagnostics.DiagnosticRenderer.Render(replay.Report!);
+            if (trace)
+            {
+                Assert.Equal(recorded, replayed);
+            }
+        }
+    }
+
     [Fact]
     public void ADefinitionThatAReplayWouldMissSaysSo()
     {

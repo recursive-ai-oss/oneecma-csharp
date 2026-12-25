@@ -276,6 +276,14 @@ public sealed partial class ScriptEngine
                     r.Varint();
                     r.Double();
                     break;
+                case LogTag.DeferredMade:
+                    // Caused by host code between entry calls, which the replay does not have.
+                    Guard(() =>
+                    {
+                        ReplayDeferredMade(r);
+                        return 0;
+                    }, token);
+                    break;
                 case LogTag.HostCharge:
                     // Made by host code between entry calls. A limit it reaches went to that code, not to an entry call.
                     try

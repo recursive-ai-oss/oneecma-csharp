@@ -8,6 +8,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 
 | Event | Recorded when | Payload |
 |---|---|---|
+| `DeferredMade` (54) | the delegate of a deferred data property is about to run, outside `Configure`, a global factory and another such delegate | the number of the definition (varint): 1 for the first one made in code a replay runs again, counting up |
 | `Eval` (1) | `ScriptEngine.Evaluate` (outermost call) | source, file name |
 | `Module` (2) | `EvaluateModule` | specifier |
 | `Jobs` (3) | `RunJobs` | none |
@@ -123,8 +124,10 @@ Replay does not run host functions: it returns their recorded results, so their 
 
 ### Deferred data properties
 
-The delegate of a property made with `JsRealm.DefineDeferredData` is part of the host's world, like a global factory: neither the definition
-nor anything the delegate asks of the engine is an event. A replay runs it again at the read that needs the value.
+The delegate of a property made with `JsRealm.DefineDeferredData` is part of the host's world, like a global factory: the definition is not
+an event, and neither is anything the delegate asks of the engine. That the delegate runs is one (`DeferredMade`), because .NET code that a
+replay does not run can be what needs the value. A replay runs the delegate when its script reaches the value, or, meeting the event
+first, right there. A definition made elsewhere has no number; if its value is made, the log is marked not replayable.
 
 ### Platform members
 

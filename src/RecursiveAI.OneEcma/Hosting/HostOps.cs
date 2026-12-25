@@ -382,6 +382,7 @@ public sealed partial class ScriptEngine
             ?? throw _recorder.Diverged("a global factory for the realm (ReplayOptions.CreateGlobal)", LogTag.Callback);
         JsRealm? host = null;
         _recorder.Suspended++;
+        _recorder.Rebuilding++;
         try
         {
             Realm r = Realm.Create(_agent, rr =>
@@ -403,6 +404,7 @@ public sealed partial class ScriptEngine
         }
         finally
         {
+            _recorder.Rebuilding--;
             _recorder.Suspended--;
         }
     }
