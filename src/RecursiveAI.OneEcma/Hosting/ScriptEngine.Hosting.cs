@@ -288,7 +288,22 @@ public sealed partial class ScriptEngine
             {
                 if (block)
                 {
-                    WaitForPost(token);
+                    Exception? ended = null;
+                    try
+                    {
+                        WaitForPost(token);
+                    }
+                    catch (Exception e) when (Unwind.Note(e, ref ended))
+                    {
+                        throw; // the filter declines: never reached
+                    }
+                    finally
+                    {
+                        if (ended is not null)
+                        {
+                            NoteWaitEnded(ended, token);
+                        }
+                    }
                 }
             }
         }
@@ -379,6 +394,50 @@ public sealed partial class ScriptEngine
         }
     }
 
+    // The wall clock or a cancellation ended a wait. No entry call was running and the work done does not say where this happens, so
+    // the log gets an event of its own between entry calls. (A stop request is noted by the check that finds it.) A wait inside a
+    // host function or a host task's continuation belongs to that call. Called from a finally block, after what the wait had entered was left.
+    private void NoteWaitEnded(Exception e, CancellationToken token)
+    {
+        (LimitKind Kind, string Message) ended;
+        if (e is OperationCanceledException && token.IsCancellationRequested)
+        {
+            ended = (LimitKind.Cancelled, "Execution was cancelled");
+        }
+        else if (e is JsLimitException { Kind: LimitKind.WallClock })
+        {
+            ended = (LimitKind.WallClock, e.Message);
+        }
+        else
+        {
+            return;
+        }
+
+        int me = Environment.CurrentManagedThreadId;
+        int owner = Interlocked.CompareExchange(ref _ownerThread, me, 0);
+        if (owner == 0)
+        {
+            try
+            {
+                if (_recorder.Log.IsReplayable)
+                {
+                    _recorder.Log.Tag(LogTag.WaitEnded);
+                    _recorder.Log.Byte((byte)ended.Kind);
+                    _recorder.Log.Str(ended.Message);
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _ownerThread, 0);
+            }
+        }
+        else if (owner != me)
+        {
+            // The host was making a call of its own on another thread while it awaited: there is no place for the event.
+            _recorder.Log.MarkNotReplayable("an event loop ended while the engine was running another call");
+        }
+    }
+
     // While the loop waits for host work no entry call is running, and the work may be watching the stop token.
     private CancellationTokenRegistration WatchLoopToken(CancellationToken token)
         => token.CanBeCanceled ? token.UnsafeRegister(static s => ((Agent)s!).FireStop(StopCause.Cancel), _agent) : default;
@@ -390,7 +449,22 @@ public sealed partial class ScriptEngine
         {
             while (!PumpStep(done, token, out _))
             {
-                await WaitForPostAsync(token).ConfigureAwait(false);
+                Exception? ended = null;
+                try
+                {
+                    await WaitForPostAsync(token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (Unwind.Note(e, ref ended))
+                {
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (ended is not null)
+                    {
+                        NoteWaitEnded(ended, token);
+                    }
+                }
             }
         }
         finally

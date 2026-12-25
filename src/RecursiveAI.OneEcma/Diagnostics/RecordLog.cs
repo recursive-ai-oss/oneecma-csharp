@@ -715,6 +715,9 @@ internal enum LogTag : byte
 
     /// <summary>A request to stop that left the engine's queued jobs ended the run (<see cref="ScriptEngine.InterruptKeepingJobs"/>). No payload.</summary>
     JobsKept = 51,
+
+    /// <summary>The wall clock or a cancellation ended an event loop that was waiting, between entry calls: the <see cref="LimitKind"/> (a byte), then the message.</summary>
+    WaitEnded = 52,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -930,6 +933,7 @@ internal sealed class LogReader
             case LogTag.Resumption: break;
             case LogTag.DelegatedReturn: break;
             case LogTag.JobsKept: break;
+            case LogTag.WaitEnded: Next(); Str(); break;
             case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Cut: Varint(); if (Next() == 0) { Double(); } break;
             case LogTag.Stop: Varint(); break;

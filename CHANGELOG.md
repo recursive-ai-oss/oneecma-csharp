@@ -109,6 +109,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A replay ends where the wall clock or a cancellation ended a waiting event loop.** When `RunUntilIdle`, `Await` or their async forms
+  were stopped by either while they only waited for host work, the recording said nothing: the replay went on without the limit and did
+  not report a difference. Record log event 52 (additive); recordings made before still replay as they did. In all versions from 1.0.0 to
+  1.6.0.
+
 - **`RunUntilIdleAsync`, `AwaitAsync` and `EvaluateAsync` notice a stop while they wait for host work.** `Interrupt`, `Terminate` and the
   wall-clock limit did nothing until the host posted something, so a wait for work that never came did not end; the blocking loops and
   cancellation were not affected. In all versions from 1.0.0 to 1.6.0.

@@ -194,6 +194,14 @@ public sealed partial class ScriptEngine
                     result.Exception = null;
                     result.Limit = _agent.Limit(LimitKind.Terminated, (request & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
                     break;
+                case LogTag.WaitEnded:
+                    // The wall clock or a cancellation ended an event loop that was waiting: the run ends here, as it did.
+                    r.Tag();
+                    var kind = (LimitKind)r.Next();
+                    _agent.NoteRunEndedByLimit();
+                    result.Exception = null;
+                    result.Limit = _agent.Limit(kind, r.Str());
+                    break;
                 case LogTag.Settle:
                     try
                     {
