@@ -204,6 +204,45 @@ public sealed class HostCutTests
         Assert.False(engine.RecordLog.IsReplayable);
     }
 
+    // Every level of a recursion through a host function read the stop token, so each one ends by it on the way out. Exceptions
+    // thrown again from nested catch blocks would use far more stack than going down did, and end the process.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStopDeepInHostCallsUnwinds(bool recorded)
+    {
+        const int Depth = 1500;
+        Exception? end = null;
+        int reached = 0;
+        var thread = new Thread(
+            () =>
+            {
+                var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { MaxNativeDepth = 2 * Depth, MaxCallDepth = 4 * Depth } });
+                engine.DefineGlobalFunction("down", 1, (self, a) =>
+                {
+                    Assert.False(engine.StopToken.IsCancellationRequested);
+                    if (++reached == Depth)
+                    {
+                        engine.Interrupt();
+                        return default;
+                    }
+
+                    return engine.Call(a[0], default, default, default);
+                });
+                if (!recorded)
+                {
+                    engine.RecordLog.MarkNotReplayable("a test");
+                }
+
+                end = Record.Exception(() => engine.Evaluate("function f() { down(f) } f()", "a.js", Ct));
+            },
+            64 << 20);
+        thread.Start();
+        thread.Join();
+        Assert.Equal(Depth, reached);
+        Assert.Equal(LimitKind.Terminated, Assert.IsType<JsLimitException>(end).Kind);
+    }
+
     private sealed class HookHost : DefaultHost
     {
         internal Action? Rejected;
