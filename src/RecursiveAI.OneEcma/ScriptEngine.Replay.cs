@@ -429,7 +429,7 @@ public sealed partial class ScriptEngine
                 NoteNotReplayable("a host function ran an entry call (a module, an async body, a job drain or a wait) inside script, where a replay cannot repeat it");
             }
 
-            return body(state);
+            return Reenter(state, body);
         }
 
         int index = _recorder.EntryCount++;
@@ -494,25 +494,10 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>Runs <paramref name="body"/> with the engine's agent current: as is inside a running call, in a guarded call otherwise.</summary>
-    private T InAgent<T>(Func<T> body) => InAgent(body, static f => f());
+    private T InAgent<T>(Func<T> body) => _active > 0 ? Reenter(body, static f => f()) : Guard(body, default);
 
     /// <summary>The same with the body's inputs in <paramref name="state"/>, so the call needs no closure.</summary>
-    private T InAgent<T, TState>(TState state, Func<TState, T> body)
-    {
-        if (_active == 0)
-        {
-            return Guard(state, body, default);
-        }
-
-        try
-        {
-            return body(state);
-        }
-        catch (Exception e) when (NoteFault(e))
-        {
-            throw Faults.Wrap(e);
-        }
-    }
+    private T InAgent<T, TState>(TState state, Func<TState, T> body) => _active > 0 ? Reenter(state, body) : Guard(state, body, default);
 
     private void EndEntry(string? failure)
     {

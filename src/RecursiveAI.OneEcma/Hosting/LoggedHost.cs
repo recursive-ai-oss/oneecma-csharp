@@ -1256,13 +1256,32 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         }
     }
 
+    // How many calls of the host's tracker are on the stack.
+    private int _inTracker;
+
     public void PromiseRejectionTracker(JsObject promise, bool handled)
     {
         // The promise reaches the host here (it may fire unhandledrejection with it later), so it is numbered, with or without a host.
         rec.Register(JsValue.FromObject(promise));
         if (!rec.Replaying)
         {
-            inner.PromiseRejectionTracker(promise, handled);
+            // A tracker that follows the reason and rejects a promise for what it finds is here again, as deep as script linked its values,
+            // so a call from inside one asks for room. The first call does not: it often comes right after a RangeError for the stack,
+            // where refusing it would keep the host from hearing of a rejection that it always heard of.
+            if (_inTracker > 0 && Agent.Current is { } agent && !agent.HasHostRoom())
+            {
+                agent.StackRanOut();
+            }
+
+            _inTracker++;
+            try
+            {
+                inner.PromiseRejectionTracker(promise, handled);
+            }
+            finally
+            {
+                _inTracker--;
+            }
         }
     }
 

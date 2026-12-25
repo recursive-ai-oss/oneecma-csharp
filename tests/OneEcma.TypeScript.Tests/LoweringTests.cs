@@ -30,6 +30,35 @@ public class LoweringTests
     public void An_instantiation_expression_runs_as_the_value_it_names() =>
         Assert.Equal("2,u", Run("const S = Set<number>; const id = <T,>(x: T) => x; const s = id<string>; `${new S([1, 2]).size},${s('u')}`"));
 
+    private const string Decorated = """
+        function twice(_: undefined, c: ClassFieldDecoratorContext) { return (v: number) => v * 2; }
+        function plus(_: undefined, c: ClassFieldDecoratorContext) { return (v: number) => v + 1; }
+        class A { @twice @plus x = 1; @plus __proto__x = 5; }
+        class B extends A { @plus y = 10; }
+        const b = new B();
+        `${b.x},${b.__proto__x},${b.y}`
+        """;
+
+    // The initializers are kept in a WeakMap of the runtime's own.
+    [Fact]
+    public void Field_initializers_do_not_depend_on_what_script_does_to_WeakMap() =>
+        Assert.Equal("4,6,11", Run("WeakMap.prototype.get = WeakMap.prototype.set = () => { throw new Error('mine') };\n" + Decorated));
+
+    [Fact]
+    public void A_failed_lowered_run_replays()
+    {
+        static void Configure(ScriptEngine e) => LoweringRuntime.Install(e.MainRealm);
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, ThrowOnUnhandledRejection = false });
+        var cell = C.Repl().CheckCell("const n = 4; if (n === 4) { throw new Error(`x is ${n}`) }", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(cell.Success, string.Join("\n", cell.Diagnostics));
+        var lowered = TsLowering.LowerCell(cell, new LoweringOptions { EnforceAccess = true });
+        var thrown = Assert.ThrowsAny<JsException>(() => engine.Await(engine.EvaluateCell(lowered.Program, lowered.Source, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken));
+        Assert.Contains("x is 4", thrown.Message);
+        Assert.DoesNotContain("explanation unavailable", thrown.Report?.ToString());
+        var replay = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Configure }, TestContext.Current.CancellationToken);
+        Assert.Contains("x is 4", replay.Exception?.Message);
+    }
+
     // class.ts is not here: it reads a private member through `as any`, which lowering rejects at run time on purpose (own test below).
     public static IEnumerable<object[]> RunFiles() =>
         new[] { "decorators.ts", "generics.ts", "enum.ts", "es2022.ts" }.Select(f => new object[] { f });

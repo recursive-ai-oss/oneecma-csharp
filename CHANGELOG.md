@@ -105,6 +105,30 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A .NET function that caught an exception and threw it again could let a script end the host process** with a stack overflow. When script
+  and such functions called each other to some depth and the run then ended (a fuel or wall-clock limit, for example), .NET kept the
+  whole dispatch of the exception on the stack below every `catch` that rethrew. We saw it in 1.5.0 with `catch { throw; }`, and with a
+  catch that read the message first, on threads with 1 MB of stack (55 levels), 1.5 MB (80 to 118 levels) and 2 MB (95 and 105
+  levels). Every call into the engine, and every .NET function called from script, now throws what passes through it anew, so the next
+  handler up starts with a shallow stack. The exception object and its type are kept; its .NET stack
+  trace keeps the throw and the outermost frames and loses the ones between. See "Exceptions that pass through your functions" in `docs/host-api.md`.
+  Not covered: handlers that catch and rethrow in your own recursion, with no call into the engine between them, still add up.
+- **Objects with a `JsLegacyPlatformHandler` could let a script end the host process** with a stack overflow, in 1.5.0 too, when a
+  handler answered by reading another such object through the engine. The engine now makes sure the reserve for host code is free before
+  every handler call, and script that asks for more gets a `RangeError`. The handler's flags (`SupportsNamed`, `HasNamedSetter` and the
+  others) are read once, when the interface is defined.
+- **The same could happen through `IJsHost.PromiseRejectionTracker`,** when a tracker read the reason and rejected another promise from
+  what it found. A tracker called from inside a tracker now starts only where the reserve is free, and the rejection that asks for more
+  gets a `RangeError`. A rejection is also listed as unhandled before the tracker hears of it, so one whose tracker throws is still
+  reported.
+- **A script could stall the whole host process through `WeakMap`** (seen in 1.5.0): the .NET collector needs quadratic time for a
+  long chain of its entries and every thread stands still meanwhile, so a wall-clock limit did not stop it: 12,000 entries took
+  about 20 seconds per full collection. A `WeakMap` value is now held by its key, and a collection over such a chain takes
+  milliseconds, 200,000 entries included.
+  A key keeps a record of about 48 bytes as long as it lives.
+- **Errors thrown by host functions could stall the process in the same way**: where a host wraps the `JsException` of a callback in
+  an exception of its own and script passes the error on to the next call, a few thousand links made every full collection take
+  seconds. The error now holds what the engine keeps about it.
 - **A script could still end the host process with a stack overflow** in 1.4.0 and 1.5.0, although the notes of 1.5.0 said such scripts
   now run or end in an error. A script chooses how deeply it recurses before it calls a .NET function, and the engine left that function
   as little as about 96 KiB of stack. There were two ways in: recursion through hot, compiled calls, and recursion through built-ins and
@@ -124,6 +148,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Reading the types of a check that succeeded** could throw where no exception was documented. `JsonSchema` now throws its
   `NotSupportedException`, lowering a `LoweringException`, `ToString` of a type, signature or member prints `...`, and `TypeSymbol`
   documents what reading its parts can throw.
+- **Two faults ended a run with an `InvalidOperationException` out of `Evaluate`,** which a host that catches only script errors does not expect. A result of
+  `replace` or `replaceAll` that is too long for a string is now a `RangeError`, and a function first used just as a memory limit was reached works again
+  afterwards on the same engine.
 - Some declarations reported an internal error (`OETS0005`) where `TS2502` or `TS2589` belongs.
 - A rare assignment to an inherited property made `Evaluate` throw an internal .NET exception, which script could not catch. It now sets
   the property.
@@ -158,13 +185,22 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - A property lookup over 100 nested steps (51 type parameters chained with `&`) is `TS2589`.
   - `JsonSchema` refuses types nested more than 200 deep with a `NotSupportedException`. The name shown for an alias instance is cut at
     500 characters.
+- **Known fault,** in 1.5.0 too: a script can link .NET objects of your host into a long chain that stalls the whole process during
+  garbage collection, where it can reach one of them other than through its own wrapper: through a second wrapper (`NewHostObject`
+  again, a second realm, or `Wrap` after `ReleaseWrappers`), or through another wrapped object or host function that refers to it, such
+  as a list object that holds its element. With 6,000 links a full collection took 7 to 33 seconds, with more links far longer, and no
+  limit of the engine ends it. A host that exposes such references to scripts it does not trust has no complete protection in this
+  version. A fix is planned.
 - **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
   can be reported as `TS2322` although it is correct.
 - **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
   `yield*` in it fails with "The iterator does not provide a 'throw' method".
+- **Known fault:** `super[key] ||= value`, and the same with `&&=` or `??=`, used inside a larger expression can end the run with an
+  `InvalidOperationException` out of `Evaluate`, which script cannot catch.
 - A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
   untrusted source.
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
+- Callbacks from .NET into script cost about 40 ns more each on Linux, about 10% in our benchmark.
 - `structuredClone` says so when it is the stack that ran out, instead of advising a higher `MaxDepth`.
 - The engine now contains one piece of unsafe code, which reads the address of the stack and nothing through it.
 
