@@ -347,7 +347,46 @@ internal sealed class JsLegacyHostObject : JsHostObject
     /// it because something further down has it, and both answer this walk. Asking would walk the rest of the chain once here and once more
     /// when this walk goes on, which doubles the work with every such object.
     /// </remarks>
+    /// <remarks>
+    /// A Proxy with a trap for either question runs script instead, which may ask the platform object behind it, and that walks the
+    /// rest of the chain again: twice the work with every such object, or worse. So while one walk is under way, what the walks inside it
+    /// found is kept and not worked out again. The traps of one walk are all called; those inside a repeated inner walk are not.
+    /// </remarks>
     internal static bool HeldBelow(JsObject? start, string name, Agent? agent)
+    {
+        if (agent is null || !Bills(agent))
+        {
+            return Walk(start, name, agent);
+        }
+
+        if (agent.VisibilityWalks > 0 && start is not null && agent.VisibilityFound?.TryGetValue((start, name), out bool found) == true)
+        {
+            Step(agent);
+            return found;
+        }
+
+        agent.VisibilityWalks++;
+        try
+        {
+            found = Walk(start, name, agent);
+            if (agent.VisibilityWalks > 1 && start is not null)
+            {
+                agent.Alloc(64);
+                (agent.VisibilityFound ??= [])[(start, name)] = found;
+            }
+
+            return found;
+        }
+        finally
+        {
+            if (--agent.VisibilityWalks == 0)
+            {
+                agent.VisibilityFound = null;
+            }
+        }
+    }
+
+    private static bool Walk(JsObject? start, string name, Agent? agent)
     {
         bool quiet = agent is not null && !Bills(agent);
         for (JsObject? p = start; p is not null; p = p.GetPrototypeOf())

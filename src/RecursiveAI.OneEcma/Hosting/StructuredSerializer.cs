@@ -201,7 +201,7 @@ internal sealed class StructuredSerializer
             throw Fail(o, o.IsCallable ? "functions cannot be cloned: send the data the function needs, or a name to look it up by" : "a Proxy cannot be cloned: copy it into a plain object first");
         }
 
-        if (++_depth <= _opt.MaxDepth && !_agent.HasHostRoom())
+        if (++_depth <= _opt.MaxDepth && !_agent.HasUnnumberedRoom("a structured clone needed more stack than the host's thread had"))
         {
             throw FailText(NoStackMessage(_depth), "clone on a thread with a larger stack, lower EngineLimits.HostStackReserve, or flatten the value");
         }

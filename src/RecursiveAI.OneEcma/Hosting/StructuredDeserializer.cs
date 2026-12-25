@@ -142,7 +142,7 @@ internal sealed class StructuredDeserializer
                 }
         }
 
-        if (++_depth <= _opt.MaxDepth && !_agent.HasHostRoom())
+        if (++_depth <= _opt.MaxDepth && !_agent.HasUnnumberedRoom("a structured clone needed more stack than the host's thread had"))
         {
             throw StructuredSerializer.MakeError(StructuredSerializer.NoStackMessage(_depth), "while reading the serialized value", "clone on a thread with a larger stack, or lower EngineLimits.HostStackReserve");
         }

@@ -106,8 +106,13 @@ public sealed class EngineLimits
     /// </summary>
     public bool BoundWrapperChains { get; set; }
 
-    /// <summary>Nesting of native-to-script re-entry before the run ends. Default 120.</summary>
-    public int MaxNativeDepth { get; set; } = 120;
+    /// <summary>
+    /// How deeply built-ins, accessors and engine operations may call back into script, one call inside another, before the run ends with
+    /// an uncatchable <see cref="LimitKind.NativeDepth"/> limit. Default <see cref="int.MaxValue"/>: no count of its own, so such recursion ends
+    /// as recursion between script functions does, in a RangeError the script can catch, at <see cref="MaxCallDepth"/> or when the
+    /// calling thread's stack is nearly used up.
+    /// </summary>
+    public int MaxNativeDepth { get; set; } = int.MaxValue;
 
     /// <summary>Longest string in UTF-16 code units; longer results throw RangeError "Invalid string length". Default 536,870,888.</summary>
     public int MaxStringLength { get; set; } = 536_870_888;
@@ -228,6 +233,7 @@ internal sealed partial class Agent
 
     internal Agent(IJsHost host, EngineLimits limits)
     {
+        Profiling.Engine(this);
         Host = host;
         Limits = limits;
         _fuelTotal = limits.Fuel;
@@ -410,6 +416,11 @@ internal sealed partial class Agent
 
     internal int NativeDepth;
 
+    /// <summary>Named property visibility walks under way, one inside another, and what the inner ones found (<see cref="JsLegacyHostObject.HeldBelow"/>).</summary>
+    internal int VisibilityWalks;
+
+    internal Dictionary<(JsObject Start, string Name), bool>? VisibilityFound;
+
     /// <summary>
     /// How deeply built-ins, proxies and engine walks over run-time structures may nest on the host stack. A script chooses how long
     /// such a chain is (proxies of proxies, iterator helpers, a built-in handed to another as its callback), and none of them passes
@@ -418,8 +429,6 @@ internal sealed partial class Agent
     internal const int MaxNesting = 600;
 
     private int _nesting;
-
-    private const string NotEnoughStack = "the calls nested too deeply for the stack of the host's thread";
 
     /// <summary>
     /// Counts one level of recursion on the host stack; every <c>Descend</c> is paired with <see cref="Ascend"/> in a <c>finally</c>.
@@ -433,18 +442,15 @@ internal sealed partial class Agent
             throw Errors.Range("Maximum call stack size exceeded");
         }
 
-        if (!HasHostRoom())
+        if (!HasStack())
         {
-            StackRanOut();
+            throw StackRanOut();
         }
 
         _nesting++;
     }
 
     internal void Ascend() => _nesting--;
-
-    /// <summary>Whether <see cref="Descend"/> would succeed.</summary>
-    internal bool HasRoomToDescend() => _nesting < MaxNesting && HasHostRoom();
 
     /// <summary><see cref="Descend"/> for a walk that has an answer of its own for too deep, and so must not build an error to say so.</summary>
     internal bool TryDescend()
@@ -454,9 +460,8 @@ internal sealed partial class Agent
             return false;
         }
 
-        if (!HasHostRoom())
+        if (!HasStack())
         {
-            Recorder?.Log.MarkNotReplayable(NotEnoughStack);
             return false;
         }
 
@@ -464,16 +469,8 @@ internal sealed partial class Agent
         return true;
     }
 
-    /// <summary>
-    /// The thread had less stack than the engine's own bounds need. Where that happens depends on the host's thread and on how the
-    /// runtime compiled the code, not on the script, so a replay could not be sure to stop at the same place.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void StackRanOut()
-    {
-        Recorder?.Log.MarkNotReplayable(NotEnoughStack);
-        throw Errors.Range("Maximum call stack size exceeded");
-    }
+    /// <summary>The RangeError of calls nested too deeply, thrown after <see cref="HasStack"/> said no.</summary>
+    internal static JsException StackRanOut() => Errors.Range("Maximum call stack size exceeded");
 
     /// <summary>Fuel left in the current chunk; the hot path decrements this.</summary>
     internal long Fuel;
@@ -968,6 +965,7 @@ internal sealed partial class Agent
     {
         _describingLimit++;
         long calls = NativeCalls;
+        long checks = StackChecks;
         try
         {
             return work();
@@ -975,8 +973,38 @@ internal sealed partial class Agent
         finally
         {
             NativeCalls = calls;
+            StackChecks = checks;
             _describingLimit--;
         }
+    }
+
+    /// <summary>The kind of the limit whose message a failed entry call recorded, if it is one of the engine's limits.</summary>
+    internal static LimitKind? LimitKindOf(string message) => message switch
+    {
+        _ when message.StartsWith("Execution exceeded the allocation limit", StringComparison.Ordinal) => LimitKind.Memory,
+        _ when message.StartsWith("Execution ran out of memory", StringComparison.Ordinal) => LimitKind.Memory,
+        _ when message.StartsWith("Execution exceeded the step limit", StringComparison.Ordinal) => LimitKind.Fuel,
+        _ when message.StartsWith("Execution exceeded the wall-clock limit", StringComparison.Ordinal) => LimitKind.WallClock,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The limit a replay raises where the recorded run reached it in work that a replay does not do. What it counts is left used up, as
+    /// in the recorded run, for the entry calls that follow.
+    /// </summary>
+    internal JsLimitException LimitReachedInHostCall(LimitKind kind, string message)
+    {
+        if (kind == LimitKind.Memory)
+        {
+            _allocated = Math.Max(_allocated, (_allocationLimit ?? Limits.MaxAllocatedBytes) + 1);
+        }
+        else if (kind == LimitKind.Fuel)
+        {
+            _fuelTotal = 0;
+            Fuel = 0;
+        }
+
+        return Limit(kind, message);
     }
 
     internal JsLimitException Limit(LimitKind kind, string message)

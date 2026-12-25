@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- In the repository, not in the packages: `tools/profile.sh` says why a script is slow, function by function.
 - **A fault inside the engine has its own type, `JsInternalException`**, derived from the `InvalidOperationException` it was before. `InnerException` is now the original exception, script cannot catch it (two paths can still give script a catchable error for a fault: an engine operation that a host function calls on a `JsRealm` or object directly, and the replay of a run whose synthetic module factory failed), and `ScriptEngine.HasFaulted` says the engine should be discarded. What host code throws reaches the application with the same type as before. *What a call can throw* in docs/host-api.md lists everything a host has to handle.
 - **A host decides about the collections weak references ask for.** `IJsHost.CollectForWeakReferences` (virtual on `DefaultHost`) is called where the engine asked the runtime for a background collection of the whole heap; the default does the same as before. A host that collects by itself can do nothing there and avoid that pause.
 - **A host can charge its own work and memory to a script's budget.** `ScriptEngine.ChargeSteps`, `ChargeMemory` and `ReleaseMemory` count against the current budget's limits, and `JsRealm.NewArrayBuffer(bytes, charge: false)` adopts an array the host has already charged. Recorded runs replay (record log event 45 and settlement outcome 10, additive). A resource limit reached inside a host method that returns a task ends the run, before or after an `await`; script can no longer catch it as a rejection.
@@ -21,7 +22,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   objects into a long chain through references between the .NET objects, and the .NET collector then stopped every thread for seconds
   (6,000 links) or much longer, whatever the engine limits. This is opt-in: set `[JsExport(HoldsWrappers = true)]` on a `partial` class,
   or implement `IJsWrapperHolder`. Do not use it on objects that get copied (a record's `with`, `MemberwiseClone`): a copy keeps the
-  original's wrappers and their engine in memory until it is wrapped or collected. Objects without it behave as before.
+  original's wrappers and their engine in memory until it is wrapped or collected. It is off by default: objects without it
+  behave as before, and unless `EngineLimits.BoundWrapperChains` (below) is on, chains through them still stall the collector.
 - `EngineLimits.BoundWrapperChains`, **off by default**, for hosts that run scripts they do not trust. A script can link your .NET
   objects into a chain, through what it puts on their wrappers, so that every full collection stops all threads for seconds or
   minutes. With the setting on such collections are much shorter, but long chains are not free (at 50,000 links, 0.1 to 37 s on
@@ -31,6 +33,32 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Deep recursion through .NET code is a `RangeError` script can catch.** Recursion through `map`, `forEach`, `call`, getters,
+  constructors, proxies, host functions that call back into script and `[JsExport]` bindings used to end the run with a
+  `JsLimitException` after 120 levels, whatever the stack. It now goes as deep as the thread allows, up to `MaxCallDepth`.
+  `EngineLimits.MaxNativeDepth` therefore has no bound by default: a run that used to end in that limit now continues. A host that
+  wants the limit sets it, and gets it as before. A recording that ended at the old limit replays to that end with
+  `MaxNativeDepth = 120` in `ReplayOptions.Limits`, and reports a divergence without it. Through a host function that calls back
+  into script, a 1 MB thread goes about as deep as in 1.6.0, where the stack already ended such a run (57 levels against 58), and
+  an 8 MB thread about 870 levels where 1.6.0 stopped at 120.
+- **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
+  that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice. A replay that does not meet the refusal where the
+  run did says that it diverged. A run in which a structured clone ran out of stack cannot be replayed.
+- **Fewer and shorter collections for programs that make classes or prototypes as they run.** A property site no longer keeps the prototypes of objects it has seen, so what an earlier render or request built is freed when the program drops it. Results, limits and recordings are unchanged.
+- **A dropped prototype is collected, with what its methods close over.** The engine kept every class or function that had been the prototype of another function for the life of the realm, so a program that makes classes inside a function grew without bound. Results, limits and recordings are unchanged.
+- **A check of TypeScript source is limited in what it makes.** Types, long literal texts, members of wide objects, signatures and
+  error messages add up to an estimated size; past it the check reports `TS2589` once and stops. The limit is
+  `TypeUniverse.CheckSizeLimit` (1,000,000,000 by default) plus 1,500 for each character of source read, up to
+  `TypeUniverse.CheckSizeCeiling` (2,000,000,000). Of the files of the packages we measured, each checked with what it imports,
+  the heaviest used 71% of its limit. Very many or very long error messages are cut, and so is a literal text over 10,000
+  characters inside a type. This replaces the warning under 1.6.0 that constructed source can take gigabytes without end: expect
+  up to about 3 GB of process memory for one check of source written to use up its limit. It is not a memory bound: checking
+  can still take minutes, and a universe used for many checks keeps memory across them, so keep a deadline for source you did
+  not write.
+- **What a check did not finish does not pass as checked.** A module that a stopped check did not get through is not `Success`
+  and is never lowered, and `TypeScriptRunner` does not run anything of that check. A module whose check ended early for another
+  reason (a limit, deep nesting, a fault of the checker) is no longer lowered when `EnforceAccess` or a `TypeScriptExtension` is
+  in use, since both rest on the types; before, it ran without them for what was not checked.
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
@@ -78,8 +106,26 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
   that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
   of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.
+- **A replay no longer keeps every object that crossed between script and .NET alive.** It held all of them, so a long run took far more memory to replay than to record, and a host that counts or gives back memory as objects are collected could refuse in the replay what it allowed in the run, without a divergence. A replay now holds an object only until the last event of the log that names it, except that up to the last collection point at which a weak target died it still holds them all, so that a `FinalizationRegistry` only the host keeps cleans up as it did. The log format is unchanged. When .NET collects an object still differs between runs.
+- **A constraint that leads back to itself no longer overruns a deadline.** A method constrained by its own interface ran thousands of frames deep before it was given up with `OETS0003`, and leaving them took seconds; it is now refused with `OETS0004` in milliseconds.
+- **A very long dotted type name is read in time that grows with its length.** 200 KB of `typeof a.b.c…` took many seconds.
+- **Constraints that name their own type parameter are checked.** `N<number>` for `interface N<T extends N<T>>` passed, as did `T extends T` and `T extends L<T>['a']` where `a` is a `T` (now `TS2313`).
+- **A few lines of recursive types with a large type argument no longer take minutes to check.** Each instance's name was written out whole before it was cut; five lines took 146 s and now take a few.
+- **`import("...")` types are checked.** `import("./b").Name`, with type arguments, and `typeof import("./b")` were refused with `OETS0006`.
+- **A generic interface, class or alias may name itself in its constraints.** `interface N<T extends N<T> = any>` failed with `TS2315` "Type 'N' is not generic", or left an interface that extends it without its members.
+- **One REPL cell can no longer make every later cell fail.** A cell that declares a type too deep to work out, such as a chain of a thousand generic aliases, was accepted, and each later cell of the `ReplEnvironment` then failed with `TS2589` or `OETS0003`. Later cells now check; one that uses the type is refused where it does.
 - **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
-- A logical assignment to a computed `super` property (`super[k] ||= v`, `&&=`, `??=`) that did not assign left a value behind, so that using the result, as in `[super[k] ||= v]`, was an internal error.
+- **A generator survives a `next()` that is refused.** Where `next()`, `throw()` or `return()` of a generator or async generator
+  got a `RangeError` for the stack or the call depth before its body ran, the generator was completed. It now stays where it was.
+  Recordings made by earlier versions replay as they ran (record log event 47).
+- **A replay of a run that reached a limit inside a host call ends at that limit.** Where the engine reached the limit while working
+  for a host function (most often making the promise of a task), `ScriptEngine.Replay` threw `InvalidOperationException`
+  ("Internal engine error: ReplayDivergedException") instead. The recorded run itself and its report were right.
+- `0x`, `0o` and `0b` text converted to a number is rounded once and gives `Infinity` past the range.
+- Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
+- A rejection over a platform object is explained as fully as a replay of its log explains it.
+- `export async` without `function` on the same line is a syntax error, and an unexpected `async` is worded as Node words it.
+- **`super[key] ||= value`, and the same with `&&=` or `??=`, could give a wrong value without an error** (all versions up to 1.6.0). When it did not assign, it left a value behind. Used inside a larger expression it could then change the result: with `super[k]` = 5, `1 + (super[k] ??= 7)` gives 5 instead of 6 in 1.6.0. It could also end the run with an `InvalidOperationException`, and as a statement of its own it failed inside a `for-of` or `for-in` loop. The notes of 1.6.0 name only the exception.
 - **Corrected where the test262 `staging` tests and Node showed a difference from ECMA-262:** `(eval)(x)` is a direct eval; a shorthand initializer in a subscripted literal (`[{a = 0}.x] = []`) and a call with a default in a destructuring pattern are SyntaxErrors; `delete a?.b` is `true` when the chain stops early; a computed class field names its anonymous function or class; `new Function` no longer binds `anonymous` inside the function; class heritage and computed keys are strict code inside a sloppy function; `super(...)` takes the parent constructor before its arguments run; the legacy `caller` property looks past `eval` code; and the legacy static properties of `RegExp` start as the empty string instead of throwing.
 - **"Super constructor … is not a constructor" names the class and the constructor as Node does**, instead of always saying "anonymous class".
 - **An async `yield*` that the inner iterator's `return()` completes takes one microtask less**, as ECMA-262 14.4.14 and Node do. Recordings made earlier replay in the earlier order (record log event 50, additive).

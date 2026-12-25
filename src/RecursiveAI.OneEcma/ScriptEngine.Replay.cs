@@ -81,6 +81,10 @@ public sealed partial class ScriptEngine
     /// <param name="log">A log from <see cref="RecordLog"/>.</param>
     /// <param name="options">Limits and setup; <see langword="null"/> means defaults.</param>
     /// <param name="cancellationToken">Cancels the replay.</param>
+    /// <remarks>
+    /// A run that nested deeper than the stack of the calling thread allows is replayed again on a thread with a larger stack, so
+    /// <see cref="ReplayOptions.Configure"/> and <see cref="ReplayOptions.CreateGlobal"/> can be called twice, and not on the calling thread.
+    /// </remarks>
     /// <returns>What the replay produced; <see cref="ReplayResult.Divergence"/> says if it left the log.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="log"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The log is not replayable (<see cref="RecordLog.NotReplayableReason"/>).</exception>
@@ -93,6 +97,21 @@ public sealed partial class ScriptEngine
         }
 
         options ??= new ReplayOptions();
+        ReplayResult first = ReplayOnThisThread(log, options, cancellationToken, out bool needsStack);
+        if (!needsStack || !DeepStack.CanSwitch)
+        {
+            return first;
+        }
+
+        first.Engine?.ReleaseWrappers();
+
+        // Room for every script frame the limit allows, several times what one takes; only the pages used are committed.
+        int bytes = (int)Math.Clamp((options.Limits?.MaxCallDepth ?? new EngineLimits().MaxCallDepth) * 16384L, 64 << 20, 1 << 30);
+        return DeepStack.Run(() => ReplayOnThisThread(log, options, cancellationToken, out _), bytes);
+    }
+
+    private static ReplayResult ReplayOnThisThread(RecordLog log, ReplayOptions options, CancellationToken cancellationToken, out bool needsStack)
+    {
         var rec = new Recorder(log, new LogReader(log));
         var result = new ReplayResult();
         try
@@ -122,11 +141,22 @@ public sealed partial class ScriptEngine
         {
             result.Divergence = "the log is damaged: " + e.Message;
         }
+        catch (Exception e) when (rec.NeedsStack && e is not OperationCanceledException)
+        {
+            result.Divergence = e.Message;
+        }
         catch (JsLimitException e) when (TraceState.IsBudget(e))
         {
             // Tracing costs more than running; when it spends its budget the replay stops, and what it learned so far is not used.
             result.TraceBudgetExceeded = true;
             result.Divergence = "the traced replay exceeded its work budget; replay with ReplayOptions.Trace off";
+        }
+
+        needsStack = rec.NeedsStack;
+        if (needsStack)
+        {
+            // Even where host code caught the exception that said so.
+            result.Divergence ??= "the recorded run nested deeper than the stack of the replaying thread allows";
         }
 
         result.Divergence ??= rec.Divergence;
@@ -702,8 +732,18 @@ public sealed partial class ScriptEngine
                     StopAfterEntry = stopAfter,
                     TraceWorkBudget = _options?.TraceWorkBudget ?? 0,
                 }, _entryToken);
-                // Nothing keeps the replay's engine, but what Configure wrapped in it would.
-                r.Engine?.ReleaseWrappers();
+                // A rejection's report is built from the replay's engine only now, and reads what script would: the wrappers go after it.
+                JsException? replayed;
+                try
+                {
+                    replayed = r.TraceBudgetExceeded || r.Divergence is not null ? null : pick(r);
+                }
+                finally
+                {
+                    // Nothing keeps the replay's engine, but what Configure wrapped in it would.
+                    r.Engine?.ReleaseWrappers();
+                }
+
                 if (r.TraceBudgetExceeded)
                 {
                     lost = TraceState.BudgetMessage;
@@ -712,7 +752,7 @@ public sealed partial class ScriptEngine
                 {
                     lost = "the replay diverged from the recorded run: " + r.Divergence;
                 }
-                else if (pick(r)?.Report is not { } rich)
+                else if (replayed?.Report is not { } rich)
                 {
                     lost = "the replay did not fail again";
                 }

@@ -336,7 +336,7 @@ internal sealed class Sym
         return _declType;
     }
 
-    public void SetDeclaredType(TypeSymbol t) => _declType = t;
+    public void SetDeclaredType(TypeSymbol? t) => _declType = t;
 
     public bool HasValueFacet => Resolved() is var r && (r.HasValue || r.NamespaceThunk is not null);
 

@@ -24,7 +24,7 @@ internal static class DeepStack
     }
 
     /// <summary>Runs <paramref name="work"/> on a thread with a large stack while this one waits; what it throws is thrown here.</summary>
-    internal static T Run<T>(Func<T> work)
+    internal static T Run<T>(Func<T> work, int stackBytes = StackBytes)
     {
         Agent? agent = Agent.CurrentOrNull;
         T result = default!;
@@ -47,7 +47,7 @@ internal static class DeepStack
                     error = ExceptionDispatchInfo.Capture(e);
                 }
             },
-            StackBytes)
+            stackBytes)
         { IsBackground = true };
         thread.Start();
         thread.Join();

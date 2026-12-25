@@ -120,6 +120,20 @@ internal sealed class CheckSession
     /// </summary>
     internal bool Refused { get; set; }
 
+    /// <summary>The check has run out of its size. That is reported once, and nothing more is checked.</summary>
+    internal bool Stopped { get; set; }
+
+    internal void MarkUnreached()
+    {
+        if (Stopped)
+        {
+            foreach (var m in Modules.Values.Where(m => !m.Finished && !m.IsUntyped && !m.IsLib))
+            {
+                m.NotReached();
+            }
+        }
+    }
+
     /// <summary>Loads (parses and binds) a module once; null when the host has no such file.</summary>
     internal ModuleChecker? Load(string path)
     {
@@ -258,14 +272,43 @@ internal sealed partial class ModuleChecker
     // as clean must stay clean: its diagnostics are fixed once the check has returned.
     internal void Seal() => _sealed = true;
 
+    /// <summary>The check of the whole module ran to its end.</summary>
+    internal bool Finished { get; set; }
+
+    /// <summary>
+    /// The check stopped before it got through this module, having run out of its size. What it did not look at has no types,
+    /// so the module counts as not checked and is never lowered.
+    /// </summary>
+    internal bool Unchecked { get; private set; }
+
+    /// <summary>
+    /// A limit, the stack or a fault ended the check of this module early. Type errors need not stop a run, but what rests on
+    /// the types (access rules, what a host adds) may be missing for the rest of it.
+    /// </summary>
+    internal bool Aborted { get; private set; }
+
+    internal void NotReached()
+    {
+        Unchecked = true;
+        // source that does not parse says so, whether or not it was checked
+        _diags.InsertRange(0, File.Diagnostics.Where(d => !_diags.Contains(d)).ToList());
+    }
+
     internal void ReportInternal(Exception e)
     {
         _speculative = 0;
         Session.Refused = true;
+        Session.Stopped |= Store.Exhausted;
         Store.ForgetRelations();
         var (span, where) = Session.TakeFault();
         // a fault met while checking another module's statement carries that module's line: say which file
         string at = where is not null && where != Path ? $" (in {where})" : "";
+        Aborted = true;
+        if (where is not null && Session.Modules.TryGetValue(where, out var met))
+        {
+            met.Aborted = true;
+        }
+
         if (e is InsufficientExecutionStackException)
         {
             Err(TypeScriptDiagnosticCodes.TooDeepToCheck, "The code is nested too deeply, or a declaration refers to itself, for the typechecker to follow." + at, span);
@@ -274,10 +317,15 @@ internal sealed partial class ModuleChecker
         {
             Err(TypeScriptDiagnosticCodes.TypesTooComplex, $"These types are too large or too alike to compare: {e.Message}. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.{at}", span);
         }
-        else if (e is TypeLimitException limit)
+        else if (e is TypeLimitException limit && Store.Exhausted)
+        {
+            // the one report of a check that stopped: no comment directive takes it away
+            _diags.Add(new TypeScriptDiagnostic(limit.Code, Store.KeepMessage(limit.Message + at), span));
+        }
+        else if (e is TypeLimitException limit2)
         {
             // a limit met in one of this module's own aliases is reported at the alias; one from elsewhere at the statement that asked
-            Err(limit.Code, limit.Message + at, limit.DeclaredIn == this ? limit.DeclaredAt : span);
+            Err(limit2.Code, limit2.Message + at, limit2.DeclaredIn == this ? limit2.DeclaredAt : span);
         }
         else
         {
@@ -296,6 +344,11 @@ internal sealed partial class ModuleChecker
         if (IsSilenced(span))
         {
             return;
+        }
+
+        if (!_sealed)
+        {
+            message = Store.KeepMessage(message);
         }
 
         string key = code + ":" + span.Start + ":" + message;
@@ -435,6 +488,11 @@ internal sealed partial class ModuleChecker
         }
 
         _bound = true;
+        if (!IsLib)
+        {
+            Store.AllowFor(File.File.Text.Length);
+        }
+
         var outer = parent ?? (IsLib ? null : Session.Universe.GlobalScope);
         ModuleScope = new Scope(IsLib || IsCell || outer is null ? outer : Session.GlobalsOver(outer), isFunction: true);
         _ctx = new Ctx { Scope = ModuleScope, Flow = Flow.Empty(), This = IsLib ? null : Store.Undefined };

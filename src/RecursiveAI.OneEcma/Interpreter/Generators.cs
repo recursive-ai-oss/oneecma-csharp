@@ -152,7 +152,7 @@ internal static class Generators
         }
         finally
         {
-            if (abrupt is not null)
+            if (abrupt is not null && !(abrupt is JsException && StaysSuspended(f)))
             {
                 f.State = FrameState.Completed;
                 g.Frame = null;
@@ -161,6 +161,11 @@ internal static class Generators
             g.Running = false;
         }
     }
+
+    // A resumption refused before the body ran (no stack, or past the call depth) leaves the generator where it was, so a later
+    // next() goes on from there. Earlier versions completed it, and their recordings replay that way.
+    private static bool StaysSuspended(Frame f)
+        => f.State is FrameState.SuspendedStart or FrameState.SuspendedYield && Agent.Current.NewResumption();
 
     // ---- yield* (15.5.5 YieldExpression : yield * AssignmentExpression) -----------------------------
 
@@ -558,8 +563,12 @@ internal static class Generators
         }
         catch (JsException e)
         {
-            f.State = FrameState.Completed;
-            g.Frame = null;
+            if (!StaysSuspended(f))
+            {
+                f.State = FrameState.Completed;
+                g.Frame = null;
+            }
+
             g.Executing = false;
             g.Queue.Dequeue();
             Answer(req, true, e.Value, e.Site);

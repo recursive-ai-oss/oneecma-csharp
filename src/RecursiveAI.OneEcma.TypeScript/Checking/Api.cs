@@ -122,6 +122,42 @@ public sealed record FileDiagnostic(string Path, TypeScriptDiagnostic Diagnostic
 /// </summary>
 public sealed class TypeUniverse
 {
+    private long _checkSizeLimit = TypeStore.SizePerCheckLimit;
+
+    private long _checkSizeCeiling = TypeStore.SizePerCheckCeiling;
+
+    /// <summary>
+    /// The most that the allowance for source read can raise <see cref="CheckSizeLimit"/> to: 2,000,000,000 by default. A
+    /// <see cref="CheckSizeLimit"/> set above it applies as set. Set it before a check, not during one.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    public long CheckSizeCeiling
+    {
+        get => _checkSizeCeiling;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _checkSizeCeiling = value;
+        }
+    }
+
+    /// <summary>
+    /// About how many bytes of types, members, texts and error messages one check may make before it stops with <c>TS2589</c>:
+    /// 1,000,000,000 by default, plus 1,500 for each character of the source the check reads, up to <see cref="CheckSizeCeiling"/>. It is added up from what is made,
+    /// not measured, so it does not depend on the machine. It is not a bound on the memory of the process:
+    /// short-lived objects and what a universe keeps from earlier checks come on top. Set it before a check, not during one.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is not positive.</exception>
+    public long CheckSizeLimit
+    {
+        get => _checkSizeLimit;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            _checkSizeLimit = value;
+        }
+    }
+
     /// <summary>Parses and binds the built-in library plus the declarations of <paramref name="extension"/> (null for plain TypeScript).</summary>
     public TypeUniverse(TypeScriptExtension? extension = null)
     {
@@ -487,8 +523,11 @@ public sealed class CheckedModule
     /// <summary>Syntax and type errors of this module.</summary>
     public IReadOnlyList<TypeScriptDiagnostic> Diagnostics => Checker.Diagnostics;
 
-    /// <summary>Whether there is no error; only then can it be lowered.</summary>
-    public bool Success => !Checker.Diagnostics.Any(d => d.Severity == Severity.Error);
+    /// <summary>
+    /// Whether there is no error; only then can it be lowered. False too for a module that the check did not get through because
+    /// it had run out of its size (<see cref="TypeUniverse.CheckSizeLimit"/>), though it may have no diagnostic of its own.
+    /// </summary>
+    public bool Success => !Checker.Unchecked && !Checker.Diagnostics.Any(d => d.Severity == Severity.Error);
 
     /// <summary>
     /// The static type of an expression of this module, or null for a node the checker did not type. A
@@ -805,6 +844,22 @@ public sealed class ReplEnvironment
     {
         var found = new Dictionary<string, TypeSymbol?>(StringComparer.Ordinal);
         var best = new Dictionary<int, int>();
+        bool stopped = false;
+
+        // This only finds names, and reads types that nothing has asked for yet to do it. One that goes past a limit is
+        // left out: a cell that uses it is refused where it does, and every other cell goes on working.
+        void Try<T>(Action<T, int> walk, T of, int depth)
+        {
+            try
+            {
+                walk(of, depth);
+            }
+            catch (Exception e) when (e is TypeLimitException or InsufficientExecutionStackException)
+            {
+                stopped = true;
+            }
+        }
+
         void Visit(TypeSymbol? t, int depth)
         {
             DeepSource.Check();
@@ -886,7 +941,7 @@ public sealed class ReplEnvironment
         {
             foreach (var member in t.Members.Values.Where(m => m.Access == AccessLevel.Public && !m.IsPrivateName))
             {
-                Visit(member.Type, depth + 1);
+                Try((m, d) => Visit(m.Type, d), member, depth + 1);
             }
         }
 
@@ -894,8 +949,13 @@ public sealed class ReplEnvironment
         {
             if (symbol.HasValueFacet)
             {
-                Visit(symbol.GetValueType(), 0);
+                Try((s, d) => Visit(s.GetValueType(), d), symbol, 0);
             }
+        }
+
+        if (stopped)
+        {
+            _universe.Store.Abandon();
         }
 
         _reachable.Symbols.Clear();
@@ -981,7 +1041,7 @@ public sealed class ReplEnvironment
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
-        _universe.Store.BeginCheck();
+        BeginCellCheck();
         var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, TypeCheck = typeCheck };
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true) { AllowsReturn = allowReturn };
         session.Modules[name] = m;
@@ -992,8 +1052,11 @@ public sealed class ReplEnvironment
         try
         {
             BindReachableTypes();
+            // what was read of earlier cells has had its own allowance; this cell's starts whole
+            BeginCellCheck();
             m.Bind(_scope);
             m.CheckFile();
+            m.Finished = true;
             if (module.Success || keepWithErrors)
             {
                 foreach (var (n, sym) in m.TopLevelDeclared.GroupBy(x => x.Name).Select(g => g.Last()))
@@ -1029,6 +1092,7 @@ public sealed class ReplEnvironment
             }
         }
 
+        session.MarkUnreached();
         foreach (var checkedModule in session.Modules.Values)
         {
             checkedModule.Seal();
@@ -1046,6 +1110,16 @@ public sealed class ReplEnvironment
         }
 
         return new CellResult(module, decls, result, m);
+    }
+
+    private void BeginCellCheck()
+    {
+        _universe.Store.BeginCheck();
+        // a module kept from an earlier cell is not read again, and allows for its source as if it were
+        foreach (var kept in _modules.Values)
+        {
+            _universe.Store.AllowFor(kept.File.File.Text.Length);
+        }
     }
 
     private CellDeclaration? DescribeDeclaration(string name, Sym sym)
@@ -1188,6 +1262,9 @@ public sealed class ProgramResult
         Diagnostics = diagnostics;
     }
 
+    /// <summary>The check ran out of its size and left modules unchecked: nothing of it may run.</summary>
+    internal bool Stopped { get; init; }
+
     /// <summary>The checked modules by path.</summary>
     public IReadOnlyDictionary<string, CheckedModule> Modules { get; }
 
@@ -1276,9 +1353,23 @@ public static class ProgramChecker
         var diags = new List<FileDiagnostic>();
         foreach (var e in entries)
         {
-            if (session.Load(e) is null)
+            if (session.Stopped)
             {
-                diags.Add(new FileDiagnostic(e, new TypeScriptDiagnostic("TS6053", $"File '{e}' not found.", default)));
+                break;
+            }
+
+            try
+            {
+                if (session.Load(e) is null)
+                {
+                    diags.Add(new FileDiagnostic(e, new TypeScriptDiagnostic("TS6053", $"File '{e}' not found.", default)));
+                }
+            }
+            catch (TypeLimitException limit)
+            {
+                // loading binds the module, outside the check of any one file
+                session.Stopped = session.Refused = true;
+                diags.Add(new FileDiagnostic(e, new TypeScriptDiagnostic(limit.Code, limit.Message, default)));
             }
         }
 
@@ -1289,11 +1380,12 @@ public static class ProgramChecker
             progress = false;
             foreach (var m in session.Modules.Values.ToList())
             {
-                if (checkedPaths.Add(m.Path))
+                if (!session.Stopped && checkedPaths.Add(m.Path))
                 {
                     try
                     {
                         m.CheckFile();
+                        m.Finished = true;
                     }
                     catch (Exception e) when (e is InvalidOperationException or NullReferenceException or InsufficientExecutionStackException or KeyNotFoundException or ArgumentException)
                     {
@@ -1305,6 +1397,7 @@ public static class ProgramChecker
             }
         }
 
+        session.MarkUnreached();
         foreach (var m in session.Modules.Values)
         {
             m.Seal();
@@ -1314,6 +1407,6 @@ public static class ProgramChecker
             }
         }
 
-        return new ProgramResult(universe, session.Modules.ToDictionary(kv => kv.Key, kv => new CheckedModule(kv.Value)), diags);
+        return new ProgramResult(universe, session.Modules.ToDictionary(kv => kv.Key, kv => new CheckedModule(kv.Value)), diags) { Stopped = session.Stopped };
     }
 }

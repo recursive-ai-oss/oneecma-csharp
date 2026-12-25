@@ -60,6 +60,7 @@ internal sealed partial class ModuleChecker
         Run(_ctx with { Scope = ModuleScope, Flow = Flow.Empty() }, () =>
         {
             CheckStatements(File.Statements);
+            RunSelfChecks();
             return 0;
         });
         ReportCapturedReads();

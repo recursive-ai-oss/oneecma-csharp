@@ -197,6 +197,11 @@ public static class JsParser
     {
         var parser = new Parser(source, options, cancellationToken);
         ParseResult result = parser.Run();
+        if (parser.StackLow && !DeepStack.CanSwitch)
+        {
+            Agent.NoteSourceTooDeepForThread();
+        }
+
         return parser.StackLow && DeepStack.CanSwitch ? DeepStack.Run(() => new Parser(source, options, cancellationToken).Run()) : result;
     }
 }

@@ -440,6 +440,20 @@ internal static partial class Vm
             return pc + 1;
         }
 
+        /// <summary>The parent constructor, taken before the arguments of <c>super(...)</c> run.</summary>
+        internal static int SuperConstructor(Agent ag, Frame f, int pc, int sp)
+        {
+            f.Stack[sp] = SuperConstructorOf(f);
+            return pc + 1;
+        }
+
+        /// <summary><c>super(...)</c> on that constructor, which is under the arguments.</summary>
+        internal static int SuperCallOn(Agent ag, Frame f, int pc, int sp)
+        {
+            Vm.SuperCallOn(f, f.Stack, sp, f.Code.Ops[pc].A);
+            return pc + 1;
+        }
+
         internal static void TryEnter(Frame f, int handler, int sp) => (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = handler, Sp = sp, Env = f.Env });
 
         internal static void TryLeave(Frame f) => f.Handlers!.RemoveAt(f.Handlers.Count - 1);
@@ -522,10 +536,12 @@ internal static partial class Vm
             CompiledCode? code = Compiled(ag, callee.Code);
             if (code is null || !ag.HasHostRoom(Agent.CompiledMargin(callee.Code)))
             {
+                Profiling.Exit(caller, code is null ? ProfileExit.CalleeNotCompiled : ProfileExit.NoHostStack, callee.Code);
                 return Exit();
             }
 
             JsValue r;
+            Profiling.Tier(callee, compiled: true);
             try
             {
                 r = code(ag, callee, 0);
@@ -534,6 +550,8 @@ internal static partial class Vm
             {
                 // Caught here, before the .NET stack of the compiled callers is lost with what they hold.
                 Catch(ag, callee, e);
+                Profiling.Exit(callee, ProfileExit.Caught);
+                Profiling.Exit(caller, ProfileExit.CalleeLeft, callee.Code);
                 return Exit();
             }
 
@@ -543,6 +561,10 @@ internal static partial class Vm
                 ag.Frame = caller;
                 SetRealm(ag, caller.Realm);
                 Frame.Recycle(callee);
+            }
+            else
+            {
+                Profiling.Exit(caller, ProfileExit.CalleeLeft, callee.Code);
             }
 
             return r;
@@ -625,12 +647,15 @@ internal static partial class Vm
         returned = false;
         if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
+            Profiling.Exit(f, ProfileExit.NoHostStack);
             return f;
         }
 
+        Profiling.Tier(f, compiled: true);
         JsValue rv = code(ag, f, entry);
         if (Jit.IsExit(rv))
         {
+            Profiling.Tier(f, compiled: false);
             return ag.Frame;
         }
 

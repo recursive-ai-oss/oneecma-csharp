@@ -116,7 +116,7 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         Agent agent = Agent.Current;
         if (!agent.HasHostRoom())
         {
-            agent.StackRanOut();
+            throw agent.StackRanOutBeforeHostCode();
         }
 
         return handler;

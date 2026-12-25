@@ -579,6 +579,7 @@ internal sealed partial class ModuleChecker
                                         // a property that may be absent leaves what was there before
                                         var under = m.IsOptional ? members.FirstOrDefault(x => x.Name == m.Name) : null;
                                         var type = under is null ? m.Type : Store.Union(under.Type, RemoveFromUnion(m.Type, x => x.Kind == TypeKind.Undefined));
+                                        Store.Charge(TypeStore.MemberSize);
                                         Add(new MemberSymbol(m.Name, type) { Kind = MemberKind.Property, IsOptional = under?.IsOptional ?? m.IsOptional, Span = sp.Span, Doc = m.Doc, FromSpread = true });
                                     }
                                 }

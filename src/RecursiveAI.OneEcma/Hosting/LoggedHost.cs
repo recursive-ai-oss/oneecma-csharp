@@ -106,6 +106,9 @@ internal sealed class Recorder
     /// <summary>True while a recorded host call runs; <see cref="Deferred"/> is made when the first write needs it (most calls have none).</summary>
     internal bool Deferring;
 
+    /// <summary>Set by a replay that met a level of nesting its thread has no stack for.</summary>
+    internal bool NeedsStack;
+
     /// <summary>Runs <paramref name="write"/> now, or after the current host call's entry when one is being recorded.</summary>
     internal void Emit(Action write)
     {
@@ -138,14 +141,10 @@ internal sealed class Recorder
     private int _nextId;
 
     /// <summary>
-    /// Objects (functions included) that crossed between script and .NET, in the order they first did. An event of the log names
-    /// them by this number. A recording and its replay cross at the same points (host function entries and results, results of
-    /// operations .NET performed, settlements, reactions), so both number the same objects the same way. Only a replay holds them
-    /// strongly: a recording numbers through a weak table so that numbering never keeps an object alive.
+    /// A replay's objects by number, those a later event of the log still names; null in a recording, which only writes the
+    /// number on the object so that numbering never keeps it alive.
     /// </summary>
-    internal List<JsObject> Known => _known ??= [];
-
-    private List<JsObject>? _known;
+    private ReplayObjects? _objects;
 
     /// <summary>
     /// Buffers, typed arrays and DataViews the running host function took writable bytes of (<see cref="JsRealm.GetWritableBytes"/>), in
@@ -232,7 +231,8 @@ internal sealed class Recorder
     /// <summary>Reads the whole log once for what a replay must know before it reaches it.</summary>
     private void Prescan()
     {
-        var r = new LogReader(Log);
+        var r = new LogReader(Log) { ObjectNames = [] };
+        int lastDeath = 0;
         while (r.HasMore)
         {
             if (r.Peek == LogTag.Settle)
@@ -257,8 +257,15 @@ internal sealed class Recorder
                 r.SeekTo(save);
             }
 
+            bool death = r.Peek == LogTag.Weak && r.PeekVarintAfterTag() > 0;
             r.SkipEvent();
+            if (death)
+            {
+                lastDeath = r.Pos;
+            }
         }
+
+        _objects = new ReplayObjects(r.ObjectNames, lastDeath);
     }
 
     internal static bool TryGetId(JsObject o, out int id)
@@ -273,7 +280,10 @@ internal sealed class Recorder
         return v.IsObject && TryGetId((JsObject)v.Ref!, out id);
     }
 
-    /// <summary>Gives the object its number if it has none yet.</summary>
+    /// <summary>
+    /// Gives the object its number if it has none yet. A recording and its replay cross between script and .NET at the same
+    /// points, so both number the same objects the same way, and an event of the log names an object by this number.
+    /// </summary>
     internal int Number(JsObject o)
     {
         if (TryGetId(o, out int id))
@@ -283,15 +293,13 @@ internal sealed class Recorder
 
         id = _nextId++;
         o.RecordId = id + 1;
-        if (Replaying)
-        {
-            Known.Add(o);
-        }
+        _objects?.Add(id, o, Reader!.Pos);
 
         return id;
     }
 
-    internal JsObject ById(int id) => id >= 0 && id < Known.Count ? Known[id] : throw Diverged("an object the script or the host passed across", LogTag.Callback);
+    /// <summary>The object a replay reads the number of, just now, from the log.</summary>
+    internal JsObject ById(int id) => _objects?.Take(id, Reader!.Pos) ?? throw Diverged("an object the script or the host passed across", LogTag.Callback);
 
     /// <summary>Numbers what crosses to .NET with one value: the object itself and, one level down, the members of plain objects and arrays.</summary>
     internal void Register(JsValue v) => Register(v, 0);
@@ -537,6 +545,7 @@ internal sealed class Recorder
         OpKind kind = OpCodec.Read(this, Reader!, Agent.Current.Realm, out OpArgs a);
         JsException? thrown = null;
         JsValue v = default;
+        Agent.Current.StartOperationNumbering();
         try
         {
             v = Engine!.Perform(kind, a, default);
@@ -1293,7 +1302,7 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
             // where refusing it would keep the host from hearing of a rejection that it always heard of.
             if (_inTracker > 0 && Agent.Current is { } agent && !agent.HasHostRoom())
             {
-                agent.StackRanOut();
+                throw agent.StackRanOutBeforeHostCode();
             }
 
             _inTracker++;

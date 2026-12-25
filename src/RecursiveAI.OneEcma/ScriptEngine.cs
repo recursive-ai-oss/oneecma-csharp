@@ -599,6 +599,9 @@ public sealed partial class ScriptEngine
 
     private int _active;
 
+    /// <summary>True while an entry call is running.</summary>
+    internal bool Running => _active > 0;
+
     // The managed thread that is inside the engine now, or 0 while it is idle. An idle engine may be entered from any thread;
     // entering claims it with one compare-exchange until the outermost call ends, so only true concurrent use is refused.
     private int _ownerThread;

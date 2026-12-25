@@ -109,12 +109,12 @@ public class CompiledTierTests
     {
         foreach (long fuel in (long[])[1, 7, 53, 211, 1009, 20_000, 2_000_000])
         {
-            Compare(Scripts[script], new EngineLimits { Fuel = fuel, MaxAllocatedBytes = 4 << 20 });
+            Compare(Scripts[script], new EngineLimits { Fuel = fuel, MaxAllocatedBytes = 4 << 20, MaxNativeDepth = 120 });
         }
 
         foreach (long bytes in (long[])[600, 3_000, 9_000, 40_000, 250_000])
         {
-            Compare(Scripts[script], new EngineLimits { Fuel = 2_000_000, MaxAllocatedBytes = bytes });
+            Compare(Scripts[script], new EngineLimits { Fuel = 2_000_000, MaxAllocatedBytes = bytes, MaxNativeDepth = 120 });
         }
     }
 

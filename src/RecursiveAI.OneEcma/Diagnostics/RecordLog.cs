@@ -689,6 +689,12 @@ internal enum LogTag : byte
     /// </summary>
     NativeStop = 43,
 
+    /// <summary>
+    /// The thread had no stack for one more level of calls: the number of the check, then the built-ins called and the depth of calls
+    /// there, which a replay compares with its own.
+    /// </summary>
+    StackOut = 44,
+
     /// <summary>The host charged or gave back budget: a byte (0 steps, 1 memory, 2 memory given back) and the amount.</summary>
     HostCharge = 45,
 
@@ -750,6 +756,21 @@ internal sealed class LogReader
         long v = (long)Varint();
         Pos = save;
         return v;
+    }
+
+    /// <summary>
+    /// When set, skipping an event notes here, for each object number the event names, where the last such name ends: every
+    /// place that writes an object's number must be skipped through <see cref="SkipObjectNumber"/>.
+    /// </summary>
+    internal Dictionary<int, int>? ObjectNames;
+
+    internal void SkipObjectNumber()
+    {
+        ulong id = Varint();
+        if (ObjectNames is not null && id <= int.MaxValue)
+        {
+            ObjectNames[(int)id] = Pos;
+        }
     }
 
     internal LogTag Peek => Pos < _end ? (LogTag)_buf[Pos] : 0;
@@ -857,6 +878,21 @@ internal sealed class LogReader
 
     internal void SkipEvent() => SkipBody(Tag());
 
+    /// <summary>The message of the next event, when that is the end of an entry call that failed; nothing is consumed.</summary>
+    internal string? TryPeekEntryFailure()
+    {
+        if (!HasMore || Peek != LogTag.EntryEnd)
+        {
+            return null;
+        }
+
+        int save = Pos;
+        Tag();
+        string? failure = Next() == 1 ? Str() : null;
+        SeekTo(save);
+        return failure;
+    }
+
     /// <summary>Skips the payload of an event whose tag has been read.</summary>
     internal void SkipBody(LogTag t)
     {
@@ -896,6 +932,7 @@ internal sealed class LogReader
             case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;
+            case LogTag.StackOut: Varint(); Varint(); Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;
@@ -966,7 +1003,7 @@ internal sealed class LogReader
         switch (Next())
         {
             case 0: ValueCodec.Skip(this); break;
-            case 1: Varint(); break;
+            case 1: SkipObjectNumber(); break;
             case 2: break;
             case 3: Blob(); break;
             default: throw new FormatException("Bad callback value in the record log.");
@@ -995,7 +1032,7 @@ internal sealed class LogReader
             case 5: break;
             case 6: Varint(); break;
             case 7: break;
-            case 8: Varint(); break;
+            case 8: SkipObjectNumber(); break;
             case Recorder.LimitOutcome: Next(); Str(); break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }

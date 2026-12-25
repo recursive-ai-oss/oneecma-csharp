@@ -10,6 +10,18 @@ public sealed class PlatformReplayTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // A rejection is explained after the replay has finished, by reading the replay's objects: the platform objects read then must be
+    // the ones the script saw, also where the host gave one .NET object a second wrapper.
+    [Fact]
+    public void ARejectionOverAPlatformObjectIsExplainedAsAReplayOfItsLogExplainsIt()
+    {
+        const string Source = "var d = document.createElement(''); document.body.appendChild(d); d.dataset.fooBar = 'x'; var l = document.body.childNodes; l[0].dataset.missing.length";
+        JsGlobalFactory dom = r => MiniDomRuntime.Create(r).WindowObject;
+        var engine = new ScriptEngine(new ScriptEngineOptions { CreateGlobal = dom });
+        var e = Assert.Throws<JsException>(() => engine.Await(engine.EvaluateAsyncBody(Source, "d.js", Ct), Ct));
+        Assert.Contains("`l[0].dataset` is undefined", e.Report!.ToString(), StringComparison.Ordinal);
+    }
+
     private static ScriptEngine NewEngine() => new(new ScriptEngineOptions
     {
         Limits = new EngineLimits { Fuel = 50_000_000, MaxAllocatedBytes = 256L << 20 },

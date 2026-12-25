@@ -317,7 +317,7 @@ public sealed class MemberSymbol
     /// <summary>Creates a member.</summary>
     public MemberSymbol(string name, TypeSymbol type) { Name = name; _type = type; }
 
-    internal MemberSymbol(Checking.TypeUniverse universe, string name, Func<TypeSymbol> thunk) { Name = name; _universe = universe; _thunk = thunk; _builtIn = Checking.TypeUniverse.NotBuilt; }
+    internal MemberSymbol(Checking.TypeUniverse universe, string name, Func<TypeSymbol> thunk) { Name = name; _universe = universe; _thunk = thunk; _builtIn = Checking.TypeUniverse.NotBuilt; universe.Store.Charge(TypeStore.MemberSize); }
 
     /// <summary>The name; <c>#x</c> for a private name.</summary>
     public string Name { get; }
@@ -491,9 +491,14 @@ public sealed class TypeSymbol
         Store = store;
         Id = id;
         Kind = kind;
+        ChargedIn = store.CheckNumber;
+        store.Charge(TypeStore.TypeSize);
     }
 
     internal TypeStore Store { get; }
+
+    /// <summary>The last check that was charged for it.</summary>
+    internal int ChargedIn { get; set; }
 
     /// <summary>Unique within its store.</summary>
     public int Id { get; }
@@ -1126,11 +1131,39 @@ public static class TypePrinter
     [ThreadStatic] private static int _nodes;
     [ThreadStatic] private static int _nesting;
 
+    // for a text that is going to be cut: how much of it is wanted (0: all), and how much is already sure to come before
+    // whatever is written next. An argument can be an object with thousands of members, printed for every instance that is named.
+    [ThreadStatic] private static int _wanted;
+    [ThreadStatic] private static int _written;
+
+    private static bool HasEnough => _wanted > 0 && _written > _wanted;
+
+    /// <summary>The text of <paramref name="t"/> as far as its first <paramref name="length"/> characters; what follows them is left out.</summary>
+    internal static string Beginning(TypeSymbol t, int length)
+    {
+        var (wanted, written) = (_wanted, _written);
+        (_wanted, _written) = (length, 0);
+        try
+        {
+            return t.ToString();
+        }
+        finally
+        {
+            (_wanted, _written) = (wanted, written);
+        }
+    }
+
     internal static string Print(TypeSymbol t, int depth)
     {
         DeepSource.Check();
+        if (HasEnough)
+        {
+            return "...";
+        }
+
         if (t.DisplayName is not null)
         {
+            _written += t.DisplayName.Length;
             return t.DisplayName;
         }
 
@@ -1145,14 +1178,26 @@ public static class TypePrinter
         }
 
         _nesting++;
+        int before = _written;
         try
         {
-            return PrintKind(t, depth);
+            string text = PrintKind(t, depth);
+            _written = Math.Max(_written, before + text.Length);
+            return text;
         }
         finally
         {
             _nesting--;
         }
+    }
+
+    // a text built by a template type can be 100,000 characters long, and a type can name many of them
+    private const int MaxText = 10_000;
+
+    private static string Shortened(string text)
+    {
+        int longest = _wanted > 0 ? Math.Min(MaxText, _wanted + 1) : MaxText;
+        return text.Length <= longest ? text : string.Concat(text.AsSpan(0, longest), "...");
     }
 
     private static IEnumerable<string> Capped(IReadOnlyList<TypeSymbol> types, Func<TypeSymbol, string> print) =>
@@ -1173,17 +1218,17 @@ public static class TypePrinter
             case TypeKind.BigInt: return "bigint";
             case TypeKind.Symbol: return "symbol";
             case TypeKind.NonPrimitive: return "object";
-            case TypeKind.StringLiteral: return "\"" + ((string)t.Value!).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
+            case TypeKind.StringLiteral: return "\"" + Shortened((string)t.Value!).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
             case TypeKind.NumberLiteral: return NumberText.Of((double)t.Value!);
             case TypeKind.BooleanLiteral: return (bool)t.Value! ? "true" : "false";
             case TypeKind.BigIntLiteral: return t.Value + "n";
             case TypeKind.TypeParameter: return t.Name ?? "T";
             case TypeKind.TemplateLiteral:
                 {
-                    var sb = new StringBuilder("`").Append(t.Texts[0]);
+                    var sb = new StringBuilder("`").Append(Shortened(t.Texts[0]));
                     for (int i = 0; i < t.Types.Count; i++)
                     {
-                        sb.Append("${").Append(Print(t.Types[i], depth + 1)).Append('}').Append(t.Texts[i + 1]);
+                        sb.Append("${").Append(Print(t.Types[i], depth + 1)).Append('}').Append(Shortened(t.Texts[i + 1]));
                     }
 
                     return sb.Append('`').ToString();
@@ -1223,6 +1268,11 @@ public static class TypePrinter
                     var parts = new List<string>();
                     for (int i = 0; i < t.Types.Count; i++)
                     {
+                        if (HasEnough)
+                        {
+                            break;
+                        }
+
                         var e = t.TupleElements[i];
                         string ty = Print(t.Types[i], depth + 1);
                         string s = e.Name is not null ? $"{(e.IsRest || e.IsVariadic ? "..." : "")}{e.Name}{(e.IsOptional ? "?" : "")}: {(e.IsRest ? ty + "[]" : ty)}" : e.IsRest ? $"...{ty}[]" : e.IsVariadic ? "..." + ty : e.IsOptional ? ty + "?" : ty;
@@ -1327,6 +1377,12 @@ public static class TypePrinter
 
         foreach (var m in members.Values)
         {
+            if (HasEnough)
+            {
+                break;
+            }
+
+            _written += m.Name.Length;
             if (m.Kind == MemberKind.Method && m.Type.CallSignatures.Count > 0)
             {
                 foreach (var s in m.Type.CallSignatures)

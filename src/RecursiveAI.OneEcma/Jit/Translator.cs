@@ -57,7 +57,9 @@ internal sealed class Translator
     /// <summary>The compiled form of <paramref name="code"/>.</summary>
     internal static CompiledCode Translate(FunctionCode code, Analysis a)
     {
-        var method = new DynamicMethod("js:" + code.Name, typeof(JsValue), [typeof(object), typeof(Agent), typeof(Frame), typeof(int)], typeof(Translator).Module, skipVisibility: true);
+        string name = "js:" + code.Name;
+        Profiling.UniqueName(ref name);
+        var method = new DynamicMethod(name, typeof(JsValue), [typeof(object), typeof(Agent), typeof(Frame), typeof(int)], typeof(Translator).Module, skipVisibility: true);
         new Translator(code, a, method.GetILGenerator()).Body();
         // Closed over an unused first argument: a delegate to a static method without one goes through a thunk that shifts
         // the arguments on every call.
@@ -525,6 +527,11 @@ internal sealed class Translator
             Spill(s, 0, d);
             Position(pc);
             StackPointer(d);
+#if ONEECMA_PROFILE
+            _il.Emit(OpCodes.Ldarg_2);
+            Int((int)op);
+            _il.Emit(OpCodes.Call, typeof(Profiling).GetMethod(nameof(Profiling.Leaves), Members)!);
+#endif
             _il.Emit(OpCodes.Br, _exit);
             return pc;
         }
@@ -537,7 +544,13 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldarg_2);
             Int(pc);
             Int(_code.NumLocals + d);
-            Call(op == Op.SuperCall ? nameof(Vm.Jit.SuperCall) : nameof(Vm.Jit.Shared));
+            Call(op switch
+            {
+                Op.SuperCall => nameof(Vm.Jit.SuperCall),
+                Op.SuperConstructor => nameof(Vm.Jit.SuperConstructor),
+                Op.SuperCallOn => nameof(Vm.Jit.SuperCallOn),
+                _ => nameof(Vm.Jit.Shared),
+            });
             for (int i = 0; i < _locals.Length; i++)
             {
                 if (_a.Pinned[i])

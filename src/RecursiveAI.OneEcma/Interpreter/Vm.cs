@@ -35,9 +35,9 @@ internal static partial class Vm
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
         }
 
-        if (!ag.HasHostRoom())
+        if (!ag.HasStack())
         {
-            ag.StackRanOut();
+            throw Agent.StackRanOut();
         }
 
         Frame? savedFrame = ag.Frame;
@@ -47,6 +47,7 @@ internal static partial class Vm
         JsValue savedNativeThis = ag.CurrentNativeThis;
         bool savedNativeNew = ag.CurrentNativeNew;
         ag.NativeDepth++;
+        Profiling.HostEnter(ag, null);
         ExceptionDispatchInfo held;
         try
         {
@@ -97,6 +98,7 @@ internal static partial class Vm
             ag.CurrentNativeThis = savedNativeThis;
             ag.CurrentNativeNew = savedNativeNew;
             ag.NativeDepth--;
+            Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
@@ -117,6 +119,7 @@ internal static partial class Vm
         // the frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted
         if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
+            Profiling.Exit(f, ProfileExit.NoHostStack);
             return Run(ag, f);
         }
 
@@ -131,6 +134,7 @@ internal static partial class Vm
         JsException? raised = null;
         try
         {
+            Profiling.Tier(f, compiled: true);
             JsValue result = compiled(ag, f, 0);
             if (!Jit.IsExit(result))
             {
@@ -148,6 +152,8 @@ internal static partial class Vm
         {
             throw Faults.FromInterpreter(e, Where(ag.Frame!));
         }
+
+        Profiling.Tier(f, compiled: false);
 
         // The loop takes over at the frame that is current now; it counts the entry frame's level again.
         f.HandoverFrame = ag.Frame;
@@ -176,9 +182,9 @@ internal static partial class Vm
         }
 
         // Generators, async functions and modules re-enter here, and can nest as callbacks do.
-        if (!ag.HasHostRoom())
+        if (!ag.HasStack())
         {
-            ag.StackRanOut();
+            throw Agent.StackRanOut();
         }
 
         Frame? savedFrame = ag.Frame;
@@ -188,6 +194,7 @@ internal static partial class Vm
         JsValue savedNativeThis = ag.CurrentNativeThis;
         bool savedNativeNew = ag.CurrentNativeNew;
         ag.NativeDepth++;
+        Profiling.HostEnter(ag, null);
         ExceptionDispatchInfo held;
         try
         {
@@ -209,6 +216,7 @@ internal static partial class Vm
             ag.CurrentNativeThis = savedNativeThis;
             ag.CurrentNativeNew = savedNativeNew;
             ag.NativeDepth--;
+            Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
@@ -234,6 +242,7 @@ internal static partial class Vm
         }
 
         var f = Frame.Obtain(code, fn.Realm);
+        Profiling.Call(f);
         f.Func = fn;
         f.Env = fn.Env;
         f.NewTarget = newTarget;
@@ -304,7 +313,7 @@ internal static partial class Vm
         {
             foreach (ClassFieldDef fd in ctor.Fields)
             {
-                JsValue v = fd.Init is null ? default : fd.Init.Call(JsValue.FromObject(o), default);
+                JsValue v = fd.Init is null ? default : fd.Init.Call(JsValue.FromObject(o), fd.NameFromKey is { } nameKey ? [nameKey] : default);
                 if (fd.Private is not null)
                 {
                     o.PrivateFieldAdd(fd.Private, v);
@@ -1652,6 +1661,13 @@ internal static partial class Vm
                                 throw Errors.Type(fc.NameAt(ins.B) + " is not a constructor");
                             }
 
+                        // Both are in the loop, not in RunCold: every derived constructor whose arguments can run code goes through them.
+                        case Op.SuperConstructor:
+                            st[sp++] = SuperConstructorOf(f);
+                            break;
+                        case Op.SuperCallOn:
+                            sp = SuperCallOn(f, st, sp, ins.A);
+                            break;
                         case Op.SuperCall:
                             {
                                 JsValue[] args;
@@ -1701,7 +1717,7 @@ internal static partial class Vm
 
                                     // A direct eval is a built-in call that does not pass through the function object.
                                     ag.EnterNative();
-                                    Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f));
+                                    Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
                                     ef.Caller = f;
                                     f = ef;
                                     ag.CallDepth++;

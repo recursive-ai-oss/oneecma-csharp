@@ -6,8 +6,6 @@ namespace RecursiveAI.OneEcma;
 /// <summary>A realm (ECMA-262 9.3): the intrinsics, the global object and the global lexical declarations.</summary>
 internal sealed partial class Realm
 {
-    // Keys are objects and values arrays or objects: the framework has that dictionary code precompiled, unlike one over tuples.
-    private Dictionary<JsObject, Shape?[]>? _fnShapes;
     // Weak by site: a site belongs to its code, so the template object goes when the code does (an unloaded module, an old eval).
     private ConditionalWeakTable<TemplateSite, JsArray>? _templates;
     private Dictionary<string, Cell>? _globalLexicals;
@@ -33,9 +31,6 @@ internal sealed partial class Realm
     internal Dictionary<string, ModuleRecord> Modules => _modules ??= new(StringComparer.Ordinal);
 
     internal bool HasModule(string id) => _modules?.ContainsKey(id) ?? false;
-
-    /// <summary>Drops the cached layouts of function objects. They are keyed by prototype, and a prototype may be a class that is to be collected.</summary>
-    internal void ForgetFunctionShapes() => _fnShapes?.Clear();
 
     // The named intrinsics. Those of an area that is not created yet read through the area gate; ObjectPrototype, FunctionPrototype and
     // Global exist from the start and fill themselves in on first use (see ShellContents and GlobalContents).
@@ -142,11 +137,11 @@ internal sealed partial class Realm
 
     internal Agent Agent { get; }
 
-    /// <summary>The shape of a new function object: length, name and (variant 1 or 2) prototype, cached per prototype.</summary>
-    internal Shape FunctionShape(JsObject proto, int variant)
+    /// <summary>The shape of a new function object: length, name and (variant 1 or 2) prototype, cached on the prototype, so that the cache goes when the prototype does.</summary>
+    internal static Shape FunctionShape(JsObject proto, int variant)
     {
-        Shape?[]? variants = null;
-        if (_fnShapes is not null && _fnShapes.TryGetValue(proto, out variants) && variants[variant] is { } cached)
+        Shape?[] variants = proto.FunctionShapes;
+        if (variants[variant] is { } cached)
         {
             return cached;
         }
@@ -165,11 +160,6 @@ internal sealed partial class Realm
             // A function whose prototype object is not created yet: the slot is marked as an accessor so that no cached or direct slot
             // read ever treats it as a data property, and the function replaces this shape with variant 1 when the property is first used.
             s = s.Add("prototype", PropFlags.Writable | PropFlags.Accessor);
-        }
-
-        if (variants is null)
-        {
-            (_fnShapes ??= new())[proto] = variants = new Shape?[4];
         }
 
         variants[variant] = s;

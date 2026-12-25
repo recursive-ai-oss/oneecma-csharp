@@ -220,12 +220,14 @@ internal static class HostCalls
         Agent ag = Agent.Current;
         StopScope? read = ag.TokenRead;
         ag.TokenRead = null;
+        Profiling.HostEnter(ag, site.Member);
         try
         {
             return Run(ag, fn, site, t, a);
         }
         finally
         {
+            Profiling.HostLeave(ag);
             ag.TokenRead = read;
         }
     }
@@ -269,6 +271,8 @@ internal static class HostCalls
 
         // A replay does not run the host's code, so the built-ins it calls are not numbered.
         long calls = ag.NativeCalls;
+        long checks = ag.StackChecks;
+        long callsBase = ag.NativeCallsBase;
         try
         {
             return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(ag, rec, fn, site, t, a);
@@ -276,6 +280,8 @@ internal static class HostCalls
         finally
         {
             ag.NativeCalls = calls;
+            ag.StackChecks = checks;
+            ag.NativeCallsBase = callsBase;
         }
     }
 
@@ -399,7 +405,7 @@ internal static class HostCalls
 
             throw HostErrors.FromException(e, member);
         }
-        catch (Exception e) when (ag.BudgetsUsed && !written && Unwind.Note(e, ref passing))
+        catch (Exception e) when (!written && Unwind.Note(e, ref passing))
         {
             throw; // the filter declines: never reached
         }
@@ -412,7 +418,7 @@ internal static class HostCalls
                 rec.WriteHostThrow(member, thrown);
             }
 
-            if (passing is not null)
+            if (passing is not null && ag.BudgetsUsed)
             {
                 // A limit passed through the host function. It only ended the run for this caller, so the replay runs the function again.
                 rec.FlushDirty();
@@ -420,7 +426,9 @@ internal static class HostCalls
             }
 
             rec.CurrentCall = previous;
-            List<Action>? deferred = rec.Deferred;
+            // Without a budget the limit ends the run inside this call, which leaves no event: nothing may stand between it and the
+            // end of the entry call, where a replay raises it.
+            List<Action>? deferred = passing is null || ag.BudgetsUsed ? rec.Deferred : null;
             if (top)
             {
                 rec.TaskStarted = false;
@@ -543,6 +551,12 @@ internal static class HostCalls
             rec.Reader.Tag();
             int cause = (int)rec.Reader.Varint();
             throw Agent.Current.Halt(cause, cause == StopCause.WallClock ? rec.Reader.Double() : 0);
+        }
+
+        // A limit reached inside the host function, by what the engine did for it, left no event of the call.
+        if (rec.Reader.TryPeekEntryFailure() is { } failure && Agent.LimitKindOf(failure) is { } limit)
+        {
+            throw Agent.Current.LimitReachedInHostCall(limit, failure);
         }
 
         LogReader r = rec.Expect(LogTag.HostCall);
