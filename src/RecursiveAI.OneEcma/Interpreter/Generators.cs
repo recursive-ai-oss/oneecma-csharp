@@ -2,13 +2,16 @@ namespace RecursiveAI.OneEcma;
 
 internal sealed class JsGenerator : JsObject
 {
-    internal Frame Frame;
+    /// <summary>Null once the generator has completed: the frame may by then run another call.</summary>
+    internal Frame? Frame;
+    internal readonly FunctionCode Code;
     internal bool Running;
 
     internal JsGenerator(JsObject proto, Frame frame)
         : base(proto)
     {
         Frame = frame;
+        Code = frame.Code;
     }
 
     internal override string ClassName => "Generator";
@@ -29,7 +32,9 @@ internal sealed class AsyncRequest
 
 internal sealed class JsAsyncGenerator : JsObject
 {
-    internal Frame Frame;
+    /// <summary>Null once the generator has completed: the frame may by then run another call.</summary>
+    internal Frame? Frame;
+    internal readonly Realm Realm;
     internal bool Executing;
     internal bool AwaitingReturn;
     internal Queue<AsyncRequest> Queue = new();
@@ -38,6 +43,7 @@ internal sealed class JsAsyncGenerator : JsObject
         : base(proto)
     {
         Frame = frame;
+        Realm = frame.Realm;
     }
 
     internal override string ClassName => "AsyncGenerator";
@@ -100,13 +106,14 @@ internal static class Generators
             throw Errors.Type("Generator is already running");
         }
 
-        Frame f = g.Frame;
-        if (f.State == FrameState.SuspendedStart && mode != ResumeMode.Next)
+        Frame? f = g.Frame;
+        if (f is { State: FrameState.SuspendedStart } && mode != ResumeMode.Next)
         {
             f.State = FrameState.Completed;
+            g.Frame = f = null;
         }
 
-        if (f.State == FrameState.Completed)
+        if (f is null || f.State == FrameState.Completed)
         {
             if (mode == ResumeMode.Throw)
             {
@@ -134,6 +141,8 @@ internal static class Generators
                 return JsValue.FromObject(Ops.CreateIterResult(v, false));
             }
 
+            g.Frame = null;
+            Release(f);
             return JsValue.FromObject(Ops.CreateIterResult(v, true));
         }
         catch (Exception e) when (Unwind.Note(e, ref abrupt))
@@ -145,6 +154,7 @@ internal static class Generators
             if (abrupt is not null)
             {
                 f.State = FrameState.Completed;
+                g.Frame = null;
             }
 
             g.Running = false;
@@ -279,7 +289,11 @@ internal static class Generators
             return;
         }
 
-        p.AwaitedBy = f;
+        if (p.State == 0)
+        {
+            p.AwaitedBy = f;
+        }
+
         Promises.ThenResume(Agent.Current.Realm, p, f);
     }
 
@@ -307,7 +321,22 @@ internal static class Generators
             default:
                 // Async function: the promise settles inside Run.
                 Vm.RunEntry(ag, f);
+                if (f.State == FrameState.Completed)
+                {
+                    Release(f);
+                }
+
                 break;
+        }
+    }
+
+    // Nothing refers to a completed frame any more. A traced replay reuses nothing: what it records is keyed by frame.
+    private static void Release(Frame f)
+    {
+        if (Agent.Current.Trace is null)
+        {
+            f.IsEntry = false;
+            Frame.Recycle(f);
         }
     }
 
@@ -341,16 +370,17 @@ internal static class Generators
         while (g.Queue.Count > 0 && !g.Executing && !g.AwaitingReturn)
         {
             AsyncRequest req = g.Queue.Peek();
-            Frame f = g.Frame;
+            Frame? f = g.Frame;
 
             // A queued request is served on behalf of whoever made it, not of the work that happened to finish the one before.
             using Agent.JobContextScope context = Agent.Current.EnterJobContext(req.Context);
-            if (f.State == FrameState.SuspendedStart && req.Mode != ResumeMode.Next)
+            if (f is { State: FrameState.SuspendedStart } && req.Mode != ResumeMode.Next)
             {
                 f.State = FrameState.Completed;
+                g.Frame = f = null;
             }
 
-            if (f.State == FrameState.Completed)
+            if (f is null)
             {
                 if (req.Mode == ResumeMode.Return)
                 {
@@ -358,7 +388,7 @@ internal static class Generators
                     PromiseObject p;
                     try
                     {
-                        p = Promises.ForAwait(f.Realm, req.Value);
+                        p = Promises.ForAwait(g.Realm, req.Value);
                     }
                     catch (JsException e)
                     {
@@ -414,7 +444,7 @@ internal static class Generators
     // not this method: a queue is as long as the script made it.
     private static bool RunAsyncGenerator(JsAsyncGenerator g)
     {
-        Frame f = g.Frame;
+        Frame f = g.Frame!;
         g.Executing = true;
         AsyncRequest req = g.Queue.Peek();
         JsValue v;
@@ -425,6 +455,7 @@ internal static class Generators
         catch (JsException e)
         {
             f.State = FrameState.Completed;
+            g.Frame = null;
             g.Executing = false;
             g.Queue.Dequeue();
             Answer(req, true, e.Value, e.Site);
@@ -438,7 +469,15 @@ internal static class Generators
 
         g.Executing = false;
         g.Queue.Dequeue();
-        Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(v, f.State != FrameState.SuspendedYield)));
+        bool done = f.State != FrameState.SuspendedYield;
+        if (done)
+        {
+            // Before answering: a then getter on the result object can ask the generator again.
+            g.Frame = null;
+            Release(f);
+        }
+
+        Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(v, done)));
         return true;
     }
 }

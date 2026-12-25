@@ -193,6 +193,9 @@ internal static partial class Vm
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
+
+            // A suspended frame must not keep its caller: that frame is reused.
+            f.LeaveCaller();
         }
     }
 

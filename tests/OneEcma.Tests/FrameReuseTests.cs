@@ -36,7 +36,7 @@ public class FrameReuseTests
     }
 
     [Fact]
-    public void GeneratorFramesAreNeverReused()
+    public void InterleavedGeneratorsKeepTheirOwnFrames()
     {
         Assert.Equal("1,10,2,20,3,30", Run("""
             function* g(x) { var y = yield x; var z = yield y + 1; return z + 0; }

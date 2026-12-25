@@ -14,7 +14,10 @@ internal sealed class PromiseObject : JsObject
     /// <summary>For a promise the host made while it tracks job contexts: the context it was made under.</summary>
     internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder;
 
-    /// <summary>The async function suspended on this promise, for stitching async stack traces.</summary>
+    /// <summary>
+    /// The async function suspended on this promise while it is pending, for stitching async stack traces. Cleared when the promise
+    /// settles: the frame goes on, ends and may be reused.
+    /// </summary>
     internal Frame? AwaitedBy;
 
     internal PromiseObject(JsObject proto)
@@ -372,6 +375,7 @@ internal static class Promises
         p.Reactions = null;
         p.Result = v;
         p.State = 1;
+        p.AwaitedBy = null;
         if (waiting is not null)
         {
             EnqueueAll(waiting, v, true);
@@ -397,6 +401,7 @@ internal static class Promises
         p.Reactions = null;
         p.Result = reason;
         p.State = 2;
+        p.AwaitedBy = null;
         if (!p.IsHandled)
         {
             Agent.Current.Host.PromiseRejectionTracker(p, false);
