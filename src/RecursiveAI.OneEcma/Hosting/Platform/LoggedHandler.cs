@@ -14,10 +14,22 @@ internal struct HandlerArgs
 /// (is this index supported, what is the value, set, delete, list the names) is a recorded host call, like an operation or an attribute. A
 /// replay answers from the log instead of asking a host whose state it did not rebuild, and an answer that is a platform object makes the
 /// call run again, as it does for any host function that returns one.
+/// <para>A handler may read another platform object through the engine, and script decides how long such a chain is, so every question first
+/// makes sure the reserve for host code is free. The check sits where the host's code is about to run: a replay that answers from the log
+/// runs none and asks for nothing.</para>
 /// </summary>
 internal sealed class LoggedHandler : JsLegacyPlatformHandler
 {
     private readonly JsLegacyPlatformHandler _inner;
+
+    // Read once, when the interface is defined: they must not change afterwards, and no later use of them runs the host's code.
+    private readonly bool _supportsIndexed;
+    private readonly bool _supportsNamed;
+    private readonly bool _hasIndexedSetter;
+    private readonly bool _hasNamedSetter;
+    private readonly bool _hasNamedDeleter;
+    private readonly bool _overrideBuiltIns;
+    private readonly bool _unenumerableNamed;
     private readonly HostCalls.Site _isIndex;
     private readonly HostCalls.Site _getIndex;
     private readonly HostCalls.Site _setIndex;
@@ -40,6 +52,13 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
     internal LoggedHandler(JsLegacyPlatformHandler inner, string interfaceName)
     {
         _inner = inner;
+        _supportsIndexed = inner.SupportsIndexed;
+        _supportsNamed = inner.SupportsNamed;
+        _hasIndexedSetter = inner.HasIndexedSetter;
+        _hasNamedSetter = inner.HasNamedSetter;
+        _hasNamedDeleter = inner.HasNamedDeleter;
+        _overrideBuiltIns = inner.OverrideBuiltIns;
+        _unenumerableNamed = inner.UnenumerableNamed;
         _isIndex = new HostCalls.Site(interfaceName + " indexed property check") { Live = true };
         _getIndex = new HostCalls.Site(interfaceName + " indexed property getter") { Live = true };
         _setIndex = new HostCalls.Site(interfaceName + " indexed property setter") { Live = true };
@@ -50,17 +69,17 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         _deleteName = new HostCalls.Site(interfaceName + " named property deleter") { Live = true };
         _names = new HostCalls.Site(interfaceName + " supported property names") { Live = true };
 
-        _fIsIndex = (t, a) => JsValue.FromBoolean(inner.IsSupportedIndex(Self(t), Index(a[0])));
-        _fGetIndex = (t, a) => inner.TryGetIndexed(Self(t), Index(a[0]), out JsValue v) ? v : JsValue.Hole;
+        _fIsIndex = (t, a) => JsValue.FromBoolean(Room(inner).IsSupportedIndex(Self(t), Index(a[0])));
+        _fGetIndex = (t, a) => Room(inner).TryGetIndexed(Self(t), Index(a[0]), out JsValue v) ? v : JsValue.Hole;
         _fSetIndex = (t, a) =>
         {
-            inner.SetIndexed(Self(t), Index(a[0]), a[1], a[2].IsTrue);
+            Room(inner).SetIndexed(Self(t), Index(a[0]), a[1], a[2].IsTrue);
             return default;
         };
         _fIndices = (t, _) =>
         {
             var list = new List<uint>();
-            inner.GetSupportedIndices(Self(t), list);
+            Room(inner).GetSupportedIndices(Self(t), list);
             var items = new List<JsValue>(list.Count);
             foreach (uint i in list)
             {
@@ -69,18 +88,18 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
 
             return JsValue.FromObject(Ops.CreateArray(items));
         };
-        _fIsName = (t, a) => JsValue.FromBoolean(inner.IsSupportedName(Self(t), a[0].AsString));
-        _fGetName = (t, a) => inner.TryGetNamed(Self(t), a[0].AsString, out JsValue v) ? v : JsValue.Hole;
+        _fIsName = (t, a) => JsValue.FromBoolean(Room(inner).IsSupportedName(Self(t), a[0].AsString));
+        _fGetName = (t, a) => Room(inner).TryGetNamed(Self(t), a[0].AsString, out JsValue v) ? v : JsValue.Hole;
         _fSetName = (t, a) =>
         {
-            inner.SetNamed(Self(t), a[0].AsString, a[1], a[2].IsTrue);
+            Room(inner).SetNamed(Self(t), a[0].AsString, a[1], a[2].IsTrue);
             return default;
         };
-        _fDeleteName = (t, a) => JsValue.FromBoolean(inner.DeleteNamed(Self(t), a[0].AsString));
+        _fDeleteName = (t, a) => JsValue.FromBoolean(Room(inner).DeleteNamed(Self(t), a[0].AsString));
         _fNames = (t, _) =>
         {
             var list = new List<string>();
-            inner.GetSupportedNames(Self(t), list);
+            Room(inner).GetSupportedNames(Self(t), list);
             var items = new List<JsValue>(list.Count);
             foreach (string s in list)
             {
@@ -91,23 +110,35 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         };
     }
 
+    // RangeError, which script can catch, when the thread has less than the reserve left.
+    private static JsLegacyPlatformHandler Room(JsLegacyPlatformHandler handler)
+    {
+        Agent agent = Agent.Current;
+        if (!agent.HasHostRoom())
+        {
+            agent.StackRanOut();
+        }
+
+        return handler;
+    }
+
     private static JsHostObject Self(JsValue t) => (JsHostObject)t.Ref!;
 
     private static uint Index(JsValue v) => (uint)v.AsNumber;
 
-    public override bool SupportsIndexed => _inner.SupportsIndexed;
+    public override bool SupportsIndexed => _supportsIndexed;
 
-    public override bool SupportsNamed => _inner.SupportsNamed;
+    public override bool SupportsNamed => _supportsNamed;
 
-    public override bool HasIndexedSetter => _inner.HasIndexedSetter;
+    public override bool HasIndexedSetter => _hasIndexedSetter;
 
-    public override bool HasNamedSetter => _inner.HasNamedSetter;
+    public override bool HasNamedSetter => _hasNamedSetter;
 
-    public override bool HasNamedDeleter => _inner.HasNamedDeleter;
+    public override bool HasNamedDeleter => _hasNamedDeleter;
 
-    public override bool OverrideBuiltIns => _inner.OverrideBuiltIns;
+    public override bool OverrideBuiltIns => _overrideBuiltIns;
 
-    public override bool UnenumerableNamed => _inner.UnenumerableNamed;
+    public override bool UnenumerableNamed => _unenumerableNamed;
 
     public override uint IndexedLength(JsHostObject self) => _inner.IndexedLength(self);
 

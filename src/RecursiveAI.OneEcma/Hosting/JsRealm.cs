@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -484,14 +485,25 @@ public sealed partial class JsRealm
                 throw Errors.Type("Class constructor " + name + " cannot be invoked without 'new'");
             }
 
+            ExceptionDispatchInfo held;
             try
             {
-                return construct(a, nt);
+                try
+                {
+                    return construct(a, nt);
+                }
+                catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+                {
+                    throw HostErrors.FromException(e, name + " constructor");
+                }
             }
-            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+            catch (Exception e)
             {
-                throw HostErrors.FromException(e, name + " constructor");
+                held = Unwind.Hold(e);
             }
+
+            held.Throw();
+            return default;
         }, true);
         f.DefineDirect("prototype", JsValue.FromObject(proto), PropFlags.None);
         proto.DefineDirect("constructor", JsValue.FromObject(f), PropFlags.Hidden);

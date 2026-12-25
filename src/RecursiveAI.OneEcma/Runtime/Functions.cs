@@ -262,8 +262,9 @@ internal sealed class ScriptFunction : JsFunction
             return;
         }
 
-        Lazy = false;
+        // Charged first: a refused charge must leave the function as it was, to be completed at the next use.
         Agent.CurrentOrNull?.Alloc(PrototypeObjectBytes);
+        Lazy = false;
         var p = new JsObject(Realm.ObjectPrototype);
         p.AddProperty("constructor", JsValue.FromObject(this), PropFlags.Hidden);
         Shape = Realm.FunctionShape(Shape.Proto!, 1);
@@ -435,6 +436,9 @@ internal sealed class JsError : JsObject
 
     /// <summary>.NET frames of the exception this error stands for, shown before the script frames in <c>stack</c>.</summary>
     internal List<StackFrameInfo>? LeadingHostFrames;
+
+    /// <summary>What the host boundary adds to the report of this error (see <see cref="HostErrors"/>).</summary>
+    internal HostErrorInfo? HostInfo;
 
     /// <summary>The name a platform error (a <c>DOMException</c>) reports under when its <c>name</c> is an accessor the report cannot read without running script.</summary>
     internal string? KindName;

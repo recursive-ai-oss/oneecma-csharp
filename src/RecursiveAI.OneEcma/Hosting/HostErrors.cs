@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
@@ -14,19 +15,21 @@ internal sealed class HostErrorInfo
     internal List<StackFrameInfo> HostFrames = [];
 }
 
-/// <summary>Side table from error objects made at the host boundary to their <see cref="HostErrorInfo"/>; the error object itself stays an ordinary Error.</summary>
+/// <summary>
+/// The <see cref="HostErrorInfo"/> of error objects made at the host boundary. The error holds it itself: through the exception it
+/// keeps, it can lead to an earlier error, and a <see cref="System.Runtime.CompilerServices.ConditionalWeakTable{TKey, TValue}"/>
+/// with such a chain stalls the collector (see <see cref="WeakMapTable"/>).
+/// </summary>
 internal static class HostErrors
 {
-    private static readonly ConditionalWeakTable<JsObject, HostErrorInfo> Table = new();
+    internal static void Attach(JsObject error, HostErrorInfo info) => ((JsError)error).HostInfo = info;
 
-    internal static void Attach(JsObject error, HostErrorInfo info) => Table.AddOrUpdate(error, info);
-
-    internal static Exception? CauseOf(JsValue thrown) => thrown.Ref is JsObject o && Table.TryGetValue(o, out HostErrorInfo? i) ? i.Cause : null;
+    internal static Exception? CauseOf(JsValue thrown) => (thrown.Ref as JsError)?.HostInfo?.Cause;
 
     /// <summary>Adds the boundary's labels, help and .NET frames to a report built from <paramref name="thrown"/>.</summary>
     internal static void Decorate(Diagnostic d, JsValue thrown)
     {
-        if (thrown.Ref is not JsObject o || !Table.TryGetValue(o, out HostErrorInfo? info))
+        if ((thrown.Ref as JsError)?.HostInfo is not { } info)
         {
             return;
         }
@@ -194,6 +197,23 @@ internal static class HostCalls
     }
 
     internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
+    {
+        ExceptionDispatchInfo held;
+        try
+        {
+            return InvokeHere(fn, site, t, a);
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
+        }
+
+        // Whatever the host function's own handlers did, the next one up starts from here: see Unwind.
+        held.Throw();
+        return default;
+    }
+
+    private static JsValue InvokeHere(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
         string member = site.Member;
         Agent ag = Agent.Current;

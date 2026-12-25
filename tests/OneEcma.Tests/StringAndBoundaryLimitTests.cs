@@ -14,6 +14,20 @@ public class StringAndBoundaryLimitTests
     private static ScriptEngine Engine(long allocated, long fuel = 4_000_000_000L, double wallMs = 0) =>
         new(new ScriptEngineOptions { Limits = new EngineLimits { MaxAllocatedBytes = allocated, Fuel = fuel, WallClockMs = wallMs }, ExplainErrors = false });
 
+    // ---- replacement templates -----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("x.replace(/(.+)/g, rep)")]
+    [InlineData("x.replace(/(.+)/, rep)")]
+    [InlineData("x.replace(x, '$&'.repeat(1000))")]
+    [InlineData("x.replaceAll(x, '$&'.repeat(1000))")]
+    public void AReplacementLongerThanAStringIsARangeError(string replace)
+    {
+        ScriptEngine engine = Engine(1L << 30);
+        JsValue v = engine.Evaluate("const x = '1'.repeat(1 << 20), rep = '$1'.repeat(1 << 15); try { " + replace + "; 'built' } catch (e) { e.name + ': ' + e.message }", "replace.js", Ct);
+        Assert.Equal("RangeError: Invalid string length", engine.ToDisplayString(v));
+    }
+
     // ---- collation memory ----------------------------------------------------------------------------
 
     [Theory]

@@ -434,9 +434,14 @@ public sealed partial class ScriptEngine
         ThrowIfCapturing();
         _agent.ThrowIfAsking();
         _hostOps++;
+        ExceptionDispatchInfo held;
         try
         {
             return HostOpCore(kind, a, token);
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
         }
         finally
         {
@@ -445,6 +450,9 @@ public sealed partial class ScriptEngine
                 _keptReleased?.Clear();
             }
         }
+
+        held.Throw();
+        return default;
     }
 
     private JsValue HostOpCore(OpKind kind, in OpArgs a, CancellationToken token)
