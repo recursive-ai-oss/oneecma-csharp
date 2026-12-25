@@ -33,7 +33,7 @@ internal static partial class Vm
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
         }
 
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!ag.HasHostRoom())
         {
             ag.StackRanOut();
         }
@@ -103,7 +103,8 @@ internal static partial class Vm
     /// </summary>
     private static JsValue RunCompiledEntry(Agent ag, Frame f, CompiledCode compiled)
     {
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        // the frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted
+        if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
             return Run(ag, f);
         }
@@ -162,7 +163,7 @@ internal static partial class Vm
         }
 
         // Generators, async functions and modules re-enter here, and can nest as callbacks do.
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!ag.HasHostRoom())
         {
             ag.StackRanOut();
         }
