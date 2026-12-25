@@ -49,6 +49,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
 - **A function whose `prototype` could not be made for lack of memory is no longer broken for good.** After a memory limit, every later use of that function's `prototype` on the same engine failed with an internal error (also in 1.5.0 and 1.6.0).
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.

@@ -168,6 +168,17 @@ internal static class Generators
         var iter = (JsObject)st[sp - 3].Ref!;
         JsValue next = st[sp - 2];
         JsValue received = st[sp - 1];
+
+        // yield* starts as a next(), whatever resumption the body handled before it (15.5.5 step 6). Earlier versions went on with it.
+        if (f.ModeSpent)
+        {
+            f.ModeSpent = false;
+            if (Agent.Current.NewResumption())
+            {
+                f.Mode = ResumeMode.Next;
+            }
+        }
+
         ResumeMode mode = f.Mode;
         JsValue inner;
         bool unwrapped = false;

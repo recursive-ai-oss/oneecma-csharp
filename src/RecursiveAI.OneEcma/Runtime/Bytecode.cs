@@ -694,6 +694,9 @@ internal sealed class Frame : ThisContext
     internal bool IsConstruct;
     internal FrameState State;
     internal ResumeMode Mode;
+
+    /// <summary>True once the body itself has taken <see cref="Mode"/> (a throw or return resumption): a later <c>yield*</c> must not read it.</summary>
+    internal bool ModeSpent;
     internal JsValue Sent;
 
     /// <summary>The throw site of <see cref="Sent"/> when an await resumes with a rejection.</summary>
@@ -882,6 +885,7 @@ internal sealed class Frame : ThisContext
             f.Pc = 0;
             f.State = FrameState.Running;
             f.Mode = ResumeMode.Next;
+            f.ModeSpent = false;
             f.IsConstruct = false;
             f.NativeCallerNew = false;
             f.AwaitedInStar = false;

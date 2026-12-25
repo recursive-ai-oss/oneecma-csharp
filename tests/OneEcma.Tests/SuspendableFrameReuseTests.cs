@@ -182,6 +182,51 @@ public class SuspendableFrameReuseTests
         Assert.Equal(ran, Replayed(engine.RecordLog.ToArray()));
     }
 
+    // yield* starts with next(), whatever the body was resumed with before it. The expected output is what Node prints.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void YieldStarAfterAHandledResumptionStartsWithNext(int compileAfter) => Assert.Equal(
+        "sync,2,3,finally,4,false,async,2,3,thrown,5,ctor,2,3",
+        Run(compileAfter, """
+        const tail = [2, 3];
+        function* g() { try { yield 1; } catch {} yield* tail; }
+        const i = g(); i.next(); out.push('sync', i.throw(0).value, i.next().value);
+        function* h() { try { yield 1; } finally { yield* [4]; } }
+        const j = h(); j.next(); const r = j.return(9); out.push('finally', r.value, r.done);
+        async function* ag() { try { await Promise.reject(1); } catch {} yield* tail; }
+        async function* t() { try { yield 1; } catch {} yield* [5]; }
+        const bad = Promise.resolve(); Object.defineProperty(bad, 'constructor', { get() { throw 'c'; } });
+        async function* c() { try { await bad; } catch {} yield* tail; }
+        (async () => {
+            out.push('async'); for await (const v of ag()) out.push(v);
+            const k = t(); await k.next(); out.push('thrown', (await k.throw(0)).value);
+            out.push('ctor'); for await (const v of c()) out.push(v);
+        })();
+        """));
+
+    // A log written when such a yield* went on with the earlier resumption, with what its run gave.
+    private const string OldYieldStarLog =
+            "T0VSTAIB7AR2YXIgb3V0ID0gW107IGZ1bmN0aW9uKiBnKCkgeyB0cnkgeyB5aWVsZCAxIH0gY2F0Y2gge30geWllbGQqIFsyLCAzXSB9IGNvbnN0IGkgPSBn" +
+            "KCk7IGkubmV4dCgpOyB0cnkgeyBvdXQucHVzaChpLnRocm93KDApLnZhbHVlKTsgfSBjYXRjaCAoZSkgeyBvdXQucHVzaChlLmNvbnN0cnVjdG9yLm5hbWUp" +
+            "OyB9IGZ1bmN0aW9uKiBoKCkgeyB0cnkgeyB5aWVsZCAxIH0gZmluYWxseSB7IHlpZWxkKiBbNCwgNV0gfSB9IGNvbnN0IGogPSBoKCk7IGoubmV4dCgpOyBj" +
+            "b25zdCByID0gai5yZXR1cm4oOSk7IG91dC5wdXNoKHIudmFsdWUsIHIuZG9uZSk7DG9sZC5qcw4AARRvdXQuam9pbigpDG91dC5qcw4A";
+
+    [Fact]
+    public void AnOlderRecordingOfYieldStarAfterAThrowReplaysAsRecorded() => Assert.Equal("TypeError,,true", Replayed(Convert.FromBase64String(OldYieldStarLog)));
+
+    [Fact]
+    public void ARecordingOfYieldStarAfterAThrowReplaysAsItRan()
+    {
+        var engine = new ScriptEngine();
+        engine.Evaluate(
+            "var out = []; function* g() { try { yield 1 } catch {} yield* [2, 3] } const i = g(); i.next(); try { out.push(i.throw(0).value); } catch (e) { out.push(e.constructor.name); } function* h() { try { yield 1 } finally { yield* [4, 5] } } const j = h(); j.next(); const r = j.return(9); out.push(r.value, r.done);",
+            "new.js", Ct);
+        string ran = engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct));
+        Assert.Equal("2,4,false", ran);
+        Assert.Equal(ran, Replayed(engine.RecordLog.ToArray()));
+    }
+
     private static string Replayed(byte[] log)
     {
         ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(log), new ReplayOptions(), Ct);
