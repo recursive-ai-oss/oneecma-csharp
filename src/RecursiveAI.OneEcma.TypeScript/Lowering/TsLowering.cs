@@ -110,7 +110,7 @@ public static class TsLowering
         {
             return Lower(module, isCell, options);
         }
-        catch (Exception e) when (TypeScriptFaults.Is(e) || e is KeyNotFoundException)
+        catch (Exception e) when (TypeScriptFaults.IsOrMissingKey(e))
         {
             throw TypeScriptFaults.Wrap(e);
         }

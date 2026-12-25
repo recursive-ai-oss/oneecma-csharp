@@ -164,9 +164,17 @@ public static class JsonSchemaTools
     {
         var conv = new JsConv(realm, tool, tool + "(args) with a JSON Schema input");
         conv.Arg("args");
-        if (!Check(schema, schema, value, ref conv, 0))
+        try
         {
-            throw conv.ToException();
+            if (!Check(schema, schema, value, ref conv, 0))
+            {
+                throw conv.ToException();
+            }
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            // Validating runs script's getters inside a host function, whose handler would make this an error script can catch.
+            throw Faults.Wrap(e);
         }
     }
 
@@ -564,9 +572,16 @@ public static class JsonSchemaTools
         {
             var conv = new JsConv(realm, tool, tool + "(args)");
             conv.Arg("args");
-            if (!Write(w, value, ref conv, 0))
+            try
             {
-                throw conv.ToException();
+                if (!Write(w, value, ref conv, 0))
+                {
+                    throw conv.ToException();
+                }
+            }
+            catch (Exception e) when (Faults.IsUnexpected(e))
+            {
+                throw Faults.Wrap(e);
             }
         }
 

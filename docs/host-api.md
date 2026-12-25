@@ -635,7 +635,7 @@ Text shows `Member (File.cs:38)` or `Member [.NET]` when there is no line (Nativ
 | `JsLimitException` | A resource limit, `Terminate` or `Interrupt` ended the run; so did a job context hook that threw (`LimitKind.JobContext`). Script cannot catch it. | Show `Report`. The engine stays usable (not after `Terminate`); what the script had changed stays changed. |
 | `OperationCanceledException` | The token was cancelled; it is noticed while script runs or a call waits. Also one a host function or callback threw. | As for any cancelled work. |
 | `JsInternalException` (an `InvalidOperationException`) | A fault inside the engine or the TypeScript package: a bug in it. `InnerException` is the original. Script cannot catch it. | Report the bug with `ToString()` of the exception and, when you have it, the record log. Discard the engine. |
-| Any other `InvalidOperationException` | The host used the API wrongly (two threads at once, an operation that is not allowed here), or a callback that is not a script function threw (`IJsHost`, `IJsJobQueueHost`, a global factory, `WhenReady`, a source map resolver, the structured clone host, a callback posted to the engine's `SynchronizationContext`). Then the message names it and `InnerException` is what it threw. | Fix the host code. |
+| Any other `InvalidOperationException` | The host used the API wrongly (two threads at once, an operation that is not allowed here), or host code that is not a script function threw inside the call (see below); `InnerException` is what it threw. The message of the latter begins "Internal engine error", as it did before faults had a type of their own. | Fix the host code. |
 | `ArgumentException` | An argument is null or of the wrong kind. | Fix the host code. |
 
 **After an internal fault** the engine still accepts calls, but the run stopped part-way through an operation: what script had changed is
@@ -675,6 +675,13 @@ finally
 ```
 
 An `InvalidOperationException` or `ArgumentException` that this lets through is a mistake in the host.
+
+**What host code throws is never a fault of the engine.** This covers the members of `IJsHost` and `IJsJobQueueHost`, a global factory and
+`WhenReady` actions, `JsHostType` installers, `OnSettled` callbacks, synthetic module factories, `Dispatch`ed actions and callbacks posted to
+the engine's `SynchronizationContext`, the structured clone host, the source map resolver, and in the TypeScript package the module sources,
+the symbol provider, the extension and `OnDiagnostics`. A call made from inside a host function passes such an exception on unchanged, so
+`catch (MyException)` there matches it; if nothing catches it, script sees it as any exception of a host function. An outermost call
+throws it as an `InvalidOperationException` around the original. A host loader that throws is a failed import, as before.
 
 Runtime exceptions:
 

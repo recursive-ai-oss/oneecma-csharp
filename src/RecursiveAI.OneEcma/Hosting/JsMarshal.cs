@@ -658,6 +658,46 @@ public static class JsMarshal
         return v.Ref is JsArray ? "array" : v.Ref is JsObject { IsCallable: true } ? "function" : "object";
     }
 
+    // A conversion runs script's getters and proxy traps inside a host function, whose handler would turn a fault of the engine
+    // into an error script can catch. So each read types one itself.
+    private static JsValue Read(JsObject o, PropertyKey key)
+    {
+        try
+        {
+            return o.Get(key);
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
+    }
+
+    private static List<PropertyKey> Keys(JsObject o)
+    {
+        try
+        {
+            var keys = new List<PropertyKey>();
+            o.OwnKeys(keys);
+            return keys;
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
+    }
+
+    private static bool IsEnumerable(JsObject o, PropertyKey key)
+    {
+        try
+        {
+            return o.GetOwnProperty(key, out PropertyDescriptor d) && d.Enumerable;
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
+    }
+
     /// <summary>Converts a script array to a list, converting each element.</summary>
     public static bool TryList<T>(JsValue v, ref JsConv c, JsTryConvert<T> element, string expected, out List<T> result)
     {
@@ -671,7 +711,7 @@ public static class JsMarshal
         result.Capacity = (int)Math.Min(n, 1 << 20);
         for (uint i = 0; i < n; i++)
         {
-            JsValue item = arr.Get(i.ToString(NumberFormatInfo.InvariantInfo));
+            JsValue item = Read(arr, i.ToString(NumberFormatInfo.InvariantInfo));
             if (!element(item, ref c, out T? r))
             {
                 return c.InIndex((int)i);
@@ -692,16 +732,15 @@ public static class JsMarshal
             return c.Fail(expected, v);
         }
 
-        var keys = new List<PropertyKey>();
-        o.OwnKeys(keys);
+        List<PropertyKey> keys = Keys(o);
         foreach (PropertyKey k in keys)
         {
-            if (k.IsSymbol || !o.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable)
+            if (k.IsSymbol || !IsEnumerable(o, k))
             {
                 continue;
             }
 
-            if (!element(o.Get(k), ref c, out T? r))
+            if (!element(Read(o, k), ref c, out T? r))
             {
                 return c.InProperty(k.ToString());
             }
@@ -715,7 +754,7 @@ public static class JsMarshal
     /// <summary>Reads a property of an object being converted to a .NET value type. Returns false (with the failure recorded) only when the property is required and absent.</summary>
     public static bool TryMember(JsObject o, string name, bool required, string expected, ref JsConv c, out JsValue value)
     {
-        value = o.Get(name);
+        value = Read(o, name);
         if (value.IsUndefined && required)
         {
             return c.InProperty(name) | c.Missing(expected);
@@ -727,11 +766,10 @@ public static class JsMarshal
     /// <summary>Checks that an object being converted to a .NET value type has no property outside <paramref name="known"/>.</summary>
     public static bool CheckKnown(JsObject o, IReadOnlyList<string> known, ref JsConv c)
     {
-        var keys = new List<PropertyKey>();
-        o.OwnKeys(keys);
+        List<PropertyKey> keys = Keys(o);
         foreach (PropertyKey k in keys)
         {
-            if (k.IsSymbol || !o.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable)
+            if (k.IsSymbol || !IsEnumerable(o, k))
             {
                 continue;
             }

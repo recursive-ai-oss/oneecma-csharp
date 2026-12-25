@@ -418,12 +418,26 @@ public sealed partial class ScriptEngine
             {
                 // The value reaches .NET here: it gets its number whether or not the host is running (a replay has no host reaction).
                 rec.Register(v);
-                react?.Invoke(JsPromiseState.Fulfilled, v);
+                try
+                {
+                    react?.Invoke(JsPromiseState.Fulfilled, v);
+                }
+                catch (Exception e) when (Faults.NoteHost(e, nameof(JsPromise.OnSettled)))
+                {
+                    throw; // the filter declines: never reached
+                }
             },
             v =>
             {
                 rec.Register(v);
-                react?.Invoke(JsPromiseState.Rejected, v);
+                try
+                {
+                    react?.Invoke(JsPromiseState.Rejected, v);
+                }
+                catch (Exception e) when (Faults.NoteHost(e, nameof(JsPromise.OnSettled)))
+                {
+                    throw; // the filter declines: never reached
+                }
             });
         return default;
     }

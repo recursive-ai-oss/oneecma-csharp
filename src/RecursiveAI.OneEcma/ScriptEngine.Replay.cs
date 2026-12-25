@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 
@@ -496,7 +497,7 @@ public sealed partial class ScriptEngine
         }
         catch (Exception e) when (NoteFault(e))
         {
-            throw Surface(e);
+            throw Faults.Wrap(e);
         }
     }
 

@@ -134,9 +134,9 @@ internal static partial class Vm
             // Handled outside the catch block, which would keep the stack of the throw alive below the loop.
             raised = e;
         }
-        catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException && Faults.IsUnexpected(e))
+        catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
         {
-            throw Faults.Wrap(e, Where(ag.Frame!));
+            throw Faults.FromInterpreter(e, Where(ag.Frame!));
         }
 
         // The loop takes over at the frame that is current now; it counts the entry frame's level again.
@@ -1853,9 +1853,9 @@ internal static partial class Vm
                 code = f.Code.Ops;
                 fc = f.Code;
             }
-            catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException && Faults.IsUnexpected(e))
+            catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
             {
-                throw Faults.Wrap(e, Where(f));
+                throw Faults.FromInterpreter(e, Where(f));
             }
         }
     }

@@ -93,7 +93,7 @@ public sealed class HostJobCallback
     /// <param name="thisValue">The <c>this</c> value.</param>
     /// <param name="args">The arguments.</param>
     /// <exception cref="JsException">The function threw.</exception>
-    public JsValue Invoke(JsValue thisValue, ReadOnlySpan<JsValue> args) => Ops.Call(JsValue.FromObject(Callback), thisValue, args.ToArray());
+    public JsValue Invoke(JsValue thisValue, ReadOnlySpan<JsValue> args) => Faults.Call(JsValue.FromObject(Callback), thisValue, args);
 }
 
 /// <summary>

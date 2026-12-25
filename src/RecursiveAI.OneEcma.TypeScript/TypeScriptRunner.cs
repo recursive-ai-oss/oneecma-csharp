@@ -301,8 +301,20 @@ public sealed class TypeScriptRunner
     private TypeScriptResult Result(JsValue value, IReadOnlyList<CellDeclaration> declarations) =>
         new(value, _reports, new Dictionary<string, CheckedModule>(_checked, StringComparer.Ordinal), declarations);
 
+    private void Tell(IReadOnlyList<Report> diagnostics)
+    {
+        try
+        {
+            _options.OnDiagnostics?.Invoke(diagnostics);
+        }
+        catch (Exception e) when (TypeScriptFaults.Host(e, nameof(TypeScriptRunnerOptions.OnDiagnostics)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
+
     private IModuleSources RequireModules() =>
-        _options.Modules ?? throw new InvalidOperationException("Set TypeScriptRunnerOptions.Modules to load modules.");
+        HostModuleSources.Of(_options.Modules) ?? throw new InvalidOperationException("Set TypeScriptRunnerOptions.Modules to load modules.");
 
     private static string Entry(IModuleSources modules, string path)
     {
@@ -460,7 +472,7 @@ public sealed class TypeScriptRunner
 
         if (fresh.Count > 0)
         {
-            _options.OnDiagnostics?.Invoke(fresh);
+            Tell(fresh);
         }
     }
 
@@ -530,7 +542,7 @@ public sealed class TypeScriptRunner
         }
         catch (TypeScriptException e)
         {
-            _options.OnDiagnostics?.Invoke(e.Diagnostics);
+            Tell(e.Diagnostics);
             request.Fail("SyntaxError", e.Message);
             return;
         }

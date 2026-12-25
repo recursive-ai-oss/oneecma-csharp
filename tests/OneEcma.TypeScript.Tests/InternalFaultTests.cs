@@ -4,7 +4,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Tests;
 
 public sealed class InternalFaultTests
 {
-    // Stands in for a bug in the package: the module sources fail with what only a mistake in code raises.
+    // What host code throws keeps its type, also when it is what a mistake in code raises.
     private sealed class BrokenSources : IModuleSources
     {
         public bool TryResolve(string fromPath, string specifier, out string resolvedPath)
@@ -27,13 +27,24 @@ public sealed class InternalFaultTests
         }
     }
 
+    private sealed class BrokenExtension : TypeScriptExtension
+    {
+        public override ClassInstrumentation? Instrument(RecursiveAI.OneEcma.TypeScript.Types.TypeSymbol cls) => ((string)null!).Length > 0 ? null : null;
+    }
+
     [Fact]
-    public void TheRunnerThrowsTheEnginesType()
+    public void WhatModuleSourcesThrowKeepsItsType()
     {
         var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { Modules = new BrokenSources() });
-        CancellationToken ct = TestContext.Current.CancellationToken;
 
-        Assert.IsType<IndexOutOfRangeException>(Assert.Throws<JsInternalException>(() => runner.RunModule("m.ts", ct)).InnerException);
-        Assert.Throws<JsInternalException>(() => runner.RunScript("let seen = 'no'; import('m.ts').catch(() => { seen = 'caught'; });", cancellationToken: ct));
+        Assert.Throws<IndexOutOfRangeException>(() => runner.RunModule("m.ts", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void WhatAnExtensionThrowsKeepsItsType()
+    {
+        var runner = new TypeScriptRunner(new TypeScriptRunnerOptions { Extension = new BrokenExtension() });
+
+        Assert.Throws<NullReferenceException>(() => runner.RunScript("class C {}", cancellationToken: TestContext.Current.CancellationToken));
     }
 }

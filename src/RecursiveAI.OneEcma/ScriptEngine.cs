@@ -601,23 +601,21 @@ public sealed partial class ScriptEngine
     /// </summary>
     public bool HasFaulted { get; private set; }
 
-    /// <summary>For an exception filter: true when <paramref name="e"/> has to leave as another exception (see <see cref="Surface"/>).</summary>
+    /// <summary>For an exception filter: true for a fault that still has to be typed. Notes every fault that passes.</summary>
     private bool NoteFault(Exception e)
     {
-        if (e is JsInternalException)
-        {
-            HasFaulted = true;
-        }
-
         // A damaged log is the replay's to report.
-        return Faults.IsUnexpected(e) && !(e is FormatException && _recorder.Replaying);
+        bool raw = Faults.IsUnexpected(e) && !(e is FormatException && _recorder.Replaying);
+        HasFaulted |= raw || e is JsInternalException;
+        return raw;
     }
 
-    private InvalidOperationException Surface(Exception e)
+    /// <summary>For the handler around an outermost call: everything that is not a script error, a limit or a cancellation.</summary>
+    private bool LeavesAsAnother(Exception e)
     {
-        InvalidOperationException surfaced = Faults.Wrap(e);
-        HasFaulted |= surfaced is JsInternalException;
-        return surfaced;
+        HasFaulted |= e is JsInternalException;
+        return e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException)
+            && !(e is ReplayDivergedException or FormatException && _recorder.Replaying);
     }
 
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
@@ -652,7 +650,7 @@ public sealed partial class ScriptEngine
             }
             catch (Exception e) when (NoteFault(e))
             {
-                throw Surface(e);
+                throw Faults.Wrap(e);
             }
         }
 
@@ -720,10 +718,12 @@ public sealed partial class ScriptEngine
                 throw limit;
             }
         }
-        catch (Exception e) when (NoteFault(e))
+        catch (Exception e) when (LeavesAsAnother(e))
         {
             // Around the handlers above, so that a fault met while describing an error comes out typed too.
-            throw Surface(e);
+            InvalidOperationException surfaced = Faults.Surface(e);
+            HasFaulted |= surfaced is JsInternalException;
+            throw surfaced;
         }
         finally
         {

@@ -945,5 +945,15 @@ public sealed class JsHostType
     /// <summary>The name of the class in script.</summary>
     public string JsName { get; }
 
-    internal JsObject InstallCore(JsRealm realm, JsHostTypeState state) => _install(realm);
+    internal JsObject InstallCore(JsRealm realm, JsHostTypeState state)
+    {
+        try
+        {
+            return _install(realm);
+        }
+        catch (Exception e) when (Faults.NoteHost(e, nameof(JsHostType)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
 }

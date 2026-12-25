@@ -1036,7 +1036,7 @@ internal sealed partial class ModuleChecker
                 CheckDecorator(dec);
             }
 
-            Session.Universe.Extension.CheckClass(new ClassCheckContext((IClassLike)node, self, st.BaseInstance, Err));
+            Session.Universe.Extension.AskCheckClass(new ClassCheckContext((IClassLike)node, self, st.BaseInstance, Err));
             CheckDuplicateMembers((IClassLike)node);
 
             // members: force types and check bodies

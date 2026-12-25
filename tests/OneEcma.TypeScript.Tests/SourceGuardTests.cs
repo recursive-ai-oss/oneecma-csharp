@@ -11,7 +11,8 @@ public partial class SourceGuardTests
     {
         ["Checking/ModuleChecker.Stmts.cs"] = 1,
         ["Checking/ModuleChecker.Types.cs"] = 2,
-        ["TypeScriptRunner.cs"] = 3,
+        ["TypeScriptFaults.cs"] = 17,
+        ["TypeScriptRunner.cs"] = 4,
     };
 
     [GeneratedRegex(@"^(?!\s*//).*\bthrow\s*;", RegexOptions.Multiline)]

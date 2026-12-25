@@ -129,8 +129,8 @@ public sealed class TypeUniverse
         Store = new TypeStore(this);
         var session = new CheckSession(this, null, null);
         // a part the host adds to must be parsed with its additions, so that the two declarations merge
-        string added = HostLibSource.For(Extension.HostApis) + "\n" + Extension.GlobalDeclarations;
-        var eager = LibSource.LazyParts.Where(part => part.Names.Any(name => Extension.GlobalDeclarations?.Contains("interface " + name, StringComparison.Ordinal) == true)).ToList();
+        string added = HostLibSource.For(Extension.AskHostApis()) + "\n" + Extension.AskGlobalDeclarations();
+        var eager = LibSource.LazyParts.Where(part => part.Names.Any(name => Extension.AskGlobalDeclarations()?.Contains("interface " + name, StringComparison.Ordinal) == true)).ToList();
         var file = Parser.Parse("lib", LibSource.Text + string.Concat(eager.Select(part => part.Source)) + added);
         if (file.Diagnostics.Count > 0)
         {
@@ -150,7 +150,7 @@ public sealed class TypeUniverse
         // the lazy parts' values are the names that have a constructor type, and Atomics; asking their symbols would parse them
         BuiltInValueNames = GlobalScope.Symbols.Where(pair => pair.Value.ForwardThunk is null && pair.Value.HasValueFacet).Select(pair => pair.Key)
             .Concat(LibSource.LazyParts.Except(eager).SelectMany(part => part.Names.Where(name => name == "Atomics" || part.Names.Contains(name + "Constructor"))))
-            .Where(name => !Extension.LinkMarkers.Contains(name) && !Extension.TransientMarkers.Contains(name))
+            .Where(name => !Extension.AskLinkMarkers().Contains(name) && !Extension.AskTransientMarkers().Contains(name))
             .Order(StringComparer.Ordinal).ToArray();
         Store.GlobalType = name => GlobalScope.LookupType(name)?.GetDeclaredType();
     }
@@ -419,7 +419,7 @@ public sealed class TypeUniverse
         {
             if (_domScope is null)
             {
-                var file = Parser.Parse("lib.dom", HostLibSource.For(HostApiSet.All & ~Extension.HostApis) + DomLibSource.Text + "\n" + Extension.BrowserDeclarations);
+                var file = Parser.Parse("lib.dom", HostLibSource.For(HostApiSet.All & ~Extension.AskHostApis()) + DomLibSource.Text + "\n" + Extension.AskBrowserDeclarations());
                 if (file.Diagnostics.Count > 0) throw new InvalidOperationException("built-in DOM lib does not parse: " + string.Join("; ", file.Diagnostics));
                 var dom = new ModuleChecker(new CheckSession(this, null, null), file, "lib.dom", isLib: true, isCell: false);
                 dom.Bind(GlobalScope);
@@ -431,7 +431,7 @@ public sealed class TypeUniverse
     }
 
     /// <summary>True for a module that runs in a browser and so sees the DOM declarations.</summary>
-    internal bool IsBrowserModule(string path) => Extension.IsBrowserModule(path);
+    internal bool IsBrowserModule(string path) => Extension.AskIsBrowserModule(path);
 
     /// <summary>Adds a host global visible to every module and cell (for example `print`).</summary>
     public void DefineGlobal(string name, TypeSymbol type, bool isConst = true)
@@ -620,14 +620,14 @@ public sealed class ReplEnvironment
     public ReplEnvironment(TypeUniverse universe, IModuleSources? modules = null, ISymbolProvider? symbols = null)
     {
         _universe = universe;
-        _host = modules;
-        _symbols = symbols;
+        _host = HostModuleSources.Of(modules);
+        _symbols = HostSymbolProvider.Of(symbols);
         _reachable = new Scope(universe.GlobalScope);
         _scope = new Scope(_reachable, isFunction: true);
     }
 
     /// <summary>Replaces the provider that cells resolve host types through.</summary>
-    public void SetSymbolProvider(ISymbolProvider? symbols) => _symbols = symbols;
+    public void SetSymbolProvider(ISymbolProvider? symbols) => _symbols = HostSymbolProvider.Of(symbols);
 
     /// <summary>
     /// Makes cells import from the modules <paramref name="checkedModules"/> already checked instead of checking their own copy, so a
@@ -1210,7 +1210,7 @@ public static class ProgramChecker
     {
         try
         {
-            return ParseAndCheck(universe, host, entries, symbols, typeCheck, cancellationToken);
+            return ParseAndCheck(universe, HostModuleSources.Of(host)!, entries, HostSymbolProvider.Of(symbols), typeCheck, cancellationToken);
         }
         catch (Exception e) when (TypeScriptFaults.Is(e))
         {

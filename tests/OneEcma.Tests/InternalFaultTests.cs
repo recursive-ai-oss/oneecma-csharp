@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RecursiveAI.OneEcma.Tests.Fixtures;
 using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma.Tests;
@@ -151,9 +152,11 @@ public sealed class InternalFaultTests
         Assert.Equal("no", Seen(engine));
     }
 
+    private sealed class Mine() : Exception("mine");
+
     private sealed class BrokenHost : DefaultHost
     {
-        internal readonly Exception Thrown = NullFault();
+        internal readonly Exception Thrown = new Mine();
 
         public override double NextRandom() => throw Thrown;
     }
@@ -167,8 +170,112 @@ public sealed class InternalFaultTests
         InvalidOperationException e = Assert.Throws<InvalidOperationException>(() => engine.Evaluate("try { Math.random(); } catch (x) {}", cancellationToken: Ct));
 
         Assert.Same(host.Thrown, e.InnerException);
-        Assert.Equal("The host's NextRandom threw NullReferenceException: " + host.Thrown.Message, e.Message);
         Assert.False(engine.HasFaulted);
+    }
+
+    private sealed class JobHost : DefaultHost, IJsJobQueueHost
+    {
+        internal readonly Queue<HostJob> Jobs = new();
+
+        public void EnqueuePromiseJob(HostJob job) => Jobs.Enqueue(job);
+
+        public void EnqueueFinalizationRegistryCleanupJob(HostJob job) => Jobs.Enqueue(job);
+    }
+
+    // Inside a host function every exception the host's own code threw keeps its type, so the function can catch it.
+    [Theory]
+    [InlineData("host hook")]
+    [InlineData("settled callback")]
+    [InlineData("installer")]
+    public void AHostExceptionKeepsItsTypeInsideAHostFunction(string way)
+    {
+        var host = new BrokenHost();
+        ScriptEngine engine = Make(options: new ScriptEngineOptions { Host = host });
+        Exception? seen = null;
+        engine.DefineGlobalFunction("host", 0, (_, _) =>
+        {
+            try
+            {
+                switch (way)
+                {
+                    case "host hook":
+                        engine.Evaluate("Math.random()", cancellationToken: Ct);
+                        break;
+                    case "settled callback":
+                        JsPromise p = engine.MainRealm.NewPromise();
+                        p.OnSettled((_, _) => throw host.Thrown);
+                        p.Resolve(default);
+                        engine.RunJobs(Ct);
+                        break;
+                    default:
+                        engine.MainRealm.Install(new JsHostType(typeof(Mine), "M", _ => throw host.Thrown));
+                        break;
+                }
+            }
+            catch (Mine e)
+            {
+                seen = e;
+                throw;
+            }
+
+            return default;
+        });
+        engine.Evaluate("var seen = 'no'; try { host(); } catch (x) { seen = x.message; }", cancellationToken: Ct);
+
+        Assert.Same(host.Thrown, seen);
+        Assert.Equal("Mine: mine", Seen(engine));
+        Assert.False(engine.HasFaulted);
+    }
+
+    [Fact]
+    public void ASettledCallbackThatThrowsIsTheHostsFault()
+    {
+        var engine = new ScriptEngine();
+        JsPromise p = engine.MainRealm.NewPromise();
+        p.OnSettled((_, _) => throw new Mine());
+        InvalidOperationException e = Assert.Throws<InvalidOperationException>(() =>
+        {
+            p.Resolve(default);
+            engine.RunJobs(Ct);
+        });
+
+        Assert.IsType<Mine>(e.InnerException);
+        Assert.False(engine.HasFaulted);
+    }
+
+    [Theory]
+    [InlineData("NullReferenceException")]
+    [InlineData("KeyNotFoundException")]
+    public void AFaultInAJobOfTheHostsQueueIsAFault(string name)
+    {
+        var host = new JobHost();
+        ScriptEngine engine = Make(Fault(name), new ScriptEngineOptions { Host = host });
+        engine.Evaluate("Promise.resolve().then(() => boom())", cancellationToken: Ct);
+
+        Assert.Throws<JsInternalException>(() =>
+        {
+            while (host.Jobs.TryDequeue(out HostJob? job))
+            {
+                job.Run(Ct);
+            }
+        });
+        Assert.True(engine.HasFaulted);
+    }
+
+    [Theory]
+    [InlineData("tool")]
+    [InlineData("dictionary")]
+    public void AFaultWhileArgumentsAreConvertedCannotBeCaught(string way)
+    {
+        ScriptEngine engine = Make(Fault("KeyNotFoundException"));
+        JsRealm realm = engine.MainRealm;
+        realm.DefineData(engine.Global, "tool", JsValue.FromObject(JsonSchemaTools.Define(realm, "tool", "{}", x => x)));
+        JsExports.InstallAll(realm);
+        string call = way == "tool" ? "tool({ get a() { return boom(); } })" : "MathBox.join([], { get a() { return boom(); } })";
+
+        Assert.Throws<JsInternalException>(() => engine.Evaluate("var seen = 'no'; try { " + call + " } catch (x) { seen = 'caught'; }", cancellationToken: Ct));
+        Assert.Equal("no", Seen(engine));
+        Assert.True(engine.HasFaulted);
     }
 
     // A member the decorator left to the interface's default would hide the host's own.
