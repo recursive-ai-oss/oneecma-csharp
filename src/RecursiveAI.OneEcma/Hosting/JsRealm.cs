@@ -109,7 +109,7 @@ public sealed class JsPromise
     }
 
     /// <summary>The job context the host made this promise under, or null when it did not make it or tracks none.</summary>
-    internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder => _promise.MadeUnder;
+    internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder => (_promise as HostPromiseObject)?.MadeUnder;
 
     // The engine settles the promises it bridges for host tasks in its own code, which the log records as settlements, not as calls.
     internal void ResolveRaw(JsValue value) => _realm.Run(() =>
@@ -529,10 +529,15 @@ public sealed partial class JsRealm
     /// <summary>Creates a pending promise that C# settles with <see cref="JsPromise.Resolve"/> or <see cref="JsPromise.Reject"/>.</summary>
     public JsPromise NewPromise()
     {
-        PromiseObject promise = Promises.NewPromise(_realm);
-        if (Engine.AgentInternal.JobContextHook is not null)
+        PromiseObject promise;
+        if (Engine.AgentInternal.JobContextHook is null)
         {
-            promise.MadeUnder = new(Engine.AgentInternal.CaptureJobContext());
+            promise = Promises.NewPromise(_realm);
+        }
+        else
+        {
+            Agent.CurrentOrNull?.Alloc(Promises.PromiseBytes);
+            promise = new HostPromiseObject(_realm.PromisePrototype) { MadeUnder = new(Engine.AgentInternal.CaptureJobContext()) };
         }
 
         return new(this, promise);

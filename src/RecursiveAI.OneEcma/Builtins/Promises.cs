@@ -1,24 +1,38 @@
 namespace RecursiveAI.OneEcma;
 
-internal sealed class PromiseObject : JsObject
+internal class PromiseObject : JsObject
 {
-    internal int State; // 0 pending, 1 fulfilled, 2 rejected
+    internal byte State; // 0 pending, 1 fulfilled, 2 rejected
+    internal bool IsHandled;
+    private int _rejectedPc;
+
+    // One field for two things that are never both there: while pending, the frame that awaits; once rejected, the code that threw.
+    private object? _site;
+
     internal JsValue Result;
     /// <summary>What waits for a pending promise: one <see cref="PromiseJob"/>, or a list of them in the order they were added.</summary>
     internal object? Reactions;
-    internal bool IsHandled;
 
     /// <summary>Where the reason of a rejected promise was thrown or passed to reject.</summary>
-    internal ThrowPoint RejectedAt;
-
-    /// <summary>For a promise the host made while it tracks job contexts: the context it was made under.</summary>
-    internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder;
+    internal ThrowPoint RejectedAt
+    {
+        get => State == 2 && _site is FunctionCode code ? new ThrowPoint(code, _rejectedPc) : default;
+        set
+        {
+            _site = value.Code;
+            _rejectedPc = value.Pc;
+        }
+    }
 
     /// <summary>
-    /// The async function suspended on this promise while it is pending, for stitching async stack traces. Cleared when the promise
+    /// The async function suspended on this promise while it is pending, for stitching async stack traces. Forgotten when the promise
     /// settles: the frame goes on, ends and may be reused.
     /// </summary>
-    internal Frame? AwaitedBy;
+    internal Frame? AwaitedBy
+    {
+        get => State == 0 ? (Frame?)_site : null;
+        set => _site = value;
+    }
 
     internal PromiseObject(JsObject proto)
         : base(proto)
@@ -26,6 +40,13 @@ internal sealed class PromiseObject : JsObject
     }
 
     internal override string ClassName => "Promise";
+}
+
+/// <summary>A promise the host made while it tracks job contexts.</summary>
+internal sealed class HostPromiseObject(JsObject proto) : PromiseObject(proto)
+{
+    /// <summary>The context it was made under.</summary>
+    internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder;
 }
 
 /// <summary>
@@ -49,7 +70,20 @@ internal abstract class PromiseJob
     /// <summary>What the promise settled with, from then on.</summary>
     internal JsValue Argument;
     internal bool Fulfilled;
-    internal ThrowPoint At;
+
+    // Kept as two fields, so that the number packs with the others.
+    private FunctionCode? _atCode;
+    private int _atPc;
+
+    internal ThrowPoint At
+    {
+        get => _atCode is null ? default : new ThrowPoint(_atCode, _atPc);
+        set
+        {
+            _atCode = value.Code;
+            _atPc = value.Pc;
+        }
+    }
 
     /// <summary>HTML's job realm: the realm of the function the job calls.</summary>
     internal virtual Realm? JobRealm => NativeRealm;
@@ -421,7 +455,6 @@ internal static class Promises
         p.Reactions = null;
         p.Result = reason;
         p.State = 2;
-        p.AwaitedBy = null;
         if (!p.IsHandled)
         {
             Agent.Current.Host.PromiseRejectionTracker(p, false);
