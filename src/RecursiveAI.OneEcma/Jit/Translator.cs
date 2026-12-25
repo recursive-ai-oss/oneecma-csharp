@@ -657,7 +657,7 @@ internal sealed class Translator
                 LoadValue(d - 1, s[d - 1]);
                 Int(ins.A);
                 Int(ins.B);
-                Call(nameof(Vm.Jit.GetProp));
+                Call(_code.Names[ins.A] == "length" ? nameof(Vm.Jit.GetLength) : nameof(Vm.Jit.GetProp));
                 StoreValue(d - 1);
                 break;
             case Op.SetProp:

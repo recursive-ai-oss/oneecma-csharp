@@ -301,6 +301,11 @@ internal static partial class Vm
             return GetPropOfPrimitive(ag, fc, o, name, cache);
         }
 
+        /// <summary><see cref="GetProp"/> of "length": an array's is its own data property, which no shape lists and no cache holds.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue GetLength(Agent ag, FunctionCode fc, JsValue o, int name, int cache) =>
+            o.Ref is JsArray array ? JsValue.FromNumber(array.Length) : GetProp(ag, fc, o, name, cache);
+
         private static JsValue GetPropOfPrimitive(Agent ag, FunctionCode fc, JsValue o, int name, int cache) => o.Ref switch
         {
             string or Rope => GetStringProp(ag.Realm, o, fc.Names[name], fc.Cache(cache)),

@@ -870,6 +870,12 @@ internal static partial class Vm
                                     break;
                                 }
 
+                                if (lo is JsArray la)
+                                {
+                                    st[sp - 1] = JsValue.FromNumber(la.Length);
+                                    break;
+                                }
+
                                 goto case Op.GetProp;
                             }
 
