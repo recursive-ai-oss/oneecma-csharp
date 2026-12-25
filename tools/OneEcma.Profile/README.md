@@ -29,6 +29,8 @@ instruction counter (`perf_event_open`; needs `kernel.perf_event_paranoid` of 2 
 them. Results, limits and recordings are the same in both builds. While it counts, the profiler keeps every function it has
 counted alive, so the process holds more memory than the script alone would.
 
+A measured run takes about a tenth longer than a run of the normal build.
+
 Samples are statistical: rows under about 1% move from one report to the next. A look that lands during a call may name the
 caller. Instruction counts include what the script's thread runs for .NET itself (compiling the engine's methods on first use).
 The profiler needs the just-in-time compiler; it says nothing about NativeAOT, where script is always interpreted.
