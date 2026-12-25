@@ -173,6 +173,45 @@ public sealed class CutTaskReplayTests
         Assert.NotNull(engine.RecordLog.NotReplayableReason);
     }
 
+    // Under a budget the call that a limit ends is in the log and runs again, and so is the settlement of a task that was done
+    // when the function got it: the replay has to read it before it goes on with what ended the function.
+    [Theory]
+    [InlineData("interrupt")]
+    [InlineData("fuel")]
+    [InlineData("error")]
+    public void ACallThatFailsAfterATaskThatWasDoneAtOnceReplays(string ends)
+    {
+        bool once = true;
+        void Configure(ScriptEngine e) => e.DefineGlobalFunction("work", 1, (_, a) =>
+        {
+            JsValue promise = JsMarshal.FromTask(e.MainRealm, "work", () => Task.FromResult(1), (_, x) => JsValue.FromNumber(x));
+            if (ends == "error")
+            {
+                throw e.MainRealm.NewException("TypeError", "after");
+            }
+
+            if (ends == "interrupt" && once)
+            {
+                once = false;
+                e.Interrupt();
+            }
+
+            e.MainRealm.Call(a[0], default, []);
+            return promise;
+        });
+
+        EngineLimits Limits() => new() { Fuel = 100_000 };
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, Limits = Limits() });
+        string script = ends == "fuel" ? "work(() => { for (;;) {} })" : "work(() => {})";
+        Assert.ThrowsAny<Exception>(() => engine.RunWithBudget(() => engine.Evaluate(script, cancellationToken: Ct)));
+        engine.RunUntilIdle(Ct);
+
+        Assert.Null(engine.RecordLog.NotReplayableReason);
+        ReplayResult replay = ScriptEngine.Replay(
+            RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = Configure, Limits = Limits(), Trace = false }, Ct);
+        Assert.True(replay.Divergence is null, replay.Divergence);
+    }
+
     // The function a limit ended is not run again, so the replay has to be told what it had counted: a later stop is numbered by it.
     [Fact]
     public void AStopAfterACutCallIsReplayedWhereItWas()
