@@ -293,6 +293,11 @@ internal static partial class Vm
                 }
                 else
                 {
+                    if (fd.NameFromKey is { } key)
+                    {
+                        NameFieldValue(v, key);
+                    }
+
                     o.CreateDataPropertyOrThrow(fd.Key, v);
                 }
             }

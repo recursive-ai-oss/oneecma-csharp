@@ -497,6 +497,11 @@ internal sealed partial class Compiler
                             Emit(Op.PushUndef);
                         }
 
+                        if (fname is null && pd.Value is not null && IsAnonymousFunctionDefinition(pd.Value))
+                        {
+                            flags |= 8; // the key, known only when the class is defined, names the value
+                        }
+
                         if (pd.IsStatic)
                         {
                             Emit(Op.StoreLocal, tInit);

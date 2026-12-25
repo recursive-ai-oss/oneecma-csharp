@@ -355,7 +355,8 @@ internal sealed class ClassFieldDef
     internal PropertyKey Key;
     internal PrivateName? Private;
     internal ScriptFunction? Init;
-    internal bool AnonymousFn;
+    /// <summary>For a computed field initialized with an anonymous function or class: the key that names each value.</summary>
+    internal JsValue? NameFromKey;
 }
 
 internal sealed class PrivateMethodDef

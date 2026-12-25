@@ -1993,6 +1993,11 @@ internal static partial class Vm
             }
             else
             {
+                if ((flags & 8) != 0)
+                {
+                    NameFieldValue(v, key);
+                }
+
                 ctor.CreateDataPropertyOrThrow(Ops.ToPropertyKey(key), v);
             }
 
@@ -2002,7 +2007,16 @@ internal static partial class Vm
         ctor.Fields ??= [];
         ctor.Fields.Add(isPrivate
             ? new ClassFieldDef { Private = (PrivateName)key.Ref!, Init = initFn }
-            : new ClassFieldDef { Key = Ops.ToPropertyKey(key), Init = initFn });
+            : new ClassFieldDef { Key = Ops.ToPropertyKey(key), Init = initFn, NameFromKey = (flags & 8) != 0 ? key : null });
+    }
+
+    /// <summary>NamedEvaluation of a computed field's initializer (15.7.10): an anonymous class that declares a "name" of its own keeps it.</summary>
+    internal static void NameFieldValue(JsValue value, JsValue key)
+    {
+        if (value.Ref is JsObject o && o.GetOwnProperty("name", out PropertyDescriptor d) && d.Value.IsString && d.Value.AsString.Length == 0)
+        {
+            SetFunctionNameFromKey(value, key, 0);
+        }
     }
 
     private static void AddPrivateMethod(ScriptFunction ctor, PrivateName pn, ScriptFunction fn, int flags)
