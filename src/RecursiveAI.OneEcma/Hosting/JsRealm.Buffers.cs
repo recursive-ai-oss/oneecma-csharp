@@ -180,10 +180,14 @@ public sealed partial class JsRealm
     /// (<c>slice</c>, <c>transfer</c>, structured clone) hold only the first <paramref name="length"/> bytes. This lets a host keep
     /// spare room at the end of an array: to grow, <see cref="Detach"/> the buffer and make another over the same array with a larger
     /// length. <see cref="Detach"/> drops the engine's reference to the array; spans and memory the host took earlier stay as they were.
+    /// The bytes past the old length are not cleared: once the buffer grows, script reads whatever the array holds there, so the
+    /// host has to clear them first unless they are meant to be seen.
     /// </summary>
     /// <remarks>
-    /// A replay treats the buffer like any buffer the host made: the host function that made it runs again, and so has to pass
-    /// the same bytes and length.
+    /// A replay does not run a host function again merely because it detached or made a buffer. A function that changes which
+    /// buffer or length the host hands out and returns only data (a <c>grow</c> that returns a page count) must be made with
+    /// <see cref="NewFunction(string, int, HostFunction, bool)"/> and <c>runAgainInReplay: true</c>, or the replay diverges.
+    /// A function that runs again must make its buffer with the same bytes and length.
     /// </remarks>
     /// <param name="bytes">The array, shared with the buffer and not copied.</param>
     /// <param name="length">The buffer's length: from 0 to the length of <paramref name="bytes"/>.</param>
