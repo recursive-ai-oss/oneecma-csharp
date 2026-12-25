@@ -172,7 +172,10 @@ public interface IJsHost
     /// <summary>Receives text printed by the host-provided <c>print</c> function.</summary>
     void Print(string text);
 
-    /// <summary>Called whenever a promise job is queued, in order; recording hosts log it.</summary>
+    /// <summary>
+    /// Called whenever a promise job is queued, in order; recording hosts log it. It must not run jobs: a call that would
+    /// (<see cref="ScriptEngine.RunJobs"/>, directly or at the end of an evaluation) throws <see cref="InvalidOperationException"/>.
+    /// </summary>
     void JobEnqueued();
 
     /// <summary>Called when a promise is rejected with no handler (<paramref name="handled"/> false) and when a handler is added later (true).</summary>

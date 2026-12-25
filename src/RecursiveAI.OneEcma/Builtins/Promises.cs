@@ -87,8 +87,16 @@ internal sealed class NativeReaction(Action<JsValue> fulfilled, Action<JsValue> 
 /// <summary>Await's continuation: resumes the suspended frame. A frame waits for one thing at a time, so it keeps one and reuses it.</summary>
 internal sealed class AwaitReaction(Frame frame) : PromiseJob
 {
+    /// <summary>Set when queuing this failed and the frame went on without it.</summary>
+    internal bool Abandoned;
+
     protected override void React(Agent agent)
     {
+        if (Abandoned)
+        {
+            return;
+        }
+
         // Read everything first: the frame may await again, with this same object, before it gives control back.
         JsValue value = Argument;
         bool fulfilled = Fulfilled;

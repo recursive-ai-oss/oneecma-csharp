@@ -1780,17 +1780,10 @@ internal static partial class Vm
                                     f.Pc = pc;
                                     f.State = FrameState.Awaiting;
                                     ag.CallDepth--;
-                                    if (f.StarUnwrap)
+                                    if (!Generators.AwaitInFrame(f, yr.Value, f.StarUnwrap ? st : null, sp))
                                     {
-                                        if (!Generators.AwaitReturnValue(f, yr.Value, st, sp))
-                                        {
-                                            pc--;
-                                            break;
-                                        }
-                                    }
-                                    else
-                                    {
-                                        Generators.AwaitInFrame(f, yr.Value);
+                                        pc--;
+                                        break;
                                     }
 
                                     ag.Frame = f.Caller;

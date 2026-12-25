@@ -279,65 +279,111 @@ internal static class Generators
 
     // ---- await ------------------------------------------------------------------------------------------
 
-    /// <summary>Await (6.2.3.1): suspend the frame until the promise settles, then resume it from a job.</summary>
-    internal static void AwaitInFrame(Frame f, JsValue v)
+    /// <summary>
+    /// Await (6.2.3.1): suspend the frame until the promise settles, then resume it from a job. A value that cannot be turned into a
+    /// promise throws here and now, with the frame running again. <paramref name="returned"/> is the operand stack when the value is
+    /// the one a <c>return</c> brought to an async <c>yield*</c>: ECMA-262 AsyncGeneratorUnwrapYieldResumption hands an abrupt one to
+    /// <c>yield*</c> as a throw resumption, so this returns false and the instruction runs again with the reason as what it received.
+    /// </summary>
+    internal static bool AwaitInFrame(Frame f, JsValue v, JsValue[]? returned = null, int sp = 0)
     {
-        Realm r = f.Realm;
-        if (v.Ref is not JsObject)
+        Agent agent = Agent.Current;
+        PromiseObject? p = null;
+        if (v.Ref is JsObject)
         {
-            Promises.ResumeWith(Agent.Current.Realm, v, f);
-            return;
-        }
-
-        // ECMA-262 Await step 1: an abrupt PromiseResolve is the outcome of the await itself, with no job in between. The frame is
-        // made a running one again here, once the calls inside have unwound, and not in an exception filter, which runs before that.
-        PromiseObject p;
-        try
-        {
-            p = Promises.ForAwait(r, v);
-        }
-        catch (JsException e)
-        {
-            if (!Agent.Current.NewResumption())
+            // The frame is made a running one again once the calls inside have unwound, and not in an exception filter, which runs
+            // before that.
+            try
             {
-                ThrowLater(f, e.Value, e.Site);
-                return;
+                p = Promises.ForAwait(f.Realm, v);
+            }
+            catch (JsException e)
+            {
+                if (!agent.NewResumption())
+                {
+                    ThrowLater(f, e.Value, e.Site);
+                    return true;
+                }
+
+                Unsuspend(agent, f);
+                if (returned is null)
+                {
+                    throw;
+                }
+
+                f.Mode = ResumeMode.Throw;
+                returned[sp - 1] = e.Value;
+                return false;
             }
 
-            f.State = FrameState.Running;
-            Agent.Current.CallDepth++;
+            if (p.State == 0)
+            {
+                p.AwaitedBy = f;
+            }
+        }
+
+        // Both can reach host code that throws, possibly after it has the job. The frame goes on, so that job must find nothing to
+        // resume: by the time it runs the frame may be another call's.
+        try
+        {
+            if (p is null)
+            {
+                Promises.ResumeWith(agent.Realm, v, f);
+            }
+            else
+            {
+                Promises.ThenResume(agent.Realm, p, f);
+            }
+        }
+        catch
+        {
+            if (f.Resumption is { } reaction)
+            {
+                reaction.Abandoned = true;
+                f.Resumption = null;
+            }
+
+            if (p is not null && ReferenceEquals(p.AwaitedBy, f))
+            {
+                p.AwaitedBy = null;
+            }
+
+            Unsuspend(agent, f);
             throw;
         }
 
-        if (p.State == 0)
-        {
-            p.AwaitedBy = f;
-        }
+        return true;
+    }
 
-        Promises.ThenResume(Agent.Current.Realm, p, f);
+    // The frame did not suspend after all: the await instruction throws in it.
+    private static void Unsuspend(Agent agent, Frame f)
+    {
+        f.State = FrameState.Running;
+        f.StarUnwrap = false;
+        agent.CallDepth++;
     }
 
     // How earlier versions threw an abrupt PromiseResolve, one job late; kept for the replay of their recordings.
     private static void ThrowLater(Frame f, JsValue reason, ThrowPoint at)
-        => Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, reason, at), f.Realm);
-
-    /// <summary>
-    /// The await of the value a <c>return</c> brought to an async <c>yield*</c>. ECMA-262 AsyncGeneratorUnwrapYieldResumption hands an
-    /// abrupt one to <c>yield*</c> as a throw resumption: false, and the instruction runs again with the reason as what was received.
-    /// </summary>
-    internal static bool AwaitReturnValue(Frame f, JsValue v, JsValue[] st, int sp)
     {
+        bool abandoned = false;
         try
         {
-            AwaitInFrame(f, v);
-            return true;
+            Agent.Current.EnqueueJob(
+                () =>
+                {
+                    if (!abandoned)
+                    {
+                        ResumeFrame(f, ResumeMode.Throw, reason, at);
+                    }
+                },
+                f.Realm);
         }
-        catch (JsException e)
+        catch
         {
-            f.StarUnwrap = false;
-            f.Mode = ResumeMode.Throw;
-            st[sp - 1] = e.Value;
-            return false;
+            abandoned = true;
+            Unsuspend(Agent.Current, f);
+            throw;
         }
     }
 

@@ -49,6 +49,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **`IJsHost.JobEnqueued` can no longer run jobs**: a call that would throws `InvalidOperationException`, where it could end in an internal error. A host hook that throws while an `await` is being set up no longer leaves a job behind that resumes the function later.
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
 - **A function whose `prototype` could not be made for lack of memory is no longer broken for good.** After a memory limit, every later use of that function's `prototype` on the same engine failed with an internal error (also in 1.5.0 and 1.6.0).

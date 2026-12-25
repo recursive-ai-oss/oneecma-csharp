@@ -227,6 +227,90 @@ public class SuspendableFrameReuseTests
         Assert.Equal(ran, Replayed(engine.RecordLog.ToArray()));
     }
 
+    private class HookHost : DefaultHost
+    {
+        internal Action? OnNextJob;
+
+        public override void JobEnqueued() => Fire();
+
+        protected void Fire()
+        {
+            Action? action = OnNextJob;
+            OnNextJob = null;
+            action?.Invoke();
+        }
+    }
+
+    private sealed class QueueHookHost : HookHost, IJsJobQueueHost
+    {
+        internal readonly Queue<HostJob> Jobs = new();
+
+        public void EnqueuePromiseJob(HostJob job)
+        {
+            Jobs.Enqueue(job);
+            Fire();
+        }
+
+        public void EnqueueFinalizationRegistryCleanupJob(HostJob job) => Jobs.Enqueue(job);
+    }
+
+    // Runs the script, in which arm() makes the hook for the next queued job throw what script can catch.
+    private static string RunWithThrowingHook(bool hostQueue, string source)
+    {
+        HookHost host = hostQueue ? new QueueHookHost() : new HookHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        engine.MainRealm.DefineData(engine.MainRealm.Global, "arm", JsValue.FromObject(engine.MainRealm.NewFunction("arm", 0, (_, _) =>
+        {
+            host.OnNextJob = () => throw new JsException(JsValue.FromString("hook"));
+            return default;
+        })), JsAttributes.Method);
+        engine.Evaluate("var out = [];" + source, "t.js", Ct);
+        if (host is QueueHookHost queue)
+        {
+            while (queue.Jobs.TryDequeue(out HostJob? job))
+            {
+                job.Run(Ct);
+            }
+        }
+
+        return engine.ToDisplayString(engine.Evaluate("out.join()", "out.js", Ct));
+    }
+
+    [Theory]
+    [InlineData(false, "'secret'")]
+    [InlineData(false, "Promise.resolve('secret')")]
+    [InlineData(true, "'secret'")]
+    [InlineData(true, "Promise.resolve('secret')")]
+    public void AJobLeftByAThrowingHookResumesNoLaterCall(bool hostQueue, string value) => Assert.Equal("caught hook", RunWithThrowingHook(hostQueue, $$"""
+        async function f(v) { try { return await v; } catch (e) { return 'caught ' + e; } }
+        const first = {{value}}, never = new Promise(() => {});
+        arm();
+        const a = f(first), b = f(never);
+        a.then(v => out.push(v)); b.then(v => out.push('second got ' + v));
+        """));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHookThatThrowsAsYieldStarAwaitsAReturnValueThrowsInTheGenerator(bool hostQueue) => Assert.Equal(
+        "caught hook,after false",
+        RunWithThrowingHook(hostQueue, """
+            const inner = { [Symbol.asyncIterator]() { return this; }, next() { return { value: 1, done: false }; } };
+            async function* g() { try { yield* inner; } catch (e) { out.push('caught ' + e); } yield 'after'; }
+            const it = g();
+            it.next().then(() => { arm(); it.return(5).then(r => out.push(r.value + ' ' + r.done)); });
+            """));
+
+    [Fact]
+    public void JobsCannotRunFromTheHookThatAnnouncesOne()
+    {
+        var host = new HookHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        host.OnNextJob = () => engine.RunJobs(Ct);
+        var refused = Assert.Throws<InvalidOperationException>(() => engine.Evaluate("(async () => { await 0; })();", "t.js", Ct));
+        Assert.Contains("JobEnqueued", refused.Message, StringComparison.Ordinal);
+    }
+
     private static string Replayed(byte[] log)
     {
         ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(log), new ReplayOptions(), Ct);

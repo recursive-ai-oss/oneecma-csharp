@@ -1149,8 +1149,21 @@ internal sealed partial class Agent
         }
 
         Jobs.Enqueue((job, _allocationBudget, jobRealm));
-        Host.JobEnqueued();
+
+        // Jobs must not run from inside the hook: the function that queued this one may still be on the stack.
+        bool outer = _announcingJob;
+        _announcingJob = true;
+        try
+        {
+            Host.JobEnqueued();
+        }
+        finally
+        {
+            _announcingJob = outer;
+        }
     }
+
+    private bool _announcingJob;
 
     /// <summary>Runs a queued job: a promise reaction, or an action.</summary>
     internal static void RunQueued(object job)
@@ -1168,6 +1181,11 @@ internal sealed partial class Agent
     /// <summary>Runs queued jobs until the queue is empty (HostEnqueuePromiseJob consumer).</summary>
     internal void RunJobs()
     {
+        if (_announcingJob)
+        {
+            throw Faults.Usage(new InvalidOperationException("Jobs cannot run while IJsHost.JobEnqueued is being called."));
+        }
+
         // ClearKeptObjects (9.10.3): the synchronous run that led here has ended, and so has each job below. A host that owns the job
         // queue calls it itself, at the end of its microtask checkpoint.
         if (JobHost is null)
