@@ -139,7 +139,7 @@ public sealed partial class ScriptEngine
         }
 
         // Script waits for this work when the host is called from it.
-        bool inScript = _active > 0 && (_agent.NativeDepth > 0 || _agent.CurrentNative is not null);
+        bool inScript = _active > 0 && _agent.InScript;
         BudgetSpec spec;
         bool logged = false;
         if (rec.Replaying && rec.LiveDepth > 0 && !_configuring)

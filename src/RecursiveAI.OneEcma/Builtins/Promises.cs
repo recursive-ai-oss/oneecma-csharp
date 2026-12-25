@@ -93,10 +93,14 @@ internal sealed class AwaitReaction(Frame frame) : PromiseJob
         JsValue value = Argument;
         bool fulfilled = Fulfilled;
         ThrowPoint at = At;
+        Realm saved = agent.Realm;
+        Realm realm = NativeRealm ?? saved;
+        // The frame keeps this object between awaits, and after it ends: nothing of this one may stay behind.
         Argument = default;
         Context = null;
-        Realm saved = agent.Realm;
-        agent.Realm = NativeRealm ?? saved;
+        NativeRealm = null;
+        At = default;
+        agent.Realm = realm;
         try
         {
             Generators.ResumeFrame(frame, fulfilled ? ResumeMode.Next : ResumeMode.Throw, value, fulfilled ? default : at);
@@ -275,12 +279,16 @@ internal static class Promises
         Realm saved = agent.Realm;
         ThrowPoint rejecting = agent.RejectingAt;
         NativeFunction? caller = agent.CurrentNative;
+        JsValue callerThis = agent.CurrentNativeThis;
+        bool settling = agent.Settling;
         try
         {
             agent.EnterNative();
 
             // A stack leaves a resolving function out, as it does no built-in at all.
+            // Host code reached from here is still called from a job that is running, as it was from the function.
             agent.CurrentNative = null;
+            agent.Settling = true;
             agent.Realm = realm;
             if (reject)
             {
@@ -296,6 +304,8 @@ internal static class Promises
         {
             agent.RejectingAt = rejecting;
             agent.CurrentNative = caller;
+            agent.CurrentNativeThis = callerThis;
+            agent.Settling = settling;
             agent.Realm = saved;
             agent.Ascend();
         }

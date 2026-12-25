@@ -662,7 +662,10 @@ internal sealed partial class Agent
 
     private JsLimitException WallClockLimit(double ms) => Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + ms.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
 
-    private bool InScript => NativeDepth > 0 || CurrentNative is not null;
+    internal bool InScript => NativeDepth > 0 || CurrentNative is not null || Settling;
+
+    /// <summary>True while the engine settles a promise itself where a resolving function, then the current built-in, used to.</summary>
+    internal bool Settling;
 
     // Throws when the deadline has passed (or will have, <aheadMs> from now). While a budget is open the engine can go on after such a
     // limit, so the log notes at which poll it fired and a replay fires at that poll.

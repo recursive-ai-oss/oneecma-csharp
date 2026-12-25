@@ -781,12 +781,7 @@ internal sealed class Frame : ThisContext
                 return;
             }
 
-            f.SentFrom = default;
-            if (f.Resumption is { } resumption)
-            {
-                resumption.NativeRealm = null;
-            }
-        }
+            f.SentFrom = default;        }
 
         if (c.FreeCount >= MaxFreePerCode)
         {
