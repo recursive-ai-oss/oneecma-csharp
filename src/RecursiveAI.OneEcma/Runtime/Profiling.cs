@@ -10,6 +10,7 @@ internal enum ProfileExit
     NoHostStack,
     Caught,
     Instruction,
+    PartNotCompiled,
 }
 
 /// <summary>

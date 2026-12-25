@@ -177,13 +177,30 @@ public sealed partial class ScriptEngine
                     DefineReplayStub(fnName, fnLength);
                     break;
                 case LogTag.Stop:
-                    // The event loop found the request between entry calls, and nothing ran: the run ends and its jobs are dropped.
+                    // The event loop found the request between entry calls, and nothing ran: the run ends, and unless the next event
+                    // says that the host kept them, its jobs are dropped.
                     r.Tag();
                     ulong request = r.Varint();
                     _agent.SkipStopChecks((long)(request >> 1));
-                    _agent.DropJobs();
+                    if (r.Peek == LogTag.JobsKept)
+                    {
+                        r.Tag();
+                    }
+                    else
+                    {
+                        _agent.DropJobs();
+                    }
+
                     result.Exception = null;
                     result.Limit = _agent.Limit(LimitKind.Terminated, (request & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+                    break;
+                case LogTag.WaitEnded:
+                    // The wall clock or a cancellation ended an event loop that was waiting: the run ends here, as it did.
+                    r.Tag();
+                    var kind = (LimitKind)r.Next();
+                    _agent.NoteRunEndedByLimit();
+                    result.Exception = null;
+                    result.Limit = _agent.Limit(kind, r.Str());
                     break;
                 case LogTag.Settle:
                     try
@@ -439,6 +456,7 @@ public sealed partial class ScriptEngine
         }
 
         result.Entries = rec.EntryCount;
+        result.Engine._agent.ReplayCutStates(rec.Reader!);
         LogReader end = rec.Expect(LogTag.EntryEnd);
         bool failed = end.Next() == 1;
         string headline = failed ? end.Str() : string.Empty;

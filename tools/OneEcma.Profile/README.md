@@ -22,7 +22,9 @@ their own time, and the time in host functions apart, by function and by the scr
 
 - **Compiled but NOT optimized by .NET** comes first. The engine compiles hot functions to .NET code; .NET leaves a method
   unoptimized when it is past a size limit, which makes a large hot function several times slower than it could be. The report
-  gives each limit, the function's size against it, and which it passed.
+  gives each limit, the function's size against it, and which it passed. A function too large for one method is compiled as
+  several, one for each part of its bytecode: the report gives tier and size for each part, says which parts are not compiled
+  yet, and lists the function here when .NET left any part unoptimized.
 - **The table** ranks functions by what they cost themselves (`self%`); `total%` includes the functions they call. `how it ran`:
   `compiled`, `interpreted`, `NOT OPTIMIZED`, or a share when a function was partly in each. `interpreted*` has a compiled form
   but spent 10% of its time in it or less; `(?)` means the runtime did not say whether it optimized the method.

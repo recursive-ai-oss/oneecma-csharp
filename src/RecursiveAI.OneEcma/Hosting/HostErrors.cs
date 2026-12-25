@@ -330,6 +330,7 @@ internal static class HostCalls
         }
 
         bool written = false;
+        long errorsBefore = ag.HostErrorsMade;
         rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
         rec.HostFnNotRerun = !site.Live;
@@ -415,7 +416,7 @@ internal static class HostCalls
             if (thrown is not null)
             {
                 rec.FlushDirty();
-                rec.WriteHostThrow(member, thrown);
+                rec.WriteHostThrow(member, thrown, errorsBefore);
             }
 
             if (passing is not null && ag.BudgetsUsed)
@@ -423,6 +424,19 @@ internal static class HostCalls
                 // A limit passed through the host function. It only ended the run for this caller, so the replay runs the function again.
                 rec.FlushDirty();
                 rec.WriteOpaqueCall(member);
+            }
+            else if (passing is not null)
+            {
+                // The call leaves no event, so a replay does not start its task: the task's settlement must not be logged either.
+                if (rec.TaskStarted)
+                {
+                    (rec.StoppedCalls ??= []).Add(rec.CurrentCall);
+                }
+
+                if (rec.CutHere && rec.Log.IsReplayable)
+                {
+                    ag.WriteCutState(rec.Log);
+                }
             }
 
             rec.CurrentCall = previous;
@@ -573,6 +587,14 @@ internal static class HostCalls
             throw new ReplayDivergedException(rec.Divergence);
         }
 
+        // An error the function threw is made outside the diagnostics below, so that it is charged as the one the function made.
+        if (r.Next() == Recorder.ThrownErrorOutcome)
+        {
+            throw new JsException(JsValue.FromObject(rec.ReadThrownError(r)));
+        }
+
+        r.SeekTo(r.Pos - 1);
+
         // Building the recorded value is the replay's own work; what the call costs the script is charged below from the value, exactly as
         // the recording charged what the host function returned.
         bool opaque = false;
@@ -658,7 +680,7 @@ internal static class HostCalls
         {
             r.Varint();
         }
-        else if (live && outcome is 0 or 1 or 2 or 5 or 7 or 8)
+        else if (live && outcome is 0 or 1 or 2 or 5 or 7 or 8 or Recorder.ThrownErrorOutcome)
         {
             // The recorded answer is not used: the run just made is the answer. Skip its bytes.
             r.SeekTo(r.Pos - 1);
@@ -671,6 +693,12 @@ internal static class HostCalls
 
         if (failure is not null)
         {
+            // The recording numbered the error it wrote, so the one this run threw takes the same number.
+            if (outcome == Recorder.ThrownErrorOutcome && failure is JsException { Value.Ref: JsObject thrown })
+            {
+                rec.Number(thrown);
+            }
+
             throw failure;
         }
 

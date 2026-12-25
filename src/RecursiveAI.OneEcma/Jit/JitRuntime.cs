@@ -24,11 +24,20 @@ internal static partial class Vm
         [MethodImpl(Inline)]
         internal static bool IsExit(JsValue v) => ReferenceEquals(v.Ref, ExitMarker);
 
+        /// <summary>The reference of the value that means "go on in another range of this function", at <see cref="Frame.Pc"/> (<see cref="RecursiveAI.OneEcma.Jit.SplitCode"/>).</summary>
+        private static readonly object ContinueMarker = new();
+
+        [MethodImpl(Inline)]
+        internal static JsValue Continue() => new(ContinueMarker);
+
+        [MethodImpl(Inline)]
+        internal static bool IsContinue(JsValue v) => ReferenceEquals(v.Ref, ContinueMarker);
+
         [MethodImpl(Inline)]
         internal static bool IsNumber(JsValue v) => v.IsNumber;
 
         [MethodImpl(Inline)]
-        internal static double Num(JsValue v) => v.Num;
+        internal static double Num(JsValue v) => JsValue.NumberOf(v);
 
         [MethodImpl(Inline)]
         internal static JsValue Box(double d) => JsValue.FromNumber(d);
@@ -57,7 +66,7 @@ internal static partial class Vm
         // ---- operators ----
 
         [MethodImpl(Inline)]
-        internal static JsValue Add(Agent ag, JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num + b.Num) : AddSlow(ag, a, b);
+        internal static JsValue Add(Agent ag, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) + JsValue.NumberOf(b)) : AddSlow(ag, a, b);
 
         private static JsValue AddSlow(Agent ag, JsValue a, JsValue b)
         {
@@ -70,44 +79,44 @@ internal static partial class Vm
         }
 
         [MethodImpl(Inline)]
-        internal static JsValue Sub(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num - b.Num) : Ops.Arith(BinaryOp.Subtract, a, b);
+        internal static JsValue Sub(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) - JsValue.NumberOf(b)) : Ops.Arith(BinaryOp.Subtract, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue Mul(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num * b.Num) : Ops.Arith(BinaryOp.Multiply, a, b);
+        internal static JsValue Mul(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) * JsValue.NumberOf(b)) : Ops.Arith(BinaryOp.Multiply, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue Div(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(a.Num / b.Num) : Ops.Arith(BinaryOp.Divide, a, b);
+        internal static JsValue Div(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) / JsValue.NumberOf(b)) : Ops.Arith(BinaryOp.Divide, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue Mod(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.Remainder(a.Num, b.Num)) : Ops.Arith(BinaryOp.Remainder, a, b);
+        internal static JsValue Mod(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.Remainder(JsValue.NumberOf(a), JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.Remainder, a, b);
 
         [MethodImpl(Inline)]
         internal static double Remainder(double a, double b) => Ops.Remainder(a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue BitAnd(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) & Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+        internal static JsValue BitAnd(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) & Ops.ToInt32(JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.BitwiseAnd, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue BitOr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) | Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseOr, a, b);
+        internal static JsValue BitOr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) | Ops.ToInt32(JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.BitwiseOr, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue BitXor(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) ^ Ops.ToInt32(b.Num)) : Ops.Arith(BinaryOp.BitwiseXor, a, b);
+        internal static JsValue BitXor(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) ^ Ops.ToInt32(JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.BitwiseXor, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue Shl(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) << (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.ShiftLeft, a, b);
+        internal static JsValue Shl(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) << (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.ShiftLeft, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue Shr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber(Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.ShiftRight, a, b);
+        internal static JsValue Shr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.ShiftRight, a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue UShr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber((uint)Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
+        internal static JsValue UShr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
 
         [MethodImpl(Inline)]
         internal static bool Eq(JsValue a, JsValue b) =>
-            a.IsNumber && b.IsNumber ? a.Num == b.Num
+            JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b)
             // ECMA-262 7.2.14: nothing equals null or undefined but the two of them and an object like document.all (B.3.6).
-            : a.IsNullish ? b.IsNullish || IsHtmlDda(b)
-            : b.IsNullish ? IsHtmlDda(a)
+            : JsValue.Nullish(a) ? JsValue.Nullish(b) || IsHtmlDda(b)
+            : JsValue.Nullish(b) ? IsHtmlDda(a)
             : Ops.LooseEquals(a, b);
 
         private static bool IsHtmlDda(JsValue v) => v.Ref is JsObject o && o.IsHtmlDda;
@@ -116,31 +125,31 @@ internal static partial class Vm
         internal static bool Ne(JsValue a, JsValue b) => !Eq(a, b);
 
         [MethodImpl(Inline)]
-        internal static bool StrictEq(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num == b.Num : Ops.StrictEquals(a, b);
+        internal static bool StrictEq(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b) : Ops.StrictEquals(a, b);
 
         [MethodImpl(Inline)]
         internal static bool StrictNe(JsValue a, JsValue b) => !StrictEq(a, b);
 
         [MethodImpl(Inline)]
-        internal static bool Lt(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num < b.Num : Ops.LessThan(a, b, true) == 1;
+        internal static bool Lt(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) < JsValue.NumberOf(b) : Ops.LessThan(a, b, true) == 1;
 
         [MethodImpl(Inline)]
-        internal static bool Gt(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num > b.Num : Ops.LessThan(b, a, false) == 1;
+        internal static bool Gt(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) > JsValue.NumberOf(b) : Ops.LessThan(b, a, false) == 1;
 
         [MethodImpl(Inline)]
-        internal static bool Le(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num <= b.Num : Ops.LessThan(b, a, false) == 0;
+        internal static bool Le(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) <= JsValue.NumberOf(b) : Ops.LessThan(b, a, false) == 0;
 
         [MethodImpl(Inline)]
-        internal static bool Ge(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num >= b.Num : Ops.LessThan(a, b, true) == 0;
+        internal static bool Ge(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) >= JsValue.NumberOf(b) : Ops.LessThan(a, b, true) == 0;
 
         [MethodImpl(Inline)]
-        internal static bool Truthy(JsValue v) => v.IsTrue || (!v.IsBoolean && Ops.ToBoolean(v));
+        internal static bool Truthy(JsValue v) => JsValue.Truthy(v);
 
         [MethodImpl(Inline)]
         internal static bool TruthyNumber(double d) => d < 0 || d > 0;
 
         [MethodImpl(Inline)]
-        internal static bool IsNullish(JsValue v) => v.IsNullish;
+        internal static bool IsNullish(JsValue v) => JsValue.Nullish(v);
 
         [MethodImpl(Inline)]
         internal static bool IsUndefined(JsValue v) => v.IsUndefined;
@@ -404,11 +413,21 @@ internal static partial class Vm
         [MethodImpl(Inline)]
         internal static void Store(JsValue[] st, int i, JsValue v) => JsValue.Copy(ref st[i], v);
 
+        /// <summary>A store on a way back to the interpreter, which is rare: a call, so that it takes little of the method's size.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void StoreCold(JsValue[] st, int i, JsValue v) => JsValue.Copy(ref st[i], v);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void StoreNumberCold(JsValue[] st, int i, double d) => st[i] = JsValue.FromNumber(d);
+
+        [MethodImpl(Inline)]
+        internal static ulong NumberBits(double d) => JsValue.NumberBits(d);
+
         /// <summary>
         /// A number local taken over from a frame. One that nothing reads again may never have been written, and then holds no number.
         /// </summary>
         [MethodImpl(Inline)]
-        internal static double NumberOrZero(JsValue v) => v.IsNumber ? v.Num : 0;
+        internal static double NumberOrZero(JsValue v) => JsValue.Numeric(v) ? JsValue.NumberOf(v) : 0;
 
         internal static void ArrayPush(JsValue array, JsValue v) => ((JsArray)array.Ref!).Push(v);
 

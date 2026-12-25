@@ -6,9 +6,35 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can end only the work that is running.** `ScriptEngine.InterruptKeepingJobs` stops it like `Interrupt` and leaves the queued
+  jobs, promise reactions and `await` continuations alike, and the rejections noted so far. `Interrupt` and `Terminate` still drop them.
+  Record log event 51 (additive).
+- `JsLimitException.JobContext` names the work a limit ended, for hosts that set `CaptureJobContext`. The documentation now warns that
+  a timer or thread made in a task-returning host method reads that method's context from `ScriptEngine.JobContext` for as long as it
+  lives.
 - **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
 - **Attributes cost little until they are used.** `JsInterface.Attribute` makes its getter and setter functions when something first needs them, and the new `JsInterface.Attributes(names, factory, flags)` asks the host for their delegates only then. For an interface of 1,916 attributes of which a realm uses few, what the engine holds falls from about 2 MB to 0.3 MB with `Attribute` and under 0.2 MB with `Attributes`. Nothing script can observe changes.
 - `JsInterface.LegacyFactoryFunction(..., exposeOnGlobal: false)` leaves the global property to the host.
+
+### Changed
+
+- **Very large functions are compiled too.** A function too large for one .NET method used to stay interpreted however often it ran. It
+  is now compiled in several methods.
+
+### Fixed
+
+- **A recorded run replays when a host function threw an error of the engine** (one it made with `NewError`, `NewException` or `NewErrorObject`, or an
+  error script passed to it). The replay ran the function again, and one that kept state could then do something else, so that the replay
+  diverged. In all versions from 1.0.0 to 1.7.0. Errors of another engine and other thrown objects still run the function again; see
+  "Replay" in `docs/host-api.md`.
+- **A replay ends where the wall clock or a cancellation ended a waiting event loop.** When `RunUntilIdle`, `Await` or their async forms
+  were stopped by either while they only waited for host work, the recording said nothing: the replay went on without the limit and did
+  not report a difference. Record log event 52 (additive); recordings made before still replay as they did. In all versions from 1.0.0 to
+  1.7.0.
+- **`RunUntilIdleAsync`, `AwaitAsync` and `EvaluateAsync` notice a stop while they wait for host work.** `Interrupt`, `Terminate` and the
+  wall-clock limit did nothing until the host posted something, so a wait for work that never came did not end; the blocking loops and
+  cancellation were not affected. In all versions from 1.0.0 to 1.7.0.
+- **A released realm no longer stays in memory because one of its `WeakMap`s has a long-lived key.** `m.set(window, {})` in a frame kept the whole frame for as long as the window lived. `ReleaseRealm` now moves the entries of the realm's weak maps from the keys into the maps; they answer as before. A map of a live realm is unchanged.
 
 ## [1.7.0] - 2026-12-26
 
@@ -18,8 +44,8 @@ In short:
   uncatchable limit after 120 levels.
 - `super[key] ||= value` (and `&&=`, `??=`) could give a wrong value without an error in every earlier version. It is fixed.
 - One TypeScript check is now limited in what it makes.
-- A `return` out of a `for`...`of` loop around a class with a private name or a `static {}` block did not close the loop's iterator, in
-  every earlier version. It is fixed.
+- A `return` out of a `for`...`of` loop could leave the loop's iterator open, without an error, in every earlier version (after some
+  classes, `for`...`in` loops or `o[k] ||=` in the loop). It is fixed.
 - Much less garbage, above all from promises, `await` and generators. The speed figures below are for single operations: we do not
   promise that pages or whole programs run faster.
 - **Known issue:** a script that links your wrapped .NET objects into a long chain can still stall the whole process in garbage
@@ -73,6 +99,7 @@ In short:
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
 - **Functions with default parameter values allocate less.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
 - **Derived class constructors are compiled**, and so are functions that use `super(...)`, `super.name` or private fields. They ran interpreted before, and each `new` of such a class from compiled code went back to the interpreter. Results, errors, limits and recordings are unchanged.
+- **Large functions are compiled as well as small ones.** .NET's JIT stops optimizing a method over its size limits and stops inlining into one long before that, so the longest functions of a script, such as React's reconciler, ran slower when compiled than their length explains. A function over those limits is now compiled as several methods, and in a function of 300 bytecode instructions or more the compiled code writes its stores and constants itself. `JsValue` is no longer declared `readonly struct`; its members are `readonly` one by one, and it is as immutable as before. Results, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.
@@ -109,8 +136,7 @@ In short:
 ### Fixed
 
 - **`super[key] ||= value`, and the same with `&&=` or `??=`, could give a wrong value without an error** (all versions up to 1.6.0). When it did not assign, it left a value behind. Used inside a larger expression it could then change the result: with `super[k]` = 5, `1 + (super[k] ??= 7)` gives 5 instead of 6 in 1.6.0. It could also end the run with an `InvalidOperationException`, and as a statement of its own it failed inside a `for-of` or `for-in` loop. The notes of 1.6.0 name only the exception.
-- **After a class with a private name (`#x`), a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. With several private names it could end in an internal error (1.0.0 to 1.3.0) or in `TypeError: Cannot read properties of undefined (reading 'return')` (1.4.0 to 1.6.0). A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
-- **After a class with a `static {}` block, a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. Where a second loop stood between the class and the `return`, 1.4.0 to 1.6.0 threw `TypeError: Cannot read properties of undefined (reading 'return')` and 1.2.0 and 1.3.0 ended with an internal error. A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
+- **A `return` out of a `for`...`of` loop could leave the loop's iterator open**: `return()` was not called, without an error, in every version from 1.0.0 to 1.6.0. It happened when the loop's body had, before the `return`, a class with a private name (`#x`), a class with a `static {}` block, a `for`...`in` loop, or an `o[k] ||= v`, `&&=` or `??=` that did not assign. Some of these, repeated or followed by a second loop, ended in an error instead: several private names or two such assignments, in an internal error (1.0.0 to 1.3.0) or `TypeError: Cannot read properties of undefined (reading 'return')` (1.4.0 to 1.6.0); a `static {}` block with a second loop after its class, in an internal error (1.2.0, 1.3.0) or that `TypeError` (1.4.0 to 1.6.0); two `for`...`in` loops after one another, in an internal error (1.0.0 to 1.6.0). A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
 - **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
   that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
   of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.

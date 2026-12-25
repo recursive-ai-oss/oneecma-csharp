@@ -1,6 +1,7 @@
 using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Reflection.Emit;
+using RecursiveAI.OneEcma.Jit;
 
 namespace RecursiveAI.OneEcma.Profile;
 
@@ -48,6 +49,39 @@ internal sealed class JitListener : EventListener
         {
             return _tiers.TryGetValue(method, out int tier) ? tier : null;
         }
+    }
+
+    /// <summary>
+    /// The tier of a compiled function. One too large for a single method is made of several, one for each part of its bytecode,
+    /// and is as slow as its worst: unoptimized when any of them is, not known when the runtime said nothing of one.
+    /// </summary>
+    internal int? Tier(CompiledCode compiled)
+    {
+        if (compiled.Target is not SplitCode split)
+        {
+            return Tier(compiled.Method.Name);
+        }
+
+        int? all = null;
+        bool unknown = false;
+        foreach ((_, _, CompiledCode? method) in split.Ranges())
+        {
+            if (method is null)
+            {
+                continue;
+            }
+
+            int? tier = Tier(method.Method.Name);
+            if (tier == MinOptimized)
+            {
+                return MinOptimized;
+            }
+
+            unknown |= tier is null;
+            all ??= tier;
+        }
+
+        return unknown ? null : all;
     }
 }
 
