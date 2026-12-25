@@ -664,7 +664,9 @@ internal sealed partial class ModuleChecker
     {
         if (weak.Kind is not (TypeKind.Interface or TypeKind.Class or TypeKind.Object)
             || weak.Members.Count == 0 || weak.Members.Values.Any(m => !m.IsOptional)
-            || weak.CallSignatures.Count > 0 || weak.ConstructSignatures.Count > 0 || weak.StringIndex is not null || weak.NumberIndex is not null)
+            || weak.CallSignatures.Count > 0 || weak.ConstructSignatures.Count > 0 || weak.StringIndex is not null || weak.NumberIndex is not null
+            // the global `Object` says nothing about what its values have
+            || ReferenceEquals(argument, Store.GlobalType("Object")))
         {
             return false;
         }
