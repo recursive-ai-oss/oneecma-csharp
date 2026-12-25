@@ -37,6 +37,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **`withCalendar` and other calendar arguments accept an instant string** such as `2000-10-11T11:30Z[u-ca=buddhist]`.
 - **An array iterator reads its index before the length**, so a `length` getter that advances it no longer changes which element is returned.
 - **`Array.prototype.sort` neither reads nor writes the element** of an array-like whose length is 1.
 - **A block-level `function arguments() {}` in sloppy code replaces the arguments object** once it is evaluated, as ECMA-262 B.3.2 says now.

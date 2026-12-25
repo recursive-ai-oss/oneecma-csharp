@@ -66,9 +66,11 @@ internal static partial class Temporal
         if (!v.IsString) throw Errors.Type($"Invalid calendar: {Show(v)} (expected a string or a Temporal object)");
         string s = v.AsString;
         if (CanonicalCalendar(s) is { } id) return id;
-        ParsedIso? p = ParseDateTimeCore(s, false) ?? ParseTimeOnlyCore(s) ?? ParseYearMonthCore(s) ?? ParseMonthDayCore(s);
+        ParsedIso? dateTime = ParseDateTimeCore(s, false);
+        ParsedIso? p = dateTime ?? ParseTimeOnlyCore(s) ?? ParseYearMonthCore(s) ?? ParseMonthDayCore(s);
         if (p is null) throw Errors.Range($"Invalid calendar \"{Truncate(s)}\"");
-        if (p.Z) throw Errors.Range($"Invalid calendar string \"{Truncate(s)}\": a UTC designator is not allowed");
+        // A date with a time may be an instant string (ParseTemporalCalendarString), which ends in Z.
+        if (p.Z && dateTime is null) throw Errors.Range($"Invalid calendar string \"{Truncate(s)}\": a UTC designator is not allowed");
         Validate(p, s, "calendar");
         return p.Calendar is { } c ? CanonicalCalendar(c)! : "iso8601";
     }
