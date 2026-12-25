@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -46,6 +47,7 @@ internal static partial class Vm
         JsValue savedNativeThis = ag.CurrentNativeThis;
         bool savedNativeNew = ag.CurrentNativeNew;
         ag.NativeDepth++;
+        ExceptionDispatchInfo held;
         try
         {
             Frame f;
@@ -85,6 +87,10 @@ internal static partial class Vm
 
             return result;
         }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
+        }
         finally
         {
             ag.CurrentNative = savedNative;
@@ -95,6 +101,10 @@ internal static partial class Vm
             ag.CallDepth = savedDepth;
             ag.Realm = savedRealm;
         }
+
+        // Thrown again from here: see Unwind.
+        held.Throw();
+        return default;
     }
 
     /// <summary>
@@ -178,6 +188,7 @@ internal static partial class Vm
         JsValue savedNativeThis = ag.CurrentNativeThis;
         bool savedNativeNew = ag.CurrentNativeNew;
         ag.NativeDepth++;
+        ExceptionDispatchInfo held;
         try
         {
             f.IsEntry = true;
@@ -187,6 +198,10 @@ internal static partial class Vm
             f.NativeCallerNew = savedNativeNew;
             ag.CurrentNative = null;
             return Run(ag, f);
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
         }
         finally
         {
@@ -201,6 +216,9 @@ internal static partial class Vm
             // A suspended frame must not keep its caller: that frame is reused.
             f.LeaveCaller();
         }
+
+        held.Throw();
+        return default;
     }
 
     /// <summary>Creates the frame for a call (10.2.1 / 10.2.2): this-binding, class-constructor check, arguments view.</summary>

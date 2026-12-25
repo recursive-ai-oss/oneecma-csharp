@@ -527,8 +527,9 @@ internal static class Promises
         p.State = 2;
         if (!p.IsHandled)
         {
-            Agent.Current.Host.PromiseRejectionTracker(p, false);
+            // Listed first: the tracker may throw, into a resolving function that swallows it, and the rejection must still be reported.
             Agent.Current.UnhandledRejections.Add(p);
+            Agent.Current.Host.PromiseRejectionTracker(p, false);
         }
 
         if (waiting is not null)

@@ -501,6 +501,9 @@ internal sealed class JsError : JsObject
     /// <summary>.NET frames of the exception this error stands for, shown before the script frames in <c>stack</c>.</summary>
     internal List<StackFrameInfo>? LeadingHostFrames;
 
+    /// <summary>What the host boundary adds to the report of this error (see <see cref="HostErrors"/>).</summary>
+    internal HostErrorInfo? HostInfo;
+
     /// <summary>The name a platform error (a <c>DOMException</c>) reports under when its <c>name</c> is an accessor the report cannot read without running script.</summary>
     internal string? KindName;
 
