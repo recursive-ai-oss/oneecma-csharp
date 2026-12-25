@@ -77,6 +77,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A few lines of recursive types with a large type argument no longer take minutes to check.** Each instance's name was written out whole before it was cut; five lines took 146 s and now take a few.
 - **`import("...")` types are checked.** `import("./b").Name`, with type arguments, and `typeof import("./b")` were refused with `OETS0006`.
 - **A generic interface, class or alias may name itself in its constraints.** `interface N<T extends N<T> = any>` failed with `TS2315` "Type 'N' is not generic", or left an interface that extends it without its members.
 - **One REPL cell can no longer make every later cell fail.** A cell that declares a type too deep to work out, such as a chain of a thousand generic aliases, was accepted, and each later cell of the `ReplEnvironment` then failed with `TS2589` or `OETS0003`. Later cells now check; one that uses the type is refused where it does.

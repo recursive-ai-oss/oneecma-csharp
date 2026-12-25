@@ -901,7 +901,7 @@ internal sealed partial class ModuleChecker
         var name = new System.Text.StringBuilder(alias.Name).Append('<');
         for (int i = 0; i < args.Count && name.Length <= InstanceNameLimit; i++)
         {
-            name.Append(i > 0 ? ", " : "").Append(args[i]);
+            name.Append(i > 0 ? ", " : "").Append(TypePrinter.Beginning(args[i], InstanceNameLimit));
         }
 
         if (name.Length <= InstanceNameLimit)

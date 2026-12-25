@@ -1131,11 +1131,39 @@ public static class TypePrinter
     [ThreadStatic] private static int _nodes;
     [ThreadStatic] private static int _nesting;
 
+    // for a text that is going to be cut: how much of it is wanted (0: all), and how much is already sure to come before
+    // whatever is written next. An argument can be an object with thousands of members, printed for every instance that is named.
+    [ThreadStatic] private static int _wanted;
+    [ThreadStatic] private static int _written;
+
+    private static bool HasEnough => _wanted > 0 && _written > _wanted;
+
+    /// <summary>The text of <paramref name="t"/> as far as its first <paramref name="length"/> characters; what follows them is left out.</summary>
+    internal static string Beginning(TypeSymbol t, int length)
+    {
+        var (wanted, written) = (_wanted, _written);
+        (_wanted, _written) = (length, 0);
+        try
+        {
+            return t.ToString();
+        }
+        finally
+        {
+            (_wanted, _written) = (wanted, written);
+        }
+    }
+
     internal static string Print(TypeSymbol t, int depth)
     {
         DeepSource.Check();
+        if (HasEnough)
+        {
+            return "...";
+        }
+
         if (t.DisplayName is not null)
         {
+            _written += t.DisplayName.Length;
             return t.DisplayName;
         }
 
@@ -1150,9 +1178,12 @@ public static class TypePrinter
         }
 
         _nesting++;
+        int before = _written;
         try
         {
-            return PrintKind(t, depth);
+            string text = PrintKind(t, depth);
+            _written = Math.Max(_written, before + text.Length);
+            return text;
         }
         finally
         {
@@ -1163,7 +1194,11 @@ public static class TypePrinter
     // a text built by a template type can be 100,000 characters long, and a type can name many of them
     private const int MaxText = 10_000;
 
-    private static string Shortened(string text) => text.Length <= MaxText ? text : string.Concat(text.AsSpan(0, MaxText), "...");
+    private static string Shortened(string text)
+    {
+        int longest = _wanted > 0 ? Math.Min(MaxText, _wanted + 1) : MaxText;
+        return text.Length <= longest ? text : string.Concat(text.AsSpan(0, longest), "...");
+    }
 
     private static IEnumerable<string> Capped(IReadOnlyList<TypeSymbol> types, Func<TypeSymbol, string> print) =>
         types.Count <= MaxMembers ? types.Select(print) : types.Take(MaxMembers - 1).Select(print).Append($"... {types.Count - MaxMembers + 1} more ...").Append(print(types[^1]));
@@ -1233,6 +1268,11 @@ public static class TypePrinter
                     var parts = new List<string>();
                     for (int i = 0; i < t.Types.Count; i++)
                     {
+                        if (HasEnough)
+                        {
+                            break;
+                        }
+
                         var e = t.TupleElements[i];
                         string ty = Print(t.Types[i], depth + 1);
                         string s = e.Name is not null ? $"{(e.IsRest || e.IsVariadic ? "..." : "")}{e.Name}{(e.IsOptional ? "?" : "")}: {(e.IsRest ? ty + "[]" : ty)}" : e.IsRest ? $"...{ty}[]" : e.IsVariadic ? "..." + ty : e.IsOptional ? ty + "?" : ty;
@@ -1337,6 +1377,12 @@ public static class TypePrinter
 
         foreach (var m in members.Values)
         {
+            if (HasEnough)
+            {
+                break;
+            }
+
+            _written += m.Name.Length;
             if (m.Kind == MemberKind.Method && m.Type.CallSignatures.Count > 0)
             {
                 foreach (var s in m.Type.CallSignatures)
