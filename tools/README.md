@@ -35,3 +35,9 @@ The three fetch/install scripts take their destination from `ONEECMA_HOME` (defa
 ## source map conformance data
 
 `tools/source-map-tests/fetch.sh` downloads the pinned tc39/source-map-tests data (ECMA-426 conformance cases; BSD-3-Clause; only the JSON, `resources/` and `decoding/` are unpacked) to `~/oneecma/source-map-tests/<sha>` (override with `ONEECMA_SOURCE_MAP_TESTS`). Point `ONEECMA_SOURCE_MAP_TESTS` at it and `SourceMapSpecTests` runs them; without it they skip. Details: `docs/source-maps.md`.
+
+## why is a script slow
+
+`tools/profile.sh <script.js | react-ssr | react-client | vue | preact-dom> [runs]` ranks a script's functions by what they cost,
+says how each ran (interpreted, compiled, or compiled and left unoptimized by .NET, with the limit it passed) and what sent it
+onto slow paths, the first run apart from the warm ones. See `tools/OneEcma.Profile/README.md`.

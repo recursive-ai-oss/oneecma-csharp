@@ -12,6 +12,14 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+  <!-- The build tools/profile.sh makes: it counts what the engine does for each script function (Runtime/Profiling.cs). Every
+       hook is a conditional method, so without the symbol the compiler leaves the calls out. -->
+  <PropertyGroup Condition="'$(OneEcmaProfile)' == 'true'">
+    <DefineConstants>$(DefineConstants);ONEECMA_PROFILE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OneEcmaProfile)' == 'true'">
+    <InternalsVisibleTo Include="oneecma-profile" />
+  </ItemGroup>
   <!-- The second copy of the interpreter loop (see Interpreter/Vm.cs): the text between the markers, renamed, without
        AggressiveOptimization, with the usings of the original. -->
   <Target Name="CopyInterpreterLoop" BeforeTargets="BeforeCompile;CoreCompile">
