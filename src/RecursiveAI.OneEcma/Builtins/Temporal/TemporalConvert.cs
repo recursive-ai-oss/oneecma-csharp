@@ -66,9 +66,11 @@ internal static partial class Temporal
         if (!v.IsString) throw Errors.Type($"Invalid calendar: {Show(v)} (expected a string or a Temporal object)");
         string s = v.AsString;
         if (CanonicalCalendar(s) is { } id) return id;
-        ParsedIso? p = ParseDateTimeCore(s, false) ?? ParseTimeOnlyCore(s) ?? ParseYearMonthCore(s) ?? ParseMonthDayCore(s);
+        ParsedIso? dateTime = ParseDateTimeCore(s, false);
+        ParsedIso? p = dateTime ?? ParseTimeOnlyCore(s) ?? ParseYearMonthCore(s) ?? ParseMonthDayCore(s);
         if (p is null) throw Errors.Range($"Invalid calendar \"{Truncate(s)}\"");
-        if (p.Z) throw Errors.Range($"Invalid calendar string \"{Truncate(s)}\": a UTC designator is not allowed");
+        // A date with a time may be an instant string (ParseTemporalCalendarString), which ends in Z.
+        if (p.Z && dateTime is null) throw Errors.Range($"Invalid calendar string \"{Truncate(s)}\": a UTC designator is not allowed");
         Validate(p, s, "calendar");
         return p.Calendar is { } c ? CanonicalCalendar(c)! : "iso8601";
     }
@@ -240,7 +242,8 @@ internal static partial class Temporal
             // CalendarMonthDayToISOReferenceDate: regulate in the given year when there is one, report in 1972.
             int isoMonth = (int)Math.Min(f.Month!.Value, 1e9);
             double day = f.Day!.Value;
-            int yearForRegulation = f.Year is { } fy ? (int)Math.Clamp(fy, -1e9, 1e9) : 1972;
+            // Month lengths repeat every 400 years, and the year is only used for them: any integer is accepted.
+            int yearForRegulation = f.Year is { } fy ? (int)(fy % 400) : 1972;
             if (isoMonth > 12) { if (ov == Overflow.Reject) throw Errors.Range($"Invalid month {isoMonth}"); isoMonth = 12; }
             int dim = DaysInMonth(yearForRegulation, isoMonth);
             if (day > dim) { if (ov == Overflow.Reject) throw Errors.Range($"Invalid day {day} for month {isoMonth}"); day = dim; }

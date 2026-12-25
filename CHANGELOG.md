@@ -19,6 +19,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
   limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
   charges and replays are as before.
+- **Replaying a recording made by 1.6.0 or older can give different results where a fix below changed what the engine computes**,
+  without reporting a divergence: `Intl.Locale` information, `Intl` formatting of numeric strings beyond the `Number` range and a
+  block-level function named `arguments` are examples.
 - **A host that runs the job queue pays less per job.** `HostJob.Run` allocates less than half of what it did.
 - **`then`, `catch` and async generators are faster.** Where the promise made is one nobody else can resolve (`then` on an unchanged promise, `next` of an async generator), no resolving functions are made for it.
 - **`await` is several times faster and in the usual cases allocates nothing.** A settled promise reaction is now the job itself, and an await keeps one per function call; awaiting a value that is not an object makes no promise. The order of jobs, limits and recordings are unchanged.
@@ -53,6 +56,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
 - **A function whose `prototype` could not be made for lack of memory is no longer broken for good.** After a memory limit, every later use of that function's `prototype` on the same engine failed with an internal error (also in 1.5.0 and 1.6.0).
+- **`replace` and `replaceAll` whose result would be longer than a string throw `RangeError: Invalid string length`** before building it; a large replacement template could end in an internal engine error.
+- **`Intl.Locale` information follows ECMA-402**: `getCalendars` lists every calendar CLDR prefers for the region; the `sd` and `rg` keywords select the region; `getHourCycles` comes from the region's time data; `getTextInfo().direction` is `undefined` for a script whose direction is unknown.
+- **`Intl.NumberFormat` formats a numeric string that rounds to an infinite `Number` as infinity** and one that rounds to zero as zero, as ECMA-402 says; an exponent beyond a million was a `RangeError`.
+- **`import()` of a module that was already evaluated as an asynchronous dependency resolves**; before, its promise never settled.
+- **A wall-clock time in a named time zone whose instant is out of range is a `RangeError`**; before, such a value could be made.
+- **`Temporal.PlainMonthDay.from` accepts any integer year** with the ISO calendar, where the year only decides whether February has 29 days.
+- **`withCalendar` and other calendar arguments accept an instant string** such as `2000-10-11T11:30Z[u-ca=buddhist]`.
+- **An array iterator reads its index before the length**, so a `length` getter that advances it no longer changes which element is returned; one that exhausted the iterator ended the run with an internal error.
+- **`Array.prototype.sort` neither reads nor writes the element** of an array-like whose length is 1.
+- **A block-level `function arguments() {}` in sloppy code replaces the arguments object** once it is evaluated, as ECMA-262 B.3.2 says now.
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
 - **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**
 - **Writing `-0` as a string key of a typed array (`a["-0"] = 1`) no longer stores into element 0**; the key names no element (ECMA-262 10.4.5).
@@ -72,7 +85,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   took over a minute), are now fast and end at the wall clock, a cancellation or `Terminate`. `Number()` of a BigInt above 2^100064 and
   `parseInt` of a very long text in a radix other than 10 ended in an internal error instead of `Infinity`. `Intl.NumberFormat` reads
   long hex, octal and binary strings under the step limit.
-- **Formatting a number of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
+- **Formatting a `BigInt` of hundreds of thousands of digits through `Intl`** (`NumberFormat`, `toLocaleString`, `PluralRules`) took
   half a minute that `Terminate` could not end. It now takes a few seconds for a million bits, the text is charged by its length, and
   every limit ends it.
 - `ScriptEngine.Replay` threw an `InvalidOperationException` for some replays that went a different way from their recording; it

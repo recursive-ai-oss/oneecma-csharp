@@ -10,23 +10,23 @@ root language
 # Features of later editions or unfinished proposals. Tests that list one are skipped by
 # feature, not counted as failures. Everything in the current edition, Annex B and the
 # finished 2026 proposals (upsert, JSON.parse source text access, iterator sequencing,
-# Uint8Array base64, Math.sumPrecise, Error.isError, Array.fromAsync) stays in scope, as do
-# the finished proposals of the next edition, Temporal included: explicit resource management,
-# iterator chunking, includes and join, joint iteration and Atomics.pause.
+# Uint8Array base64, Math.sumPrecise, Error.isError, Array.fromAsync, Intl era and monthCode,
+# Intl.Locale info) stays in scope, as do the finished proposals of the next edition, Temporal
+# included: explicit resource management, iterator chunking, includes and join, joint
+# iteration, Atomics.pause and import text.
 feature-out ShadowRealm | proposal below stage 4
 feature-out decorators | proposal below stage 4
 feature-out source-phase-imports | proposal below stage 4
 feature-out source-phase-imports-module-source | proposal below stage 4
 feature-out import-defer | proposal below stage 4
 feature-out export-defer | proposal below stage 4
-feature-out import-text | proposal below stage 4
 feature-out import-bytes | proposal below stage 4
 feature-out immutable-arraybuffer | proposal below stage 4
 feature-out await-dictionary | proposal below stage 4
 feature-out error-stack-accessor | proposal below stage 4
 feature-out legacy-regexp | proposal below stage 4
 feature-out nonextensible-applies-to-private | proposal below stage 4
-feature-out Intl.Locale-info | proposal below stage 4
+feature-out regexp-buffer-boundaries | proposal below stage 4
 
 # Locales the Intl implementation supports: every locale CLDR ships data for, so no test is skipped for its locale.
 locale *

@@ -4,7 +4,7 @@ Everything third-party that is embedded in a package, committed to this reposito
 
 ## test262 (fetched, not vendored)
 
-The conformance runner in `tools/OneEcma.Test262` executes the tc39/test262 suite, fetched at the commit pinned in `tools/test262/pin.txt` (`0b4e0812022b18236b5276d2804948fdd9f71603`). The suite is not part of this repository or of any package. Its licence, from that commit:
+The conformance runner in `tools/OneEcma.Test262` executes the tc39/test262 suite, fetched at the commit pinned in `tools/test262/pin.txt` (`3bdf15a6e251c469fea90cc613486b84272785a7`). The suite is not part of this repository or of any package. Its licence, from that commit:
 
 ```
 Test262: ECMAScript Test Suite ("Software") is protected by copyright and is being 

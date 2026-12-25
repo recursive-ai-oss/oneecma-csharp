@@ -41,8 +41,8 @@ internal enum RoundingMode
 /// </summary>
 internal readonly struct DecimalNumber
 {
-    /// <summary>Largest decimal exponent magnitude accepted from a numeric string, to bound memory.</summary>
-    internal const int MaxExponent = 1_000_000;
+    // The smallest magnitude that rounds to an infinite Number: 2^1024 - 2^970.
+    private static readonly BigInteger NumberOverflow = (BigInteger.One << 1024) - (BigInteger.One << 970);
 
     private DecimalNumber(bool negative, string digits, int exponent, byte kind)
     {
@@ -184,9 +184,9 @@ internal readonly struct DecimalNumber
     /// <summary>
     /// Parses a StringNumericLiteral exactly (ECMA-262 7.1.4.1.1 grammar; ECMA-402 ToIntlMathematicalValue):
     /// decimal with optional exponent, <c>Infinity</c>, and <c>0x</c>/<c>0o</c>/<c>0b</c> integers. Anything
-    /// else gives NaN; the empty string is zero.
+    /// else gives NaN; the empty string is zero. A value that rounds to an infinite Number is infinity, and one that
+    /// rounds to zero is a signed zero.
     /// </summary>
-    /// <exception cref="IntlException">The exponent is so large the result could not be held (RangeError).</exception>
     internal static DecimalNumber ParseNumericString(string text)
     {
         ReadOnlySpan<char> s = TrimJsWhitespace(text);
@@ -218,6 +218,11 @@ internal readonly struct DecimalNumber
             BigInteger acc = s.Length - 2 <= BigMath.LongDigits
                 ? BigMath.FromDigits(null, s[2..], radix, NumberConv.DigitValue)
                 : BigMath.ParseDigits(s[2..], radix, NumberConv.DigitValue);
+            if (acc >= NumberOverflow)
+            {
+                return Infinity(false);
+            }
+
             BigMath.ChargePolledDecimalConversion(acc);
             return FromBigInteger(acc);
         }
@@ -248,8 +253,7 @@ internal readonly struct DecimalNumber
             return NaN;
         }
 
-        int exp;
-        exp = -fracCount;
+        long exp = -fracCount;
         if (p < rest.Length && (rest[p] | 0x20) == 'e')
         {
             p++;
@@ -273,12 +277,7 @@ internal readonly struct DecimalNumber
                 return NaN;
             }
 
-            if (ev > MaxExponent)
-            {
-                throw IntlException.Range("Number too large to format");
-            }
-
-            exp += (int)(eneg ? -ev : ev);
+            exp += eneg ? -ev : ev;
         }
 
         if (p != rest.Length)
@@ -286,13 +285,43 @@ internal readonly struct DecimalNumber
             return NaN;
         }
 
+        return RoundedToRange(negative, digits, exp);
+    }
+
+    private static DecimalNumber RoundedToRange(bool negative, ReadOnlySpan<char> digits, long exponent)
+    {
         int lead = digits.IndexOfAnyExcept('0');
-        if (lead >= 0 && Math.Abs((long)digits.Length - lead + exp - 1) > MaxExponent)
+        if (lead < 0)
         {
-            throw IntlException.Range("Number too large to format");
+            return Zero(negative);
         }
 
-        return FromDigits(negative, digits, exp);
+        long magnitude = digits.Length - lead + exponent - 1;
+        if (magnitude > 308)
+        {
+            return Infinity(negative);
+        }
+
+        if (magnitude < -324)
+        {
+            return Zero(negative);
+        }
+
+        if (magnitude is 308 or -324)
+        {
+            double rounded = double.Parse(string.Concat(digits[lead..], "E", exponent.ToString(NumberFormatInfo.InvariantInfo)), NumberStyles.AllowExponent, NumberFormatInfo.InvariantInfo);
+            if (double.IsInfinity(rounded))
+            {
+                return Infinity(negative);
+            }
+
+            if (rounded == 0)
+            {
+                return Zero(negative);
+            }
+        }
+
+        return FromDigits(negative, digits[lead..], (int)exponent);
     }
 
     private static int CountDigits(ReadOnlySpan<char> text)

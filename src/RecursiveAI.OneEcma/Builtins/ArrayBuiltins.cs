@@ -983,6 +983,12 @@ internal static class ArrayProto
         Alg.RequireComparator(comparefn);
         JsObject o = Alg.This(t, null);
         long len = Ops.LengthOfArrayLike(o);
+        if (len <= 1)
+        {
+            // Nothing to order: the element is neither read nor written.
+            return JsValue.FromObject(o);
+        }
+
         List<JsValue> sorted = SortIndexedProperties(o, len, true);
         Alg.SortValues(sorted, comparefn);
         int itemCount = sorted.Count;

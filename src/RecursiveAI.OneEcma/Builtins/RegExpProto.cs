@@ -600,6 +600,7 @@ internal static partial class RegExpBuiltins
 
             if (position >= nextSourcePosition)
             {
+                CheckReplacedLength((long)acc.Length + (position - nextSourcePosition) + replacement.Length);
                 ag.Alloc(((long)(position - nextSourcePosition) + replacement.Length) * 2);
                 acc.Append(s, nextSourcePosition, position - nextSourcePosition).Append(replacement);
                 nextSourcePosition = position + matchLength;
@@ -611,8 +612,18 @@ internal static partial class RegExpBuiltins
             return Ops.Str(acc.ToString());
         }
 
+        CheckReplacedLength((long)acc.Length + (lengthS - nextSourcePosition));
         ag.Alloc((lengthS - nextSourcePosition) * 2L);
         return Ops.Str(acc.Append(s, nextSourcePosition, lengthS - nextSourcePosition).ToString());
+    }
+
+    // Checked before each append: a template of many "$1" makes a result far longer than anything the caller has been charged for.
+    internal static void CheckReplacedLength(long length)
+    {
+        if (length > Agent.Current.Limits.MaxStringLength)
+        {
+            throw Errors.Range("Invalid string length");
+        }
     }
 
     /// <summary>GetSubstitution (22.1.3.19.1).</summary>
@@ -694,6 +705,7 @@ internal static partial class RegExpBuiltins
             }
 
             sb ??= new StringBuilder();
+            CheckReplacedLength((long)sb.Length + (i - literalStart) + refReplacement!.Length);
             sb.Append(template, literalStart, i - literalStart).Append(refReplacement);
             i += refLength;
             literalStart = i;
@@ -704,6 +716,7 @@ internal static partial class RegExpBuiltins
             return template;
         }
 
+        CheckReplacedLength((long)sb.Length + (template.Length - literalStart));
         return sb.Append(template, literalStart, template.Length - literalStart).ToString();
     }
 

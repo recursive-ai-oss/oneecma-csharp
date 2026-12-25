@@ -426,18 +426,24 @@ internal sealed class Generator(string json, string common, string ucd, string t
 
         sup.Members["defaultContent"] = dcSet;
 
-        // Scripts written right to left (Intl.Locale text info).
+        // Scripts written right to left and left to right (Intl.Locale text info); CLDR says neither for some.
         Node sm = TreeOps.FromJson(TreeOps.Load(Path.Combine(json, "cldr-core", "scriptMetadata.json")));
         var rtl = new Obj();
+        var ltr = new Obj();
         foreach (var (script, info) in ((Obj)TreeOps.Dig(sm, "scriptMetadata")!).Members)
         {
             if (TreeOps.Dig(info, "rtl") is Str { Value: "YES" })
             {
                 rtl.Members[script] = new Str("");
             }
+            else if (TreeOps.Dig(info, "rtl") is Str { Value: "NO" })
+            {
+                ltr.Members[script] = new Str("");
+            }
         }
 
         sup.Members["rtlScripts"] = rtl;
+        sup.Members["ltrScripts"] = ltr;
 
         var bcp = new Obj();
         foreach (string f in Bcp47Files)

@@ -1,5 +1,7 @@
+using System.Buffers;
 using RecursiveAI.OneEcma.Intl;
 using RecursiveAI.OneEcma.Intl.Data;
+using RecursiveAI.OneEcma.Intl.Calendars;
 
 namespace RecursiveAI.OneEcma;
 
@@ -86,11 +88,10 @@ internal static partial class IntlJs
         r.Method(proto, "maximize", 0, (t, a, nt) => Derived(r, This(t, "Locale", "maximize"), true));
         r.Method(proto, "minimize", 0, (t, a, nt) => Derived(r, This(t, "Locale", "minimize"), false));
 
-        // 15.5.9: only the Gregorian calendar and Latin digits are carried, so the lists have one element.
         r.Method(proto, "getCalendars", 0, (t, a, nt) =>
         {
             LocaleId id = LocaleOf(This(t, "Locale", "getCalendars"));
-            return StringList([id.GetKeyword("ca") ?? "gregory"]);
+            return StringList(id.GetKeyword("ca") is { } ca ? [ca] : CalendarsOf(id));
         });
         r.Method(proto, "getCollations", 0, (t, a, nt) =>
         {
@@ -138,19 +139,25 @@ internal static partial class IntlJs
                 script = id.Clone().Maximize().Script;
             }
 
-            if (script is not null)
-            {
-                bool rtl = CldrData.Supplemental.GetString("rtlScripts", script) is not null;
-                Put(info, "direction", rtl ? "rtl" : "ltr");
-            }
-
+            // TextDirectionOfLocale (15.5.14): undefined for a script whose direction CLDR does not give.
+            DataTree sup = CldrData.Supplemental;
+            JsValue direction = script is null ? default
+                : sup.GetString("rtlScripts", script) is not null ? Ops.Str("rtl")
+                : sup.GetString("ltrScripts", script) is not null ? Ops.Str("ltr")
+                : default;
+            info.CreateDataPropertyOrThrow("direction", direction);
             return JsValue.FromObject(info);
         });
         r.Method(proto, "getWeekInfo", 0, (t, a, nt) =>
         {
             LocaleId id = LocaleOf(This(t, "Locale", "getWeekInfo"));
-            string region = RegionOf(id);
+            (string region, string? regionOverride) = RegionPreference(id);
             DataTree sup = CldrData.Supplemental;
+            if (regionOverride is not null && HasWeekData(sup, regionOverride))
+            {
+                region = regionOverride;
+            }
+
             string first = sup.GetString("weekData", "firstDay", region) ?? sup.GetString("weekData", "firstDay", "001") ?? "mon";
             if (id.GetKeyword("fw") is { } fw && Array.IndexOf(WeekdayNames, fw) >= 0)
             {
@@ -190,20 +197,64 @@ internal static partial class IntlJs
             return v is null ? default : Ops.Str(v);
         });
 
-    /// <summary>The region RegionPreference (15.5.8) uses: the <c>rg</c> subdivision keyword, else the region, else the likely region.</summary>
-    private static string RegionOf(LocaleId id)
+    // RegionPreference (15.5.8): the region, else the sd subdivision's, else the likely one; rg overrides it where there is data.
+    private static (string Region, string? Override) RegionPreference(LocaleId id) =>
+        (id.Region ?? SubdivisionRegion(id, "sd") ?? id.Clone().Maximize().Region ?? "001", SubdivisionRegion(id, "rg"));
+
+    // CanonicalUnicodeSubdivision (15.5.7): the region a unicode_subdivision_id starts with.
+    private static string? SubdivisionRegion(LocaleId id, string key)
     {
-        if (id.GetKeyword("rg") is { Length: >= 2 } rg)
+        if (id.GetKeyword(key) is not { } value)
         {
-            string region = rg[..2].ToUpperInvariantAscii();
-            if (CldrData.Supplemental.GetString("weekData", "firstDay", region) is not null || LocaleId.IsRegionSubtag(region))
-            {
-                return region;
-            }
+            return null;
         }
 
-        return id.Region ?? id.Clone().Maximize().Region ?? "001";
+        int length = value.Length > 0 && char.IsAsciiDigit(value[0]) ? 3 : 2;
+        if (value.Length <= length || value.Length > length + 4 || !LocaleId.IsRegionSubtag(value[..length]) || value.AsSpan(length).ContainsAnyExcept(AsciiAlphanumerics))
+        {
+            return null;
+        }
+
+        var region = new LocaleId { Language = "und", Region = value[..length].ToUpperInvariantAscii() };
+        region.Canonicalize();
+        return region.Region;
     }
+
+    private static readonly SearchValues<char> AsciiAlphanumerics = SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+
+    // CalendarsOfLocale (15.5.9) and HourCyclesOfLocale (15.5.11) try the overriding region first.
+    private static IEnumerable<string> PreferredRegions(LocaleId id)
+    {
+        (string region, string? regionOverride) = RegionPreference(id);
+        return regionOverride is null ? [region] : [regionOverride, region];
+    }
+
+    private static List<string> CalendarsOf(LocaleId id)
+    {
+        DataTree sup = CldrData.Supplemental;
+        foreach (string region in PreferredRegions(id))
+        {
+            string[]? names = sup.GetStringArray("calendarPreferenceData", id.Language + "-" + region) ?? sup.GetStringArray("calendarPreferenceData", region);
+            if (names is null)
+            {
+                continue;
+            }
+
+            List<string> calendars = [.. names.Select(static n => n == "gregorian" ? "gregory" : n).Select(static n => CalendarSystem.Find(n)?.Id).OfType<string>().Distinct()];
+            if (calendars.Count > 0)
+            {
+                return calendars;
+            }
+
+            break;
+        }
+
+        return ["gregory"];
+    }
+
+    private static bool HasWeekData(DataTree sup, string region) =>
+        sup.GetString("weekData", "firstDay", region) is not null || sup.GetString("weekData", "weekendStart", region) is not null
+        || sup.GetString("weekData", "weekendEnd", region) is not null || sup.GetString("weekData", "minDays", region) is not null;
 
     // The numbering system of the locale's data (en-US-u-... resolves to en); latn when no data serves the tag.
     private static string DefaultNumberingSystem(LocaleId id)
@@ -214,16 +265,13 @@ internal static partial class IntlJs
 
     private static string HourCycleOf(LocaleId id)
     {
-        // The cycle of the locale's own short time format (as DateTimeFormat defaults it); regions decide only for locales without one.
-        if (CldrData.TryResolveLocale(id.ToString(), out string stored)
-            && CldrData.GetLocale(stored).GetString("gregorian", "timeFormats", "short") is { } shortTime)
+        DataTree sup = CldrData.Supplemental;
+        string? preferred = null;
+        foreach (string region in PreferredRegions(id))
         {
-            return DateTimeFormatService.HourCycleOfPattern(shortTime);
+            preferred ??= sup.GetString("timeData", id.Language + "-" + region, "_preferred") ?? sup.GetString("timeData", region, "_preferred");
         }
 
-        string region = RegionOf(id);
-        DataTree sup = CldrData.Supplemental;
-        string? preferred = sup.GetString("timeData", region, "_preferred") ?? sup.GetString("timeData", "001", "_preferred");
         return preferred switch
         {
             "h" => "h12",

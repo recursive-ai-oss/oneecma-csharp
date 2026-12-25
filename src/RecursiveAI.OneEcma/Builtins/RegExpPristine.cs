@@ -251,6 +251,7 @@ internal static partial class RegExpBuiltins
             string replacement = simple ? replaceStr : Replacement(ag, s, caps, names, replacer, replaceStr);
             if (position >= nextSourcePosition)
             {
+                CheckReplacedLength((long)acc.Length + (position - nextSourcePosition) + replacement.Length);
                 ag.Alloc(((long)(position - nextSourcePosition) + replacement.Length) * 2);
                 acc.Append(s, nextSourcePosition, position - nextSourcePosition).Append(replacement);
                 nextSourcePosition = position + matchLength;
@@ -262,6 +263,7 @@ internal static partial class RegExpBuiltins
             return Ops.Str(acc.ToString());
         }
 
+        CheckReplacedLength((long)acc.Length + (s.Length - nextSourcePosition));
         ag.Alloc((s.Length - nextSourcePosition) * 2L);
         return Ops.Str(acc.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString());
     }
