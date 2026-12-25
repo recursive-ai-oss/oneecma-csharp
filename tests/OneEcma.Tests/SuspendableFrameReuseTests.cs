@@ -137,6 +137,29 @@ public class SuspendableFrameReuseTests
         Assert.Matches(@"^Error: x at leaf \([^)]*\) at async second \([^)]*\)$", stack);
     }
 
+    // PromiseResolve can throw, from a constructor getter; Await then throws there and then, with no job in between. The expected
+    // order is what Node prints for the same script.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AwaitOfAPromiseThatCannotBeResolvedThrowsAtOnce(int compileAfter) => Assert.Equal(
+        "a,f,y,t1,after,unhandled,inner-next,t2,outer TypeError,t3,inner caught ret,t4,t5,value r,undefined true,t6,t7,undefined true,t8",
+        Run(compileAfter, """
+        const bad = why => { const p = Promise.resolve(1); Object.defineProperty(p, 'constructor', { get() { throw why; } }); return p; };
+        let q = Promise.resolve(); for (let i = 1; i < 9; i++) q = q.then(() => out.push('t' + i));
+        (async () => { try { await bad('a'); } catch (e) { out.push(e); } finally { out.push('f'); } await 0; out.push('after'); })();
+        (async () => { await bad('unhandled'); })().catch(e => out.push(e));
+        (async function* () { try { yield bad('y'); } catch (e) { out.push(e); } })().next();
+        async function* inner() { try { yield 1; yield 2; } catch (e) { out.push('inner caught ' + e); return 'r'; } }
+        const d = (async function* () { const v = yield* inner(); out.push('value ' + v); })();
+        d.next().then(() => d.return(bad('ret'))).then(r => out.push(r.value + ' ' + r.done), e => out.push('rejected ' + e));
+        const bare = { [Symbol.asyncIterator]() { return this; }, next() { return { value: 1, done: false }; } };
+        const d2 = (async function* () { try { yield* bare; } catch (e) { out.push('outer ' + e.constructor.name); } })();
+        d2.next().then(() => d2.return(bad('ret2'))).then(r => out.push(r.value + ' ' + r.done), e => out.push('rejected ' + e));
+        const nx = { [Symbol.asyncIterator]() { return this; }, next() { return bad('inner-next'); } };
+        (async function* () { yield* nx; })().next().catch(e => out.push(e));
+        """));
+
     [Theory]
     [InlineData(150_000)]
     [InlineData(400_000)]

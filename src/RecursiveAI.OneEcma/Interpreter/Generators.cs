@@ -278,15 +278,18 @@ internal static class Generators
             return;
         }
 
+        // ECMA-262 Await step 1: an abrupt PromiseResolve is the outcome of the await itself, with no job in between. The frame is
+        // made a running one again here, once the calls inside have unwound, and not in an exception filter, which runs before that.
         PromiseObject p;
         try
         {
             p = Promises.ForAwait(r, v);
         }
-        catch (JsException e)
+        catch (JsException)
         {
-            ThrowLater(f, e.Value, e.Site);
-            return;
+            f.State = FrameState.Running;
+            Agent.Current.CallDepth++;
+            throw;
         }
 
         if (p.State == 0)
@@ -297,8 +300,25 @@ internal static class Generators
         Promises.ThenResume(Agent.Current.Realm, p, f);
     }
 
-    private static void ThrowLater(Frame f, JsValue reason, ThrowPoint at)
-        => Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, reason, at), f.Realm);
+    /// <summary>
+    /// The await of the value a <c>return</c> brought to an async <c>yield*</c>. ECMA-262 AsyncGeneratorUnwrapYieldResumption hands an
+    /// abrupt one to <c>yield*</c> as a throw resumption: false, and the instruction runs again with the reason as what was received.
+    /// </summary>
+    internal static bool AwaitReturnValue(Frame f, JsValue v, JsValue[] st, int sp)
+    {
+        try
+        {
+            AwaitInFrame(f, v);
+            return true;
+        }
+        catch (JsException e)
+        {
+            f.StarUnwrap = false;
+            f.Mode = ResumeMode.Throw;
+            st[sp - 1] = e.Value;
+            return false;
+        }
+    }
 
     internal static void ResumeFrame(Frame f, ResumeMode mode, JsValue value, ThrowPoint from = default)
     {
