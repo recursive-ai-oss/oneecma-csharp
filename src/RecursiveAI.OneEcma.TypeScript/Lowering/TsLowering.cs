@@ -95,8 +95,18 @@ public static class TsLowering
         return Run(module, isCell: false, options);
     }
 
-    private static bool CanLower(CheckedModule module, LoweringOptions options) =>
-        options.AllowTypeErrors ? !module.File.Diagnostics.Any(PreventsRunning) : module.Success;
+    // Type errors may be allowed; a check that did not get through the module may not stand for one. Access rules and what a
+    // host's extension adds rest on the types, so a check that ended early for any reason is not enough for those either.
+    internal static bool CanLower(CheckedModule module, LoweringOptions options)
+    {
+        var checker = module.Checker;
+        if (checker.Unchecked || (checker.Aborted && (options.EnforceAccess || checker.Session.Universe.Extension != TypeScriptExtension.None)))
+        {
+            return false;
+        }
+
+        return options.AllowTypeErrors ? !module.File.Diagnostics.Any(PreventsRunning) : module.Success;
+    }
 
     /// <summary>
     /// Whether a parser diagnostic means the program cannot run as written: every error does. The code is never consulted, because a

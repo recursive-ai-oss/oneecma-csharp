@@ -20,6 +20,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **A check of TypeScript source is limited in what it makes.** Types, long literal texts, members of wide objects, signatures and
+  error messages add up to an estimated size; past it the check reports `TS2589` once and stops. The limit is
+  `TypeUniverse.CheckSizeLimit` (1,000,000,000 by default) plus 1,500 for each character of source read, up to
+  `TypeUniverse.CheckSizeCeiling` (2,000,000,000). Of the files of the packages we measured, each checked with what it imports,
+  the heaviest used 71% of its limit. Very many or very long error messages are cut, and so is a literal text over 10,000
+  characters inside a type. This replaces the warning under 1.6.0 that constructed source can take gigabytes without end: expect
+  up to about 3 GB of process memory for one check of source written to use up its limit. It is not a memory bound: checking
+  can still take minutes, and a universe used for many checks keeps memory across them, so keep a deadline for source you did
+  not write.
+- **What a check did not finish does not pass as checked.** A module that a stopped check did not get through is not `Success`
+  and is never lowered, and `TypeScriptRunner` does not run anything of that check. A module whose check ended early for another
+  reason (a limit, deep nesting, a fault of the checker) is no longer lowered when `EnforceAccess` or a `TypeScriptExtension` is
+  in use, since both rest on the types; before, it ran without them for what was not checked.
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.

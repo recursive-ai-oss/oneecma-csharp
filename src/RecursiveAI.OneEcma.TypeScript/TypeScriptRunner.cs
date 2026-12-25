@@ -373,7 +373,8 @@ public sealed class TypeScriptRunner
         _checked[fileName] = cell.Module;
         _typeErrors.RemoveAll(e => e.Path == fileName);
         var found = cell.Diagnostics.Select(d => (fileName, d, cell.Module.File.Diagnostics.Contains(d))).ToList();
-        Gate(found.Select(f => (f.fileName, text, f.d, f.Item3)));
+        Gate(found.Select(f => (f.fileName, text, f.d, f.Item3)), cell.Module.Checker.Session.Stopped);
+        Refuse(cell.Module, text);
 
         LoweredProgram lowered = Lower(() => TsLowering.LowerCell(cell, _lowering), text);
         try
@@ -424,7 +425,8 @@ public sealed class TypeScriptRunner
         var sources = new Dictionary<string, SourceText>(StringComparer.Ordinal);
         foreach (var (path, module) in program.Modules)
         {
-            if (!TypeScriptPaths.IsJavaScript(path))
+            // what a stopped check left is not kept: the next import checks again
+            if (!TypeScriptPaths.IsJavaScript(path) && !program.Stopped)
             {
                 _checked[path] = module;
                 _typeErrors.RemoveAll(e => e.Path == path);
@@ -444,19 +446,22 @@ public sealed class TypeScriptRunner
             found.Add((d.Path, source, d.Diagnostic, syntax));
         }
 
-        Gate(found);
+        Gate(found, program.Stopped);
         return program;
     }
 
-    /// <summary>Throws when what was found forbids running; otherwise keeps and passes on the warnings.</summary>
-    private void Gate(IEnumerable<(string Path, SourceText Source, TypeScriptDiagnostic Diagnostic, bool Syntax)> found)
+    /// <summary>
+    /// Throws when what was found forbids running; otherwise keeps and passes on the warnings. A check that stopped for its size
+    /// (<paramref name="stopped"/>) always forbids it: modules it did not get to would run without what the types ask for.
+    /// </summary>
+    private void Gate(IEnumerable<(string Path, SourceText Source, TypeScriptDiagnostic Diagnostic, bool Syntax)> found, bool stopped)
     {
         bool require = _options.TypeCheck == TypeCheckMode.Require;
         bool blocked = false;
         var reports = new List<Report>();
         foreach (var (path, source, d, syntax) in found)
         {
-            bool stops = d.Severity == Severity.Error && ((syntax && TsLowering.PreventsRunning(d)) || require);
+            bool stops = d.Severity == Severity.Error && ((syntax && TsLowering.PreventsRunning(d)) || require || stopped);
             blocked |= stops;
             reports.Add(Convert(source, d, syntax, stops ? ReportSeverity.Error : ReportSeverity.Warning));
             _typeErrors.Add((path, d));
@@ -474,6 +479,24 @@ public sealed class TypeScriptRunner
         {
             Tell(fresh);
         }
+    }
+
+    /// <summary>Says why a module that passed the gate still may not be lowered, as a report rather than a fault.</summary>
+    private void Refuse(CheckedModule module, SourceText source)
+    {
+        if (TsLowering.CanLower(module, _lowering))
+        {
+            return;
+        }
+
+        var reports = module.Diagnostics.Where(d => d.Severity == Severity.Error)
+            .Select(d => Convert(source, d, module.File.Diagnostics.Contains(d), ReportSeverity.Error)).ToList();
+        if (reports.Count == 0)
+        {
+            reports.Add(new Report("TS2589", "TS2589", "The check of this module ended early, so it cannot run.", source, new Span(0, 0)));
+        }
+
+        throw new TypeScriptException(reports);
     }
 
     private static Report Convert(SourceText source, TypeScriptDiagnostic d, bool syntax, ReportSeverity severity)
@@ -538,7 +561,9 @@ public sealed class TypeScriptRunner
                 module = _checked[path];
             }
 
-            lowered = Lower(() => TsLowering.LowerModule(module, _lowering), new SourceText(text, path));
+            var source = new SourceText(text, path);
+            Refuse(module, source);
+            lowered = Lower(() => TsLowering.LowerModule(module, _lowering), source);
         }
         catch (TypeScriptException e)
         {

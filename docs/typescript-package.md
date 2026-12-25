@@ -433,6 +433,37 @@ that takes more than 200,000 steps is reported as OETS0004. Instantiation that n
 multiplies past 500,000 instantiations at once or creates more than 800,000 types in one check is reported as TS2589; a
 template literal type that would expand to 100,000 strings or more is TS2590, and a tuple of more than 1,000 elements TS2799.
 
+### The size of a check
+
+Little source can ask for a great many types, long texts, members of wide objects or error messages. Besides the counts above,
+a check therefore adds up what it makes, at a rough size in bytes: 500 for a type (and 500 more for an instantiated object
+type), 250 for a property, 200 for a signature and 80 for each of its parameters, 30 for each entry of a union, intersection,
+tuple or member table, and 4 for each character of a literal text or an error message. Past the limit it stops with TS2589,
+reported once, which no comment directive removes.
+The limit is `TypeUniverse.CheckSizeLimit`, 1,000,000,000 unless the application sets it, plus 1,500 for each character of the
+source the check reads (the built-in library not included), up to `TypeUniverse.CheckSizeCeiling`, 2,000,000,000.
+
+A check that stops has not looked at what it did not get to. Those modules are not `Success`, `TsLowering` never lowers them,
+and a `TypeScriptRunner` does not run anything of that check: it throws `TypeScriptException`, whatever `TypeCheck` says. Their
+syntax errors are still reported; type errors in them are not.
+
+The check of one module can also end early for another reason: another limit, source nested too deeply, or a fault of the
+checker. That is reported as before, and type errors still need not stop a run. But access rules (`EnforceAccess`) and what a
+`TypeScriptExtension` adds rest on the types, so a module whose check ended early is not lowered when either is in use.
+
+The sum is counted, not measured, so it does not depend on the machine. A new universe given the same source answers the same.
+A universe that has checked before charges a check for the types it finds again, but not for the work that led to them and is
+now remembered, so near the limit its answer can differ from a new universe's. How much it still remembers can depend on the
+garbage collector.
+
+After 20,000,000 characters of error messages in one check, each further message is cut to 1,000 characters; a single message
+is never longer than 100,000, and a literal text written in a type is cut at 10,000. All are marked with `...`.
+
+Expect up to about 3 GB of process memory for one check of source written to use it up, and more in a universe that is kept:
+the limit is not a bound on the memory of the process. Short-lived objects, what a `TypeUniverse` keeps from earlier checks, and
+the source itself come on top, and checking can take long well below the limit. For source you did not write, set a deadline,
+and use a process with a memory limit of its own if it must not exceed a figure.
+
 A conditional or mapped type that still depends on a type parameter builds its branches or value type only when something reads
 them, so a recursive generic alias that is never given a concrete type costs work in proportion to its source. A type that is
 infinite is reported once and its expansion is abandoned there.

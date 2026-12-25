@@ -28,6 +28,10 @@ internal static class CheckCancellation
     [ThreadStatic]
     private static bool t_checking;
 
+    // the store of the running check, whose size is looked at wherever the check can be cancelled
+    [ThreadStatic]
+    private static TypeStore? t_store;
+
     /// <summary>Whether this thread is parsing or checking, and not only reading what a check left.</summary>
     public static bool IsChecking => t_checking;
 
@@ -53,6 +57,7 @@ internal static class CheckCancellation
     {
         t_probe?.Invoke();
         t_token.ThrowIfCancellationRequested();
+        t_store?.CheckSize();
     }
 
     /// <param name="token">The token to watch until the scope is left.</param>
@@ -60,12 +65,18 @@ internal static class CheckCancellation
     public static CheckScope Enter(Action? probe, CancellationToken token)
     {
         var scope = Capture();
-        (t_token, t_probe, t_held, t_whole, t_checking) = (token, probe, 0, 0, true);
+        (t_token, t_probe, t_held, t_whole, t_checking, t_store) = (token, probe, 0, 0, true, null);
         return scope;
     }
 
+    /// <summary>From here to the end of the scope, a poll also stops a check that has made more than the store allows.</summary>
+    public static void Limit(TypeStore store) => t_store = store;
+
+    /// <summary>Whether this thread is running the check of <paramref name="store"/>.</summary>
+    public static bool Limits(TypeStore store) => t_store == store;
+
     /// <summary>What this thread watches, for work it hands to another thread and waits for.</summary>
-    public static CheckScope Capture() => new(t_probe, t_held, t_whole, t_checking, t_token);
+    public static CheckScope Capture() => new(t_probe, t_held, t_whole, t_checking, t_store, t_token);
 
     public static CheckScope Resume(CheckScope captured)
     {
@@ -89,9 +100,9 @@ internal static class CheckCancellation
         return new HoldScope(whole: false);
     }
 
-    public readonly struct CheckScope(Action? probe, int held, int whole, bool checking, CancellationToken token) : IDisposable
+    public readonly struct CheckScope(Action? probe, int held, int whole, bool checking, TypeStore? store, CancellationToken token) : IDisposable
     {
-        public void Dispose() => (t_token, t_probe, t_held, t_whole, t_checking) = (token, probe, held, whole, checking);
+        public void Dispose() => (t_token, t_probe, t_held, t_whole, t_checking, t_store) = (token, probe, held, whole, checking, store);
     }
 
     public readonly struct HoldScope(bool whole) : IDisposable
