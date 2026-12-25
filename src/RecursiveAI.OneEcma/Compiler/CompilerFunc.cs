@@ -379,16 +379,35 @@ internal sealed partial class Compiler
         for (int at = from; at < _f.Ops.Count; at++)
         {
             Instr i = _f.Ops[at];
-            if (i.Op is Op.SetProp or Op.SetElem)
+            Op strict = i.Op switch
             {
-                i.Op = i.Op == Op.SetProp ? Op.SetPropStrict : Op.SetElemStrict;
+                Op.SetProp => Op.SetPropStrict,
+                Op.SetElem => Op.SetElemStrict,
+                Op.SetSuper => Op.SetSuperStrict,
+                Op.SetSuperElem => Op.SetSuperElemStrict,
+                _ => i.Op,
+            };
+            if (strict != i.Op)
+            {
+                i.Op = strict;
                 _f.Ops[at] = i;
             }
         }
     }
 
+    // Set while the initializer of a computed field is compiled and is itself an anonymous class: the key arrives as the argument of
+    // the initializer, and names the class before any of its static elements run (15.7.14).
+    private bool _classNamedByArgument;
+
+    // The same for an anonymous class under a computed key of an object literal, where the key is on the stack below the class.
+    private bool _classNamedByKey;
+
     private void ClassExpr(ClassNode cn)
     {
+        bool namedByArgument = _classNamedByArgument;
+        _classNamedByArgument = false;
+        bool namedByKey = _classNamedByKey;
+        _classNamedByKey = false;
         string className = _nameHint ?? cn.Id?.Name ?? "";
         _nameHint = null;
         var priv = new List<string>();
@@ -460,6 +479,15 @@ internal sealed partial class Compiler
         int tProto = NewTemp();
         int tCtor = NewTemp();
         Emit(Op.StoreLocal, tProto);
+        if (namedByArgument)
+        {
+            Emit(Op.SetFnNameArg);
+        }
+        else if (namedByKey)
+        {
+            Emit(Op.SetFnNameKey, 0);
+        }
+
         Emit(Op.StoreLocal, tCtor);
 
         var staticTasks = new List<(bool IsBlock, int KeyTemp, int InitTemp, int Flags)>();
@@ -661,6 +689,7 @@ internal sealed partial class Compiler
         }
         else
         {
+            _classNamedByArgument = pd.Value is ClassNode { Id: null };
             Expr(pd.Value!);
         }
 

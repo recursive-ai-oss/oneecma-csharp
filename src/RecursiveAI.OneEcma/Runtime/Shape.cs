@@ -78,6 +78,14 @@ internal sealed class Shape
     private int _live;
     private byte _lookups;
 
+    private static long s_lastId;
+
+    /// <summary>
+    /// A number no other shape of the process has, never zero. Inline caches remember shapes by it where holding the shape itself
+    /// would keep the prototype, and everything the prototype's methods close over, alive for as long as the code.
+    /// </summary>
+    internal readonly long Id = Interlocked.Increment(ref s_lastId);
+
     internal Shape(Shape? parent, PropertyKey key, PropFlags flags, JsObject? proto, bool dict)
     {
         Parent = parent;
@@ -445,6 +453,22 @@ internal sealed class Shape
         }
 
         return s.Flags;
+    }
+
+    /// <summary>The shape an earlier <see cref="Add"/> of this key with these flags led to, if it was numbered <paramref name="id"/>.</summary>
+    internal Shape? Added(object key, PropFlags flags, long id)
+    {
+        Shape? next = _firstNext;
+        if (_transitions is not null)
+        {
+            _transitions.TryGetValue(key, out next);
+            while (next is not null && next.Flags != flags)
+            {
+                next = next._sameKey;
+            }
+        }
+
+        return next is not null && next.Id == id && next.Flags == flags && next.Key.Ref.Equals(key) ? next : null;
     }
 
     /// <summary>The shape after adding <paramref name="key"/> (in place for a dictionary shape).</summary>

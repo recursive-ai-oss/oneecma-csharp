@@ -1251,7 +1251,8 @@ internal sealed partial class Compiler
             ArgsArray(call.Arguments, CallPos(callee));
             SetSpan(callSpanS, callSpanE);
             _f.CurP = CallPos(callee);
-            Emit(direct ? Op.CallEvalSpread : Op.CallSpread, 0, textIdx);
+            // A spread eval carries the strictness of this code, which for class code is not that of the function.
+            Emit(direct ? Op.CallEvalSpread : Op.CallSpread, direct && _f.Strict ? 1 : 0, textIdx);
         }
         else
         {
@@ -1556,8 +1557,10 @@ internal sealed partial class Compiler
                         Expr(prop.Key);
                         Emit(Op.ToPropKey);
                         bool anon = IsAnonymousFunctionDefinition(prop.Value);
+                        // A class is named as it is defined, before its static elements run (15.7.14); a function afterwards.
+                        _classNamedByKey = anon && prop.Value is ClassNode;
                         Expr(prop.Value);
-                        if (anon)
+                        if (anon && prop.Value is not ClassNode)
                         {
                             Emit(Op.SetFnNameKey, 0);
                         }

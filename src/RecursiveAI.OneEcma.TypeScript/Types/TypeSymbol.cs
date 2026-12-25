@@ -317,7 +317,7 @@ public sealed class MemberSymbol
     /// <summary>Creates a member.</summary>
     public MemberSymbol(string name, TypeSymbol type) { Name = name; _type = type; }
 
-    internal MemberSymbol(Checking.TypeUniverse universe, string name, Func<TypeSymbol> thunk) { Name = name; _universe = universe; _thunk = thunk; _builtIn = Checking.TypeUniverse.NotBuilt; }
+    internal MemberSymbol(Checking.TypeUniverse universe, string name, Func<TypeSymbol> thunk) { Name = name; _universe = universe; _thunk = thunk; _builtIn = Checking.TypeUniverse.NotBuilt; universe.Store.Charge(TypeStore.MemberSize); }
 
     /// <summary>The name; <c>#x</c> for a private name.</summary>
     public string Name { get; }
@@ -491,9 +491,14 @@ public sealed class TypeSymbol
         Store = store;
         Id = id;
         Kind = kind;
+        ChargedIn = store.CheckNumber;
+        store.Charge(TypeStore.TypeSize);
     }
 
     internal TypeStore Store { get; }
+
+    /// <summary>The last check that was charged for it.</summary>
+    internal int ChargedIn { get; set; }
 
     /// <summary>Unique within its store.</summary>
     public int Id { get; }
@@ -1155,6 +1160,11 @@ public static class TypePrinter
         }
     }
 
+    // a text built by a template type can be 100,000 characters long, and a type can name many of them
+    private const int MaxText = 10_000;
+
+    private static string Shortened(string text) => text.Length <= MaxText ? text : string.Concat(text.AsSpan(0, MaxText), "...");
+
     private static IEnumerable<string> Capped(IReadOnlyList<TypeSymbol> types, Func<TypeSymbol, string> print) =>
         types.Count <= MaxMembers ? types.Select(print) : types.Take(MaxMembers - 1).Select(print).Append($"... {types.Count - MaxMembers + 1} more ...").Append(print(types[^1]));
 
@@ -1173,17 +1183,17 @@ public static class TypePrinter
             case TypeKind.BigInt: return "bigint";
             case TypeKind.Symbol: return "symbol";
             case TypeKind.NonPrimitive: return "object";
-            case TypeKind.StringLiteral: return "\"" + ((string)t.Value!).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
+            case TypeKind.StringLiteral: return "\"" + Shortened((string)t.Value!).Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
             case TypeKind.NumberLiteral: return NumberText.Of((double)t.Value!);
             case TypeKind.BooleanLiteral: return (bool)t.Value! ? "true" : "false";
             case TypeKind.BigIntLiteral: return t.Value + "n";
             case TypeKind.TypeParameter: return t.Name ?? "T";
             case TypeKind.TemplateLiteral:
                 {
-                    var sb = new StringBuilder("`").Append(t.Texts[0]);
+                    var sb = new StringBuilder("`").Append(Shortened(t.Texts[0]));
                     for (int i = 0; i < t.Types.Count; i++)
                     {
-                        sb.Append("${").Append(Print(t.Types[i], depth + 1)).Append('}').Append(t.Texts[i + 1]);
+                        sb.Append("${").Append(Print(t.Types[i], depth + 1)).Append('}').Append(Shortened(t.Texts[i + 1]));
                     }
 
                     return sb.Append('`').ToString();

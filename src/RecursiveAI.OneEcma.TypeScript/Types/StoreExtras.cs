@@ -138,6 +138,7 @@ internal sealed partial class TypeStore
             }
 
             var members = own.Values.Concat(names.Where(n => !own.ContainsKey(n)).Select(n => new MemberSymbol(n, Undefined) { Kind = MemberKind.Property, IsOptional = true })).ToList();
+            Charge(MemberSize * (long)(members.Count - own.Count));
             var filled = NewObject(members, [], [], null, null, t.OuterTypeParameters);
             filled.IsFreshObject = true;
             return filled;

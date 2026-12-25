@@ -440,6 +440,20 @@ internal static partial class Vm
             return pc + 1;
         }
 
+        /// <summary>The parent constructor, taken before the arguments of <c>super(...)</c> run.</summary>
+        internal static int SuperConstructor(Agent ag, Frame f, int pc, int sp)
+        {
+            f.Stack[sp] = SuperConstructorOf(f);
+            return pc + 1;
+        }
+
+        /// <summary><c>super(...)</c> on that constructor, which is under the arguments.</summary>
+        internal static int SuperCallOn(Agent ag, Frame f, int pc, int sp)
+        {
+            Vm.SuperCallOn(f, f.Stack, sp, f.Code.Ops[pc].A);
+            return pc + 1;
+        }
+
         internal static void TryEnter(Frame f, int handler, int sp) => (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = handler, Sp = sp, Env = f.Env });
 
         internal static void TryLeave(Frame f) => f.Handlers!.RemoveAt(f.Handlers.Count - 1);

@@ -304,7 +304,7 @@ internal static partial class Vm
         {
             foreach (ClassFieldDef fd in ctor.Fields)
             {
-                JsValue v = fd.Init is null ? default : fd.Init.Call(JsValue.FromObject(o), default);
+                JsValue v = fd.Init is null ? default : fd.Init.Call(JsValue.FromObject(o), fd.NameFromKey is { } nameKey ? [nameKey] : default);
                 if (fd.Private is not null)
                 {
                     o.PrivateFieldAdd(fd.Private, v);
@@ -1652,6 +1652,13 @@ internal static partial class Vm
                                 throw Errors.Type(fc.NameAt(ins.B) + " is not a constructor");
                             }
 
+                        // Both are in the loop, not in RunCold: every derived constructor whose arguments can run code goes through them.
+                        case Op.SuperConstructor:
+                            st[sp++] = SuperConstructorOf(f);
+                            break;
+                        case Op.SuperCallOn:
+                            sp = SuperCallOn(f, st, sp, ins.A);
+                            break;
                         case Op.SuperCall:
                             {
                                 JsValue[] args;
@@ -1701,7 +1708,7 @@ internal static partial class Vm
 
                                     // A direct eval is a built-in call that does not pass through the function object.
                                     ag.EnterNative();
-                                    Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f));
+                                    Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
                                     ef.Caller = f;
                                     f = ef;
                                     ag.CallDepth++;

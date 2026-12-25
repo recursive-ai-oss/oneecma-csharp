@@ -41,7 +41,7 @@ internal sealed class NativeFunction : JsFunction
     internal readonly string InitialName;
 
     internal NativeFunction(Realm realm, string name, int length, NativeFn fn, bool isConstructor = false, JsObject? proto = null)
-        : base(realm.FunctionShape(proto ?? realm.FunctionPrototype, 0), realm)
+        : base(Realm.FunctionShape(proto ?? realm.FunctionPrototype, 0), realm)
     {
         _fn = fn;
         _ctor = isConstructor;
@@ -52,7 +52,7 @@ internal sealed class NativeFunction : JsFunction
 
     /// <summary>A nameless built-in whose two slots are shared until one of them is written (see <see cref="Realm.AnonymousFn"/>).</summary>
     internal NativeFunction(Realm realm, NativeFn fn, JsValue[] shared)
-        : base(realm.FunctionShape(realm.FunctionPrototype, 0), shared, realm)
+        : base(Realm.FunctionShape(realm.FunctionPrototype, 0), shared, realm)
     {
         _fn = fn;
         InitialName = string.Empty;
@@ -229,7 +229,7 @@ internal sealed class ScriptFunction : JsFunction
     }
 
     internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, bool withPrototype, bool readOnlyPrototype = false)
-        : base(realm.FunctionShape(proto, withPrototype ? (readOnlyPrototype ? 2 : 1) : 0), realm)
+        : base(Realm.FunctionShape(proto, withPrototype ? (readOnlyPrototype ? 2 : 1) : 0), realm)
     {
         Code = code;
         Env = env;
@@ -243,7 +243,7 @@ internal sealed class ScriptFunction : JsFunction
     /// so <paramref name="shared"/> is one array for all of them, as for arrow functions; see <see cref="Realize"/>.
     /// </summary>
     internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto, JsValue[] shared)
-        : base(realm.FunctionShape(proto, 3), shared, realm)
+        : base(Realm.FunctionShape(proto, 3), shared, realm)
     {
         Lazy = true;
         Code = code;
@@ -256,7 +256,7 @@ internal sealed class ScriptFunction : JsFunction
     /// start with the same array of values (see <see cref="JsObject(Shape, JsValue[])"/>).
     /// </summary>
     internal ScriptFunction(Realm realm, FunctionCode code, Env? env, JsObject proto)
-        : base(realm.FunctionShape(proto, 0), code.ArrowSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name)], realm)
+        : base(Realm.FunctionShape(proto, 0), code.ArrowSlots ??= [JsValue.FromNumber(code.Length), JsValue.FromString(code.Name)], realm)
     {
         Code = code;
         Env = env;

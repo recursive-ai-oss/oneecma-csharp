@@ -76,6 +76,40 @@ public sealed class LeftoverConformanceTests
     public void ClassHeritageAndKeysAreStrictInsideASloppyFunction(string source) =>
         Assert.Throws<JsException>(() => Run("(function () { " + source + " })()"));
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(int.MaxValue)]
+    public void AComputedFieldNamesItsClassAsItIsDefined(int compileAfter)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = compileAfter });
+        const string source = "const s = Symbol('y'); class K { ['d'] = class { static name = '' }; ['e'] = class { static x = this.name; }; [s] = class { static x = this.name; };"
+            + "['f'] = class { static name() {} }; static ['g'] = class { static x = this.name; }; static ['h'] = class { static name = '' }; }"
+            + "let out; for (let i = 0; i < 3; i++) { const k = new K(); out = [k.d.name, k.e.x, k.e.name, k[s].x, typeof k.f.name, K.g.x, K.h.name].join(); } out";
+        Assert.Equal(",e,e,[y],function,g,", engine.ToDisplayString(engine.Evaluate(source, "t.js", TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public void AComputedKeyOfAnObjectLiteralNamesItsClassAsItIsDefined() => Assert.Equal(
+        "k,k,[y],,string,g",
+        Run("const k = 'k', s = Symbol('y'); const o = { [k]: class { static x = this.name }, [s]: class { static x = this.name }, ['n']: class { static name = '' },"
+            + " ['m']: class { static name() {} static x = typeof this.name } }; function* f() { return { [yield]: class extends (yield) { static x = this.name } }; }"
+            + " const it = f(); it.next(); it.next('g'); [o.k.x, o.k.name, o[s].x, o.n.name, typeof o.m.name === 'function' ? 'string' : '?', it.next(Object).value.g.x].join()"));
+
+    [Theory]
+    [InlineData("var o = { m() { class C { [super.p = 1]() {} } } }; Object.setPrototypeOf(o, Object.freeze({})); Object.freeze(o); o.m()")]
+    [InlineData("var o = { m(k) { class C { [super[k] = 1]() {} } } }; Object.freeze(o); o.m('p')")]
+    [InlineData("var o = { m() { class C { [super.p += 1]() {} } } }; Object.freeze(o); o.m()")]
+    [InlineData("var o = { m() { class C extends (super.p = Object) {} } }; Object.freeze(o); o.m()")]
+    [InlineData("(function () { class C { [eval(...['undeclared = 1'])]() {} } })()")]
+    [InlineData("(function () { class C extends (eval(...['undeclared = 1']), Object) {} })()")]
+    public void SuperWritesAndSpreadEvalInClassHeritageAndKeysAreStrict(string source) =>
+        Assert.Throws<JsException>(() => Run(source));
+
+    [Fact]
+    public void TheSameOutsideAClassStaysSloppy() => Assert.Equal(
+        "1,2",
+        Run("var o = { m() { super.p = 1; return 1; } }; Object.freeze(o); (function () { var a = o.m(); eval(...['undeclared = 2']); return [a, undeclared].join(); })()"));
+
     private static string Run(string source)
     {
         var engine = new ScriptEngine();

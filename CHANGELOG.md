@@ -31,6 +31,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
   that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice. A replay that does not meet the refusal where the
   run did says that it diverged. A run in which a structured clone ran out of stack cannot be replayed.
+- **Fewer and shorter collections for programs that make classes or prototypes as they run.** A property site no longer keeps the prototypes of objects it has seen, so what an earlier render or request built is freed when the program drops it. Results, limits and recordings are unchanged.
+- **A dropped prototype is collected, with what its methods close over.** The engine kept every class or function that had been the prototype of another function for the life of the realm, so a program that makes classes inside a function grew without bound. Results, limits and recordings are unchanged.
+- **A check of TypeScript source is limited in what it makes.** Types, long literal texts, members of wide objects, signatures and
+  error messages add up to an estimated size; past it the check reports `TS2589` once and stops. The limit is
+  `TypeUniverse.CheckSizeLimit` (1,000,000,000 by default) plus 1,500 for each character of source read, up to
+  `TypeUniverse.CheckSizeCeiling` (2,000,000,000). Of the files of the packages we measured, each checked with what it imports,
+  the heaviest used 71% of its limit. Very many or very long error messages are cut, and so is a literal text over 10,000
+  characters inside a type. This replaces the warning under 1.6.0 that constructed source can take gigabytes without end: expect
+  up to about 3 GB of process memory for one check of source written to use up its limit. It is not a memory bound: checking
+  can still take minutes, and a universe used for many checks keeps memory across them, so keep a deadline for source you did
+  not write.
+- **What a check did not finish does not pass as checked.** A module that a stopped check did not get through is not `Success`
+  and is never lowered, and `TypeScriptRunner` does not run anything of that check. A module whose check ended early for another
+  reason (a limit, deep nesting, a fault of the checker) is no longer lowered when `EnforceAccess` or a `TypeScriptExtension` is
+  in use, since both rest on the types; before, it ran without them for what was not checked.
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
@@ -76,7 +91,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
-- A logical assignment to a computed `super` property (`super[k] ||= v`, `&&=`, `??=`) that did not assign left a value behind, so that using the result, as in `[super[k] ||= v]`, was an internal error.
 - **A generator survives a `next()` that is refused.** Where `next()`, `throw()` or `return()` of a generator or async generator
   got a `RangeError` for the stack or the call depth before its body ran, the generator was completed. It now stays where it was.
   Recordings made by earlier versions replay as they ran (record log event 47).
@@ -87,6 +101,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
 - A rejection over a platform object is explained as fully as a replay of its log explains it.
 - `export async` without `function` on the same line is a syntax error, and an unexpected `async` is worded as Node words it.
+- **`super[key] ||= value`, and the same with `&&=` or `??=`, could give a wrong value without an error** (all versions up to 1.6.0). When it did not assign, it left a value behind. Used inside a larger expression it could then change the result: with `super[k]` = 5, `1 + (super[k] ??= 7)` gives 5 instead of 6 in 1.6.0. It could also end the run with an `InvalidOperationException`, and as a statement of its own it failed inside a `for-of` or `for-in` loop. The notes of 1.6.0 name only the exception.
 - **Corrected where the test262 `staging` tests and Node showed a difference from ECMA-262:** `(eval)(x)` is a direct eval; a shorthand initializer in a subscripted literal (`[{a = 0}.x] = []`) and a call with a default in a destructuring pattern are SyntaxErrors; `delete a?.b` is `true` when the chain stops early; a computed class field names its anonymous function or class; `new Function` no longer binds `anonymous` inside the function; class heritage and computed keys are strict code inside a sloppy function; `super(...)` takes the parent constructor before its arguments run; the legacy `caller` property looks past `eval` code; and the legacy static properties of `RegExp` start as the empty string instead of throwing.
 - **"Super constructor … is not a constructor" names the class and the constructor as Node does**, instead of always saying "anonymous class".
 - **An async `yield*` that the inner iterator's `return()` completes takes one microtask less**, as ECMA-262 14.4.14 and Node do. Recordings made earlier replay in the earlier order (record log event 50, additive).

@@ -899,7 +899,7 @@ internal static partial class Vm
     {
         if (c.ChainFills < MaxChainFills && c.ChainFills++ > 0)
         {
-            Remember(c, new ChainHit { Receiver = receiver, ReceiverVersion = receiver.Version, Slot = slot, IsAccessor = true, Own = true });
+            Remember(c, new ChainHit { ReceiverId = receiver.Id, ReceiverVersion = receiver.Version, Slot = slot, IsAccessor = true, Own = true });
         }
     }
 
@@ -911,7 +911,7 @@ internal static partial class Vm
         ChainHit last = hit;
         for (int kept = 1; last.Older is { } next;)
         {
-            if (ReferenceEquals(next.Receiver, hit.Receiver) || kept == MaxChainHits)
+            if (next.ReceiverId == hit.ReceiverId || kept == MaxChainHits)
             {
                 last.Older = next.Older;
             }
@@ -928,8 +928,9 @@ internal static partial class Vm
     /// cache: where the property was found, when that is an ordinary, settled object, or that no object on the chain has it. Returns null when
     /// the read has to take the general path: an exotic object on the way, a hit behind a deferred one, or a site that keeps seeing new shapes.
     /// </summary>
-    private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c)
+    private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c, out JsObject? holder)
     {
+        holder = null;
         // A site that keeps meeting new shapes pays for the walk only so many times.
         if (c.ChainFills >= MaxChainFills || (name.Length > 0 && name[0] is >= '0' and <= '9'))
         {
@@ -974,26 +975,26 @@ internal static partial class Vm
 
             var hit = new ChainHit
             {
-                Receiver = obj.Shape,
+                ReceiverId = obj.Shape.Id,
                 ReceiverVersion = obj.Shape.Version,
-                Holder = p,
+                Found = true,
                 Slot = slot,
                 IsAccessor = accessor,
             };
-            hit.Watch(seen);
+            hit.Watch(obj.Shape, seen.Count);
+            holder = p;
             Remember(c, hit);
             return hit;
         }
 
-        var miss = new ChainHit { Receiver = obj.Shape, ReceiverVersion = obj.Shape.Version };
-        miss.Watch(seen);
+        var miss = new ChainHit { ReceiverId = obj.Shape.Id, ReceiverVersion = obj.Shape.Version };
+        miss.Watch(obj.Shape, seen.Count);
         Remember(c, miss);
         return miss;
     }
 
-    private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsValue receiver)
+    private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsObject? holder, JsValue receiver)
     {
-        JsObject? holder = hit.Holder;
         if (holder is null)
         {
             if (!hit.Own)
@@ -1042,15 +1043,14 @@ internal static partial class Vm
             for (int i = 0; i < others.Length; i++)
             {
                 ref PropHit other = ref others[i];
-                if (ReferenceEquals(other.Shape, shape))
+                if (other.ShapeId == shape.Id)
                 {
-                    JsObject? holder = other.Holder;
-                    if (holder is null)
+                    if (other.HolderShapeId == 0)
                     {
                         return obj.Slots[other.Slot];
                     }
 
-                    if (ReferenceEquals(holder.Shape, other.HolderShape))
+                    if (shape.Proto is { } holder && holder.Shape.Id == other.HolderShapeId)
                     {
                         return holder.Slots[other.Slot];
                     }
@@ -1084,9 +1084,9 @@ internal static partial class Vm
             Shape shape = obj.Shape;
             for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
             {
-                if (hit.Valid(shape))
+                if (hit.Valid(shape, out JsObject? holder))
                 {
-                    return ReadChainHit(ag, hit, receiver);
+                    return ReadChainHit(ag, hit, holder, receiver);
                 }
             }
 
@@ -1119,9 +1119,9 @@ internal static partial class Vm
                     return p.Slots[ps];
                 }
 
-                if (TryCacheChainHit(obj, key, name, c) is { } found)
+                if (TryCacheChainHit(obj, key, name, c, out JsObject? holder) is { } found)
                 {
-                    return ReadChainHit(ag, found, receiver);
+                    return ReadChainHit(ag, found, holder, receiver);
                 }
             }
 
@@ -1153,7 +1153,7 @@ internal static partial class Vm
 
             for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
             {
-                if (hit.Own && ReferenceEquals(hit.Receiver, window.Shape))
+                if (hit.Own && hit.ReceiverId == window.Shape.Id)
                 {
                     return CallGetter(window.Slots[hit.Slot], receiver);
                 }
@@ -1222,7 +1222,7 @@ internal static partial class Vm
             for (int i = 0; i < others.Length; i++)
             {
                 ref PropHit other = ref others[i];
-                if (ReferenceEquals(other.Shape, current))
+                if (other.ShapeId == current.Id)
                 {
                     JsValue.Copy(ref obj.Slots[other.Slot], v);
                     return;
@@ -1239,7 +1239,7 @@ internal static partial class Vm
         Shape shape = obj.Shape;
         for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
         {
-            if (hit.Own || !hit.Valid(shape))
+            if (hit.Own || !hit.Valid(shape, out JsObject? holder))
             {
                 continue;
             }
@@ -1252,17 +1252,17 @@ internal static partial class Vm
                     break;
                 }
 
-                if (((AccessorPair)hit.Holder!.Slots[hit.Slot].Ref!).Setter is { } setter)
+                if (((AccessorPair)holder!.Slots[hit.Slot].Ref!).Setter is { } setter)
                 {
                     setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
                     return;
                 }
             }
-            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage)
+            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage && shape.Added(name, PropFlags.Default, hit.NextId) is { } next)
             {
                 // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
                 obj.ChargeNewProperty();
-                obj.AppendProperty(hit.Next!, v);
+                obj.AppendProperty(next, v);
                 return;
             }
         }
@@ -1329,7 +1329,7 @@ internal static partial class Vm
 
             if (CanRemember(c, walked) && !p.Lazy)
             {
-                RememberWalk(c!, new ChainHit { Receiver = before, ReceiverVersion = before.Version, Holder = p, Slot = slot, IsAccessor = true }, walked);
+                RememberWalk(c!, new ChainHit { ReceiverId = before.Id, ReceiverVersion = before.Version, Found = true, Slot = slot, IsAccessor = true }, before, walked);
             }
 
             Agent.Links(walked);
@@ -1348,7 +1348,7 @@ internal static partial class Vm
         obj.AddProperty(key, v, PropFlags.Default);
         if (CanRemember(c, walked) && !wasLazy && !before.IsDictionary && !obj.Shape.IsDictionary)
         {
-            RememberWalk(c!, new ChainHit { Receiver = before, Next = obj.Shape }, walked);
+            RememberWalk(c!, new ChainHit { ReceiverId = before.Id, NextId = obj.Shape.Id }, before, walked);
         }
 
         return true;
@@ -1358,15 +1358,9 @@ internal static partial class Vm
     private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8 && c.ChainFills++ > 0;
 
     /// <summary>Records <paramref name="hit"/> with the first <paramref name="walked"/> prototypes of its receiver shape as they are now.</summary>
-    private static void RememberWalk(PropCache c, ChainHit hit, int walked)
+    private static void RememberWalk(PropCache c, ChainHit hit, Shape receiver, int walked)
     {
-        var seen = new List<JsObject>(walked);
-        for (JsObject? p = hit.Receiver.Proto; p is not null && seen.Count < walked; p = p.Shape.Proto)
-        {
-            seen.Add(p);
-        }
-
-        hit.Watch(seen);
+        hit.Watch(receiver, walked);
         Remember(c, hit);
     }
 
@@ -1986,7 +1980,7 @@ internal static partial class Vm
 
         if (isStatic)
         {
-            JsValue v = initFn is null ? default : initFn.Call(JsValue.FromObject(ctor), default);
+            JsValue v = initFn is null ? default : initFn.Call(JsValue.FromObject(ctor), (flags & 8) != 0 ? [key] : default);
             if (isPrivate)
             {
                 ctor.PrivateFieldAdd((PrivateName)key.Ref!, v);
@@ -2010,10 +2004,11 @@ internal static partial class Vm
             : new ClassFieldDef { Key = Ops.ToPropertyKey(key), Init = initFn, NameFromKey = (flags & 8) != 0 ? key : null });
     }
 
-    /// <summary>NamedEvaluation of a computed field's initializer (15.7.10): an anonymous class that declares a "name" of its own keeps it.</summary>
+    /// <summary>NamedEvaluation of a computed field's initializer (15.7.10), for the functions, where naming afterwards cannot be told apart.</summary>
     internal static void NameFieldValue(JsValue value, JsValue key)
     {
-        if (value.Ref is JsObject o && o.GetOwnProperty("name", out PropertyDescriptor d) && d.Value.IsString && d.Value.AsString.Length == 0)
+        // A class was named as it was defined (SetFnNameArg), and may have given itself another name since.
+        if (value.Ref is not ScriptFunction { IsClassConstructor: true })
         {
             SetFunctionNameFromKey(value, key, 0);
         }
@@ -2117,7 +2112,17 @@ internal static partial class Vm
     }
 
     /// <summary>GetSuperConstructor (13.3.7.2), as a value the arguments are evaluated on top of.</summary>
-    private static JsValue SuperConstructorOf(Frame f) => f.Context.Func!.GetPrototypeOf() is { } parent ? JsValue.FromObject(parent) : JsValue.Null;
+    internal static JsValue SuperConstructorOf(Frame f) => f.Context.Func!.GetPrototypeOf() is { } parent ? JsValue.FromObject(parent) : JsValue.Null;
+
+    /// <summary>super(...) on the constructor that <see cref="Op.SuperConstructor"/> left under the arguments; returns the new stack top.</summary>
+    internal static int SuperCallOn(Frame f, JsValue[] st, int sp, int argc)
+    {
+        var args = new JsValue[argc];
+        sp -= argc;
+        Array.Copy(st, sp, args, 0, argc);
+        st[sp - 1] = SuperCall(f, st[sp - 1].Ref as JsObject, args);
+        return sp;
+    }
 
     private static JsValue SuperCall(Frame f, JsValue[] args) => SuperCall(f, f.Context.Func!.GetPrototypeOf(), args);
 

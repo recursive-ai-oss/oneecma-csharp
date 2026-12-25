@@ -101,6 +101,7 @@ internal sealed partial class TypeStore
         if (!TryFind(key, out var t))
         {
             t = new TypeSymbol(this, _nextId++, kind) { Value = value, IsFresh = fresh };
+            Charge(value is string text ? 4L * text.Length : 0);
             t.IsKept = value is not string { Length: > KeptLiteralLength };
             Intern(key, t);
         }
@@ -291,6 +292,7 @@ internal sealed partial class TypeStore
         if (!TryFind(key, out var u))
         {
             CountListed(members.Count);
+            Charge(EntrySize * (long)members.Count);
             u = new TypeSymbol(this, _nextId++, TypeKind.Union) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
             Intern(key, u);
         }
@@ -382,6 +384,7 @@ internal sealed partial class TypeStore
         if (!TryFind(key, out var r))
         {
             CountListed(members.Count);
+            Charge(EntrySize * (long)members.Count);
             r = new TypeSymbol(this, _nextId++, TypeKind.Intersection) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
             Intern(key, r);
         }
@@ -425,6 +428,7 @@ internal sealed partial class TypeStore
         if (!TryFind(key, out var t))
         {
             CountListed(elements.Count);
+            Charge(EntrySize * (long)elements.Count);
             t = new TypeSymbol(this, _nextId++, TypeKind.Tuple) { Types = elements, TupleElements = infos, IsReadonlyTuple = isReadonly, IsGeneric = elements.Any(e => e.IsGeneric) };
             Intern(key, t);
         }
@@ -544,6 +548,7 @@ internal sealed partial class TypeStore
                 UsesThisType = target.UsesThisType,
             };
             var mapper = new TypeMapper(target.TypeParameters, args);
+            Charge(EntrySize * (long)args.Count);
             r.Mapper = mapper;
             r.Resolver = self => InstantiateInto(self, target, mapper);
             Intern(key, r);
@@ -573,6 +578,7 @@ internal sealed partial class TypeStore
             OwnMembersRaw = members, CallSigsRaw = calls, ConstructSigsRaw = ctors, StringIndexRaw = stringIndex, NumberIndexRaw = numberIndex,
             OuterTypeParameters = outerTypeParams, IsGeneric = outerTypeParams.Count > 0,
         };
+        Charge(EntrySize * (long)members.Count);
         return t;
     }
 
@@ -744,6 +750,7 @@ internal sealed partial class TypeStore
             return inner;
         }
 
+        Charge(SignatureSize + (ParameterSize * (long)s.Parameters.Count));
         var res = new SignatureSymbol
         {
             TypeParameters = s.TypeParameters,
@@ -769,6 +776,7 @@ internal sealed partial class TypeStore
         DeepSource.Check();
         if (t.VisibleMembers is { } ready)
         {
+            t.Store.Use(t);
             return ready;
         }
 
@@ -795,6 +803,7 @@ internal sealed partial class TypeStore
         {
             CollectMembers(t, dict);
             collected = true;
+            t.Store.Charge(EntrySize * (long)dict.Count);
         }
         finally
         {
@@ -931,6 +940,146 @@ internal sealed partial class TypeStore
     private const int AliasInstancesPerCheckLimit = 60_000;
     private const int ListedPerCheckLimit = 2_000_000;
 
+    // None of the counts above bounds what one check keeps: a union of text built by a template, a property of a mapped or generic
+    // type and a long literal are each cheap to write and are made a great many times by little source. So what a check makes is
+    // also added up, at a rough size in bytes for each thing. It is a count, not a measurement. What an earlier check made and
+    // this one finds is added up too (Use), so that neither that nor the garbage collector decides whether source is accepted.
+    // It does not include what is proportional to the source, nor short-lived garbage. Real programs keep more the more source
+    // they have, so the allowance grows with the source a check reads, up to a ceiling.
+    internal const long SizePerCheckLimit = 1_000_000_000;
+
+    // the allowance for source read stops here: any text would raise it, comments included
+    internal const long SizePerCheckCeiling = 2_000_000_000;
+
+    // Error messages are kept with the result. The first ones of a check are written whole; past this many characters in all,
+    // each is cut short, so that every error is still reported and source full of them does not keep hundreds of megabytes.
+    private const long WholeMessagesPerCheck = 20_000_000;
+    private const int LongestMessage = 100_000;
+    private const int CutMessage = 1_000;
+
+    private long _messageChars;
+
+    /// <summary>The message as a diagnostic keeps it, charged to the check.</summary>
+    internal string KeepMessage(string message)
+    {
+        int longest = _messageChars > WholeMessagesPerCheck ? CutMessage : LongestMessage;
+        if (message.Length > longest)
+        {
+            message = string.Concat(message.AsSpan(0, longest), "...");
+        }
+
+        _messageChars += message.Length;
+        // two bytes a character, and kept twice: with the result and among those already reported
+        Charge((4L * message.Length) + TypeSize);
+        return message;
+    }
+
+    private const int SizePerSourceChar = 1_500;
+
+    private long _sizeLimit = SizePerCheckLimit;
+
+    /// <summary>Raises the allowance of this check for a module it reads.</summary>
+    internal void AllowFor(int sourceLength)
+    {
+        // a base that the application set above the ceiling stands as set
+        long most = Math.Max(Universe.CheckSizeLimit, Universe.CheckSizeCeiling);
+        _sizeLimit = Math.Min(most, _sizeLimit + Math.Min(most - _sizeLimit, (long)SizePerSourceChar * sourceLength));
+    }
+
+    /// <summary>The number of the check under way; 0 before the first, when the built-in types are made.</summary>
+    internal int CheckNumber { get; private set; }
+
+    private readonly Stack<TypeSymbol> _uses = new();
+
+    /// <summary>
+    /// A type that an earlier check made was found again: this check is charged for it and for the types it is written from, once,
+    /// as if it had made them.
+    /// </summary>
+    internal void Use(TypeSymbol type)
+    {
+        // types are read from any thread, without the lock: only the thread that runs this store's check counts
+        if (type.ChargedIn == CheckNumber || type.ChargedIn == 0 || !CheckCancellation.Limits(this))
+        {
+            return;
+        }
+
+        _uses.Push(type);
+        while (_uses.TryPop(out var t))
+        {
+            if (t.ChargedIn == CheckNumber || t.ChargedIn == 0)
+            {
+                continue;
+            }
+
+            t.ChargedIn = CheckNumber;
+            Charge(SizeOf(t));
+            foreach (var part in t.Types)
+            {
+                _uses.Push(part);
+            }
+
+            foreach (var part in t.TypeArguments)
+            {
+                _uses.Push(part);
+            }
+        }
+    }
+
+    // what making the type and reading its members added up to, from what it holds now
+    private static long SizeOf(TypeSymbol t)
+    {
+        long size = TypeSize + (EntrySize * ((long)t.Types.Count + t.TypeArguments.Count));
+        size += t.Value is string text ? 4L * text.Length : 0;
+        foreach (var chunk in t.Texts)
+        {
+            size += 4L * chunk.Length;
+        }
+
+        size += t.Origin is null ? 0 : TypeSize;
+        size += (MemberSize + EntrySize) * (long)t.OwnMembersRaw.Count;
+        foreach (var signature in t.CallSigsRaw)
+        {
+            size += SignatureSize + (ParameterSize * (long)signature.Parameters.Count);
+        }
+
+        return size + (EntrySize * (long)(t.AllMembersCache?.Count ?? 0));
+    }
+
+    /// <summary>Rough bytes of a type: the object, and its entry in the table that keeps it single.</summary>
+    internal const int TypeSize = 500;
+
+    /// <summary>Rough bytes of a property or method of a type, without its type.</summary>
+    internal const int MemberSize = 250;
+
+    /// <summary>Rough bytes of a signature without its parameters.</summary>
+    internal const int SignatureSize = 200;
+
+    /// <summary>Rough bytes of one entry of a list of types that is kept, with its part of the list's key.</summary>
+    internal const int EntrySize = 30;
+
+    /// <summary>Rough bytes of a parameter.</summary>
+    internal const int ParameterSize = 80;
+
+    private long _size;
+
+    /// <summary>The rough bytes added up since the last check began.</summary>
+    internal long Size => _size;
+
+    /// <summary>This check has run out of its size: every further step would fail the same way.</summary>
+    internal bool Exhausted { get; private set; }
+
+    internal void Charge(long bytes) => _size += bytes;
+
+    /// <summary>Stops a check that has made too much. It is asked where a check can be cancelled, so it can stop at the same places.</summary>
+    internal void CheckSize()
+    {
+        if (_size > _sizeLimit)
+        {
+            LimitHit = Exhausted = true;
+            throw new TypeLimitException("TS2589", "The types of this check are excessively large: they would take too much memory.");
+        }
+    }
+
     private int _aliasInstances;
     private long _listed;
     private int _instDepth;
@@ -957,7 +1106,12 @@ internal sealed partial class TypeStore
 
     internal void BeginCheck()
     {
-        (_checkStart, _instTotal, _aliasInstances, _listed) = (_nextId, 0, 0, 0);
+        (_checkStart, _instTotal, _aliasInstances, _listed, _size) = (_nextId, 0, 0, 0, 0);
+        _sizeLimit = Universe.CheckSizeLimit;
+        CheckNumber++;
+        Exhausted = false;
+        _messageChars = 0;
+        CheckCancellation.Limit(this);
 
         // how far a type gets depends on where it was asked from: what a limit touched is worked out afresh
         if (LimitHit)
@@ -1151,6 +1305,8 @@ internal sealed partial class TypeStore
                         Doc = t.Doc,
                         Span = t.Span,
                     };
+                    // one of these keeps a mapping and, once read, members of its own: more than a plain type
+                    Charge(TypeSize);
                     r.IsGeneric = r.OuterTypeParameters.Count > 0 || mapper.To.Any(x => x.IsGeneric);
                     r.Resolver = self => InstantiateInto(self, origin, mapper);
                     return r;
@@ -1246,6 +1402,7 @@ internal sealed partial class TypeStore
             }
         }
 
+        Charge(EntrySize * (long)from.Count);
         return new TypeMapper(from, to);
     }
 

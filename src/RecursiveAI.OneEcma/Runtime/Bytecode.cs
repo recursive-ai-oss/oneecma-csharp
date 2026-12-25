@@ -46,7 +46,7 @@ internal enum Op : byte
     TryEnter, TryLeave, Throw, SaveThrow, Rethrow, ThrowError, Return, ReturnUndef,
 
     // calls
-    Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, SuperConstructor, SuperCallOn, SuperCallSpreadOn, SetPropStrict, SetElemStrict, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
+    Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, SuperConstructor, SuperCallOn, SuperCallSpreadOn, SetPropStrict, SetElemStrict, SetSuperStrict, SetSuperElemStrict, SetFnNameArg, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
 
     // iteration
     GetIterator, GetIteratorLit, IterCloseLit, IterNext, IterClose, IterCloseIfNotDone, IterCloseSilent, IterStep, IterRest,
@@ -568,7 +568,7 @@ internal sealed class PropCache
     {
         if (Shape is { } old && !ReferenceEquals(old, shape))
         {
-            var displaced = new PropHit { Shape = old, Slot = Slot, Holder = Holder, HolderShape = HolderShape };
+            var displaced = new PropHit { ShapeId = old.Id, Slot = Slot, HolderShapeId = Holder is null ? 0 : HolderShape!.Id };
             PropHit[] others = Others ??= new PropHit[OtherHits];
             others[Oldest] = displaced;
             Oldest = (Oldest + 1) % OtherHits;
@@ -581,34 +581,38 @@ internal sealed class PropCache
     }
 }
 
-/// <summary>One remembered hit of a <see cref="PropCache"/>.</summary>
+/// <summary>
+/// One remembered hit of a <see cref="PropCache"/>. It names shapes by <see cref="Shape.Id"/> and holds no object, so a site does not
+/// keep the prototypes, and with them the data, of receivers it saw earlier. A one-step holder is the receiver shape's prototype.
+/// </summary>
 internal struct PropHit
 {
-    internal Shape? Shape;
+    internal long ShapeId;
+
+    /// <summary>The shape of the prototype that has the property, or zero for a property of the receiver itself.</summary>
+    internal long HolderShapeId;
     internal int Slot;
-    internal JsObject? Holder;
-    internal Shape? HolderShape;
 }
 
 /// <summary>
 /// A cached walk of the prototype chain, for a read that was found on a prototype or nowhere, or for an assignment that adds a property: the
-/// receiver's shape and the prototypes walked, with the shape (and, for a dictionary-mode shape, the version) each had. It is valid
+/// receiver's shape and, for each prototype walked, the shape (and, for a dictionary-mode shape, the version) it had. It is valid
 /// exactly while all of those are unchanged. An ordinary shape includes its prototype and is replaced by a new shape whenever a key is
 /// added, removed or reconfigured, and a dictionary shape counts such changes in <see cref="Shape.Version"/>, so unchanged shapes mean
 /// the lookup would walk the same objects and find the same answer. A found slot is read again on every hit, so a changed value or
-/// getter is seen.
+/// getter is seen. Like <see cref="PropHit"/> it holds no object.
 /// </summary>
 internal sealed class ChainHit
 {
-    internal Shape Receiver = null!;
+    internal long ReceiverId;
 
     /// <summary>The receiver shape's version, which matters for a dictionary shape: it can gain a key that shadows the one cached.</summary>
     internal int ReceiverVersion;
-    internal JsObject[] Objects = [];
-    internal Shape[] Shapes = [];
+    internal long[] ShapeIds = [];
     internal int[] Versions = [];
-    /// <summary>The object the property was found on. Null for a read of an absent property and for an assignment that adds.</summary>
-    internal JsObject? Holder;
+
+    /// <summary>The property was found on the last prototype walked. False for a read of an absent property and for an assignment that adds.</summary>
+    internal bool Found;
     internal int Slot;
     internal bool IsAccessor;
 
@@ -618,43 +622,62 @@ internal sealed class ChainHit
     /// </summary>
     internal bool Own;
 
-    /// <summary>For an assignment that adds: the shape the receiver moves to. Null for a read.</summary>
-    internal Shape? Next;
+    /// <summary>For an assignment that adds: the number of the shape the receiver moves to. Zero for a read.</summary>
+    internal long NextId;
 
     /// <summary>The hit recorded before this one, for another receiver shape.</summary>
     internal ChainHit? Older;
 
-    /// <summary>Whether this hit applies to a receiver that has <paramref name="receiver"/> now.</summary>
-    internal bool Valid(Shape receiver)
+    /// <summary>
+    /// Whether this hit applies to a receiver that has <paramref name="receiver"/> now. <paramref name="holder"/> is then the prototype
+    /// the property was found on, when it was found on one.
+    /// </summary>
+    internal bool Valid(Shape receiver, out JsObject? holder)
     {
-        if (!ReferenceEquals(receiver, Receiver) || (receiver.Version != ReceiverVersion && !Own))
+        holder = null;
+        if (receiver.Id != ReceiverId || (receiver.Version != ReceiverVersion && !Own))
         {
             return false;
         }
 
-        JsObject[] objects = Objects;
-        for (int i = 0; i < objects.Length; i++)
+        long[] ids = ShapeIds;
+        JsObject? p = receiver.Proto;
+        for (int i = 0; i < ids.Length; i++)
         {
-            Shape s = objects[i].Shape;
-            if (!ReferenceEquals(s, Shapes[i]) || s.Version != Versions[i])
+            if (p is null)
             {
                 return false;
             }
+
+            Shape s = p.Shape;
+            if (s.Id != ids[i] || s.Version != Versions[i])
+            {
+                return false;
+            }
+
+            if (Found && i == ids.Length - 1)
+            {
+                holder = p;
+            }
+
+            p = s.Proto;
         }
 
         return true;
     }
 
-    /// <summary>Records the shapes of <paramref name="walked"/> as they are now.</summary>
-    internal void Watch(List<JsObject> walked)
+    /// <summary>Records the shapes of the first <paramref name="walked"/> prototypes from <paramref name="receiver"/> as they are now.</summary>
+    internal void Watch(Shape receiver, int walked)
     {
-        Objects = [.. walked];
-        Shapes = new Shape[walked.Count];
-        Versions = new int[walked.Count];
-        for (int i = 0; i < walked.Count; i++)
+        ShapeIds = new long[walked];
+        Versions = new int[walked];
+        JsObject? p = receiver.Proto;
+        for (int i = 0; i < walked; i++)
         {
-            Shapes[i] = walked[i].Shape;
-            Versions[i] = walked[i].Shape.Version;
+            Shape s = p!.Shape;
+            ShapeIds[i] = s.Id;
+            Versions[i] = s.Version;
+            p = s.Proto;
         }
     }
 }
