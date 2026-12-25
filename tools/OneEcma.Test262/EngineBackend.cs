@@ -221,6 +221,11 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
             {
                 request.CompleteJson(full, File.ReadAllText(full));
             }
+            else if (type == "text")
+            {
+                // CreateTextModule. The id is not the path alone: the same file may also be imported as script.
+                request.CompleteSynthetic(full + "#text", JsValue.FromString(File.ReadAllText(full)));
+            }
             else if (type is not null)
             {
                 request.Fail("SyntaxError", "Unsupported import attribute type");
