@@ -109,6 +109,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **`RunUntilIdleAsync`, `AwaitAsync` and `EvaluateAsync` notice a stop while they wait for host work.** `Interrupt`, `Terminate` and the
+  wall-clock limit did nothing until the host posted something, so a wait for work that never came did not end; the blocking loops and
+  cancellation were not affected. In all versions from 1.0.0 to 1.6.0.
+
 - **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
   that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
   of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.

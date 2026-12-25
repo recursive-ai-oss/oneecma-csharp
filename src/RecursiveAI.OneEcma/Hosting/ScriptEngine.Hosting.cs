@@ -298,9 +298,12 @@ public sealed partial class ScriptEngine
         }
     }
 
+    // How long either event loop waits before it looks for a reason to stop.
+    private const int WaitPollMs = 50;
+
     private void WaitForPost(CancellationToken token)
     {
-        int ms = 50;
+        int ms = WaitPollMs;
         if (_agent.AtomicsState is not null)
         {
             double next = AtomicsBuiltin.NextDeadline(_agent);
@@ -319,14 +322,16 @@ public sealed partial class ScriptEngine
         }
 
         token.ThrowIfCancellationRequested();
+        CheckWhileWaiting(token);
+    }
 
-        // A host that waits for host work still honours termination, the wall clock and cancellation.
-        Guard(() =>
+    // A host that waits for host work still honours termination, interrupts, the wall clock and cancellation.
+    private void CheckWhileWaiting(CancellationToken token)
+        => Guard(() =>
         {
             _agent.CheckInterrupts(waiting: true);
             return 0;
         }, token);
-    }
 
     private Task WaitForPostAsync(CancellationToken token)
     {
@@ -341,12 +346,26 @@ public sealed partial class ScriptEngine
             tcs = _waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        if (_agent.AtomicsState is not null && AtomicsBuiltin.NextDeadline(_agent) is var next && !double.IsPositiveInfinity(next))
+        Task woken = _agent.AtomicsState is not null && AtomicsBuiltin.NextDeadline(_agent) is var next && !double.IsPositiveInfinity(next)
+            ? WaitOrTimeout(tcs.Task, Math.Max(1, next), token)
+            : tcs.Task;
+        return WaitWatchingAsync(woken, token);
+    }
+
+    // A request to stop and the wall clock wake nobody, so the wait looks for them as often as the blocking loop does. It enters the
+    // engine only when one of them is due: the host may be making calls of its own while it awaits.
+    private async Task WaitWatchingAsync(Task woken, CancellationToken token)
+    {
+        while (!woken.IsCompleted && !token.IsCancellationRequested)
         {
-            return WaitOrTimeout(tcs.Task, Math.Max(1, next), token);
+            await Task.WhenAny(woken, Task.Delay(WaitPollMs, token)).ConfigureAwait(false);
+            if (!woken.IsCompleted && !token.IsCancellationRequested && Volatile.Read(ref _ownerThread) == 0 && _agent.StopDueWhileWaiting)
+            {
+                CheckWhileWaiting(token);
+            }
         }
 
-        return tcs.Task.WaitAsync(token);
+        await woken.WaitAsync(token).ConfigureAwait(false);
     }
 
     private static async Task WaitOrTimeout(Task task, double ms, CancellationToken token)

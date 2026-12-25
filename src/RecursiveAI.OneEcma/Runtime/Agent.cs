@@ -868,6 +868,9 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>Whether <see cref="CheckInterrupts"/> of a blocked wait would end it for a stop request or the wall clock. Any thread.</summary>
+    internal bool StopDueWhileWaiting => StopRequested || (_deadline > 0 && PollClock() > _deadline);
+
     /// <summary>Largest amount of work (in steps) one kernel that cannot be interrupted midway may be charged; about a second and a half.</summary>
     internal const long MaxUninterruptibleWork = 100_000_000;
 
