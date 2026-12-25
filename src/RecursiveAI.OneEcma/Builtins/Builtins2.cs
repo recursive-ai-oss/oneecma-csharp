@@ -50,25 +50,17 @@ internal static partial class Builtins
         r.PromiseConstructor = ctor;
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
         proto.DefineDirect(new PropertyKey(WellKnown.ToStringTag), Ops.Str("Promise"), PropFlags.Configurable);
-        r.Method(proto, "then", 2, (t, a, nt) =>
+        NativeFn then = (t, a, nt) =>
         {
             if (t.Ref is not PromiseObject p)
             {
                 throw Errors.Type("Method Promise.prototype.then called on incompatible receiver " + Ops.DisplayValue(t));
             }
 
-            JsObject c = Ops.SpeciesConstructor(p, ctor);
-            if (ReferenceEquals(c, ctor))
-            {
-                PromiseObject derived = Promises.NewPromise(r);
-                Promises.PerformThen(p, A(a, 0), A(a, 1), null, derived);
-                return JsValue.FromObject(derived);
-            }
-
-            PromiseCapability cap = Promises.NewCapability(JsValue.FromObject(c));
-            Promises.PerformThen(p, A(a, 0), A(a, 1), cap);
-            return JsValue.FromObject(cap.Promise);
-        });
+            return Promises.Then(r, p, Promises.Handler(A(a, 0)), Promises.Handler(A(a, 1)));
+        };
+        r.PromiseThen = then;
+        r.Method(proto, "then", 2, then);
         r.Method(proto, "catch", 1, (t, a, nt) => Ops.Invoke(t, "then", [default, A(a, 0)]));
         r.Method(proto, "finally", 1, (t, a, nt) =>
         {
@@ -135,6 +127,7 @@ internal static partial class Builtins
     private static JsValue Combinator(Realm r, string kind, JsValue c, JsValue iterable)
     {
         PromiseCapability cap = Promises.NewCapability(c);
+        bool ownPromise = ReferenceEquals(c.Ref, r.PromiseConstructor);
         try
         {
             JsValue resolveFn = ((JsObject)c.Ref!).Get("resolve");
@@ -144,25 +137,7 @@ internal static partial class Builtins
             }
 
             IteratorRecord rec = Ops.GetIterator(iterable);
-            var values = new List<JsValue>();
-            int remaining = 1;
-            int index = 0;
-            void Finish()
-            {
-                if (--remaining == 0)
-                {
-                    if (kind == "any")
-                    {
-                        var err = r.NewError("AggregateError", "All promises were rejected");
-                        err.DefineDirect("errors", JsValue.FromObject(Ops.CreateArray(values)), PropFlags.Hidden);
-                        Ops.Call(cap.Reject, default, [JsValue.FromObject(err)]);
-                    }
-                    else
-                    {
-                        Ops.Call(cap.Resolve, default, [JsValue.FromObject(Ops.CreateArray(values))]);
-                    }
-                }
-            }
+            var state = new CombinatorState(r, kind, cap);
 
             JsException? abrupt = null;
             try
@@ -172,74 +147,50 @@ internal static partial class Builtins
                     // Each element makes a promise, a pair of reaction functions and a list slot; charge for that work and memory, since the
                     // user's next() is only one call's worth of fuel.
                     Agent.Current.Charge(16);
-                    Agent.Current.Alloc(kind == "race" ? 160 : 400);
-                    int i = index++;
-                    values.Add(default);
-                    JsValue np = Ops.Call(resolveFn, c, [next]);
-                    bool called = false;
-                    JsValue onF;
-                    JsValue onR;
+                    Agent agent = Agent.Current;
+                    agent.Alloc(kind == "race" ? 160 : 400);
+                    object? onF;
+                    object? onR;
                     if (kind == "race")
                     {
-                        onF = cap.Resolve;
-                        onR = cap.Reject;
+                        state.Values.Add(default);
+                        JsValue np = Ops.Call(resolveFn, c, [next]);
+                        Ops.Invoke(np, "then", [cap.Resolve, cap.Reject]);
                     }
                     else
                     {
-                        remaining++;
-                        JsValue Settled(string status, string key, JsValue v)
+                        var element = new CombinatorElement(state, state.Values.Count);
+                        state.Values.Add(default);
+                        JsValue np = Ops.Call(resolveFn, c, [next]);
+                        state.Remaining++;
+                        onF = kind == "any" ? cap.Resolve.Ref : element;
+                        onR = kind == "all" ? cap.Reject.Ref : element;
+                        // The element functions are billed here whether or not they are made.
+                        agent.Alloc(kind == "allSettled" ? 2 * Realm.NativeFunctionBytes : Realm.NativeFunctionBytes);
+                        JsValue then = Ops.GetV(np, "then");
+                        // The realm's own then on a promise hands a handler to nobody but the job, unless a host watches the jobs.
+                        if (agent.JobHost is null && ownPromise && np.Ref is PromiseObject p && Promises.IsThen(then, out NativeFunction? intrinsic) && intrinsic.Realm == r)
                         {
-                            var o = r.NewObject();
-                            o.CreateDataProperty("status", Ops.Str(status));
-                            o.CreateDataProperty(key, v);
-                            return JsValue.FromObject(o);
+                            Promises.CallThen(agent, intrinsic, p, onF, onR);
                         }
-
-                        JsValue Handler(Func<JsValue, JsValue>? map, bool passReject)
+                        else
                         {
-                            return JsValue.FromObject(r.Fn(string.Empty, 1, (t, a, nt) =>
+                            if (!Ops.IsCallable(then))
                             {
-                                if (called)
-                                {
-                                    return default;
-                                }
+                                throw Errors.Type(Ops.DisplayValue(then) + " is not a function");
+                            }
 
-                                called = true;
-                                if (passReject)
-                                {
-                                    Ops.Call(cap.Reject, default, [A(a, 0)]);
-                                    return default;
-                                }
-
-                                values[i] = map is null ? A(a, 0) : map(A(a, 0));
-                                Finish();
-                                return default;
-                            }));
+                            ((JsObject)then.Ref!).Call(np, [Function(onF!, false), Function(onR!, true)]);
                         }
 
-                        switch (kind)
-                        {
-                            case "all":
-                                onF = Handler(null, false);
-                                onR = cap.Reject;
-                                break;
-                            case "allSettled":
-                                onF = Handler(v => Settled("fulfilled", "value", v), false);
-                                onR = Handler(v => Settled("rejected", "reason", v), false);
-                                break;
-                            default:
-                                onF = cap.Resolve;
-                                onR = Handler(null, false);
-                                break;
-                        }
+                        JsValue Function(object handler, bool rejection)
+                            => JsValue.FromObject(handler as JsObject ?? Promises.HandlerFunction(r, (UnseenHandler)handler, rejection));
                     }
-
-                    Ops.Invoke(np, "then", [onF, onR]);
                 }
 
                 if (kind != "race")
                 {
-                    Finish();
+                    state.Finish();
                 }
             }
             catch (Exception e) when (Unwind.Note(e, ref abrupt))
@@ -263,6 +214,61 @@ internal static partial class Builtins
         }
 
         return JsValue.FromObject(cap.Promise);
+    }
+
+    private sealed class CombinatorState(Realm realm, string kind, PromiseCapability capability)
+    {
+        internal readonly Realm Realm = realm;
+        internal readonly string Kind = kind;
+        internal readonly PromiseCapability Capability = capability;
+        internal readonly List<JsValue> Values = [];
+        internal int Remaining = 1;
+
+        internal void Finish()
+        {
+            if (--Remaining != 0)
+            {
+                return;
+            }
+
+            if (Kind == "any")
+            {
+                var err = Realm.NewError("AggregateError", "All promises were rejected");
+                err.DefineDirect("errors", JsValue.FromObject(Ops.CreateArray(Values)), PropFlags.Hidden);
+                Ops.Call(Capability.Reject, default, [JsValue.FromObject(err)]);
+            }
+            else
+            {
+                Ops.Call(Capability.Resolve, default, [JsValue.FromObject(Ops.CreateArray(Values))]);
+            }
+        }
+    }
+
+    /// <summary>The element functions of one value given to <c>all</c>, <c>allSettled</c> or <c>any</c> (27.2.4).</summary>
+    private sealed class CombinatorElement(CombinatorState state, int index) : UnseenHandler
+    {
+        private bool _called;
+
+        internal override JsValue Handle(JsValue argument, bool rejection)
+        {
+            if (_called)
+            {
+                return default;
+            }
+
+            _called = true;
+            if (state.Kind == "allSettled")
+            {
+                var o = state.Realm.NewObject();
+                o.CreateDataProperty("status", Ops.Str(rejection ? "rejected" : "fulfilled"));
+                o.CreateDataProperty(rejection ? "reason" : "value", argument);
+                argument = JsValue.FromObject(o);
+            }
+
+            state.Values[index] = argument;
+            state.Finish();
+            return default;
+        }
     }
 
     // ---- generators ---------------------------------------------------------------------------------------------------------------
@@ -337,7 +343,8 @@ internal static class AsyncFromSync
     internal static JsValue Step(AsyncFromSyncObject o, string method, ReadOnlySpan<JsValue> args)
     {
         Realm r = Agent.Current.Realm;
-        PromiseCapability cap = Promises.NewCapability(JsValue.FromObject(r.PromiseConstructor));
+        // Its resolving functions would be seen by nobody.
+        PromiseObject promise = Promises.NewPromise(r);
         IteratorRecord sync = o.Sync;
         try
         {
@@ -353,8 +360,8 @@ internal static class AsyncFromSync
                 {
                     if (method == "return")
                     {
-                        Ops.Call(cap.Resolve, default, [JsValue.FromObject(Ops.CreateIterResult(Ops.Arg(args, 0), true))]);
-                        return JsValue.FromObject(cap.Promise);
+                        Promises.SettleAsResolvingFunction(Agent.Current, r, promise, false, JsValue.FromObject(Ops.CreateIterResult(Ops.Arg(args, 0), true)));
+                        return JsValue.FromObject(promise);
                     }
 
                     // 27.1.4.4 step 8: close the sync iterator (an error from return() wins), then reject with a TypeError.
@@ -392,23 +399,37 @@ internal static class AsyncFromSync
                 }
             }
 
+            var unwrap = new Unwrap(sync, done);
+            bool close = !done && closeOnRejection;
+            Agent agent = Agent.Current;
+            agent.Alloc(close ? 2 * Realm.NativeFunctionBytes : Realm.NativeFunctionBytes);
+            bool made = agent.JobHost is not null;
             Promises.PerformThen(
                 (PromiseObject)vw,
-                JsValue.FromObject(r.Fn(string.Empty, 1, (t, a, nt) => JsValue.FromObject(Ops.CreateIterResult(Ops.Arg(a, 0), done)))),
-                done || !closeOnRejection
-                    ? default
-                    : JsValue.FromObject(r.Fn(string.Empty, 1, (t, a, nt) =>
-                    {
-                        Ops.IteratorCloseSilently(sync);
-                        throw new JsException(Ops.Arg(a, 0));
-                    })),
-                cap);
+                made ? Promises.HandlerFunction(r, unwrap, false) : unwrap,
+                !close ? null : made ? Promises.HandlerFunction(r, unwrap, true) : unwrap,
+                promise);
         }
         catch (JsException e)
         {
-            Promises.CallReject(cap.Reject, e.Value, e.Site);
+            Promises.SettleAsResolvingFunction(Agent.Current, r, promise, true, e.Value, e.Site);
         }
 
-        return JsValue.FromObject(cap.Promise);
+        return JsValue.FromObject(promise);
+    }
+
+    /// <summary>The two reactions of a step: one makes the iterator result of the awaited value, one closes the sync iterator on a rejection.</summary>
+    private sealed class Unwrap(IteratorRecord sync, bool done) : UnseenHandler
+    {
+        internal override JsValue Handle(JsValue argument, bool rejection)
+        {
+            if (rejection)
+            {
+                Ops.IteratorCloseSilently(sync);
+                throw new JsException(argument);
+            }
+
+            return JsValue.FromObject(Ops.CreateIterResult(argument, done));
+        }
     }
 }
