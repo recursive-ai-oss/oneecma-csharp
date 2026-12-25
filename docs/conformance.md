@@ -9,17 +9,34 @@
 
 ## Conformance
 
-Results on the [test262](https://github.com/tc39/test262) suite pinned in `tools/test262/pin.txt`, run by `tools/OneEcma.Test262` in strict and sloppy variants, with the same counts in both execution modes (fast and friendly). No failure is documented or excused: `tools/test262/documented-engine.txt` is empty.
+Results on the [test262](https://github.com/tc39/test262) suite at commit `3bdf15a6` of 2026-12-20 (pinned in `tools/test262/pin.txt`), measured on 2026-12-24 with `tools/OneEcma.Test262` in strict and sloppy variants. The counts are test files, and are the same in fast mode, friendly mode and with every function compiled.
 
-| Directory | Pass | Fail | Documented failures |
-|---|---:|---:|---:|
-| `language` | 23,194 | 0 | 0 |
-| `built-ins` | 23,565 | 0 | 0 |
-| `annexB` | 1,060 | 0 | 0 |
-| `intl402` | 3,305 | 0 | 0 |
-| **Total** | **51,124** | **0** | **0** |
+| Directory | Pass | Fail | Documented failures | Skipped |
+|---|---:|---:|---:|---:|
+| `language` | 23,461 | 0 | 0 | 526 |
+| `built-ins` | 23,735 | 0 | 0 | 273 |
+| `annexB` | 1,047 | 0 | 0 | 27 |
+| `intl402` | 3,435 | 0 | 1 | 0 |
+| **Total** | **51,678** | **0** | **1** | **826** |
 
-Temporal and the other next-edition features are in scope. The 892 skipped tests belong to proposals below stage 4 (`ShadowRealm`, decorators, source-phase and deferred imports and others), each listed with its reason in `tools/test262/scope.txt`.
+The one documented failure, `intl402/Locale/prototype/getNumberingSystems/selected-outputs.js`, expects a change to ECMA-402 that is not merged (tc39/ecma402 pull request 1074): `NumberingSystemsOfLocale` returns one numbering system in the current draft.
+
+The skipped tests belong to proposals below stage 4, each listed in `tools/test262/scope.txt`:
+
+| Proposal | Skipped |
+|---|---:|
+| `import-defer` | 252 |
+| `source-phase-imports` | 251 |
+| `await-dictionary` | 89 |
+| `immutable-arraybuffer` | 72 |
+| `ShadowRealm` | 64 |
+| `error-stack-accessor` | 35 |
+| `legacy-regexp` | 26 |
+| `decorators` | 24 |
+| `regexp-buffer-boundaries` | 11 |
+| `nonextensible-applies-to-private` | 2 |
+
+Temporal and the other finished proposals of the next edition are in scope. The counts above cover the four directories that hold reviewed conformance tests; the suite's other two, `staging` (tests not yet reviewed, many ported from another engine's own suite) and `harness` (tests of the test helpers), are not part of them. Run once on the same day in fast mode: of their 1,606 files 1,578 pass, 10 are skipped by feature, 17 fail and one (`staging/sm/regress/regress-1507322-deep-weakmap.js`, a `WeakMap` chain of 99,999 entries) does not finish.
 
 Speed against Jint, including lodash, preact and a React server render checked byte for byte against Node, is in [docs/benchmarks.md](benchmarks.md).
 
