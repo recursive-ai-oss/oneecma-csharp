@@ -36,7 +36,7 @@ The skipped tests belong to proposals below stage 4, each listed in `tools/test2
 | `regexp-buffer-boundaries` | 11 |
 | `nonextensible-applies-to-private` | 2 |
 
-Temporal and the other finished proposals of the next edition are in scope. The counts above cover the four directories that hold reviewed conformance tests; the suite's other two, `staging` (tests not yet reviewed, many ported from another engine's own suite) and `harness` (tests of the test helpers), are not part of them. Run once on the same day in fast mode: of their 1,606 files 1,590 pass, 10 are skipped by feature and 6 fail. Each of the six is listed with its reason in `tools/test262/documented-engine.txt`: three ask for function `caller` or `arguments` behaviour that ECMA-262 does not define and three meet a resource limit.
+Temporal and the other finished proposals of the next edition are in scope. The counts above cover the four directories that hold reviewed conformance tests; the suite's other two, `staging` (tests not yet reviewed, many ported from another engine's own suite) and `harness` (tests of the test helpers), are not part of them. Run once on the same day in fast mode: of their 1,606 files 1,591 pass, 10 are skipped by feature and 5 fail. Each of the five is listed with its reason in `tools/test262/documented-engine.txt`: three ask for function `caller` or `arguments` behaviour that ECMA-262 does not define and two meet a resource limit.
 
 Speed against Jint, including lodash, preact and a React server render checked byte for byte against Node, is in [docs/benchmarks.md](benchmarks.md).
 
