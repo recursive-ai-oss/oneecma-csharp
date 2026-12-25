@@ -10,7 +10,9 @@ public class LongTypeNameTests
     [Fact]
     public void A_name_with_a_wide_object_in_it_begins_as_the_whole_one_would()
     {
-        var message = C.Fails(Digits + "type P<T> = { v: T; n?: P<T> };\ndeclare const a: P<Big>; const s: string = a;", "TS2322", 4).Message;
+        // its own universe: members are listed in the order their keys were first seen
+        var cell = new ReplEnvironment(new TypeUniverse()).CheckCell(Digits + "type P<T> = { v: T; n?: P<T> };\ndeclare const a: P<Big>; const s: string = a;", "a.ts", TestContext.Current.CancellationToken);
+        var message = Assert.Single(cell.Diagnostics).Message;
         Assert.StartsWith("Type 'P<{ 0000: 1; 0001: 1; 0002: 1; ", message);
         Assert.True(message.Length < 700, message);
     }
