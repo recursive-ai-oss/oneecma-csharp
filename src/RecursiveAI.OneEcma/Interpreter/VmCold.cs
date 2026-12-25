@@ -554,6 +554,25 @@ internal static partial class Vm
                 case Op.ImportMeta:
                     st[sp++] = JsValue.FromObject(ModuleLoader.ImportMeta(f));
                     break;
+                case Op.NewArrayLit:
+                    ag.Alloc(48);
+                    st[sp++] = JsValue.FromObject(LiteralSources.NewArray(ag, f.Realm, ins.A));
+                    break;
+                case Op.GetIteratorLit:
+                    {
+                        if (LiteralSources.TryOpen(ag, f.Realm, (JsArray)st[sp - 1].Ref!, out ArrayIteratorObject? own, out JsValue next))
+                        {
+                            st[sp - 1] = JsValue.FromObject(own);
+                            st[sp++] = next;
+                            break;
+                        }
+
+                        goto case Op.GetIterator;
+                    }
+
+                case Op.IterCloseLit:
+                    LiteralSources.Close(f.Realm, (JsObject)st[sp - 2 - ins.B].Ref!, st[ins.A].IsTrue);
+                    break;
                 case Op.GetIterator:
                     {
                         JsValue iterable = st[sp - 1];

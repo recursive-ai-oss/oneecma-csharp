@@ -609,7 +609,7 @@ internal static partial class Vm
         // 3.d: a var name may not collide with a lexical binding between the eval and its variable environment.
         for (Env? e = f.Env; e is not null && !ReferenceEquals(e, varEnv); e = e.Parent)
         {
-            if (e.Info is null)
+            if (e.Info is null or { IsCatchPatternScope: true })
             {
                 continue;
             }

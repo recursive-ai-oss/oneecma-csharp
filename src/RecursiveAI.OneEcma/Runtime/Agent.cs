@@ -424,6 +424,9 @@ internal sealed partial class Agent
 
     internal void Ascend() => _nesting--;
 
+    /// <summary>Whether <see cref="Descend"/> would succeed.</summary>
+    internal bool HasRoomToDescend() => _nesting < MaxNesting && HasHostRoom();
+
     /// <summary><see cref="Descend"/> for a walk that has an answer of its own for too deep, and so must not build an error to say so.</summary>
     internal bool TryDescend()
     {
