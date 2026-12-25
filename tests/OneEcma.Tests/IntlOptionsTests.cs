@@ -92,7 +92,18 @@ public class IntlExtremeInputTests
         Assert.EndsWith(" y x199999", lf.Format(items), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void ExponentBeyondTheLimitIsARangeError() =>
-        Assert.Equal(IntlErrorKind.Range, Assert.Throws<IntlException>(() => DecimalNumber.ParseNumericString("1e100000000")).Kind);
+    [Theory]
+    [InlineData("1e100000000", true, false)]
+    [InlineData("-1e99999999999999999999", true, false)]
+    [InlineData("1.8e308", true, false)]
+    [InlineData("1.7976931348623157e308", false, false)]
+    [InlineData("1e-100000000", false, true)]
+    [InlineData("2e-324", false, true)]
+    [InlineData("3e-324", false, false)]
+    public void NumericStringsOutsideTheNumberRangeAreInfinityOrZero(string text, bool infinity, bool zero)
+    {
+        DecimalNumber n = DecimalNumber.ParseNumericString(text);
+        Assert.Equal(infinity, n.IsInfinity);
+        Assert.Equal(zero, n.IsZero);
+    }
 }

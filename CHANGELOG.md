@@ -37,6 +37,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **`Intl.NumberFormat` formats a numeric string that rounds to an infinite `Number` as infinity** and one that rounds to zero as zero, as ECMA-402 says; an exponent beyond a million was a `RangeError`.
 - **`import()` of a module that was already evaluated as an asynchronous dependency resolves**; before, its promise never settled.
 - **A wall-clock time in a named time zone whose instant is out of range is a `RangeError`**; before, such a value could be made.
 - **`Temporal.PlainMonthDay.from` accepts any integer year** with the ISO calendar, where the year only decides whether February has 29 days.
