@@ -15,3 +15,15 @@
 # test-bug: ECMA-402 NumberingSystemsOfLocale returns one numbering system ("Let list be « numberingSystems[0] »"); the test expects the
 # change proposed in tc39/ecma402 pull request 1074, which is not merged.
 intl402/Locale/prototype/getNumberingSystems/selected-outputs.js | test-bug: ECMA-402 NumberingSystemsOfLocale returns only the first numbering system
+
+# staging/ is not part of the conformance runs (see scope.txt); these are its known failures, for a run that names it.
+# Behaviour ECMA-262 does not have: it allows a sloppy function an own or extended "caller" (17.1, Forbidden Extensions) and
+# defines no "arguments" for functions beyond the accessor that throws (20.2.3).
+staging/sm/Function/function-caller-restrictions.js | not specified: the test wants null for a generator or async caller; 17.1 only forbids reporting a strict function, and Node reports these callers too
+staging/sm/extensions/arguments-property-access-in-function.js | not specified: reads the arguments of a running function through the function, an extension the engine does not have
+staging/sm/extensions/function-properties.js | not specified: f.arguments is null outside a call, an extension the engine does not have
+# Resource limits, which ECMA-262 leaves to the implementation.
+staging/sm/extensions/recursion.js | limit: recursion through built-ins ends at the engine's native re-entry limit of 120 levels, which script cannot catch
+staging/sm/RegExp/unicode-braced.js | limit: two patterns of 16 million characters are billed 768 MiB each, over the runner's allocation limit; the script passes with the default limit
+staging/sm/RegExp/unicode-class-braced.js | limit: as unicode-braced.js
+staging/sm/regress/regress-1507322-deep-weakmap.js | performance: a WeakMap chain of 99,999 entries does not finish in the time limit

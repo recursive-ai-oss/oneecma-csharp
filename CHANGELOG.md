@@ -57,6 +57,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **Corrected where the test262 `staging` tests and Node showed a difference from ECMA-262:** `(eval)(x)` is a direct eval; a shorthand initializer in a subscripted literal (`[{a = 0}.x] = []`) and a call with a default in a destructuring pattern are SyntaxErrors; `delete a?.b` is `true` when the chain stops early; a computed class field names its anonymous function or class; `new Function` no longer binds `anonymous` inside the function; class heritage and computed keys are strict code inside a sloppy function; `super(...)` takes the parent constructor before its arguments run; the legacy `caller` property looks past `eval` code; and the legacy static properties of `RegExp` start as the empty string instead of throwing.
+- **"Super constructor … is not a constructor" names the class and the constructor as Node does**, instead of always saying "anonymous class".
+- **An async `yield*` that the inner iterator's `return()` completes takes one microtask less**, as ECMA-262 14.4.14 and Node do. Recordings made earlier replay in the earlier order (record log event 50, additive).
 - **A host hook that throws while an `await` is being set up** no longer leaves a job behind that resumes the function later. Jobs run from `IJsHost.JobEnqueued` while the job is an `await`'s now wait for the next drain, after the function has suspended.
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
