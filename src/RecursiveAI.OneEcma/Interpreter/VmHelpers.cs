@@ -777,8 +777,8 @@ internal static partial class Vm
     }
 
     /// <summary>
-    /// Entry of a function that makes its arguments object on demand. It bills what making it would, and holds on to the parameter
-    /// environment the same way, so both modes stop at the same limit.
+    /// Entry of a function that makes its arguments object on demand. It bills what making it would, the parameter environment a mapped
+    /// one holds included, so both modes stop at the same limit. That environment is held only once the object is made.
     /// </summary>
     private static JsValue LazyArguments(Frame f, bool mapped)
     {
@@ -786,14 +786,23 @@ internal static partial class Vm
         if (mapped)
         {
             f.ArgsEnv = f.Env;
-            f.Env?.MarkCaptured();
+            f.Env?.ChargeAsCaptured();
         }
 
         return JsValue.LazyArguments;
     }
 
-    private static JsArguments MaterializeArguments(Frame f) =>
-        f.ArgsObject ??= NewArguments(f, f.Realm, f.Code.LazyArgumentsMap, f.ArgsEnv);
+    private static JsArguments MaterializeArguments(Frame f)
+    {
+        if (f.ArgsObject is null)
+        {
+            // A mapped object outlives the call with the environment it reads its elements from.
+            f.ArgsEnv?.MarkCaptured();
+            f.ArgsObject = NewArguments(f, f.Realm, f.Code.LazyArgumentsMap, f.ArgsEnv);
+        }
+
+        return f.ArgsObject;
+    }
 
     /// <summary>The value of argument <paramref name="i"/> (in range) while there is no object: a mapped one is the parameter's.</summary>
     private static JsValue LazyArgument(Frame f, int i) =>

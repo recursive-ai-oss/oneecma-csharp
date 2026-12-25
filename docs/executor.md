@@ -273,7 +273,9 @@ passes `arguments` as its second argument answer from the frame (a mapped elemen
 and `Function.prototype.apply` takes the list from the calling frame. Any other read of `arguments` makes the object then,
 once per call, and so does a key that is not an index in range or an `apply` that is not the built-in. A binding that has
 been assigned another value, by an assignment or by a block function named `arguments`, is read as that value. Entry bills
-the allocation budget what making the object would, so both modes stop at the same limit. Functions with direct eval,
+the allocation budget what making the object would, so both modes stop at the same limit. A mapped object holds the
+parameters' environment, which is billed on entry too but marked captured only when the object is made, so a call that makes
+none returns it to the free list. Functions with direct eval,
 `with`, non-simple parameters, arrows that mention `arguments`, generators and async functions always make it.
 
 A frame's argument values are a region of its caller's stack, which therefore has to stay untouched while the callee runs.

@@ -207,6 +207,22 @@ internal sealed class Env
         }
     }
 
+    /// <summary>
+    /// Bills what <see cref="MarkCaptured"/> would, without keeping the environment from being reused: for a holder that may never
+    /// come to exist. Call <see cref="MarkCaptured"/> when it does; that bills nothing more.
+    /// </summary>
+    internal void ChargeAsCaptured()
+    {
+        for (Env? e = this; e is not null && !e.Captured; e = e.Parent)
+        {
+            if (!e.Charged && e.Info is { } info)
+            {
+                e.Charged = true;
+                Agent.CurrentOrNull?.Alloc(EnvBytes + (16L * info.Template.Length));
+            }
+        }
+    }
+
     /// <summary>A fresh environment for <paramref name="info"/>, taken from the scope's free list when one is there.</summary>
     internal static Env Obtain(Env? parent, ScopeInfo info)
     {
@@ -246,6 +262,8 @@ internal sealed class Env
             if (info.FreeCount < ScopeInfo.MaxFree)
             {
                 e.Extra = null;
+                // The next call that holds on to it pays for it again, as for a new one.
+                e.Charged = info.ChargeAtCreate;
                 Array.Clear(e.Slots);
                 e.Parent = null;
                 info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
