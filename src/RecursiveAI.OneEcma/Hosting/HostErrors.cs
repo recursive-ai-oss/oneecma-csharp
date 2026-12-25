@@ -684,6 +684,12 @@ internal static class HostCalls
 
         if (failure is not null)
         {
+            // A task that was done when the function got it is settled right after the call in the log, also when the call failed.
+            if (started)
+            {
+                rec.SettleReady();
+            }
+
             throw failure;
         }
 
