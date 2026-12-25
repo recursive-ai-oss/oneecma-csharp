@@ -134,7 +134,7 @@ public sealed class ScriptEngineOptions
 public sealed partial class ScriptEngine
 {
     /// <summary>The library version, as a constant so reading it needs no reflection.</summary>
-    public const string Version = "1.7.0";
+    public const string Version = "1.8.0";
 
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
