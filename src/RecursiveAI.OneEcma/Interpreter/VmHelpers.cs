@@ -26,9 +26,11 @@ internal static partial class Vm
                     f.Mode = f.Mode == ResumeMode.Throw ? ResumeMode.Throw : ResumeMode.Next;
                     st[sp - 1] = sent;
                     f.AwaitedInStar = true;
+                    f.ModeSpent = false;
                     return true;
                 }
 
+                f.ModeSpent = f.Mode != ResumeMode.Next;
                 if (f.Mode == ResumeMode.Throw)
                 {
                     thrown = sent;
@@ -40,6 +42,7 @@ internal static partial class Vm
             default:
                 {
                     Instr op = code[pc - 1];
+                    f.ModeSpent = op.Op != Op.YieldStar && f.Mode != ResumeMode.Next;
                     if (op.Op == Op.YieldStar)
                     {
                         pc--;

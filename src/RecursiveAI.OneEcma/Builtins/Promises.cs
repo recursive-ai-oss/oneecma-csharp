@@ -14,7 +14,10 @@ internal sealed class PromiseObject : JsObject
     /// <summary>For a promise the host made while it tracks job contexts: the context it was made under.</summary>
     internal System.Runtime.CompilerServices.StrongBox<object?>? MadeUnder;
 
-    /// <summary>The async function suspended on this promise, for stitching async stack traces.</summary>
+    /// <summary>
+    /// The async function suspended on this promise while it is pending, for stitching async stack traces. Cleared when the promise
+    /// settles: the frame goes on, ends and may be reused.
+    /// </summary>
     internal Frame? AwaitedBy;
 
     internal PromiseObject(JsObject proto)
@@ -84,16 +87,30 @@ internal sealed class NativeReaction(Action<JsValue> fulfilled, Action<JsValue> 
 /// <summary>Await's continuation: resumes the suspended frame. A frame waits for one thing at a time, so it keeps one and reuses it.</summary>
 internal sealed class AwaitReaction(Frame frame) : PromiseJob
 {
+    /// <summary>Set when queuing this failed and the frame went on without it.</summary>
+    internal bool Abandoned;
+
+    internal Frame Frame => frame;
+
     protected override void React(Agent agent)
     {
+        if (Abandoned)
+        {
+            return;
+        }
+
         // Read everything first: the frame may await again, with this same object, before it gives control back.
         JsValue value = Argument;
         bool fulfilled = Fulfilled;
         ThrowPoint at = At;
+        Realm saved = agent.Realm;
+        Realm realm = NativeRealm ?? saved;
+        // The frame keeps this object between awaits, and after it ends: nothing of this one may stay behind.
         Argument = default;
         Context = null;
-        Realm saved = agent.Realm;
-        agent.Realm = NativeRealm ?? saved;
+        NativeRealm = null;
+        At = default;
+        agent.Realm = realm;
         try
         {
             Generators.ResumeFrame(frame, fulfilled ? ResumeMode.Next : ResumeMode.Throw, value, fulfilled ? default : at);
@@ -272,12 +289,16 @@ internal static class Promises
         Realm saved = agent.Realm;
         ThrowPoint rejecting = agent.RejectingAt;
         NativeFunction? caller = agent.CurrentNative;
+        JsValue callerThis = agent.CurrentNativeThis;
+        bool settling = agent.Settling;
         try
         {
             agent.EnterNative();
 
             // A stack leaves a resolving function out, as it does no built-in at all.
+            // Host code reached from here is still called from a job that is running, as it was from the function.
             agent.CurrentNative = null;
+            agent.Settling = true;
             agent.Realm = realm;
             if (reject)
             {
@@ -293,6 +314,8 @@ internal static class Promises
         {
             agent.RejectingAt = rejecting;
             agent.CurrentNative = caller;
+            agent.CurrentNativeThis = callerThis;
+            agent.Settling = settling;
             agent.Realm = saved;
             agent.Ascend();
         }
@@ -372,6 +395,7 @@ internal static class Promises
         p.Reactions = null;
         p.Result = v;
         p.State = 1;
+        p.AwaitedBy = null;
         if (waiting is not null)
         {
             EnqueueAll(waiting, v, true);
@@ -397,6 +421,7 @@ internal static class Promises
         p.Reactions = null;
         p.Result = reason;
         p.State = 2;
+        p.AwaitedBy = null;
         if (!p.IsHandled)
         {
             Agent.Current.Host.PromiseRejectionTracker(p, false);
