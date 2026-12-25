@@ -153,6 +153,12 @@ public sealed partial class ScriptEngine
         }
 
         needsStack = rec.NeedsStack;
+        if (needsStack)
+        {
+            // Even where host code caught the exception that said so.
+            result.Divergence ??= "the recorded run nested deeper than the stack of the replaying thread allows";
+        }
+
         result.Divergence ??= rec.Divergence;
         return result;
     }

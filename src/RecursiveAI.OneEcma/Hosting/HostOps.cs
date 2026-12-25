@@ -582,6 +582,7 @@ public sealed partial class ScriptEngine
 
             OpCodec.Write(rec, kind, a);
             rec.InHostFn = false;
+            _agent.StartOperationNumbering();
             JsException? failed = null;
             JsLimitException? limited = null;
             bool ended = false;
@@ -744,6 +745,7 @@ public sealed partial class ScriptEngine
         JsValue v = default;
         JsException? thrown = null;
         JsLimitException? limited = null;
+        _agent.StartOperationNumbering();
         rec.LiveDepth--;
         try
         {

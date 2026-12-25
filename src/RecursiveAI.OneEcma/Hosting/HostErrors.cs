@@ -270,6 +270,7 @@ internal static class HostCalls
         // A replay does not run the host's code, so the built-ins it calls are not numbered.
         long calls = ag.NativeCalls;
         long checks = ag.StackChecks;
+        long callsBase = ag.NativeCallsBase;
         try
         {
             return rec.Replaying ? Replay(rec, fn, site, t, a) : Record(ag, rec, fn, site, t, a);
@@ -278,6 +279,7 @@ internal static class HostCalls
         {
             ag.NativeCalls = calls;
             ag.StackChecks = checks;
+            ag.NativeCallsBase = callsBase;
         }
     }
 

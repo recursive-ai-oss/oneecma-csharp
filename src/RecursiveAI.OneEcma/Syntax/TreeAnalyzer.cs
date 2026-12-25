@@ -89,6 +89,11 @@ internal sealed partial class TreeAnalyzer : IEarlyErrorSink
         {
         }
 
+        if (a._stackLow && !DeepStack.CanSwitch)
+        {
+            Agent.NoteSourceTooDeepForThread();
+        }
+
         if (a._stackLow && DeepStack.CanSwitch)
         {
             return DeepStack.Run(() => Run(tree, source, goal, ct));

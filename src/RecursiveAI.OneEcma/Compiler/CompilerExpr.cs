@@ -100,7 +100,13 @@ internal sealed partial class Compiler
     {
         if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            throw DeepStack.CanSwitch ? new DeepStack.Needed() : Errors.Range("Maximum call stack size exceeded");
+            if (DeepStack.CanSwitch)
+            {
+                throw new DeepStack.Needed();
+            }
+
+            Agent.NoteSourceTooDeepForThread();
+            throw Errors.Range("Maximum call stack size exceeded");
         }
     }
 

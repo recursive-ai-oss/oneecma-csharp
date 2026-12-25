@@ -29,7 +29,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   into script, a 1 MB thread goes about as deep as in 1.6.0, where the stack already ended such a run (57 levels against 58), and
   an 8 MB thread about 870 levels where 1.6.0 stopped at 120.
 - **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
-  that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice.
+  that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice. A replay that does not meet the refusal where the
+  run did says that it diverged. A run in which a structured clone ran out of stack cannot be replayed.
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.

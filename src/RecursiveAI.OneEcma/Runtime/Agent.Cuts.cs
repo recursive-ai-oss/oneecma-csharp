@@ -29,6 +29,7 @@ internal sealed partial class Agent
         EntryChecks = _stopChecks;
         NativeCalls = 0;
         StackChecks = 0;
+        NativeCallsBase = 0;
     }
 
     internal void SkipStopChecks(long made) => _stopChecks = Math.Max(_stopChecks, made);

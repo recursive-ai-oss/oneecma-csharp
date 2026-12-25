@@ -689,7 +689,10 @@ internal enum LogTag : byte
     /// </summary>
     NativeStop = 43,
 
-    /// <summary>The thread had no stack for one more level of calls: the number of the check.</summary>
+    /// <summary>
+    /// The thread had no stack for one more level of calls: the number of the check, then the built-ins called and the depth of calls
+    /// there, which a replay compares with its own.
+    /// </summary>
     StackOut = 44,
 
     /// <summary>The host charged or gave back budget: a byte (0 steps, 1 memory, 2 memory given back) and the amount.</summary>
@@ -914,7 +917,7 @@ internal sealed class LogReader
             case LogTag.HostCharge: Next(); Varint(); break;
             case LogTag.NativeStop: if ((Varint() & 3) == 0) { Double(); } break;
             case LogTag.WeakDeref: Varint(); Varint(); break;
-            case LogTag.StackOut: Varint(); break;
+            case LogTag.StackOut: Varint(); Varint(); Varint(); break;
             case LogTag.Config: Next(); break;
             case LogTag.Callback: OpCodec.SkipPayload(this); break;
             case LogTag.CallbackEnd: Next(); break;

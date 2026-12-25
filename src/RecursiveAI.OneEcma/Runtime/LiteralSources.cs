@@ -43,13 +43,16 @@ internal sealed class LiteralSources
     {
         iterator = null;
         next = default;
-        if (!agent.HasRoomToDescend()
-            || !realm.ArrayPrototype.GetOwnProperty(new PropertyKey(WellKnown.Iterator), out PropertyDescriptor method) || method.IsAccessor
+        if (!realm.ArrayPrototype.GetOwnProperty(new PropertyKey(WellKnown.Iterator), out PropertyDescriptor method) || method.IsAccessor
             || !Builtins.ArrayIterationIsUnchanged(realm, method.Value))
         {
             return false;
         }
 
+        // The long way makes one check for stack, inside the call of the built-in. This way makes the same one: a choice between the two
+        // by what the thread has left would move the numbers of the checks, and a replay would not end where the run did.
+        agent.Descend();
+        agent.Ascend();
         agent.EnterNative();
         LiteralSources pool = realm.LiteralSources ??= new LiteralSources();
         iterator = pool._iterator ?? new ArrayIteratorObject(realm.ArrayIteratorPrototype);

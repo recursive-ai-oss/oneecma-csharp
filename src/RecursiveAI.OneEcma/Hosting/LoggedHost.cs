@@ -540,6 +540,7 @@ internal sealed class Recorder
         OpKind kind = OpCodec.Read(this, Reader!, Agent.Current.Realm, out OpArgs a);
         JsException? thrown = null;
         JsValue v = default;
+        Agent.Current.StartOperationNumbering();
         try
         {
             v = Engine!.Perform(kind, a, default);
