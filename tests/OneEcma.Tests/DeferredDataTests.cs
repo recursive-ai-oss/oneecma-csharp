@@ -253,6 +253,39 @@ public class DeferredDataTests
         Assert.Equal("[object NS]", Run(engine, "String(ns)"));
     }
 
+    private sealed class Thing;
+
+    private sealed class Holding : IJsWrapperHolder
+    {
+        private JsWrapperSlot _slot;
+
+        public ref JsWrapperSlot WrapperSlot => ref _slot;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AWrapperRememberedByAFailedDelegateIsForgotten(bool holds)
+    {
+        object thing = holds ? new Holding() : new Thing();
+        var brand = new JsBrand("N");
+        int calls = 0;
+        ScriptEngine engine = Engine(e =>
+        {
+            e.MainRealm.DefineDeferredData(e.Global, "N", JsAttributes.All, r =>
+                JsValue.FromObject(r.DefineInterface(new JsInterfaceDefinition("N", brand) { ExposeOnGlobal = false }).Constructor));
+            e.MainRealm.DefineDeferredData(e.Global, "thing", JsAttributes.All, r =>
+            {
+                r.Get(r.Global, "N");
+                JsHostObject wrapper = r.GetInterface(brand)!.NewObject(thing);
+                return ++calls == 1 ? throw new InvalidOperationException("broken") : JsValue.FromObject(wrapper);
+            });
+        }, false);
+        Assert.Equal("Error", Run(engine, "try { thing } catch (e) { e.name }"));
+        Assert.False(engine.MainRealm.TryGetWrapper(thing, out _));
+        Assert.Equal("true", Run(engine, "String(thing instanceof N)"));
+    }
+
     [Fact]
     public void ALimitInsideABuildLeavesNothingBehind()
     {

@@ -130,6 +130,8 @@ internal sealed class HeldWrappers
         }
     }
 
+    internal bool BelongsTo(IJsWrapperHolder holder) => ReferenceEquals(_owner, holder);
+
     /// <summary>Lets go of the realm's wrapper.</summary>
     internal void Drop(object realm)
     {
@@ -207,6 +209,17 @@ internal sealed class RealmHoldings
         // Past its last use of the fields this object could be finalized, which empties the holder while it is being read.
         GC.KeepAlive(this);
         return found;
+    }
+
+    /// <summary>Lets go of the wrapper <paramref name="holder"/> holds for the realm.</summary>
+    internal void Forget(IJsWrapperHolder holder)
+    {
+        if (Volatile.Read(ref holder.WrapperSlot.Held) is { } held && held.BelongsTo(holder))
+        {
+            held.Drop(_realm);
+        }
+
+        GC.KeepAlive(this);
     }
 
     /// <summary>Lets go of every wrapper held for the realm.</summary>
