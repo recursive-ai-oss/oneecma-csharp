@@ -39,6 +39,58 @@ public class CheapOperationTests
         """,
         "2,0,4294967295,1,1,3,0,3,2,7,3,2,trapped,getter,inherited,4,0,own,,3,4,2,2,,;Cannot read properties of null (reading 'length'),Cannot read properties of undefined (reading 'length')");
 
+    // Every kind of value the engine has without a host: the object of document.all's kind is in HtmlDdaPlatformTests.
+    private const string Values = "[undefined, null, true, false, 0, -0, NaN, 1.5, '', 'a', 'a' + 'b', Symbol(), 0n, 1n, {}, [], function () {}, class {}, new Proxy(function () {}, {}), new Proxy({}, {}), Math.max.bind(null), new String(''), new Boolean(false), Object.create(null)]";
+
+    [Theory]
+    [InlineData("undefined", "undefined")]
+    [InlineData("object", "null,{},[],proxy,string,boolean,bare")]
+    [InlineData("boolean", "true,false")]
+    [InlineData("number", "0,-0,NaN,1.5")]
+    [InlineData("string", "empty,a,ab")]
+    [InlineData("symbol", "symbol")]
+    [InlineData("bigint", "0n,1n")]
+    [InlineData("function", "function,class,callableProxy,bound")]
+    [InlineData("nope", "")]
+    [InlineData("Number", "")]
+    public void TypeofComparedWithAWord(string word, string expected)
+    {
+        const string Names = "var names = ['undefined','null','true','false','0','-0','NaN','1.5','empty','a','ab','symbol','0n','1n','{}','[]','function','class','callableProxy','proxy','bound','string','boolean','bare'];";
+        string[] tests =
+        [
+            "typeof x === 'W'", "typeof x == 'W'", "'W' === typeof x", "\"W\" == typeof x", "!(typeof x !== 'W')", "!('W' != typeof x)",
+            "'W' === typeof [x][0]", "'W' == typeof ({ p: x }).p", "typeof x === 'W' ? true : false",
+        ];
+        var forms = new List<string>();
+        foreach (string test in tests)
+        {
+            string t = test.Replace("W", word, StringComparison.Ordinal);
+            forms.Add("each(function (x) { return " + t + "; }, " + Values + ")");
+            forms.Add("each(function (x) { if (" + t + ") return true; return false; }, " + Values + ")");
+        }
+
+        Check(
+            Names + "var rows = [" + string.Join(",", forms) + "].map(function (r) { return r.split(',').map(function (b, i) { return b === 'true' ? names[i] : null; }).filter(Boolean).join(); });"
+                + "rows.every(function (r) { return r === rows[0]; }) ? rows[0] : rows.join(';')",
+            expected);
+    }
+
+    [Fact]
+    public void TypeofInLargerExpressions() => Check(
+        """
+        var a = [each(function (x) { return (x === 1 ? 'number' : 'string') === typeof x; }, [1, 2, 'a']),
+            each(function (x) { return 'string' === typeof (x || 'd'); }, [0, 1, 'a']),
+            each(function (x) { return 'x' + 'y' === typeof x; }, ['a']),
+            each(function (x) { return 'string'.length === typeof x; }, ['a']),
+            each(function (x) { return typeof typeof x === 'string'; }, [1]),
+            each(function (x) { return 'number' === typeof x[0] && 'string' == typeof x.a.b; }, [{ 0: 1, a: { b: '' } }]),
+            each(function (x) { switch (typeof x) { case 'number': return 'n'; default: return 'd'; } }, [1, 'a']),
+            each(function (x) { return typeof undeclared === 'undefined' && 'undefined' == typeof alsoUndeclared; }, [1]),
+            each(function (x) { try { return 'undefined' === typeof x.p; } catch (e) { return e.message; } }, [null])];
+        a.join(';')
+        """,
+        "true,false,true;true,false,true;false;false;true;true;n,d;true;Cannot read properties of null (reading 'p')");
+
     // Compiled code is shared by functions with the same bytecode, which holds neither names nor strings.
     [Fact]
     public void FunctionsThatDifferOnlyInANameOrAWordKeepTheirOwnAnswers() => Check(

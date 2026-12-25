@@ -4,8 +4,8 @@ using System.Diagnostics.CodeAnalysis;
 namespace RecursiveAI.OneEcma.Jit;
 
 /// <summary>
-/// Compiled methods by the bytecode they were made from. A translation depends on nothing else (names, constants and caches are
-/// read from the running frame), so engines that run the same code, such as one page script loaded again, share it and pay for
+/// Compiled methods by the bytecode they were made from. A translation depends on nothing else but what the key takes from the
+/// constants (names, the other constants and caches are read from the running frame), so engines that run the same code, such as one page script loaded again, share it and pay for
 /// compiling once.
 /// </summary>
 internal static class CodeCache
@@ -14,6 +14,15 @@ internal static class CodeCache
     private const int Capacity = 4096;
 
     private static readonly ConcurrentDictionary<Key, CompiledCode> Methods = new();
+
+    // What typeof can answer. A literal's place in this list is all that compiled code takes from it (see CodeCache).
+    private static readonly string[] TypeNames = ["undefined", "object", "boolean", "number", "string", "symbol", "bigint", "function"];
+
+    /// <summary>
+    /// What a comparison of <c>typeof</c> with this constant is compiled from: the type it names, -1 for a short string that names
+    /// none, -2 for anything else. A long string keeps the general comparison, which may be charged for its length.
+    /// </summary>
+    internal static int TypeWord(JsValue constant) => constant.Ref is string { Length: <= 16 } word ? Array.IndexOf(TypeNames, word) : -2;
 
     /// <summary>Sets <see cref="FunctionCode.Compiled"/>, now or from a pool thread, unless the code stays interpreted.</summary>
     [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
@@ -104,9 +113,10 @@ internal static class CodeCache
                 words[i++] = ins.B;
                 if (ins.Op is Op.PushConst or Op.FAddConst)
                 {
-                    // A number constant is part of the compiled code; anything else is read from the running code.
+                    // A number constant is part of the compiled code, and so is the type a string names where typeof is compared
+                    // with it; anything else is read from the running code.
                     JsValue constant = code.Consts[ins.A];
-                    words[i++] = constant.IsNumber ? 1 : 0;
+                    words[i++] = constant.IsNumber ? long.MaxValue : TypeWord(constant);
                     words[i++] = constant.IsNumber ? BitConverter.DoubleToInt64Bits(constant.Num) : 0;
                 }
             }

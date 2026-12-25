@@ -161,6 +161,31 @@ internal static partial class Vm
 
         internal static JsValue Typeof(JsValue v) => JsValue.FromString(v.TypeOf);
 
+        // One test of JsValue.TypeOf each.
+        [MethodImpl(Inline)]
+        internal static bool TypeofUndefined(JsValue v) => v.Ref is null ? !(v.IsNumber || v.IsNull || v.IsBoolean) : v.Ref is JsObject o && o.TypeOfName == "undefined";
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofObject(JsValue v) => v.IsNull || (v.Ref is JsObject o && o.TypeOfName == "object");
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofBoolean(JsValue v) => v.IsBoolean;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofNumber(JsValue v) => v.IsNumber;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofString(JsValue v) => v.IsString;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofSymbol(JsValue v) => v.IsSymbol;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofBigInt(JsValue v) => v.IsBigInt;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofFunction(JsValue v) => v.Ref is JsObject o && o.TypeOfName == "function";
+
         internal static double BitNotNumber(double d) => ~Ops.ToInt32(d);
 
         internal static JsValue BitNot(JsValue v)
