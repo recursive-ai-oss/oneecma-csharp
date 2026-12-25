@@ -190,6 +190,73 @@ public sealed class InterruptKeepingJobsTests
         Assert.Equal("", Seen(engine));
     }
 
+    // The engine may take the first request at any moment, also while the second is being made: the second must not get lost.
+    [Fact]
+    public void AnInterruptMadeAsTheEngineTakesAKeepingOneIsNotLost()
+    {
+        var engine = new ScriptEngine();
+        long entries = 0;
+        long dropping = 0;
+        bool done = false;
+        var runner = new Thread(() =>
+        {
+            while (!Volatile.Read(ref done))
+            {
+                try
+                {
+                    engine.RunJobs(Ct);
+                }
+                catch (JsLimitException e)
+                {
+                    if (!e.KeepsJobs)
+                    {
+                        Interlocked.Increment(ref dropping);
+                    }
+                }
+
+                Interlocked.Increment(ref entries);
+            }
+        });
+        runner.Start();
+        try
+        {
+            for (int round = 0; round < 50_000; round++)
+            {
+                long before = Interlocked.Read(ref dropping);
+                engine.InterruptKeepingJobs();
+                engine.Interrupt();
+
+                // Two whole entry calls with nothing pending: whatever was going to stop for these requests has.
+                long seen = -1;
+                var spin = new SpinWait();
+                while (Interlocked.Read(ref dropping) == before)
+                {
+                    if (!engine.IsInterruptPending)
+                    {
+                        long now = Interlocked.Read(ref entries);
+                        if (seen < 0)
+                        {
+                            seen = now;
+                        }
+                        else if (now >= seen + 2)
+                        {
+                            break;
+                        }
+                    }
+
+                    spin.SpinOnce(sleep1Threshold: -1);
+                }
+
+                Assert.True(Interlocked.Read(ref dropping) > before, $"Interrupt() was lost in round {round}");
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref done, true);
+            runner.Join();
+        }
+    }
+
     [Theory]
     [InlineData(ExecutionMode.Fast)]
     [InlineData(ExecutionMode.Friendly)]

@@ -598,13 +598,18 @@ internal sealed partial class Agent
     // Both are full barriers, so that a thread which makes the first token after this sees the request.
     private void SetStopRequest(int request)
     {
-        if (request == TerminateStop)
+        // Merged in one swap, tried again when the field moved: the engine may consume a pending request at any moment, and a
+        // second step that found it gone would lose this one. The swap is made even when nothing changes, for its barrier.
+        while (true)
         {
-            Interlocked.Exchange(ref _stopRequest, TerminateStop);
-        }
-        else if (Interlocked.CompareExchange(ref _stopRequest, request, NoStop) == InterruptKeepingJobsStop && request == InterruptStop)
-        {
-            Interlocked.CompareExchange(ref _stopRequest, InterruptStop, InterruptKeepingJobsStop);
+            int pending = Volatile.Read(ref _stopRequest);
+            int merged = pending == TerminateStop || request == TerminateStop ? TerminateStop
+                : pending == InterruptStop || request == InterruptStop ? InterruptStop
+                : InterruptKeepingJobsStop;
+            if (Interlocked.CompareExchange(ref _stopRequest, merged, pending) == pending)
+            {
+                return;
+            }
         }
     }
 
