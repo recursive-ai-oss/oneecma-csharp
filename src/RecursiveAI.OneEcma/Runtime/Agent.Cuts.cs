@@ -58,6 +58,31 @@ internal sealed partial class Agent
         }
     }
 
+    // A replay does not run a host function that a limit ended, so it misses what the function made the engine count: the stop
+    // checks that number a later stop, and the fuel and memory that decide when the next checks and limits come.
+    internal void WriteCutState(RecordLog log)
+    {
+        log.Tag(LogTag.CutState);
+        log.Varint((ulong)_stopChecks);
+        log.Varint((ulong)Fuel);
+        log.Varint((ulong)_fuelTotal);
+        log.Varint((ulong)_allocated);
+        log.Varint((ulong)_unpolled);
+    }
+
+    internal void ReplayCutStates(LogReader reader)
+    {
+        while (reader.HasMore && reader.Peek == LogTag.CutState)
+        {
+            reader.Tag();
+            _stopChecks = (long)reader.Varint();
+            Fuel = (long)reader.Varint();
+            _fuelTotal = (long)reader.Varint();
+            _allocated = (long)reader.Varint();
+            _unpolled = (long)reader.Varint();
+        }
+    }
+
     /// <summary>In a replay, ends the run when the log's next event is a cut made at this place.</summary>
     internal void ReplayCut(LogReader reader, CutAt at, long position)
     {

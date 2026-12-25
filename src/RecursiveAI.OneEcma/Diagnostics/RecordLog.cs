@@ -712,6 +712,9 @@ internal enum LogTag : byte
 
     /// <summary>An async <c>yield*</c> returned the value of a completed inner <c>return()</c> without awaiting it. No payload.</summary>
     DelegatedReturn = 50,
+
+    /// <summary>A limit left a host call without an event of the call: what the engine had counted by then (see <c>Agent.WriteCutState</c>).</summary>
+    CutState = 55,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -926,6 +929,7 @@ internal sealed class LogReader
             case LogTag.LongConversion: break;
             case LogTag.Resumption: break;
             case LogTag.DelegatedReturn: break;
+            case LogTag.CutState: for (int i = 0; i < 5; i++) { Varint(); } break;
             case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Cut: Varint(); if (Next() == 0) { Double(); } break;
             case LogTag.Stop: Varint(); break;

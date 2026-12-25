@@ -48,6 +48,7 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 | `Deadline` (38) | the wall clock ran out inside a budget | the number of the deadline poll (varint), the limit in ms (double) |
 | `Refused` (42) | an object guard (`JsRealm.GuardObject`) refused a change | the number of the question (varint, the first of the engine is 1), then what it threw (below) |
 | `Cut` (49) | the wall clock, a cancellation or a stop request ended script under a host call where no other event says so | the place (varint: position shifted left by two; low bits 0 as the host function was about to call into the engine, 1 a stop check, 2 a built-in call), the cause (byte: 0 wall clock, 1 interrupt, 2 termination, 3 cancellation), and for the wall clock the limit in ms (double) |
+| `CutState` (55) | a limit left a host function with no budget open, after a `Cut` of the run: the function is not run by a replay | five varints: the stop checks made, the fuel left in the current slice and beyond it, the bytes allocated, and the bytes allocated since the last look for a stop. A replay takes these values before it reads the `EntryEnd` |
 | `HostStop` (48) | a stop token had fired when a host function ended; stands in place of its `HostCall` | the cause (varint): 0 wall clock (then the limit in ms, a double), 1 interrupt, 2 termination, 3 cancellation |
 | `HostCharge` (45) | the host charged or gave back budget (`ChargeSteps`, `ChargeMemory`, `ReleaseMemory`) | a byte (0 steps, 1 memory, 2 memory given back), the amount (varint) |
 

@@ -431,6 +431,7 @@ public sealed partial class ScriptEngine
         }
 
         result.Entries = rec.EntryCount;
+        result.Engine._agent.ReplayCutStates(rec.Reader!);
         LogReader end = rec.Expect(LogTag.EntryEnd);
         bool failed = end.Next() == 1;
         string headline = failed ? end.Str() : string.Empty;
