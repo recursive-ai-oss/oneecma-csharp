@@ -652,10 +652,12 @@ internal sealed partial class NumberFormatService
     private PluralCategory PluralOfDigits(RoundedDigits d, int exponent) =>
         PluralRulesService.SelectDigits(CldrData.Plurals, _dataLocale, PluralType.Cardinal, d, Notation == "compact" ? exponent : 0);
 
-    // The category of the whole value (1.2M counts as 1200000), which picks unit and currency names.
+    // The category of the whole value (1.2M counts as 1200000, 1E4 as 10000), which picks unit and currency names.
     private PluralCategory PluralOfValue(RoundedDigits d, int exponent)
     {
-        PluralOperands ops = PluralOperands.FromDigits(d.Integer, d.Fraction, Notation == "compact" ? exponent : 0);
+        PluralOperands ops = Notation == "compact"
+            ? PluralOperands.FromDigits(d.Integer, d.Fraction, exponent)
+            : PluralOperands.FromScientific(d.Integer, d.Fraction, exponent);
         return CldrData.Plurals.Select(_dataLocale, PluralType.Cardinal, ops);
     }
 

@@ -230,7 +230,7 @@ public sealed class QualifiedName : Expression
     public Identifier Right { get; internal set; } = null!;
 
     /// <summary>The dotted name.</summary>
-    public string FullName => (Left is QualifiedName q ? q.FullName : ((Identifier)Left).Name) + "." + Right.Name;
+    public string FullName => (DeepSource.Checked(Left) is QualifiedName q ? q.FullName : ((Identifier)Left).Name) + "." + Right.Name;
 }
 
 /// <summary><c>{ a, b: c }</c> in a binding position.</summary>

@@ -8,7 +8,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- For Runtime/StackAddress.cs alone, which reads where the stack is; a test keeps it the only one. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <!-- The second copy of the interpreter loop (see Interpreter/Vm.cs): the text between the markers, renamed, without
