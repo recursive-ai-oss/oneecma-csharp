@@ -79,7 +79,7 @@ internal sealed class Analysis
     internal static Analysis? Of(FunctionCode code)
     {
         if (code.IsAsync || code.IsGenerator || code.Ops.Length > MaxOps || code.NumLocals + code.StackSize > MaxSlots
-            || code.Kind is FunctionKind.Module or FunctionKind.Eval or FunctionKind.DerivedConstructor)
+            || code.Kind is FunctionKind.Module or FunctionKind.Eval)
         {
             return null;
         }
