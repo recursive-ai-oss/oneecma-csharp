@@ -175,7 +175,7 @@ internal sealed partial class TreeAnalyzer
             case CallExpression c:
                 {
                     List<Node?> args = VisitArguments(c.Arguments);
-                    bool candidate = !c.IsOptional && c.Callee is Identifier { Name: "eval", IsParenthesized: false };
+                    bool candidate = !c.IsOptional && c.Callee is Identifier { Name: "eval" };
                     if (candidate)
                     {
                         MarkDirectEval();

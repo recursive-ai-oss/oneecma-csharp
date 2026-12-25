@@ -648,7 +648,8 @@ internal sealed partial class Parser
                 case TokenType.LParen when !noCalls:
                     {
                         var args = ParseArguments(out _, start);
-                        bool evalCandidate = expr is Identifier { Name: "eval" } && !expr.IsParenthesized;
+                        // 13.3.6.1: parentheses keep the reference, so `(eval)(x)` is a direct eval too.
+                        bool evalCandidate = expr is Identifier { Name: "eval" };
                         if (evalCandidate)
                         {
                             MarkDirectEval();
