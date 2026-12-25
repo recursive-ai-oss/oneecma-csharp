@@ -77,6 +77,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A constraint that leads back to itself no longer overruns a deadline.** A method constrained by its own interface ran thousands of frames deep before it was given up with `OETS0003`, and leaving them took seconds; it is now refused with `OETS0004` in milliseconds.
 - **A very long dotted type name is read in time that grows with its length.** 200 KB of `typeof a.b.c…` took many seconds.
 - **Constraints that name their own type parameter are checked.** `N<number>` for `interface N<T extends N<T>>` passed, as did `T extends T` and `T extends L<T>['a']` where `a` is a `T` (now `TS2313`).
 - **A few lines of recursive types with a large type argument no longer take minutes to check.** Each instance's name was written out whole before it was cut; five lines took 146 s and now take a few.
