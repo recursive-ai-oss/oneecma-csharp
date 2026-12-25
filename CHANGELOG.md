@@ -10,8 +10,8 @@ In short:
   uncatchable limit after 120 levels.
 - `super[key] ||= value` (and `&&=`, `??=`) could give a wrong value without an error in every earlier version. It is fixed.
 - One TypeScript check is now limited in what it makes.
-- A `return` out of a `for`...`of` loop around a class with a private name or a `static {}` block did not close the loop's iterator, in
-  every earlier version. It is fixed.
+- A `return` out of a `for`...`of` loop could leave the loop's iterator open, without an error, in every earlier version (after some
+  classes, `for`...`in` loops or `o[k] ||=` in the loop). It is fixed.
 - Much less garbage, above all from promises, `await` and generators. The speed figures below are for single operations: we do not
   promise that pages or whole programs run faster.
 - **Known issue:** a script that links your wrapped .NET objects into a long chain can still stall the whole process in garbage
@@ -101,8 +101,7 @@ In short:
 ### Fixed
 
 - **`super[key] ||= value`, and the same with `&&=` or `??=`, could give a wrong value without an error** (all versions up to 1.6.0). When it did not assign, it left a value behind. Used inside a larger expression it could then change the result: with `super[k]` = 5, `1 + (super[k] ??= 7)` gives 5 instead of 6 in 1.6.0. It could also end the run with an `InvalidOperationException`, and as a statement of its own it failed inside a `for-of` or `for-in` loop. The notes of 1.6.0 name only the exception.
-- **After a class with a private name (`#x`), a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. With several private names it could end in an internal error (1.0.0 to 1.3.0) or in `TypeError: Cannot read properties of undefined (reading 'return')` (1.4.0 to 1.6.0). A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
-- **After a class with a `static {}` block, a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. Where a second loop stood between the class and the `return`, 1.4.0 to 1.6.0 threw `TypeError: Cannot read properties of undefined (reading 'return')` and 1.2.0 and 1.3.0 ended with an internal error. A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
+- **A `return` out of a `for`...`of` loop could leave the loop's iterator open**: `return()` was not called, without an error, in every version from 1.0.0 to 1.6.0. It happened when the loop's body had, before the `return`, a class with a private name (`#x`), a class with a `static {}` block, a `for`...`in` loop, or an `o[k] ||= v`, `&&=` or `??=` that did not assign. Some of these, repeated or followed by a second loop, ended in an error instead: several private names or two such assignments, in an internal error (1.0.0 to 1.3.0) or `TypeError: Cannot read properties of undefined (reading 'return')` (1.4.0 to 1.6.0); a `static {}` block with a second loop after its class, in an internal error (1.2.0, 1.3.0) or that `TypeError` (1.4.0 to 1.6.0); two `for`...`in` loops after one another, in an internal error (1.0.0 to 1.6.0). A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
 - **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
   that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
   of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.
