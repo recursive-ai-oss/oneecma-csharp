@@ -822,7 +822,8 @@ internal static partial class ModuleLoader
             return promise;
         }
 
-        if (module.AsyncOrder == 0)
+        // Also a module that awaited as part of an earlier graph and has finished since: its AsyncOrder stays set.
+        if (module.Status == ModuleStatus.Evaluated)
         {
             Promises.ResolveWith(promise, default);
         }
