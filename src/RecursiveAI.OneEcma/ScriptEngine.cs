@@ -231,7 +231,16 @@ public sealed partial class ScriptEngine
             var jobs = new LoggedJobs(this, _recorder, jobHost);
             _agent.JobHost = jobs;
             _tracksRejections = jobs.Tracks;
-            if (!_recorder.Replaying)
+            if (_recorder.Replaying)
+            {
+                // The log's first event, read here so that what Configure does meets the events it wrote.
+                if (_recorder.Reader!.Peek == LogTag.Config)
+                {
+                    _recorder.Reader.Tag();
+                    _recorder.Reader.Next();
+                }
+            }
+            else
             {
                 _recorder.Log.Tag(LogTag.Config);
                 _recorder.Log.Byte((byte)(1 | (_tracksRejections ? 2 : 0)));
@@ -690,9 +699,6 @@ public sealed partial class ScriptEngine
         _agent.CurrentNative = null;
         _agent.CallDepth = 0;
         _agent.NativeDepth = 0;
-        // Built-in calls are numbered within the entry call, so that reads the host makes between entry calls, which a replay does
-        // not make, do not move the numbers.
-        _agent.NativeCalls = 0;
         _agent.Realm = realm ?? _realm;
 
         // Disposed after the handlers below, so an error is described under the context of the entry call.
@@ -702,6 +708,10 @@ public sealed partial class ScriptEngine
             try
             {
                 _agent.CheckStop();
+
+                // Built-in calls and stop checks are numbered within the entry call, so that what the host does between entry calls,
+                // which a replay does not do, does not move the numbers.
+                _agent.StartEntryNumbering();
                 return body(state);
             }
             catch (JsException e)
@@ -758,6 +768,7 @@ public sealed partial class ScriptEngine
             {
                 // What was cut short concerns the events of this run only.
                 _recorder.CutShort = false;
+                _recorder.CutHere = false;
             }
 
             EndRealmUse();

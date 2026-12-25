@@ -160,6 +160,29 @@ internal sealed class Recorder
     /// <summary>An operation a host function asked for was ended by a limit or a cancellation: the log has its start and no matching end a replay can follow.</summary>
     internal bool CutShort;
 
+    /// <summary>The log holds a <see cref="LogTag.Cut"/> of this run.</summary>
+    internal bool CutHere;
+
+    // Where the log's last cut ends, found when first asked: -2 not looked yet, -1 none.
+    private int _lastCut = -2;
+
+    /// <summary>True in a replay whose log still holds a cut.</summary>
+    internal bool CutAhead()
+    {
+        if (Reader is not { } reader)
+        {
+            return false;
+        }
+
+        if (_lastCut == -2)
+        {
+            // A reader of its own: reading times moves state in a reader.
+            _lastCut = Log.LastOf(LogTag.Cut);
+        }
+
+        return reader.Pos < _lastCut;
+    }
+
     /// <summary>A platform member was ended by its stop token; a replay does not run it, so the host state it rebuilds is behind.</summary>
     internal bool LiveStopped;
 

@@ -339,6 +339,7 @@ internal static class HostCalls
                 rec.FlushDirty();
             }
 
+            MarkSwallowedCut(ag, rec, site);
             rec.WriteHostCallValue(site, result);
             written = true;
             if (!rec.TaskStarted)
@@ -365,6 +366,7 @@ internal static class HostCalls
         }
         catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
         {
+            MarkSwallowedCut(ag, rec, site);
             rec.FlushDirty();
             if (rec.ForceOpaque)
             {
@@ -432,6 +434,15 @@ internal static class HostCalls
         }
     }
 
+    // A function that caught a limit of the run and went on: without budgets a replay does not run it, and ends at the cut.
+    private static void MarkSwallowedCut(Agent ag, Recorder rec, Site site)
+    {
+        if (rec.CutHere && !ag.BudgetsUsed && !site.Live)
+        {
+            rec.Log.MarkNotReplayable("a host function went on after a limit of the run had ended a call it made");
+        }
+    }
+
     // Marks the log. Returns false, so an exception filter can use it and let the exception pass.
     private static bool Unrepeatable(Recorder rec)
     {
@@ -488,8 +499,15 @@ internal static class HostCalls
         // Operations the host made on script objects, and its charges to the budget, come before the host call's own entry. They run here, in order, because the host
         // function itself is not executed; each may call further host functions, which read their own events.
         JsException? lastThrown = null;
-        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge)
+        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge or LogTag.Cut)
         {
+            if (rec.Reader.Peek == LogTag.Cut)
+            {
+                // Only one made as the function was about to call in can stand here.
+                Agent.Current.ReplayCut(rec.Reader, CutAt.HostCall, 0);
+                break;
+            }
+
             if (rec.Reader.Peek == LogTag.HostCharge)
             {
                 rec.Engine!.ReplayCharge(rec.Reader);

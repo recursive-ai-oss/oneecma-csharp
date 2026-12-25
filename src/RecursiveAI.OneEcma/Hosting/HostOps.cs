@@ -455,6 +455,12 @@ public sealed partial class ScriptEngine
         // Before anything is logged: a refused call must leave no trace.
         ThrowIfCapturing();
         _agent.ThrowIfAsking();
+        // These run script: a host function that makes them in a loop meets a limit here.
+        if (_active > 0 && kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get or OpKind.Set)
+        {
+            _agent.LookForHost();
+        }
+
         _hostOps++;
         try
         {
@@ -606,6 +612,7 @@ public sealed partial class ScriptEngine
         }
 
         int index = rec.EntryCount++;
+        _agent.StartEntryNumbering();
         InAgent(new OpState(this, rec, kind, a, default), static s =>
         {
             s.Recorder!.WriteAsyncTail(s.Engine._agent);

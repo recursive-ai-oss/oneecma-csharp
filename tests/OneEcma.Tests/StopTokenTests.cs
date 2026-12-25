@@ -334,12 +334,13 @@ public sealed class StopTokenTests
         Assert.Equal(7, engine.Evaluate("got", "b.js", Ct).AsNumber);
     }
 
-    // Work in the engine that only happens again if the function runs again, where its token would not fire.
+    // A budget the function opened only happens again if the function runs again, where its token would not fire. A call into the
+    // engine made after the token fired is refused before it starts, and leaves nothing to repeat.
     [Theory]
     [InlineData("budget")]
     [InlineData("loop")]
     [InlineData("evaluate")]
-    public void WhatAReplayCannotRepeatMarksTheLog(string act)
+    public void AReplayOfWorkAfterTheStopIsExactOrRefused(string act)
     {
         var work = new Work();
         var clock = new ClockHost();
@@ -368,7 +369,14 @@ public sealed class StopTokenTests
             return default;
         };
         Assert.Equal(LimitKind.WallClock, Assert.Throws<JsLimitException>(() => engine.Evaluate(Script, "a.js", Ct)).Kind);
-        Assert.False(engine.RecordLog.IsReplayable);
+        if (act == "budget")
+        {
+            Assert.False(engine.RecordLog.IsReplayable);
+        }
+        else
+        {
+            Assert.Equal(LimitKind.WallClock, Replay(engine, work).Limit!.Kind);
+        }
     }
 
     [Theory]

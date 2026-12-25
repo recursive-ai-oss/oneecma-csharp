@@ -1,0 +1,141 @@
+using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Runtime;
+
+namespace RecursiveAI.OneEcma;
+
+/// <summary>Where a <see cref="LogTag.Cut"/> was made.</summary>
+internal enum CutAt
+{
+    /// <summary>As host code was about to call into the engine: the call is not in the log.</summary>
+    HostCall,
+
+    /// <summary>At a numbered stop check of the entry call, such as every fuel refill.</summary>
+    Check,
+
+    /// <summary>At a numbered built-in call of the entry call.</summary>
+    Native,
+}
+
+// The wall clock, cancellation and another thread's requests do not follow from the work done. Where one of them ends script that
+// host code called, the log notes the place, and a replay, which looks at no clock, ends there: also in a loop without an end.
+internal sealed partial class Agent
+{
+    // The stop checks made before the current entry call: a place is numbered from there, so that the checks an event loop makes
+    // while it waits, which a replay does not make, do not move it.
+    internal long EntryChecks;
+
+    internal void StartEntryNumbering()
+    {
+        EntryChecks = _stopChecks;
+        NativeCalls = 0;
+    }
+
+    private void NoteCut(CutAt at, long position, int cause, double limitMs)
+    {
+        if (Recorder is not { Replaying: false, Deferring: true } rec || !rec.Log.IsReplayable || _describingLimit > 0 || Observing > 0)
+        {
+            return;
+        }
+
+        rec.Log.Tag(LogTag.Cut);
+        rec.Log.Varint((ulong)((position << 2) | (uint)at));
+        rec.Log.Byte((byte)cause);
+        if (cause == StopCause.WallClock)
+        {
+            rec.Log.Double(limitMs);
+        }
+
+        rec.CutHere = true;
+        if (BudgetsUsed)
+        {
+            // Script may go on after a budget's limit: only running the host function again makes what it does next happen.
+            rec.ForceOpaque = true;
+            rec.HostFnNotRerun = false;
+        }
+    }
+
+    /// <summary>In a replay, ends the run when the log's next event is a cut made at this place.</summary>
+    internal void ReplayCut(LogReader reader, CutAt at, long position)
+    {
+        if (!reader.HasMore || reader.Peek != LogTag.Cut)
+        {
+            return;
+        }
+
+        long place = reader.PeekVarintAfterTag();
+        if ((CutAt)(place & 3) != at || position < (place >> 2))
+        {
+            return;
+        }
+
+        reader.Tag();
+        reader.Varint();
+        int cause = reader.Next();
+        throw Halt(cause, cause == StopCause.WallClock ? reader.Double() : 0);
+    }
+
+    /// <summary>
+    /// Called as host code is about to call into the engine. Such a call of a short function spends no fuel and makes no built-in
+    /// call, so a host that makes them in a loop would otherwise never meet a limit.
+    /// </summary>
+    internal void LookForHost()
+    {
+        if (_describingLimit > 0 || Observing > 0 || Diagnosing)
+        {
+            return;
+        }
+
+        if (Recorder is { Reader: { } reader })
+        {
+            ReplayCut(reader, CutAt.HostCall, 0);
+            return;
+        }
+
+        if (!Alarm.Rung)
+        {
+            return;
+        }
+
+        // A token that has fired ends the run here; the end of the host function records it.
+        if (FiredStop() is { } fired)
+        {
+            throw Halt(fired.Cause, fired.LimitMs);
+        }
+
+        // Lowered before the sources are read, as in Look.
+        Alarm.Lower();
+        int cause;
+        double ms = 0;
+        int request = Volatile.Read(ref _stopRequest);
+        if (request != 0)
+        {
+            cause = request == 2 ? StopCause.Terminate : StopCause.Interrupt;
+        }
+        else if (_cancel.IsCancellationRequested)
+        {
+            Alarm.Ring();
+            cause = StopCause.Cancel;
+        }
+        else
+        {
+            if (_deadline <= 0)
+            {
+                return;
+            }
+
+            double left = _deadline - PollClock();
+            if (left >= 0)
+            {
+                ArmLook(Math.Max(left, MinRearmMs));
+                return;
+            }
+
+            Alarm.Ring();
+            cause = StopCause.WallClock;
+            ms = _wallClockMs ?? Limits.WallClockMs;
+        }
+
+        NoteCut(CutAt.HostCall, 0, cause, ms);
+        throw Halt(cause, ms);
+    }
+}

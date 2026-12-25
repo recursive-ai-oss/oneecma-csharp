@@ -548,6 +548,8 @@ internal sealed partial class Agent
         long n = ++_stopChecks;
         if (Recorder is { Reader: { } reader })
         {
+            ReplayCut(reader, CutAt.Check, n - EntryChecks);
+
             // A replay is never asked to stop by a thread; it stops where the recording did.
             if (reader.Peek == LogTag.Stop)
             {
@@ -720,7 +722,8 @@ internal sealed partial class Agent
 
     // Throws when the deadline has passed (or will have, <aheadMs> from now). While a budget is open the engine can go on after such a
     // limit, so the log notes at which poll it fired and a replay fires at that poll.
-    private void CheckDeadline(double aheadMs = 0)
+    // numbered: a stop check was made just before, so a place in the log can name it.
+    private void CheckDeadline(double aheadMs = 0, bool numbered = true)
     {
         bool budgeted = _budgets is { Count: > 0 } && _describingLimit == 0;
         if (budgeted)
@@ -734,7 +737,8 @@ internal sealed partial class Agent
             }
         }
 
-        if (_deadline > 0 && PollClock() + aheadMs > _deadline)
+        // A replay that will be told where to end does not end by its own clock before it gets there.
+        if (_deadline > 0 && PollClock() + aheadMs > _deadline && Recorder?.CutAhead() != true)
         {
             double ms = _wallClockMs ?? Limits.WallClockMs;
             if (budgeted && Recorder is { Replaying: false } rec && rec.Log.IsReplayable)
@@ -742,6 +746,17 @@ internal sealed partial class Agent
                 rec.Log.Tag(LogTag.Deadline);
                 rec.Log.Varint((ulong)_deadlinePolls);
                 rec.Log.Double(ms);
+            }
+            else if (!budgeted)
+            {
+                if (numbered)
+                {
+                    NoteCut(CutAt.Check, _stopChecks - EntryChecks, StopCause.WallClock, ms);
+                }
+                else if (Recorder is { Replaying: false, Deferring: true } inHost)
+                {
+                    inHost.Log.MarkNotReplayable("a BigInt operation that could not end before the wall-clock limit was refused inside a host call");
+                }
             }
 
             throw WallClockLimit(ms);
@@ -768,6 +783,7 @@ internal sealed partial class Agent
         CheckStop();
         if (_cancel.IsCancellationRequested)
         {
+            NoteCut(CutAt.Check, _stopChecks - EntryChecks, StopCause.Cancel, 0);
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
         }
 
@@ -814,7 +830,7 @@ internal sealed partial class Agent
 
             if (steps > 65536)
             {
-                CheckDeadline(steps * MsPerStep);
+                CheckDeadline(steps * MsPerStep, numbered: false);
             }
         }
 
@@ -834,6 +850,7 @@ internal sealed partial class Agent
         CheckStop();
         if (_cancel.IsCancellationRequested)
         {
+            NoteCut(CutAt.Check, _stopChecks - EntryChecks, StopCause.Cancel, 0);
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
         }
 

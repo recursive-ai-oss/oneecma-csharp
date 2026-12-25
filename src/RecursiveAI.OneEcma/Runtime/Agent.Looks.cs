@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma;
 
@@ -70,6 +71,8 @@ internal sealed partial class Agent
                 throw kind == 0 ? WallClockLimit(reader.Double()) : Stopped(kind == 2);
             }
 
+            ReplayCut(reader, CutAt.Native, NativeCalls);
+
             return;
         }
 
@@ -90,6 +93,7 @@ internal sealed partial class Agent
         if (_cancel.IsCancellationRequested)
         {
             Alarm.Ring();
+            NoteCut(CutAt.Native, NativeCalls, StopCause.Cancel, 0);
             throw Limit(LimitKind.Cancelled, "Execution was cancelled");
         }
 
@@ -108,6 +112,10 @@ internal sealed partial class Agent
             if (_budgets is { Count: > 0 })
             {
                 LogNativeStop(0, ms);
+            }
+            else
+            {
+                NoteCut(CutAt.Native, NativeCalls, StopCause.WallClock, ms);
             }
 
             throw WallClockLimit(ms);

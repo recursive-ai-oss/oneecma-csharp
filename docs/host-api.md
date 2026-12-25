@@ -737,7 +737,13 @@ engine.DefineGlobalFunction("compile", 1, (_, args) =>
 - **Replay.** Reading the token is not recorded. A recorded run either replays to the same end or says that it cannot (`RecordLog.IsReplayable`), with the exception below.
   - A synchronous function ended by its token records one event at the end of the call (`HostStop`, see [record-log.md](record-log.md)). The replay performs what the function had done in the engine, ends with the same limit at that call and does not run the function, a platform member included.
   - The log is marked not replayable when the function had opened a budget, when a limit, a stop request or a cancellation cut short a call it made into the engine or a charge, and when a platform member runs after another one was ended by its token.
-  - **Exception: asynchronous work that `Interrupt()` or `Terminate()` ended does not replay.** When the event loop finds the request between entry calls (a task that watched the token, or any pending host work), the log is not marked, and the replay reports a divergence.
+  - Asynchronous work that `Interrupt()` or `Terminate()` ended replays too: a stop found by the event loop stands between entry calls in the log.
+
+## Limits and calls from host code
+
+A run's wall clock, cancellation, `Interrupt()` and `Terminate()` also end a host function that calls into the engine in a loop: `Call`, `Construct`, `Evaluate`, `Get` and `Set` look for them before they start, however little the script they run does. The call throws `JsLimitException`; let it pass. A function that catches it and goes on marks the record log not replayable, unless a budget is open. Work that does not call into the engine is not looked at: watch `StopToken`, or call `ChargeSteps`.
+
+A recorded run that ended this way replays to the same end (see *Limits met under a host call* in [record-log.md](record-log.md)). Tracing has a work budget of its own; replay a long run with `ReplayOptions.Trace` off.
 
 ## Stack for host functions
 
