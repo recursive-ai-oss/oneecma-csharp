@@ -99,6 +99,7 @@ internal static partial class RegExpBuiltins
             string replacement = functional
                 ? Ops.ToStr(Ops.Call(replaceValue, default, [Ops.Str(searchString), Num(position), Ops.Str(str)]))
                 : GetSubstitution(searchString, str, position, [], default, replStr);
+            CheckReplacedLength((long)str.Length - searchString.Length + replacement.Length);
             Agent.Current.Alloc(((long)str.Length + replacement.Length) * 2);
             return Ops.Str(string.Concat(str.AsSpan(0, position), replacement, str.AsSpan(position + searchString.Length)));
         });
@@ -146,6 +147,7 @@ internal static partial class RegExpBuiltins
                 string replacement = functional
                     ? Ops.ToStr(Ops.Call(replaceValue, default, [Ops.Str(searchString), Num(p), Ops.Str(str)]))
                     : GetSubstitution(searchString, str, p, [], default, replStr);
+                CheckReplacedLength((long)result.Length + (p - endOfLastMatch) + replacement.Length);
                 ag.Alloc(((long)(p - endOfLastMatch) + replacement.Length) * 2);
                 result.Append(str, endOfLastMatch, p - endOfLastMatch).Append(replacement);
                 endOfLastMatch = p + searchLength;
@@ -153,6 +155,7 @@ internal static partial class RegExpBuiltins
 
             if (endOfLastMatch < str.Length)
             {
+                CheckReplacedLength((long)result.Length + (str.Length - endOfLastMatch));
                 ag.Alloc((str.Length - endOfLastMatch) * 2L);
                 result.Append(str, endOfLastMatch, str.Length - endOfLastMatch);
             }
