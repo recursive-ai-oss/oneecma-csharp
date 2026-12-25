@@ -278,12 +278,44 @@ public sealed class InternalFaultTests
         Assert.True(engine.HasFaulted);
     }
 
-    // A member the decorator left to the interface's default would hide the host's own.
+    /// <summary>A host that only writes down which member was called.</summary>
+    public class Spy : System.Reflection.DispatchProxy
+    {
+        internal List<string> Calls { get; } = [];
+
+        /// <inheritdoc/>
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            Calls.Add(targetMethod!.Name);
+            System.Reflection.ParameterInfo[] parameters = targetMethod.GetParameters();
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                if (parameters[i].IsOut)
+                {
+                    args![i] = Activator.CreateInstance(parameters[i].ParameterType.GetElementType()!);
+                }
+            }
+
+            Type result = targetMethod.ReturnType;
+            return result.IsValueType && result != typeof(void) ? Activator.CreateInstance(result) : null;
+        }
+    }
+
+    // A member the decorator does not pass on would leave the host's own unused, without a word, when the interface has a default.
     [Fact]
     public void EveryMemberOfTheHostIsForwarded()
     {
-        System.Reflection.InterfaceMapping map = typeof(MarkingHost).GetInterfaceMap(typeof(IJsHost));
-        Assert.All(map.TargetMethods, m => Assert.Equal(typeof(MarkingHost), m.DeclaringType));
+        IJsHost spy = System.Reflection.DispatchProxy.Create<IJsHost, Spy>();
+        var marking = new MarkingHost(spy);
+        System.Reflection.MethodInfo[] members = typeof(IJsHost).GetMethods();
+
+        Assert.All(members, member =>
+        {
+            var calls = ((Spy)spy).Calls;
+            calls.Clear();
+            member.Invoke(marking, new object?[member.GetParameters().Length]);
+            Assert.Equal([member.Name], calls);
+        });
     }
 
     // The handler docs/host-api.md shows.

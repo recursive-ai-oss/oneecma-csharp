@@ -11,7 +11,7 @@ public partial class SourceGuardTests
     {
         ["Checking/ModuleChecker.Stmts.cs"] = 1,
         ["Checking/ModuleChecker.Types.cs"] = 2,
-        ["TypeScriptFaults.cs"] = 17,
+        ["TypeScriptFaults.cs"] = 18,
         ["TypeScriptRunner.cs"] = 4,
     };
 

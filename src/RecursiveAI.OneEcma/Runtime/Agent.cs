@@ -448,7 +448,7 @@ internal sealed partial class Agent
     internal long FuelRemaining => _fuelTotal + Fuel;
 
     /// <summary>The engine's own job queue; each job remembers the allocation count its slot was charged to.</summary>
-    internal readonly Queue<(Action Run, int AllocationBudget, Realm? Realm)> Jobs = new();
+    internal readonly Queue<(object Run, int AllocationBudget, Realm? Realm)> Jobs = new();
 
     /// <summary>Set when the host owns the job queue (<see cref="IJsJobQueueHost"/>): jobs go to it instead of <see cref="Jobs"/>.</summary>
     internal LoggedJobs? JobHost;
@@ -575,7 +575,7 @@ internal sealed partial class Agent
     /// <summary>Drops the jobs the engine's own queue still holds, as a browser does when it kills a runaway script; a host-owned queue is the host's to clear.</summary>
     internal void DropJobs()
     {
-        foreach ((Action _, int owner, Realm? _) in Jobs)
+        foreach ((object _, int owner, Realm? _) in Jobs)
         {
             Release(JobBytes, owner);
         }
@@ -591,6 +591,23 @@ internal sealed partial class Agent
         {
             Refill();
         }
+    }
+
+    /// <summary>
+    /// <paramref name="count"/> calls of <see cref="Tick"/> at once: the fuel runs out, and the clock is polled, exactly where they
+    /// would, in time proportional to the number of chunks and not to the count.
+    /// </summary>
+    internal void Ticks(long count)
+    {
+        // While a limit is being described a refill gives nothing, so a chunk may be overdrawn: then one unit goes at a time.
+        while (count > 0 && count > Fuel)
+        {
+            count -= Math.Max(Fuel, 0) + 1;
+            Fuel = 0;
+            Tick();
+        }
+
+        Fuel -= count;
     }
 
     internal void Charge(long units)
@@ -718,6 +735,12 @@ internal sealed partial class Agent
     {
         if (_describingLimit > 0)
         {
+            return;
+        }
+
+        if (UnnumberedPolls)
+        {
+            PollUnnumbered();
             return;
         }
 
@@ -1105,7 +1128,7 @@ internal sealed partial class Agent
     internal void EnqueueJob(Action job, Realm? jobRealm = null) => EnqueueCaptured(JobContextHook is null ? job : UnderJobContext(CaptureJobContext(), job), jobRealm);
 
     /// <summary>Queues a job that makes its own job context current, having captured it when its work was set up.</summary>
-    internal void EnqueueCaptured(Action job, Realm? jobRealm = null, bool cleanup = false)
+    internal void EnqueueCaptured(object job, Realm? jobRealm = null, bool cleanup = false)
     {
         // HTML runs no job whose realm belongs to a document that is not fully active; 9.5 leaves when (and so whether) a job runs to the host.
         if (jobRealm is { IsReleased: true })
@@ -1126,6 +1149,19 @@ internal sealed partial class Agent
         Host.JobEnqueued();
     }
 
+    /// <summary>Runs a queued job: a promise reaction, or an action.</summary>
+    internal static void RunQueued(object job)
+    {
+        if (job is PromiseJob reaction)
+        {
+            reaction.Run();
+        }
+        else
+        {
+            ((Action)job)();
+        }
+    }
+
     /// <summary>Runs queued jobs until the queue is empty (HostEnqueuePromiseJob consumer).</summary>
     internal void RunJobs()
     {
@@ -1142,10 +1178,10 @@ internal sealed partial class Agent
             {
                 // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
                 CheckStop();
-                (Action job, int owner, _) = Jobs.Dequeue();
+                (object job, int owner, _) = Jobs.Dequeue();
                 Release(JobBytes, owner); // the queue holds a job only until it runs
                 Tick();
-                job();
+                RunQueued(job);
                 _weak?.ClearKept();
             }
 

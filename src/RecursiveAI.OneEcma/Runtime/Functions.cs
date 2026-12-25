@@ -50,6 +50,17 @@ internal sealed class NativeFunction : JsFunction
         Slots[1] = JsValue.FromString(name);
     }
 
+    /// <summary>A nameless built-in whose two slots are shared until one of them is written (see <see cref="Realm.AnonymousFn"/>).</summary>
+    internal NativeFunction(Realm realm, NativeFn fn, JsValue[] shared)
+        : base(realm.FunctionShape(realm.FunctionPrototype, 0), shared, realm)
+    {
+        _fn = fn;
+        InitialName = string.Empty;
+    }
+
+    /// <summary>What a function the engine makes many of keeps for itself, instead of a delegate that closes over it.</summary>
+    internal object? State;
+
     /// <summary>True for %ThrowTypeError% (10.2.4), the accessor behind the restricted <c>caller</c> and <c>arguments</c> properties.</summary>
     internal bool IsThrowTypeError;
 
@@ -370,6 +381,17 @@ internal sealed class BoundFunction : JsFunction
     internal readonly JsValue BoundThis;
     internal readonly JsValue[] BoundArgs;
 
+    // What a call needs from the whole chain under this link, found once when the link is made: nothing about a bound function
+    // ever changes. A bound function of a bound function is then called in one step (10.4.1.1 applied again and again changes
+    // only the arguments and the this value, and nothing can observe the steps in between), however long the chain. Arguments are
+    // not copied from link to link, which would take memory with the square of the chain's length; instead the links that have
+    // any are chained to each other.
+    private readonly BoundFunction _innermost;
+    private readonly BoundFunction? _withArgs;
+    private readonly int _linksBelow;
+    private readonly int _boundCount;
+    private readonly bool _constructor;
+
     internal BoundFunction(Realm realm, JsObject target, JsValue boundThis, JsValue[] boundArgs, JsObject? proto)
         : base(Shape.RootFor(proto), realm)
     {
@@ -380,59 +402,88 @@ internal sealed class BoundFunction : JsFunction
         BoundArgs = boundArgs;
         // Kept, not asked of the target each time: the target may be bound too, any number of times over.
         _constructor = target.IsConstructor;
+        if (target is BoundFunction next)
+        {
+            _innermost = next._innermost;
+            _linksBelow = next._linksBelow + 1;
+            _boundCount = next._boundCount + boundArgs.Length;
+            _withArgs = boundArgs.Length > 0 ? this : next._withArgs;
+        }
+        else
+        {
+            _innermost = this;
+            _boundCount = boundArgs.Length;
+            _withArgs = boundArgs.Length > 0 ? this : null;
+        }
     }
-
-    private readonly bool _constructor;
 
     internal override bool IsConstructor => _constructor;
 
-    // A bound function of a bound function is called in one step (10.4.1.1 applied again and again changes only the arguments and
-    // the this value, and nothing can observe the steps in between), so a chain of them costs no stack. Every link is still work.
-    private JsObject Unwrap(ReadOnlySpan<JsValue> args, out JsValue[] all, out JsValue thisValue, ref JsObject? newTarget)
+    // The bound arguments of the whole chain, innermost first, then the caller's. The result may be the caller's own span or a
+    // link's array: callees only read their arguments.
+    private ReadOnlySpan<JsValue> Arguments(ReadOnlySpan<JsValue> args)
     {
-        int count = BoundArgs.Length + args.Length;
-        BoundFunction innermost = this;
-        while (innermost.Target is BoundFunction next)
+        if (_withArgs is not { } first)
         {
-            Agent.Current.Tick();
-            innermost = next;
-            count += next.BoundArgs.Length;
+            return args;
         }
 
-        all = count == 0 ? [] : new JsValue[count];
-        int at = count - args.Length;
+        if (args.IsEmpty && first.BoundArgs.Length == _boundCount)
+        {
+            return first.BoundArgs;
+        }
+
+        var all = new JsValue[_boundCount + args.Length];
+        int at = _boundCount;
         args.CopyTo(all.AsSpan(at));
-        for (BoundFunction link = this; ; link = (BoundFunction)link.Target)
+        for (BoundFunction? link = first; link is not null; link = (link.Target as BoundFunction)?._withArgs)
         {
             at -= link.BoundArgs.Length;
             link.BoundArgs.CopyTo(all, at);
-            if (ReferenceEquals(newTarget, link))
-            {
-                newTarget = link.Target;
-            }
-
-            if (ReferenceEquals(link, innermost))
-            {
-                break;
-            }
         }
 
-        thisValue = innermost.BoundThis;
-        return innermost.Target;
+        return all;
+    }
+
+    // Every link is still a step of work to the script, charged before anything else happens.
+    private void ChargeLinks()
+    {
+        if (_linksBelow != 0)
+        {
+            Agent.Current.Ticks(_linksBelow);
+        }
+    }
+
+    // 10.4.1.2 step 5, at every link in turn: a new.target that is one of the links from here down ends up as the innermost target.
+    private bool IsLinkFromHere(JsObject candidate)
+    {
+        if (candidate is not BoundFunction other || !ReferenceEquals(other._innermost, _innermost) || other._linksBelow > _linksBelow)
+        {
+            return false;
+        }
+
+        BoundFunction link = this;
+        for (int i = _linksBelow - other._linksBelow; i > 0; i--)
+        {
+            link = (BoundFunction)link.Target;
+        }
+
+        return ReferenceEquals(link, other);
     }
 
     internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
-        JsObject? none = null;
-        JsObject target = Unwrap(args, out JsValue[] all, out JsValue boundThis, ref none);
-        return target.Call(boundThis, all);
+        ChargeLinks();
+        BoundFunction innermost = _innermost;
+        return innermost.Target.Call(innermost.BoundThis, Arguments(args));
     }
 
     internal override JsValue Construct(ReadOnlySpan<JsValue> args, JsObject newTarget)
     {
-        JsObject? forwarded = newTarget;
-        JsObject target = Unwrap(args, out JsValue[] all, out _, ref forwarded);
-        return target.Construct(all, forwarded!);
+        ChargeLinks();
+        JsObject target = _innermost.Target;
+        ReadOnlySpan<JsValue> all = Arguments(args);
+        return target.Construct(all, IsLinkFromHere(newTarget) ? target : newTarget);
     }
 }
 

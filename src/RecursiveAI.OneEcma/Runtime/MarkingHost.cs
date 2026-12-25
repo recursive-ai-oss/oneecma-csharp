@@ -267,6 +267,18 @@ internal sealed class MarkingHost(IJsHost host) : IJsHost
         }
     }
 
+    public void CollectForWeakReferences()
+    {
+        try
+        {
+            host.CollectForWeakReferences();
+        }
+        catch (Exception e) when (Faults.NoteHost(e, nameof(IJsHost.CollectForWeakReferences)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
+
     public bool CanBlock
     {
         get

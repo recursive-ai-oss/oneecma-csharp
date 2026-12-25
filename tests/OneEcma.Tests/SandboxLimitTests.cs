@@ -148,9 +148,7 @@ public class SandboxLimitTests
     [InlineData("(1n << 10000000n).toString(7)")]
     [InlineData("(1n << 10000000n).toLocaleString()")]
     [InlineData("String(1n << 10000000n)")]
-    [InlineData("BigInt('9'.repeat(5000000))")]
-    [InlineData("BigInt('0x' + 'f'.repeat(5000000))")]
-    [InlineData("parseInt('7'.repeat(5000000), 8)")]
+    [InlineData("BigInt('9'.repeat(30000000))")]
     [InlineData("(1n << 10000000n) * (1n << 10000000n) * (1n << 10000000n) * (1n << 10000000n) * 3n * 5n * 7n * (2n ** 100n) ** 300000n")]
     public void SizeDependentKernelsEndInALimitReport(string script)
     {

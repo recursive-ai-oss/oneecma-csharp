@@ -105,6 +105,9 @@ public class DefaultHost : IJsHost
     }
 
     /// <inheritdoc/>
+    public virtual void CollectForWeakReferences() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
+
+    /// <inheritdoc/>
     public virtual void JobEnqueued()
     {
     }

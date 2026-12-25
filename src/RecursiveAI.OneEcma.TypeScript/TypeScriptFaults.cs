@@ -1,4 +1,5 @@
 using RecursiveAI.OneEcma.TypeScript.Checking;
+using RecursiveAI.OneEcma.TypeScript.Lowering;
 using RecursiveAI.OneEcma.TypeScript.Syntax;
 using RecursiveAI.OneEcma.TypeScript.Types;
 
@@ -30,6 +31,18 @@ internal static class TypeScriptFaults
         }
 
         return false;
+    }
+
+    internal static int? AskCallSite(CallSiteResolver sites, CheckedModule module, CallExpression call)
+    {
+        try
+        {
+            return sites(module, call);
+        }
+        catch (Exception e) when (Host(e, nameof(LoweringOptions.CallSites)))
+        {
+            throw; // the filter declines: never reached
+        }
     }
 
     internal static bool AskHasDefault(Func<MemberSymbol?, Expression, bool> hostStored, MemberSymbol? field, Expression initializer)
