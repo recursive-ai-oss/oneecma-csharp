@@ -756,7 +756,7 @@ internal static partial class Builtins
         var res = new List<string>(keys.Count);
         foreach (PropertyKey k in keys)
         {
-            if (k.Ref is string s && o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+            if (k.Ref is string s && o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
             {
                 res.Add(s);
             }

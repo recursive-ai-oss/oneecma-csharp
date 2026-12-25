@@ -346,7 +346,7 @@ internal static partial class Builtins
                 from.OwnKeys(keys);
                 foreach (PropertyKey k in keys)
                 {
-                    if (from.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+                    if (from.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
                     {
                         to.SetOrThrow(k, from.Get(k));
                     }
@@ -632,7 +632,7 @@ internal static partial class Builtins
             {
                 value = from.Slots[i];
             }
-            else if (from.GetOwnProperty(key, out PropertyDescriptor d) && d.Enumerable)
+            else if (from.PeekOwnProperty(key, out PropertyDescriptor d) && d.Enumerable)
             {
                 value = from.Get(key);
             }

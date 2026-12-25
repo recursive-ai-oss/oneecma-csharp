@@ -66,6 +66,30 @@ public class DeferredDataTests
     }
 
     [Theory]
+    [InlineData("Object.keys({ ...box }).join()", "first,last")]
+    [InlineData("Object.keys(Object.assign({}, box)).join()", "first,last")]
+    [InlineData("const { first, ...rest } = box; Object.keys(rest).join()", "last")]
+    [InlineData("JSON.stringify(box)", "{\"first\":1,\"last\":3}")]
+    [InlineData("JSON.stringify(structuredCopy(box))", "{\"first\":1,\"last\":3}")]
+    public void CopyingEnumerablePropertiesLeavesTheOthersUnmade(string script, string expected)
+    {
+        (ScriptEngine engine, Counter made) = Three(false, JsAttributes.Writable | JsAttributes.Configurable);
+        engine.DefineGlobalFunction("structuredCopy", 1, (_, a) => engine.Deserialize(engine.Serialize(a[0])));
+        Assert.Equal(expected, Run(engine, script));
+        Assert.Equal(0, made.Calls);
+    }
+
+    // The log numbers what a host function receives, and the objects in it; that is not a read.
+    [Fact]
+    public void PassingAnObjectToAHostFunctionMakesNothing()
+    {
+        (ScriptEngine engine, Counter made) = Three(false);
+        engine.DefineGlobalFunction("host", 1, (_, _) => default);
+        Run(engine, "host(box); host(globalThis); 1");
+        Assert.Equal(0, made.Calls);
+    }
+
+    [Theory]
     [InlineData("box.lazy", "L")]
     [InlineData("Lazy", "G")]
     [InlineData("typeof Lazy", "string")]

@@ -1822,7 +1822,7 @@ internal static partial class Vm
                 continue;
             }
 
-            if (from.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+            if (from.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
             {
                 target.CreateDataPropertyOrThrow(k, from.Get(k, JsValue.FromObject(from)));
             }

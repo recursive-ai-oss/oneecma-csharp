@@ -384,7 +384,7 @@ internal sealed class Recorder
 
         foreach (PropertyKey k in keys)
         {
-            if (!k.IsSymbol && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor && d.Enumerable)
+            if (!k.IsSymbol && !o.IsDeferred(k) && o.GetOwnProperty(k, out PropertyDescriptor d) && !d.IsAccessor && d.Enumerable)
             {
                 Register(d.Value, 1);
             }

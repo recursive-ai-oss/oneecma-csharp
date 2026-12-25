@@ -907,6 +907,8 @@ string `JsValue` as the key) defines a data property whose value `create(realm)`
 
 - Until then `in`, `hasOwnProperty`, key listings and their order, `defineProperty` of attributes alone and `freeze` see an ordinary data
   property and do not make the value. A write or `delete` that comes first means it is never made.
+- Spread, `Object.assign` and `JSON.stringify` make only the enumerable values, which they read. Through a `Proxy`, anything that asks
+  for a property's descriptor, `Object.keys` included, makes the value.
 - The value is made once. `create` may define interfaces (with `ExposeOnGlobal = false`), call `GetInterface` and `PrototypeFor`, and
   read other deferred properties. Reading its own property is a `TypeError`.
 - If `create` throws, the reader gets the error, the interfaces and deferred values made during the attempt are taken back, and the next
@@ -971,7 +973,8 @@ sealed class Dom
 ```
 
 - To wrap an instance: `Interface(realm, "Element").NewObject(element)`.
-- `PrototypeFor(newTarget)` falls back to the interface of `newTarget`'s realm only if that realm has built it, so call
+- **`PrototypeFor(newTarget)` does not build an interface in another realm.** If `newTarget` has no `prototype` object and comes from a
+  realm that has not built the interface, you get this realm's prototype, without an error. Call
   `Interface(realm.RealmOf(newTarget), "Element")` first.
 - `JsRealm.Get` is not available while a global factory runs. Define the interfaces the factory itself needs (the global's own chain)
   directly with `DefineInterface`, parents first; `Build` then finds them.
