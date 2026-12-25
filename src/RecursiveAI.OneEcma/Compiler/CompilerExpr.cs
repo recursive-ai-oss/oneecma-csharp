@@ -726,7 +726,21 @@ internal sealed partial class Compiler
                     JumpLabel end = NewLabel();
                     _chainEnd = end;
                     Delete(ch.Expression);
-                    Mark(end);
+                    if (end.Fixups is null)
+                    {
+                        Mark(end);
+                    }
+                    else
+                    {
+                        // 13.5.1.2: a chain that stopped early is no reference, so delete answers true, not the chain's undefined.
+                        JumpLabel done = NewLabel();
+                        Jump(Op.Jmp, done);
+                        Mark(end);
+                        Emit(Op.Pop);
+                        Emit(Op.PushTrue);
+                        Mark(done);
+                    }
+
                     _chainEnd = saved;
                     return;
                 }
