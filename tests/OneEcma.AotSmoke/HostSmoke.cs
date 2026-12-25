@@ -15,8 +15,8 @@ public enum Mode
 public record Job(string Name, int Cost, Mode Mode = Mode.Fast);
 
 /// <summary>A by-reference service with an async method, a callback and a property.</summary>
-[JsExport]
-public class Scheduler
+[JsExport(HoldsWrappers = true)]
+public partial class Scheduler
 {
     public int Done { get; set; }
 

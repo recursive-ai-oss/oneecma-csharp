@@ -94,7 +94,15 @@ public sealed partial class JsRealm
         }
         else if (!_realm.IsReleased)
         {
-            (_wrapperTable ??= new()).AddOrUpdate(target, wrapper);
+            // An object that holds its wrappers is not entered in the table: an entry there is what a chain is made of.
+            if (target is IJsWrapperHolder holder)
+            {
+                (_holdings ??= new()).Hold(holder, wrapper);
+            }
+            else
+            {
+                (_wrapperTable ??= new()).AddOrUpdate(target, wrapper);
+            }
         }
     }
 
@@ -145,6 +153,19 @@ public sealed partial class JsRealm
         "A platform object for the .NET type " + type.FullName + " cannot be left unremembered in a realm where " + installed.FullName
         + " is installed: JsRealm.Wrap would make a second object for the same target. Create it with remember: true, or do not install the type.");
 
+    // The wrapper this realm remembers for the target, from the object itself or from the table.
+    private bool TryFindWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
+    {
+        if (target is IJsWrapperHolder holder)
+        {
+            wrapper = _holdings?.Find(holder);
+            return wrapper is not null;
+        }
+
+        wrapper = null;
+        return _wrapperTable is not null && _wrapperTable.TryGetValue(target, out wrapper);
+    }
+
     // ---- interfaces ----------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -184,13 +205,7 @@ public sealed partial class JsRealm
     public bool TryGetWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
     {
         ArgumentNullException.ThrowIfNull(target);
-        if (_wrapperTable is null)
-        {
-            wrapper = null;
-            return false;
-        }
-
-        return _wrapperTable.TryGetValue(target, out wrapper);
+        return TryFindWrapper(target, out wrapper);
     }
 
     /// <summary>
@@ -206,7 +221,7 @@ public sealed partial class JsRealm
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(create);
-        return _wrapperTable is not null && _wrapperTable.TryGetValue(target, out JsHostObject? w) ? w : create();
+        return TryFindWrapper(target, out JsHostObject? w) ? w : create();
     }
 
     /// <summary>Whether the value is a constructor (has [[Construct]]), as <c>customElements.define</c> and similar checks need.</summary>

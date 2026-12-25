@@ -117,6 +117,11 @@ public sealed class HostBindingGenerator : IIncrementalGenerator
             Bad("it is nested in a type that is not at least internal, so generated code cannot see it", "make the type and its containers internal or public");
         }
 
+        if (export.HoldsWrappers && (export.IsValue || type.TypeKind != TypeKind.Class || type.IsStatic || !BindingEmitter.CanDeclareSlot(type)))
+        {
+            diags.Add(Diagnostic.Create(Descriptors.CannotHoldWrappers, loc ?? Location.None, typeName, "only a class exported by reference, partial and not generic like every type it is nested in, can get the field", "declare it and its containing types partial and export it by reference"));
+        }
+
         if (type.TypeKind == TypeKind.Enum)
         {
             // Enums are always strings in script; the kind option does not apply.

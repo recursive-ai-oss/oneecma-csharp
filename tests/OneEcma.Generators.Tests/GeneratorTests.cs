@@ -193,6 +193,13 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public void OE1009HoldsWrappersNeedsAPartialClass()
+    {
+        GeneratorHarness.Result r = Run("[JsExport(HoldsWrappers = true)] public class A; [JsExport(HoldsWrappers = true)] public partial record B(int X); public partial class Box<T> { [JsExport(HoldsWrappers = true)] public partial class C; }");
+        Assert.Equal(3, r.Ids.Count(i => i == "OE1009"));
+    }
+
+    [Fact]
     public void ErrorsDoNotProduceBindingsForThatType()
     {
         GeneratorHarness.Result r = Run("[JsExport] public class Bad { public object A() => 1; } [JsExport] public class Good { public int A() => 1; }");
@@ -206,7 +213,7 @@ public sealed class GeneratorTests
     public void EveryDescriptorIsDocumentedInTheReleaseFile()
     {
         string notes = File.ReadAllText(Path.Combine(RepoPaths.Root, "src", "RecursiveAI.OneEcma.Generators", "AnalyzerReleases.Unshipped.md"));
-        for (int i = 1; i <= 8; i++)
+        for (int i = 1; i <= 9; i++)
         {
             Assert.Contains("OE100" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), notes, StringComparison.Ordinal);
         }

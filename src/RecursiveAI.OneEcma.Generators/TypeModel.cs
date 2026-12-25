@@ -33,12 +33,13 @@ internal enum TK
 /// <summary>What <c>[JsExport]</c> says about a type.</summary>
 internal sealed class ExportInfo
 {
-    internal ExportInfo(INamedTypeSymbol type, string jsName, bool isValue, bool rejectUnknown)
+    internal ExportInfo(INamedTypeSymbol type, string jsName, bool isValue, bool rejectUnknown, bool holdsWrappers)
     {
         Type = type;
         JsName = jsName;
         IsValue = isValue;
         RejectUnknown = rejectUnknown;
+        HoldsWrappers = holdsWrappers;
     }
 
     internal INamedTypeSymbol Type { get; }
@@ -48,6 +49,8 @@ internal sealed class ExportInfo
     internal bool IsValue { get; }
 
     internal bool RejectUnknown { get; }
+
+    internal bool HoldsWrappers { get; }
 
     /// <summary>The generated binding class, fully qualified with <c>global::</c>.</summary>
     internal string Binding => BindingNameOf(Type, true);
@@ -338,6 +341,7 @@ internal sealed class Classifier
         string? name = null;
         int kind = 0;
         bool reject = false;
+        bool holds = false;
         foreach (KeyValuePair<string, TypedConstant> kv in a.NamedArguments)
         {
             switch (kv.Key)
@@ -345,10 +349,11 @@ internal sealed class Classifier
                 case "Name": name = kv.Value.Value as string; break;
                 case "Kind": kind = kv.Value.Value is int k ? k : 0; break;
                 case "RejectUnknownProperties": reject = kv.Value.Value is true; break;
+                case "HoldsWrappers": holds = kv.Value.Value is true; break;
             }
         }
 
         bool isValue = kind == 2 || (kind == 0 && (type.IsRecord || type.TypeKind == TypeKind.Struct));
-        return new ExportInfo(type, string.IsNullOrEmpty(name) ? type.Name : name!, isValue, reject);
+        return new ExportInfo(type, string.IsNullOrEmpty(name) ? type.Name : name!, isValue, reject, holds);
     }
 }

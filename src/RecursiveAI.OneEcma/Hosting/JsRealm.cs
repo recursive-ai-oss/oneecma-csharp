@@ -150,11 +150,26 @@ public sealed partial class JsRealm
     // is not cleared keeps this realm, and its engine, as long as any object wrapped in it.
     private ConditionalWeakTable<object, JsHostObject>? _wrapperTable;
 
+    // The wrappers of objects that hold their own, which are not in the table. Nothing else refers to this: see RealmHoldings.
+    private RealmHoldings? _holdings;
+
     /// <summary>Drops the table of wrappers. The wrappers themselves stay as they are.</summary>
     internal void ForgetWrappers()
     {
-        _wrapperTable?.Clear();
-        _wrapperTable = null;
+        _holdings?.DropAll();
+        _holdings = null;
+        if (_wrapperTable is not null)
+        {
+            // Removing lets go of an entry at once. Clear alone leaves the entries to the table's finalizer, and until that has run a chain of
+            // them stalls the collector as if they were still remembered.
+            foreach (KeyValuePair<object, JsHostObject> entry in _wrapperTable)
+            {
+                _wrapperTable.Remove(entry.Key);
+            }
+
+            _wrapperTable.Clear();
+            _wrapperTable = null;
+        }
     }
 
     internal JsRealm(ScriptEngine engine, Realm realm, int index)
@@ -846,7 +861,7 @@ public sealed partial class JsRealm
             return JsValue.Null;
         }
 
-        if (_wrapperTable is not null && _wrapperTable.TryGetValue(target, out JsHostObject? existing))
+        if (TryFindWrapper(target, out JsHostObject? existing))
         {
             return JsValue.FromObject(existing);
         }

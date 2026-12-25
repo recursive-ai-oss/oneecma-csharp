@@ -46,4 +46,9 @@ internal static class Descriptors
         "OE1008", "Export kind does not fit the type",
         "'{0}' cannot use JsExportKind.{1}: {2}. Fix: {3}.",
         Category, DiagnosticSeverity.Error, true);
+
+    internal static readonly DiagnosticDescriptor CannotHoldWrappers = new(
+        "OE1009", "Type cannot hold its wrappers",
+        "'{0}' cannot use HoldsWrappers: {1}. Fix: {2}, or remove HoldsWrappers.",
+        Category, DiagnosticSeverity.Error, true);
 }

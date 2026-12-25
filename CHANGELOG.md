@@ -17,6 +17,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Replays under a host job queue keep the functions `Configure` defined.** They were replaced by stand-ins, so a run that needed one to run again diverged.
 - **A replay says when tracing ran out of budget.** `ReplayResult.TraceBudgetExceeded` tells it from a divergence; replay with `ReplayOptions.Trace` off.
 - **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
+- **.NET objects can hold their own wrappers**, which closes the stall through host objects for those that do. A script could link wrapped
+  objects into a long chain through references between the .NET objects, and the .NET collector then stopped every thread for seconds
+  (6,000 links) or much longer, whatever the engine limits. This is opt-in: set `[JsExport(HoldsWrappers = true)]` on a `partial` class,
+  or implement `IJsWrapperHolder`. Do not use it on objects that get copied (a record's `with`, `MemberwiseClone`): a copy keeps the
+  original's wrappers and their engine in memory until it is wrapped or collected. Objects without it behave as before.
 
 ### Changed
 
@@ -64,6 +69,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
+  that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
+  of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.
 - **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
 - A logical assignment to a computed `super` property (`super[k] ||= v`, `&&=`, `??=`) that did not assign left a value behind, so that using the result, as in `[super[k] ||= v]`, was an internal error.
 - **Corrected where the test262 `staging` tests and Node showed a difference from ECMA-262:** `(eval)(x)` is a direct eval; a shorthand initializer in a subscripted literal (`[{a = 0}.x] = []`) and a call with a default in a destructuring pattern are SyntaxErrors; `delete a?.b` is `true` when the chain stops early; a computed class field names its anonymous function or class; `new Function` no longer binds `anonymous` inside the function; class heritage and computed keys are strict code inside a sloppy function; `super(...)` takes the parent constructor before its arguments run; the legacy `caller` property looks past `eval` code; and the legacy static properties of `RegExp` start as the empty string instead of throwing.

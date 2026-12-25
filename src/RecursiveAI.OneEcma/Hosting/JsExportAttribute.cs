@@ -33,6 +33,15 @@ public sealed class JsExportAttribute : Attribute
     /// instead of the property being ignored. Default false.
     /// </summary>
     public bool RejectUnknownProperties { get; set; }
+
+    /// <summary>
+    /// For a <c>partial</c> class exported by reference: the generator makes it an <see cref="IJsWrapperHolder"/>, which keeps a script
+    /// from stalling the .NET collector with a long chain of such objects. Derived classes share it. Default false, because a shallow
+    /// copy of such an object (a record's <c>with</c>, <c>MemberwiseClone</c>) keeps the original's wrappers, and their engine, in memory
+    /// until the copy is wrapped or collected: see <see cref="IJsWrapperHolder"/>. The class and its containing types must be
+    /// <c>partial</c> and not generic, or the build fails (OE1009). Ignored on members.
+    /// </summary>
+    public bool HoldsWrappers { get; set; }
 }
 
 /// <summary>Leaves a public member out of an exported type.</summary>

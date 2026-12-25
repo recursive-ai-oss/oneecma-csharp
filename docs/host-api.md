@@ -117,6 +117,36 @@ An engine is collected like any other object once the host lets go of it, with o
 many engines, say), call `engine.ReleaseWrappers()` before dropping it, also on a `ReplayResult.Engine` whose setup wraps them. Wrappers
 already made keep working; from then on `Wrap` returns a new object on every call, and a run that wraps one afterwards cannot be replayed.
 
+### Objects that hold their wrappers
+
+The engine finds the wrapper of a .NET object in a weak table. When the .NET objects refer to one another (a list object that refers to
+its element), a script can link their wrappers into a long chain of such table entries: each wrapper refers to the list of the next
+element, and only that list refers to the element. The .NET collector takes quadratic time over such a chain, with every thread stopped,
+and no engine limit can intervene: from 6,000 links a full collection takes many seconds.
+
+An object that implements `IJsWrapperHolder` holds its wrappers itself, by an ordinary reference, instead of having a table entry, and
+such a chain costs no more than any other object graph:
+
+```csharp
+private JsWrapperSlot _wrappers;
+ref JsWrapperSlot IJsWrapperHolder.WrapperSlot => ref _wrappers;
+```
+
+For a class exported by reference, `[JsExport(HoldsWrappers = true)]` makes the generator write both lines; the class and the types
+it is nested in must be `partial` and not generic (OE1009 says so otherwise). One field serves a class and everything derived from it.
+
+**It is off by default because of copies.** A shallow copy of an object (a record's `with`, `MemberwiseClone`, a cloning library that
+copies fields) copies the field. The copy then keeps the original's wrappers, and with them their realm and engine and everything
+script reached from them, in memory until the copy is wrapped itself or is collected. Turn it on for objects that are not copied, or
+call `engine.ReleaseWrappers()` before dropping an engine whose wrapped objects may have been copied. The field takes no part in a
+record's equality.
+
+Not covered: classes without it, generic classes and classes nested in them, objects seen through an exported interface, and objects
+of types you cannot change (framework and third-party types passed to `NewHostObject`).
+
+Without copies, wrappers, their identity per realm, `ReleaseRealm`, `ReleaseWrappers` and what keeps an engine in memory are the same
+with and without the interface. One object may be shared by engines on several threads.
+
 ## When the time zone or locale changes
 
 The engine reads `IJsHost.TimeZoneId` and `IJsHost.DefaultLocale` when script first needs them and keeps the answers, so
@@ -609,6 +639,7 @@ JsValue ns = engine.EvaluateModule("app.js");
 every exported type of the assembly). `realm.Wrap(obj)` returns the script object for a .NET object: the same object each time, with the
 members the type exports on its prototype. Only exported members exist in script; `Wrap` of an object whose class was not installed throws
 `InvalidOperationException` that says what to install. `NewHostObject(target, prototype)` is the primitive underneath.
+For classes that untrusted script can link together, see "Objects that hold their wrappers".
 
 ## Errors across the boundary
 

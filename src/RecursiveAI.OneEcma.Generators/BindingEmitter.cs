@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace RecursiveAI.OneEcma.Generators;
@@ -926,8 +927,85 @@ internal sealed class BindingEmitter
             return EmitValue();
         }
 
-        return EmitReference();
+        return EmitReference() + WrapperSlot();
     }
+
+    // A class that asks to hold its own wrappers (IJsWrapperHolder) gets a second part that declares the field.
+    private string WrapperSlot()
+    {
+        if (!_export.HoldsWrappers || !CanDeclareSlot(_type))
+        {
+            return string.Empty;
+        }
+
+        // One field serves a class and everything derived from it, so the topmost class that can have it gets it.
+        for (INamedTypeSymbol? b = _type.BaseType; b is not null; b = b.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(b.ContainingAssembly, _type.ContainingAssembly) && CanDeclareSlot(b) && Classifier.GetExport(b) is { IsValue: false, HoldsWrappers: true })
+            {
+                return string.Empty;
+            }
+        }
+
+        // Already there, written by hand or generated in the assembly of a base class.
+        if (_type.AllInterfaces.Any(i => i.ToDisplayString() == "RecursiveAI.OneEcma.IJsWrapperHolder"))
+        {
+            return string.Empty;
+        }
+
+        var open = new StringBuilder();
+        var close = new StringBuilder();
+        for (INamedTypeSymbol? outer = _type.ContainingType; outer is not null; outer = outer.ContainingType)
+        {
+            open.Insert(0, "partial " + Keyword(outer) + " @" + outer.Name + "\n{\n");
+            close.Append("}\n");
+        }
+
+        var sb = new StringBuilder("\n");
+        string? ns = _type.ContainingNamespace is { IsGlobalNamespace: false } n ? n.ToDisplayString() : null;
+        if (ns is not null)
+        {
+            sb.Append("namespace ").Append(ns).Append("\n{\n");
+        }
+
+        sb.Append(open).Append("partial ").Append(Keyword(_type)).Append(" @").Append(_type.Name).Append(" : global::RecursiveAI.OneEcma.IJsWrapperHolder\n{\n");
+        sb.Append("    [global::System.NonSerialized]\n    private global::RecursiveAI.OneEcma.JsWrapperSlot __jsWrapperSlot;\n\n");
+        sb.Append("    ref global::RecursiveAI.OneEcma.JsWrapperSlot global::RecursiveAI.OneEcma.IJsWrapperHolder.WrapperSlot => ref __jsWrapperSlot;\n}\n");
+        sb.Append(close);
+        if (ns is not null)
+        {
+            sb.Append("}\n");
+        }
+
+        return sb.ToString();
+    }
+
+    // A part can be added only to a partial class whose containing types are partial too. A generic container would need its type
+    // parameters repeated; such a class is left as it is.
+    internal static bool CanDeclareSlot(INamedTypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Class || type.IsStatic)
+        {
+            return false;
+        }
+
+        for (INamedTypeSymbol? t = type; t is not null; t = t.ContainingType)
+        {
+            if (t.Arity > 0 || !t.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string Keyword(INamedTypeSymbol type) => type.TypeKind switch
+    {
+        TypeKind.Struct => type.IsRecord ? "record struct" : "struct",
+        TypeKind.Interface => "interface",
+        _ => type.IsRecord ? "record" : "class",
+    };
 
     private string Header(string kind)
     {

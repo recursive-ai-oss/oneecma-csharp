@@ -252,7 +252,13 @@ if (runner.ToDisplayString(intlJs) != "1.234,50\u00A0\u20AC|1 Jan 1970|en-Latn-U
 // Host bindings: an exported service called from script, with a callback, a promise and boundary errors.
 var hostEngine = new ScriptEngine();
 RecursiveAI.OneEcma.AotSmoke.JsExports.InstallAll(hostEngine.MainRealm);
-hostEngine.MainRealm.DefineData(hostEngine.Global, "scheduler", hostEngine.MainRealm.Wrap(new RecursiveAI.OneEcma.AotSmoke.Scheduler()));
+var smokeScheduler = new RecursiveAI.OneEcma.AotSmoke.Scheduler();
+if (smokeScheduler is not IJsWrapperHolder)
+{
+    throw new InvalidOperationException("the generator gave a class that asks for it no field for its wrappers");
+}
+
+hostEngine.MainRealm.DefineData(hostEngine.Global, "scheduler", hostEngine.MainRealm.Wrap(smokeScheduler));
 JsValue hosted = await hostEngine.EvaluateAsync(
     "(async () => { const planned = scheduler.plan({ name: 'build', cost: 4, mode: 'slow' });\n" +
     "const n = await scheduler.runAsync(job => job.cost, planned);\n" +

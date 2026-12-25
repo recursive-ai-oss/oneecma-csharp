@@ -120,6 +120,7 @@ All are errors with a fix in the message.
 | OE1006 | a by-value type cannot be built from a script object | add a parameterless constructor, or one whose parameters are named like its properties |
 | OE1007 | a `Name` is not an identifier | letters, digits, `_`, `$`, not starting with a digit |
 | OE1008 | `Kind` does not fit the type (a by-reference struct; a by-value interface, static or abstract class) | change `Kind` or the type |
+| OE1009 | `HoldsWrappers` on a type that cannot get the field | declare it and its containing types `partial`, export it by reference, or remove `HoldsWrappers` |
 
 A type with errors produces no binding and is left out of `JsExports.InstallAll`; the other types still generate.
 
@@ -129,6 +130,9 @@ For each exported type `T` the generator writes `TJsBinding` (same namespace; `i
 `JsExports.g.cs` with `InstallAll(JsRealm)` and `Names` in the project's root namespace. By-value types also get `TryFromJs`/`ToJs`. The code is plain C# over the public
 types in `host-api.md`; read it by building with `EmitCompilerGeneratedFiles=true`. Output order is deterministic. `tests/OneEcma.Generators.Tests/Snapshots` holds the
 expected text for five shapes.
+
+With `[JsExport(HoldsWrappers = true)]` the binding file also declares a part of the class that implements `IJsWrapperHolder` with a
+private field, unless a base class already does or will. Off by default; see "Objects that hold their wrappers" in `host-api.md`.
 
 ## JSON-Schema tools
 

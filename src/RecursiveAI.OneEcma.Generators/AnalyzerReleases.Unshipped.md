@@ -10,3 +10,4 @@ OE1005 | RecursiveAI.OneEcma.HostBinding | Error | Two members have the same scr
 OE1006 | RecursiveAI.OneEcma.HostBinding | Error | By-value type cannot be built from script
 OE1007 | RecursiveAI.OneEcma.HostBinding | Error | Script name is not an identifier
 OE1008 | RecursiveAI.OneEcma.HostBinding | Error | Export kind does not fit the type
+OE1009 | RecursiveAI.OneEcma.HostBinding | Error | Type cannot hold its wrappers
