@@ -34,7 +34,7 @@ internal sealed partial class TypeStore
         }
         else if (_relEntry >= RelationNestingLimit)
         {
-            throw new RelationBudgetException("a constraint", "the next one it leads to");
+            throw RelationBudgetException.Nested(RelationNestingLimit);
         }
 
         _relEntry++;
@@ -1139,7 +1139,13 @@ internal sealed class RelationBudgetException : InvalidOperationException
 {
     /// <summary>Creates the exception with its message.</summary>
     public RelationBudgetException(string source, string target)
-        : base($"relating type '{Trim(source)}' to type '{Trim(target)}' took more than {TypeStore.RelationStepLimit:N0} steps") { }
+        : base($"These types are too large or too alike to compare: relating type '{Trim(source)}' to type '{Trim(target)}' took more than {TypeStore.RelationStepLimit:N0} steps. Give the value a simpler or explicit type (an annotation or a narrower cast) so the typechecker does not need to relate them.") { }
+
+    private RelationBudgetException(string message)
+        : base(message) { }
+
+    public static RelationBudgetException Nested(int limit) => new(
+        $"Comparing these types was given up after {limit} comparisons of type parameter constraints, each started inside the one before. A constraint probably leads back to itself, as in a method whose type parameter is constrained by the type that declares it. Write that constraint without naming the declaring type.");
 
     private static string Trim(string x) => x.Length > 60 ? x[..57] + "..." : x;
 }

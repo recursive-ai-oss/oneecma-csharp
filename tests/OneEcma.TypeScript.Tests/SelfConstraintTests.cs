@@ -9,6 +9,7 @@ public class SelfConstraintTests
     [InlineData("class C<T extends C<T> = any> { up?: T; down: T[] = []; } class D extends C<D> { d = 1 }\nconst d: number = new D().down[0].up!.d; const c: C = new D();")]
     [InlineData("interface A<T extends B<any> = any> { b?: T } interface B<T extends A<any> = any> { a?: T }\nconst a: A = { b: { a: {} } };")]
     [InlineData("interface Cm<T extends Cm<T>> { cmp(o: T): number } class V implements Cm<V> { cmp(o: V) { return 0 } } let c: Cm<V>;")]
+    [InlineData("interface N<T extends N<T>> { v?: T } interface E extends N<E> { e: 1 } let a: N<E>; let b: N<{ v?: any }>; let c: N<any>; let d: N<never>;")]
     [InlineData("type T<U extends T<any> = any> = { k?: U }; const t: T<T> = { k: {} };")]
     [InlineData("interface W { w?: number } interface M<T extends W> { next?: T } interface F extends W, M<F> { z: 1 }\ndeclare const g: F; const z: 1 = g.next!.next!.z;")]
     public void Is_accepted(string source) => C.Clean(source);
@@ -24,6 +25,8 @@ public class SelfConstraintTests
     [InlineData("class L<T extends L<T>['a'] = any> { a!: T }", "TS2313", 1)]
     [InlineData("interface L<T extends L<T>['a'] = any> { a: T }", "TS2313", 1)]
     [InlineData("function f<T extends U, U extends T>(a: T) { }", "TS2313", 1)]
+    [InlineData("interface N<T extends N<T>> { v?: T }\nlet b: N<string>;", "TS2559", 2)]
+    [InlineData("interface I<T extends I<I<T>> = any> { p?: T }\nlet x: I<number>;", "TS2559", 2)]
     public void What_does_not_satisfy_such_a_constraint_is_reported(string source, string code, int line) => C.Fails(source, code, line);
 
     [Theory]
