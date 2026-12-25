@@ -104,6 +104,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **After a class with a `static {}` block, a `return` out of a `for`...`of` loop around the class did not close the loop's iterator**, in every version from 1.0.0 to 1.6.0: `return()` was not called, without an error. Where a second loop stood between the class and the `return`, 1.4.0 to 1.6.0 threw `TypeError: Cannot read properties of undefined (reading 'return')` and 1.2.0 and 1.3.0 ended with an internal error. A recording made earlier of a run this changes replays with the corrected behaviour, or reports a divergence where that differs from what was recorded.
 - **A released realm could still stall the process for a while.** After `ReleaseRealm` or `ReleaseWrappers`, a chain of wrapped objects
   that script had built kept every full collection slow (about 11 seconds each at 6,000 links) until .NET had finalized the realm's table
   of wrappers. Releasing now ends that at once, for every host that releases a realm, with or without `HoldsWrappers`.

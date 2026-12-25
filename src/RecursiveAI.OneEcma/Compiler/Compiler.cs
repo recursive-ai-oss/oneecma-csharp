@@ -386,9 +386,9 @@ internal sealed partial class Compiler
             case Op.Shl: case Op.Shr: case Op.UShr: case Op.Eq: case Op.Ne: case Op.StrictEq: case Op.StrictNe: case Op.Lt: case Op.Le: case Op.Gt: case Op.Ge:
             case Op.In: case Op.InstanceOf: case Op.GetElem: case Op.ArgsElem: case Op.DeleteElem: case Op.TemplateConcat: case Op.SetProp: case Op.PrivateGet: case Op.PrivateIn:
             case Op.SetSuperElem: case Op.SetSuperElemStrict: case Op.JmpIfFalseKeep: case Op.JmpIfTrueKeep: case Op.JmpIfNotNullishKeep: case Op.JmpIfNotUndefKeep:
-            case Op.NewSpread: case Op.ObjectRest: case Op.RunStaticBlock:
+            case Op.NewSpread: case Op.ObjectRest:
                 return -1;
-            case Op.SetElem: case Op.DefineFieldComputed: case Op.CallSpread: case Op.CallEvalSpread: case Op.PrivateSet: case Op.JmpIfStrictEq:
+            case Op.RunStaticBlock: case Op.SetElem: case Op.DefineFieldComputed: case Op.CallSpread: case Op.CallEvalSpread: case Op.PrivateSet: case Op.JmpIfStrictEq:
                 return -2;
             case Op.DefineClassField: case Op.AddPrivateMethod:
                 return -3;
