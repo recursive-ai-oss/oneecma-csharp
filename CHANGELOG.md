@@ -15,6 +15,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
+- **Functions with default parameter values are faster.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
 - Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
