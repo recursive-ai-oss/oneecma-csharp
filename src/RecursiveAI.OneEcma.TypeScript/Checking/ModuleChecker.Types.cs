@@ -125,7 +125,7 @@ internal sealed partial class ModuleChecker
             case TypePredicate pr:
                 return Store.Boolean;
             case ImportType it:
-                return Unsupported("`import(\"...\")` types", it);
+                return ResolveImportType(it);
             case InferType inf:
                 {
                     // declared by the conditional type whose `extends` clause it is in
@@ -308,23 +308,27 @@ internal sealed partial class ModuleChecker
                 return Store.Error;
             }
 
-            var t = sym.GetValueType() ?? Store.Error;
-            for (int i = 1; i < parts.Length; i++)
-            {
-                var p = Store.FindProperty(t, parts[i]);
-                if (p is null)
-                {
-                    Err("TS2339", $"Property '{parts[i]}' does not exist on type '{t}'.", qn);
-                    return Store.Error;
-                }
-
-                t = p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
-            }
-
-            return t;
+            return PropertyPath(sym.GetValueType() ?? Store.Error, parts, 1, qn);
         }
 
         return Store.Error;
+    }
+
+    private TypeSymbol PropertyPath(TypeSymbol t, string[] parts, int from, Node at)
+    {
+        for (int i = from; i < parts.Length; i++)
+        {
+            var p = Store.FindProperty(t, parts[i]);
+            if (p is null)
+            {
+                Err("TS2339", $"Property '{parts[i]}' does not exist on type '{t}'.", at);
+                return Store.Error;
+            }
+
+            t = p.IsOptional ? Store.Union(p.Type, Store.Undefined) : p.Type;
+        }
+
+        return t;
     }
 
     /// <summary><c>typeof this.a.b</c>: what reading it here would give, narrowing included.</summary>
@@ -419,6 +423,11 @@ internal sealed partial class ModuleChecker
             }
         }
 
+        return ReferenceTo(sym, r);
+    }
+
+    private TypeSymbol ReferenceTo(Sym sym, TypeReferenceType r)
+    {
         var target = sym.Resolved();
         if (target.Alias is { } alias)
         {
@@ -454,6 +463,82 @@ internal sealed partial class ModuleChecker
 
         var args = Deferred(() => ResolveTypeArguments(tps, r.TypeArguments, r.NameText, r));
         return Store.Reference(declType, args);
+    }
+
+    /// <summary><c>import("m").A.B&lt;T&gt;</c> and <c>typeof import("m").a.b</c>: names looked up among what the module exports.</summary>
+    private TypeSymbol ResolveImportType(ImportType it)
+    {
+        if (Session.LoadFrom(Path, it.Argument) is not { } module)
+        {
+            Err("TS2307", $"Cannot find module '{it.Argument}' or its corresponding type declarations.", it);
+            return Store.Error;
+        }
+
+        if (module.IsUntyped)
+        {
+            return Store.Any;
+        }
+
+        string[] parts = it.Qualifier switch
+        {
+            Identifier one => [one.Name],
+            QualifiedName more => more.FullName.Split('.'),
+            _ => [],
+        };
+        if (parts.Length == 0 && it.IsTypeOf)
+        {
+            return ModuleNamespaceType(module);
+        }
+
+        // without a name it is what `export =` gives
+        var sym = module.ResolveExport(parts.Length == 0 ? "export=" : parts[0]);
+        for (int i = 1; sym is not null && i < parts.Length; i++)
+        {
+            var left = sym.Resolved();
+            if (it.IsTypeOf && left.HasValueFacet)
+            {
+                return PropertyPath(left.GetValueType() ?? Store.Error, parts, i, it);
+            }
+
+            if (i == parts.Length - 1 && left.HasType && left.GetDeclaredType() is { Kind: TypeKind.Enum } en
+                && en.Types.FirstOrDefault(m => m.Name == parts[i]) is { } member)
+            {
+                return member;
+            }
+
+            sym = left.Namespace is { } space
+                ? space.Exports.GetValueOrDefault(parts[i])
+                : left.NamespaceModule?.Invoke()?.ResolveExport(parts[i]);
+        }
+
+        if (sym is null)
+        {
+            if (parts.Length == 0)
+            {
+                Err("TS1340", $"Module '{it.Argument}' does not refer to a type, but is used as a type here. Did you mean 'typeof import('{it.Argument}')'?", it);
+            }
+            else
+            {
+                Err("TS2694", $"Namespace '\"{it.Argument}\"' has no exported member '{string.Join('.', parts)}'.", it);
+            }
+
+            return Store.Error;
+        }
+
+        var found = sym.Resolved();
+        if (it.IsTypeOf ? !found.HasValueFacet : found.Alias is null && (!found.HasType || found.GetDeclaredType() is null))
+        {
+            Err("TS2694", $"Namespace '\"{it.Argument}\"' has no exported member '{string.Join('.', parts)}'.", it);
+            return Store.Error;
+        }
+
+        if (it.IsTypeOf)
+        {
+            return found.GetValueType() ?? Store.Error;
+        }
+
+        var name = new Identifier { Name = parts.Length == 0 ? found.Name : parts[^1], Span = it.Span };
+        return ReferenceTo(found, new TypeReferenceType { Name = name, TypeArguments = it.TypeArguments, Span = it.Span });
     }
 
     private Sym? ResolveQualifiedTypeSym(QualifiedName qn)
@@ -525,10 +610,16 @@ internal sealed partial class ModuleChecker
                 a = ResolveType(argNodes[i]);
                 if (tps[i].Constraint is { } c && !a.IsError)
                 {
-                    var cons = Store.Substitute(c, new TypeMapper(tps.Take(i).ToList(), args.ToList()));
-                    if (!cons.IsGeneric && !a.IsGeneric && !Store.IsAssignable(a, cons))
+                    var given = a;
+                    var before = new TypeMapper(tps.Take(i).ToList(), args.ToList());
+                    var node = argNodes[i];
+                    if (_heritageChecks is { } later)
                     {
-                        Err("TS2344", $"Type '{a}' does not satisfy the constraint '{cons}'.", argNodes[i]);
+                        later.Add(() => CheckConstraint(given, c, before, node));
+                    }
+                    else
+                    {
+                        CheckConstraint(given, c, before, node);
                     }
                 }
             }
@@ -547,6 +638,19 @@ internal sealed partial class ModuleChecker
         _ = mapper;
         return args;
     }
+
+    private void CheckConstraint(TypeSymbol argument, TypeSymbol constraint, TypeMapper before, TypeNode at)
+    {
+        var cons = Store.Substitute(constraint, before);
+        if (!cons.IsGeneric && !argument.IsGeneric && !Store.IsAssignable(argument, cons))
+        {
+            Err("TS2344", $"Type '{argument}' does not satisfy the constraint '{cons}'.", at);
+        }
+    }
+
+    // set while an interface reads what it extends: what its arguments satisfy is asked once it has its members, so that
+    // nothing takes a list of them gathered too early (`interface E extends N<E>`)
+    private List<Action>? _heritageChecks;
 
     // ---------- aliases ----------
 
@@ -583,18 +687,28 @@ internal sealed partial class ModuleChecker
         var scope = new Scope(alias.Scope);
         var ctx = alias.Owner._ctx with { Scope = scope };
         alias.Declaring = true;
+        bool declared = false;
         try
         {
             alias.Owner.Run(ctx, () =>
             {
-                alias.TypeParameters = alias.Owner.DeclareTypeParams(alias.Node.TypeParameters, scope);
-                alias.AliasScope = scope;
+                // as for a class or interface, the constraints may name the alias itself
+                alias.Owner.DeclareTypeParams(alias.Node.TypeParameters, scope, listed =>
+                {
+                    alias.TypeParameters = listed;
+                    alias.AliasScope = scope;
+                });
+                declared = true;
                 return 0;
             });
         }
         finally
         {
             alias.Declaring = false;
+            if (!declared)
+            {
+                alias.TypeParameters = null;
+            }
         }
     }
 
@@ -954,7 +1068,7 @@ internal sealed partial class ModuleChecker
 
     // ---------- type parameters ----------
 
-    internal IReadOnlyList<TypeSymbol> DeclareTypeParams(IReadOnlyList<TypeParameter> nodes, Scope scope)
+    internal IReadOnlyList<TypeSymbol> DeclareTypeParams(IReadOnlyList<TypeParameter> nodes, Scope scope, Action<IReadOnlyList<TypeSymbol>>? listed = null)
     {
         var list = new List<TypeSymbol>();
         foreach (var n in nodes)
@@ -969,6 +1083,10 @@ internal sealed partial class ModuleChecker
         }
 
         scope.TypeParamsInScope = [.. scope.TypeParamsInScope, .. list];
+
+        // a class or interface may be named in its own constraints (`N<T extends N<T> = any>`): it says how many parameters it
+        // has before they are read, and reads the defaults first, which tell how many of them may be left out
+        listed?.Invoke(list);
         for (int i = 0; i < nodes.Count; i++)
         {
             var node = nodes[i];
@@ -976,12 +1094,17 @@ internal sealed partial class ModuleChecker
             var ctx = _ctx with { Scope = scope };
             Run(ctx, () =>
             {
+                if (listed is not null && node.Default is not null)
+                {
+                    tp.Default = ResolveType(node.Default);
+                }
+
                 if (node.Constraint is not null)
                 {
                     tp.Constraint = ResolveType(node.Constraint);
                 }
 
-                if (node.Default is not null)
+                if (listed is null && node.Default is not null)
                 {
                     tp.Default = ResolveType(node.Default);
                 }

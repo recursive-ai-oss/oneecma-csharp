@@ -1036,6 +1036,9 @@ public sealed class ImportType : TypeNode
     /// <summary>The name after the import, if any.</summary>
     public Expression? Qualifier { get; internal set; }
 
+    /// <summary>Whether it is written <c>typeof import(...)</c>: the type of the value, not the type the name declares.</summary>
+    public bool IsTypeOf { get; internal set; }
+
     /// <summary>Explicit type arguments, empty when none.</summary>
     public IReadOnlyList<TypeNode> TypeArguments { get; internal set; } = [];
 }

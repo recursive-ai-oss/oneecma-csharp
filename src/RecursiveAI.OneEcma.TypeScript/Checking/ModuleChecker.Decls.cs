@@ -487,7 +487,7 @@ internal sealed partial class ModuleChecker
         var ctx = _ctx with { Scope = scope };
         var state = new Guarded<ClassState>(() => Run(ctx with { Flow = Flow.Empty() }, () =>
         {
-            var created = CreateClassState(cd, name, scope, sym.Doc);
+            var created = CreateClassState(cd, name, scope, sym.Doc, sym);
             created.Namespace = () => sym.Namespace;
             created.Interfaces = sym.InterfaceDecls;
             return created;
@@ -515,7 +515,7 @@ internal sealed partial class ModuleChecker
         return CreateClassState(node, name, outer, doc).Decl;
     }
 
-    private ClassState CreateClassState(IClassLike node, string name, Scope outer, DocInfo doc)
+    private ClassState CreateClassState(IClassLike node, string name, Scope outer, DocInfo doc, Sym? declaring = null)
     {
         var decl = Store.Create(TypeKind.Class);
         decl.Name = name;
@@ -530,19 +530,37 @@ internal sealed partial class ModuleChecker
         staticSide.Span = decl.Span;
         decl.StaticSide = staticSide;
         var cscope = new Scope(outer);
-        decl.TypeParameters = Run(_ctx with { Scope = cscope }, () => DeclareTypeParams(node.TypeParameters, cscope));
-        var self = decl.TypeParameters.Count == 0 ? decl : Store.Reference(decl, decl.TypeParameters);
-        var thisTp = Store.ThisParamOf(decl);
-        thisTp.Constraint = self;
-        cscope.TypeParamsInScope = [.. cscope.TypeParamsInScope, thisTp];
-        var classes = _ctx.Classes.Append(decl).ToList();
-        var ctx = _ctx with { Scope = cscope, Classes = classes, This = self, Flow = Flow.Empty(), Fn = null };
-        var state = new ClassState { Decl = decl, Static = staticSide, Node = node, Scope = cscope, Ctx = ctx, Self = self };
-        _classStates[decl] = state;
-        decl.Resolver = _ => ResolveClassMembers(state);
-        staticSide.Resolver = _ => ResolveClassMembers(state);
-        // generic classes: the static side carries the class's type parameters in its construct signatures
-        staticSide.OuterTypeParameters = [];
+        ClassState state = null!;
+        bool declared = false;
+        try
+        {
+            Run(_ctx with { Scope = cscope }, () => DeclareTypeParams(node.TypeParameters, cscope, listed =>
+            {
+                decl.TypeParameters = listed;
+                var self = listed.Count == 0 ? decl : Store.Reference(decl, listed);
+                var thisTp = Store.ThisParamOf(decl);
+                thisTp.Constraint = self;
+                cscope.TypeParamsInScope = [.. cscope.TypeParamsInScope, thisTp];
+                var classes = _ctx.Classes.Append(decl).ToList();
+                var ctx = _ctx with { Scope = cscope, Classes = classes, This = self, Flow = Flow.Empty(), Fn = null };
+                state = new ClassState { Decl = decl, Static = staticSide, Node = node, Scope = cscope, Ctx = ctx, Self = self };
+                _classStates[decl] = state;
+                decl.Resolver = _ => ResolveClassMembers(state);
+                staticSide.Resolver = _ => ResolveClassMembers(state);
+                // generic classes: the static side carries the class's type parameters in its construct signatures
+                staticSide.OuterTypeParameters = [];
+                declaring?.SetDeclaredType(decl);
+            }));
+            declared = true;
+        }
+        finally
+        {
+            if (!declared)
+            {
+                declaring?.SetDeclaredType(null);
+            }
+        }
+
         return state;
     }
 
@@ -1164,26 +1182,32 @@ internal sealed partial class ModuleChecker
         t.Doc = sym.Doc;
         var iscope = new Scope(outer);
         var ictx = _ctx with { Scope = iscope, Classes = _ctx.Classes.Append(t).ToList(), Flow = Flow.Empty(), Fn = null, This = null };
-        t.TypeParameters = Run(ictx, () => DeclareTypeParams(first.TypeParameters, iscope));
-        var ithis = Store.ThisParamOf(t);
-        ithis.Constraint = t.TypeParameters.Count == 0 ? t : Store.Reference(t, t.TypeParameters);
-        iscope.TypeParamsInScope = [.. iscope.TypeParamsInScope, ithis];
         t.Resolver = self => Run(ictx, () =>
         {
             var bases = new List<TypeSymbol>();
             var members = new List<MemberNode>();
-            foreach (var d in decls)
+            var checks = new List<Action>();
+            var outerChecks = _heritageChecks;
+            _heritageChecks = checks;
+            try
             {
-                foreach (var e in d.Extends)
+                foreach (var d in decls)
                 {
-                    var bt = ResolveType(e);
-                    if (!bt.IsError)
+                    foreach (var e in d.Extends)
                     {
-                        bases.Add(bt);
+                        var bt = ResolveType(e);
+                        if (!bt.IsError)
+                        {
+                            bases.Add(bt);
+                        }
                     }
-                }
 
-                members.AddRange(d.Members);
+                    members.AddRange(d.Members);
+                }
+            }
+            finally
+            {
+                _heritageChecks = outerChecks;
             }
 
             var obj = ResolveTypeLiteral(members, first);
@@ -1198,8 +1222,34 @@ internal sealed partial class ModuleChecker
             self.StringIndexRaw = obj.StringIndexRaw;
             self.NumberIndexRaw = obj.NumberIndexRaw;
             self.BaseTypesRaw = bases;
+            foreach (var check in checks)
+            {
+                check();
+            }
+
             return 0;
         });
+        bool declared = false;
+        try
+        {
+            Run(ictx, () => DeclareTypeParams(first.TypeParameters, iscope, listed =>
+            {
+                t.TypeParameters = listed;
+                var ithis = Store.ThisParamOf(t);
+                ithis.Constraint = listed.Count == 0 ? t : Store.Reference(t, listed);
+                iscope.TypeParamsInScope = [.. iscope.TypeParamsInScope, ithis];
+                sym.SetDeclaredType(t);
+            }));
+            declared = true;
+        }
+        finally
+        {
+            if (!declared)
+            {
+                sym.SetDeclaredType(null);
+            }
+        }
+
         return t;
     }
 
