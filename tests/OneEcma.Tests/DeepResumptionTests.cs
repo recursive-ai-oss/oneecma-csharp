@@ -11,6 +11,13 @@ public sealed class DeepResumptionTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Frames are several times larger in a Debug build: the small thread needs more for the same number of levels.
+#if DEBUG
+    private const int SmallStackKb = 1024;
+#else
+    private const int SmallStackKb = 512;
+#endif
+
     private static readonly string[] Suspendables = ["sg", "cg", "dg", "af", "ag", "ys", "poisoned", "loop", "adown", "gdown"];
 
     private const string Setup = """
@@ -74,7 +81,7 @@ public sealed class DeepResumptionTests
     [MemberData(nameof(Cases))]
     public void ARefusalAtAnyStepLeavesThePoolsSoundAndReplays(int descent, bool compiled)
     {
-        foreach ((int stackKb, int maxCallDepth) in ((int, int)[])[(512, 10_000), (1536, 150)])
+        foreach ((int stackKb, int maxCallDepth) in ((int, int)[])[(SmallStackKb, 10_000), (1536, 150)])
         {
             EngineLimits Limits() => new() { MaxCallDepth = maxCallDepth };
             ScriptEngine? engine = null;
