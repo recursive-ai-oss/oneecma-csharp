@@ -78,6 +78,7 @@ public class JsObject
     {
         internal Shape? ChildRoot;
         internal Shape? ApartRoot;
+        internal Shape?[]? FunctionShapes;
         internal Dictionary<PrivateName, PrivateElement>? Privates;
     }
 
@@ -85,6 +86,9 @@ public class JsObject
     internal Shape? ChildRoot => _rare?.ChildRoot;
 
     internal Shape EnsureChildRoot() => (_rare ??= new Rare()).ChildRoot ??= new Shape(null, default, 0, this, false);
+
+    /// <summary>The layouts of new functions with this prototype, one per variant (see <see cref="Realm.FunctionShape"/>).</summary>
+    internal Shape?[] FunctionShapes => (_rare ??= new Rare()).FunctionShapes ??= new Shape?[4];
 
     /// <summary>
     /// The root shape of objects with this prototype whose reads are exotic (see <see cref="ReadsApart"/>). It is not

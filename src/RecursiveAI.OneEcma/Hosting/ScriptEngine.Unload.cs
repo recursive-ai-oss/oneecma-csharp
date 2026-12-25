@@ -65,11 +65,6 @@ public sealed partial class ScriptEngine
             }
         }
 
-        foreach (JsRealm? each in _realms)
-        {
-            each?.Inner.ForgetFunctionShapes();
-        }
-
         if (!_recorder.Replaying)
         {
             ForgetEntryPromises();
