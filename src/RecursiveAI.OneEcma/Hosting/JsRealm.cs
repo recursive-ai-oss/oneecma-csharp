@@ -388,7 +388,12 @@ public sealed partial class JsRealm
         RequireReady("NewError");
         ArgumentNullException.ThrowIfNull(kind);
         ArgumentNullException.ThrowIfNull(message);
-        return Run(() => JsValue.FromObject(_realm.NewError(kind, message)));
+        return Run(() =>
+        {
+            JsError e = _realm.NewError(kind, message);
+            e.HostStamp = ++_realm.Agent.HostErrorsMade;
+            return JsValue.FromObject(e);
+        });
     }
 
     /// <summary>
@@ -418,7 +423,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(message);
         return Run(() =>
         {
-            var e = new JsError(prototype) { KindName = name };
+            var e = new JsError(prototype) { KindName = name, HostStamp = ++_realm.Agent.HostErrorsMade, HostMadeWithPrototype = true };
             if (_realm.Agent.AskingGuard)
             {
                 _realm.Agent.GuardError = e;

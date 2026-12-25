@@ -199,8 +199,8 @@ internal static class ValueCodec
     }
 
     internal static bool IsPlain(JsObject o) =>
-        (o.GetType() == typeof(JsObject) && o.Proto is { } p && ReferenceEquals(p, Agent.Current.Realm.ObjectPrototype))
-        || (o is JsArray && o.GetType() == typeof(JsArray) && ReferenceEquals(o.Proto, Agent.Current.Realm.ArrayPrototype));
+        !o.MayDefer && ((o.GetType() == typeof(JsObject) && o.Proto is { } p && ReferenceEquals(p, Agent.Current.Realm.ObjectPrototype))
+        || (o is JsArray && o.GetType() == typeof(JsArray) && ReferenceEquals(o.Proto, Agent.Current.Realm.ArrayPrototype)));
 
     internal static void Encode(RecordLog log, JsValue v, Recorder? rec = null)
     {

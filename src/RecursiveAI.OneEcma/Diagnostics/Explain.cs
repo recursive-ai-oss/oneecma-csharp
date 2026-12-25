@@ -200,7 +200,7 @@ internal static partial class Explain
                 return false;
             }
 
-            if (o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            if (!o.IsDeferred(new PropertyKey(key)) && o.PeekOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 if (d.IsAccessor)
                 {
@@ -209,6 +209,32 @@ internal static partial class Explain
 
                 value = d.Value;
                 inherited = !ReferenceEquals(o, start);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A deferred property is named in suggestions like any other, but an explanation never makes a value: this stands for it.
+    private static readonly JsValue NotMade = new(new object(), 0);
+
+    private static bool IsNotMade(JsValue v) => ReferenceEquals(v.Ref, NotMade.Ref);
+
+    /// <summary>A property to suggest by name: its value where it has one, <see cref="NotMade"/> where that is still to be made.</summary>
+    private static bool TryCandidate(JsObject start, string key, out JsValue value)
+    {
+        if (TryData(start, key, out value, out _))
+        {
+            return true;
+        }
+
+        int guard = 0;
+        for (JsObject? o = start; o is not null and not ProxyObject && guard++ < 64; o = o.Proto)
+        {
+            if (o.IsDeferred(new PropertyKey(key)))
+            {
+                value = NotMade;
                 return true;
             }
         }
@@ -230,7 +256,7 @@ internal static partial class Explain
         Agent.CurrentOrNull?.Trace?.Spend(keys.Count);
         foreach (PropertyKey k in keys)
         {
-            if (k.String is { } s && o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable && !(o is JsArray && k.TryGetIndex(out _)))
+            if (k.String is { } s && o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable && !(o is JsArray && k.TryGetIndex(out _)))
             {
                 result.Add(s);
                 if (result.Count >= 200)
@@ -400,7 +426,7 @@ internal static partial class Explain
     {
         for (JsObject? o = start; o is not null; o = o.Proto)
         {
-            if (o.GetOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
+            if (!o.IsDeferred(new PropertyKey(key)) && o.PeekOwnProperty(new PropertyKey(key), out PropertyDescriptor d))
             {
                 return d.IsAccessor;
             }
@@ -483,7 +509,7 @@ internal static partial class Explain
 
         foreach (string k in OwnKeys(realm.Global))
         {
-            if (seen.Add(k) && TryData(realm.Global, k, out JsValue gv, out _))
+            if (seen.Add(k) && TryCandidate(realm.Global, k, out JsValue gv))
             {
                 list.Add((k, gv));
             }
@@ -494,7 +520,7 @@ internal static partial class Explain
         realm.Global.OwnKeys(all);
         foreach (PropertyKey k in all)
         {
-            if (k.String is { } s && seen.Add(s) && TryData(realm.Global, s, out JsValue gv, out _))
+            if (k.String is { } s && seen.Add(s) && TryCandidate(realm.Global, s, out JsValue gv))
             {
                 list.Add((s, gv));
             }
@@ -607,6 +633,11 @@ internal static partial class Explain
 
     private static string Short(JsValue v)
     {
+        if (IsNotMade(v))
+        {
+            return string.Empty;
+        }
+
         if (v.Ref is JsArray a)
         {
             return "Array, " + Items((int)Math.Min(a.Length, int.MaxValue));
@@ -734,7 +765,7 @@ internal static partial class Explain
     /// <summary>Adds a "did you mean" help line and the matching structured candidate.</summary>
     private static void Suggest(Diagnostic d, string name, string description)
     {
-        d.Help.Add("did you mean `" + name + "`? (" + description + ")");
+        d.Help.Add("did you mean `" + name + "`?" + (description.Length > 0 ? " (" + description + ")" : string.Empty));
         d.Suggestions.Add(new DidYouMean(name, description));
     }
 
@@ -875,7 +906,7 @@ internal static partial class Explain
             var cands = new List<(string, JsValue)>();
             foreach (string k in OwnKeys(owner))
             {
-                if (TryData(owner, k, out JsValue kv, out _))
+                if (TryCandidate(owner, k, out JsValue kv))
                 {
                     cands.Add((k, kv));
                 }
@@ -930,7 +961,7 @@ internal static partial class Explain
             d.PrimaryLabel = "`" + p.Root + "` is " + TypeWord(ev.Value) + ", not a function";
             AddOrigin(d, p.Root, ev.RootOrigin, ev.Root, false);
             ExplainUndefinedOrigin(d, trace, p.Root, ev.Value, string.Empty, false, d.PrimarySpan, advise: false);
-            var near = VisibleBindings(frame, realm).Where(b => b.Value.Ref is JsFunction && b.Name != p.Root);
+            var near = VisibleBindings(frame, realm).Where(b => (b.Value.Ref is JsFunction || IsNotMade(b.Value)) && b.Name != p.Root);
             if (Closest(p.Root, near, null, realm) is { } fb)
             {
                 Suggest(d, fb.Name, Short(fb.Value));

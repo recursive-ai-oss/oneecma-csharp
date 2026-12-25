@@ -941,7 +941,7 @@ internal static class Ops
         int links = 0;
         while (p is not null)
         {
-            if (p.GetOwnProperty(key, out PropertyDescriptor d))
+            if (p.PeekOwnProperty(key, out PropertyDescriptor d))
             {
                 if (d.IsAccessor)
                 {

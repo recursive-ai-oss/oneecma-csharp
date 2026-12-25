@@ -158,6 +158,8 @@ public class JsObject
     private const byte ExoticReads = 1;
     private const byte FrozenLength = 2;
     private const byte SharedSlots = 4;
+    private const byte DeferredSlots = 8;
+    private const byte LazyAccessorSlots = 16;
     private byte _traits;
 
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
@@ -400,6 +402,218 @@ public class JsObject
         return true;
     }
 
+    // ---- accessors whose functions are made on first use (see LazyAccessor) -------------------
+
+    internal void NoteLazyAccessors() => _traits |= LazyAccessorSlots;
+
+    /// <summary>Whether this is an own accessor whose functions are not made yet.</summary>
+    internal bool IsUnmadeAccessor(PropertyKey key)
+    {
+        if ((_traits & LazyAccessorSlots) == 0)
+        {
+            return this is JsWindowProxy proxy && proxy.Window.IsUnmadeAccessor(key);
+        }
+
+        int slot = Shape.Lookup(key, out PropFlags f);
+        return slot >= 0 && (f & PropFlags.Accessor) != 0 && Slots[slot].Ref is LazyAccessor;
+    }
+
+    /// <summary>Whether this is an own property of which something is not made yet, so that it is there and nothing need be made to know it.</summary>
+    internal bool HasUnmade(PropertyKey key) => IsDeferred(key) || IsUnmadeAccessor(key);
+
+    /// <summary>Makes the functions of the accessor in <paramref name="slot"/> and keeps them there.</summary>
+    internal AccessorPair MakeAccessor(int slot, LazyAccessor lazy)
+    {
+        int index = Slots[slot].Payload;
+        AccessorPair pair = lazy.Make(index);
+
+        // Making runs the host's factory: write only into the slot that still waits for this.
+        if (slot < Slots.Length && ReferenceEquals(Slots[slot].Ref, lazy) && Slots[slot].Payload == index)
+        {
+            OwnSlots();
+            Slots[slot] = new JsValue(pair, 0);
+        }
+
+        return pair;
+    }
+
+    /// <summary>[[Get]] of an accessor with no getter in its slot: undefined, unless something there is still to be made.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal JsValue ReadWithoutGetter(int slot, AccessorPair pair, JsValue receiver)
+    {
+        if (pair is LazyAccessor lazy)
+        {
+            return MakeAccessor(slot, lazy).Getter is { } getter ? getter.Call(receiver, default) : default;
+        }
+
+        return pair is DeferredProperty deferred ? deferred.Read(receiver) : default;
+    }
+
+    /// <summary>The setter of the accessor in <paramref name="slot"/> that has none there: the one still to be made, if any.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal JsObject? MakeSetter(int slot, AccessorPair pair) => pair is LazyAccessor lazy ? MakeAccessor(slot, lazy).Setter : null;
+
+    // ---- deferred data properties (see DeferredProperty) -------------------------------------
+
+    /// <summary>True once a deferred property was defined here (on a window proxy: always, its window may have some).</summary>
+    internal bool MayDefer => (_traits & DeferredSlots) != 0;
+
+    private protected void NoteMayDefer() => _traits |= DeferredSlots;
+
+    /// <summary>Whether this is an own property whose value is not made yet.</summary>
+    internal bool IsDeferred(PropertyKey key)
+    {
+        if ((_traits & DeferredSlots) == 0)
+        {
+            return false;
+        }
+
+        if (this is JsWindowProxy proxy)
+        {
+            return proxy.Window.IsDeferred(key);
+        }
+
+        int slot = Shape.Lookup(key, out PropFlags f);
+        return slot >= 0 && (f & PropFlags.Accessor) != 0 && Slots[slot].Ref is DeferredProperty;
+    }
+
+    /// <summary>
+    /// [[GetOwnProperty]] for a caller that asks whether the property is there and what its attributes are, and never looks at the
+    /// value: a deferred property is described as the data property it is, with no value, and is not made.
+    /// </summary>
+    internal bool PeekOwnProperty(PropertyKey key, out PropertyDescriptor desc)
+        => (_traits & (DeferredSlots | LazyAccessorSlots)) == 0 ? GetOwnProperty(key, out desc) : PeekDeferred(key, out desc);
+
+    /// <summary>For a proxy's invariant checks, which compare values only where the property can no longer change.</summary>
+    internal bool PeekForInvariant(PropertyKey key, out PropertyDescriptor desc)
+    {
+        bool has = PeekOwnProperty(key, out desc);
+        return has && !desc.Configurable && !desc.Writable && (IsDeferred(key) || IsUnmadeAccessor(key)) ? GetOwnProperty(key, out desc) : has;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool PeekDeferred(PropertyKey key, out PropertyDescriptor desc)
+    {
+        if (this is JsWindowProxy proxy)
+        {
+            return proxy.Window.PeekOwnProperty(key, out desc);
+        }
+
+        if (IsUnmadeAccessor(key))
+        {
+            Shape.Lookup(key, out PropFlags a);
+            desc = PropertyDescriptor.Accessor(default, default, a);
+            return true;
+        }
+
+        if (!IsDeferred(key))
+        {
+            return GetOwnProperty(key, out desc);
+        }
+
+        Shape.Lookup(key, out PropFlags f);
+        desc = PropertyDescriptor.Data(default, f & ~PropFlags.Accessor);
+        return true;
+    }
+
+    /// <summary>Gives an existing slot other attributes and another content.</summary>
+    internal void ReplaceSlot(int slot, PropFlags flags, JsValue value)
+    {
+        if (flags != Shape.FlagsOfSlot(slot))
+        {
+            if (!Shape.IsDictionary)
+            {
+                Shape = Shape.ToDictionary();
+            }
+
+            Shape.SetFlags(slot, flags);
+            Shape = Shape.Reissue();
+        }
+
+        OwnSlots();
+        Slots[slot] = value;
+    }
+
+    /// <summary>Defines <paramref name="key"/> as a data property whose value <paramref name="property"/> makes on first use.</summary>
+    internal void DefineDeferred(PropertyKey key, DeferredProperty property, PropFlags flags)
+    {
+        var placeholder = new JsValue(property, 0);
+        _traits |= DeferredSlots;
+        if (IsPlainStorage && Extensible && Shape.Lookup(key, out _) < 0)
+        {
+            ChargeNewProperty();
+            AddProperty(key, placeholder, flags | PropFlags.Accessor);
+            return;
+        }
+
+        this.DefinePropertyOrThrow(key, PropertyDescriptor.Data(default, flags));
+        int slot = Shape.Lookup(key, out _);
+        if (slot < 0)
+        {
+            throw Errors.Type("Cannot redefine property: " + key.ToString());
+        }
+
+        ReplaceSlot(slot, flags | PropFlags.Accessor, placeholder);
+    }
+
+    /// <summary>ValidateAndApplyPropertyDescriptor where the current value is not made yet: only a change that names a value can touch it.</summary>
+    private bool DefineOverDeferred(PropertyKey key, in PropertyDescriptor desc, PropertyDescriptor current)
+    {
+        if (!desc.IsAccessor && !desc.HasValue)
+        {
+            if (!current.Configurable
+                && ((desc.HasConfigurable && desc.Configurable) || (desc.HasEnumerable && desc.Enumerable != current.Enumerable)
+                    || (desc.HasWritable && desc.Writable && !current.Writable)))
+            {
+                return false;
+            }
+
+            current.Writable = desc.HasWritable ? desc.Writable : current.Writable;
+            current.Enumerable = desc.HasEnumerable ? desc.Enumerable : current.Enumerable;
+            current.Configurable = desc.HasConfigurable ? desc.Configurable : current.Configurable;
+            int slot = Shape.Lookup(key, out _);
+            ReplaceSlot(slot, current.ToFlags() | PropFlags.Accessor, Slots[slot]);
+            return true;
+        }
+
+        // A frozen property takes only the value it has, so that value is needed to answer.
+        if (!current.Configurable && !current.Writable)
+        {
+            GetOwnProperty(key, out current);
+        }
+
+        return ValidateAndApply(key, IsExtensibleOp(), desc, true, current);
+    }
+
+    /// <summary>
+    /// ValidateAndApplyPropertyDescriptor where the current functions are not made yet: they are made only if the change keeps one of
+    /// them or has to be compared with them.
+    /// </summary>
+    private bool DefineOverUnmadeAccessor(PropertyKey key, in PropertyDescriptor desc, PropertyDescriptor current)
+    {
+        // Attributes alone (as Object.freeze changes them) leave the functions for later.
+        if (desc.IsGeneric)
+        {
+            if (!current.Configurable && ((desc.HasConfigurable && desc.Configurable) || (desc.HasEnumerable && desc.Enumerable != current.Enumerable)))
+            {
+                return false;
+            }
+
+            current.Enumerable = desc.HasEnumerable ? desc.Enumerable : current.Enumerable;
+            current.Configurable = desc.HasConfigurable ? desc.Configurable : current.Configurable;
+            int slot = Shape.Lookup(key, out _);
+            ReplaceSlot(slot, current.ToFlags() | PropFlags.Accessor, Slots[slot]);
+            return true;
+        }
+
+        if (!current.Configurable || (desc.IsAccessor && !(desc.HasGet && desc.HasSet)))
+        {
+            GetOwnProperty(key, out current);
+        }
+
+        return ValidateAndApply(key, IsExtensibleOp(), desc, true, current);
+    }
+
     /// <summary>OrdinaryGetOwnProperty (10.1.5.1).</summary>
     internal virtual bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc)
     {
@@ -408,6 +622,22 @@ public class JsObject
         {
             desc = default;
             return false;
+        }
+
+        if ((f & PropFlags.Accessor) != 0)
+        {
+            object? content = Slots[slot].Ref;
+            if (content is DeferredProperty deferred)
+            {
+                deferred.Make();
+                return GetOwnProperty(key, out desc);
+            }
+
+            if (content is LazyAccessor lazy)
+            {
+                MakeAccessor(slot, lazy);
+                return GetOwnProperty(key, out desc);
+            }
         }
 
         desc = DescriptorFor(slot, f);
@@ -435,7 +665,17 @@ public class JsObject
     /// <summary>OrdinaryDefineOwnProperty for a caller that has asked the guard itself.</summary>
     internal bool OrdinaryDefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
     {
-        bool has = GetOwnProperty(key, out PropertyDescriptor current);
+        bool has = PeekOwnProperty(key, out PropertyDescriptor current);
+        if (has && IsDeferred(key))
+        {
+            return DefineOverDeferred(key, desc, current);
+        }
+
+        if (has && IsUnmadeAccessor(key))
+        {
+            return DefineOverUnmadeAccessor(key, desc, current);
+        }
+
         return ValidateAndApply(key, IsExtensibleOp(), desc, has, current);
     }
 
@@ -686,6 +926,10 @@ public class JsObject
     }
 
     internal void DefineAccessorDirect(PropertyKey key, JsObject? getter, JsObject? setter, PropFlags flags)
+        => DefineAccessorDirect(key, new JsValue(new AccessorPair(getter, setter), 0), flags);
+
+    /// <summary>As above, with what the slot holds already made: a pair, or a <see cref="LazyAccessor"/> and its index.</summary>
+    internal void DefineAccessorDirect(PropertyKey key, JsValue pair, PropFlags flags)
     {
         if (Lazy)
         {
@@ -694,7 +938,11 @@ public class JsObject
 
         int slot = Shape.Lookup(key, out PropFlags old);
         flags = (flags & ~PropFlags.Writable) | PropFlags.Accessor;
-        var pair = new JsValue(new AccessorPair(getter, setter), 0);
+        if (pair.Ref is LazyAccessor)
+        {
+            NoteLazyAccessors();
+        }
+
         if (slot < 0)
         {
             AddProperty(key, pair, flags);
@@ -737,7 +985,7 @@ public class JsObject
                 return o.HasProperty(key);
             }
 
-            if (o.GetOwnProperty(key, out _))
+            if (o.PeekOwnProperty(key, out _))
             {
                 return true;
             }
@@ -765,7 +1013,8 @@ public class JsObject
             return true;
         }
 
-        JsObject? getter = ((AccessorPair)Slots[slot].Ref!).Getter;
+        var pair = (AccessorPair)Slots[slot].Ref!;
+        JsObject? getter = pair.Getter;
         if (getter is NativeFunction { IsThrowTypeError: true } && key.String == "caller" && receiver.Ref is ScriptFunction legacy && legacy.HasLegacyCaller)
         {
             // Legacy Function caller extension (the "caller" feature): a sloppy function reports who is calling it.
@@ -773,7 +1022,7 @@ public class JsObject
             return true;
         }
 
-        value = getter is null ? default : getter.Call(receiver, default);
+        value = getter is not null ? getter.Call(receiver, default) : ReadWithoutGetter(slot, pair, receiver);
         return true;
     }
 
@@ -817,7 +1066,7 @@ public class JsObject
                 return o.Set(key, value, receiver);
             }
 
-            if (o.GetOwnProperty(key, out own))
+            if (o.PeekOwnProperty(key, out own))
             {
                 found = true;
                 break;
@@ -834,6 +1083,12 @@ public class JsObject
 
         if (own.IsAccessor)
         {
+            // The look above makes nothing, so it has no setter yet for an accessor not made.
+            if (found && o!.IsUnmadeAccessor(key))
+            {
+                o.GetOwnProperty(key, out own);
+            }
+
             if (own.Set.AsObject is not JsObject setter)
             {
                 return false;
@@ -855,8 +1110,9 @@ public class JsObject
 
         if (ReferenceEquals(r, this) && found && ReferenceEquals(o, this) && !r.SlowWrite && r.IsPlainStorage)
         {
-            int slot = Shape.Lookup(key, out _);
-            if (slot >= 0)
+            // The property is data here, so an accessor flag means its value is not made: the write goes the long way, over it.
+            int slot = Shape.Lookup(key, out PropFlags stored);
+            if (slot >= 0 && (stored & PropFlags.Accessor) == 0)
             {
                 OwnSlots();
                 Slots[slot] = value;
@@ -864,7 +1120,7 @@ public class JsObject
             }
         }
 
-        if (r.GetOwnProperty(key, out PropertyDescriptor existing))
+        if (r.PeekOwnProperty(key, out PropertyDescriptor existing))
         {
             if (existing.IsAccessor || !existing.Writable)
             {
@@ -1083,13 +1339,13 @@ public class JsObject
             }
 
             // V8 words a refused new property on a non-extensible object differently from a refused change to an existing one.
-            throw Errors.Type(!GetOwnProperty(key, out _) && !Extensible
+            throw Errors.Type(!PeekOwnProperty(key, out _) && !Extensible
                 ? "Cannot define property " + Ops.KeyText(key) + ", object is not extensible"
                 : "Cannot redefine property: " + Ops.KeyText(key));
         }
     }
 
-    internal bool HasOwnProperty(PropertyKey key) => GetOwnProperty(key, out _);
+    internal bool HasOwnProperty(PropertyKey key) => PeekOwnProperty(key, out _);
 
     /// <summary>The Set abstract operation (7.3.4).</summary>
     internal void SetOrThrow(PropertyKey key, JsValue v, bool strict = true)

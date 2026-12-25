@@ -89,7 +89,19 @@ public sealed partial class JsInterface
     /// <param name="length">The function's <c>length</c>.</param>
     /// <param name="construct">The steps; use <see cref="NewObject(object, JsObject?)"/> with the <c>new.target</c> it receives. A .NET exception becomes a script <c>Error</c>.</param>
     /// <returns>The function object.</returns>
-    public JsObject LegacyFactoryFunction(string name, int length, HostConstructor construct)
+    public JsObject LegacyFactoryFunction(string name, int length, HostConstructor construct) => LegacyFactoryFunction(name, length, construct, true);
+
+    /// <summary>
+    /// Defines a legacy factory function as <see cref="LegacyFactoryFunction(string, int, HostConstructor)"/> does, and with
+    /// <paramref name="exposeOnGlobal"/> false leaves the global object alone, so that the host can define the property itself, for
+    /// instance with <see cref="JsRealm.DefineDeferredData(JsObject, string, JsAttributes, Func{JsRealm, JsValue})"/>.
+    /// </summary>
+    /// <param name="name">The function's name.</param>
+    /// <param name="length">The function's <c>length</c>.</param>
+    /// <param name="construct">The steps.</param>
+    /// <param name="exposeOnGlobal">Whether to define the global property.</param>
+    /// <returns>The function object, a new one at each call.</returns>
+    public JsObject LegacyFactoryFunction(string name, int length, HostConstructor construct, bool exposeOnGlobal)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(construct);
@@ -106,7 +118,11 @@ public sealed partial class JsInterface
             return call(JsValue.FromObject(nt), a, null);
         }, true);
         f.DefineDirect("prototype", JsValue.FromObject(Prototype), PropFlags.None);
-        Realm.WhenReady(() => Realm.Inner.Global.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden));
+        if (exposeOnGlobal)
+        {
+            Realm.WhenReady(() => Realm.Inner.Global.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden));
+        }
+
         return f;
     }
 

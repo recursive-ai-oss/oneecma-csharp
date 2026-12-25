@@ -100,6 +100,12 @@ public sealed partial class JsRealm
         }
         else if (!_realm.IsReleased)
         {
+            if (Engine.AgentInternal.DeferredJournal is { } journal)
+            {
+                TryFindWrapper(target, out JsHostObject? before);
+                journal.Add(() => Restore(target, before));
+            }
+
             // An object that holds its wrappers is not entered in the table: an entry there is what a chain is made of.
             if (target is IJsWrapperHolder holder)
             {
@@ -122,6 +128,24 @@ public sealed partial class JsRealm
                     }
                 }
             }
+        }
+    }
+
+    // What the realm remembered for the target before a deferred value's delegate, which then failed, had it remember another.
+    private void Restore(object target, JsHostObject? before)
+    {
+        if (before is not null)
+        {
+            Remember(target, before, unchanged: false);
+        }
+        else if (target is IJsWrapperHolder holder)
+        {
+            _holdings?.Forget(holder);
+        }
+        else
+        {
+            _wrapperTable?.Remove(target);
+            _held?.Remove(target);
         }
     }
 
@@ -210,6 +234,7 @@ public sealed partial class JsRealm
 
         JsInterface iface = Run(() => new JsInterface(this, definition));
         _interfaces[definition.Brand] = iface;
+        Engine.AgentInternal.DeferredJournal?.Add(() => _interfaces.Remove(definition.Brand));
         return iface;
     }
 

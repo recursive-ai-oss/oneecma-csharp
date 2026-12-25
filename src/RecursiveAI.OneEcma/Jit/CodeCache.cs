@@ -43,7 +43,7 @@ internal static class CodeCache
 
         if (!background)
         {
-            Compile(code, analysis, key);
+            Compile(code, analysis, key, background: false);
             return;
         }
 
@@ -51,28 +51,41 @@ internal static class CodeCache
         {
             try
             {
-                Compile(code, analysis, key);
+                Compile(code, analysis, key, background: true);
             }
-            // An exception escaping a pool thread ends the process; the code just stays interpreted.
-            catch (Exception e) when (e is not OutOfMemoryException)
+            // An exception escaping a pool thread ends the process; the code just stays interpreted. A failed check of the method
+            // (debug builds and test runs) is not to be passed over.
+            catch (Exception e) when (e is not OutOfMemoryException and not CutCheck.Fault)
             {
             }
         });
     }
 
     [RequiresDynamicCode("Emits IL.")]
-    private static void Compile(FunctionCode code, Analysis analysis, Key key)
+    private static void Compile(FunctionCode code, Analysis analysis, Key key, bool background)
     {
         CompiledCode compiled = Translator.Translate(code, analysis);
 
         // The runtime compiles the IL at the first call; make that call here, so a script does not wait for it.
-        compiled(null!, null!, -1);
-        if (Methods.Count >= Capacity)
+        if (compiled.Target is SplitCode split)
         {
-            Methods.Clear();
+            split.CompileWarm(code, analysis, background, Ready);
+        }
+        else
+        {
+            compiled(null!, null!, -1);
+            Ready();
         }
 
-        code.Compiled = Methods.GetOrAdd(key, compiled);
+        void Ready()
+        {
+            if (Methods.Count >= Capacity)
+            {
+                Methods.Clear();
+            }
+
+            code.Compiled = Methods.GetOrAdd(key, compiled);
+        }
     }
 
     private sealed class Key : IEquatable<Key>

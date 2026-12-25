@@ -58,6 +58,18 @@ internal sealed class Analysis
 
     internal bool LiveIn(int pc, int local) => (_liveIn[pc][local >> 6] & (1UL << local)) != 0;
 
+    internal static bool IsCompare(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge;
+
+    /// <summary>Where control goes from a reachable instruction inside the function: its jump target or -1, and whether the next one follows.</summary>
+    internal void Next(int pc, out int jump, out bool falls)
+    {
+        Instr ins = Ops[pc];
+        falls = !(Leaves(ins.Op) || ins.Op is Op.Return or Op.ReturnUndef or Op.Jmp or Op.JmpBack);
+        // A handler is entered by the interpreter, never by a jump.
+        jump = ins.Op is Op.Jmp or Op.JmpBack or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfNotNullishKeep
+            or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.ForInNext or Op.IterNext ? ins.A : -1;
+    }
+
     /// <summary>The instruction an interpreter shortcut replaced: the shortcuts keep the operands the plain form reads and leave the rest of the sequence in place.</summary>
     private static Op Plain(Op op) => op switch
     {
@@ -145,7 +157,7 @@ internal sealed class Analysis
     }
 
     /// <summary>Whether the translation handles an instruction itself.</summary>
-    private static bool Native(Op op) => op is Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst
+    internal static bool Native(Op op) => op is Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst
         or Op.Pop or Op.Dup or Op.Dup2 or Op.Swap or Op.Rot3 or Op.Rot4 or Op.DupUnder
         or Op.LoadLocal or Op.StoreLocal or Op.SetLocal or Op.LoadLocalChecked or Op.StoreLocalChecked or Op.InitLocalTdz or Op.ChargeEnv
         or Op.LoadSlot or Op.LoadSlotChecked or Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot or Op.LoadGlobal or Op.StoreGlobal

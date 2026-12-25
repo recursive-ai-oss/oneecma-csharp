@@ -713,6 +713,15 @@ internal enum LogTag : byte
     /// <summary>An async <c>yield*</c> returned the value of a completed inner <c>return()</c> without awaiting it. No payload.</summary>
     DelegatedReturn = 50,
 
+    /// <summary>A request to stop that left the engine's queued jobs ended the run (<see cref="ScriptEngine.InterruptKeepingJobs"/>). No payload.</summary>
+    JobsKept = 51,
+
+    /// <summary>The wall clock or a cancellation ended an event loop that was waiting, between entry calls: the <see cref="LimitKind"/> (a byte), then the message.</summary>
+    WaitEnded = 52,
+
+    /// <summary>A deferred data property's delegate is about to run: the number of its definition.</summary>
+    DeferredMade = 54,
+
     /// <summary>A limit left a host call without an event of the call: what the engine had counted by then (see <c>Agent.WriteCutState</c>).</summary>
     CutState = 55,
 }
@@ -929,6 +938,9 @@ internal sealed class LogReader
             case LogTag.LongConversion: break;
             case LogTag.Resumption: break;
             case LogTag.DelegatedReturn: break;
+            case LogTag.JobsKept: break;
+            case LogTag.WaitEnded: Next(); Str(); break;
+            case LogTag.DeferredMade: Varint(); break;
             case LogTag.CutState: for (int i = 0; i < 5; i++) { Varint(); } break;
             case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Cut: Varint(); if (Next() == 0) { Double(); } break;
@@ -1038,6 +1050,18 @@ internal sealed class LogReader
             case 7: break;
             case 8: SkipObjectNumber(); break;
             case Recorder.LimitOutcome: Next(); Str(); break;
+            case Recorder.ThrownErrorOutcome:
+                if (Next() == 1)
+                {
+                    SkipObjectNumber();
+                }
+                else
+                {
+                    Next();
+                    ErrorRecipe.Skip(this);
+                }
+
+                break;
             default: throw new FormatException("Bad host call outcome in the record log.");
         }
     }

@@ -4,6 +4,38 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **A host can end only the work that is running.** `ScriptEngine.InterruptKeepingJobs` stops it like `Interrupt` and leaves the queued
+  jobs, promise reactions and `await` continuations alike, and the rejections noted so far. `Interrupt` and `Terminate` still drop them.
+  Record log event 51 (additive).
+- `JsLimitException.JobContext` names the work a limit ended, for hosts that set `CaptureJobContext`. The documentation now warns that
+  a timer or thread made in a task-returning host method reads that method's context from `ScriptEngine.JobContext` for as long as it
+  lives.
+- **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
+- **Attributes cost little until they are used.** `JsInterface.Attribute` makes its getter and setter functions when something first needs them, and the new `JsInterface.Attributes(names, factory, flags)` asks the host for their delegates only then. For an interface of 1,916 attributes of which a realm uses few, what the engine holds falls from about 2 MB to 0.3 MB with `Attribute` and under 0.2 MB with `Attributes`. Nothing script can observe changes.
+- `JsInterface.LegacyFactoryFunction(..., exposeOnGlobal: false)` leaves the global property to the host.
+
+### Changed
+
+- **Very large functions are compiled too.** A function too large for one .NET method used to stay interpreted however often it ran. It
+  is now compiled in several methods.
+
+### Fixed
+
+- **A recorded run replays when a host function threw an error of the engine** (one it made with `NewError`, `NewException` or `NewErrorObject`, or an
+  error script passed to it). The replay ran the function again, and one that kept state could then do something else, so that the replay
+  diverged. In all versions from 1.0.0 to 1.7.0. Errors of another engine and other thrown objects still run the function again; see
+  "Replay" in `docs/host-api.md`.
+- **A replay ends where the wall clock or a cancellation ended a waiting event loop.** When `RunUntilIdle`, `Await` or their async forms
+  were stopped by either while they only waited for host work, the recording said nothing: the replay went on without the limit and did
+  not report a difference. Record log event 52 (additive); recordings made before still replay as they did. In all versions from 1.0.0 to
+  1.7.0.
+- **`RunUntilIdleAsync`, `AwaitAsync` and `EvaluateAsync` notice a stop while they wait for host work.** `Interrupt`, `Terminate` and the
+  wall-clock limit did nothing until the host posted something, so a wait for work that never came did not end; the blocking loops and
+  cancellation were not affected. In all versions from 1.0.0 to 1.7.0.
+- **A released realm no longer stays in memory because one of its `WeakMap`s has a long-lived key.** `m.set(window, {})` in a frame kept the whole frame for as long as the window lived. `ReleaseRealm` now moves the entries of the realm's weak maps from the keys into the maps; they answer as before. A map of a live realm is unchanged.
+
 ## [1.7.0] - 2026-12-26
 
 In short:
@@ -71,6 +103,7 @@ In short:
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
 - **Functions with default parameter values allocate less.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
 - **Derived class constructors are compiled**, and so are functions that use `super(...)`, `super.name` or private fields. They ran interpreted before, and each `new` of such a class from compiled code went back to the interpreter. Results, errors, limits and recordings are unchanged.
+- **Large functions are compiled as well as small ones.** .NET's JIT stops optimizing a method over its size limits and stops inlining into one long before that, so the longest functions of a script, such as React's reconciler, ran slower when compiled than their length explains. A function over those limits is now compiled as several methods, and in a function of 300 bytecode instructions or more the compiled code writes its stores and constants itself. `JsValue` is no longer declared `readonly struct`; its members are `readonly` one by one, and it is as immutable as before. Results, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.

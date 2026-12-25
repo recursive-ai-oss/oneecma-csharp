@@ -395,11 +395,12 @@ internal static partial class Builtins
 
     private sealed class JsWeakMap : JsObject
     {
-        internal readonly WeakMapTable Table = new();
+        internal readonly WeakMapTable Table;
 
-        internal JsWeakMap(JsObject? proto)
+        internal JsWeakMap(JsObject? proto, WeakMapRegistry? registry)
             : base(proto)
         {
+            Table = new(registry);
         }
 
         internal override string ClassName => "WeakMap";
@@ -430,7 +431,7 @@ internal static partial class Builtins
         var proto = r.NewObject();
         r.Intrinsics["%WeakMap.prototype%"] = proto;
         r.Ctor("WeakMap", 0, (t, a, nt) =>
-            ConstructCollection("WeakMap", nt, A(a, 0), static x => x.Intrinsics["%WeakMap.prototype%"], p => new JsWeakMap(p), "set", true), proto);
+            ConstructCollection("WeakMap", nt, A(a, 0), static x => x.Intrinsics["%WeakMap.prototype%"], p => new JsWeakMap(p, r.WeakMaps), "set", true), proto);
         JsWeakMap This(JsValue t, string m) => t.Ref as JsWeakMap ?? throw Incompat(m, t);
         r.Method(proto, "delete", 1, (t, a, nt) =>
         {

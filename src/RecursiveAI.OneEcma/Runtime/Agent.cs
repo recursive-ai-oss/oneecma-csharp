@@ -143,6 +143,17 @@ public sealed class JsLimitException : Exception
 
     /// <summary>The diagnostic describing the limit, set by the engine entry point.</summary>
     public Diagnostic? Report { get; internal set; }
+
+    /// <summary>
+    /// The job context of the work the limit ended (see <see cref="ScriptEngine.JobContext"/>): that of the running job, or of the
+    /// entry call when the limit was noticed outside a job, also between two jobs. A job that had not started is not named. Null
+    /// without <see cref="ScriptEngineOptions.CaptureJobContext"/>, in a replay, and when the process ran out of memory. A
+    /// cancellation arrives as an <see cref="OperationCanceledException"/> with this exception inside it.
+    /// </summary>
+    public object? JobContext { get; internal set; }
+
+    // True for an interrupt that leaves the engine's queued jobs.
+    internal bool KeepsJobs { get; set; }
 }
 
 /// <summary>A script frame in a captured stack.</summary>
@@ -227,9 +238,19 @@ internal sealed partial class Agent
 
     private readonly record struct OpenBudget(long Fuel, long FuelTotal, double Deadline, long? FuelLimit, double? WallClockMs, long Allocated, long? AllocationLimit, int AllocationBudget, bool FreshAllocation, bool Logged, long HostCharged, long Serial, bool OwnBefore);
 
-    // Written by any thread (ScriptEngine.Terminate/Interrupt), read by the engine's thread at every fuel refill. 0 none, 1 interrupt
-    // (consumed when it ends a run), 2 terminate (permanent).
+    // Written by any thread (ScriptEngine.Terminate and the interrupts), read by the engine's thread at every fuel refill. 1 and 3 are
+    // consumed when they end a run; 2 is permanent. One field, so that requests made at once settle on one: Terminate wins, then the
+    // interrupt that drops the queued jobs.
     private int _stopRequest;
+
+    internal const int NoStop = 0;
+    internal const int InterruptStop = 1;
+    internal const int TerminateStop = 2;
+    internal const int InterruptKeepingJobsStop = 3;
+
+    // Which kind of interrupt was consumed last (engine thread). The limit it raises can be made later than that: a host function's
+    // stop token leads here again after the request is gone.
+    private bool _interruptKeepsJobs;
 
     internal Agent(IJsHost host, EngineLimits limits)
     {
@@ -516,6 +537,19 @@ internal sealed partial class Agent
 
     internal long Allocated => _allocated;
 
+    /// <summary>While a deferred value is being made: what to take back if that fails.</summary>
+    internal List<Action>? DeferredJournal;
+
+    /// <summary>For engine work a script did not cause: what is allocated until <see cref="ResumeAllocationBilling"/> is not counted.</summary>
+    internal (long, long?) SuspendAllocationBilling()
+    {
+        (long, long?) saved = (_allocated, _allocationLimit);
+        _allocationLimit = long.MaxValue;
+        return saved;
+    }
+
+    internal void ResumeAllocationBilling((long Allocated, long? Limit) saved) => (_allocated, _allocationLimit) = saved;
+
     internal static Agent? Enter(Agent a)
     {
         Agent? old = t_current;
@@ -528,9 +562,9 @@ internal sealed partial class Agent
     internal void SetCancellation(CancellationToken t) => _cancel = t;
 
     /// <summary>Asks the running script to stop at its next fuel check; callable from any thread.</summary>
-    internal void RequestStop(bool permanent)
+    internal void RequestStop(int request)
     {
-        RequestStopAndFire(permanent);
+        RequestStopAndFire(request);
         Alarm.Ring();
         AtomicsBuiltin.WakeAgent(this);
     }
@@ -539,24 +573,61 @@ internal sealed partial class Agent
 
     internal bool StopRequested => Volatile.Read(ref _stopRequest) != 0;
 
-    internal bool InterruptPending => Volatile.Read(ref _stopRequest) == 1;
+    internal bool InterruptPending => IsInterrupt(Volatile.Read(ref _stopRequest));
+
+    private static bool IsInterrupt(int request) => request is InterruptStop or InterruptKeepingJobsStop;
+
+    // Removes a pending interrupt and returns what it was, or NoStop. A termination stays.
+    private int RemoveInterrupt()
+    {
+        while (true)
+        {
+            int s = Volatile.Read(ref _stopRequest);
+            if (!IsInterrupt(s))
+            {
+                return NoStop;
+            }
+
+            if (Interlocked.CompareExchange(ref _stopRequest, NoStop, s) == s)
+            {
+                return s;
+            }
+        }
+    }
+
+    // The run is about to end for a pending interrupt.
+    private void TakeInterrupt()
+    {
+        if (RemoveInterrupt() is var s && s != NoStop)
+        {
+            _interruptKeepsJobs = s == InterruptKeepingJobsStop;
+        }
+    }
 
     /// <summary>Withdraws a pending interrupt (not a termination); true when there was one.</summary>
     internal bool ClearInterrupt(bool running)
-        => Stop is { } signal ? ClearInterrupt(running, signal) : Interlocked.CompareExchange(ref _stopRequest, 0, 1) == 1;
+        => Stop is { } signal ? ClearInterrupt(running, signal) : RemoveInterrupt() != NoStop;
 
     // Both are full barriers, so that a thread which makes the first token after this sees the request.
-    private void SetStopRequest(bool permanent)
+    private void SetStopRequest(int request)
     {
-        if (permanent)
+        // Merged in one swap, tried again when the field moved: the engine may consume a pending request at any moment, and a
+        // second step that found it gone would lose this one. The swap is made even when nothing changes, for its barrier.
+        while (true)
         {
-            Interlocked.Exchange(ref _stopRequest, 2);
-        }
-        else
-        {
-            Interlocked.CompareExchange(ref _stopRequest, 1, 0);
+            int pending = Volatile.Read(ref _stopRequest);
+            int merged = pending == TerminateStop || request == TerminateStop ? TerminateStop
+                : pending == InterruptStop || request == InterruptStop ? InterruptStop
+                : InterruptKeepingJobsStop;
+            if (Interlocked.CompareExchange(ref _stopRequest, merged, pending) == pending)
+            {
+                return;
+            }
         }
     }
+
+    /// <summary>The number of errors the host has made on this engine (see <see cref="JsError.HostStamp"/>).</summary>
+    internal long HostErrorsMade;
 
     // How many stop checks this engine has made. A stop is logged with its number, and a replay stops at the same check.
     private long _stopChecks;
@@ -577,7 +648,7 @@ internal sealed partial class Agent
                 {
                     reader.Tag();
                     reader.Varint();
-                    throw Limit(LimitKind.Terminated, (at & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+                    throw Stopped((at & 1) != 0);
                 }
             }
 
@@ -590,10 +661,7 @@ internal sealed partial class Agent
             return;
         }
 
-        if (s == 1)
-        {
-            Interlocked.CompareExchange(ref _stopRequest, 0, 1);
-        }
+        TakeInterrupt();
 
         if (Recorder is { } rec)
         {
@@ -608,7 +676,7 @@ internal sealed partial class Agent
             }
         }
 
-        throw Limit(LimitKind.Terminated, s == 2 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+        throw Stopped(s == TerminateStop);
     }
 
     /// <summary>Drops the jobs the engine's own queue still holds, as a browser does when it kills a runaway script; a host-owned queue is the host's to clear.</summary>
@@ -821,6 +889,9 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>Whether <see cref="CheckInterrupts"/> of a blocked wait would end it for a stop request or the wall clock. Any thread.</summary>
+    internal bool StopDueWhileWaiting => StopRequested || (_deadline > 0 && PollClock() > _deadline);
+
     /// <summary>Largest amount of work (in steps) one kernel that cannot be interrupted midway may be charged; about a second and a half.</summary>
     internal const long MaxUninterruptibleWork = 100_000_000;
 
@@ -1012,7 +1083,7 @@ internal sealed partial class Agent
         _describingLimit++;
         try
         {
-            return new(kind, message, CaptureFrames(20));
+            return new(kind, message, CaptureFrames(20)) { JobContext = JobContext };
         }
         finally
         {

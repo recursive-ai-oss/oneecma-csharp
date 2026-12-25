@@ -148,8 +148,6 @@ public sealed partial class JsInterface
     {
         internal PropertyKey Key;
         internal JsValue Value;
-        internal JsObject? Getter;
-        internal JsObject? Setter;
         internal PropFlags Flags;
         internal bool Accessor;
     }
@@ -338,6 +336,10 @@ public sealed partial class JsInterface
         {
             o.Shape = layout.Shape;
             o.Slots = (JsValue[])layout.Slots.Clone();
+            if (layout.LazyAccessors)
+            {
+                o.NoteLazyAccessors();
+            }
         }
         else
         {
@@ -356,7 +358,7 @@ public sealed partial class JsInterface
 
             if (members > 0 && !_def.IsGlobal && !o.Shape.IsDictionary && o.Shape.Count > 0 && o.Shape.Count < SharedLayoutLimit)
             {
-                _layout = new InstanceLayout(proto, members, o.Shape, (JsValue[])o.Slots.Clone());
+                _layout = new InstanceLayout(proto, members, o.Shape, (JsValue[])o.Slots.Clone(), o.Slots.Any(v => v.Ref is LazyAccessor));
             }
         }
 
@@ -380,7 +382,7 @@ public sealed partial class JsInterface
     // An object with this many own properties or more bills each further property (see JsObject.ChargeNewProperty), so it is never shared.
     private const int SharedLayoutLimit = 32;
 
-    private sealed record InstanceLayout(JsObject Proto, int Members, Shape Shape, JsValue[] Slots);
+    private sealed record InstanceLayout(JsObject Proto, int Members, Shape Shape, JsValue[] Slots, bool LazyAccessors);
 
     private JsInterface[] BuildChain()
     {
@@ -413,7 +415,7 @@ public sealed partial class JsInterface
     {
         if (m.Accessor)
         {
-            o.DefineAccessorDirect(m.Key, m.Getter, m.Setter, m.Flags);
+            o.DefineAccessorDirect(m.Key, m.Value, m.Flags);
         }
         else
         {
@@ -526,7 +528,7 @@ public sealed partial class JsInterface
         ArgumentNullException.ThrowIfNull(operation);
         string member = Name + "." + name;
         NativeFunction f = Realm.Inner.Fn(name, length, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member, live: true)));
-        Place(new PropertyKey(name), JsValue.FromObject(f), null, null, false, flags);
+        Place(new PropertyKey(name), JsValue.FromObject(f), default, false, flags);
         return f;
     }
 
@@ -543,16 +545,69 @@ public sealed partial class JsInterface
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(getter);
+        ChargeFunctions(setter is not null || (flags & (JsExtendedAttributes.Replaceable | JsExtendedAttributes.LenientSetter)) != 0);
+        Place(new PropertyKey(name), default, new JsValue(new LazyAttribute(this, name, getter, setter, flags), 0), true, flags);
+    }
+
+    /// <summary>
+    /// Defines many regular attributes at once, observably the same as calling <see cref="Attribute"/> for each name in order, except that
+    /// <paramref name="factory"/> gives the getter and setter of an attribute only when a function of it is first needed (a read, a write,
+    /// <c>Object.getOwnPropertyDescriptor</c>). <c>in</c>, key listings, <c>delete</c>, a change of attributes alone and a redefinition that
+    /// replaces both functions do not call it. It is called once per index and the functions made then are the ones the property keeps.
+    /// <para>The factory only makes the two delegates: it must not use the realm, and as it is not recorded it must give the same
+    /// behavior every time, also in a replay. If it throws, the script that needed the functions gets the error (a .NET exception as an
+    /// <c>Error</c>), nothing is kept, and the next use calls it again.</para>
+    /// <para>The allocation limit is charged here as for <see cref="Attribute"/> calls with a setter each, also for an attribute that
+    /// turns out to be read-only.</para>
+    /// </summary>
+    /// <param name="names">The attribute identifiers. The list is kept and must not change; one list can serve every realm.</param>
+    /// <param name="factory">Gives, for an index into <paramref name="names"/>, the getter and the setter (<see langword="null"/> for a
+    /// read-only attribute; ignored with [Replaceable]).</param>
+    /// <param name="flags">Extended attributes of all of them, as for <see cref="Attribute"/>.</param>
+    /// <exception cref="ArgumentException">A name is null.</exception>
+    public void Attributes(IReadOnlyList<string> names, Func<int, (JsPlatformGetter Getter, JsPlatformSetter? Setter)> factory, JsExtendedAttributes flags = JsExtendedAttributes.None)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(factory);
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (names[i] is null)
+            {
+                throw Faults.Usage(new ArgumentException("A name is null.", nameof(names)));
+            }
+        }
+
+        var batch = new LazyAttributeList(this, names, factory, flags);
+        for (int i = 0; i < names.Count; i++)
+        {
+            ChargeFunctions(true);
+            Place(new PropertyKey(names[i]), default, new JsValue(batch, i), true, flags);
+        }
+    }
+
+    // Billed where the attribute is defined, whenever the functions are made: making them can then not reach a limit.
+    private static void ChargeFunctions(bool setter)
+    {
+        Agent.CurrentOrNull?.Alloc(RecursiveAI.OneEcma.Realm.NativeFunctionBytes);
+        if (setter)
+        {
+            Agent.CurrentOrNull?.Alloc(RecursiveAI.OneEcma.Realm.NativeFunctionBytes);
+        }
+    }
+
+    /// <summary>The getter and setter functions of an attribute, in this interface's realm.</summary>
+    internal AccessorPair MakeAttribute(string name, JsPlatformGetter getter, JsPlatformSetter? setter, JsExtendedAttributes flags)
+    {
         string member = Name + "." + name;
         bool lenient = (flags & JsExtendedAttributes.LenientThis) != 0;
-        NativeFunction g = Realm.Inner.Fn("get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(
+        var g = new NativeFunction(Realm.Inner, "get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(
             (t, _) => lenient ? (ReceiveOrNull(t) is { } s ? getter(s) : default) : getter(Receive(t, name)),
             member, live: true)));
         NativeFunction? s = null;
         if ((flags & JsExtendedAttributes.Replaceable) != 0)
         {
             // 3.7.6: CreateDataPropertyOrThrow(jsValue, id, V).
-            s = Realm.Inner.Fn("set " + name, 1, (t, a, _) =>
+            s = new NativeFunction(Realm.Inner, "set " + name, 1, (t, a, _) =>
             {
                 if (t.Ref is not JsObject target)
                 {
@@ -570,7 +625,7 @@ public sealed partial class JsInterface
         }
         else if (setter is not null)
         {
-            s = Realm.Inner.Fn("set " + name, 1, HostCalls.Wrap((t, a) =>
+            s = new NativeFunction(Realm.Inner, "set " + name, 1, HostCalls.Wrap((t, a) =>
             {
                 if (lenient && ReceiveOrNull(t) is null)
                 {
@@ -584,10 +639,10 @@ public sealed partial class JsInterface
         }
         else if ((flags & JsExtendedAttributes.LenientSetter) != 0)
         {
-            s = Realm.Inner.Fn("set " + name, 1, (_, _, _) => default);
+            s = new NativeFunction(Realm.Inner, "set " + name, 1, (_, _, _) => default);
         }
 
-        Place(new PropertyKey(name), default, g, s, true, flags);
+        return new AccessorPair(g, s);
     }
 
     private JsHostObject? ReceiveOrNull(JsValue t)
@@ -657,13 +712,13 @@ public sealed partial class JsInterface
         Constructor.DefineAccessorDirect(name, g, s, PropFlags.Enumerable | PropFlags.Configurable);
     }
 
-    private void Place(PropertyKey key, JsValue value, JsObject? getter, JsObject? setter, bool accessor, JsExtendedAttributes flags)
+    private void Place(PropertyKey key, JsValue value, JsValue pair, bool accessor, JsExtendedAttributes flags)
     {
         bool unforgeable = (flags & JsExtendedAttributes.Unforgeable) != 0;
         PropFlags pf = PropFlags.Enumerable | (unforgeable ? 0 : PropFlags.Configurable | (accessor ? 0 : PropFlags.Writable));
         if (unforgeable || _def.IsGlobal)
         {
-            var m = new InstanceMember { Key = key, Value = value, Getter = getter, Setter = setter, Flags = pf, Accessor = accessor };
+            var m = new InstanceMember { Key = key, Value = accessor ? pair : value, Flags = pf, Accessor = accessor };
             _instanceMembers.Add(m);
             if (unforgeable && key.String is { } n)
             {
@@ -677,7 +732,7 @@ public sealed partial class JsInterface
         }
         else if (accessor)
         {
-            Prototype.DefineAccessorDirect(key, getter, setter, pf);
+            Prototype.DefineAccessorDirect(key, pair, pf);
         }
         else
         {

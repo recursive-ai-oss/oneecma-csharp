@@ -331,7 +331,7 @@ internal sealed class StructuredSerializer
             }
 
             _agent.Tick();
-            if (o.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+            if (o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
             {
                 names.Add(k);
             }

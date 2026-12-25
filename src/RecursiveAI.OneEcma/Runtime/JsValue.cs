@@ -28,7 +28,7 @@ public sealed class JsSymbol
 /// arrays correct. The other kinds are string (<see cref="string"/> or a lazily flattened <see cref="Rope"/>),
 /// symbol, bigint and object.
 /// </summary>
-public readonly partial struct JsValue : IEquatable<JsValue>
+public partial struct JsValue : IEquatable<JsValue>
 {
     // Layout of the 64 bits when the reference is null:
     //   below 2^32      undefined (0; a traced replay puts the id of the value's origin here)
@@ -51,8 +51,11 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     private const ulong HoleBits = (1UL << 32) + 5;
     private const ulong LazyArgumentsBits = (1UL << 32) + 6;
 
-    internal readonly object? Ref;
-    private readonly ulong _bits;
+    // Not readonly, because the compiled tier sets them one by one (Jit/Translator.cs, "small operations written in place"), which no code may
+    // do to a readonly field. C# code sets them only here in the constructors. Every instance member is marked readonly instead: that
+    // is what keeps the compiler from copying a value held in a readonly field or passed with `in` before each use.
+    internal object? Ref;
+    private ulong _bits;
 
     /// <summary>A value that holds an object. <paramref name="payload"/> is a small integer kept beside it (or, with no reference, the origin id of a traced undefined).</summary>
     internal JsValue(object? r, int payload = 0)
@@ -64,14 +67,38 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     private JsValue(ulong bits) => _bits = bits;
 
     /// <summary>The number. Only valid when <see cref="IsNumber"/>; callers test that first.</summary>
-    internal double Num
+    internal readonly double Num
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => BitConverter.Int64BitsToDouble((long)(_bits ^ NumberKey));
     }
 
     /// <summary>The small integer beside a reference, or the origin id of a traced undefined.</summary>
-    internal int Payload => (int)_bits;
+    internal readonly int Payload => (int)_bits;
+
+    /// <summary>The payload as it is kept, for the code the compiled tier writes in place of a constructor (Jit/Translator.cs).</summary>
+    internal readonly ulong Bits => _bits;
+
+    // The tests of the members below for a value passed by value, read field by field: a property read makes the JIT copy the
+    // parameter first, and a large compiled function runs out of locals for inlining over it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Numeric(JsValue v) => (v._bits >> NumberShift) != 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double NumberOf(JsValue v) => BitConverter.Int64BitsToDouble((long)(v._bits ^ NumberKey));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Truthy(JsValue v) => v._bits == TrueBits || (v._bits != FalseBits && Ops.ToBoolean(v));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Nullish(JsValue v) => v.Ref is null && ((v._bits >> 32) == 0 || v._bits == NullBits);
+
+    /// <summary>The payload of the number <paramref name="d"/> (<see cref="FromNumber"/>).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ulong NumberBits(double d) => double.IsNaN(d) ? NaNBits(d) : (ulong)BitConverter.DoubleToInt64Bits(d) ^ NumberKey;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ulong NaNBits(double d) => FromNumber(d)._bits;
 
     /// <summary>
     /// <c>to = value</c>, without the garbage collector's write barrier when the value has no reference: the branch lets
@@ -124,55 +151,55 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     /// <summary>What the <c>arguments</c> binding holds while the object has not been needed; never visible to script.</summary>
     internal static JsValue LazyArguments => new(LazyArgumentsBits);
 
-    internal bool IsLazyArguments => _bits == LazyArgumentsBits && Ref is null;
+    internal readonly bool IsLazyArguments => _bits == LazyArgumentsBits && Ref is null;
 
     internal static JsValue Hole => new(HoleBits);
 
     /// <summary>True for undefined.</summary>
-    public bool IsUndefined => Ref is null && (_bits >> 32) == 0;
+    public readonly bool IsUndefined => Ref is null && (_bits >> 32) == 0;
 
     /// <summary>True for null.</summary>
-    public bool IsNull => _bits == NullBits;
+    public readonly bool IsNull => _bits == NullBits;
 
     /// <summary>True for undefined or null.</summary>
-    public bool IsNullish => Ref is null && ((_bits >> 32) == 0 || _bits == NullBits);
+    public readonly bool IsNullish => Ref is null && ((_bits >> 32) == 0 || _bits == NullBits);
 
     /// <summary>True for numbers.</summary>
-    public bool IsNumber
+    public readonly bool IsNumber
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => (_bits >> NumberShift) != 0;
     }
 
     /// <summary>True for booleans.</summary>
-    public bool IsBoolean => _bits - FalseBits <= TrueBits - FalseBits;
+    public readonly bool IsBoolean => _bits - FalseBits <= TrueBits - FalseBits;
 
     /// <summary>True for strings.</summary>
-    public bool IsString => Ref is string or Rope;
+    public readonly bool IsString => Ref is string or Rope;
 
     /// <summary>True for symbols.</summary>
-    public bool IsSymbol => Ref is JsSymbol;
+    public readonly bool IsSymbol => Ref is JsSymbol;
 
     /// <summary>True for bigints.</summary>
-    public bool IsBigInt => Ref is BigInteger;
+    public readonly bool IsBigInt => Ref is BigInteger;
 
     /// <summary>True for objects (including functions).</summary>
-    public bool IsObject => Ref is JsObject;
+    public readonly bool IsObject => Ref is JsObject;
 
-    internal bool IsTdz => _bits == TdzBits;
+    internal readonly bool IsTdz => _bits == TdzBits;
 
-    internal bool IsHole => _bits == HoleBits;
+    internal readonly bool IsHole => _bits == HoleBits;
 
-    internal bool IsTrue => _bits == TrueBits;
+    internal readonly bool IsTrue => _bits == TrueBits;
 
     /// <summary>For two values without a reference: whether they are the same undefined, null or boolean.</summary>
-    internal bool SameSpecial(JsValue other) => _bits == other._bits || ((_bits | other._bits) >> 32) == 0;
+    internal readonly bool SameSpecial(JsValue other) => _bits == other._bits || ((_bits | other._bits) >> 32) == 0;
 
     /// <summary>The object, or null when this is not an object.</summary>
-    public JsObject? AsObject => Ref as JsObject;
+    public readonly JsObject? AsObject => Ref as JsObject;
 
     /// <summary>The number value. Only meaningful when <see cref="IsNumber"/>.</summary>
-    public double AsNumber => IsNumber ? Num : 0;
+    public readonly double AsNumber => IsNumber ? Num : 0;
 
     /// <summary>Creates a number.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -210,10 +237,10 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     internal static JsValue FromRope(Rope r) => new(r, 0);
 
     /// <summary>The string content. Only meaningful when <see cref="IsString"/>; any other value throws <see cref="InvalidCastException"/>.</summary>
-    public string AsString => Ref as string ?? ((Rope)(Ref ?? throw new InvalidCastException("The value is not a string."))).Flatten();
+    public readonly string AsString => Ref as string ?? ((Rope)(Ref ?? throw new InvalidCastException("The value is not a string."))).Flatten();
 
     /// <summary>The ECMAScript <c>typeof</c> result.</summary>
-    public string TypeOf => Ref switch
+    public readonly string TypeOf => Ref switch
     {
         string or Rope => "string",
         JsObject o => o.TypeOfName,
@@ -224,16 +251,16 @@ public readonly partial struct JsValue : IEquatable<JsValue>
     };
 
     /// <summary>A debugging rendering; for the language-level conversion use the abstract operations.</summary>
-    public override string ToString() => Ops.DebugString(this);
+    public override readonly string ToString() => Ops.DebugString(this);
 
     /// <inheritdoc/>
-    public bool Equals(JsValue other) => Ops.SameValue(this, other);
+    public readonly bool Equals(JsValue other) => Ops.SameValue(this, other);
 
     /// <inheritdoc/>
-    public override bool Equals(object? obj) => obj is JsValue v && Equals(v);
+    public override readonly bool Equals(object? obj) => obj is JsValue v && Equals(v);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => Ref switch
+    public override readonly int GetHashCode() => Ref switch
     {
         null => IsNumber ? Num.GetHashCode() : IsUndefined ? 0 : (int)_bits,
         string s => s.GetHashCode(StringComparison.Ordinal),

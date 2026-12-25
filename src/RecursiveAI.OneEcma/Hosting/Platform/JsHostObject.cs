@@ -114,8 +114,8 @@ public class JsHostObject : JsObject
             return v;
         }
 
-        JsObject? getter = ((AccessorPair)v.Ref!).Getter;
-        return getter is null ? default : getter.Call(receiver, default);
+        var pair = (AccessorPair)v.Ref!;
+        return pair.Getter is { } getter ? getter.Call(receiver, default) : e.Holder.ReadWithoutGetter(e.Slot, pair, receiver);
     }
 }
 

@@ -81,11 +81,7 @@ internal sealed partial class Agent
         int s = Volatile.Read(ref _stopRequest);
         if (s != 0)
         {
-            if (s == 1)
-            {
-                Interlocked.CompareExchange(ref _stopRequest, 0, 1);
-            }
-
+            TakeInterrupt();
             LogNativeStop(s == 2 ? 2 : 1, 0);
             throw Stopped(s == 2);
         }
@@ -139,11 +135,7 @@ internal sealed partial class Agent
         int s = Volatile.Read(ref _stopRequest);
         if (s != 0)
         {
-            if (s == 1)
-            {
-                Interlocked.CompareExchange(ref _stopRequest, 0, 1);
-            }
-
+            TakeInterrupt();
             Recorder?.Log.MarkNotReplayable(Reason);
             throw Stopped(s == 2);
         }
@@ -217,7 +209,12 @@ internal sealed partial class Agent
         }
     }
 
-    private JsLimitException Stopped(bool terminated) => Limit(LimitKind.Terminated, terminated ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+    private JsLimitException Stopped(bool terminated)
+    {
+        JsLimitException stop = Limit(LimitKind.Terminated, terminated ? "Execution was terminated by the host" : "Execution was interrupted by the host");
+        stop.KeepsJobs = !terminated && _interruptKeepsJobs;
+        return stop;
+    }
 
     private void LogNativeStop(int kind, double ms)
     {

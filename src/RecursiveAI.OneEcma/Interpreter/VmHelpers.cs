@@ -110,7 +110,7 @@ internal static partial class Vm
         if (c.GlobalObject is { } cg && ReferenceEquals(cg, r.Global) && ReferenceEquals(cg.Shape, c.Shape) && cg.Shape.Version == c.GlobalVersion && r.GlobalLexicalCount == c.GlobalLexicalCount)
         {
             int at = c.Slot;
-            return at >= 0 ? cg.Slots[at] : CallGetter(cg.Slots[~at], JsValue.FromObject(cg));
+            return at >= 0 ? cg.Slots[at] : CallGetter(cg, ~at, JsValue.FromObject(cg));
         }
 
         if (r.GlobalLexicals.Count > 0 && r.GlobalLexicals.TryGetValue(name, out Cell? lc))
@@ -141,7 +141,7 @@ internal static partial class Vm
                 c.Slot = accessor ? ~slot : slot;
             }
 
-            return accessor ? CallGetter(g.Slots[slot], JsValue.FromObject(g)) : g.Slots[slot];
+            return accessor ? CallGetter(g, slot, JsValue.FromObject(g)) : g.Slots[slot];
         }
 
         if (g.HasProperty(key))
@@ -153,7 +153,11 @@ internal static partial class Vm
     }
 
     /// <summary>Reads an accessor property found on the receiver itself: the call its [[Get]] would make.</summary>
-    private static JsValue CallGetter(JsValue pair, JsValue receiver) => ((AccessorPair)pair.Ref!).Getter is { } getter ? getter.Call(receiver, default) : default;
+    private static JsValue CallGetter(JsObject holder, int slot, JsValue receiver)
+    {
+        var accessor = (AccessorPair)holder.Slots[slot].Ref!;
+        return accessor.Getter is { } getter ? getter.Call(receiver, default) : holder.ReadWithoutGetter(slot, accessor, receiver);
+    }
 
     private static void StoreGlobal(Frame f, string name, JsValue v, PropCache c, bool strict)
     {
@@ -260,7 +264,7 @@ internal static partial class Vm
                 throw Errors.Syntax("Identifier '" + name + "' has already been declared");
             }
 
-            if (g.GetOwnProperty(name, out PropertyDescriptor pd) && !pd.Configurable)
+            if (g.PeekOwnProperty(name, out PropertyDescriptor pd) && !pd.Configurable)
             {
                 throw Errors.Syntax("Identifier '" + name + "' has already been declared");
             }
@@ -276,7 +280,7 @@ internal static partial class Vm
 
         foreach (string name in d.Functions)
         {
-            if (g.GetOwnProperty(name, out PropertyDescriptor pd))
+            if (g.PeekOwnProperty(name, out PropertyDescriptor pd))
             {
                 if (!pd.Configurable && !(pd.IsData && pd.Writable && pd.Enumerable))
                 {
@@ -322,7 +326,7 @@ internal static partial class Vm
     private static void DefineGlobalFunction(Realm r, string name, JsValue fn)
     {
         JsObject g = r.Global;
-        PropertyDescriptor d = g.GetOwnProperty(name, out PropertyDescriptor ex) && !ex.Configurable
+        PropertyDescriptor d = g.PeekOwnProperty(name, out PropertyDescriptor ex) && !ex.Configurable
             ? new PropertyDescriptor { Value = fn, HasValue = true }
             : PropertyDescriptor.Data(fn, PropFlags.Writable | PropFlags.Enumerable);
         g.DefinePropertyOrThrow(name, d);
@@ -665,7 +669,7 @@ internal static partial class Vm
 
             foreach (string n in d.Functions)
             {
-                if (r.Global.GetOwnProperty(n, out PropertyDescriptor pd))
+                if (r.Global.PeekOwnProperty(n, out PropertyDescriptor pd))
                 {
                     if (!pd.Configurable && !(pd.IsData && pd.Writable && pd.Enumerable))
                     {
@@ -691,7 +695,7 @@ internal static partial class Vm
             // enumerable data property; eval makes it configurable too (D is true).
             foreach (string n in d.Functions)
             {
-                if (!r.Global.GetOwnProperty(n, out PropertyDescriptor existing) || existing.Configurable)
+                if (!r.Global.PeekOwnProperty(n, out PropertyDescriptor existing) || existing.Configurable)
                 {
                     r.Global.DefinePropertyOrThrow(n, PropertyDescriptor.Data(default, PropFlags.Default));
                 }
@@ -1011,7 +1015,8 @@ internal static partial class Vm
             return v;
         }
 
-        JsObject? getter = ((AccessorPair)v.Ref!).Getter;
+        var pair = (AccessorPair)v.Ref!;
+        JsObject? getter = pair.Getter;
         if (getter is NativeFunction native)
         {
             // Built-in and host getters skip the virtual call and the second thread-static read of the general path. They count as
@@ -1028,7 +1033,7 @@ internal static partial class Vm
             }
         }
 
-        return getter is null ? default : getter.Call(receiver, default);
+        return getter is not null ? getter.Call(receiver, default) : holder.ReadWithoutGetter(hit.Slot, pair, receiver);
     }
 
     /// <summary>
@@ -1108,7 +1113,7 @@ internal static partial class Vm
                 {
                     // A Window's attributes and unforgeable members: the slot is already found, so no second lookup.
                     RememberOwnAccessor(c, obj.Shape, slot);
-                    return CallGetter(obj.Slots[slot], receiver);
+                    return CallGetter(obj, slot, receiver);
                 }
             }
             else if (obj.IsPlainStorage || (obj is JsArray && name != "length"))
@@ -1158,7 +1163,7 @@ internal static partial class Vm
             {
                 if (hit.Own && hit.ReceiverId == window.Shape.Id)
                 {
-                    return CallGetter(window.Slots[hit.Slot], receiver);
+                    return CallGetter(window, hit.Slot, receiver);
                 }
             }
 
@@ -1172,7 +1177,7 @@ internal static partial class Vm
             if ((fl & PropFlags.Accessor) != 0)
             {
                 RememberOwnAccessor(c, window.Shape, slot);
-                return CallGetter(window.Slots[slot], receiver);
+                return CallGetter(window, slot, receiver);
             }
 
             c.Fill(window.Shape, slot, null, null);
@@ -1258,7 +1263,8 @@ internal static partial class Vm
                     break;
                 }
 
-                if (((AccessorPair)holder!.Slots[hit.Slot].Ref!).Setter is { } setter)
+                var pair = (AccessorPair)holder!.Slots[hit.Slot].Ref!;
+                if ((pair.Setter ?? holder.MakeSetter(hit.Slot, pair)) is { } setter)
                 {
                     setter.Call(JsValue.FromObject(obj), new ReadOnlySpan<JsValue>(in v));
                     return;
@@ -1328,7 +1334,7 @@ internal static partial class Vm
 
             // A function's "prototype" that is not created yet is marked as an accessor with no pair in its slot: the general
             // path creates it and finds the data property it is.
-            if ((fl & PropFlags.Accessor) == 0 || p.Slots[slot].Ref is not AccessorPair { Setter: { } setter })
+            if ((fl & PropFlags.Accessor) == 0 || p.Slots[slot].Ref is not AccessorPair pair || (pair.Setter ?? p.MakeSetter(slot, pair)) is not { } setter)
             {
                 return false;
             }
@@ -1817,7 +1823,7 @@ internal static partial class Vm
                 continue;
             }
 
-            if (from.GetOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+            if (from.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
             {
                 target.CreateDataPropertyOrThrow(k, from.Get(k, JsValue.FromObject(from)));
             }

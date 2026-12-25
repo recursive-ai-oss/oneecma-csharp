@@ -136,7 +136,7 @@ internal sealed partial class Agent
             case StopCause.Cancel:
                 return Limit(LimitKind.Cancelled, "Execution was cancelled");
             case StopCause.Interrupt:
-                Interlocked.CompareExchange(ref _stopRequest, 0, 1);
+                TakeInterrupt();
                 return Stopped(false);
             default:
                 return Stopped(true);
@@ -169,7 +169,7 @@ internal sealed partial class Agent
             lock (signal.Gate)
             {
                 signal.Forget(StopCause.Cancel);
-                if (Volatile.Read(ref _stopRequest) != 1)
+                if (!InterruptPending)
                 {
                     signal.Forget(StopCause.Interrupt);
                 }
@@ -178,20 +178,21 @@ internal sealed partial class Agent
     }
 
     // The request and the tokens change together: a run that consumes the request forgets the tokens only afterwards.
-    private void RequestStopAndFire(bool terminate)
+    private void RequestStopAndFire(int request)
     {
+        int cause = request == TerminateStop ? StopCause.Terminate : StopCause.Interrupt;
         if (Stop is { } signal)
         {
             lock (signal.Gate)
             {
-                SetStopRequest(terminate);
-                signal.FireAll(terminate ? StopCause.Terminate : StopCause.Interrupt);
+                SetStopRequest(request);
+                signal.FireAll(cause);
             }
 
             return;
         }
 
-        SetStopRequest(terminate);
+        SetStopRequest(request);
 
         // The first token may have been made meanwhile, by a thread that did not see the request yet.
         if (Stop is { } late)
@@ -200,7 +201,7 @@ internal sealed partial class Agent
             {
                 if (Volatile.Read(ref _stopRequest) != 0)
                 {
-                    late.FireAll(terminate ? StopCause.Terminate : StopCause.Interrupt);
+                    late.FireAll(cause);
                 }
             }
         }
@@ -211,7 +212,7 @@ internal sealed partial class Agent
     {
         lock (signal.Gate)
         {
-            if ((running && signal.HasFired(StopCause.Interrupt)) || Interlocked.CompareExchange(ref _stopRequest, 0, 1) != 1)
+            if ((running && signal.HasFired(StopCause.Interrupt)) || RemoveInterrupt() == NoStop)
             {
                 return false;
             }

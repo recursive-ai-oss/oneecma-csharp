@@ -330,6 +330,7 @@ internal static class HostCalls
         }
 
         bool written = false;
+        long errorsBefore = ag.HostErrorsMade;
         rec.RegisterKnownQuick(t, a);
         rec.InHostFn = true;
         rec.HostFnNotRerun = !site.Live;
@@ -415,7 +416,7 @@ internal static class HostCalls
             if (thrown is not null)
             {
                 rec.FlushDirty();
-                rec.WriteHostThrow(member, thrown);
+                rec.WriteHostThrow(member, thrown, errorsBefore);
             }
 
             if (passing is not null && ag.BudgetsUsed)
@@ -546,13 +547,19 @@ internal static class HostCalls
         // Operations the host made on script objects, and its charges to the budget, come before the host call's own entry. They run here, in order, because the host
         // function itself is not executed; each may call further host functions, which read their own events.
         JsException? lastThrown = null;
-        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge or LogTag.Cut)
+        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge or LogTag.Cut or LogTag.DeferredMade)
         {
             if (rec.Reader.Peek == LogTag.Cut)
             {
                 // Only one made as the function was about to call in can stand here.
                 Agent.Current.ReplayCut(rec.Reader, CutAt.HostCall, 0);
                 break;
+            }
+
+            if (rec.Reader.Peek == LogTag.DeferredMade)
+            {
+                rec.Engine!.ReplayDeferredMade(rec.Reader);
+                continue;
             }
 
             if (rec.Reader.Peek == LogTag.HostCharge)
@@ -585,6 +592,14 @@ internal static class HostCalls
             rec.Divergence ??= "the script called host function '" + member + "' where the recorded run called '" + recorded + "'";
             throw new ReplayDivergedException(rec.Divergence);
         }
+
+        // An error the function threw is made outside the diagnostics below, so that it is charged as the one the function made.
+        if (r.Next() == Recorder.ThrownErrorOutcome)
+        {
+            throw new JsException(JsValue.FromObject(rec.ReadThrownError(r)));
+        }
+
+        r.SeekTo(r.Pos - 1);
 
         // Building the recorded value is the replay's own work; what the call costs the script is charged below from the value, exactly as
         // the recording charged what the host function returned.
@@ -671,7 +686,7 @@ internal static class HostCalls
         {
             r.Varint();
         }
-        else if (live && outcome is 0 or 1 or 2 or 5 or 7 or 8)
+        else if (live && outcome is 0 or 1 or 2 or 5 or 7 or 8 or Recorder.ThrownErrorOutcome)
         {
             // The recorded answer is not used: the run just made is the answer. Skip its bytes.
             r.SeekTo(r.Pos - 1);
@@ -684,6 +699,12 @@ internal static class HostCalls
 
         if (failure is not null)
         {
+            // The recording numbered the error it wrote, so the one this run threw takes the same number.
+            if (outcome == Recorder.ThrownErrorOutcome && failure is JsException { Value.Ref: JsObject thrown })
+            {
+                rec.Number(thrown);
+            }
+
             throw failure;
         }
 

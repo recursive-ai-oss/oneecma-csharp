@@ -256,7 +256,7 @@ internal sealed class HostProfiler : IDisposable
             return "interpreted";
         }
 
-        string form = Report.Form(_jit.Tier(compiled.Method.Name));
+        string form = Report.Form(_jit.Tier(compiled));
         double share = row.Script <= 0 ? 100 : 100.0 * row.Time.Compiled / row.Script;
         return share >= 90 ? form : share <= 10 ? "interpreted*" : string.Create(CultureInfo.InvariantCulture, $"{form} {share:N0}%");
     }
@@ -304,11 +304,14 @@ internal sealed class HostProfiler : IDisposable
         bool any = false;
         foreach (Row row in byScript)
         {
-            if (row.Code.Compiled is { } compiled && _jit.Tier(compiled.Method.Name) == JitListener.MinOptimized)
+            if (row.Code.Compiled is { } compiled && _jit.Tier(compiled) == JitListener.MinOptimized)
             {
                 any = true;
                 Line($"{Function(row)}: {Seconds(row.Script):N3} s in script");
-                Line($"    {Report.Why(compiled)}");
+                foreach (string size in Report.Sizes(compiled, _jit))
+                {
+                    Line($"    {size}");
+                }
             }
         }
 

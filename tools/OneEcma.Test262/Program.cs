@@ -63,6 +63,9 @@ internal static class Program
                     case "--compile-after":
                         ScriptEngine.DefaultCompileThreshold = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture);
                         ScriptEngine.DefaultCompileInBackground = false;
+
+                        // Every compiled method is checked for what it carries in and out (Jit/CutCheck.cs).
+                        Jit.CutCheck.Enabled = true;
                         break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
@@ -168,6 +171,18 @@ internal static class Program
 
             // Messages can carry lone surrogates from script strings; write them as replacement characters.
             File.WriteAllBytes(failPath, new UTF8Encoding(false, false).GetBytes(sb.ToString()));
+        }
+
+        // A test can pass although a method compiled for it failed its check: a script may catch what the check throws.
+        if (!Jit.CutCheck.Faults.IsEmpty)
+        {
+            Console.WriteLine($"compiled methods that failed their check: {Jit.CutCheck.Faults.Count}");
+            foreach (string fault in Jit.CutCheck.Faults.Distinct().Take(40))
+            {
+                Console.WriteLine("  " + fault);
+            }
+
+            return 1;
         }
 
         return 0;

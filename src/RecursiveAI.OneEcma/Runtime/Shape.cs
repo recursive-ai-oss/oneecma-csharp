@@ -20,7 +20,7 @@ internal enum PropFlags : byte
 }
 
 /// <summary>A getter/setter pair stored in the slot of an accessor property.</summary>
-internal sealed class AccessorPair
+internal class AccessorPair
 {
     internal JsObject? Getter;
     internal JsObject? Setter;
@@ -30,6 +30,17 @@ internal sealed class AccessorPair
         Getter = g;
         Setter = s;
     }
+}
+
+/// <summary>
+/// An accessor whose functions are made on first use. The slot holds this, which has neither function, and in the value's payload
+/// which of its attributes the property is: whoever finds no getter or setter asks <see cref="JsObject.MakeAccessor"/>, which puts the
+/// made pair in the slot, so a made accessor is read like any other. Making one changes no shape.
+/// </summary>
+internal abstract class LazyAccessor() : AccessorPair(null, null)
+{
+    /// <summary>The pair for <paramref name="index"/>, the same one at every call.</summary>
+    internal abstract AccessorPair Make(int index);
 }
 
 /// <summary>
