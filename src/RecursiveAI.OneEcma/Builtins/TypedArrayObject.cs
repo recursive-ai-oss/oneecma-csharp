@@ -265,8 +265,6 @@ internal sealed class JsTypedArray : JsObject
 
     internal int ByteLength => Length * ElementSize;
 
-    internal Span<byte> Bytes => Buffer.Data.AsSpan(ByteOffset);
-
     /// <summary>Element i, which the caller has checked against <see cref="Length"/>.</summary>
     internal JsValue GetElement(int i) => ElementIo.Read(Kind, Buffer.Data.AsSpan(ByteOffset + (i * ElementSize)), true);
 

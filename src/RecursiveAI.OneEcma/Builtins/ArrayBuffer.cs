@@ -1,9 +1,10 @@
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
-/// An ArrayBuffer or SharedArrayBuffer (ECMA-262 25.1, 25.2): a block of bytes, optionally resizable. <see cref="Data"/>
-/// is always exactly the current byte length long; a resize replaces the array, which is unobservable because views refer
-/// to the buffer object, never to the array.
+/// An ArrayBuffer or SharedArrayBuffer (ECMA-262 25.1, 25.2): a block of bytes, optionally resizable. The buffer's bytes are
+/// the first <see cref="ByteLength"/> of <see cref="Data"/>. The array can be longer (a growable shared buffer, or a buffer
+/// the host made over part of its array), so everything bounds itself by the byte length, never by the array. A resize replaces
+/// the array, which is unobservable because views refer to the buffer object, never to the array.
 /// </summary>
 internal sealed class JsArrayBuffer : JsObject
 {
@@ -11,6 +12,9 @@ internal sealed class JsArrayBuffer : JsObject
     internal const long MaxBlockBytes = 0x7FFFFFC7;
 
     internal byte[] Data;
+
+    /// <summary>The byte length of a buffer with no <see cref="Block"/>. It changes only together with <see cref="Data"/>.</summary>
+    private int _length;
 
     /// <summary>[[ArrayBufferMaxByteLength]], or -1 for a fixed-length buffer.</summary>
     internal long MaxByteLength = -1;
@@ -29,6 +33,7 @@ internal sealed class JsArrayBuffer : JsObject
         : base(proto)
     {
         Data = data;
+        _length = data.Length;
     }
 
     internal override string ClassName => Shared ? "SharedArrayBuffer" : "ArrayBuffer";
@@ -39,7 +44,7 @@ internal sealed class JsArrayBuffer : JsObject
     /// </summary>
     internal SharedBlock? Block;
 
-    internal int ByteLength => Block is null ? Data.Length : Block.Length;
+    internal int ByteLength => Block is null ? _length : Block.Length;
 
     internal bool Resizable => MaxByteLength >= 0;
 
@@ -104,8 +109,11 @@ internal sealed class JsArrayBuffer : JsObject
     internal static JsArrayBuffer OverBlock(JsObject proto, SharedBlock block, long maxByteLength) =>
         new(proto, block.Bytes) { MaxByteLength = maxByteLength, Shared = true, Block = block };
 
-    /// <summary>A fixed-length %ArrayBuffer% over bytes the host already holds; the block is charged but not copied.</summary>
-    internal static JsArrayBuffer Adopt(JsObject proto, byte[] bytes, bool charge = true)
+    /// <summary>
+    /// A fixed-length %ArrayBuffer% over the first <paramref name="length"/> bytes of an array the host already holds. The array is
+    /// not copied; all of it is charged, since the buffer keeps all of it alive.
+    /// </summary>
+    internal static JsArrayBuffer Adopt(JsObject proto, byte[] bytes, int length, bool charge)
     {
         if (bytes.Length > MaxBlockBytes)
         {
@@ -117,7 +125,7 @@ internal sealed class JsArrayBuffer : JsObject
             Agent.Current.Alloc(bytes.Length);
         }
 
-        return new JsArrayBuffer(proto, bytes) { HostMade = true };
+        return new JsArrayBuffer(proto, bytes) { HostMade = true, _length = length };
     }
 
     /// <summary>A fresh fixed-length %ArrayBuffer% of the given size (used by typed array allocation and cloning).</summary>
@@ -128,6 +136,7 @@ internal sealed class JsArrayBuffer : JsObject
     internal void Detach()
     {
         Data = [];
+        _length = 0;
         Detached = true;
     }
 
@@ -140,14 +149,15 @@ internal sealed class JsArrayBuffer : JsObject
             return;
         }
 
-        if (newLength == Data.Length)
+        if (newLength == _length)
         {
             return;
         }
 
         byte[] nb = CreateBlock(newLength);
-        Array.Copy(Data, nb, Math.Min(newLength, Data.Length));
+        Array.Copy(Data, nb, Math.Min(newLength, _length));
         Data = nb;
+        _length = nb.Length;
     }
 }
 
