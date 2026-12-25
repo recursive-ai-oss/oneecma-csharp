@@ -544,7 +544,7 @@ public class JsObject
 
     /// <summary>
     /// Adds the property that <paramref name="next"/>, a transition of the current ordinary shape, appends. The caller has established
-    /// that this object may add it (see <see cref="ChainHit.Next"/>).
+    /// that this object may add it (see <see cref="ChainHit.NextId"/>).
     /// </summary>
     internal void AppendProperty(Shape next, JsValue value)
     {
