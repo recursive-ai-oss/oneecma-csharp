@@ -50,6 +50,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A replay of a run that reached a limit inside a host call ends at that limit.** Where the engine reached the limit while working
+  for a host function (most often making the promise of a task), `ScriptEngine.Replay` reported a divergence instead.
 - `0x`, `0o` and `0b` text converted to a number is rounded once and gives `Infinity` past the range.
 - Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
 - A rejection over a platform object is explained as fully as a replay of its log explains it.

@@ -827,6 +827,21 @@ internal sealed class LogReader
 
     internal void SkipEvent() => SkipBody(Tag());
 
+    /// <summary>The message of the next event, when that is the end of an entry call that failed; nothing is consumed.</summary>
+    internal string? TryPeekEntryFailure()
+    {
+        if (!HasMore || Peek != LogTag.EntryEnd)
+        {
+            return null;
+        }
+
+        int save = Pos;
+        Tag();
+        string? failure = Next() == 1 ? Str() : null;
+        SeekTo(save);
+        return failure;
+    }
+
     /// <summary>Skips the payload of an event whose tag has been read.</summary>
     internal void SkipBody(LogTag t)
     {

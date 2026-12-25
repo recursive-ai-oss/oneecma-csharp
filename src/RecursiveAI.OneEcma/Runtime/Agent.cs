@@ -896,6 +896,35 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>The kind of the limit whose message a failed entry call recorded, if it is one of the engine's limits.</summary>
+    internal static LimitKind? LimitKindOf(string message) => message switch
+    {
+        _ when message.StartsWith("Execution exceeded the allocation limit", StringComparison.Ordinal) => LimitKind.Memory,
+        _ when message.StartsWith("Execution ran out of memory", StringComparison.Ordinal) => LimitKind.Memory,
+        _ when message.StartsWith("Execution exceeded the step limit", StringComparison.Ordinal) => LimitKind.Fuel,
+        _ when message.StartsWith("Execution exceeded the wall-clock limit", StringComparison.Ordinal) => LimitKind.WallClock,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The limit a replay raises where the recorded run reached it in work that a replay does not do. What it counts is left used up, as
+    /// in the recorded run, for the entry calls that follow.
+    /// </summary>
+    internal JsLimitException LimitReachedInHostCall(LimitKind kind, string message)
+    {
+        if (kind == LimitKind.Memory)
+        {
+            _allocated = Math.Max(_allocated, (_allocationLimit ?? Limits.MaxAllocatedBytes) + 1);
+        }
+        else if (kind == LimitKind.Fuel)
+        {
+            _fuelTotal = 0;
+            Fuel = 0;
+        }
+
+        return Limit(kind, message);
+    }
+
     internal JsLimitException Limit(LimitKind kind, string message)
     {
         _describingLimit++;

@@ -320,7 +320,7 @@ internal static class HostCalls
 
             throw HostErrors.FromException(e, member);
         }
-        catch (Exception e) when (ag.BudgetsUsed && !written && Unwind.Note(e, ref passing))
+        catch (Exception e) when (!written && Unwind.Note(e, ref passing))
         {
             throw; // the filter declines: never reached
         }
@@ -333,7 +333,7 @@ internal static class HostCalls
                 rec.WriteHostThrow(member, thrown);
             }
 
-            if (passing is not null)
+            if (passing is not null && ag.BudgetsUsed)
             {
                 // A limit passed through the host function. It only ended the run for this caller, so the replay runs the function again.
                 rec.FlushDirty();
@@ -341,7 +341,9 @@ internal static class HostCalls
             }
 
             rec.CurrentCall = previous;
-            List<Action>? deferred = rec.Deferred;
+            // Without a budget the limit ends the run inside this call, which leaves no event: nothing may stand between it and the
+            // end of the entry call, where a replay raises it.
+            List<Action>? deferred = passing is null || ag.BudgetsUsed ? rec.Deferred : null;
             if (top)
             {
                 rec.TaskStarted = false;
@@ -398,6 +400,12 @@ internal static class HostCalls
 
             rec.Reader.Tag();
             lastThrown = rec.RunNestedOp();
+        }
+
+        // A limit reached inside the host function, by what the engine did for it, left no event of the call.
+        if (rec.Reader.TryPeekEntryFailure() is { } failure && Agent.LimitKindOf(failure) is { } limit)
+        {
+            throw Agent.Current.LimitReachedInHostCall(limit, failure);
         }
 
         LogReader r = rec.Expect(LogTag.HostCall);
