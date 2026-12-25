@@ -7,6 +7,9 @@ internal sealed class ArrayIteratorObject : JsObject
     internal long Index;
     internal int Kind;
 
+    /// <summary>The literal this iterator walks when both are the engine's own to use again (<see cref="LiteralSources"/>).</summary>
+    internal JsArray? Literal;
+
     internal ArrayIteratorObject(JsObject proto)
         : base(proto)
     {

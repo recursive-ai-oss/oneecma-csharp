@@ -22,6 +22,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
+- **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
+- **Functions with default parameter values are faster.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
+- **Derived class constructors are compiled**, and so are functions that use `super(...)`, `super.name` or private fields. They ran interpreted before, and each `new` of such a class from compiled code went back to the interpreter. Results, errors, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
 - Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
@@ -61,6 +64,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
+- A logical assignment to a computed `super` property (`super[k] ||= v`, `&&=`, `??=`) that did not assign left a value behind, so that using the result, as in `[super[k] ||= v]`, was an internal error.
 - **A host hook that throws while an `await` is being set up** no longer leaves a job behind that resumes the function later. Jobs run from `IJsHost.JobEnqueued` while the job is an `await`'s now wait for the next drain, after the function has suspended.
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).

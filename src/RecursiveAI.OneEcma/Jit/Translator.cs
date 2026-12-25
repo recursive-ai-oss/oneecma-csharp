@@ -537,7 +537,7 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldarg_2);
             Int(pc);
             Int(_code.NumLocals + d);
-            Call(nameof(Vm.Jit.Shared));
+            Call(op == Op.SuperCall ? nameof(Vm.Jit.SuperCall) : nameof(Vm.Jit.Shared));
             for (int i = 0; i < _locals.Length; i++)
             {
                 if (_a.Pinned[i])

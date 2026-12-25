@@ -371,9 +371,9 @@ internal sealed partial class Compiler
             case Op.Dup: case Op.DupUnder: case Op.LoadLocal: case Op.LoadLocalChecked: case Op.LoadSlot: case Op.LoadSlotChecked: case Op.LoadImport:
             case Op.LoadGlobal: case Op.TypeofGlobal: case Op.LoadDyn: case Op.TypeofDyn: case Op.DeleteDyn:
             case Op.LoadThis: case Op.LoadThisChecked: case Op.LoadNewTarget: case Op.LoadFunction: case Op.LoadArg:
-            case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
+            case Op.NewObject: case Op.NewArray: case Op.NewArrayLit: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
             case Op.CreateArguments: case Op.LazyArguments: case Op.CollectRest: case Op.GetMethod:
-            case Op.GetIterator: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
+            case Op.GetIterator: case Op.GetIteratorLit: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
             case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef: case Op.GlobalUnbound:
                 return 1;
             case Op.Dup2: case Op.LoadDynCall:
@@ -630,9 +630,10 @@ internal sealed partial class Compiler
 
                 names.Add(b.Name);
                 byte k = KindOf(b, ast.Kind);
-                if (b.Kind == BindingKind.Parameter && paramsTdz)
+                if (b.Kind is BindingKind.Parameter or BindingKind.CatchParameter && paramsTdz)
                 {
-                    // Parameters are in their temporal dead zone until initialized, so default-value code reads them checked (10.2.11 step 21).
+                    // Parameters, and the names of a catch pattern (14.15.2), are in their temporal dead zone until initialized, so
+                    // default-value code reads them checked (10.2.11 step 21).
                     k = ScopeInfo.KLet;
                 }
 
@@ -665,7 +666,7 @@ internal sealed partial class Compiler
 
         // The scopes of eval code itself keep their environments: an eval can declare names at run time. A function written inside eval
         // code is as closed as any other, so its bindings can live in its frame.
-        if (_fast && canElide && ast is not null && filter is null && !forceMaterialize && _f.Kind != FunctionKind.Eval && !dynamic && CanKeepInFrame(ast, extraNames))
+        if (_fast && canElide && ast is not null && !forceMaterialize && _f.Kind != FunctionKind.Eval && !dynamic && CanKeepInFrame(ast, extraNames))
         {
             return EnterElidedScope(ast, names, kinds, tdz, functionTop);
         }
@@ -677,6 +678,7 @@ internal sealed partial class Compiler
             IsFunctionVarScope = ast is not null && ast.IsVarScope,
             IsStrict = ast?.IsStrict ?? false,
             ChargeAtCreate = ChargeScopesAtCreate,
+            IsCatchPatternScope = paramsTdz && ast?.Kind == ScopeKind.Catch,
         };
         info.Template = new JsValue[names.Count];
         for (int i = 0; i < names.Count; i++)
