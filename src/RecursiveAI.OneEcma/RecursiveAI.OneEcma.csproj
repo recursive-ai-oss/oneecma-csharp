@@ -4,7 +4,7 @@
     <AssemblyName>$(PackagePrefix).OneEcma</AssemblyName>
     <RootNamespace>$(PackagePrefix).OneEcma</RootNamespace>
     <PackageId>$(PackagePrefix).OneEcma</PackageId>
-    <Description>A JavaScript engine for .NET in pure C#, an implementation of ECMA-262 / ECMAScript®, whose error reports say where a failing value came from and how to fix it, compact enough for an LLM. Passes test262, runs faster than Jint, keeps V8's err.message and err.stack. Not affiliated with or endorsed by Ecma International; ECMAScript® is a registered trademark of Ecma International.</Description>
+    <Description>A JavaScript engine for .NET in pure C#, an implementation of ECMA-262 / ECMAScript®, whose error reports say where a failing value came from and how to fix it, compact enough for an LLM. Passes all but one of test262's reviewed tests of finished features, runs faster than Jint, keeps V8's err.message and err.stack. Not affiliated with or endorsed by Ecma International; ECMAScript® is a registered trademark of Ecma International.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
