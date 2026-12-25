@@ -169,8 +169,10 @@ public sealed partial class ScriptEngine
         {
             // It went to the .NET code that read the value.
         }
-        catch (JsLimitException e) when (!TraceState.IsBudget(e))
+        catch (JsLimitException e) when (!TraceState.IsBudget(e) && reader.Peek is not (LogTag.CutState or LogTag.EntryEnd))
         {
+            // The .NET code that read the value took it and went on. Where the call ends here instead, the limit ended the host
+            // function too: it has to leave the replay, which would otherwise ask for a call that left no event.
         }
     }
 
