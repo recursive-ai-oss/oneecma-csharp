@@ -14,6 +14,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   lives.
 - **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
 
+### Changed
+
+- **Very large functions are compiled too.** A function too large for one .NET method used to stay interpreted however often it ran. It
+  is now compiled in several methods.
+
 ### Fixed
 
 - **A recorded run replays when a host function threw an error of the engine** (one it made with `NewError`, `NewException` or `NewErrorObject`, or an
@@ -92,6 +97,7 @@ In short:
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
 - **Functions with default parameter values allocate less.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
 - **Derived class constructors are compiled**, and so are functions that use `super(...)`, `super.name` or private fields. They ran interpreted before, and each `new` of such a class from compiled code went back to the interpreter. Results, errors, limits and recordings are unchanged.
+- **Large functions are compiled as well as small ones.** .NET's JIT stops optimizing a method over its size limits and stops inlining into one long before that, so the longest functions of a script, such as React's reconciler, ran slower when compiled than their length explains. A function over those limits is now compiled as several methods, and in a function of 300 bytecode instructions or more the compiled code writes its stores and constants itself. `JsValue` is no longer declared `readonly struct`; its members are `readonly` one by one, and it is as immutable as before. Results, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.

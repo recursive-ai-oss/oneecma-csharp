@@ -64,7 +64,125 @@ public class CompiledTierTests
         "class A {} class B extends A { constructor() { super(); } } var t = []; for (var i = 0; i < 20; i++) t.push(new B() instanceof A); Object.setPrototypeOf(B, {}); try { new B(); } catch (e) { t.push(e.stack); } Object.setPrototypeOf(B, function () { return { other: 1 }; }); t.push(new B().other); t.join()",
         "class A { get g() { return this.v; } set g(x) { this.v = x; } } class B extends A { #p = 0; m(i) { this.v = i % 3 === 0 ? 0 : i % 3 === 1 ? null : i; var k = 'g'; var d = (super[k] ||= 5); var e = (super[k] &&= d + 1); var n = (super[k] ??= 7); super[k] ||= 9; super.g ||= 2; this.#p ||= i; this.#p &&= this.#p + 1; this.#p ??= 3; var r = [super[k] ||= 1, super[k] &&= 2, super[k] ??= 3, super.g ||= 4, this.#p ||= 6, [super[k] ||= super[k] &&= 8]]; try { r.push(super[k] ||= null.x, f(super[k] ??= 4, super[k] ||= 5)); } catch (x) { r.push(x.message); } function f(a, b) { return a + b; } return [d, e, n, f(super[k] ||= 1, super[k] &&= 6), r].join(); } } var o = new B(), t = []; for (var i = 0; i < 30; i++) t.push(o.m(i)); t.join(';')",
         "class P { constructor(...a) { this.a = a.join(); } } class Q { constructor() { this.a = 'Q'; } } function f(x) { return x; } class C extends P { constructor(o) { super(f(o.v), o.v); } } class D extends P { constructor(...r) { super(...r); } } var t = []; for (var i = 0; i < 30; i++) t.push(new C({ v: i }).a, new D(i, 2).a); t.push(new C({ get v() { Object.setPrototypeOf(C, Q); return 9; } }).a, new C({ v: 1 }).a); Object.setPrototypeOf(C, {}); try { new C({ v: 1 }); } catch (e) { t.push(e.stack); } t.join()",
+        // A method and a derived constructor too large for one compiled method: each is compiled as several, over ranges of its bytecode.
+        LongFunctions,
+        LongTry,
+        LongLoop,
+        LongScript,
+        LongTypeof,
     ];
+
+    /// <summary>
+    /// A class whose method and constructor are each cut into several compiled methods (Jit/SplitCode.cs), with what has to survive a
+    /// jump from one to the next: locals, operands, a scope a closure holds, handlers, loops, <c>super</c> and a private field.
+    /// </summary>
+    internal static string LongFunctions
+    {
+        get
+        {
+            var method = new System.Text.StringBuilder();
+            var constructor = new System.Text.StringBuilder();
+            for (int k = 0; k < 60; k++)
+            {
+                method.Append($"if ((i + j) % 5 === {k % 5}) {{ s += o.a + super.m({k}) + this.#p; t += f({k}); }} else {{ try {{ if (i + j === {k}) null.p; n++; }} catch (e) {{ s -= e.message.length; }} }} ");
+                constructor.Append($"if (i % 4 === {k % 4}) {{ s += o.a + f({k}).length; }} else {{ t += f(i + {k}); }} ");
+            }
+
+            return "function f(x) { return x % 3 ? '' : String(x % 10); } class A { constructor(k) { this.k = k; } m(x) { return x + this.k; } } "
+                + "class B extends A { #p = 2; constructor(i, o) { var s = 0, t = ''; " + constructor + "super(s + i); " + constructor + "this.r = s + '|' + t + '|' + this.#p + super.m(1); } "
+                + "big(i, o) { var s = 0, t = '', n = 0; for (let j = 0; j < 2; j++) { const g = () => j + n; " + method + "s += g(); } for (var k in o) { t += k; } return s + '|' + t + '|' + n; } } "
+                + "var out = []; for (var i = 0; i < 12; i++) { var b = new B(i, { a: i, b: 'x' }); out.push(b.r, b.big(i, { a: 1, q: 2 })); } out.join()";
+        }
+    }
+
+    /// <summary>
+    /// A function cut inside a <c>try</c> block whose <c>catch</c> reads a local that nothing after the cut reads. The method entered at
+    /// the cut holds nothing of that local, and it leaves for the interpreter (the call of a generator function) before the throw:
+    /// what the frame holds of the local must still be there for the handler.
+    /// </summary>
+    internal static string LongTry
+    {
+        get
+        {
+            var blocks = new System.Text.StringBuilder();
+            for (int k = 0; k < 60; k++)
+            {
+                blocks.Append($"if (i % 5 === {k % 5}) {{ s += o.a + f({k}).length; }} else {{ t += f(i + {k}); }} ");
+            }
+
+            return "function f(x) { return x % 3 ? '' : String(x % 10); } function* cold(i) { yield i; } "
+                + "function wide(i, o) { var keep = 'k' + i, s = 0, t = ''; try { " + blocks + "if (i < 0) keep = 'never'; s += cold(i).next().value; if (i % 4 === 1) null.p; } catch (e) { return keep + s; } return s + t; } "
+                + "var out = []; for (var i = 0; i < 12; i++) out.push(wide(i, { a: i })); out.join()";
+        }
+    }
+
+    /// <summary>
+    /// A function cut inside a <c>for-of</c> loop, which keeps its iterator among the operands, and whose last statements leave
+    /// constants where those operands were: the jump back to the loop from the last method must store the operands themselves.
+    /// <see cref="LongScript"/> is the same loop as the code of a script.
+    /// </summary>
+    internal static string LongLoop
+    {
+        get
+        {
+            var blocks = new System.Text.StringBuilder();
+            for (int k = 0; k < 60; k++)
+            {
+                blocks.Append($"if ((a + b) % 5 === {k % 5}) {{ s += o.a + f({k}).length; }} else {{ t += f(a + {k}); }} ");
+            }
+
+            return "function f(x) { return x % 3 ? '' : String(x % 10); } function g(x) { return x; } var out = []; "
+                + "function loop(list, o) { var s = 0, t = '', u; for (const [a, b] of list) { " + blocks + "} g(1); u = void 0; out.push(s + '|' + t); return null; } "
+                + "for (var i = 0; i < 12; i++) loop([[i, 1], [2, i], [3, 4]], { a: i }); out.join()";
+        }
+    }
+
+    private static string LongScript
+    {
+        get
+        {
+            var blocks = new System.Text.StringBuilder();
+            for (int k = 0; k < 60; k++)
+            {
+                blocks.Append($"if ((a + b) % 5 === {k % 5}) {{ s += f({k}).length; }} else {{ t += f(a + {k}); }} ");
+            }
+
+            return "function f(x) { return x % 3 ? '' : String(x % 10); } var s = 0, t = ''; "
+                + "for (const [a, b] of [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12]]) { " + blocks + "} s + '|' + t";
+        }
+    }
+
+    /// <summary>
+    /// A function whose cheapest cut is between <c>typeof</c> and the literal it is compared with, which are translated as one
+    /// instruction where a method holds both: the loop after them is expensive to cut, the statements before them are not enough
+    /// for a method of their own.
+    /// </summary>
+    private static string LongTypeof =>
+        "function probe(o) { var s = 0; " + string.Concat(Enumerable.Repeat("s += o.x; ", 60)) + "if (typeof o === \"object\") do { "
+        + string.Concat(Enumerable.Repeat("s += o.x; ", 208)) + "} while (s < 0); return \"\" + s; } "
+        + "var out = []; for (var i = 0; i < 12; i++) out.push(probe({ x: i })); out.join()";
+
+    [Theory]
+    [InlineData("LongFunctions", "B", "B.prototype.big")]
+    [InlineData("LongTry", "wide")]
+    [InlineData("LongLoop", "loop")]
+    [InlineData("LongScript")]
+    [InlineData("LongTypeof", "probe")]
+    public void AFunctionTooLargeForOneMethodIsCompiledAsSeveral(string script, params string[] functions)
+    {
+        string source = script == "LongTry" ? LongTry : script == "LongLoop" ? LongLoop : script == "LongScript" ? LongScript
+            : script == "LongTypeof" ? LongTypeof : LongFunctions;
+        var ct = TestContext.Current.CancellationToken;
+        var interpreted = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = true, CompileThreshold = 1 });
+
+        Assert.Equal(interpreted.Evaluate(source, cancellationToken: ct).ToString(), engine.Evaluate(source, cancellationToken: ct).ToString());
+        foreach (string name in functions)
+        {
+            var function = (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
+            Assert.IsType<Jit.SplitCode>(function.Code.Compiled?.Target);
+        }
+    }
 
     public static TheoryData<int> Cases()
     {

@@ -131,6 +131,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
             ProfileExit.CalleeLeft => "its callee " + callee + " left compiled code, so it had to as well",
             ProfileExit.NoHostStack => "too little host stack left to stay compiled",
             ProfileExit.Caught => "an exception was caught here; the handler runs in the interpreter",
+            ProfileExit.PartNotCompiled => "reached a part of it that was not compiled yet (it is compiled as several methods)",
             _ => "reached " + other + ", an instruction only the interpreter runs",
         };
     }
@@ -147,7 +148,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
     // Every code of a row is the same source; any that was compiled speaks for it.
     private static CompiledCode? Compiled(Row row) => row.Codes.Select(c => c.Compiled).FirstOrDefault(c => c is not null);
 
-    private bool Unoptimized(Row row) => Compiled(row) is { } compiled && jit.Tier(compiled.Method.Name) == JitListener.MinOptimized;
+    private bool Unoptimized(Row row) => Compiled(row) is { } compiled && jit.Tier(compiled) == JitListener.MinOptimized;
 
     private string How(Row row)
     {
@@ -157,7 +158,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
             return "interpreted";
         }
 
-        string form = Form(jit.Tier(Compiled(row)!.Method.Name));
+        string form = Form(jit.Tier(Compiled(row)!));
         return share < 0 ? form
             : share >= 90 ? form
             : share <= 10 ? "interpreted*"
@@ -197,7 +198,10 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         {
             (double self, _) = Share(row, phase);
             Line($"{Name(row.Code)}  {Where(row.Code)}  {self:N1}% of a warm run, rank {rows.IndexOf(row) + 1} of {rows.Count}");
-            Line("  " + Why(Compiled(row)!));
+            foreach (string line in Sizes(Compiled(row)!, jit))
+            {
+                Line("  " + line);
+            }
         }
     }
 
@@ -207,6 +211,52 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         JitListener.MinOptimized => ".NET did NOT optimize it",
         _ => ".NET optimized it",
     };
+
+    /// <summary>Whether .NET optimized a compiled function: its one method, or each of the methods a large function is made of.</summary>
+    internal static string Optimized(CompiledCode compiled, JitListener jit)
+    {
+        if (compiled.Target is not SplitCode split)
+        {
+            return Optimized(jit.Tier(compiled.Method.Name));
+        }
+
+        int all = 0, waiting = 0, unoptimized = 0, unknown = 0;
+        foreach ((_, _, CompiledCode? method) in split.Ranges())
+        {
+            all++;
+            int? tier = method is null ? null : jit.Tier(method.Method.Name);
+            waiting += method is null ? 1 : 0;
+            unoptimized += tier == JitListener.MinOptimized ? 1 : 0;
+            unknown += method is not null && tier is null ? 1 : 0;
+        }
+
+        string text = unoptimized > 0 ? $".NET did NOT optimize {unoptimized} of its {all} methods"
+            : unknown > 0 ? $"not known whether .NET optimized {unknown} of its {all} methods"
+            : $".NET optimized each of its {all - waiting} methods";
+        return string.Create(CultureInfo.InvariantCulture, $"{text}{(waiting > 0 ? $"; {waiting} of {all} not compiled yet" : "")}");
+    }
+
+    /// <summary>
+    /// The size of a compiled function against the JIT's limits. A function too large for one method the JIT optimizes is compiled
+    /// as several, one for each part of its bytecode: then a line for each, with its tier, after a line that says so.
+    /// </summary>
+    internal static List<string> Sizes(CompiledCode compiled, JitListener jit)
+    {
+        if (compiled.Target is not SplitCode split)
+        {
+            return [Why(compiled)];
+        }
+
+        List<(int From, int To, CompiledCode? Method)> ranges = [.. split.Ranges()];
+        var lines = new List<string> { string.Create(CultureInfo.InvariantCulture, $"compiled as {ranges.Count} methods, each for a part of its bytecode, because one method would be past the JIT's limits:") };
+        foreach ((int from, int to, CompiledCode? method) in ranges)
+        {
+            string part = string.Create(CultureInfo.InvariantCulture, $"  instructions {from:N0} to {to - 1:N0}: ");
+            lines.Add(part + (method is null ? "not compiled yet; the interpreter runs them" : Optimized(jit.Tier(method.Method.Name)) + "; " + Why(method)));
+        }
+
+        return lines;
+    }
 
     internal static string Why(CompiledCode compiled)
     {
@@ -256,10 +306,15 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         double share = row.Samples.Time == 0 ? 0 : 100.0 * row.Samples.CompiledTime / row.Samples.Time;
         Line(compiled is null
             ? "   ran: interpreted, because " + Interpreted(code)
-            : string.Create(CultureInfo.InvariantCulture, $"   ran: {share:N0}% of its time in compiled code, {100 - share:N0}% in the interpreter\n   compiled method: {Optimized(jit.Tier(compiled.Method.Name))}"));
+            : string.Create(CultureInfo.InvariantCulture, $"   ran: {share:N0}% of its time in compiled code, {100 - share:N0}% in the interpreter\n   compiled method: {Optimized(compiled, jit)}"));
         if (compiled is not null)
         {
-            Line("   size: " + Why(compiled));
+            List<string> sizes = Sizes(compiled, jit);
+            Line("   size: " + sizes[0]);
+            foreach (string line in sizes.Skip(1))
+            {
+                Line("   " + line);
+            }
         }
 
         Line($"   calls {(double)row.Calls / runs:N1}, each with a full frame (this engine has no other kind); frames newly allocated, not reused: {(double)row.NewFrames / runs:N1}");
