@@ -960,12 +960,34 @@ public static class JsMarshal
         SynchronizationContext? previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(engine.HostContext);
 
+        // Whether a limit ended the host call that started the task; known once that call is over.
+        bool Cut() => rec?.CutCalls?.Contains(callId) == true;
+
+        // A rejection nothing handles is reported to the host, and a replay, which has no promise of a cut call, would report none.
+        void NoteRejection(bool inCall)
+        {
+            if (rec is null || promise.State != JsPromiseState.Rejected)
+            {
+                return;
+            }
+
+            if (inCall)
+            {
+                // Whether a limit ends this call is not known yet.
+                (rec.ExposedTaskCalls ??= []).Add(callId);
+            }
+            else if (Cut())
+            {
+                rec.Log.MarkNotReplayable("a task of a host call that a limit ended was rejected");
+            }
+        }
+
         // The settlement of a task that is already done when it reaches us happens inside the host call, before the call's own
         // log entry is written. The log must read "call, then settlement", as a replay consumes it, so such entries wait for the call.
         void Log(bool inCall, Action write)
         {
             // A replay knows no task of a call that left no event.
-            if (rec is null || replayingLive || rec.StoppedCalls?.Contains(callId) == true)
+            if (rec is null || replayingLive || rec.StoppedCalls?.Contains(callId) == true || Cut())
             {
                 return;
             }
@@ -1010,6 +1032,7 @@ public static class JsMarshal
         {
             promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
             LogFailure(true, e);
+            NoteRejection(true);
             if (replayingLive)
             {
                 // The recording logged the failure as a settlement that follows the call; the replay has nothing left to do for it.
@@ -1102,13 +1125,18 @@ public static class JsMarshal
                     return;
                 }
 
+                if (Cut())
+                {
+                    rec!.Log.MarkNotReplayable("a task of a host call that a limit ended reached a limit of its own");
+                }
+
                 Log(inCall, () => rec!.LogLimitSettlement(callId, limit));
                 ExceptionDispatchInfo.Throw(limit);
             }
 
             bool stopped = Done();
 
-            // The run ended at the call that started the task: script never got the promise, and a replay knows no such task.
+            // A stop token ended the run at the call that started the task: nothing of it is delivered, and a replay knows no such task.
             if (rec?.StoppedCalls?.Contains(callId) == true)
             {
                 return;
@@ -1162,7 +1190,7 @@ public static class JsMarshal
 
                 // What the host's task produced has entered the engine and the log: charged once the settlement is logged, so that a
                 // replay, which reads the settlement and then charges, stops at the same place.
-                if (promise.State == JsPromiseState.Fulfilled)
+                if (promise.State == JsPromiseState.Fulfilled && !Cut())
                 {
                     ValueCodec.Charge(Agent.Current, promise.ResultRaw);
                 }
@@ -1173,6 +1201,8 @@ public static class JsMarshal
                 promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
                 LogFailure(inCall, e);
             }
+
+            NoteRejection(inCall);
         }
 
         if (replayingLive)
