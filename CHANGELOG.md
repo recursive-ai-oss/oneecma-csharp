@@ -8,6 +8,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
 
+### Fixed
+
+- **A replay of a run that the wall clock ended under `RunWithBudget` could diverge,** where a host function ran the script under
+  its own budget: the replay ended by its own clock before it got there. 1.6.0 and 1.7.0 have the fault.
+
 ## [1.7.0] - 2026-12-26
 
 In short:

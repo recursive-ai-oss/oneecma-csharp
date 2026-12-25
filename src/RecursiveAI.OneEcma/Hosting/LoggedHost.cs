@@ -165,7 +165,7 @@ internal sealed class Recorder
     // Where the log's last cut ends, found when first asked: -2 not looked yet, -1 none.
     private int _lastCut = -2;
 
-    /// <summary>True in a replay whose log still holds a cut.</summary>
+    /// <summary>True in a replay whose log still holds a place where the run is to be ended: a cut, a stop, or a budget's deadline.</summary>
     internal bool CutAhead()
     {
         if (Reader is not { } reader)
@@ -176,7 +176,7 @@ internal sealed class Recorder
         if (_lastCut == -2)
         {
             // A reader of its own: reading times moves state in a reader.
-            _lastCut = Math.Max(Log.LastOf(LogTag.Cut), Log.LastOf(LogTag.HostStop));
+            _lastCut = Math.Max(Math.Max(Log.LastOf(LogTag.Cut), Log.LastOf(LogTag.HostStop)), Log.LastOf(LogTag.Deadline));
         }
 
         return reader.Pos < _lastCut;
