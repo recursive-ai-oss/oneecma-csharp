@@ -103,7 +103,14 @@ internal static partial class Vm
         internal static JsValue UShr(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? JsValue.FromNumber((uint)Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
 
         [MethodImpl(Inline)]
-        internal static bool Eq(JsValue a, JsValue b) => a.IsNumber && b.IsNumber ? a.Num == b.Num : Ops.LooseEquals(a, b);
+        internal static bool Eq(JsValue a, JsValue b) =>
+            a.IsNumber && b.IsNumber ? a.Num == b.Num
+            // ECMA-262 7.2.14: nothing equals null or undefined but the two of them and an object like document.all (B.3.6).
+            : a.IsNullish ? b.IsNullish || IsHtmlDda(b)
+            : b.IsNullish ? IsHtmlDda(a)
+            : Ops.LooseEquals(a, b);
+
+        private static bool IsHtmlDda(JsValue v) => v.Ref is JsObject o && o.IsHtmlDda;
 
         [MethodImpl(Inline)]
         internal static bool Ne(JsValue a, JsValue b) => !Eq(a, b);
@@ -160,6 +167,31 @@ internal static partial class Vm
         internal static void DefineField(FunctionCode fc, JsValue o, JsValue v, int name, int cache) => Vm.DefineField((JsObject)o.Ref!, fc.Names[name], v, fc.Cache(cache));
 
         internal static JsValue Typeof(JsValue v) => JsValue.FromString(v.TypeOf);
+
+        // One test of JsValue.TypeOf each.
+        [MethodImpl(Inline)]
+        internal static bool TypeofUndefined(JsValue v) => v.Ref is null ? !(v.IsNumber || v.IsNull || v.IsBoolean) : v.Ref is JsObject o && o.TypeOfName == "undefined";
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofObject(JsValue v) => v.IsNull || (v.Ref is JsObject o && o.TypeOfName == "object");
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofBoolean(JsValue v) => v.IsBoolean;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofNumber(JsValue v) => v.IsNumber;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofString(JsValue v) => v.IsString;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofSymbol(JsValue v) => v.IsSymbol;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofBigInt(JsValue v) => v.IsBigInt;
+
+        [MethodImpl(Inline)]
+        internal static bool TypeofFunction(JsValue v) => v.Ref is JsObject o && o.TypeOfName == "function";
 
         internal static double BitNotNumber(double d) => ~Ops.ToInt32(d);
 
@@ -300,6 +332,11 @@ internal static partial class Vm
 
             return GetPropOfPrimitive(ag, fc, o, name, cache);
         }
+
+        /// <summary><see cref="GetProp"/> of "length": an array's is its own data property, which no shape lists and no cache holds.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue GetLength(Agent ag, FunctionCode fc, JsValue o, int name, int cache) =>
+            o.Ref is JsArray array ? JsValue.FromNumber(array.Length) : GetProp(ag, fc, o, name, cache);
 
         private static JsValue GetPropOfPrimitive(Agent ag, FunctionCode fc, JsValue o, int name, int cache) => o.Ref switch
         {

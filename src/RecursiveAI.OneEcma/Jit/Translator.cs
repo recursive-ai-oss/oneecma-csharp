@@ -411,6 +411,109 @@ internal sealed class Translator
         Call(op.ToString());
     }
 
+    private static bool IsEquality(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe;
+
+    /// <summary>
+    /// For the <c>typeof</c> at <paramref name="pc"/>: whether its result is only compared with a string literal, written after it
+    /// (<c>typeof x === 'number'</c>) or before it (<c>"number" == typeof x</c>, as minifiers write it). Then no string is needed.
+    /// </summary>
+    private (int Word, int Compare, int Result)? TypeofCompared(int pc, Kind[] s)
+    {
+        Instr next = _a.Ops[pc + 1];
+        if (_a.IsTarget[pc + 1])
+        {
+            return null;
+        }
+
+        if (next.Op == Op.PushConst && Word(next.A) is { } after && IsEquality(_a.Ops[pc + 2].Op) && !_a.IsTarget[pc + 2])
+        {
+            return (after, pc + 2, s.Length - 1);
+        }
+
+        if (!IsEquality(next.Op) || s.Length < 2)
+        {
+            return null;
+        }
+
+        // Back to where the other operand was pushed, through straight-line code that leaves that stack slot alone.
+        int slot = s.Length - 2;
+        for (int j = pc - 1; j >= 0 && !_a.IsTarget[j + 1] && _a.Stack[j] is { } at; j--)
+        {
+            Instr x = _a.Ops[j];
+            if (at.Length == slot && x.Op == Op.PushConst)
+            {
+                return Word(x.A) is { } before ? (before, pc + 1, slot) : null;
+            }
+
+            // The lowest stack slot the instruction writes.
+            int lowest = x.Op switch
+            {
+                Op.LoadLocal or Op.LoadLocalChecked or Op.LoadSlot or Op.LoadSlotChecked or Op.LoadArg or Op.LoadThis or Op.LoadThisChecked
+                    or Op.LoadGlobal or Op.LoadImport or Op.PushConst or Op.PushInt => at.Length,
+                Op.GetProp => at.Length - 1,
+                Op.GetElem => at.Length - 2,
+                _ => -1,
+            };
+            if (lowest <= slot)
+            {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    private int? Word(int constant) => CodeCache.TypeWord(_code.Consts[constant]) is var word && word >= -1 ? word : null;
+
+    /// <summary><c>typeof</c>, the literal and the comparison in one step, with the branch on it where one follows.</summary>
+    private int TypeTest(Kind[] s, int word, int compare, int result)
+    {
+        int d = s.Length;
+        string? test = word switch
+        {
+            0 => nameof(Vm.Jit.TypeofUndefined),
+            1 => nameof(Vm.Jit.TypeofObject),
+            2 => nameof(Vm.Jit.TypeofBoolean),
+            3 => nameof(Vm.Jit.TypeofNumber),
+            4 => nameof(Vm.Jit.TypeofString),
+            5 => nameof(Vm.Jit.TypeofSymbol),
+            6 => nameof(Vm.Jit.TypeofBigInt),
+            7 => nameof(Vm.Jit.TypeofFunction),
+            _ => null,
+        };
+        if (test is null)
+        {
+            Int(0); // no value's type has this name
+        }
+        else
+        {
+            LoadValue(d - 1, s[d - 1]);
+            Call(test);
+        }
+
+        if (_a.Ops[compare].Op is Op.Ne or Op.StrictNe)
+        {
+            Int(0);
+            _il.Emit(OpCodes.Ceq);
+        }
+
+        return BoolResult(compare, result);
+    }
+
+    /// <summary>With a bool on the IL stack that the comparison at <paramref name="pc"/> leaves in <paramref name="slot"/>.</summary>
+    private int BoolResult(int pc, int slot)
+    {
+        if (_a.Ops[pc + 1].Op == Op.JmpIfFalse && !_a.IsTarget[pc + 1])
+        {
+            Branch(false, _a.Stack[pc + 1]![..slot], _a.Ops[pc + 1].A);
+            return Fall(pc + 1, pc + 2);
+        }
+
+        Call(nameof(Vm.Jit.Boolean));
+        StoreValue(slot);
+        return Fall(pc, pc + 1);
+    }
+
     /// <summary>Emits the instruction at <paramref name="pc"/> and returns the last one it covered.</summary>
     private int Instruction(int pc, Kind[] s)
     {
@@ -657,7 +760,8 @@ internal sealed class Translator
                 LoadValue(d - 1, s[d - 1]);
                 Int(ins.A);
                 Int(ins.B);
-                Call(nameof(Vm.Jit.GetProp));
+                // Asked of the instruction, not of the name: compiled code is shared by bytecode, which does not hold names.
+                Call(_code.Ops[pc].Op == Op.FGetLength ? nameof(Vm.Jit.GetLength) : nameof(Vm.Jit.GetProp));
                 StoreValue(d - 1);
                 break;
             case Op.SetProp:
@@ -712,6 +816,11 @@ internal sealed class Translator
                 Call(nameof(Vm.Jit.DefineField));
                 break;
             case Op.Typeof:
+                if (TypeofCompared(pc, s) is { } test)
+                {
+                    return TypeTest(s, test.Word, test.Compare, test.Result);
+                }
+
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.Typeof));
                 StoreValue(d - 1);
@@ -786,16 +895,7 @@ internal sealed class Translator
                 Compare(op, s);
 
                 // A comparison feeding a conditional jump branches on it directly.
-                if (_a.Ops[pc + 1].Op == Op.JmpIfFalse && !_a.IsTarget[pc + 1])
-                {
-                    Kind[] after = _a.Stack[pc + 1]![..(d - 2)];
-                    Branch(false, after, _a.Ops[pc + 1].A);
-                    return Fall(pc + 1, pc + 2);
-                }
-
-                Call(nameof(Vm.Jit.Boolean));
-                StoreValue(d - 2);
-                break;
+                return BoolResult(pc, d - 2);
             case Op.Neg or Op.ToNumeric or Op.Inc or Op.Dec:
                 if (s[d - 1] == Kind.Number)
                 {
