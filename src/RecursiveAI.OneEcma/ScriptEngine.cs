@@ -761,8 +761,7 @@ public sealed partial class ScriptEngine
                 _agent.NoteRunEndedByLimit();
                 if (e.Kind == LimitKind.Terminated)
                 {
-                    // The killed run's pending jobs must not resume the runaway chain at the next checkpoint.
-                    _agent.DropJobs();
+                    EndStoppedRun(e);
                 }
 
                 e.Report ??= ErrorReport.ForLimit(e);
@@ -773,6 +772,7 @@ public sealed partial class ScriptEngine
                 // An allocation no charge covered failed: the run ends as a memory limit, with a report, as any other.
                 _agent.NoteRunEndedByLimit();
                 JsLimitException limit = _agent.MemoryExhausted();
+                limit.JobContext = null; // the work that asked for the memory has been left
                 limit.Report ??= ErrorReport.ForLimit(limit);
                 throw limit;
             }
@@ -800,6 +800,31 @@ public sealed partial class ScriptEngine
             Agent.Leave(old);
             Volatile.Write(ref _ownerThread, 0);
         }
+    }
+
+    // The killed run's pending jobs must not resume the runaway chain at the next checkpoint, unless the host asked to keep them.
+    // Which it asked does not follow from anything else in the log, so a kept queue is marked there.
+    private void EndStoppedRun(JsLimitException stop)
+    {
+        if (_recorder.Reader is { } reader)
+        {
+            if (reader.Peek == LogTag.JobsKept)
+            {
+                reader.Tag();
+                return;
+            }
+        }
+        else if (stop.KeepsJobs && !_agent.IsTerminated)
+        {
+            if (_recorder.Log.IsReplayable)
+            {
+                _recorder.Log.Tag(LogTag.JobsKept);
+            }
+
+            return;
+        }
+
+        _agent.DropJobs();
     }
 
     /// <summary>Parses a script and reports its syntax and early errors without running it.</summary>

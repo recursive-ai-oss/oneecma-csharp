@@ -18,7 +18,7 @@ public sealed partial class ScriptEngine
     /// </summary>
     public void Terminate()
     {
-        _agent.RequestStop(true);
+        _agent.RequestStop(Agent.TerminateStop);
 
         // A terminated engine must not count in another engine's Atomics.notify, nor keep a waitAsync waiter alive.
         AtomicsBuiltin.Leave(_agent);
@@ -29,10 +29,26 @@ public sealed partial class ScriptEngine
     /// that reaches a fuel check after the request throws <see cref="LimitKind.Terminated"/> and the request is consumed, so the engine is usable afterwards.
     /// A request made while the engine is idle ends the next run, and one that arrives after the last stop check of a run stays pending for the next, so a host that
     /// may race calls <see cref="ClearInterrupt"/> before it starts an unrelated task. A run ended this way drops the jobs the engine's own queue still holds
-    /// (a host that owns the queue drops its own). Each job boundary of the engine's queue is a stop check, and so is the start of every entry call, such as
+    /// (a host that owns the queue drops its own); <see cref="InterruptKeepingJobs"/> leaves them. Each job boundary of the engine's queue is a stop check, and so is the start of every entry call, such as
     /// <see cref="RunJob"/> in a host's microtask checkpoint.
     /// </summary>
-    public void Interrupt() => _agent.RequestStop(false);
+    public void Interrupt() => _agent.RequestStop(Agent.InterruptStop);
+
+    /// <summary>
+    /// <see cref="Interrupt"/> for a host that wants to end only what is running now: the jobs in the engine's own queue stay, and so
+    /// do the rejections noted so far, as after a limit other than <see cref="LimitKind.Terminated"/>. The next
+    /// <see cref="RunJobs"/> or event loop runs them. The exception, its <see cref="LimitKind"/> and its message are those of
+    /// <see cref="Interrupt"/>, and the request is consumed, pending and withdrawn (<see cref="ClearInterrupt"/>) in the same way.
+    /// Any thread.
+    /// </summary>
+    /// <remarks>
+    /// <para>What is ended is the job that is running, or the script of the entry call when no job is; its promise, or the async
+    /// function it was running, stays unsettled. A request noticed between two jobs ends the entry call without starting or losing
+    /// the second one, and a request made while the engine is idle ends the next entry call before it runs anything.</para>
+    /// <para>It does not reliably stop jobs that queue each other without end: a job that had queued the next one before it was ended, or a request noticed between jobs, leaves the chain to go on at the next drain. A watchdog uses
+    /// <see cref="Interrupt"/> for that, and when both are pending at once the jobs are dropped.</para>
+    /// </remarks>
+    public void InterruptKeepingJobs() => _agent.RequestStop(Agent.InterruptKeepingJobsStop);
 
     /// <summary>
     /// Withdraws an interrupt that has not fired yet, from any thread. A termination (<see cref="Terminate"/>) cannot be withdrawn.
@@ -45,7 +61,7 @@ public sealed partial class ScriptEngine
 
     /// <summary>
     /// A token for work a host does that may take long: a host function that compiles or computes, also on threads of its own. It is
-    /// cancelled by <see cref="Terminate"/> and <see cref="Interrupt"/>, when the wall-clock limit of the current run or budget runs
+    /// cancelled by <see cref="Terminate"/>, <see cref="Interrupt"/> and <see cref="InterruptKeepingJobs"/>, when the wall-clock limit of the current run or budget runs
     /// out on the host clock, and when the token of the running evaluation or event loop is cancelled. Read it inside the host
     /// function, on every call, and dispose what you register on it: without a budget one token lives as long as the engine, until it
     /// fires, and a budget has one of its own. Any thread may read it, and reading it is not
@@ -61,7 +77,7 @@ public sealed partial class ScriptEngine
     /// </remarks>
     public CancellationToken StopToken => _agent.StopToken();
 
-    /// <summary>Whether an <see cref="Interrupt"/> was requested and has neither fired nor been withdrawn.</summary>
+    /// <summary>Whether an <see cref="Interrupt"/> or <see cref="InterruptKeepingJobs"/> was requested and has neither fired nor been withdrawn.</summary>
     public bool IsInterruptPending => _agent.InterruptPending;
 
 

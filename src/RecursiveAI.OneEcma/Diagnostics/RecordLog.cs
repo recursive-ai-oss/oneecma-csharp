@@ -712,6 +712,9 @@ internal enum LogTag : byte
 
     /// <summary>An async <c>yield*</c> returned the value of a completed inner <c>return()</c> without awaiting it. No payload.</summary>
     DelegatedReturn = 50,
+
+    /// <summary>A request to stop that left the engine's queued jobs ended the run (<see cref="ScriptEngine.InterruptKeepingJobs"/>). No payload.</summary>
+    JobsKept = 51,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -926,6 +929,7 @@ internal sealed class LogReader
             case LogTag.LongConversion: break;
             case LogTag.Resumption: break;
             case LogTag.DelegatedReturn: break;
+            case LogTag.JobsKept: break;
             case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Cut: Varint(); if (Next() == 0) { Double(); } break;
             case LogTag.Stop: Varint(); break;

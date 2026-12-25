@@ -177,11 +177,20 @@ public sealed partial class ScriptEngine
                     DefineReplayStub(fnName, fnLength);
                     break;
                 case LogTag.Stop:
-                    // The event loop found the request between entry calls, and nothing ran: the run ends and its jobs are dropped.
+                    // The event loop found the request between entry calls, and nothing ran: the run ends, and unless the next event
+                    // says that the host kept them, its jobs are dropped.
                     r.Tag();
                     ulong request = r.Varint();
                     _agent.SkipStopChecks((long)(request >> 1));
-                    _agent.DropJobs();
+                    if (r.Peek == LogTag.JobsKept)
+                    {
+                        r.Tag();
+                    }
+                    else
+                    {
+                        _agent.DropJobs();
+                    }
+
                     result.Exception = null;
                     result.Limit = _agent.Limit(LimitKind.Terminated, (request & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
                     break;
