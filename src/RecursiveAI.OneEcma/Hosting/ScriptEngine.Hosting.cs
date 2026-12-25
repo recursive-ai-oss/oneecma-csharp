@@ -288,7 +288,22 @@ public sealed partial class ScriptEngine
             {
                 if (block)
                 {
-                    WaitForPost(token);
+                    Exception? ended = null;
+                    try
+                    {
+                        WaitForPost(token);
+                    }
+                    catch (Exception e) when (Unwind.Note(e, ref ended))
+                    {
+                        throw; // the filter declines: never reached
+                    }
+                    finally
+                    {
+                        if (ended is not null)
+                        {
+                            NoteWaitEnded(ended, token);
+                        }
+                    }
                 }
             }
         }
@@ -298,9 +313,12 @@ public sealed partial class ScriptEngine
         }
     }
 
+    // How long either event loop waits before it looks for a reason to stop.
+    private const int WaitPollMs = 50;
+
     private void WaitForPost(CancellationToken token)
     {
-        int ms = 50;
+        int ms = WaitPollMs;
         if (_agent.AtomicsState is not null)
         {
             double next = AtomicsBuiltin.NextDeadline(_agent);
@@ -319,14 +337,16 @@ public sealed partial class ScriptEngine
         }
 
         token.ThrowIfCancellationRequested();
+        CheckWhileWaiting(token);
+    }
 
-        // A host that waits for host work still honours termination, the wall clock and cancellation.
-        Guard(() =>
+    // A host that waits for host work still honours termination, interrupts, the wall clock and cancellation.
+    private void CheckWhileWaiting(CancellationToken token)
+        => Guard(() =>
         {
             _agent.CheckInterrupts(waiting: true);
             return 0;
         }, token);
-    }
 
     private Task WaitForPostAsync(CancellationToken token)
     {
@@ -341,12 +361,26 @@ public sealed partial class ScriptEngine
             tcs = _waiter = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        if (_agent.AtomicsState is not null && AtomicsBuiltin.NextDeadline(_agent) is var next && !double.IsPositiveInfinity(next))
+        Task woken = _agent.AtomicsState is not null && AtomicsBuiltin.NextDeadline(_agent) is var next && !double.IsPositiveInfinity(next)
+            ? WaitOrTimeout(tcs.Task, Math.Max(1, next), token)
+            : tcs.Task;
+        return WaitWatchingAsync(woken, token);
+    }
+
+    // A request to stop and the wall clock wake nobody, so the wait looks for them as often as the blocking loop does. It enters the
+    // engine only when one of them is due: the host may be making calls of its own while it awaits.
+    private async Task WaitWatchingAsync(Task woken, CancellationToken token)
+    {
+        while (!woken.IsCompleted && !token.IsCancellationRequested)
         {
-            return WaitOrTimeout(tcs.Task, Math.Max(1, next), token);
+            await Task.WhenAny(woken, Task.Delay(WaitPollMs, token)).ConfigureAwait(false);
+            if (!woken.IsCompleted && !token.IsCancellationRequested && Volatile.Read(ref _ownerThread) == 0 && _agent.StopDueWhileWaiting)
+            {
+                CheckWhileWaiting(token);
+            }
         }
 
-        return tcs.Task.WaitAsync(token);
+        await woken.WaitAsync(token).ConfigureAwait(false);
     }
 
     private static async Task WaitOrTimeout(Task task, double ms, CancellationToken token)
@@ -357,6 +391,50 @@ public sealed partial class ScriptEngine
         }
         catch (TimeoutException)
         {
+        }
+    }
+
+    // The wall clock or a cancellation ended a wait. No entry call was running and the work done does not say where this happens, so
+    // the log gets an event of its own between entry calls. (A stop request is noted by the check that finds it.) A wait inside a
+    // host function or a host task's continuation belongs to that call. Called from a finally block, after what the wait had entered was left.
+    private void NoteWaitEnded(Exception e, CancellationToken token)
+    {
+        (LimitKind Kind, string Message) ended;
+        if (e is OperationCanceledException && token.IsCancellationRequested)
+        {
+            ended = (LimitKind.Cancelled, "Execution was cancelled");
+        }
+        else if (e is JsLimitException { Kind: LimitKind.WallClock })
+        {
+            ended = (LimitKind.WallClock, e.Message);
+        }
+        else
+        {
+            return;
+        }
+
+        int me = Environment.CurrentManagedThreadId;
+        int owner = Interlocked.CompareExchange(ref _ownerThread, me, 0);
+        if (owner == 0)
+        {
+            try
+            {
+                if (_recorder.Log.IsReplayable)
+                {
+                    _recorder.Log.Tag(LogTag.WaitEnded);
+                    _recorder.Log.Byte((byte)ended.Kind);
+                    _recorder.Log.Str(ended.Message);
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _ownerThread, 0);
+            }
+        }
+        else if (owner != me)
+        {
+            // The host was making a call of its own on another thread while it awaited: there is no place for the event.
+            _recorder.Log.MarkNotReplayable("an event loop ended while the engine was running another call");
         }
     }
 
@@ -371,7 +449,22 @@ public sealed partial class ScriptEngine
         {
             while (!PumpStep(done, token, out _))
             {
-                await WaitForPostAsync(token).ConfigureAwait(false);
+                Exception? ended = null;
+                try
+                {
+                    await WaitForPostAsync(token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (Unwind.Note(e, ref ended))
+                {
+                    throw; // the filter declines: never reached
+                }
+                finally
+                {
+                    if (ended is not null)
+                    {
+                        NoteWaitEnded(ended, token);
+                    }
+                }
             }
         }
         finally

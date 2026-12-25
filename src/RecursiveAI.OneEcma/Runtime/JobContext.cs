@@ -55,6 +55,7 @@ internal sealed partial class Agent
         {
             Recorder?.Log.MarkNotReplayable("the host's job context hook failed");
             var failure = new JsLimitException(LimitKind.JobContext, "The host's job context hook threw " + e.GetType().Name + ": " + e.Message, CaptureFrames(20), e);
+            failure.JobContext = JobContext;
             failure.Report = Diagnostics.ErrorReport.ForLimit(failure);
             throw failure;
         }

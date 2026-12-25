@@ -6,10 +6,27 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can end only the work that is running.** `ScriptEngine.InterruptKeepingJobs` stops it like `Interrupt` and leaves the queued
+  jobs, promise reactions and `await` continuations alike, and the rejections noted so far. `Interrupt` and `Terminate` still drop them.
+  Record log event 51 (additive).
+- `JsLimitException.JobContext` names the work a limit ended, for hosts that set `CaptureJobContext`. The documentation now warns that
+  a timer or thread made in a task-returning host method reads that method's context from `ScriptEngine.JobContext` for as long as it
+  lives.
 - **A global or other data property can be made when it is first needed.** `JsRealm.DefineDeferredData(target, name, attributes, create)` defines a property that is there from the start for `in`, key listings and attribute changes, and whose value `create` makes at the first read. A host with hundreds of interfaces per realm builds only those a page uses.
 
 ### Fixed
 
+- **A recorded run replays when a host function threw an error of the engine** (one it made with `NewError`, `NewException` or `NewErrorObject`, or an
+  error script passed to it). The replay ran the function again, and one that kept state could then do something else, so that the replay
+  diverged. In all versions from 1.0.0 to 1.7.0. Errors of another engine and other thrown objects still run the function again; see
+  "Replay" in `docs/host-api.md`.
+- **A replay ends where the wall clock or a cancellation ended a waiting event loop.** When `RunUntilIdle`, `Await` or their async forms
+  were stopped by either while they only waited for host work, the recording said nothing: the replay went on without the limit and did
+  not report a difference. Record log event 52 (additive); recordings made before still replay as they did. In all versions from 1.0.0 to
+  1.7.0.
+- **`RunUntilIdleAsync`, `AwaitAsync` and `EvaluateAsync` notice a stop while they wait for host work.** `Interrupt`, `Terminate` and the
+  wall-clock limit did nothing until the host posted something, so a wait for work that never came did not end; the blocking loops and
+  cancellation were not affected. In all versions from 1.0.0 to 1.7.0.
 - **A released realm no longer stays in memory because one of its `WeakMap`s has a long-lived key.** `m.set(window, {})` in a frame kept the whole frame for as long as the window lived. `ReleaseRealm` now moves the entries of the realm's weak maps from the keys into the maps; they answer as before. A map of a live realm is unchanged.
 
 ## [1.7.0] - 2026-12-26
