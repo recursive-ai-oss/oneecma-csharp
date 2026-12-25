@@ -1805,6 +1805,10 @@ internal static partial class Vm
                                 {
                                     pc = ins.A;
                                 }
+                                else if (yr.Kind == YieldStarKind.ReturnNow)
+                                {
+                                    pc = ins.A + 1; // past the Await the return path of an async generator starts with
+                                }
 
                                 break;
                             }

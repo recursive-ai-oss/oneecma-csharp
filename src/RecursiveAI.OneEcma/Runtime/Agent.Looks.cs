@@ -154,10 +154,11 @@ internal sealed partial class Agent
 
     /// <summary>
     /// Called where a suspended function goes on differently than in earlier versions: an await whose value cannot be turned into
-    /// a promise, and a <c>yield*</c> reached after the body handled a <c>throw()</c>, a <c>return()</c> or a rejection. True for the present behaviour, which a recording marks. False in a replay of a log without the mark: it was made
+    /// a promise, and a <c>yield*</c> reached after the body handled a <c>throw()</c>, a <c>return()</c> or a rejection, and (with a mark of its own) an async
+    /// <c>yield*</c> that an inner <c>return()</c> completes. True for the present behaviour, which a recording marks. False in a replay of a log without the mark: it was made
     /// by an earlier version and replays as that version ran it.
     /// </summary>
-    internal bool NewResumption()
+    internal bool NewResumption(LogTag mark = LogTag.Resumption)
     {
         // As in LongConversion: a replay does not run diagnostics, nor host code outside an operation.
         if (Recorder is not { InHostFn: false } rec || _describingLimit > 0 || Observing > 0)
@@ -167,11 +168,11 @@ internal sealed partial class Agent
 
         if (rec.Reader is not { } reader)
         {
-            rec.Log.Tag(LogTag.Resumption);
+            rec.Log.Tag(mark);
             return true;
         }
 
-        if (reader.HasMore && reader.Peek == LogTag.Resumption)
+        if (reader.HasMore && reader.Peek == mark)
         {
             reader.Tag();
             return true;

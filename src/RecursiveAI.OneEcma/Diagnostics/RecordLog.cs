@@ -682,6 +682,9 @@ internal enum LogTag : byte
 
     /// <summary>A stop token had fired when a host function ended: the cause (<see cref="Runtime.StopCause"/>), then the limit in ms for the wall clock.</summary>
     HostStop = 48,
+
+    /// <summary>An async <c>yield*</c> returned the value of a completed inner <c>return()</c> without awaiting it. No payload.</summary>
+    DelegatedReturn = 50,
 }
 
 /// <summary>Reads events back from a log.</summary>
@@ -865,6 +868,7 @@ internal sealed class LogReader
             case LogTag.ClearKept: break;
             case LogTag.LongConversion: break;
             case LogTag.Resumption: break;
+            case LogTag.DelegatedReturn: break;
             case LogTag.HostStop: if (Varint() == 0) { Double(); } break;
             case LogTag.Stop: Varint(); break;
             case LogTag.HostCharge: Next(); Varint(); break;
