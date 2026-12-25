@@ -104,6 +104,12 @@ internal sealed class Control
     internal bool Async;
     internal int StackItems;
 
+    /// <summary>
+    /// Compile-time stack depth where the entry was made, its own iterator record or for-in state included: what a jump to it
+    /// finds on the stack. A return runs finally blocks with its loops' records still there, so a jump out of one pops down to this.
+    /// </summary>
+    internal int Depth;
+
     /// <summary>Compile-time stack depth right after the iterator record of a for-of loop was pushed.</summary>
     internal int RecordDepth;
     internal int DoneTemp = -1;

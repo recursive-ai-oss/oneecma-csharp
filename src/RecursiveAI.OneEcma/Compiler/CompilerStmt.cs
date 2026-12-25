@@ -218,7 +218,7 @@ internal sealed partial class Compiler
                     }
                     else
                     {
-                        Control c = new() { Kind = Control.K.Block, Labels = set, Break = NewLabel() };
+                        Control c = new() { Kind = Control.K.Block, Labels = set, Break = NewLabel(), Depth = _f.Depth };
                         _f.Controls.Add(c);
                         Stmt(ls.Body);
                         PopControl(c);
@@ -262,7 +262,7 @@ internal sealed partial class Compiler
 
     private Control PushLoop(List<string>? labels)
     {
-        var c = new Control { Kind = Control.K.Loop, Labels = labels, Break = NewLabel(), Continue = NewLabel() };
+        var c = new Control { Kind = Control.K.Loop, Labels = labels, Break = NewLabel(), Continue = NewLabel(), Depth = _f.Depth };
         _f.Controls.Add(c);
         return c;
     }
@@ -682,7 +682,7 @@ internal sealed partial class Compiler
         }
 
         Emit(Op.ForInStart);
-        Control c = new() { Kind = Control.K.ForIn, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 1 };
+        Control c = new() { Kind = Control.K.ForIn, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 1, Depth = _f.Depth };
         _f.Controls.Add(c);
         JumpLabel top = NewLabel();
         JumpLabel exit = NewLabel();
@@ -756,7 +756,7 @@ internal sealed partial class Compiler
         SetIterPosition(fo.Right);
         Emit(Op.GetIterator, isAwait ? 1 : 0, IterConst(fo.Right, isAwait, true));
         SetSpan(fo);
-        Control c = new() { Kind = Control.K.IterLoop, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 2, Async = isAwait, RecordDepth = _f.Depth };
+        Control c = new() { Kind = Control.K.IterLoop, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 2, Async = isAwait, RecordDepth = _f.Depth, Depth = _f.Depth };
         _f.Controls.Add(c);
         JumpLabel top = NewLabel();
         JumpLabel exit = NewLabel();
@@ -867,7 +867,8 @@ internal sealed partial class Compiler
         Mark(skip);
         Emit(Op.TryLeave);
         Jump(Op.Jmp, done);
-        _f.Depth = Math.Max(0, _f.Depth);
+        // The handler is entered with the error on the stack, where the path that jumped over it has nothing.
+        _f.Depth++;
         Mark(caught);
         Emit(Op.Pop);
         Mark(done);
@@ -924,10 +925,16 @@ internal sealed partial class Compiler
             for (int i = saved.Count - 1; i > targetIndex; i--)
             {
                 _f.Controls = saved.GetRange(0, i);
+                if (saved[i].Kind is Control.K.IterLoop or Control.K.ForIn)
+                {
+                    PopDownTo(saved[i].Depth);
+                }
+
                 Cleanup(saved[i], false);
             }
 
             _f.Controls = saved.GetRange(0, targetIndex);
+            PopDownTo(target.Depth);
             if (!isContinue)
             {
                 CleanupTarget(target);
@@ -938,6 +945,14 @@ internal sealed partial class Compiler
             _f.Controls = saved;
             _f.Depth = savedDepth;
             _scope = savedScope;
+        }
+    }
+
+    private void PopDownTo(int depth)
+    {
+        while (_f.Depth > depth)
+        {
+            Emit(Op.Pop);
         }
     }
 
@@ -964,10 +979,11 @@ internal sealed partial class Compiler
         }
     }
 
-    private void EmitAsyncClose()
+    // above: how many operands lie on the loop's iterator record.
+    private void EmitAsyncClose(int above = 0)
     {
         JumpLabel skip = NewLabel();
-        Jump(Op.AsyncIterCloseStart, skip);
+        Jump(Op.AsyncIterCloseStart, skip, above);
         Emit(Op.Await);
         Emit(Op.ThrowIfNotObject);
         Mark(skip);
@@ -1013,14 +1029,16 @@ internal sealed partial class Compiler
 
                 break;
             case Control.K.IterLoop:
+                // A return leaves what lies above the record (inner loops' iterators and for-in state, operands of the
+                // expression it was in) on the stack; a break or continue has popped it.
+                int above = forReturn ? _f.Depth - c.RecordDepth : 0;
                 if (c.Async)
                 {
-                    EmitAsyncClose();
+                    EmitAsyncClose(above);
                 }
                 else
                 {
-                    // Operands above the record (an array destructuring in the loop head) are still on the stack.
-                    Emit(Op.IterClose, 0, forReturn ? _f.Depth - c.RecordDepth : 0);
+                    Emit(Op.IterClose, 0, above);
                 }
 
                 if (!forReturn)
@@ -1241,7 +1259,7 @@ internal sealed partial class Compiler
         }
 
         HoistFunctions(all);
-        var c = new Control { Kind = Control.K.Switch, Labels = labels, Break = NewLabel() };
+        var c = new Control { Kind = Control.K.Switch, Labels = labels, Break = NewLabel(), Depth = _f.Depth };
         _f.Controls.Add(c);
         var caseLabels = new JumpLabel[sw.Cases.Count];
         JumpLabel defaultL = NewLabel();
