@@ -694,7 +694,10 @@ internal sealed partial class Agent
 
     private JsLimitException WallClockLimit(double ms) => Limit(LimitKind.WallClock, "Execution exceeded the wall-clock limit of " + ms.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " ms");
 
-    private bool InScript => NativeDepth > 0 || CurrentNative is not null;
+    internal bool InScript => NativeDepth > 0 || CurrentNative is not null || Settling;
+
+    /// <summary>True while the engine settles a promise itself where a resolving function, then the current built-in, used to.</summary>
+    internal bool Settling;
 
     // Throws when the deadline has passed (or will have, <aheadMs> from now). While a budget is open the engine can go on after such a
     // limit, so the log notes at which poll it fired and a replay fires at that poll.
@@ -1176,8 +1179,15 @@ internal sealed partial class Agent
         }
 
         Jobs.Enqueue((job, _allocationBudget, jobRealm));
+
         Host.JobEnqueued();
     }
+
+    /// <summary>
+    /// True while an await is queuing its resumption. Host code reached from there may evaluate or call, but the queue waits: the
+    /// function is still on the stack, and must not be resumed, ended and its frame reused under itself.
+    /// </summary>
+    internal bool QueuingAwait;
 
     /// <summary>Runs a queued job: a promise reaction, or an action.</summary>
     internal static void RunQueued(object job)
@@ -1202,36 +1212,60 @@ internal sealed partial class Agent
             _weak?.ClearKept();
         }
 
-        while (true)
+        // Only loading a module drains while an await is queuing (see QueuingAwait): that needs its own jobs, and no function's.
+        List<(object, int, Realm?)>? held = null;
+        try
         {
-            while (Jobs.Count > 0)
+            while (true)
             {
-                // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
-                CheckStop();
-                (object job, int owner, _) = Jobs.Dequeue();
-                Release(JobBytes, owner); // the queue holds a job only until it runs
-                Tick();
-                RunQueued(job);
-                _weak?.ClearKept();
-            }
+                while (Jobs.Count > 0)
+                {
+                    // Each job boundary is a stop point, so a chain of tiny jobs that queue each other is noticed (HTML: perform a microtask checkpoint).
+                    CheckStop();
+                    (object job, int owner, Realm? jobRealm) = Jobs.Dequeue();
+                    if (QueuingAwait && job is AwaitReaction { Frame.Queuing: true })
+                    {
+                        (held ??= []).Add((job, owner, jobRealm));
+                        continue;
+                    }
 
-            if (IdleHook is not null && IdleHook())
-            {
-                continue;
-            }
+                    Release(JobBytes, owner); // the queue holds a job only until it runs
+                    Tick();
+                    RunQueued(job);
+                    _weak?.ClearKept();
+                }
 
-            // A host-defined collection point at the end of the macrotask (9.10.4.1 note): without one a script that only
-            // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
-            if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
-            {
-                Weak.Collect(this, everything: false);
-                if (Jobs.Count > 0)
+                if (IdleHook is not null && IdleHook())
                 {
                     continue;
                 }
-            }
 
-            break;
+                // A host-defined collection point at the end of the macrotask (9.10.4.1 note): without one a script that only
+                // allocates WeakRef targets in a long run would pin them all. Collecting can queue cleanup jobs, which run next.
+                if (_weak is { HasTargets: true } && Host.WantsWeakCollection())
+                {
+                    Weak.Collect(this, everything: false);
+                    if (Jobs.Count > 0)
+                    {
+                        continue;
+                    }
+                }
+
+                break;
+            }
+        }
+        finally
+        {
+            if (held is not null)
+            {
+                // Back to the front, in the order they had.
+                (object, int, Realm?)[] later = [.. Jobs];
+                Jobs.Clear();
+                foreach ((object, int, Realm?) job in held.Concat(later))
+                {
+                    Jobs.Enqueue(job);
+                }
+            }
         }
     }
 }

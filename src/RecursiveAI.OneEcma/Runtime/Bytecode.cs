@@ -130,11 +130,10 @@ internal sealed class ScopeInfo
     internal int FreeCount;
 
     /// <summary>
-    /// True when each environment of this scope is billed as it is made: the code that owns it runs in frames that are never recycled
-    /// (generators, async functions, scripts, eval code, modules), so none of its environments is ever reused. Every other scope's
-    /// environments are billed when something first holds on to them (<see cref="Env.MarkCaptured"/>), because one that nothing holds is
-    /// recycled and costs no new memory. Billing by that rule, not by what a pool happened to hold, keeps the charge the same whether
-    /// or not the run keeps unreferenced scopes in environments at all.
+    /// True when each environment of this scope is billed as it is made: it belongs to a generator, an async function, a script, eval
+    /// code or a module. Every other scope's environments are billed when something first holds on to them
+    /// (<see cref="Env.MarkCaptured"/>), because one that nothing holds is recycled and costs no new memory. Either way the charge
+    /// does not depend on what a pool happened to hold, so it is the same in a replay, which reuses nothing.
     /// </summary>
     internal bool ChargeAtCreate;
 
@@ -212,7 +211,19 @@ internal sealed class Env
     {
         if (info.FreeCount > 0)
         {
+            // An environment that is billed as it is made is billed again when it is reused, so the pool changes no bill.
+            if (info.ChargeAtCreate)
+            {
+                Agent.CurrentOrNull?.Alloc(EnvBytes + (16L * info.Template.Length));
+            }
+
             Env e = info.FreeEnvs![--info.FreeCount];
+            if (info.ChargeAtCreate)
+            {
+                // Its call may be suspended and then dropped, and the pool must not be what keeps it.
+                info.FreeEnvs[info.FreeCount] = null!;
+            }
+
             e.Parent = parent;
             if (!info.Blank)
             {
@@ -453,7 +464,7 @@ internal sealed class FunctionCode
     /// <summary>An arrow function that reads its creator's <c>this</c>, <c>super</c> or <c>new.target</c>, itself or through a nested arrow or direct eval.</summary>
     internal bool UsesOuterThis;
 
-    /// <summary>Finished plain-call frames of this code, ready for the next call; see <see cref="Frame.Recycle"/>.</summary>
+    /// <summary>Finished frames of this code, ready for the next call; see <see cref="Frame.Recycle"/>.</summary>
     internal Frame[]? FreeFrames;
     internal int FreeCount;
 
@@ -683,6 +694,12 @@ internal sealed class Frame : ThisContext
     internal bool IsConstruct;
     internal FrameState State;
     internal ResumeMode Mode;
+
+    /// <summary>True once the body itself has taken <see cref="Mode"/> (a throw or return resumption): a later <c>yield*</c> must not read it.</summary>
+    internal bool ModeSpent;
+
+    /// <summary>True while this frame queues the resumption of its own await: it is still on the stack.</summary>
+    internal bool Queuing;
     internal JsValue Sent;
 
     /// <summary>The throw site of <see cref="Sent"/> when an await resumes with a rejection.</summary>
@@ -715,13 +732,12 @@ internal sealed class Frame : ThisContext
             Compiler.CompilePending(code);
         }
 
-        // An activation record is billed when it is created; frames reused from a code's free list are not new memory. Generator and
-        // async frames are never reused, so each suspended one is billed here.
-        // The bill is the same however the compiler lays out locals: it counts the temporaries and the operand stack only.
+        // A plain function's activation record is billed when it is created; one reused from the code's free list is not new memory.
+        // Generator and async frames are billed for every activation, reused or not (see Obtain).
         int slots = code.NumLocals + code.StackSize + 2;
         if (charge)
         {
-            Agent.CurrentOrNull?.Alloc(FrameBytes + (16L * (slots - code.BindingLocals)));
+            Agent.CurrentOrNull?.Alloc(Bill(code));
         }
 
         if (!code.Tracked)
@@ -736,6 +752,9 @@ internal sealed class Frame : ThisContext
         Sp = Base;
         Context = this;
     }
+
+    // The bill is the same however the compiler lays out locals: it counts the temporaries and the operand stack only.
+    private static long Bill(FunctionCode code) => FrameBytes + (16L * (code.NumLocals + code.StackSize + 2 - code.BindingLocals));
 
     /// <summary>
     /// The context of this frame's <c>this</c> as something that may outlive the call. Arrow functions and eval code made from the
@@ -754,14 +773,31 @@ internal sealed class Frame : ThisContext
     private const int MaxFreePerCode = 64;
 
     /// <summary>
-    /// Returns a finished frame to its code's free list. Only a frame of a plain function that returned normally and that nothing
-    /// else references qualifies: generator, async and module frames are suspended and resumed, so those are never reused.
+    /// Returns a finished frame to its code's free list. Only a frame that nothing else references qualifies. A generator or async
+    /// frame must also have completed: whoever held it (the generator object, the promise it awaited) has let go by then. A frame
+    /// that is only suspended is left alone. Entry, eval, script and module frames are never reused.
     /// </summary>
     internal static void Recycle(Frame f)
     {
         FunctionCode c = f.Code;
         // Eval code runs in its caller's environment, which it does not own, so its frame must never release it.
-        if (c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.FreeCount >= MaxFreePerCode)
+        if (f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module)
+        {
+            return;
+        }
+
+        if (c.IsAsync || c.IsGenerator)
+        {
+            if (f.State != FrameState.Completed)
+            {
+                // Suspended, and possibly for good: it must not keep the frames that happened to call it, which are reused.
+                f.LeaveCaller();
+                return;
+            }
+
+            f.SentFrom = default;        }
+
+        if (c.FreeCount >= MaxFreePerCode)
         {
             return;
         }
@@ -805,6 +841,14 @@ internal sealed class Frame : ThisContext
         c.FreeCount = n + 1;
     }
 
+    /// <summary>Forgets who called this frame; the next entry sets it again.</summary>
+    internal void LeaveCaller()
+    {
+        Caller = null;
+        NativeCaller = null;
+        NativeCallerThis = default;
+    }
+
     /// <summary>What <see cref="Recycle"/> would have kept, counted without keeping the frame.</summary>
     internal static void NoteRecycled(Frame f)
     {
@@ -822,7 +866,19 @@ internal sealed class Frame : ThisContext
     {
         if (code.FreeCount > 0)
         {
+            bool suspends = code.IsAsync || code.IsGenerator;
+            if (suspends)
+            {
+                Agent.CurrentOrNull?.Alloc(Bill(code));
+            }
+
             Frame f = code.FreeFrames![--code.FreeCount];
+            if (suspends)
+            {
+                // A suspended call may be dropped, and the pool must not be what keeps it.
+                code.FreeFrames[code.FreeCount] = null!;
+            }
+
             if (!ReferenceEquals(f.Realm, realm))
             {
                 f.Realm = realm;
@@ -832,6 +888,7 @@ internal sealed class Frame : ThisContext
             f.Pc = 0;
             f.State = FrameState.Running;
             f.Mode = ResumeMode.Next;
+            f.ModeSpent = false;
             f.IsConstruct = false;
             f.NativeCallerNew = false;
             f.AwaitedInStar = false;
@@ -967,7 +1024,7 @@ internal sealed class Frame : ThisContext
 
         if (v.Ref is JsGenerator gen)
         {
-            return gen.Frame.Code.Name.Length > 0 ? gen.Frame.Code.Name : "Generator";
+            return gen.Code.Name.Length > 0 ? gen.Code.Name : "Generator";
         }
 
         if (v.Ref is JsAsyncGenerator)

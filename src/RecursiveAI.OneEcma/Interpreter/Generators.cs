@@ -2,13 +2,16 @@ namespace RecursiveAI.OneEcma;
 
 internal sealed class JsGenerator : JsObject
 {
-    internal Frame Frame;
+    /// <summary>Null once the generator has completed: the frame may by then run another call.</summary>
+    internal Frame? Frame;
+    internal readonly FunctionCode Code;
     internal bool Running;
 
     internal JsGenerator(JsObject proto, Frame frame)
         : base(proto)
     {
         Frame = frame;
+        Code = frame.Code;
     }
 
     internal override string ClassName => "Generator";
@@ -29,7 +32,9 @@ internal sealed class AsyncRequest
 
 internal sealed class JsAsyncGenerator : JsObject
 {
-    internal Frame Frame;
+    /// <summary>Null once the generator has completed: the frame may by then run another call.</summary>
+    internal Frame? Frame;
+    internal readonly Realm Realm;
     internal bool Executing;
     internal bool AwaitingReturn;
     internal Queue<AsyncRequest> Queue = new();
@@ -38,6 +43,7 @@ internal sealed class JsAsyncGenerator : JsObject
         : base(proto)
     {
         Frame = frame;
+        Realm = frame.Realm;
     }
 
     internal override string ClassName => "AsyncGenerator";
@@ -100,13 +106,14 @@ internal static class Generators
             throw Errors.Type("Generator is already running");
         }
 
-        Frame f = g.Frame;
-        if (f.State == FrameState.SuspendedStart && mode != ResumeMode.Next)
+        Frame? f = g.Frame;
+        if (f is { State: FrameState.SuspendedStart } && mode != ResumeMode.Next)
         {
             f.State = FrameState.Completed;
+            g.Frame = f = null;
         }
 
-        if (f.State == FrameState.Completed)
+        if (f is null || f.State == FrameState.Completed)
         {
             if (mode == ResumeMode.Throw)
             {
@@ -134,6 +141,8 @@ internal static class Generators
                 return JsValue.FromObject(Ops.CreateIterResult(v, false));
             }
 
+            g.Frame = null;
+            Release(f);
             return JsValue.FromObject(Ops.CreateIterResult(v, true));
         }
         catch (Exception e) when (Unwind.Note(e, ref abrupt))
@@ -145,6 +154,7 @@ internal static class Generators
             if (abrupt is not null)
             {
                 f.State = FrameState.Completed;
+                g.Frame = null;
             }
 
             g.Running = false;
@@ -158,6 +168,17 @@ internal static class Generators
         var iter = (JsObject)st[sp - 3].Ref!;
         JsValue next = st[sp - 2];
         JsValue received = st[sp - 1];
+
+        // yield* starts as a next(), whatever resumption the body handled before it (15.5.5 step 6). Earlier versions went on with it.
+        if (f.ModeSpent)
+        {
+            f.ModeSpent = false;
+            if (Agent.Current.NewResumption())
+            {
+                f.Mode = ResumeMode.Next;
+            }
+        }
+
         ResumeMode mode = f.Mode;
         JsValue inner;
         bool unwrapped = false;
@@ -258,33 +279,121 @@ internal static class Generators
 
     // ---- await ------------------------------------------------------------------------------------------
 
-    /// <summary>Await (6.2.3.1): suspend the frame until the promise settles, then resume it from a job.</summary>
-    internal static void AwaitInFrame(Frame f, JsValue v)
+    /// <summary>
+    /// Await (6.2.3.1): suspend the frame until the promise settles, then resume it from a job. A value that cannot be turned into a
+    /// promise throws here and now, with the frame running again. <paramref name="returned"/> is the operand stack when the value is
+    /// the one a <c>return</c> brought to an async <c>yield*</c>: ECMA-262 AsyncGeneratorUnwrapYieldResumption hands an abrupt one to
+    /// <c>yield*</c> as a throw resumption, so this returns false and the instruction runs again with the reason as what it received.
+    /// </summary>
+    internal static bool AwaitInFrame(Frame f, JsValue v, JsValue[]? returned = null, int sp = 0)
     {
-        Realm r = f.Realm;
-        if (v.Ref is not JsObject)
+        Agent agent = Agent.Current;
+        PromiseObject? p = null;
+        if (v.Ref is JsObject)
         {
-            Promises.ResumeWith(Agent.Current.Realm, v, f);
-            return;
+            // The frame is made a running one again once the calls inside have unwound, and not in an exception filter, which runs
+            // before that.
+            try
+            {
+                p = Promises.ForAwait(f.Realm, v);
+            }
+            catch (JsException e)
+            {
+                if (!agent.NewResumption())
+                {
+                    ThrowLater(f, e.Value, e.Site);
+                    return true;
+                }
+
+                Unsuspend(agent, f);
+                if (returned is null)
+                {
+                    throw;
+                }
+
+                f.Mode = ResumeMode.Throw;
+                returned[sp - 1] = e.Value;
+                return false;
+            }
+
+            if (p.State == 0)
+            {
+                p.AwaitedBy = f;
+            }
         }
 
-        PromiseObject p;
+        // Both can reach host code that throws, possibly after it has the job. The frame goes on, so that job must find nothing to
+        // resume: by the time it runs the frame may be another call's.
+        bool outer = agent.QueuingAwait;
+        agent.QueuingAwait = true;
+        f.Queuing = true;
         try
         {
-            p = Promises.ForAwait(r, v);
+            if (p is null)
+            {
+                Promises.ResumeWith(agent.Realm, v, f);
+            }
+            else
+            {
+                Promises.ThenResume(agent.Realm, p, f);
+            }
         }
-        catch (JsException e)
+        catch
         {
-            ThrowLater(f, e.Value, e.Site);
-            return;
+            if (f.Resumption is { } reaction)
+            {
+                reaction.Abandoned = true;
+                f.Resumption = null;
+            }
+
+            if (p is not null && ReferenceEquals(p.AwaitedBy, f))
+            {
+                p.AwaitedBy = null;
+            }
+
+            Unsuspend(agent, f);
+            throw;
+        }
+        finally
+        {
+            agent.QueuingAwait = outer;
+            f.Queuing = false;
         }
 
-        p.AwaitedBy = f;
-        Promises.ThenResume(Agent.Current.Realm, p, f);
+        return true;
     }
 
+    // The frame did not suspend after all: the await instruction throws in it.
+    private static void Unsuspend(Agent agent, Frame f)
+    {
+        f.State = FrameState.Running;
+        f.StarUnwrap = false;
+        agent.CallDepth++;
+    }
+
+    // How earlier versions threw an abrupt PromiseResolve, one job late; kept for the replay of their recordings.
     private static void ThrowLater(Frame f, JsValue reason, ThrowPoint at)
-        => Agent.Current.EnqueueJob(() => ResumeFrame(f, ResumeMode.Throw, reason, at), f.Realm);
+    {
+        bool abandoned = false;
+        try
+        {
+            Agent.Current.EnqueueJob(
+                () =>
+                {
+                    if (!abandoned)
+                    {
+                        ResumeFrame(f, ResumeMode.Throw, reason, at);
+                    }
+                },
+                f.Realm);
+        }
+        catch
+        {
+            abandoned = true;
+            Unsuspend(Agent.Current, f);
+            throw;
+        }
+    }
 
     internal static void ResumeFrame(Frame f, ResumeMode mode, JsValue value, ThrowPoint from = default)
     {
@@ -307,7 +416,22 @@ internal static class Generators
             default:
                 // Async function: the promise settles inside Run.
                 Vm.RunEntry(ag, f);
+                if (f.State == FrameState.Completed)
+                {
+                    Release(f);
+                }
+
                 break;
+        }
+    }
+
+    // Nothing refers to a completed frame any more. A traced replay reuses nothing: what it records is keyed by frame.
+    private static void Release(Frame f)
+    {
+        if (Agent.Current.Trace is null)
+        {
+            f.IsEntry = false;
+            Frame.Recycle(f);
         }
     }
 
@@ -341,16 +465,17 @@ internal static class Generators
         while (g.Queue.Count > 0 && !g.Executing && !g.AwaitingReturn)
         {
             AsyncRequest req = g.Queue.Peek();
-            Frame f = g.Frame;
+            Frame? f = g.Frame;
 
             // A queued request is served on behalf of whoever made it, not of the work that happened to finish the one before.
             using Agent.JobContextScope context = Agent.Current.EnterJobContext(req.Context);
-            if (f.State == FrameState.SuspendedStart && req.Mode != ResumeMode.Next)
+            if (f is { State: FrameState.SuspendedStart } && req.Mode != ResumeMode.Next)
             {
                 f.State = FrameState.Completed;
+                g.Frame = f = null;
             }
 
-            if (f.State == FrameState.Completed)
+            if (f is null)
             {
                 if (req.Mode == ResumeMode.Return)
                 {
@@ -358,7 +483,7 @@ internal static class Generators
                     PromiseObject p;
                     try
                     {
-                        p = Promises.ForAwait(f.Realm, req.Value);
+                        p = Promises.ForAwait(g.Realm, req.Value);
                     }
                     catch (JsException e)
                     {
@@ -414,7 +539,7 @@ internal static class Generators
     // not this method: a queue is as long as the script made it.
     private static bool RunAsyncGenerator(JsAsyncGenerator g)
     {
-        Frame f = g.Frame;
+        Frame f = g.Frame!;
         g.Executing = true;
         AsyncRequest req = g.Queue.Peek();
         JsValue v;
@@ -425,6 +550,7 @@ internal static class Generators
         catch (JsException e)
         {
             f.State = FrameState.Completed;
+            g.Frame = null;
             g.Executing = false;
             g.Queue.Dequeue();
             Answer(req, true, e.Value, e.Site);
@@ -438,7 +564,15 @@ internal static class Generators
 
         g.Executing = false;
         g.Queue.Dequeue();
-        Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(v, f.State != FrameState.SuspendedYield)));
+        bool done = f.State != FrameState.SuspendedYield;
+        if (done)
+        {
+            // Before answering: a then getter on the result object can ask the generator again.
+            g.Frame = null;
+            Release(f);
+        }
+
+        Answer(req, false, JsValue.FromObject(Ops.CreateIterResult(v, done)));
         return true;
     }
 }

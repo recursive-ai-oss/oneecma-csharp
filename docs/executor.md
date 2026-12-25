@@ -232,7 +232,7 @@ Front-end acceptance of 100,000-link chains on a 256 KB thread: binary operators
 
 ## Call frames and scope environments are reused
 
-The engine (not the study above) reuses the objects a plain call allocates, because a recursive kernel otherwise allocates
+The engine (not the study above) reuses the objects a call allocates, because a recursive kernel otherwise allocates
 about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its slot array).
 
 - **Frames.** When a function returns normally, `Op.Return` hands the finished `Frame` to `Frame.Recycle`, which puts it on a
@@ -242,7 +242,7 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
 - **Environments.** `PushScope` takes an `Env` from a free list on its `ScopeInfo` (`Env.Obtain`); on return, `Env.Release`
   puts back the environments the call created, from the innermost outwards, stopping at the first one that was captured.
 - **What is never reused.**
-  - generator, async and module frames (they are suspended and resumed);
+  - module frames, and generator and async frames that have not completed (see below);
   - the entry frames of scripts and eval (a function called from native code is reused once it returns);
   - eval frames, which run in their caller's environment and so do not own it;
   - an `Env` whose `Captured` flag is set: the constructor of `ScriptFunction` and the creation of a mapped `arguments` object
@@ -251,13 +251,20 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   - frames that leave by an exception, and the frame of a tail call (its arguments still sit in the old frame's stack): they are
     simply left to the collector.
 
+- **Generators and async functions.** Their frames and environments go back to the same lists once the call has completed:
+  when a generator returns (its object then lets go of the frame), and when an async function returns or, after an `await`,
+  ends either way. Nothing else may refer to the frame by then: a promise forgets the frame that awaits it when it settles.
+  Each activation is billed as if its frame and environments were new, so a replay, which reuses nothing, reaches the same
+  limits. A list slot is emptied when such a frame or environment is taken from it, because the call may be suspended and
+  then dropped, and a suspended frame forgets its callers.
 - **Arrow functions do not hold frames.** A call reads `this`, `new.target` and the function `super` belongs to through its
   `ThisContext`, which is the frame itself. When an arrow that uses one of them (or contains a direct `eval`) is created, or
   `eval` code is run, the three values move to a small object that the call, the arrow and the eval code share, so a later
   `super()` in any of them is seen by all (ECMA-262 9.1.1.3, BindThisValue). Other arrows keep nothing of the call but their
   scope.
 - **Traced runs** (`RecordingTrace`) never recycle, because the explainer keeps environments and frames alive for the report.
-- Anything new that stores a `Frame` or an `Env` beyond the call must set `Escaped` / call `MarkCaptured`.
+- Anything new that stores a `Frame` or an `Env` beyond the call must call `MarkCaptured`, or for a
+  generator or async frame let go of it before the call completes.
 
 ## The arguments object is made on demand
 

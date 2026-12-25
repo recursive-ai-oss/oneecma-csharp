@@ -24,6 +24,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   an 8 MB thread about 870 levels where 1.6.0 stopped at 120.
 - **Runs whose recursion the thread's stack ended can be replayed,** on a thread of any size (record log tag 44, additive). A replay
   that needs more stack than the calling thread has runs again on a larger one, so `ReplayOptions.Configure` can be called twice.
+- **Generators and async functions make much less garbage.** The frames and scopes of completed calls are reused, as those of plain functions are. Bills for fuel and memory, limits and recordings are unchanged.
 - **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
 - Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
   limit now finish. A 1.6.0 recording that converts such a number cannot be replayed, and the replay says so. Up to 10,000 digits
@@ -65,6 +66,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Named property lookups along platform objects joined by Proxies with traps no longer double with every object.
 - A rejection over a platform object is explained as fully as a replay of its log explains it.
 - `export async` without `function` on the same line is a syntax error, and an unexpected `async` is worded as Node words it.
+- **A host hook that throws while an `await` is being set up** no longer leaves a job behind that resumes the function later. Jobs run from `IJsHost.JobEnqueued` while the job is an `await`'s now wait for the next drain, after the function has suspended.
+- **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
+- **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
 - **A function whose `prototype` could not be made for lack of memory is no longer broken for good.** After a memory limit, every later use of that function's `prototype` on the same engine failed with an internal error (also in 1.5.0 and 1.6.0).
 - **A property site no longer answers for an object that only shares the shape of the ones it has seen.** An array whose prototype has a `length` could be read as having the prototype's (also `x.length = n` could call an inherited setter), and the same went for the indices of arrays and String objects, `NaN` and `Infinity` on typed arrays, mapped arguments and named properties of objects that override built-ins.
 - **Assigning `stack` to an error the engine threw, or to one whose `stack` has not been read yet, is no longer undone by the first read.**
@@ -101,11 +105,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   operations that call back into script (`toString`, iterators, spread, `Symbol.hasInstance`, Proxy traps, `replace` and more).
   No setting in 1.4.0 or 1.5.0 rules it out, neither `CompileHotCode = false` nor a larger thread: update. Host functions that use little
   stack make it much less likely; none of our runs with functions using 100 KiB crashed.
-- **Checking TypeScript could end the host process or use gigabytes of memory** (`RecursiveAI.OneEcma.TypeScript`, every version before
-  this one). Update if you check source you did not write.
+- **Checking TypeScript could end the host process** (`RecursiveAI.OneEcma.TypeScript`, every version before this one). Update if you
+  check source you did not write, and set a deadline for it: see the limits under Changed.
   - Short declarations of types that expand without end or contain themselves did it on a thread of any size, and a cancellation did not
     stop them. They now end in an error (such as `TS2589` or `TS2456`), and a cancellation or
-    deadline stops the check. Constructed source can still take minutes, and up to about 2 GB of memory, without a deadline: set one for source you did not write.
+    deadline stops the check.
   - Long chains of declarations that name each other (type aliases, interfaces, classes) did it from a few hundred on a thread with 1 MiB
     of stack and a few thousand on 8 MiB. They are now checked, or end in an error (`OETS0003`) where the thread has no room.
 - **A check stopped by a limit could leave half-made types behind** for later checks on the same `TypeUniverse`.
@@ -137,7 +141,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   of the stack; one entered only from deep code counts as a small thread.
 - **The TypeScript checker reports some mistakes it used to miss:** a recursive type that names itself inside `&` or `keyof` keeps that
   part, which could silently become `never` before.
-- **Limits in the TypeScript checker,** so that no single check can grow without end. All give the same answer on every machine.
+- **Limits in the TypeScript checker** for types that expand or contain themselves. **They do not bound memory in every case:** without a
+  deadline, a few hundred bytes of constructed source can still take minutes, or gigabytes of memory, and more source takes more, as in
+  1.5.0. Set a deadline for source you did not write: with one of 500 ms, our cases stayed below 200 MB.
   - One check may make 60,000 instances of type aliases, and 2,000,000 union, intersection and tuple entries while instantiating types;
     past either it reports `TS2589`. The packages we measured stay below 4,000 and 120,000.
   - A chain of 251 or more generic interfaces or classes, each extending the one before, is reported as
@@ -147,13 +153,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
     500 characters.
 - **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
   can be reported as `TS2322` although it is correct.
+- **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
+  `yield*` in it fails with "The iterator does not provide a 'throw' method".
 - A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
   untrusted source.
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
 - `structuredClone` says so when it is the stack that ran out, instead of advising a higher `MaxDepth`.
 - The engine now contains one piece of unsafe code, which reads the address of the stack and nothing through it.
-- **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
-  `yield*` in it fails with "The iterator does not provide a 'throw' method".
 
 ## [1.5.0] - 2026-12-24
 

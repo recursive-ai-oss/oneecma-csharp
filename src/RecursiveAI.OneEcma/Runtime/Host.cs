@@ -172,7 +172,11 @@ public interface IJsHost
     /// <summary>Receives text printed by the host-provided <c>print</c> function.</summary>
     void Print(string text);
 
-    /// <summary>Called whenever a promise job is queued, in order; recording hosts log it.</summary>
+    /// <summary>
+    /// Called whenever a promise job is queued, in order; recording hosts log it. It may evaluate, call and run jobs. While the job
+    /// is the resumption of an <c>await</c>, the function is still running, so nothing drains the queue: such a call returns with
+    /// its jobs still queued, and they run at the next drain. (Loading a module runs the jobs it needs.)
+    /// </summary>
     void JobEnqueued();
 
     /// <summary>Called when a promise is rejected with no handler (<paramref name="handled"/> false) and when a handler is added later (true).</summary>
