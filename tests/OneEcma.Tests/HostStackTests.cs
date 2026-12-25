@@ -105,6 +105,7 @@ public sealed class HostStackTests
     private static readonly (int HostKb, int? Reserve)[] LargeFrameHosts = [(100, null), (200, null), (400, null), (512, null), (700, null), (1024, null), (700, 1280 << 10), (1024, 1280 << 10)];
 
     // A thread measured for one engine's reserve is measured further for an engine that asks for more.
+    // Nested far deeper than the thread holds: how many levels fit depends on how the runtime has compiled the serializer by now.
     [Fact]
     public void ARefusedCloneSaysThatTheStackRanOut()
     {
@@ -114,8 +115,8 @@ public sealed class HostStackTests
             {
                 var engine = new ScriptEngine();
                 JsRealm realm = engine.MainRealm;
-                realm.DefineData(realm.Global, "clone", JsValue.FromObject(realm.NewFunction("clone", 1, (_, args) => engine.Deserialize(engine.Serialize(args[0])))));
-                message = engine.Evaluate("var v = []; for (var i = 0; i < 900; i++) v = [v]; try { clone(v); 'cloned' } catch (x) { x.message }", cancellationToken: CancellationToken.None).ToString()!;
+                realm.DefineData(realm.Global, "clone", JsValue.FromObject(realm.NewFunction("clone", 1, (_, args) => engine.Deserialize(engine.Serialize(args[0], new StructuredCloneOptions { MaxDepth = int.MaxValue })))));
+                message = engine.Evaluate("var v = []; for (var i = 0; i < 200000; i++) v = [v]; try { clone(v); 'cloned' } catch (x) { x.message }", cancellationToken: CancellationToken.None).ToString()!;
             },
             1024 * 1024);
         thread.Start();

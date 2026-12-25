@@ -60,10 +60,10 @@ internal sealed class RegExpRealmData
     /// <summary>The same for %RegExp%[@@species].</summary>
     internal (AccessorPair? Pair, JsObject? Getter) PristineSpecies;
 
-    // Annex B legacy static properties (legacy RegExp features): all of them read as "empty" (TypeError) until a match by a
-    // legacy-enabled instance of this realm fills them in.
-    internal bool MatchValid;
-    internal bool InputValid;
+    // Annex B legacy static properties (legacy RegExp features): they start as the empty string. A match by an instance that is not
+    // legacy-enabled or is of another realm empties them, and reading one then is a TypeError until a later match fills them in.
+    internal bool MatchValid = true;
+    internal bool InputValid = true;
     internal string Input = string.Empty;
     internal string Matched = string.Empty;
     internal int Start;

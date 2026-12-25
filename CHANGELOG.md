@@ -12,6 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A host that keeps wrappers itself can skip the realm's wrapper table.** `JsInterface.NewObject(target, newTarget, remember: false)` creates a platform object the realm does not remember, which costs less time and memory per object. The host then keeps one object per target and realm (see *Keeping wrappers yourself* in docs/host-api.md).
 - **A host function that works for long can tell when to stop.** `ScriptEngine.StopToken` is cancelled by `Terminate`, `Interrupt`, the wall-clock limit of the run or budget, and the evaluation's cancellation token. Once it has fired, the run ends with that limit when the function returns, whatever it returned or threw. Reading it is not recorded. A run ended this way replays, except where the function had opened a budget of its own or a call into the engine was cut short; such a recording is marked as not replayable (record log event 48, additive).
 - **An interrupt no longer loses queued host work, with or without a stop token.** When the event loop found a stop request, a cancellation or a limit as it was about to run the next dispatched action or host-task continuation, that one was dropped, and a lost continuation left `RunUntilIdle` waiting for ever. It now stays queued.
+- **The wall clock holds for host functions that call into script.** A host function calling a short or empty function in a loop was never stopped by the wall clock, cancellation or `Interrupt`, in 1.6.0 too. Calls into the engine now look for them.
+- **Recorded runs ended under a host function replay.** A wall clock or cancellation met by the calls or charges of a host function now leaves an event (record log event 49, additive), so the replay ends at the same place, also in a call without an end (docs/record-log.md lists what a replay still does not follow). A stop the event loop found between entry calls replays too.
+- **Replays under a host job queue keep the functions `Configure` defined.** They were replaced by stand-ins, so a run that needed one to run again diverged.
+- **A replay says when tracing ran out of budget.** `ReplayResult.TraceBudgetExceeded` tells it from a divergence; replay with `ReplayOptions.Trace` off.
 - **A host can forget modules.** `ScriptEngine.ForgetModules` and `JsRealm.ForgetModules` take module ids; the next import of each loads it again, what was taken from the old module keeps working, and once nothing refers to it the old module can be collected. Recorded runs replay (record log operation 24, additive).
 
 ### Changed
@@ -22,6 +26,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A function makes its `arguments` object only when it needs one.** Reading `length` or an element and passing it to `apply` were already answered without it; now any other use makes it at that point, not on entry. A function that only sometimes passes `arguments` on no longer pays for it on the other calls. A sloppy-mode function that makes no object no longer allocates its parameter scope anew on each call. Results, limits and recordings are unchanged.
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
 - **Functions with default parameter values are faster.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
+- **Derived class constructors are compiled**, and so are functions that use `super(...)`, `super.name` or private fields. They ran interpreted before, and each `new` of such a class from compiled code went back to the interpreter. Results, errors, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Calling a bound function of a bound function takes one step, however long the chain**, and a bound function without bound arguments no longer copies the caller's. Results, and the steps a script is charged, are unchanged.
 - Numbers of more than 10,000 digits are charged and polled differently: mostly fewer steps, so some runs that ended at the step
@@ -62,6 +67,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - **A default value in a `catch` pattern that reads a later name of the pattern** (`catch ({ p = q, q = 1 })`) now throws a `ReferenceError`, as the specification requires, instead of giving `undefined`.
+- A logical assignment to a computed `super` property (`super[k] ||= v`, `&&=`, `??=`) that did not assign left a value behind, so that using the result, as in `[super[k] ||= v]`, was an internal error.
+- **Corrected where the test262 `staging` tests and Node showed a difference from ECMA-262:** `(eval)(x)` is a direct eval; a shorthand initializer in a subscripted literal (`[{a = 0}.x] = []`) and a call with a default in a destructuring pattern are SyntaxErrors; `delete a?.b` is `true` when the chain stops early; a computed class field names its anonymous function or class; `new Function` no longer binds `anonymous` inside the function; class heritage and computed keys are strict code inside a sloppy function; `super(...)` takes the parent constructor before its arguments run; the legacy `caller` property looks past `eval` code; and the legacy static properties of `RegExp` start as the empty string instead of throwing.
+- **"Super constructor … is not a constructor" names the class and the constructor as Node does**, instead of always saying "anonymous class".
+- **An async `yield*` that the inner iterator's `return()` completes takes one microtask less**, as ECMA-262 14.4.14 and Node do. Recordings made earlier replay in the earlier order (record log event 50, additive).
 - **A host hook that throws while an `await` is being set up** no longer leaves a job behind that resumes the function later. Jobs run from `IJsHost.JobEnqueued` while the job is an `await`'s now wait for the next drain, after the function has suspended.
 - **`yield*` after a caught `throw()` or a caught rejected `await` no longer fails** with "The iterator does not provide a 'throw' method", and after a `return()` that a `finally` block takes, it runs instead of ending at once. Recordings made by earlier versions replay as they ran (record log event 47).
 - **`await` of a promise whose `constructor` getter throws now throws at once**, as ECMA-262 says; the exception arrived one job late. Recordings made by earlier versions replay as they ran (record log event 47, additive).
@@ -105,6 +114,30 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A .NET function that caught an exception and threw it again could let a script end the host process** with a stack overflow. When script
+  and such functions called each other to some depth and the run then ended (a fuel or wall-clock limit, for example), .NET kept the
+  whole dispatch of the exception on the stack below every `catch` that rethrew. We saw it in 1.5.0 with `catch { throw; }`, and with a
+  catch that read the message first, on threads with 1 MB of stack (55 levels), 1.5 MB (80 to 118 levels) and 2 MB (95 and 105
+  levels). Every call into the engine, and every .NET function called from script, now throws what passes through it anew, so the next
+  handler up starts with a shallow stack. The exception object and its type are kept; its .NET stack
+  trace keeps the throw and the outermost frames and loses the ones between. See "Exceptions that pass through your functions" in `docs/host-api.md`.
+  Not covered: handlers that catch and rethrow in your own recursion, with no call into the engine between them, still add up.
+- **Objects with a `JsLegacyPlatformHandler` could let a script end the host process** with a stack overflow, in 1.5.0 too, when a
+  handler answered by reading another such object through the engine. The engine now makes sure the reserve for host code is free before
+  every handler call, and script that asks for more gets a `RangeError`. The handler's flags (`SupportsNamed`, `HasNamedSetter` and the
+  others) are read once, when the interface is defined.
+- **The same could happen through `IJsHost.PromiseRejectionTracker`,** when a tracker read the reason and rejected another promise from
+  what it found. A tracker called from inside a tracker now starts only where the reserve is free, and the rejection that asks for more
+  gets a `RangeError`. A rejection is also listed as unhandled before the tracker hears of it, so one whose tracker throws is still
+  reported.
+- **A script could stall the whole host process through `WeakMap`** (seen in 1.5.0): the .NET collector needs quadratic time for a
+  long chain of its entries and every thread stands still meanwhile, so a wall-clock limit did not stop it: 12,000 entries took
+  about 20 seconds per full collection. A `WeakMap` value is now held by its key, and a collection over such a chain takes
+  milliseconds, 200,000 entries included.
+  A key keeps a record of about 48 bytes as long as it lives.
+- **Errors thrown by host functions could stall the process in the same way**: where a host wraps the `JsException` of a callback in
+  an exception of its own and script passes the error on to the next call, a few thousand links made every full collection take
+  seconds. The error now holds what the engine keeps about it.
 - **A script could still end the host process with a stack overflow** in 1.4.0 and 1.5.0, although the notes of 1.5.0 said such scripts
   now run or end in an error. A script chooses how deeply it recurses before it calls a .NET function, and the engine left that function
   as little as about 96 KiB of stack. There were two ways in: recursion through hot, compiled calls, and recursion through built-ins and
@@ -124,6 +157,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Reading the types of a check that succeeded** could throw where no exception was documented. `JsonSchema` now throws its
   `NotSupportedException`, lowering a `LoweringException`, `ToString` of a type, signature or member prints `...`, and `TypeSymbol`
   documents what reading its parts can throw.
+- **Two faults ended a run with an `InvalidOperationException` out of `Evaluate`,** which a host that catches only script errors does not expect. A result of
+  `replace` or `replaceAll` that is too long for a string is now a `RangeError`, and a function first used just as a memory limit was reached works again
+  afterwards on the same engine.
 - Some declarations reported an internal error (`OETS0005`) where `TS2502` or `TS2589` belongs.
 - A rare assignment to an inherited property made `Evaluate` throw an internal .NET exception, which script could not catch. It now sets
   the property.
@@ -158,13 +194,22 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   - A property lookup over 100 nested steps (51 type parameters chained with `&`) is `TS2589`.
   - `JsonSchema` refuses types nested more than 200 deep with a `NotSupportedException`. The name shown for an alias instance is cut at
     500 characters.
+- **Known fault,** in 1.5.0 too: a script can link .NET objects of your host into a long chain that stalls the whole process during
+  garbage collection, where it can reach one of them other than through its own wrapper: through a second wrapper (`NewHostObject`
+  again, a second realm, or `Wrap` after `ReleaseWrappers`), or through another wrapped object or host function that refers to it, such
+  as a list object that holds its element. With 6,000 links a full collection took 7 to 33 seconds, with more links far longer, and no
+  limit of the engine ends it. A host that exposes such references to scripts it does not trust has no complete protection in this
+  version. A fix is planned.
 - **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
   can be reported as `TS2322` although it is correct.
 - **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
   `yield*` in it fails with "The iterator does not provide a 'throw' method".
+- **Known fault:** `super[key] ||= value`, and the same with `&&=` or `??=`, used inside a larger expression can end the run with an
+  `InvalidOperationException` out of `Evaluate`, which script cannot catch.
 - A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
   untrusted source.
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
+- Callbacks from .NET into script cost about 40 ns more each on Linux, about 10% in our benchmark.
 - `structuredClone` says so when it is the stack that ran out, instead of advising a higher `MaxDepth`.
 - The engine now contains one piece of unsafe code, which reads the address of the stack and nothing through it.
 

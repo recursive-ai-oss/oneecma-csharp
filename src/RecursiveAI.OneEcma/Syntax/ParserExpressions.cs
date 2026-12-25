@@ -47,15 +47,15 @@ internal sealed partial class Parser
     // Array and object literals whose last element was `...x,` — an error only if reinterpreted as a pattern.
     private HashSet<int>? _spreadWithTrailingComma;
 
-    private void CheckExpressionErrors(CoverErrors ce)
+    private void CheckExpressionErrors(CoverErrors ce, int from = 0)
     {
-        if (ce.ShorthandAssign >= 0)
+        if (ce.ShorthandAssign >= from)
         {
             Report("invalid-shorthand-initializer", Messages.InvalidShorthandInit, ce.ShorthandAssign, ce.ShorthandAssignEnd);
             ce.ShorthandAssign = -1;
         }
 
-        if (ce.DoubleProto >= 0)
+        if (ce.DoubleProto >= from)
         {
             Report("duplicate-proto", Messages.DuplicateProto, ce.DoubleProto, ce.DoubleProto + 1);
             ce.DoubleProto = -1;
@@ -574,6 +574,12 @@ internal sealed partial class Parser
                     return e;
                 }
 
+                // A literal that is subscripted can no longer become a pattern, so what only a pattern allows is an error now.
+                if (e is ObjectLiteral or ArrayLiteral && _tok.Type is TokenType.Dot or TokenType.LBracket or TokenType.QuestionDot or TokenType.LParen or TokenType.Template)
+                {
+                    CheckExpressionErrors(ce, start);
+                }
+
                 break;
         }
 
@@ -648,7 +654,8 @@ internal sealed partial class Parser
                 case TokenType.LParen when !noCalls:
                     {
                         var args = ParseArguments(out _, start);
-                        bool evalCandidate = expr is Identifier { Name: "eval" } && !expr.IsParenthesized;
+                        // 13.3.6.1: parentheses keep the reference, so `(eval)(x)` is a direct eval too.
+                        bool evalCandidate = expr is Identifier { Name: "eval" };
                         if (evalCandidate)
                         {
                             MarkDirectEval();

@@ -294,7 +294,8 @@ internal sealed class TraceState
             if (ReferenceEquals(nf, frame) && pc == _newPc + 1 && sp >= 1 && st[sp - 1].Ref is JsDate { Tv: double tv } made && double.IsNaN(tv))
             {
                 Retain();
-                _madeDates.AddOrUpdate(made, new MadeDate(frame.Code.Source, frame.Code.SpanStart[_newPc], frame.Code.SpanEnd[_newPc], _newArg));
+                // An object argument is not kept: dates made from dates would chain this table's entries (see WeakMapTable).
+                _madeDates.AddOrUpdate(made, new MadeDate(frame.Code.Source, frame.Code.SpanStart[_newPc], frame.Code.SpanEnd[_newPc], _newArg.IsObject ? default : _newArg));
             }
         }
 

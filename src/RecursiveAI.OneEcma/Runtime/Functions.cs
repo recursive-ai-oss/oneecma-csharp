@@ -212,9 +212,16 @@ internal sealed class ScriptFunction : JsFunction
     {
         for (Frame? fr = Agent.Current.Frame; fr is not null; fr = fr.Caller)
         {
-            if (ReferenceEquals(fr.Func, this))
+            // Code run by eval is no frame of its own here: neither the running function nor its caller.
+            if (ReferenceEquals(fr.Func, this) && fr.Code.Kind != FunctionKind.Eval)
             {
-                return fr.Caller?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
+                Frame? from = fr.Caller;
+                while (from?.Code.Kind == FunctionKind.Eval)
+                {
+                    from = from.Caller;
+                }
+
+                return from?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
             }
         }
 
@@ -355,7 +362,8 @@ internal sealed class ClassFieldDef
     internal PropertyKey Key;
     internal PrivateName? Private;
     internal ScriptFunction? Init;
-    internal bool AnonymousFn;
+    /// <summary>For a computed field initialized with an anonymous function or class: the key that names each value.</summary>
+    internal JsValue? NameFromKey;
 }
 
 internal sealed class PrivateMethodDef
@@ -500,6 +508,9 @@ internal sealed class JsError : JsObject
 
     /// <summary>.NET frames of the exception this error stands for, shown before the script frames in <c>stack</c>.</summary>
     internal List<StackFrameInfo>? LeadingHostFrames;
+
+    /// <summary>What the host boundary adds to the report of this error (see <see cref="HostErrors"/>).</summary>
+    internal HostErrorInfo? HostInfo;
 
     /// <summary>The name a platform error (a <c>DOMException</c>) reports under when its <c>name</c> is an accessor the report cannot read without running script.</summary>
     internal string? KindName;

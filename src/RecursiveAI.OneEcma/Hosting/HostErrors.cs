@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Runtime;
@@ -15,19 +16,21 @@ internal sealed class HostErrorInfo
     internal List<StackFrameInfo> HostFrames = [];
 }
 
-/// <summary>Side table from error objects made at the host boundary to their <see cref="HostErrorInfo"/>; the error object itself stays an ordinary Error.</summary>
+/// <summary>
+/// The <see cref="HostErrorInfo"/> of error objects made at the host boundary. The error holds it itself: through the exception it
+/// keeps, it can lead to an earlier error, and a <see cref="System.Runtime.CompilerServices.ConditionalWeakTable{TKey, TValue}"/>
+/// with such a chain stalls the collector (see <see cref="WeakMapTable"/>).
+/// </summary>
 internal static class HostErrors
 {
-    private static readonly ConditionalWeakTable<JsObject, HostErrorInfo> Table = new();
+    internal static void Attach(JsObject error, HostErrorInfo info) => ((JsError)error).HostInfo = info;
 
-    internal static void Attach(JsObject error, HostErrorInfo info) => Table.AddOrUpdate(error, info);
-
-    internal static Exception? CauseOf(JsValue thrown) => thrown.Ref is JsObject o && Table.TryGetValue(o, out HostErrorInfo? i) ? i.Cause : null;
+    internal static Exception? CauseOf(JsValue thrown) => (thrown.Ref as JsError)?.HostInfo?.Cause;
 
     /// <summary>Adds the boundary's labels, help and .NET frames to a report built from <paramref name="thrown"/>.</summary>
     internal static void Decorate(Diagnostic d, JsValue thrown)
     {
-        if (thrown.Ref is not JsObject o || !Table.TryGetValue(o, out HostErrorInfo? info))
+        if ((thrown.Ref as JsError)?.HostInfo is not { } info)
         {
             return;
         }
@@ -196,6 +199,23 @@ internal static class HostCalls
 
     internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
+        ExceptionDispatchInfo held;
+        try
+        {
+            return InvokeHere(fn, site, t, a);
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
+        }
+
+        // Whatever the host function's own handlers did, the next one up starts from here: see Unwind.
+        held.Throw();
+        return default;
+    }
+
+    private static JsValue InvokeHere(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
+    {
         // A task the call starts is told apart by whether the call read the stop token.
         Agent ag = Agent.Current;
         StopScope? read = ag.TokenRead;
@@ -339,6 +359,7 @@ internal static class HostCalls
                 rec.FlushDirty();
             }
 
+            MarkSwallowedCut(ag, rec, site);
             rec.WriteHostCallValue(site, result);
             written = true;
             if (!rec.TaskStarted)
@@ -365,6 +386,7 @@ internal static class HostCalls
         }
         catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
         {
+            MarkSwallowedCut(ag, rec, site);
             rec.FlushDirty();
             if (rec.ForceOpaque)
             {
@@ -432,6 +454,15 @@ internal static class HostCalls
         }
     }
 
+    // A function that caught a limit of the run and went on: without budgets a replay does not run it, and ends at the cut.
+    private static void MarkSwallowedCut(Agent ag, Recorder rec, Site site)
+    {
+        if (rec.CutHere && !ag.BudgetsUsed)
+        {
+            rec.Log.MarkNotReplayable("a host function went on after a limit of the run had ended a call it made");
+        }
+    }
+
     // Marks the log. Returns false, so an exception filter can use it and let the exception pass.
     private static bool Unrepeatable(Recorder rec)
     {
@@ -488,8 +519,15 @@ internal static class HostCalls
         // Operations the host made on script objects, and its charges to the budget, come before the host call's own entry. They run here, in order, because the host
         // function itself is not executed; each may call further host functions, which read their own events.
         JsException? lastThrown = null;
-        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge)
+        while (rec.Reader!.Peek is LogTag.Callback or LogTag.HostCharge or LogTag.Cut)
         {
+            if (rec.Reader.Peek == LogTag.Cut)
+            {
+                // Only one made as the function was about to call in can stand here.
+                Agent.Current.ReplayCut(rec.Reader, CutAt.HostCall, 0);
+                break;
+            }
+
             if (rec.Reader.Peek == LogTag.HostCharge)
             {
                 rec.Engine!.ReplayCharge(rec.Reader);

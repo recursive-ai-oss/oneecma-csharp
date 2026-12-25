@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
-/// The entries of a <c>WeakMap</c> or <c>WeakSet</c>. A <see cref="ConditionalWeakTable{TKey, TValue}"/> holds a value while its key
-/// lives, even after the table is dead if the value leads back to it. A well-known symbol lives as long as the process, so such an
-/// entry would keep its engine for good; those go in an ordinary dictionary, which dies with the collection.
+/// The entries of a <c>WeakSet</c>. A well-known symbol lives as long as the process, so it goes in an ordinary set of its own, which
+/// dies with the collection. Values are one shared object with no references; a table with values that could lead to further keys
+/// would stall the collector (see <see cref="WeakMapTable"/>).
 /// </summary>
 internal sealed class WeakKeyTable<TValue>
     where TValue : class, new()

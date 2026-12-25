@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
@@ -231,7 +232,16 @@ public sealed partial class ScriptEngine
             var jobs = new LoggedJobs(this, _recorder, jobHost);
             _agent.JobHost = jobs;
             _tracksRejections = jobs.Tracks;
-            if (!_recorder.Replaying)
+            if (_recorder.Replaying)
+            {
+                // The log's first event, read here so that what Configure does meets the events it wrote.
+                if (_recorder.Reader!.Peek == LogTag.Config)
+                {
+                    _recorder.Reader.Tag();
+                    _recorder.Reader.Next();
+                }
+            }
+            else
             {
                 _recorder.Log.Tag(LogTag.Config);
                 _recorder.Log.Byte((byte)(1 | (_tracksRejections ? 2 : 0)));
@@ -647,6 +657,28 @@ public sealed partial class ScriptEngine
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
     private CancellationToken _entryToken;
 
+    // A call into the engine from code the engine is running: what leaves it is thrown anew here (see Unwind). A fault is typed on
+    // the way, so that the host function it passes through does not turn it into an error script can catch.
+    private T Reenter<T, TState>(TState state, Func<TState, T> body)
+    {
+        ExceptionDispatchInfo held;
+        try
+        {
+            return body(state);
+        }
+        catch (Exception e) when (NoteFault(e))
+        {
+            held = Unwind.Hold(Faults.Wrap(e));
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
+        }
+
+        held.Throw();
+        return default!;
+    }
+
     internal T Guard<T>(Func<T> body, CancellationToken token, Realm? realm = null) => Guard(body, static f => f(), token, realm);
 
     /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
@@ -662,22 +694,14 @@ public sealed partial class ScriptEngine
                 throw Concurrent();
             }
 
-            // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting. A fault is still
-            // typed here, so that the host function it passes through does not turn it into an error script can catch.
-            try
+            // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
+            if (_agent.JobContextHook is null || !HostFlow.TryFind(_agent, out object? flowed))
             {
-                if (_agent.JobContextHook is null || !HostFlow.TryFind(_agent, out object? flowed))
-                {
-                    return body(state);
-                }
+                return Reenter(state, body);
+            }
 
-                using Agent.JobContextScope flow = _agent.EnterJobContext(flowed);
-                return body(state);
-            }
-            catch (Exception e) when (NoteFault(e))
-            {
-                throw Faults.Wrap(e);
-            }
+            using Agent.JobContextScope flow = _agent.EnterJobContext(flowed);
+            return Reenter(state, body);
         }
 
         _active++;
@@ -690,9 +714,6 @@ public sealed partial class ScriptEngine
         _agent.CurrentNative = null;
         _agent.CallDepth = 0;
         _agent.NativeDepth = 0;
-        // Built-in calls are numbered within the entry call, so that reads the host makes between entry calls, which a replay does
-        // not make, do not move the numbers.
-        _agent.NativeCalls = 0;
         _agent.Realm = realm ?? _realm;
 
         // Disposed after the handlers below, so an error is described under the context of the entry call.
@@ -702,6 +723,10 @@ public sealed partial class ScriptEngine
             try
             {
                 _agent.CheckStop();
+
+                // Built-in calls and stop checks are numbered within the entry call, so that what the host does between entry calls,
+                // which a replay does not do, does not move the numbers.
+                _agent.StartEntryNumbering();
                 return body(state);
             }
             catch (JsException e)
@@ -758,6 +783,7 @@ public sealed partial class ScriptEngine
             {
                 // What was cut short concerns the events of this run only.
                 _recorder.CutShort = false;
+                _recorder.CutHere = false;
             }
 
             EndRealmUse();

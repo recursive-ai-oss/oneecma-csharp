@@ -71,7 +71,7 @@ public class JsObject
     internal JsValue[] Slots;
     internal bool Extensible = true;
 
-    // Few objects are prototypes or have private elements, so both live aside and cost the others one reference.
+    // Few objects are prototypes, have private elements or are WeakMap keys, so all three live aside and cost the others one reference.
     private Rare? _rare;
 
     private sealed class Rare
@@ -80,6 +80,7 @@ public class JsObject
         internal Shape? ApartRoot;
         internal Shape?[]? FunctionShapes;
         internal Dictionary<PrivateName, PrivateElement>? Privates;
+        internal KeyData? WeakData;
     }
 
     /// <summary>The root shape of objects that have this one as their prototype.</summary>
@@ -106,6 +107,11 @@ public class JsObject
         OverridesGet = true;
         Shape = Shape.ApartRootFor(Shape.Proto);
     }
+
+    /// <summary>The <c>WeakMap</c> values this object holds as a key, or null.</summary>
+    internal KeyData? WeakData => _rare?.WeakData;
+
+    internal KeyData EnsureWeakData() => (_rare ??= new Rare()).WeakData ??= new KeyData();
 
     /// <summary>One more than the number the record log gave this object when it first crossed to .NET, or 0. The recording engine owns it (an object lives in one agent); it holds no reference, so numbering never keeps an object alive.</summary>
     internal int RecordId;

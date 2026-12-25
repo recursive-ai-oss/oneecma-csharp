@@ -455,10 +455,23 @@ public sealed partial class ScriptEngine
         // Before anything is logged: a refused call must leave no trace.
         ThrowIfCapturing();
         _agent.ThrowIfAsking();
+        // These run script: a host function that makes them in a loop meets a limit here.
+        // Not in a hook the engine calls (a rejection tracker, a job callback): the call marks the log there, and must reach that.
+        // Once the log cannot replay there is nothing to protect, and host functions are no longer told apart, so always look.
+        if (_active > 0 && (_recorder.Replaying || !_recorder.Log.IsReplayable || _recorder.InHostFn || _inHostContinuation) && kind is OpKind.Call or OpKind.Construct or OpKind.Eval or OpKind.Get or OpKind.Set)
+        {
+            _agent.LookForHost();
+        }
+
         _hostOps++;
+        ExceptionDispatchInfo held;
         try
         {
             return HostOpCore(kind, a, token);
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
         }
         finally
         {
@@ -467,6 +480,9 @@ public sealed partial class ScriptEngine
                 _keptReleased?.Clear();
             }
         }
+
+        held.Throw();
+        return default;
     }
 
     private JsValue HostOpCore(OpKind kind, in OpArgs a, CancellationToken token)
@@ -606,6 +622,7 @@ public sealed partial class ScriptEngine
         }
 
         int index = rec.EntryCount++;
+        _agent.StartEntryNumbering();
         InAgent(new OpState(this, rec, kind, a, default), static s =>
         {
             s.Recorder!.WriteAsyncTail(s.Engine._agent);

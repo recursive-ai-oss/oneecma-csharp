@@ -541,6 +541,42 @@ internal static partial class Vm
                         break;
                     }
 
+                case Op.SetPropStrict:
+                    {
+                        JsValue v = st[--sp];
+                        Ops.SetV(st[sp - 1], new PropertyKey(fc.Names[ins.A]), v, true);
+                        st[sp - 1] = v;
+                        break;
+                    }
+
+                case Op.SetElemStrict:
+                    {
+                        JsValue v = st[--sp];
+                        JsValue k = st[--sp];
+                        SetElem(st[sp - 1], k, v, true);
+                        st[sp - 1] = v;
+                        break;
+                    }
+
+                case Op.SuperConstructor:
+                    st[sp++] = SuperConstructorOf(f);
+                    break;
+                case Op.SuperCallOn:
+                    {
+                        var args = new JsValue[ins.A];
+                        Array.Copy(st, sp - ins.A, args, 0, ins.A);
+                        sp -= ins.A;
+                        st[sp - 1] = SuperCall(f, st[sp - 1].Ref as JsObject, args);
+                        break;
+                    }
+
+                case Op.SuperCallSpreadOn:
+                    {
+                        JsValue spread = st[--sp];
+                        st[sp - 1] = SuperCall(f, st[sp - 1].Ref as JsObject, ArgsFromArray(spread));
+                        break;
+                    }
+
                 case Op.SuperCallSpread:
                     st[sp - 1] = SuperCall(f, ArgsFromArray(st[sp - 1]));
                     break;

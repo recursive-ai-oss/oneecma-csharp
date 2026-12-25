@@ -91,7 +91,7 @@ public class ExplanationBudgetTests
         var engine = new ScriptEngine(new ScriptEngineOptions { Limits = Small(), ExplainErrors = false });
         Assert.Throws<JsLimitException>(() => engine.Evaluate("const o = {}; for (let i = 0; ; i++) { o['k' + i] = i; }", "loop.js", Ct));
         ReplayResult r = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = Small(), TraceWorkBudget = 10_000 }, Ct);
-        Assert.True(r.BudgetSpent);
+        Assert.True(r.TraceBudgetExceeded);
         Assert.Null(r.Limit);
     }
 }
