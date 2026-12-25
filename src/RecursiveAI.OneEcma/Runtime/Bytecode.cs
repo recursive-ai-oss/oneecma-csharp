@@ -31,7 +31,7 @@ internal enum Op : byte
     In, InstanceOf,
 
     // literals and classes
-    NewObject, NewArray, ArrayPush, ArrayPushHole, ArraySpread, DefineField, DefineFieldComputed, DefineMethodOp,
+    NewObject, NewArray, NewArrayLit, ArrayPush, ArrayPushHole, ArraySpread, DefineField, DefineFieldComputed, DefineMethodOp,
     CopyDataProps, SetProtoLiteral, NewRegExp, TemplateObject, SetFnNameKey, ObjectRest,
     NewClass, DefineClassField, AddPrivateMethod, RunStaticBlock, NewPrivateName,
 
@@ -49,7 +49,7 @@ internal enum Op : byte
     Call, TailCall, TailCallEval, CallSpread, New, NewSpread, SuperCall, SuperCallSpread, CallEval, CallEvalSpread, ImportCallOp, ImportMeta, MakeClosure,
 
     // iteration
-    GetIterator, IterNext, IterClose, IterCloseIfNotDone, IterCloseSilent, IterStep, IterRest,
+    GetIterator, GetIteratorLit, IterCloseLit, IterNext, IterClose, IterCloseIfNotDone, IterCloseSilent, IterStep, IterRest,
     ForInStart, ForInNext,
     AsyncIterNextStart, AsyncIterResult, AsyncIterCloseStart,
 

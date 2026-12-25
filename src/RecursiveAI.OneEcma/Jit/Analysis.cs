@@ -137,7 +137,7 @@ internal sealed class Analysis
                     Pinned[l] |= LiveIn(ins.A, l);
                 }
             }
-            else if (ins.Op is Op.IterStep or Op.IterRest or Op.IterCloseIfNotDone or Op.IterCloseSilent && ins.A >= 0)
+            else if (ins.Op is Op.IterStep or Op.IterRest or Op.IterCloseIfNotDone or Op.IterCloseSilent or Op.IterCloseLit && ins.A >= 0)
             {
                 Pinned[ins.A] = true;
             }
@@ -166,7 +166,7 @@ internal sealed class Analysis
         or Op.ArrayPushHole or Op.ArraySpread or Op.DeleteProp or Op.DeleteElem or Op.InstanceOf or Op.TypeofGlobal
         or Op.LoadNewTarget or Op.LoadFunction or Op.ToPropKey or Op.DefineMethodOp or Op.SetFnNameKey or Op.CollectRest
         or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction
-        or Op.ForInStart or Op.GetIterator or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
+        or Op.ForInStart or Op.NewArrayLit or Op.GetIterator or Op.GetIteratorLit or Op.IterCloseLit or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
         or Op.ThrowIfNotObject or Op.Debugger or Op.CallSpread or Op.NewSpread
         or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem or Op.ArgsForApply or Op.SaveThrow || Jumps(op);
 

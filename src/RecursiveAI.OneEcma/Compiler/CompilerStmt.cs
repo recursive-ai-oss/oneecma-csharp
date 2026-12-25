@@ -412,7 +412,7 @@ internal sealed partial class Compiler
                         IterableOperand(d.Init, isAwait: false);
                     }
 
-                    Expr(d.Init);
+                    PatternSource(d.Id, d.Init, unused: true);
                     DestructureText = SourceSlice(d.Init);
                     _iterText = ParenthesizedInitializer(d.Init) ? "\u0002" : IterTextFor(d.Init);
                     _destructureSpan = (d.Init.Start, d.Init.End);
@@ -445,7 +445,7 @@ internal sealed partial class Compiler
                         IterableOperand(d.Init!, isAwait: false);
                     }
 
-                    Expr(d.Init!);
+                    PatternSource(d.Id, d.Init!, unused: true);
                     DestructureText = SourceSlice(d.Init!);
                     _iterText = ParenthesizedInitializer(d.Init!) ? "\u0002" : IterTextFor(d.Init!);
                     _destructureSpan = (d.Init!.Start, d.Init.End);

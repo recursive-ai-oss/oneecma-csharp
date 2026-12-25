@@ -371,9 +371,9 @@ internal sealed partial class Compiler
             case Op.Dup: case Op.DupUnder: case Op.LoadLocal: case Op.LoadLocalChecked: case Op.LoadSlot: case Op.LoadSlotChecked: case Op.LoadImport:
             case Op.LoadGlobal: case Op.TypeofGlobal: case Op.LoadDyn: case Op.TypeofDyn: case Op.DeleteDyn:
             case Op.LoadThis: case Op.LoadThisChecked: case Op.LoadNewTarget: case Op.LoadFunction: case Op.LoadArg:
-            case Op.NewObject: case Op.NewArray: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
+            case Op.NewObject: case Op.NewArray: case Op.NewArrayLit: case Op.NewRegExp: case Op.TemplateObject: case Op.MakeClosure: case Op.ImportMeta:
             case Op.CreateArguments: case Op.LazyArguments: case Op.CollectRest: case Op.GetMethod:
-            case Op.GetIterator: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
+            case Op.GetIterator: case Op.GetIteratorLit: case Op.GetAsyncIterator: case Op.IterNext: case Op.IterStep: case Op.IterRest: case Op.ForInNext:
             case Op.AsyncIterNextStart: case Op.AsyncIterCloseStart: case Op.GetSuper: case Op.ResolveDynRef: case Op.GlobalUnbound:
                 return 1;
             case Op.Dup2: case Op.LoadDynCall:
