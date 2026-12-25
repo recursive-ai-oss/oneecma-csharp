@@ -155,7 +155,7 @@ public sealed partial class JsRealm
     {
         RequireReady("NewArrayBuffer");
         ArgumentNullException.ThrowIfNull(bytes);
-        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes));
+        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, bytes.Length, charge: true));
     }
 
     /// <summary>
@@ -171,7 +171,35 @@ public sealed partial class JsRealm
     {
         RequireReady("NewArrayBuffer");
         ArgumentNullException.ThrowIfNull(bytes);
-        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, charge));
+        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, bytes.Length, charge));
+    }
+
+    /// <summary>
+    /// Creates a fixed-length ArrayBuffer over the first <paramref name="length"/> bytes of a .NET array without copying them: the
+    /// buffer and the host see the same bytes. Script cannot read or write the rest of the array through this buffer, and copies
+    /// (<c>slice</c>, <c>transfer</c>, structured clone) hold only the first <paramref name="length"/> bytes. This lets a host keep
+    /// spare room at the end of an array: to grow, <see cref="Detach"/> the buffer and make another over the same array with a larger
+    /// length. <see cref="Detach"/> drops the engine's reference to the array; spans and memory the host took earlier stay as they were.
+    /// </summary>
+    /// <remarks>
+    /// A replay treats the buffer like any buffer the host made: the host function that made it runs again, and so has to pass
+    /// the same bytes and length.
+    /// </remarks>
+    /// <param name="bytes">The array, shared with the buffer and not copied.</param>
+    /// <param name="length">The buffer's length: from 0 to the length of <paramref name="bytes"/>.</param>
+    /// <param name="charge">Whether to charge the whole array, not just <paramref name="length"/>, to the memory limit. A host that
+    /// has already charged it, with <see cref="ScriptEngine.ChargeMemory"/>, passes <see langword="false"/>.</param>
+    /// <returns>A fixed-length buffer.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bytes"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> is negative or larger than the array.</exception>
+    /// <exception cref="JsException">A <c>RangeError</c> when the array is longer than the engine can hold.</exception>
+    public JsObject NewArrayBuffer(byte[] bytes, int length, bool charge)
+    {
+        RequireReady("NewArrayBuffer");
+        ArgumentNullException.ThrowIfNull(bytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(length, bytes.Length);
+        return Run(() => JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, length, charge));
     }
 
     /// <summary>Creates an ArrayBuffer holding a copy of <paramref name="bytes"/>, optionally resizable.</summary>

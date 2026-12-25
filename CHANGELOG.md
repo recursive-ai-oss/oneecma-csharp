@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can make an `ArrayBuffer` over the first part of a .NET array.** `JsRealm.NewArrayBuffer(bytes, length, charge)` shows script the first `length` bytes and nothing of the rest, so a host that keeps spare room at the end of an array can grow a buffer without copying: detach it and make a longer one over the same array.
 - In the repository, not in the packages: `tools/profile.sh` says why a script is slow, function by function.
 - **A fault inside the engine has its own type, `JsInternalException`**, derived from the `InvalidOperationException` it was before. `InnerException` is now the original exception, script cannot catch it (two paths can still give script a catchable error for a fault: an engine operation that a host function calls on a `JsRealm` or object directly, and the replay of a run whose synthetic module factory failed), and `ScriptEngine.HasFaulted` says the engine should be discarded. What host code throws reaches the application with the same type as before. *What a call can throw* in docs/host-api.md lists everything a host has to handle.
 - **A host decides about the collections weak references ask for.** `IJsHost.CollectForWeakReferences` (virtual on `DefaultHost`) is called where the engine asked the runtime for a background collection of the whole heap; the default does the same as before. A host that collects by itself can do nothing there and avoid that pause.
