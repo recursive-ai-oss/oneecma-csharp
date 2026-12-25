@@ -74,6 +74,21 @@ public sealed class EngineLimits
     /// <summary>Script call depth at which a catchable RangeError is thrown. Default 10,000.</summary>
     public int MaxCallDepth { get; set; } = 10_000;
 
+    /// <summary>
+    /// Stack in bytes that .NET code reached from script finds free: host functions, accessors, constructors, platform members, guards and
+    /// <see cref="IJsHost"/> members, however deeply script has recursed to get there. A function that needs more can still overflow the
+    /// stack and end the process. Default <see langword="null"/>: what the thread allows, which is 64 KiB on a thread with 256 KiB of
+    /// stack, 192 KiB with 512 KiB, 400 KiB with 1 MiB, 512 KiB with 1.5 MiB and 1 MiB from 2 MiB up. Script recursion that would leave
+    /// less ends in a catchable RangeError, or, between script functions, continues without using host stack. A value set here is kept
+    /// free on any thread large enough: a thread gives at most half of its stack (for a value above 512 KiB, all but 256 KiB), so that
+    /// script keeps a share and host functions can always be called from code that has not recursed, and a thread with less than 384 KiB
+    /// keeps what <c>RuntimeHelpers.EnsureSufficientExecutionStack</c> keeps, about 96 KiB at the call. A larger value leaves script
+    /// less depth. The size of a thread is what lies below the highest point at which the host has entered an engine on it.
+    /// </summary>
+    public int? HostStackReserve { get; set; }
+
+    internal const int SmallThreadStackReserve = 512 << 10;
+
     /// <summary>Nesting of native-to-script re-entry before the run ends. Default 120.</summary>
     public int MaxNativeDepth { get; set; } = 120;
 
@@ -371,7 +386,7 @@ internal sealed partial class Agent
             throw Errors.Range("Maximum call stack size exceeded");
         }
 
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!HasHostRoom())
         {
             StackRanOut();
         }
@@ -389,7 +404,7 @@ internal sealed partial class Agent
             return false;
         }
 
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!HasHostRoom())
         {
             Recorder?.Log.MarkNotReplayable(NotEnoughStack);
             return false;

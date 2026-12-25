@@ -459,7 +459,7 @@ internal static partial class Vm
             ag.Frame = callee;
             SetRealm(ag, callee.Realm);
             CompiledCode? code = Compiled(ag, callee.Code);
-            if (code is null || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            if (code is null || !ag.HasHostRoom(Agent.CompiledMargin(callee.Code)))
             {
                 return Exit();
             }
@@ -562,7 +562,7 @@ internal static partial class Vm
     {
         result = default;
         returned = false;
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
             return f;
         }

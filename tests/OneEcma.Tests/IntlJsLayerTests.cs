@@ -22,6 +22,23 @@ public class IntlJsLayerTests
 
     private static string Norm(string s) => s.Replace('\u202f', ' ');
 
+    // The plural form of a unit or currency name is that of the whole value, exponent included; a negative exponent
+    // takes the French and Portuguese plural. Expected strings are Node's.
+    [Theory]
+    [InlineData("en", "scientific", "10000", "1E4 bits")]
+    [InlineData("en", "engineering", "10000", "10E3 bits")]
+    [InlineData("en", "scientific", "1", "1E0 bit")]
+    [InlineData("en", "scientific", "0.000001", "1E-6 bits")]
+    [InlineData("fr", "scientific", "1.5", "1,5E0 bit")]
+    [InlineData("fr", "scientific", "0.5", "5E-1 bits")]
+    [InlineData("pt-BR", "engineering", "0.0001", "100E-6 bits")]
+    public void AScientificExponentCountsTowardThePluralForm(string locale, string notation, string value, string expected)
+    {
+        string script = $"print(new Intl.NumberFormat('{locale}', {{ style: 'unit', unit: 'bit', unitDisplay: 'long', notation: '{notation}' }}).format({value}))";
+
+        Assert.Equal(expected, Run(script).Replace('\u00a0', ' '));
+    }
+
     [Fact]
     public void SurfaceScriptMatchesTheRecordedReferenceExceptDocumentedRows()
     {
