@@ -34,4 +34,21 @@ public class InheritedLazyPrototypeTests
             Assert.Equal(expected, engine.Evaluate(script, cancellationToken: TestContext.Current.CancellationToken).AsString);
         }
     }
+
+    [Theory]
+    [InlineData("typeof fs[i].prototype")]
+    [InlineData("var o = Object.create(fs[i]); o.prototype = 1; typeof fs[i].prototype")]
+    [InlineData("typeof Object.create(fs[i]).prototype")]
+    public void APrototypeRefusedForMemoryIsMadeOnTheNextUse(string then)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { MaxAllocatedBytes = 4_000_000 } });
+        engine.Evaluate("var fs = [], i = 0; for (var k = 0; k < 15000; k++) fs.push(function () {});", cancellationToken: ct);
+        JsLimitException limit = Assert.Throws<JsLimitException>(() => engine.Evaluate("for (; i < fs.length; i++) fs[i].prototype;", cancellationToken: ct));
+        Assert.Equal(LimitKind.Memory, limit.Kind);
+
+        string got = engine.RunWithBudget(() => engine.ToDisplayString(engine.Evaluate(then, cancellationToken: ct)), freshAllocation: true);
+
+        Assert.Equal("object", got);
+    }
 }

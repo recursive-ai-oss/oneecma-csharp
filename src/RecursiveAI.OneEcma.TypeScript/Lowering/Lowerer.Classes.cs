@@ -15,7 +15,7 @@ namespace RecursiveAI.OneEcma.TypeScript.Lowering;
 internal sealed partial class Lowerer
 {
     private bool IsMetadataDecorator(Decorator d) =>
-        d.Name is { } name && (_extension.TransientMarkers.Contains(name) || _extension.LinkMarkers.Contains(name));
+        d.Name is { } name && (_extension.AskTransientMarkers().Contains(name) || _extension.AskLinkMarkers().Contains(name));
 
     private IEnumerable<Decorator> RuntimeDecorators(IEnumerable<Decorator> ds) => ds.Where(d => !IsMetadataDecorator(d));
 
@@ -26,7 +26,7 @@ internal sealed partial class Lowerer
     {
         _classNames.Add(c.Name?.Name);
         var saved = (_instrumentation, _fieldInits, _activationThis, _frame);
-        _instrumentation = _m.ClassOf(node) is { } type ? _extension.Instrument(type) : null;
+        _instrumentation = _m.ClassOf(node) is { } type ? _extension.AskInstrument(type) : null;
         _fieldInits = [];
         _activationThis = false;
         _frame = false;
@@ -207,7 +207,7 @@ internal sealed partial class Lowerer
         {
             // the host exposes this field, so it is not an own data property; its initializer becomes the default the init method hands over
             string fname = pd.Name is Identifier fid ? fid.Name : ((LiteralExpression)pd.Name).Value;
-            if (pd.Initializer is not null && hasDefault(symbol, pd.Initializer))
+            if (pd.Initializer is not null && TypeScriptFaults.AskHasDefault(hasDefault, symbol, pd.Initializer))
             {
                 _activationThis = true;
                 try

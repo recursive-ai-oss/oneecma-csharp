@@ -624,6 +624,79 @@ Reports interleave frames: `StackFrameInfo.IsHost` marks a .NET frame (`Function
 Text shows `Member (File.cs:38)` or `Member [.NET]` when there is no line (NativeAOT keeps method names only). JSON adds `host: true` and
 `hostLine`. Frames from the engine, the generated bindings and the BCL are left out.
 
+## What a call can throw
+
+`Evaluate` and its relatives (`EvaluateModule`, `EvaluateAsyncBody`, `EvaluateCell`, `Call`, `GetProperty`, `SetProperty`, `RunJobs`,
+`RunUntilIdle`, `Await`, their async forms, the `JsRealm` members that run script, `ScriptEngine.Replay`) throw these:
+
+| Exception | What it means | What to do |
+|---|---|---|
+| `JsException` | The script failed: it threw, it does not parse, a module is missing, a promise was rejected or never settles. An exception of a host function that script did not catch is here too, with the original as `InnerException`. | Show `Report`. The engine is fine. |
+| `JsLimitException` | A resource limit, `Terminate` or `Interrupt` ended the run; so did a job context hook that threw (`LimitKind.JobContext`). Script cannot catch it. | Show `Report`. The engine stays usable (not after `Terminate`); what the script had changed stays changed. |
+| `OperationCanceledException` | The token was cancelled; it is noticed while script runs or a call waits. Also one a host function or callback threw. | As for any cancelled work. |
+| `JsInternalException` (an `InvalidOperationException`) | A fault inside the engine or the TypeScript package: a bug in it. `InnerException` is the original. Script cannot catch it, except on two paths where it can get a catchable error for a fault: an engine operation that a host function calls on a `JsRealm` or object directly, and the replay of a run whose synthetic module factory failed. | Report the bug with `ToString()` of the exception and, when you have it, the record log. Discard the engine. |
+| Any other `InvalidOperationException` | The host used the API wrongly (two threads at once, an operation that is not allowed here), or host code that is not a script function threw inside the call (see below); `InnerException` is what it threw. The message of the latter begins "Internal engine error", as it did before faults had a type of their own. | Fix the host code. |
+| `ArgumentException` | An argument is null or of the wrong kind. | Fix the host code. |
+
+**After an internal fault** the engine still accepts calls, but the run stopped part-way through an operation: what script had changed is
+only partly changed, jobs may still be queued, and nothing about the engine's internal state is promised. `ScriptEngine.HasFaulted` is then
+true, also when a host function caught the exception on its way out. Create a new engine as soon as you can.
+
+One handler for all of it, the specific types first:
+
+```csharp
+try
+{
+    JsValue result = engine.Evaluate(source, "task.js", cancellationToken);
+}
+catch (JsException e)
+{
+    Show(e.Report!);                        // the script's error
+}
+catch (JsLimitException e)
+{
+    Show(e.Report!);                        // too long, too much memory, stopped
+}
+catch (OperationCanceledException)
+{
+    // cancelled
+}
+catch (JsInternalException e)
+{
+    LogBug(e);                              // e.InnerException is the original
+}
+finally
+{
+    if (engine.HasFaulted)
+    {
+        engine = CreateEngine();
+    }
+}
+```
+
+An `InvalidOperationException` or `ArgumentException` that this lets through is a mistake in the host.
+
+**What host code throws is never a fault of the engine.** This covers the members of `IJsHost` and `IJsJobQueueHost`, a global factory and
+`WhenReady` actions, `JsHostType` installers, `OnSettled` callbacks, synthetic module factories, `Dispatch`ed actions and callbacks posted to
+the engine's `SynchronizationContext`, the structured clone host, the source map resolver, and in the TypeScript package the module sources,
+the symbol provider, the extension and `OnDiagnostics`. A call made from inside a host function passes such an exception on unchanged, so
+`catch (MyException)` there matches it; if nothing catches it, script sees it as any exception of a host function. An outermost call
+throws it as an `InvalidOperationException` around the original. A host loader that throws is a failed import, as before.
+
+Runtime exceptions:
+
+- `OutOfMemoryException` in a run ends it as `JsLimitException` (`LimitKind.Memory`), also when a host function threw it.
+- Script recursion that nears the end of the stack is a `RangeError` script can catch, or a limit. An
+  `InsufficientExecutionStackException` that the engine did not turn into one of these is a fault like any other. A real stack overflow
+  cannot be caught in .NET and ends the process.
+- What a host function throws becomes an `Error` in script (see *Errors across the boundary*). `JsLimitException`,
+  `OperationCanceledException` and `JsInternalException` are not converted: they end the run.
+- Host code that the engine does not run for script (`ScriptEngineOptions.Configure`, `CreateGlobal` while the engine is constructed, the
+  body of `RunWithBudget` outside script) throws to its caller unchanged.
+
+`TypeScriptRunner` adds one type: `TypeScriptException`, for source that does not parse, type errors the options make fatal and source
+that cannot be lowered. Its own faults are `JsInternalException`; a fault the checker meets inside one file is reported as a diagnostic.
+
 ## Threads, agents and workers
 
 An engine runs one call at a time, on whichever thread entered it. A host that wants several agents (a window, dedicated and shared workers) creates **one `ScriptEngine` per agent, each on its own thread**, and they all run in parallel. Engines share no mutable static state (see [runtime.md](runtime.md), "Engines on several threads"); what they exchange goes through [structured clone](structured-clone.md): values are copied, and a `SharedArrayBuffer` is shared by reference to the same memory.
@@ -641,6 +714,39 @@ An engine runs one call at a time, on whichever thread entered it. A host that w
 - **Recording.** Each engine records its own log. A message delivered to a worker is logged as data: `JsRealm.Deserialize` remembers the bytes of the value it built, and when the host passes that value to a script callback the log holds the bytes (callback value kind 3, see [record-log.md](record-log.md)), so the worker replays alone without the sender. Pass each delivered message to one callback. An engine that shared a `SharedArrayBuffer` with another live agent (sent one, or received one) is marked not replayable, with the reason named.
 - **Structured clone.** `ScriptEngine.Serialize`, `Deserialize`, `Clone` and `JsRealm.Deserialize`, with `StructuredCloneOptions` (transfer list, host hook, `AllowSharedMemory`, `MaxDepth`) and `IStructuredCloneHost` for platform objects; see [structured-clone.md](structured-clone.md).
 
+## Stack for host functions
+
+Script decides how deeply it recurses before it calls into .NET, and a stack overflow ends a .NET process. So the engine keeps a reserve
+free: host functions, accessors, constructors, platform members, guards and `IJsHost` members reached from script start with at least
+the stack below, however script got there. Script that would leave less gets `RangeError: Maximum call stack size exceeded` (through
+built-ins and other calls from .NET back into script), or continues in the interpreter, which uses no host stack (calls between script
+functions).
+
+| Stack of the thread | Free at a host call, default limits |
+|---|---|
+| 256 KiB | 64 KiB |
+| 512 KiB | 192 KiB |
+| 1 MiB | 400 KiB |
+| 1.5 MiB | 512 KiB |
+| 2 MiB and more | 1 MiB |
+
+Threads between two rows have at least the figure of the smaller one.
+
+**A .NET function that needs more stack than this can still overflow it and end the process.** The engine cannot know beforehand what a
+.NET method will use. Either set `EngineLimits.HostStackReserve` or run that work on a thread of its own with a large stack.
+
+`HostStackReserve` is the number of bytes to keep free. Left unset (`null`), it gives the table above. A value that is set is kept on any
+thread large enough: a thread gives at most half of its stack to a value up to 512 KiB, and all but 256 KiB to a larger one, so that
+script keeps a share and a host function can always be called from code that has not recursed. For a function that needs 1 MiB on a
+thread of 1.5 MiB, set 1.25 MiB. A larger reserve leaves script less depth through built-ins.
+
+The guarantee rests on the following.
+
+- The size of a thread is what lies below the highest point at which the host has entered an engine on it, and the host enters with the
+  reserve and 128 KiB free.
+- It covers the stack at the moment .NET code is reached, not what that code then does. A host function that recurses by itself, over a
+  deeply nested value for example, is on its own. When it calls back into script, what is free is checked again there.
+
 ## Platform objects
 
 A Web IDL binding generator (a DOM, a worker global scope) targets this layer instead of `[JsExport]`. It builds, per realm, the objects
@@ -648,6 +754,29 @@ Web IDL section 3.7 describes, with the receiver checks and error messages scrip
 the types are `JsBrand`, `JsHostObject`, `JsInterface`, `JsInterfaceDefinition`, `JsExtendedAttributes`, `JsLegacyPlatformHandler`, `JsPlatform`
 and the members of `JsRealm` and `ScriptEngine` listed at the end. `tests/OneEcma.Tests/MiniDom/MiniDom.cs` is a complete example built only on
 these (nodes, elements, a NodeList, an HTMLCollection, a dataset, custom elements, a Window global); read it with this section.
+
+### Keeping wrappers yourself
+
+A realm remembers the wrapper of each target in a weak table. A host with very many objects (a DOM with a node for every element) may keep the
+wrapper itself, in a field of the node, and save the table entry: `iface.NewObject(node, newTarget, remember: false)`. The default is to remember.
+The object behaves the same in script; what changes is that the engine holds no link from the target to it, so this becomes the host's job:
+
+- **One object per target.** Look at what you kept before you create. Wherever the target goes back to script (a result, an argument of a
+  callback, an event's `target`), pass that object. `TryGetWrapper` returns false, `GetWrapper` runs its factory on every call (so the factory must
+  return the kept object) and `Wrap` knows nothing of it.
+- **One per realm.** Key what you keep by `JsRealm` if several realms see the same targets and each needs its own prototype chain, as the table
+  does. Sharing one object between realms is now your choice.
+- **Replay.** A replay runs your members again in another engine, and reports are explained by a replay. It needs its own wrappers: keyed by
+  `JsRealm`, or kept on a model that `Configure` builds anew. A wrapper of the recording engine handed to the replay makes it differ or diverge.
+  Keep and create the same way in both, so that `===` answers alike.
+- **Lifetime.** Keep the object as long as script could see it again: added properties live on it, and a weak reference would lose them. A wrapper
+  keeps its realm, and with it the engine, alive. So drop what you keep for a realm when you release it, and for targets that outlive the engine
+  when you are done with it: `ReleaseRealm` and `ReleaseWrappers` cannot reach what you hold.
+
+`Wrap` of an installed `[JsExport]` type would make a second object for a target it cannot find, so the two do not mix in one realm: `NewObject` with
+`remember: false` for a target of an installed type, and `Install` of a type that covers such a target, throw `InvalidOperationException`. A realm
+that does not have the type installed refuses to `Wrap` it, as before, and another realm that does makes its own object, as for any target.
+Structured cloning, the conversion of arguments (`TryGetTarget<T>`, `RequireInstance`), error reports and the memory limit do not use the table.
 
 ### Brands and interfaces
 
@@ -925,7 +1054,7 @@ the inherited one. Each interface shares one function object per realm among its
 Realms share one thread, one job queue and one set of limits, and values cross freely. A brand is realm-independent, so a method of one realm works
 on another realm's objects and a `TypeError` is thrown in the realm of the function. Each `JsRealm` has its own wrapper cache: `realm.GetWrapper(target,
 create)` returns the platform object that stands for a .NET object in that realm, creating it with the realm's interface the first time, so one .NET
-object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache). The
+object has one script object per realm, each with its own prototype chain (`TryGetWrapper`, `NewObject` and `NewHostObject` fill the cache; see *Keeping wrappers yourself*). The
 host owns the policy (which realm sees which object, access checks between them). `realm.RealmOf(function)` is GetFunctionRealm for `new.target`.
 
 ### WindowProxy

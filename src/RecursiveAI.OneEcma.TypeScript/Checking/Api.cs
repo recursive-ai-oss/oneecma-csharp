@@ -129,8 +129,8 @@ public sealed class TypeUniverse
         Store = new TypeStore(this);
         var session = new CheckSession(this, null, null);
         // a part the host adds to must be parsed with its additions, so that the two declarations merge
-        string added = HostLibSource.For(Extension.HostApis) + "\n" + Extension.GlobalDeclarations;
-        var eager = LibSource.LazyParts.Where(part => part.Names.Any(name => Extension.GlobalDeclarations?.Contains("interface " + name, StringComparison.Ordinal) == true)).ToList();
+        string added = HostLibSource.For(Extension.AskHostApis()) + "\n" + Extension.AskGlobalDeclarations();
+        var eager = LibSource.LazyParts.Where(part => part.Names.Any(name => Extension.AskGlobalDeclarations()?.Contains("interface " + name, StringComparison.Ordinal) == true)).ToList();
         var file = Parser.Parse("lib", LibSource.Text + string.Concat(eager.Select(part => part.Source)) + added);
         if (file.Diagnostics.Count > 0)
         {
@@ -150,7 +150,7 @@ public sealed class TypeUniverse
         // the lazy parts' values are the names that have a constructor type, and Atomics; asking their symbols would parse them
         BuiltInValueNames = GlobalScope.Symbols.Where(pair => pair.Value.ForwardThunk is null && pair.Value.HasValueFacet).Select(pair => pair.Key)
             .Concat(LibSource.LazyParts.Except(eager).SelectMany(part => part.Names.Where(name => name == "Atomics" || part.Names.Contains(name + "Constructor"))))
-            .Where(name => !Extension.LinkMarkers.Contains(name) && !Extension.TransientMarkers.Contains(name))
+            .Where(name => !Extension.AskLinkMarkers().Contains(name) && !Extension.AskTransientMarkers().Contains(name))
             .Order(StringComparer.Ordinal).ToArray();
         Store.GlobalType = name => GlobalScope.LookupType(name)?.GetDeclaredType();
     }
@@ -419,7 +419,7 @@ public sealed class TypeUniverse
         {
             if (_domScope is null)
             {
-                var file = Parser.Parse("lib.dom", HostLibSource.For(HostApiSet.All & ~Extension.HostApis) + DomLibSource.Text + "\n" + Extension.BrowserDeclarations);
+                var file = Parser.Parse("lib.dom", HostLibSource.For(HostApiSet.All & ~Extension.AskHostApis()) + DomLibSource.Text + "\n" + Extension.AskBrowserDeclarations());
                 if (file.Diagnostics.Count > 0) throw new InvalidOperationException("built-in DOM lib does not parse: " + string.Join("; ", file.Diagnostics));
                 var dom = new ModuleChecker(new CheckSession(this, null, null), file, "lib.dom", isLib: true, isCell: false);
                 dom.Bind(GlobalScope);
@@ -431,7 +431,7 @@ public sealed class TypeUniverse
     }
 
     /// <summary>True for a module that runs in a browser and so sees the DOM declarations.</summary>
-    internal bool IsBrowserModule(string path) => Extension.IsBrowserModule(path);
+    internal bool IsBrowserModule(string path) => Extension.AskIsBrowserModule(path);
 
     /// <summary>Adds a host global visible to every module and cell (for example `print`).</summary>
     public void DefineGlobal(string name, TypeSymbol type, bool isConst = true)
@@ -620,14 +620,14 @@ public sealed class ReplEnvironment
     public ReplEnvironment(TypeUniverse universe, IModuleSources? modules = null, ISymbolProvider? symbols = null)
     {
         _universe = universe;
-        _host = modules;
-        _symbols = symbols;
+        _host = HostModuleSources.Of(modules);
+        _symbols = HostSymbolProvider.Of(symbols);
         _reachable = new Scope(universe.GlobalScope);
         _scope = new Scope(_reachable, isFunction: true);
     }
 
     /// <summary>Replaces the provider that cells resolve host types through.</summary>
-    public void SetSymbolProvider(ISymbolProvider? symbols) => _symbols = symbols;
+    public void SetSymbolProvider(ISymbolProvider? symbols) => _symbols = HostSymbolProvider.Of(symbols);
 
     /// <summary>
     /// Makes cells import from the modules <paramref name="checkedModules"/> already checked instead of checking their own copy, so a
@@ -652,7 +652,10 @@ public sealed class ReplEnvironment
 
             foreach (var (path, module) in checkedModules.Modules)
             {
-                _modules[path] = module.Checker;
+                if (!module.Checker.Session.Refused)
+                {
+                    _modules[path] = module.Checker;
+                }
             }
         }
     }
@@ -689,7 +692,7 @@ public sealed class ReplEnvironment
             foreach (var (path, module) in incoming)
             {
                 var checker = module.Checker;
-                if (checker.File.HasErrors || (_modules.TryGetValue(path, out var held) && held != checker))
+                if (checker.File.HasErrors || checker.Session.Refused || (_modules.TryGetValue(path, out var held) && held != checker))
                 {
                     leftOut.Add(path);
                 }
@@ -943,6 +946,18 @@ public sealed class ReplEnvironment
     /// </summary>
     internal CellResult CheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
     {
+        try
+        {
+            return ParseAndCheckCell(source, name, typeCheck, allowReturn, keepWithErrors, cancellationToken);
+        }
+        catch (Exception e) when (TypeScriptFaults.Is(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private CellResult ParseAndCheckCell(string source, string? name, bool typeCheck, bool allowReturn, bool keepWithErrors, CancellationToken cancellationToken)
+    {
         // parsed before taking the lock: a slow parse must not hold up the other sessions of the universe
         name ??= $"cell-{Interlocked.Increment(ref _cellCounter)}.ts";
         SourceFileNode file;
@@ -973,6 +988,7 @@ public sealed class ReplEnvironment
         var module = new CheckedModule(m);
         var decls = new List<CellDeclaration>();
         TypeSymbol? result = null;
+        bool finished = false;
         try
         {
             BindReachableTypes();
@@ -994,12 +1010,23 @@ public sealed class ReplEnvironment
                     result = rt;
                 }
             }
+
+            finished = true;
         }
         catch (Exception e) when (e is InvalidOperationException or NullReferenceException or InsufficientExecutionStackException or KeyNotFoundException or ArgumentException)
         {
             m.ReportInternal(e);
             decls.Clear();
             result = null;
+            finished = true;
+        }
+        finally
+        {
+            // cancelled: see ModuleChecker.ReportInternal
+            if (!finished)
+            {
+                _universe.Store.Abandon();
+            }
         }
 
         foreach (var checkedModule in session.Modules.Values)
@@ -1007,7 +1034,7 @@ public sealed class ReplEnvironment
             checkedModule.Seal();
         }
 
-        if (typeCheck && (module.Success || keepWithErrors))
+        if (typeCheck && !session.Refused && (module.Success || keepWithErrors))
         {
             foreach (var (path, loaded) in session.Modules)
             {
@@ -1060,14 +1087,32 @@ public sealed class ReplEnvironment
     {
         using (_universe.EnterScope())
         {
+            bool refused = result.Checker.Session.Refused;
             foreach (var (n, sym) in result.Checker.TopLevelDeclared)
             {
                 if (include is null || !sym.HasValueFacet || include(n))
                 {
-                    _scope.Symbols[n] = sym;
+                    _scope.Symbols[n] = refused ? Unknown(n, sym, result.Checker) : sym;
                 }
             }
         }
+    }
+
+    // the name exists when the cell has run; what the stopped check made of its type does not carry over
+    private Sym Unknown(string name, Sym declared, ModuleChecker checker)
+    {
+        bool value = declared.HasValue || declared.Kind is SymKind.Class or SymKind.Enum or SymKind.Function;
+        var sym = new Sym(name, value ? SymKind.Variable : SymKind.TypeAlias, checker) { HasValue = value, HasType = declared.HasType, Span = declared.Span };
+        if (value)
+        {
+            sym.SetValueType(_universe.Store.Any);
+        }
+
+        if (declared.HasType)
+        {
+            sym.SetDeclaredType(_universe.Store.Any);
+        }
+        return sym;
     }
 
     /// <summary>
@@ -1162,6 +1207,18 @@ public static class ProgramChecker
 
     /// <summary>As the public overload; without <paramref name="typeCheck"/> the graph is only parsed and bound.</summary>
     internal static ProgramResult Check(TypeUniverse universe, IModuleSources host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return ParseAndCheck(universe, HostModuleSources.Of(host)!, entries, HostSymbolProvider.Of(symbols), typeCheck, cancellationToken);
+        }
+        catch (Exception e) when (TypeScriptFaults.Is(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private static ProgramResult ParseAndCheck(TypeUniverse universe, IModuleSources host, IEnumerable<string> entries, ISymbolProvider? symbols, bool typeCheck, CancellationToken cancellationToken)
     {
         string[] roots = [.. entries];
         var parsed = ParseImports(universe, host, roots, cancellationToken);

@@ -125,6 +125,7 @@ internal sealed partial class ModuleChecker
 
     private void AssignPattern(Expression pattern, TypeSymbol value, Node rhs)
     {
+        DeepSource.Check();
         switch (pattern)
         {
             case ObjectLiteral ol:
@@ -473,9 +474,9 @@ internal sealed partial class ModuleChecker
     private void CheckFieldOwnership(Expression target, MemberSymbol? member)
     {
         var extension = Session.Universe.Extension;
-        if (member?.Owner is { Kind: TypeKind.Class } owner && member.Kind == MemberKind.Property && !IsAllowedWriter(owner) && extension.HasOwnedFields(owner))
+        if (member?.Owner is { Kind: TypeKind.Class } owner && member.Kind == MemberKind.Property && !IsAllowedWriter(owner) && extension.AskHasOwnedFields(owner))
         {
-            var direct = extension.OwnedFieldWrite(member.Name, owner, through: false);
+            var direct = extension.AskOwnedFieldWrite(member.Name, owner, through: false);
             Err(direct.Code, direct.Message, target);
             return;
         }
@@ -497,9 +498,9 @@ internal sealed partial class ModuleChecker
                 break;
             }
 
-            if (_memberOf.TryGetValue(e, out var pm) && pm.Owner is { Kind: TypeKind.Class } po && pm.Kind == MemberKind.Property && !IsAllowedWriter(po) && extension.HasOwnedFields(po))
+            if (_memberOf.TryGetValue(e, out var pm) && pm.Owner is { Kind: TypeKind.Class } po && pm.Kind == MemberKind.Property && !IsAllowedWriter(po) && extension.AskHasOwnedFields(po))
             {
-                var through = extension.OwnedFieldWrite(pm.Name, po, through: true);
+                var through = extension.AskOwnedFieldWrite(pm.Name, po, through: true);
                 Err(through.Code, through.Message, target);
                 return;
             }

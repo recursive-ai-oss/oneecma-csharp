@@ -13,6 +13,9 @@ public class SourceGuardTests
     // The compiled tier is the one place that may emit IL.
     private const string EmitDirectory = "Jit";
 
+    // The one file with unsafe code: it takes the address of a local to know where the stack is.
+    private const string StackAddressFile = "StackAddress.cs";
+
     private static readonly (string Name, Regex Pattern)[] Forbidden =
     [
         ("unsafe", new Regex(@"\bunsafe\b")),
@@ -48,7 +51,7 @@ public class SourceGuardTests
                 foreach (var (name, pattern) in Forbidden)
                 {
                     bool emits = name is "Reflection.Emit" or "DynamicMethod" && Path.GetRelativePath(dir, file).StartsWith(EmitDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-                    if (!emits && pattern.IsMatch(lines[i]))
+                    if (!emits && !(name == "unsafe" && Path.GetFileName(file) == StackAddressFile) && pattern.IsMatch(lines[i]))
                     {
                         hits.Add($"{Path.GetRelativePath(dir, file)}:{i + 1}: {name}");
                     }

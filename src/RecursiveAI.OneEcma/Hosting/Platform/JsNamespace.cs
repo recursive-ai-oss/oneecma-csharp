@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -101,7 +102,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(name);
         if (_namespaces.ContainsKey(name))
         {
-            throw new InvalidOperationException("The namespace '" + name + "' is already defined in this realm.");
+            throw Faults.Usage(new InvalidOperationException("The namespace '" + name + "' is already defined in this realm."));
         }
 
         Engine.ChargeAllocation(192);

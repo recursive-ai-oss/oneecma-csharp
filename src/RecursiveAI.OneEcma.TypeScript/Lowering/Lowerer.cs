@@ -27,7 +27,7 @@ internal sealed partial class Lowerer
         _sites = isCell ? options.CallSites : null;
         _m = module;
         _cell = isCell;
-        _modules = options.Modules;
+        _modules = HostModuleSources.Of(options.Modules);
         _file = module.File;
         _extension = module.Checker.Session.Universe.Extension;
     }

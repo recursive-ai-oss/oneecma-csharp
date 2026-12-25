@@ -78,14 +78,22 @@ public sealed class Binding
 {
     internal Binding(string name, BindingKind kind, Span span, Scope scope)
     {
+        Reset(name, kind, span, scope);
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(Name), nameof(Scope))]
+    internal void Reset(string name, BindingKind kind, Span span, Scope scope)
+    {
         Name = name;
         Kind = kind;
         Span = span;
         Scope = scope;
+        AlsoVar = false;
+        FunctionDeclaration = null;
     }
 
     /// <summary>The declared name.</summary>
-    public string Name { get; }
+    public string Name { get; private set; }
 
     /// <summary>What declared it.</summary>
     public BindingKind Kind { get; internal set; }
@@ -94,7 +102,7 @@ public sealed class Binding
     public Span Span { get; internal set; }
 
     /// <summary>The scope holding the binding.</summary>
-    public Scope Scope { get; }
+    public Scope Scope { get; private set; }
 
     /// <summary>For a <see cref="BindingKind.Parameter"/>: the body also declares a <c>var</c> or function of the same name (ECMA-262 10.2.11 step 28).</summary>
     internal bool AlsoVar { get; set; }
@@ -124,8 +132,29 @@ public sealed class Scope
         Start = start;
     }
 
+    // Makes a discarded scope over, as the constructor would. The lists keep their room: an empty one reads as none.
+    internal void Reset(ScopeKind kind, Scope? parent, int start)
+    {
+        Kind = kind;
+        Parent = parent;
+        Start = start;
+        IsStrict = false;
+        ContainsDirectEval = false;
+        ContainsWith = false;
+        _bindings?.Clear();
+        _children?.Clear();
+        _map = null;
+        _privateNames = null;
+        _closuresBelow = 0;
+        VarThrough?.Clear();
+        HoistCandidates = null;
+        SimpleCatchParameter = false;
+        IsArrowFunction = false;
+        HasParameterExpressions = false;
+    }
+
     /// <summary>The kind.</summary>
-    public ScopeKind Kind { get; }
+    public ScopeKind Kind { get; private set; }
 
     /// <summary>The enclosing scope, or null at the top.</summary>
     public Scope? Parent { get; internal set; }
@@ -218,9 +247,9 @@ public sealed class Scope
         HoistCandidates = null;
     }
 
-    internal Binding Add(string name, BindingKind kind, Span span)
+    internal Binding Add(string name, BindingKind kind, Span span, NodePool? pool = null)
     {
-        var b = new Binding(name, kind, span, this);
+        Binding b = pool?.Binding(name, kind, span, this) ?? new Binding(name, kind, span, this);
         (_bindings ??= []).Add(b);
         if (_map is not null)
         {

@@ -22,6 +22,12 @@ internal static partial class IntlJs
         if (p.IsString)
         {
             string s = p.AsString;
+            if (s.Length > BigMath.LongDigits && Agent.CurrentOrNull is { } ag)
+            {
+                ag.LongConversion();
+                ag.ChargeWork(s.Length, true);
+            }
+
             return Svc(() => DecimalNumber.ParseNumericString(s));
         }
 
@@ -379,11 +385,17 @@ internal static partial class IntlJs
         return JsValue.FromObject(created);
     }
 
-    private static JsValue PartsArray(Realm r, IEnumerable<NumberPart> parts, bool withSource)
+    private static JsValue PartsArray(Realm r, IEnumerable<NumberPart> parts, bool withSource, bool numberParts = false)
     {
         var list = new List<JsValue>();
         foreach (NumberPart p in parts)
         {
+            // A range has two numbers, and grouping by twos makes a part a digit: only longer numbers than LongDigits have this many.
+            if (numberParts && list.Count >= 4 * BigMath.LongDigits && (list.Count & 1023) == 0)
+            {
+                Agent.CurrentOrNull?.CheckInterrupts();
+            }
+
             list.Add(JsValue.FromObject(withSource ? Part(r, p.Type, p.Value, ("source", p.Source)) : Part(r, p.Type, p.Value)));
         }
 
@@ -413,7 +425,7 @@ internal static partial class IntlJs
         {
             var nf = (NumberFormatService)This(t, "NumberFormat", "formatToParts").Data!;
             DecimalNumber x = ToIntlMathematicalValue(A(a, 0));
-            return PartsArray(r, Svc(() => nf.FormatToParts(x)), false);
+            return PartsArray(r, Svc(() => nf.FormatToParts(x)), false, numberParts: true);
         });
         r.Method(proto, "formatRange", 2, (t, a, nt) =>
         {
@@ -425,7 +437,7 @@ internal static partial class IntlJs
         {
             var nf = (NumberFormatService)This(t, "NumberFormat", "formatRangeToParts").Data!;
             (DecimalNumber x, DecimalNumber y) = RangeArgs(A(a, 0), A(a, 1));
-            return PartsArray(r, Svc(() => nf.FormatRangeToParts(x, y)), true);
+            return PartsArray(r, Svc(() => nf.FormatRangeToParts(x, y)), true, numberParts: true);
         });
         r.Method(proto, "resolvedOptions", 0, (t, a, nt) =>
         {

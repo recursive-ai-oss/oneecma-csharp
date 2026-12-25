@@ -232,7 +232,7 @@ internal sealed partial class Lowerer
     }
 
     /// <summary>A link of the chain: lowered without its own ChainExpression wrapper.</summary>
-    private Es.Expression Spine(Expression e, AccessMode mode = AccessMode.Read) => e switch
+    private Es.Expression Spine(Expression e, AccessMode mode = AccessMode.Read) => DeepSource.Checked(e) switch
     {
         MemberExpression or ElementAccessExpression or CallExpression => LowerSpine(e, mode),
         NonNullExpression nn => Spine(nn.Expression, mode),
@@ -273,7 +273,7 @@ internal sealed partial class Lowerer
             case CallExpression c:
                 {
                     var callee = Spine(c.Callee);
-                    if (_sites?.Invoke(_m, c) is { } site)
+                    if (_sites is not null && TypeScriptFaults.AskCallSite(_sites, _m, c) is { } site)
                     {
                         callee = F.CallExpression(F.Identifier(LoweringHooks.SiteWrapperName, Sp(c.Callee)), [F.NumberLiteral(site, Sp(c.Callee)), callee], false, Sp(c.Callee));
                     }

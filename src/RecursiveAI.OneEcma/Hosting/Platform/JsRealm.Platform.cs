@@ -1,8 +1,9 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>Creates the global object of a host-defined realm (ECMA-262 9.6 InitializeHostDefinedRealm); see <see cref="ScriptEngineOptions.CreateGlobal"/>.</summary>
 /// <param name="realm">The realm being created. Its object, function and array prototypes exist; the other built-ins and the global object do not yet.</param>
-/// <returns>The global object, usually made with <see cref="JsInterface.NewObject"/> of a [Global] interface.</returns>
+/// <returns>The global object, usually made with <see cref="JsInterface.NewObject(object, JsObject?)"/> of a [Global] interface.</returns>
 public delegate JsObject JsGlobalFactory(JsRealm realm);
 
 public sealed partial class JsRealm
@@ -51,7 +52,7 @@ public sealed partial class JsRealm
     {
         if (_pending is not null)
         {
-            throw new InvalidOperationException(what + " needs the realm's built-ins, which do not exist while the global factory runs. Do it after the factory returns, or in JsRealm.WhenReady.");
+            throw Faults.Usage(new InvalidOperationException(what + " needs the realm's built-ins, which do not exist while the global factory runs. Do it after the factory returns, or in JsRealm.WhenReady."));
         }
     }
 
@@ -71,7 +72,14 @@ public sealed partial class JsRealm
         {
             foreach (Action a in p)
             {
-                a();
+                try
+                {
+                    a();
+                }
+                catch (Exception e) when (Faults.NoteHost(e, nameof(WhenReady)))
+                {
+                    throw; // the filter declines: never reached
+                }
             }
         }
     }
@@ -90,6 +98,53 @@ public sealed partial class JsRealm
         }
     }
 
+    // The target types of wrappers the realm was asked not to remember. Wrap must never serve such a type: it would not find the
+    // wrapper the host holds and would make another.
+    private HashSet<Type>? _unrememberedTypes;
+    private Type? _lastUnremembered;
+
+    internal void NoteUnremembered(Type type)
+    {
+        // Hosts make many objects of one type in a row; that costs one comparison.
+        if (type == _lastUnremembered)
+        {
+            return;
+        }
+
+        if (_hostTypesTable is { } hostTypes)
+        {
+            foreach (Type installed in hostTypes.Keys)
+            {
+                if (installed.IsAssignableFrom(type))
+                {
+                    throw UnrememberedAndInstalled(type, installed);
+                }
+            }
+        }
+
+        (_unrememberedTypes ??= []).Add(type);
+        _lastUnremembered = type;
+    }
+
+    /// <summary>The other order: refuses to install a type that would make <see cref="Wrap"/> serve targets wrapped without being remembered.</summary>
+    private void RequireNoneUnremembered(Type installing)
+    {
+        if (_unrememberedTypes is { } types)
+        {
+            foreach (Type type in types)
+            {
+                if (installing.IsAssignableFrom(type))
+                {
+                    throw UnrememberedAndInstalled(type, installing);
+                }
+            }
+        }
+    }
+
+    private static InvalidOperationException UnrememberedAndInstalled(Type type, Type installed) => new(
+        "A platform object for the .NET type " + type.FullName + " cannot be left unremembered in a realm where " + installed.FullName
+        + " is installed: JsRealm.Wrap would make a second object for the same target. Create it with remember: true, or do not install the type.");
+
     // ---- interfaces ----------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -105,7 +160,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(definition);
         if (_interfaces.ContainsKey(definition.Brand))
         {
-            throw new InvalidOperationException("The interface '" + definition.Name + "' is already defined in this realm.");
+            throw Faults.Usage(new InvalidOperationException("The interface '" + definition.Name + "' is already defined in this realm."));
         }
 
         JsInterface iface = Run(() => new JsInterface(this, definition));
@@ -123,7 +178,7 @@ public sealed partial class JsRealm
 
     // ---- wrappers (one C# object, one script object per realm) ---------------------------------------------------
 
-    /// <summary>The platform object that stands for <paramref name="target"/> in this realm, if one was created (<see cref="JsInterface.NewObject"/> and <see cref="NewHostObject"/> both remember it).</summary>
+    /// <summary>The platform object that stands for <paramref name="target"/> in this realm, if one was created (<see cref="JsInterface.NewObject(object, JsObject?)"/> and <see cref="NewHostObject"/> both remember it; an object made with <c>remember: false</c> is not found here).</summary>
     /// <param name="target">The .NET object.</param>
     /// <param name="wrapper">The wrapper.</param>
     public bool TryGetWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
@@ -146,7 +201,7 @@ public sealed partial class JsRealm
     /// every call runs <paramref name="create"/> and <see cref="TryGetWrapper"/> returns false.
     /// </summary>
     /// <param name="target">The .NET object.</param>
-    /// <param name="create">Makes the wrapper (call <see cref="JsInterface.NewObject"/> of the most derived interface).</param>
+    /// <param name="create">Makes the wrapper (call <see cref="JsInterface.NewObject(object, JsObject?)"/> of the most derived interface).</param>
     public JsHostObject GetWrapper(object target, Func<JsHostObject> create)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -222,7 +277,7 @@ public sealed partial class JsRealm
         ArgumentNullException.ThrowIfNull(window);
         if (proxy is not JsWindowProxy wp)
         {
-            throw new ArgumentException("The object is not a window proxy.", nameof(proxy));
+            throw Faults.Usage(new ArgumentException("The object is not a window proxy.", nameof(proxy)));
         }
 
         wp.Window = window;

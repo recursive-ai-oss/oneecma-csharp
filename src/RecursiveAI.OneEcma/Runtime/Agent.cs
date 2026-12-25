@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
 
@@ -73,6 +74,21 @@ public sealed class EngineLimits
 
     /// <summary>Script call depth at which a catchable RangeError is thrown. Default 10,000.</summary>
     public int MaxCallDepth { get; set; } = 10_000;
+
+    /// <summary>
+    /// Stack in bytes that .NET code reached from script finds free: host functions, accessors, constructors, platform members, guards and
+    /// <see cref="IJsHost"/> members, however deeply script has recursed to get there. A function that needs more can still overflow the
+    /// stack and end the process. Default <see langword="null"/>: what the thread allows, which is 64 KiB on a thread with 256 KiB of
+    /// stack, 192 KiB with 512 KiB, 400 KiB with 1 MiB, 512 KiB with 1.5 MiB and 1 MiB from 2 MiB up. Script recursion that would leave
+    /// less ends in a catchable RangeError, or, between script functions, continues without using host stack. A value set here is kept
+    /// free on any thread large enough: a thread gives at most half of its stack (for a value above 512 KiB, all but 256 KiB), so that
+    /// script keeps a share and host functions can always be called from code that has not recursed, and a thread with less than 384 KiB
+    /// keeps what <c>RuntimeHelpers.EnsureSufficientExecutionStack</c> keeps, about 96 KiB at the call. A larger value leaves script
+    /// less depth. The size of a thread is what lies below the highest point at which the host has entered an engine on it.
+    /// </summary>
+    public int? HostStackReserve { get; set; }
+
+    internal const int SmallThreadStackReserve = 512 << 10;
 
     /// <summary>Nesting of native-to-script re-entry before the run ends. Default 120.</summary>
     public int MaxNativeDepth { get; set; } = 120;
@@ -209,7 +225,7 @@ internal sealed partial class Agent
         }
     }
 
-    internal static Agent Current => t_current ?? throw new InvalidOperationException("No engine is running on this thread.");
+    internal static Agent Current => t_current ?? throw Faults.Usage(new InvalidOperationException("No engine is running on this thread."));
 
     internal static Agent? CurrentOrNull => t_current;
 
@@ -386,7 +402,7 @@ internal sealed partial class Agent
             throw Errors.Range("Maximum call stack size exceeded");
         }
 
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!HasHostRoom())
         {
             StackRanOut();
         }
@@ -404,7 +420,7 @@ internal sealed partial class Agent
             return false;
         }
 
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!HasHostRoom())
         {
             Recorder?.Log.MarkNotReplayable(NotEnoughStack);
             return false;
@@ -577,6 +593,23 @@ internal sealed partial class Agent
         }
     }
 
+    /// <summary>
+    /// <paramref name="count"/> calls of <see cref="Tick"/> at once: the fuel runs out, and the clock is polled, exactly where they
+    /// would, in time proportional to the number of chunks and not to the count.
+    /// </summary>
+    internal void Ticks(long count)
+    {
+        // While a limit is being described a refill gives nothing, so a chunk may be overdrawn: then one unit goes at a time.
+        while (count > 0 && count > Fuel)
+        {
+            count -= Math.Max(Fuel, 0) + 1;
+            Fuel = 0;
+            Tick();
+        }
+
+        Fuel -= count;
+    }
+
     internal void Charge(long units)
     {
         Fuel -= units;
@@ -705,6 +738,12 @@ internal sealed partial class Agent
     {
         if (_describingLimit > 0)
         {
+            return;
+        }
+
+        if (UnnumberedPolls)
+        {
+            PollUnnumbered();
             return;
         }
 
@@ -1009,7 +1048,14 @@ internal sealed partial class Agent
             string name = f.Source.Name;
             if (!_stackMapCache.TryGetValue(name, out SourceMaps.SourceMap? map))
             {
-                map = StackMaps!(name);
+                try
+                {
+                    map = StackMaps!(name);
+                }
+                catch (Exception e) when (Faults.NoteHost(e, "source map resolver"))
+                {
+                    throw; // the filter declines: never reached
+                }
                 _stackMapCache[name] = map;
             }
 

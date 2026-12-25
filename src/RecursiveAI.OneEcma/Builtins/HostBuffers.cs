@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -68,7 +69,7 @@ internal static class HostBuffers
 
                 return true;
             default:
-                throw new ArgumentException("The object is not an ArrayBuffer, SharedArrayBuffer, typed array or DataView.", nameof(o));
+                throw Faults.Usage(new ArgumentException("The object is not an ArrayBuffer, SharedArrayBuffer, typed array or DataView.", nameof(o)));
         }
     }
 

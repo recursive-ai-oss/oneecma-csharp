@@ -87,7 +87,7 @@ public sealed partial class JsInterface
     /// </summary>
     /// <param name="name">The function's name, such as <c>Image</c>.</param>
     /// <param name="length">The function's <c>length</c>.</param>
-    /// <param name="construct">The steps; use <see cref="NewObject"/> with the <c>new.target</c> it receives. A .NET exception becomes a script <c>Error</c>.</param>
+    /// <param name="construct">The steps; use <see cref="NewObject(object, JsObject?)"/> with the <c>new.target</c> it receives. A .NET exception becomes a script <c>Error</c>.</param>
     /// <returns>The function object.</returns>
     public JsObject LegacyFactoryFunction(string name, int length, HostConstructor construct)
     {

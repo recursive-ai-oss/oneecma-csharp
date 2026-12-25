@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Runtime.ExceptionServices;
 using System.ComponentModel;
 using System.Globalization;
@@ -657,6 +658,46 @@ public static class JsMarshal
         return v.Ref is JsArray ? "array" : v.Ref is JsObject { IsCallable: true } ? "function" : "object";
     }
 
+    // A conversion runs script's getters and proxy traps inside a host function, whose handler would turn a fault of the engine
+    // into an error script can catch. So each read types one itself.
+    private static JsValue Read(JsObject o, PropertyKey key)
+    {
+        try
+        {
+            return o.Get(key);
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
+    }
+
+    private static List<PropertyKey> Keys(JsObject o)
+    {
+        try
+        {
+            var keys = new List<PropertyKey>();
+            o.OwnKeys(keys);
+            return keys;
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
+    }
+
+    private static bool IsEnumerable(JsObject o, PropertyKey key)
+    {
+        try
+        {
+            return o.GetOwnProperty(key, out PropertyDescriptor d) && d.Enumerable;
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
+    }
+
     /// <summary>Converts a script array to a list, converting each element.</summary>
     public static bool TryList<T>(JsValue v, ref JsConv c, JsTryConvert<T> element, string expected, out List<T> result)
     {
@@ -670,7 +711,7 @@ public static class JsMarshal
         result.Capacity = (int)Math.Min(n, 1 << 20);
         for (uint i = 0; i < n; i++)
         {
-            JsValue item = arr.Get(i.ToString(NumberFormatInfo.InvariantInfo));
+            JsValue item = Read(arr, i.ToString(NumberFormatInfo.InvariantInfo));
             if (!element(item, ref c, out T? r))
             {
                 return c.InIndex((int)i);
@@ -691,16 +732,15 @@ public static class JsMarshal
             return c.Fail(expected, v);
         }
 
-        var keys = new List<PropertyKey>();
-        o.OwnKeys(keys);
+        List<PropertyKey> keys = Keys(o);
         foreach (PropertyKey k in keys)
         {
-            if (k.IsSymbol || !o.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable)
+            if (k.IsSymbol || !IsEnumerable(o, k))
             {
                 continue;
             }
 
-            if (!element(o.Get(k), ref c, out T? r))
+            if (!element(Read(o, k), ref c, out T? r))
             {
                 return c.InProperty(k.ToString());
             }
@@ -714,7 +754,7 @@ public static class JsMarshal
     /// <summary>Reads a property of an object being converted to a .NET value type. Returns false (with the failure recorded) only when the property is required and absent.</summary>
     public static bool TryMember(JsObject o, string name, bool required, string expected, ref JsConv c, out JsValue value)
     {
-        value = o.Get(name);
+        value = Read(o, name);
         if (value.IsUndefined && required)
         {
             return c.InProperty(name) | c.Missing(expected);
@@ -726,11 +766,10 @@ public static class JsMarshal
     /// <summary>Checks that an object being converted to a .NET value type has no property outside <paramref name="known"/>.</summary>
     public static bool CheckKnown(JsObject o, IReadOnlyList<string> known, ref JsConv c)
     {
-        var keys = new List<PropertyKey>();
-        o.OwnKeys(keys);
+        List<PropertyKey> keys = Keys(o);
         foreach (PropertyKey k in keys)
         {
-            if (k.IsSymbol || !o.GetOwnProperty(k, out PropertyDescriptor d) || !d.Enumerable)
+            if (k.IsSymbol || !IsEnumerable(o, k))
             {
                 continue;
             }
@@ -854,7 +893,7 @@ public static class JsMarshal
     {
         if (Agent.CurrentOrNull is null)
         {
-            throw new InvalidOperationException("A script callback was called from a thread that is not running the engine. Call callbacks before the host method returns, or after an await inside an async host method, which resumes on the engine's thread.");
+            throw Faults.Usage(new InvalidOperationException("A script callback was called from a thread that is not running the engine. Call callbacks before the host method returns, or after an await inside an async host method, which resumes on the engine's thread."));
         }
 
         return realm.Call(JsValue.FromObject(function), default, args);
@@ -893,6 +932,9 @@ public static class JsMarshal
     /// <summary>The resource limit a failed host task carries, wherever in the method it was thrown: it ends the run, so it never becomes a rejection script could catch.</summary>
     private static JsLimitException? LimitOf(Task task)
         => task.IsFaulted ? task.Exception!.InnerExceptions.OfType<JsLimitException>().FirstOrDefault() : null;
+
+    private static JsInternalException? FaultOf(Task task)
+        => task.IsFaulted ? task.Exception!.InnerExceptions.OfType<JsInternalException>().FirstOrDefault() : null;
 
     private static JsValue Bridge(JsRealm realm, string member, Func<Task> start, Action<Task, JsPromise> succeed)
     {
@@ -962,7 +1004,7 @@ public static class JsMarshal
         {
             task = start();
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException))
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException))
         {
             promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
             LogFailure(true, e);
@@ -981,6 +1023,12 @@ public static class JsMarshal
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 
+        // A fault of the engine met inside the method ends the run, before or after an await: script never sees it.
+        if (FaultOf(task) is { } earlyFault)
+        {
+            ExceptionDispatchInfo.Throw(earlyFault);
+        }
+
         // Thrown before the method's first await: it passes through the host call as a limit from a synchronous host function does.
         if (LimitOf(task) is { } early)
         {
@@ -989,6 +1037,12 @@ public static class JsMarshal
 
         void Settle(bool inCall)
         {
+            if (FaultOf(task) is { } fault)
+            {
+                rec?.Log.MarkNotReplayable("a host task ended with a fault of the engine");
+                ExceptionDispatchInfo.Throw(fault);
+            }
+
             // After an await it ends the run that is pumping the task's completion; the promise stays pending.
             if (LimitOf(task) is { } limit)
             {

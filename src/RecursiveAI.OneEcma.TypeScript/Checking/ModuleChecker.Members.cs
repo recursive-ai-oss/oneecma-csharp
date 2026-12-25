@@ -189,7 +189,7 @@ internal sealed partial class ModuleChecker
             type = Store.Union(type, Store.Undefined);
         }
 
-        if (!write && member.Owner is { } owner && owner.Kind == TypeKind.Class && TypeStore.IsArrayLikeForView(type) && Session.Universe.Extension.HasOwnedFields(owner) && !_ctx.Classes.Any(c => TypeStore.DerivesFrom(c, owner)))
+        if (!write && member.Owner is { } owner && owner.Kind == TypeKind.Class && TypeStore.IsArrayLikeForView(type) && Session.Universe.Extension.AskHasOwnedFields(owner) && !_ctx.Classes.Any(c => TypeStore.DerivesFrom(c, owner)))
         {
             type = Store.ReadonlyView(type);
         }

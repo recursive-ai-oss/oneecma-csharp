@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -227,7 +228,7 @@ public sealed class ModuleLoadRequest
     {
         if (Interlocked.Exchange(ref _finished, 1) != 0)
         {
-            throw new InvalidOperationException("The load request for '" + Specifier + "' was already finished.");
+            throw Faults.Usage(new InvalidOperationException("The load request for '" + Specifier + "' was already finished."));
         }
 
         if (InCall && Environment.CurrentManagedThreadId == _ownerThread)
@@ -251,7 +252,15 @@ public sealed class ModuleLoadRequest
     internal void Deliver(LoadOutcome outcome)
     {
         Volatile.Write(ref _delivered, 1);
-        OnOutcome?.Invoke(outcome);
+        // The host may be inside one of its own callbacks here, where a fault of the engine would otherwise pass for its exception.
+        try
+        {
+            OnOutcome?.Invoke(outcome);
+        }
+        catch (Exception e) when (Faults.IsUnexpected(e))
+        {
+            throw Faults.Wrap(e);
+        }
     }
 
     internal bool MarkFinishedForReplay() => Interlocked.Exchange(ref _finished, 1) == 0;

@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Diagnostics.CodeAnalysis;
 
 namespace RecursiveAI.OneEcma;
@@ -88,7 +89,7 @@ public sealed class JsInterfaceDefinition
 
     /// <summary>
     /// The constructor steps, or <see langword="null"/> for an interface without a constructor operation, whose interface object throws
-    /// <c>Illegal constructor</c> when called or constructed. Receives <c>new.target</c>: use <see cref="JsInterface.NewObject"/> with it so
+    /// <c>Illegal constructor</c> when called or constructed. Receives <c>new.target</c>: use <see cref="JsInterface.NewObject(object, JsObject?)"/> with it so
     /// a script subclass's prototype is applied.
     /// </summary>
     public HostConstructor? Constructor { get; set; }
@@ -127,7 +128,7 @@ public sealed class JsInterfaceDefinition
 
 /// <summary>
 /// An interface in one realm: its interface object, its prototype object and the members defined on them (Web IDL 3.7). Create one with
-/// <see cref="JsRealm.DefineInterface"/>, add members, then create instances with <see cref="NewObject"/>. Members may be added until the
+/// <see cref="JsRealm.DefineInterface"/>, add members, then create instances with <see cref="NewObject(object, JsObject?)"/>. Members may be added until the
 /// first instance is created; unforgeable members are installed on instances when they are created.
 /// </summary>
 public sealed partial class JsInterface
@@ -167,7 +168,7 @@ public sealed partial class JsInterface
         Parent = def.Parent;
         if (def.Parent is not null && !ReferenceEquals(def.Parent.Realm, realm))
         {
-            throw new ArgumentException("The parent interface belongs to another realm.", nameof(def));
+            throw Faults.Usage(new ArgumentException("The parent interface belongs to another realm.", nameof(def)));
         }
 
         Realm engineRealm = realm.Inner;
@@ -278,13 +279,41 @@ public sealed partial class JsInterface
     /// <paramref name="newTarget"/> asks for), its unforgeable properties installed, and remembered as <paramref name="target"/>'s wrapper in this
     /// realm. An interface with a <see cref="JsInterfaceDefinition.LegacyHandler"/> (and not [Global]) creates a legacy platform object.
     /// The creation is charged to the memory limit.
+    /// <para>A host that keeps the wrapper itself can skip the remembering with <see cref="NewObject(object, JsObject?, bool)"/>.</para>
     /// </summary>
     /// <param name="target">The .NET object the wrapper stands for.</param>
     /// <param name="newTarget">The <c>new.target</c> of a constructor call, or <see langword="null"/>.</param>
     /// <returns>The new object.</returns>
-    public JsHostObject NewObject(object target, JsObject? newTarget = null)
+    public JsHostObject NewObject(object target, JsObject? newTarget = null) => NewObject(target, newTarget, remember: true);
+
+    /// <summary>
+    /// Creates a platform object as <see cref="NewObject(object, JsObject?)"/> does and, with <paramref name="remember"/> false, does not remember
+    /// it as <paramref name="target"/>'s wrapper. That saves an entry in a weak table for every object, for a host that keeps the wrapper itself
+    /// (in a field of <paramref name="target"/>, say).
+    /// <para>
+    /// The host then does what the table did. The engine holds no link from the target to the object: <see cref="JsRealm.TryGetWrapper"/> returns
+    /// false for it, <see cref="JsRealm.GetWrapper"/> runs its factory and <see cref="JsRealm.Wrap"/> knows nothing of it, so wherever the target
+    /// goes back to script the host must pass the object it kept. It keeps one object per target and per realm (keyed by <see cref="JsRealm"/>,
+    /// which also keeps the engine of a replay apart from the recording one), for as long as script could still see it, since its added properties
+    /// live on it; and it drops it when the realm is released, or the kept object keeps the realm alive.
+    /// </para>
+    /// </summary>
+    /// <param name="target">The .NET object the wrapper stands for.</param>
+    /// <param name="newTarget">The <c>new.target</c> of a constructor call, or <see langword="null"/>.</param>
+    /// <param name="remember">Whether the realm remembers the new object as <paramref name="target"/>'s wrapper.</param>
+    /// <returns>The new object.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="remember"/> is false and the type of <paramref name="target"/> is installed in this realm as an exported .NET type
+    /// (<see cref="JsRealm.Install"/>), so <see cref="JsRealm.Wrap"/> would make a second object for it.
+    /// </exception>
+    public JsHostObject NewObject(object target, JsObject? newTarget, bool remember)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (!remember)
+        {
+            Realm.NoteUnremembered(target.GetType());
+        }
+
         JsObject proto = newTarget is null ? Prototype : PrototypeFor(newTarget);
         // Web IDL 3.7.3: the unforgeable members of every inherited interface are own properties of the instance too, base interfaces first.
         // A member a derived interface redefines under the same key replaces the inherited one.
@@ -336,7 +365,11 @@ public sealed partial class JsInterface
             _globalObject ??= o;
         }
 
-        Realm.Remember(target, o);
+        if (remember)
+        {
+            Realm.Remember(target, o);
+        }
+
         return o;
     }
 
@@ -711,7 +744,7 @@ public sealed partial class JsInterface
                 {
                     has = pairAt(it.Target, it.Index, out key, out value);
                 }
-                catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+                catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
                 {
                     throw HostErrors.FromException(e, Name + " iterator");
                 }
@@ -757,7 +790,7 @@ public sealed partial class JsInterface
                         break;
                     }
 
-                    Ops.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
+                    Faults.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
                 }
 
                 return default;
@@ -795,7 +828,7 @@ public sealed partial class JsInterface
 
             // The intrinsic functions, read once: later changes to Map.prototype or Set.prototype do not affect the interface.
             JsValue Intrinsic(string n) => coll.Get(n);
-            JsValue Run(JsValue fn, JsHostObject self, ReadOnlySpan<JsValue> a) => Ops.Call(fn, JsValue.FromObject(backing(self)), a);
+            JsValue Run(JsValue fn, JsHostObject self, ReadOnlySpan<JsValue> a) => Faults.Call(fn, JsValue.FromObject(backing(self)), a);
 
             JsValue sizeGetter = coll.GetOwnProperty("size", out PropertyDescriptor sd) && sd.Get.AsObject is { } sg ? JsValue.FromObject(sg) : default;
             Attribute("size", self => Run(sizeGetter, self, default));
@@ -831,7 +864,7 @@ public sealed partial class JsInterface
                     // 3.7.11.6: the callback sees the interface object, not the backing store.
                     JsValue v = Arg(ca, 0);
                     JsValue k = Arg(ca, 1);
-                    return Ops.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
+                    return Faults.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
                 }));
                 Run(forEachFn, self, [wrapper]);
                 return default;

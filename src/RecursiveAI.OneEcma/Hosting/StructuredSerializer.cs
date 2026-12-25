@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
@@ -38,6 +39,9 @@ internal sealed class StructuredSerializer
         _opt = opt;
         _leaving = leaving;
     }
+
+    internal static string NoStackMessage(int depth) =>
+        "Not enough stack left on the thread: the value is nested " + depth.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " levels deep and could not be cloned.";
 
     internal static SerializedValue Run(Agent agent, Realm realm, JsValue value, StructuredCloneOptions opt, bool leaving)
     {
@@ -197,7 +201,12 @@ internal sealed class StructuredSerializer
             throw Fail(o, o.IsCallable ? "functions cannot be cloned: send the data the function needs, or a name to look it up by" : "a Proxy cannot be cloned: copy it into a plain object first");
         }
 
-        if (++_depth > _opt.MaxDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (++_depth <= _opt.MaxDepth && !_agent.HasHostRoom())
+        {
+            throw FailText(NoStackMessage(_depth), "clone on a thread with a larger stack, lower EngineLimits.HostStackReserve, or flatten the value");
+        }
+
+        if (_depth > _opt.MaxDepth)
         {
             throw FailText("Maximum structure depth exceeded: the value is nested more than " + _opt.MaxDepth.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " levels deep and could not be cloned.", "flatten the value, or raise StructuredCloneOptions.MaxDepth");
         }
@@ -486,7 +495,16 @@ internal sealed class StructuredSerializer
 
     private void HostObject(JsHostObject h)
     {
-        HostObjectState? state = _opt.Host?.Serialize(h);
+        HostObjectState? state;
+        try
+        {
+            state = _opt.Host?.Serialize(h);
+        }
+        catch (Exception e) when (Faults.NoteHost(e, "structured clone host"))
+        {
+            throw; // the filter declines: never reached
+        }
+
         if (state is null)
         {
             throw Fail(h, _opt.Host is null ? "this is a host object and no StructuredCloneOptions.Host was given to clone it" : "the host cannot serialize this object");

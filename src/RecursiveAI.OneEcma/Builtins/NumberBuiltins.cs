@@ -260,6 +260,13 @@ internal static partial class Builtins
             return double.NaN;
         }
 
+        // 2^1024 and above is Infinity, however many digits follow, so a long text is not built into a number first.
+        if (radix != 10 && i - begin > BigMath.LongDigits && (input.AsSpan(begin, i - begin).TrimStart('0').Length - 1) * Math.Log2(radix) > 1025)
+        {
+            Agent.CurrentOrNull?.LongConversion();
+            return neg ? double.NegativeInfinity : double.PositiveInfinity;
+        }
+
         double v;
         if (radix == 10)
         {
@@ -333,9 +340,13 @@ internal static partial class Builtins
         {
             result = Math.ScaleB((double)(ulong)m, scale);
         }
+        else if (bitLength + scale > 1025)
+        {
+            result = double.PositiveInfinity;
+        }
         else
         {
-            int shift = (int)Math.Min(bitLength - 64, 100_000);
+            int shift = (int)(bitLength - 64);
             ulong top = (ulong)(m >> shift);
             bool sticky = !(m & ((BigInteger.One << shift) - 1)).IsZero;
             if (sticky)
@@ -343,7 +354,7 @@ internal static partial class Builtins
                 top |= 1; // the sticky bit sits below the 11 bits the double drops, so ties round correctly
             }
 
-            result = bitLength - 64 > 100_000 ? double.PositiveInfinity : Math.ScaleB((double)top, shift + scale);
+            result = Math.ScaleB((double)top, shift + scale);
         }
 
         return neg ? -result : result;

@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Syntax;
@@ -33,7 +34,7 @@ internal static partial class Vm
             throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
         }
 
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!ag.HasHostRoom())
         {
             ag.StackRanOut();
         }
@@ -103,7 +104,8 @@ internal static partial class Vm
     /// </summary>
     private static JsValue RunCompiledEntry(Agent ag, Frame f, CompiledCode compiled)
     {
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        // the frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted
+        if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
             return Run(ag, f);
         }
@@ -134,8 +136,7 @@ internal static partial class Vm
         }
         catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
         {
-            Frame at = ag.Frame!;
-            throw new InvalidOperationException("internal error in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ": " + e.Message, e);
+            throw Faults.FromInterpreter(e, Where(ag.Frame!));
         }
 
         // The loop takes over at the frame that is current now; it counts the entry frame's level again.
@@ -146,12 +147,15 @@ internal static partial class Vm
         return Run(ag, f);
     }
 
+    /// <summary>Which code and instruction an internal fault was met in, for its message.</summary>
+    private static string Where(Frame at) => " (in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ")";
+
     /// <summary>Runs a prepared frame (script, module, eval) to completion from native code.</summary>
     internal static JsValue RunEntry(Agent ag, Frame f)
     {
         if (ag.CapturingJobContext)
         {
-            throw new InvalidOperationException("The job context hook must not run script.");
+            throw Faults.Usage(new InvalidOperationException("The job context hook must not run script."));
         }
 
         ag.ThrowIfAsking();
@@ -162,7 +166,7 @@ internal static partial class Vm
         }
 
         // Generators, async functions and modules re-enter here, and can nest as callbacks do.
-        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!ag.HasHostRoom())
         {
             ag.StackRanOut();
         }
@@ -825,10 +829,10 @@ internal static partial class Vm
                             }
 
                         case Op.LoadGlobal:
-                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Caches[ins.B]);
+                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Cache(ins.B));
                             break;
                         case Op.StoreGlobal:
-                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Caches[ins.B >> 1], (ins.B & 1) != 0);
+                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
                             break;
                         case Op.PushScope:
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
@@ -877,7 +881,7 @@ internal static partial class Vm
                                 JsValue o = st[sp - 1];
                                 if (o.Ref is JsObject obj)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape))
                                     {
                                         if (c.Holder is null)
@@ -897,7 +901,7 @@ internal static partial class Vm
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
-                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Caches[ins.B]);
+                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                                 }
                                 else
                                 {
@@ -913,7 +917,7 @@ internal static partial class Vm
                                 JsValue fnv;
                                 if (o.Ref is JsObject obj)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape) && (c.Holder is null ? true : ReferenceEquals(c.Holder.Shape, c.HolderShape)))
                                     {
                                         fnv = c.Holder is null ? obj.Slots[c.Slot] : c.Holder.Slots[c.Slot];
@@ -925,7 +929,7 @@ internal static partial class Vm
                                 }
                                 else if (o.Ref is string or Rope)
                                 {
-                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Caches[ins.B]);
+                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                                 }
                                 else
                                 {
@@ -943,7 +947,7 @@ internal static partial class Vm
                                 JsValue o = st[sp - 1];
                                 if (o.Ref is JsObject obj && !obj.SlowWrite)
                                 {
-                                    PropCache c = fc.Caches[ins.B];
+                                    PropCache c = fc.Cache(ins.B);
                                     if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
                                     {
                                         JsValue.Copy(ref obj.Slots[c.Slot], v);
@@ -1864,17 +1868,9 @@ internal static partial class Vm
                 code = f.Code.Ops;
                 fc = f.Code;
             }
-            catch (InvalidCastException ice)
+            catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
             {
-                throw new InvalidOperationException("internal error in " + f.Code.Name + " at op " + f.Code.Ops[Math.Max(0, f.Pc)].Op + ": " + ice.Message, ice);
-            }
-            catch (IndexOutOfRangeException ioe)
-            {
-                throw new InvalidOperationException("internal error in " + f.Code.Name + " at op " + f.Code.Ops[Math.Max(0, f.Pc)].Op + ": " + ioe.Message, ioe);
-            }
-            catch (NullReferenceException nre)
-            {
-                throw new InvalidOperationException("internal error in " + f.Code.Name + " at op " + f.Code.Ops[Math.Max(0, f.Pc)].Op + ": " + nre.Message, nre);
+                throw Faults.FromInterpreter(e, Where(f));
             }
         }
     }

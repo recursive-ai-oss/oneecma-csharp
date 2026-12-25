@@ -209,7 +209,7 @@ internal static class HostCalls
                 ValueCodec.Charge(ag, unrecorded);
                 return unrecorded;
             }
-            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
             {
                 throw HostErrors.FromException(e, member);
             }
@@ -304,7 +304,7 @@ internal static class HostCalls
         {
             throw; // the filter declines: never reached
         }
-        catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+        catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
         {
             rec.FlushDirty();
             if (rec.ForceOpaque)
@@ -461,7 +461,7 @@ internal static class HostCalls
         {
             failure = le;
         }
-        catch (Exception e) when (e is not (JsLimitException or OperationCanceledException or ReplayDivergedException))
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException or ReplayDivergedException))
         {
             failure = HostErrors.FromException(e, member);
         }

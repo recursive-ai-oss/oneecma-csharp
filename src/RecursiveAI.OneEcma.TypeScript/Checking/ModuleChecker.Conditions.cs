@@ -81,6 +81,7 @@ internal sealed partial class ModuleChecker
 
     private Outcome WalkCondition(Expression root, TypeSymbol? rootCtxType, Outcomes rootWanted, Flow rootFlow, bool checking)
     {
+        DeepSource.Check();
         var outer = _ctx;
         var stack = new Stack<Link>();
         Outcome result = default;

@@ -178,11 +178,18 @@ public static class JsParser
     public static ParseResult Parse(SourceText source, ParseOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        options ??= new ParseOptions();
-        ParseResult result = ParseWithStack(source, options, cancellationToken);
+        try
+        {
+            options ??= new ParseOptions();
+            ParseResult result = ParseWithStack(source, options, cancellationToken);
 
-        // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse.
-        return options.LazyBodies && result.Diagnostics.Count > 0 ? ParseWithStack(source, options.Fully(), cancellationToken) : result;
+            // Bodies are only left out of code without mistakes: anything to report is reported by a plain parse.
+            return options.LazyBodies && result.Diagnostics.Count > 0 ? ParseWithStack(source, options.Fully(), cancellationToken) : result;
+        }
+        catch (Exception e) when (Faults.IsSourceFault(e))
+        {
+            throw Faults.Wrap(e);
+        }
     }
 
     // Parses here, or again from the start on a large stack when this one is too nearly full for the source.

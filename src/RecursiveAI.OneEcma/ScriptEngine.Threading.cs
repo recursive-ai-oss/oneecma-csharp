@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 public sealed partial class ScriptEngine
@@ -59,6 +60,18 @@ public sealed partial class ScriptEngine
     public void Dispatch(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
+        Action hostWork = action;
+        action = () =>
+        {
+            try
+            {
+                hostWork();
+            }
+            catch (Exception e) when (Faults.NoteHost(e, nameof(Dispatch)))
+            {
+                throw; // the filter declines: never reached
+            }
+        };
         if (_agent.JobContextHook is null)
         {
             Post(action);

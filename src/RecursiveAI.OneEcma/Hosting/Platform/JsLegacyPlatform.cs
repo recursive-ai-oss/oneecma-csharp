@@ -59,7 +59,7 @@ public abstract class JsLegacyPlatformHandler
     /// <summary>The indexed property getter. Returns false when <paramref name="index"/> is not supported.</summary>
     /// <param name="self">The object.</param>
     /// <param name="index">The index.</param>
-    /// <param name="value">The property value, a script value (wrap platform objects with <see cref="JsInterface.NewObject"/> or the realm's wrapper cache).</param>
+    /// <param name="value">The property value, a script value (wrap platform objects with <see cref="JsInterface.NewObject(object, JsObject?)"/> or the realm's wrapper cache).</param>
     public virtual bool TryGetIndexed(JsHostObject self, uint index, out JsValue value)
     {
         value = default;
@@ -147,7 +147,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
 
     private string Where => (Interface?.Name ?? Brand?.Name ?? "platform object");
 
-    private static bool IsFault(Exception e) => e is not (JsException or JsLimitException or OperationCanceledException);
+    private static bool IsFault(Exception e) => e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException);
 
     // ---- host hooks, with .NET exceptions turned into script errors ---------------------------------
 
@@ -717,7 +717,7 @@ internal sealed class JsNamedPropertiesObject : JsObject
             {
                 supported = _handler.TryGetNamed(self, s, out v) && Visible(self, s);
             }
-            catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
             {
                 throw HostErrors.FromException(e, _className + " named property getter");
             }

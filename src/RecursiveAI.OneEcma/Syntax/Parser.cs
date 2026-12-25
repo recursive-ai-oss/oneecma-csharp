@@ -41,6 +41,7 @@ internal sealed partial class Parser : IEarlyErrorSink
     private FnState _fn = null!;
     private RegExpLiteralValidator? _regExpValidator;
     private FunctionNode? _asyncBody;
+    private NodePool _nodes = NodePool.Off;
 
     internal Parser(SourceText source, ParseOptions options, CancellationToken ct)
     {
@@ -55,6 +56,12 @@ internal sealed partial class Parser : IEarlyErrorSink
 
     internal ParseResult Run()
     {
+        // Nodes are worth reusing only when bodies are going to be left out.
+        if (_opt.LazyBodies && _s.Length >= _opt.LazySourceMinLength)
+        {
+            _nodes = new NodePool { Enabled = true };
+        }
+
         Program program;
         try
         {
@@ -433,7 +440,7 @@ internal sealed partial class Parser : IEarlyErrorSink
 
     private Scope PushScope(ScopeKind kind, int start)
     {
-        Scope s = ScopeRules.Push(_scope, kind, start, _strict);
+        Scope s = ScopeRules.Push(_scope, kind, start, _strict, _nodes);
         _scope = s;
         return s;
     }
@@ -450,6 +457,8 @@ internal sealed partial class Parser : IEarlyErrorSink
         ScopeRules.MarkDirectEval(_scope);
         _fn.MarkDirectEval();
     }
+
+    NodePool? IEarlyErrorSink.Pool => _nodes;
 
     void IEarlyErrorSink.EarlyError(string code, string message, int start, int end) => Report(code, message, start, end);
 
@@ -471,7 +480,7 @@ internal sealed partial class Parser : IEarlyErrorSink
     /// <summary>Declares a <c>var</c> (ECMA-262 14.3.2 Early Errors: no clash with lexical names of any enclosing block up to the function).</summary>
     private void DeclareVar(string name, Span span, bool forOfHead = false) => ScopeRules.DeclareVar(_scope, name, span, forOfHead, this);
 
-    private void DeclareParameter(string name, Span span) => ScopeRules.DeclareParameter(_scope, name, span);
+    private void DeclareParameter(string name, Span span) => ScopeRules.DeclareParameter(_scope, name, span, _nodes);
 
     /// <summary>Declares a function declaration's name according to where it appears.</summary>
     private void DeclareFunctionName(FunctionDeclaration decl, string name, Span span, bool isPlain) => ScopeRules.DeclareFunctionName(_scope, _strict, decl, name, span, isPlain, this);

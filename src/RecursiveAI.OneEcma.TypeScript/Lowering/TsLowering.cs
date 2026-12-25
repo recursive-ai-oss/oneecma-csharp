@@ -106,6 +106,18 @@ public static class TsLowering
 
     private static LoweredProgram Run(CheckedModule module, bool isCell, LoweringOptions options)
     {
+        try
+        {
+            return Lower(module, isCell, options);
+        }
+        catch (Exception e) when (TypeScriptFaults.IsOrMissingKey(e))
+        {
+            throw TypeScriptFaults.Wrap(e);
+        }
+    }
+
+    private static LoweredProgram Lower(CheckedModule module, bool isCell, LoweringOptions options)
+    {
         LoweredProgram lowered = module.Checker.Session.Universe.Locked(() =>
         {
             var file = module.File.File;
@@ -119,6 +131,11 @@ public static class TsLowering
             catch (InsufficientExecutionStackException)
             {
                 throw new LoweringException(TypeScriptDiagnosticCodes.TooDeepToLower, DeepSource.Message, lowerer.Reached);
+            }
+            catch (Types.TypeLimitException e)
+            {
+                // lowering reads types, parts of which are only worked out then
+                throw new LoweringException(e.Code, e.Message, lowerer.Reached);
             }
         });
         RejectWhatTheEngineFindsTooDeep(module.File, lowered, isCell);
