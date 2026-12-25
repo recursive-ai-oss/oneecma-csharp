@@ -37,6 +37,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **`Intl.Locale` information follows ECMA-402**: `getCalendars` lists every calendar CLDR prefers for the region; the `sd` and `rg` keywords select the region; `getHourCycles` comes from the region's time data; `getTextInfo().direction` is `undefined` for a script whose direction is unknown.
 - **`Intl.NumberFormat` formats a numeric string that rounds to an infinite `Number` as infinity** and one that rounds to zero as zero, as ECMA-402 says; an exponent beyond a million was a `RangeError`.
 - **`import()` of a module that was already evaluated as an asynchronous dependency resolves**; before, its promise never settled.
 - **A wall-clock time in a named time zone whose instant is out of range is a `RangeError`**; before, such a value could be made.

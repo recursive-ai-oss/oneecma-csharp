@@ -95,11 +95,10 @@ One behavior the specification text does not state but the reference shows, and 
 ## Known gaps
 
 - Locales that CLDR 48 does not have fall back to the default locale.
-- `Intl.Locale` `getCalendars`, `getHourCycles` and `getNumberingSystems` list one entry, the keyword if given and otherwise the region's preference: CLDR carries one for each region and Node gives the same lists. `getCollations` lists only the collation types the Collator can use (the tailorings of the language: `trad` for `es`, `phonebk` for `de`); Node also lists the root types `emoji` and `eor`, which the Collator does not implement (see the text services notes). A locale without a collation tailoring lists only the root types.
+- `Intl.Locale` `getCalendars` lists the calendars CLDR names for the region, in order of preference, that the engine has; `getHourCycles` and `getNumberingSystems` list one entry, the keyword if given and otherwise the preferred one (ECMA-402 15.5.12 asks for one numbering system). The region is the tag's, else that of its `sd` subdivision, else the likely one; an `rg` override goes first. `getCollations` lists only the collation types the Collator can use (the tailorings of the language: `trad` for `es`, `phonebk` for `de`); Node also lists the root types `emoji` and `eor`, which the Collator does not implement (see the text services notes). A locale without a collation tailoring lists only the root types.
 - `best fit` is the lookup matcher.
 - `Temporal` objects are formatted by the JS layer through per-type derived formats; see [temporal.md](temporal.md).
 - Hour-only 24-hour patterns with a time zone name (`hour: "numeric", hourCycle: "h23", timeZoneName`): the plain hour pattern of the locale is joined with the zone by the locale's time zone append item, and the hour takes the width of the locale's hour-and-minute pattern. This reproduces the reference for 90 of 101 sampled locales; CLDR's combined hour-and-zone patterns (`Hv`) are not used for this skeleton.
-- `Intl.Locale.prototype.getHourCycles` reports the cycle of the locale's own short time format (as `DateTimeFormat` defaults it), falling back to the region's preference.
 - The JS-facing constructors and `Date` arithmetic are not part of these services.
 - ICU's quirks above are not reproduced.
 
