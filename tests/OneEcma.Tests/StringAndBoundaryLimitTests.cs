@@ -7,6 +7,7 @@ namespace RecursiveAI.OneEcma.Tests;
 /// each costs fuel or allocation budget in proportion to its size, so the clock and the budget see it.
 /// Time bounds leave generous slack for slow machines; memory bounds are proportions of the limit.
 /// </summary>
+[Collection(nameof(ManagedMemorySensitive))] // some tests here read how much memory the whole process holds
 public class StringAndBoundaryLimitTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
