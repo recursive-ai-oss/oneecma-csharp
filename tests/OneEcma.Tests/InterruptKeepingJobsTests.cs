@@ -85,6 +85,31 @@ public sealed class InterruptKeepingJobsTests
         }
     }
 
+    // The request is found as the host function calls into script, so the function's own call leaves no event, only the counts of
+    // the cut, which a replay has to take before it looks for the mark of the kept jobs.
+    [Theory]
+    [InlineData(ExecutionMode.Fast, Then)]
+    [InlineData(ExecutionMode.Fast, Await)]
+    [InlineData(ExecutionMode.Friendly, Then)]
+    [InlineData(ExecutionMode.Friendly, Await)]
+    public void TheJobsAreKeptWhenTheRequestEndsACallAHostFunctionMakes(ExecutionMode mode, string source)
+    {
+        ScriptEngine engine = Make(mode, static e =>
+        {
+            JsValue noop = e.GetProperty(e.Global, "noop");
+            e.InterruptKeepingJobs();
+            e.Call(noop, default, [], Ct);
+        });
+        Assert.Throws<JsLimitException>(() => engine.Evaluate("var noop = () => {};" + source, "a.js", Ct));
+        engine.RunJobs(Ct);
+        Assert.Equal("b", Seen(engine));
+
+        foreach (bool trace in new[] { false, true })
+        {
+            Assert.Equal("b", Replay(engine, trace).Value.AsString);
+        }
+    }
+
     [Theory]
     [InlineData(ExecutionMode.Fast)]
     [InlineData(ExecutionMode.Friendly)]
