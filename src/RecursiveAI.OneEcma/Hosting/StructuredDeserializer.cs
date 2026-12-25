@@ -141,7 +141,12 @@ internal sealed class StructuredDeserializer
                 }
         }
 
-        if (++_depth > _opt.MaxDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (++_depth <= _opt.MaxDepth && !_agent.HasHostRoom())
+        {
+            throw StructuredSerializer.MakeError(StructuredSerializer.NoStackMessage(_depth), "while reading the serialized value", "clone on a thread with a larger stack, or lower EngineLimits.HostStackReserve");
+        }
+
+        if (_depth > _opt.MaxDepth)
         {
             throw StructuredSerializer.MakeError("Maximum structure depth exceeded: the data is nested more than " + _opt.MaxDepth.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " levels deep and could not be cloned.", "while reading the serialized value", "raise StructuredCloneOptions.MaxDepth if the data is trusted");
         }

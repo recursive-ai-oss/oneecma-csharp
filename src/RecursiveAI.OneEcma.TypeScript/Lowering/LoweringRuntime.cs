@@ -9,8 +9,6 @@ namespace RecursiveAI.OneEcma.TypeScript.Lowering;
 /// </summary>
 public static class LoweringRuntime
 {
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, Dictionary<string, List<JsValue>>> FieldInitializers = new();
-
     /// <summary>Defines the access guard and decorator functions lowered trees call, as globals of <paramref name="realm"/>.</summary>
     public static void Install(JsRealm realm)
     {
@@ -20,8 +18,9 @@ public static class LoweringRuntime
             Access(realm, a[0], a[1], a[2], a.Length > 3 ? (AccessMode)(int)a[3].AsNumber : AccessMode.Read);
             return a[1];
         });
-        Define(realm, LoweringHooks.DecoratedFieldName, 3, (_, a) => ApplyFieldInitializers(realm, a[0], a[1], a[2]));
-        Define(realm, LoweringHooks.DecorateName, 3, (_, a) => Decorate(realm, a[0], a[1], a[2]));
+        var initializers = new FieldInitializers(realm);
+        Define(realm, LoweringHooks.DecoratedFieldName, 3, (_, a) => ApplyFieldInitializers(realm, initializers, a[0], a[1], a[2]));
+        Define(realm, LoweringHooks.DecorateName, 3, (_, a) => Decorate(realm, initializers, a[0], a[1], a[2]));
     }
 
     private static void Define(JsRealm realm, string name, int length, HostFunction f) =>
@@ -133,7 +132,58 @@ public static class LoweringRuntime
 
     // ---------- decorators ----------
 
-    private static JsValue ApplyFieldInitializers(JsRealm realm, JsValue self, JsValue nameV, JsValue value)
+    // The field initializers of each decorated class, in a WeakMap that no script can reach. The class holds its entry, so they die
+    // with it, and classes whose initializers lead to further classes do not stall the .NET collector, as they would in a
+    // ConditionalWeakTable. Its functions are taken when the runtime is installed, so what script does to WeakMap changes nothing.
+    private sealed class FieldInitializers
+    {
+        private readonly JsRealm _realm;
+        private readonly JsValue _map;
+        private readonly JsValue _get;
+        private readonly JsValue _set;
+
+        internal FieldInitializers(JsRealm realm)
+        {
+            _realm = realm;
+            _map = realm.Construct(realm.Get(realm.Global, "WeakMap"));
+            _get = realm.Get(_map.AsObject!, "get");
+            _set = realm.Get(_map.AsObject!, "set");
+        }
+
+        // Under each field name, an array of the functions in the order they run.
+        internal List<JsValue>? Find(JsValue cls, string name)
+        {
+            if (_realm.Call(_get, _map, cls).AsObject is not { } names || _realm.Get(names, name).AsObject is not { } array)
+            {
+                return null;
+            }
+
+            int length = (int)_realm.ToNumber(_realm.Get(array, "length"));
+            var functions = new List<JsValue>(length);
+            for (int i = 0; i < length; i++)
+            {
+                // by name: a read by number would make the run unreplayable
+                functions.Add(_realm.Get(array, i.ToString(System.Globalization.NumberFormatInfo.InvariantInfo)));
+            }
+
+            return functions;
+        }
+
+        internal void Add(JsValue cls, string name, List<JsValue> functions)
+        {
+            if (_realm.Call(_get, _map, cls).AsObject is not { } names)
+            {
+                names = _realm.NewObject(null);
+                _realm.Call(_set, _map, cls, JsValue.FromObject(names));
+            }
+
+            var all = Find(cls, name) ?? [];
+            all.AddRange(functions);
+            _realm.DefineData(names, name, JsValue.FromObject(_realm.NewArray(all)));
+        }
+    }
+
+    private static JsValue ApplyFieldInitializers(JsRealm realm, FieldInitializers initializers, JsValue self, JsValue nameV, JsValue value)
     {
         if (self.AsObject is not { } o || !nameV.IsString)
         {
@@ -143,7 +193,7 @@ public static class LoweringRuntime
         string name = nameV.AsString;
         for (var p = realm.GetPrototypeOf(o); p is not null; p = realm.GetPrototypeOf(p))
         {
-            if (TryGetConstructor(realm, p, out var ctor) && ctor.AsObject is { } c && FieldInitializers.TryGetValue(c, out var reg) && reg.TryGetValue(name, out var fns))
+            if (TryGetConstructor(realm, p, out var ctor) && ctor.AsObject is not null && initializers.Find(ctor, name) is { } fns)
             {
                 foreach (var f in fns)
                 {
@@ -157,7 +207,7 @@ public static class LoweringRuntime
         return value;
     }
 
-    private static JsValue Decorate(JsRealm realm, JsValue cls, JsValue classDecs, JsValue specs)
+    private static JsValue Decorate(JsRealm realm, FieldInitializers initializers, JsValue cls, JsValue classDecs, JsValue specs)
     {
         var clsObj = cls.AsObject!;
         var metadata = JsValue.FromObject(realm.NewObject(null));
@@ -227,8 +277,7 @@ public static class LoweringRuntime
 
                 if (list.Count > 0 && key.IsString)
                 {
-                    var reg = FieldInitializers.GetOrCreateValue(clsObj);
-                    (reg.TryGetValue(key.AsString, out var ex) ? ex : reg[key.AsString] = []).AddRange(list);
+                    initializers.Add(cls, key.AsString, list);
                 }
 
                 continue;

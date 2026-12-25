@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 
@@ -132,7 +133,7 @@ public sealed class ScriptEngineOptions
 public sealed partial class ScriptEngine
 {
     /// <summary>The library version, as a constant so reading it needs no reflection.</summary>
-    public const string Version = "1.5.0";
+    public const string Version = "1.6.0";
 
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
@@ -590,6 +591,23 @@ public sealed partial class ScriptEngine
     /// <summary>The token of the latest entry call, so the replay that explains its failure stops when the host cancels.</summary>
     private CancellationToken _entryToken;
 
+    // A call into the engine from code the engine is running: what leaves it is thrown anew here (see Unwind).
+    private static T Reenter<T, TState>(TState state, Func<TState, T> body)
+    {
+        ExceptionDispatchInfo held;
+        try
+        {
+            return body(state);
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
+        }
+
+        held.Throw();
+        return default!;
+    }
+
     internal T Guard<T>(Func<T> body, CancellationToken token, Realm? realm = null) => Guard(body, static f => f(), token, realm);
 
     /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
@@ -608,14 +626,15 @@ public sealed partial class ScriptEngine
             // Re-entered from a host callback: the outer call owns the agent state, limits and error reporting.
             if (_agent.JobContextHook is null || !HostFlow.TryFind(_agent, out object? flowed))
             {
-                return body(state);
+                return Reenter(state, body);
             }
 
             using Agent.JobContextScope flow = _agent.EnterJobContext(flowed);
-            return body(state);
+            return Reenter(state, body);
         }
 
         _active++;
+        Agent.NoteStackEntry();
         _entryToken = token;
         Agent? old = Agent.Enter(_agent);
         _agent.SetCancellation(token);

@@ -187,6 +187,7 @@ public sealed class TextRegionScanner
 
     private void Read(char c, int at)
     {
+        DeepSource.Check();
         switch (_state)
         {
             case State.Code:

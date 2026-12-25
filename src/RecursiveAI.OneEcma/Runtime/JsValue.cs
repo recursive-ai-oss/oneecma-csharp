@@ -14,6 +14,9 @@ public sealed class JsSymbol
     /// <summary>The key a global registry (<c>Symbol.for</c>) used, or null.</summary>
     internal string? RegistryKey { get; set; }
 
+    /// <summary>A <see cref="KeyData"/> once the symbol is the key of a <c>WeakMap</c>.</summary>
+    internal object? WeakData;
+
     /// <inheritdoc/>
     public override string ToString() => "Symbol(" + Description + ")";
 }

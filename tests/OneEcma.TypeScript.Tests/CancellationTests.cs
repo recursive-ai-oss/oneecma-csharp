@@ -133,6 +133,76 @@ public class CancellationTests
         Assert.Equal(expected, Describe(shared, new ReplEnvironment(shared), Lazy));
     }
 
+    // a module and a cell whose types are worked out by the cells that come after them
+    private const string Imported = """
+        export type Tree<T> = { value: T; kids: Tree<T[]> | null };
+        export type Json = string | Json[] | { [key: string]: Json };
+        export type Deep<T> = { [K in keyof T]?: T[K] extends object ? Deep<T[K]> : T[K] };
+        export type Wrap<T> = T extends string ? { s: T; next: Wrap<[T]> | null } : { o: Wrap<`${number}`> | null };
+        export interface Chain<T> { head: T; tail?: Chain<Tree<T>>; }
+        export function grow(n: number) { const t: Tree<number> = { value: n, kids: null }; const w: Wrap<"a"> = { s: "a", next: null }; return { t, w, twice: () => [t, t] }; }
+        export class Store<T> { items: T[] = []; first(x: T) { const all = [x, ...this.items]; return { head: all[0], all } as const; } get size() { return this.items.length; } }
+        export const table = { a: (x: Chain<string>) => x.tail?.tail?.head, b: <U,>(u: U) => ({ u, again: [u] as Deep<U[]> }) };
+        """;
+
+    private const string Committed = """
+        import { Tree, Deep, Wrap, Chain, grow, Store, table } from './m';
+        type Pair<T> = T extends number ? { n: T; rest: Pair<`${T}`> | null } : { s: T; rest: Pair<[T]> | null };
+        type List<T> = { head: T; tail: List<{ of: T }> | null };
+        interface Later<T> { get(): List<T>; pair: Pair<T>; }
+        declare const later: Later<1>;
+        declare function make<T>(x: T): Later<T>;
+        const lazy = { use: () => grow(1).twice() };
+        """;
+
+    private const string Using = """
+        const g = grow(2);
+        const a: string = g.t;
+        const b: string = g.twice();
+        const c: number = new Store<Tree<string>>().first({ value: "", kids: null });
+        const d: number = table.a(null!);
+        const e: number = table.b(g.w);
+        const f: number = later.get().tail!.tail;
+        const h: number = later.pair.rest!.rest;
+        const i: string = make(g).pair;
+        const j: number = lazy.use();
+        declare const k: Deep<Wrap<"b">>; const l: number = k;
+        declare const m: Chain<boolean>; const n: number = m.tail!.tail!.head;
+        """;
+
+    private static ReplEnvironment AfterEarlierCells(TypeUniverse universe)
+    {
+        var repl = new ReplEnvironment(universe, new InMemoryModuleSources(new Dictionary<string, string> { ["m.ts"] = Imported }));
+        var first = repl.CheckCell(Committed, "first.ts", TestContext.Current.CancellationToken);
+        Assert.True(first.Success, string.Join("\n", first.Diagnostics));
+        repl.Commit(first);
+        return repl;
+    }
+
+    [Fact]
+    public void A_check_cancelled_anywhere_leaves_what_earlier_cells_declared_whole()
+    {
+        var universe = new TypeUniverse();
+        var expected = Describe(universe, AfterEarlierCells(universe), Using);
+        Assert.Contains("TS2322", expected, StringComparison.Ordinal);
+
+        int points = 0;
+        for (int at = 1; ; at += 1 + at / 200)
+        {
+            var repl = AfterEarlierCells(universe);
+            if (!CancelledAt(universe, repl, Using, at))
+            {
+                break;
+            }
+
+            points++;
+            var after = Describe(universe, repl, Using);
+            Assert.True(expected == after, $"cancelled at {at}:\n{after}\n--- expected:\n{expected}");
+        }
+
+        Assert.True(points > 50, $"only {points} points");
+    }
+
     [Fact]
     public void Cancelling_after_every_point_of_a_first_check_is_harmless()
     {

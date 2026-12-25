@@ -390,14 +390,12 @@ internal static partial class Builtins
     /// <summary>CanBeHeldWeakly (9.12): objects and symbols that are not in the global registry.</summary>
     internal static bool CanBeHeldWeakly(JsValue v) => v.Ref is JsObject || (v.Ref is JsSymbol s && s.RegistryKey is null);
 
-    private sealed class WeakValue
-    {
-        internal JsValue Value;
-    }
+    // A WeakSet entry has no value, so its table's entries cannot chain (see WeakMapTable).
+    private sealed class WeakValue;
 
     private sealed class JsWeakMap : JsObject
     {
-        internal readonly WeakKeyTable<WeakValue> Table = new();
+        internal readonly WeakMapTable Table = new();
 
         internal JsWeakMap(JsObject? proto)
             : base(proto)
@@ -448,7 +446,7 @@ internal static partial class Builtins
         r.Method(proto, "get", 1, (t, a, nt) =>
         {
             JsWeakMap m = This(t, "WeakMap.prototype.get");
-            return CanBeHeldWeakly(A(a, 0)) && m.Table.TryGetValue(A(a, 0).Ref!, out WeakValue? v) ? v.Value : default;
+            return CanBeHeldWeakly(A(a, 0)) && m.Table.TryGetValue(A(a, 0).Ref!, out JsValue v) ? v : default;
         });
         r.Method(proto, "set", 2, (t, a, nt) =>
         {
@@ -459,7 +457,7 @@ internal static partial class Builtins
             }
 
             m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
-            m.Table.AddOrUpdate(A(a, 0).Ref!, new WeakValue { Value = A(a, 1) });
+            m.Table.Set(A(a, 0).Ref!, A(a, 1));
             return t;
         });
         r.Method(proto, "has", 1, (t, a, nt) =>
@@ -477,13 +475,13 @@ internal static partial class Builtins
                 throw Errors.Type("Invalid value used as weak map key");
             }
 
-            if (m.Table.TryGetValue(A(a, 0).Ref!, out WeakValue? v))
+            if (m.Table.TryGetValue(A(a, 0).Ref!, out JsValue v))
             {
-                return v.Value;
+                return v;
             }
 
             m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
-            m.Table.Add(A(a, 0).Ref!, new WeakValue { Value = A(a, 1) });
+            m.Table.Set(A(a, 0).Ref!, A(a, 1));
             return A(a, 1);
         });
         r.Method(proto, "getOrInsertComputed", 2, (t, a, nt) =>
@@ -499,14 +497,14 @@ internal static partial class Builtins
                 throw Errors.Type(ValueText(A(a, 1)) + " is not a function");
             }
 
-            if (m.Table.TryGetValue(A(a, 0).Ref!, out WeakValue? v))
+            if (m.Table.TryGetValue(A(a, 0).Ref!, out JsValue v))
             {
-                return v.Value;
+                return v;
             }
 
             JsValue value = Ops.Call(A(a, 1), default, [A(a, 0)]);
             m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
-            m.Table.AddOrUpdate(A(a, 0).Ref!, new WeakValue { Value = value });
+            m.Table.Set(A(a, 0).Ref!, value);
             return value;
         });
         proto.DefineDirect(new PropertyKey(WellKnown.ToStringTag), Ops.Str("WeakMap"), PropFlags.Configurable);

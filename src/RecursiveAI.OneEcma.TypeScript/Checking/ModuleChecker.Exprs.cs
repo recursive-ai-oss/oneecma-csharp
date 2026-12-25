@@ -24,7 +24,7 @@ internal sealed partial class ModuleChecker
 
     internal TypeSymbol CheckExpr(Expression e, TypeSymbol? ctxType)
     {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        DeepSource.Check();
         CheckCancellation.Poll();
         TypeSymbol t = e switch
         {
@@ -1329,6 +1329,7 @@ internal sealed partial class ModuleChecker
 
     private bool ReportExcess(TypeSymbol fresh, TypeSymbol target)
     {
+        DeepSource.Check();
         var constituents = Store.Constituents(target).Where(x => x.Kind is TypeKind.Object or TypeKind.Interface or TypeKind.Class or TypeKind.Intersection or TypeKind.Tuple or TypeKind.Mapped).ToList();
         if (constituents.Count == 0 || Store.Constituents(target).Any(x => x.Kind is TypeKind.Any or TypeKind.Unknown or TypeKind.NonPrimitive or TypeKind.TypeParameter))
         {

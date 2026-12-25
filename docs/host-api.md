@@ -616,6 +616,69 @@ An engine runs one call at a time, on whichever thread entered it. A host that w
 - **Recording.** Each engine records its own log. A message delivered to a worker is logged as data: `JsRealm.Deserialize` remembers the bytes of the value it built, and when the host passes that value to a script callback the log holds the bytes (callback value kind 3, see [record-log.md](record-log.md)), so the worker replays alone without the sender. Pass each delivered message to one callback. An engine that shared a `SharedArrayBuffer` with another live agent (sent one, or received one) is marked not replayable, with the reason named.
 - **Structured clone.** `ScriptEngine.Serialize`, `Deserialize`, `Clone` and `JsRealm.Deserialize`, with `StructuredCloneOptions` (transfer list, host hook, `AllowSharedMemory`, `MaxDepth`) and `IStructuredCloneHost` for platform objects; see [structured-clone.md](structured-clone.md).
 
+## Exceptions that pass through your functions
+
+A run can end while script and .NET functions are nested in each other: at a limit, a cancellation, `Terminate` or `Interrupt`, or with an
+exception nobody catches. A function of yours may catch what passes and throw it again. .NET keeps the dispatch of an exception on the
+stack below every `catch` block that rethrows, so a chain of such blocks would use far more stack than the calls did.
+
+So every call from .NET into the engine, and every .NET function reached from script, catches what is on its way out and throws the same
+exception again from there. Each handler of yours then starts a few frames above the engine, however deep the throw started. The
+exception object and its type are kept. Its .NET stack trace keeps the frames from the throw to the first of these points and those from
+the last one outwards, joined by an "End of stack trace from previous location" line. **The frames between are lost**: keeping them would
+make leaving a deep recursion cost time and memory that grow with the square of its depth. An exception that you throw a second time
+(`throw e`) gets a new trace.
+
+What this does not cover:
+
+- Handlers in your own recursion, with no call into the engine between them, still add up: a function that walks a deep structure and
+  rethrows at every step needs stack for that as any .NET code does.
+- A handler and the logging it does run on the stack left where it is entered. The figures under "Stack for host functions" are about
+  host code that script reaches, not about `catch` blocks that run while an exception unwinds, though those start with the dispatch of one
+  exception below them and no more.
+
+## Stack for host functions
+
+Script decides how deeply it recurses before it calls into .NET, and a stack overflow ends a .NET process. So the engine keeps a reserve
+free: host functions, accessors, constructors, platform members, guards and `IJsHost` members reached from script start with at least
+the stack below, however script got there. Script that would leave less gets `RangeError: Maximum call stack size exceeded` (through
+built-ins and other calls from .NET back into script), or continues in the interpreter, which uses no host stack (calls between script
+functions).
+
+| Stack of the thread | Free at a host call, default limits |
+|---|---|
+| 256 KiB | 64 KiB |
+| 512 KiB | 192 KiB |
+| 1 MiB | 400 KiB |
+| 1.5 MiB | 512 KiB |
+| 2 MiB and more | 1 MiB |
+
+Threads between two rows have at least the figure of the smaller one.
+
+**A .NET function that needs more stack than this can still overflow it and end the process.** The engine cannot know beforehand what a
+.NET method will use. Either set `EngineLimits.HostStackReserve` or run that work on a thread of its own with a large stack.
+
+`HostStackReserve` is the number of bytes to keep free. Left unset (`null`), it gives the table above. A value that is set is kept on any
+thread large enough: a thread gives at most half of its stack to a value up to 512 KiB, and all but 256 KiB to a larger one, so that
+script keeps a share and a host function can always be called from code that has not recursed. For a function that needs 1 MiB on a
+thread of 1.5 MiB, set 1.25 MiB. A larger reserve leaves script less depth through built-ins.
+
+The guarantee rests on the following.
+
+- The size of a thread is what lies below the highest point at which the host has entered an engine on it, and the host enters with the
+  reserve and 128 KiB free.
+- A legacy platform handler may answer by reading another platform object through the engine, so that script, by choosing the objects,
+  chooses how deep that goes. The reserve is checked before every handler call: where it is no longer free, script gets the `RangeError`,
+  and the run's record log is marked not replayable. The handler's flags (`SupportsNamed`, `HasNamedSetter` and the others) are not calls
+  of this kind: they are read once, when the interface is defined.
+- `IJsHost.PromiseRejectionTracker` is checked the same way when it is called from inside itself: a tracker that rejects a further promise
+  from what it reads in the reason is called again for that one. Where the reserve is no longer free, that call is not made and the
+  `RangeError` is thrown into the rejecting call instead. The host is not told of that rejection; it stays unhandled, and is reported at
+  the end of the entry call where the engine reports unhandled rejections. A tracker that does not call into the engine is told of every
+  rejection.
+- It covers the stack at the moment .NET code is reached, not what that code then does. A host function that recurses by itself, over a
+  deeply nested value for example, is on its own. When it calls back into script, what is free is checked again there.
+
 ## Platform objects
 
 A Web IDL binding generator (a DOM, a worker global scope) targets this layer instead of `[JsExport]`. It builds, per realm, the objects

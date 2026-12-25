@@ -222,6 +222,8 @@ internal sealed partial class TypeStore
         bool unknown = false, any = false, error = false;
         void Add(TypeSymbol t)
         {
+            DeepSource.Check();
+            CheckCancellation.Poll();
             switch (t.Kind)
             {
                 case TypeKind.Union when t.IsUnfilled: flat.Add(t); return;
@@ -290,6 +292,7 @@ internal sealed partial class TypeStore
         string key = "u:" + string.Join(",", members.Select(m => m.Id));
         if (!_intern.TryGetValue(key, out var u))
         {
+            CountListed(members.Count);
             u = new TypeSymbol(this, _nextId++, TypeKind.Union) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
             _intern[key] = u;
         }
@@ -311,6 +314,9 @@ internal sealed partial class TypeStore
         var members = new List<TypeSymbol>();
         void Add(TypeSymbol t)
         {
+            DeepSource.Check();
+            CheckCancellation.Poll();
+            RefuseUnfinished(t);
             if (t.Kind == TypeKind.Intersection)
             {
                 foreach (var m in t.Types) { Add(m); }
@@ -367,7 +373,7 @@ internal sealed partial class TypeStore
         }
 
         // distribute over unions: (A | B) & C = (A & C) | (B & C)
-        var un = members.FirstOrDefault(m => m.Kind == TypeKind.Union);
+        var un = members.FirstOrDefault(m => m.Kind == TypeKind.Union && !m.IsUnfilled);
         if (un is not null)
         {
             var rest = members.Where(m => !ReferenceEquals(m, un)).ToList();
@@ -377,6 +383,7 @@ internal sealed partial class TypeStore
         string key = "i:" + string.Join(",", members.Select(m => m.Id));
         if (!_intern.TryGetValue(key, out var r))
         {
+            CountListed(members.Count);
             r = new TypeSymbol(this, _nextId++, TypeKind.Intersection) { Types = members, IsGeneric = members.Any(m => m.IsGeneric) };
             _intern[key] = r;
         }
@@ -387,8 +394,15 @@ internal sealed partial class TypeStore
     /// <summary>The intersection of the types, normalized.</summary>
     public TypeSymbol Intersection(params TypeSymbol[] types) => Intersection((IEnumerable<TypeSymbol>)types);
 
+    private static TypeSymbol Polled(TypeSymbol t)
+    {
+        DeepSource.Check();
+        CheckCancellation.Poll();
+        return t;
+    }
+
     /// <summary>The members of a union or enum, or the type itself.</summary>
-    public IReadOnlyList<TypeSymbol> Constituents(TypeSymbol t) => t.Kind switch
+    public IReadOnlyList<TypeSymbol> Constituents(TypeSymbol t) => Polled(t).Kind switch
     {
         TypeKind.Union => t.Types.SelectMany(Constituents).ToList(),
         TypeKind.Enum when t.Types.Count > 0 => t.Types,
@@ -412,6 +426,7 @@ internal sealed partial class TypeStore
         string key = "t:" + (isReadonly ? "r" : "") + string.Join(",", elements.Select((e, i) => e.Id + (infos[i].IsVariadic ? "^" : "") + (infos[i].IsOptional ? "?" : "") + (infos[i].IsRest ? "*" : "") + (infos[i].Name is { } n ? "@" + n : "")));
         if (!_intern.TryGetValue(key, out var t))
         {
+            CountListed(elements.Count);
             t = new TypeSymbol(this, _nextId++, TypeKind.Tuple) { Types = elements, TupleElements = infos, IsReadonlyTuple = isReadonly, IsGeneric = elements.Any(e => e.IsGeneric) };
             _intern[key] = t;
         }
@@ -576,7 +591,9 @@ internal sealed partial class TypeStore
     /// <summary><c>keyof T</c>.</summary>
     public TypeSymbol KeyOf(TypeSymbol operand)
     {
-        var ev = EvaluateKeyOf(operand);
+        DeepSource.Check();
+        RefuseUnfinished(operand);
+        var ev = operand.IsUnfilled ? null : EvaluateKeyOf(operand);
         if (ev is not null)
         {
             return ev;
@@ -590,6 +607,17 @@ internal sealed partial class TypeStore
         }
 
         return t;
+    }
+
+    // A stand-in still being filled reads as a union with no members. Its members are asked for only by a type that needs them to
+    // be what it is, and taking them as they stand would silently make it `never`. A generic one is kept as written instead, and
+    // instantiated with the rest later: that is how correct recursive types name themselves while their body is read.
+    private static void RefuseUnfinished(TypeSymbol t)
+    {
+        if (t.IsUnfilled && !t.IsGeneric)
+        {
+            throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
+        }
     }
 
     /// <summary><c>T[K]</c>.</summary>
@@ -734,6 +762,9 @@ internal sealed partial class TypeStore
         return res;
     }
 
+    private const int BaseNestingLimit = 250;
+    private int _baseNesting;
+
     /// <summary>Own and inherited members of an object-like type, own first.</summary>
     internal static IReadOnlyDictionary<string, MemberSymbol> AllMembers(TypeSymbol t)
     {
@@ -752,14 +783,28 @@ internal sealed partial class TypeStore
 
         var dict = new Dictionary<string, MemberSymbol>();
         t.AllMembersCache = dict; // guards against cycles in malformed hierarchies
+        // `interface I<T> extends I<T[]>`: each base is a new type, which has a base of its own
+        bool instance = t.Target is not null;
+        if (instance && t.Store._baseNesting >= BaseNestingLimit)
+        {
+            t.AllMembersCache = null;
+            throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
+        }
+
+        t.Store._baseNesting += instance ? 1 : 0;
+        bool collected = false;
         try
         {
             CollectMembers(t, dict);
+            collected = true;
         }
-        catch
+        finally
         {
-            t.AllMembersCache = null; // half a list must not pass for the whole one
-            throw;
+            t.Store._baseNesting -= instance ? 1 : 0;
+            if (!collected)
+            {
+                t.AllMembersCache = null; // half a list must not pass for the whole one
+            }
         }
 
         t.MembersBuilt();
@@ -876,18 +921,94 @@ internal sealed partial class TypeStore
     // Instantiating can unfold without end (`type N<T> = N<T[]>[]`) or multiply without end; both end in a diagnostic.
     private const int InstantiationDepthLimit = 500;
     private const int InstantiationCountLimit = 500_000;
+    private const int InstantiationsPerCheckLimit = 5_000_000;
+    private long _instTotal;
 
     /// <summary>Most types one check may create before it is stopped, which bounds its memory.</summary>
     private const int TypesPerCheckLimit = 800_000;
 
+    // The count of types does not bound memory by itself: an instance of an alias is kept in its cache under a name, and a union,
+    // intersection or tuple holds a list as long as it is wide. Source that unfolds without end grows in one or both of these
+    // far beyond what real programs reach, so each has a fixed count of its own.
+    private const int AliasInstancesPerCheckLimit = 60_000;
+    private const int ListedPerCheckLimit = 2_000_000;
+
+    private int _aliasInstances;
+    private long _listed;
     private int _instDepth;
     private int _instCount;
     private int _checkStart = 1;
 
-    internal void BeginCheck() => _checkStart = _nextId;
+    // aliases resolved while another alias is being resolved, see ModuleChecker.AliasBody
+    internal List<Checking.AliasInfo> CompletedAliases { get; } = [];
+
+    internal int AliasBodyNesting { get; set; }
+
+    // a limit left types that stand for errors among the instances made since the last check began
+    internal bool LimitHit { get; set; }
+
+    /// <summary>
+    /// A check was cancelled: as after a limit, what it related and instantiated may rest on a type that was only half there,
+    /// so none of it is kept for the next check.
+    /// </summary>
+    internal void Abandon()
+    {
+        ForgetRelations();
+        LimitHit = true;
+    }
+
+    internal void BeginCheck()
+    {
+        (_checkStart, _instTotal, _aliasInstances, _listed) = (_nextId, 0, 0, 0);
+
+        // how far a type gets depends on where it was asked from: what a limit touched is worked out afresh
+        if (LimitHit)
+        {
+            foreach (var (cache, key) in AddedInstances)
+            {
+                cache.Remove(key);
+            }
+
+            LimitHit = false;
+        }
+
+        AddedInstances.Clear();
+    }
 
     /// <summary>How many types this store has made. It measures work the same way on every machine, which is what tests of cost need.</summary>
     internal int TypesCreated => _nextId;
+
+    /// <summary>
+    /// Every instantiation passes here, of a type (<see cref="Substitute"/>) or of an alias, whether asked for by the checker or
+    /// by a part of a type that is built when first read. It is where a cancelled check stops and where one that unfolds or
+    /// multiplies without end is refused, however much stack the thread has.
+    /// </summary>
+    internal void CountInstantiation(bool tooDeep)
+    {
+        DeepSource.Check();
+        CheckCancellation.PollInstantiation();
+        if (_instDepth == 0 && InstanceNesting == 0)
+        {
+            _instCount = 0;
+        }
+
+        if (tooDeep || ++_instCount > InstantiationCountLimit || ++_instTotal > InstantiationsPerCheckLimit || _nextId - _checkStart > TypesPerCheckLimit
+            || _aliasInstances > AliasInstancesPerCheckLimit || _listed > ListedPerCheckLimit)
+        {
+            throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
+        }
+    }
+
+    internal void CountAliasInstance() => _aliasInstances++;
+
+    // only what instantiation makes: narrowing a wide union in ordinary code makes long lists too, and is bounded by the source
+    private void CountListed(int length)
+    {
+        if (_instDepth > 0 || InstanceNesting > 0)
+        {
+            _listed += length;
+        }
+    }
 
     internal TypeSymbol Substitute(TypeSymbol t, TypeMapper m)
     {
@@ -903,16 +1024,7 @@ internal sealed partial class TypeStore
             return done;
         }
 
-        if (_instDepth == 0)
-        {
-            _instCount = 0;
-        }
-
-        if (_instDepth >= InstantiationDepthLimit || ++_instCount > InstantiationCountLimit || _nextId - _checkStart > TypesPerCheckLimit)
-        {
-            throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
-        }
-
+        CountInstantiation(_instDepth >= InstantiationDepthLimit);
         _instDepth++;
         try
         {
@@ -1143,6 +1255,7 @@ internal sealed partial class TypeStore
 
     private TypeSymbol? EvaluateKeyOf(TypeSymbol t)
     {
+        DeepSource.Check();
         if (t.Kind == TypeKind.Mapped && t.Mapped is { } mi)
         {
             return mi.NameType is null ? mi.Constraint : null; // keyof { [P in K]: X } is K
@@ -1345,6 +1458,7 @@ internal sealed partial class TypeStore
     private TypeSymbol? EvaluateConditional(TypeSymbol check, TypeSymbol ext, bool distributive, IReadOnlyList<TypeSymbol> infer,
         Func<TypeSymbol, TypeMapper?, TypeSymbol> whenTrue, Func<TypeSymbol> whenFalse)
     {
+        DeepSource.Check();
         if (check.Kind == TypeKind.Never && distributive)
         {
             return Never;
@@ -1483,6 +1597,7 @@ internal sealed partial class TypeStore
         var numberKeys = new List<TypeSymbol>();
         bool AddName(TypeSymbol name, TypeSymbol key)
         {
+            DeepSource.Check();
             switch (name.Kind)
             {
                 case TypeKind.StringLiteral or TypeKind.NumberLiteral or TypeKind.EnumMember:
@@ -1638,10 +1753,34 @@ internal sealed partial class TypeStore
         return t;
     }
 
+    // type parameters whose constraints name each other through a union lead back here for ever
+    private const int PropertyNestingLimit = 100;
+
+    private int _propertyNesting;
+
     /// <summary>Property of a type (own, inherited, via apparent type, or union/intersection combination); no access checks.</summary>
     public MemberSymbol? FindProperty(TypeSymbol t, string name)
     {
         DeepSource.Check();
+        // giving up on one branch is not enough: with several constraints at each step the branches double at every level
+        if (_propertyNesting >= PropertyNestingLimit)
+        {
+            throw new TypeLimitException("TS2589", "Type instantiation is excessively deep and possibly infinite.");
+        }
+
+        _propertyNesting++;
+        try
+        {
+            return FindPropertyCore(t, name);
+        }
+        finally
+        {
+            _propertyNesting--;
+        }
+    }
+
+    private MemberSymbol? FindPropertyCore(TypeSymbol t, string name)
+    {
         switch (t.Kind)
         {
             case TypeKind.Union:

@@ -70,7 +70,26 @@ public class JsObject
     internal Shape Shape;
     internal JsValue[] Slots;
     internal bool Extensible = true;
-    internal Shape? ChildRoot;
+
+    /// <summary>The root shape of the objects that have this one as prototype. It shares a field with <see cref="WeakData"/>, so objects do not grow.</summary>
+    internal Shape? ChildRoot
+    {
+        get => WeakData as Shape ?? (WeakData as KeyData)?.ChildRoot;
+        set
+        {
+            if (WeakData is KeyData data)
+            {
+                data.ChildRoot = value;
+            }
+            else
+            {
+                WeakData = value;
+            }
+        }
+    }
+
+    /// <summary>Null, the <see cref="ChildRoot"/>, or a <see cref="KeyData"/> once the object is the key of a <c>WeakMap</c>.</summary>
+    internal object? WeakData;
 
     /// <summary>One more than the number the record log gave this object when it first crossed to .NET, or 0. The recording engine owns it (an object lives in one agent); it holds no reference, so numbering never keeps an object alive.</summary>
     internal int RecordId;

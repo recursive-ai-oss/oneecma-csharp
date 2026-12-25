@@ -16,8 +16,6 @@
     <NoWarn>$(NoWarn);OETS_SYNTAX</NoWarn>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>$(PackageTags);typescript;type-checker</PackageTags>
-    <!-- Nothing has been published under this id yet, so there is no earlier API to compare with. Set a baseline with the first release. -->
-    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OneEcma.TypeScript.Tests" />
