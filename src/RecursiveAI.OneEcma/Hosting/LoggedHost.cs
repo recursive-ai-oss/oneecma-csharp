@@ -185,7 +185,7 @@ internal sealed class Recorder
     /// <summary>A platform member was ended by its stop token; a replay does not run it, so the host state it rebuilds is behind.</summary>
     internal bool LiveStopped;
 
-    /// <summary>The calls the run ended at because a stop token had fired; what their tasks produce is not logged.</summary>
+    /// <summary>The calls the run ended at, by a stop token or a limit, without an event of the call; what their tasks produce is not logged.</summary>
     internal HashSet<long>? StoppedCalls;
 
     /// <summary>Depth of host functions that run again in a replay; while above zero the host's calls into the engine are matched with the log.</summary>
