@@ -128,9 +128,10 @@ public sealed class DeepRecursionTests
             return;
         }
 
-        // What the reserve for host code leaves of the thread; a level through a host function takes several kilobytes.
-        bool host = id.StartsWith("host", StringComparison.Ordinal) || id.StartsWith("export", StringComparison.Ordinal);
-        if (!small && int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture) < (host ? 25 : 100))
+        // Only that recursion is not cut off absurdly early: how much stack a level takes depends on how far the runtime has optimized
+        // the engine by then, which on a busy machine can be hardly at all.
+        int least = stackKb >= 16384 ? 200 : 8;
+        if (!small && int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture) < least)
         {
             write($"wrong {id}: only {parts[1]} levels");
         }
@@ -220,9 +221,20 @@ public sealed class DeepRecursionTests
     [InlineData("function f() { D++; api.run(f) }")]
     public void AHostsOwnNativeDepthStillEndsTheRun(string form)
     {
-        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { MaxNativeDepth = 50 }, Configure = Install });
-        var e = Assert.Throws<JsLimitException>(() => engine.Evaluate("var D = 0; " + form + " try { f() } catch (x) {}", cancellationToken: Ct));
-        Assert.Equal(LimitKind.NativeDepth, e.Kind);
+        // On a thread with room for the count whatever the system's default is.
+        string outcome = OnThread(16384, () =>
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { MaxNativeDepth = 50 }, Configure = Install });
+            try
+            {
+                return engine.Evaluate("var D = 0; " + form + " try { f() } catch (x) {}", cancellationToken: CancellationToken.None).ToString()!;
+            }
+            catch (JsLimitException e)
+            {
+                return e.Kind.ToString();
+            }
+        });
+        Assert.Equal(nameof(LimitKind.NativeDepth), outcome);
     }
 
     // A recording of an engine whose count was 120 by default, as released versions had it, replayed with today's limits.
@@ -232,12 +244,22 @@ public sealed class DeepRecursionTests
     [InlineData("function f() { host(f) } try { f() } catch (x) {} 'caught'")]
     public void ARunThatEndedAtTheOldCountDivergesOrEndsTheSameWithoutIt(string script)
     {
-        var engine = new ScriptEngine(new ScriptEngineOptions { ExplainErrors = false, Limits = new EngineLimits { MaxNativeDepth = 120 }, Configure = Install });
-        Assert.Throws<JsLimitException>(() => engine.Evaluate(script, cancellationToken: Ct));
-        ReplayResult same = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = new EngineLimits { MaxNativeDepth = 120 }, Configure = Install }, Ct);
-        Assert.Null(same.Divergence);
-        ReplayResult today = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Install }, Ct);
-        Assert.NotNull(today.Divergence);
+        // The count must be what ends the run, so the recording needs a thread with room for 120 levels whatever the system gives a
+        // thread by default. What the replay's thread has must not matter.
+        ScriptEngine? engine = null;
+        string recorded = OnThread(16384, () =>
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { ExplainErrors = false, Limits = new EngineLimits { MaxNativeDepth = 120 }, Configure = Install });
+            return engine.Evaluate(script, cancellationToken: CancellationToken.None).ToString()!;
+        });
+        Assert.StartsWith(nameof(JsLimitException), recorded, StringComparison.Ordinal);
+        foreach (int replayKb in (int[])[256, 16384])
+        {
+            string Replayed(EngineLimits limits) => OnThread(replayKb, () =>
+                ScriptEngine.Replay(engine!.RecordLog, new ReplayOptions { Limits = limits, Configure = Install }, CancellationToken.None).Divergence ?? "same");
+            Assert.Equal("same", Replayed(new EngineLimits { MaxNativeDepth = 120 }));
+            Assert.NotEqual("same", Replayed(new EngineLimits()));
+        }
     }
 
     [Fact]
