@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-26
+
 In short:
 
 - Recursion through .NET code goes as deep as the thread's stack allows and ends in a `RangeError` script can catch, no longer in an
@@ -519,7 +521,8 @@ First release. OneEcma is an interpreter for .NET implementing ECMA-262 / ECMASc
 - **Command line:** `oneecma run`, `check` (every syntax and early error, optional `--repair`) and `repl`, with `--format json`, `--compact` and `--locals`.
 - **Packages:** `RecursiveAI.OneEcma` (the engine, Intl included, no dependencies beyond the .NET base class library), `RecursiveAI.OneEcma.Generators` (analyzer-only) and `RecursiveAI.OneEcma.Cli` (the `oneecma` dotnet tool). NativeAOT binaries of `oneecma` for win-x64, linux-x64, linux-arm64 and osx-arm64 are attached to the GitHub release.
 
-[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/recursive-ai-oss/oneecma-csharp/compare/v1.3.0...v1.4.0
