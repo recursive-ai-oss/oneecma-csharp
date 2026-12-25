@@ -1,16 +1,16 @@
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>
-/// A function that only reads its arguments object, or passes it to <c>apply</c>, makes the object on demand. Both execution modes must
-/// answer alike; friendly mode always makes the object.
+/// A function makes its arguments object only when it asks for more than a length, an element or <c>apply</c>. Both execution modes and
+/// compiled code must answer alike; friendly mode always makes the object on entry.
 /// </summary>
 public class ArgumentsOnDemandTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static string Eval(string source, ExecutionMode mode)
+    private static string Eval(string source, ExecutionMode mode, int compileAfter = 0)
     {
-        var e = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
+        var e = new ScriptEngine(new ScriptEngineOptions { Mode = mode, CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
         return e.ToDisplayString(e.Evaluate(source, "t.js", Ct));
     }
 
@@ -36,10 +36,64 @@ public class ArgumentsOnDemandTests
     [InlineData("function f() { return arguments[0](); } f(function () { return this.length; })", "1")]
     [InlineData("function f() { [arguments[0]] = ['d']; ({ a: arguments[1] } = { a: 'e' }); for (arguments[2] of ['g']) {} delete arguments[3]; arguments[4]++; return [].slice.call(arguments).join(); } f(1, 2, 3, 4, 5)", "d,e,g,,6")]
     [InlineData("function count() { return arguments.length; } function f() { return count.apply(null, arguments); } var s = 0; for (var i = 0; i < 100; i++) s += f(1, 2, 3) + f(); s", "300")]
+    // The object made after entry: parameters written before are seen through the mapping, and writes go both ways.
+    [InlineData("function f(a, b) { a = 'A'; var x = arguments; x[1] = 'B'; var seen = [x[0], b]; a = 'A2'; b = 'B2'; return seen.concat(x[0], x[1], arguments[0], arguments === x).join(); } f(1, 2)", "A,B,A2,B2,A2,true")]
+    [InlineData("function f(a, b) { 'use strict'; a = 'A'; var x = arguments; x[1] = 'B'; return [x[0], b, x[1], x === arguments].join(); } f(1, 2)", "1,2,B,true")]
+    [InlineData("function f(a, b) { a = 'A'; var x = arguments; b = 'B'; return [x[0], x[1], x.length, b].join(); } f(1)", "A,,1,B")]
+    [InlineData("function f() { return arguments; } var x = f(1, 2), y = f(3); [x.length, x[0], x[1], y.length, y[0], x === y, Object.prototype.toString.call(x)].join()", "2,1,2,1,3,false,[object Arguments]")]
+    [InlineData("function f(a) { var x = arguments; return function () { x[0]++; return a + x[0]; }; } var g = f(1); g(); g()", "6")]
+    [InlineData("function f(a) { var g = function () { return a; }; var x = arguments; x[0] = 'new'; return g; } f('old')()", "new")]
+    [InlineData("function f(a) { return () => [arguments[0], a, arguments.length].join(); } f(7)()", "7,7,1")]
+    [InlineData("function f(a) { return eval('arguments[0] = 2; a'); } f(1)", "2")]
+    [InlineData("function f(a) { delete arguments[0]; a = 'A'; return [arguments[0], 0 in arguments, arguments.length].join(); } f(1)", ",false,1")]
+    [InlineData("function f(a) { arguments[2] = 'c'; arguments.length = 3; return [a, arguments.length, Array.prototype.join.call(arguments, '')].join(); } f('a', 'b')", "a,3,abc")]
+    [InlineData("function f(a) { Object.defineProperty(arguments, 0, { value: 'd', writable: false }); a = 'A'; return [a, arguments[0]].join(); } f(1)", "A,d")]
+    [InlineData("function f() { var s = ''; for (var v of arguments) s += v; var [p, q] = arguments; return [s, [...arguments].length, p + q, Math.max(...arguments)].join(); } f(1, 2, 3)", "123,3,3,3")]
+    [InlineData("function f() { return [arguments.callee === f, typeof arguments, Object.keys(arguments).join(''), JSON.stringify(arguments)].join(); } f(4)", "true,object,0,{\"0\":4}")]
+    [InlineData("function f() { 'use strict'; try { return arguments.callee; } catch (e) { return e.constructor.name; } } f()", "TypeError")]
+    [InlineData("function f() { return arguments.length > 2 && [].slice.call(arguments, 2).join(); } [f(1), f(1, 2), f(1, 2, 3, 4)].join(';')", "false;false;3,4")]
+    [InlineData("function f(a) { var n = arguments.length; arguments = 'other'; return [n, arguments, arguments.length, arguments[0], a].join(); } f(1)", "1,other,5,o,1")]
+    [InlineData("function f() { var x = arguments[0]; return [x, arguments?.length, arguments?.[1], arguments.length.toString()].join(); } f(1, 2)", "1,2,2,2")]
+    [InlineData("function f(a) { var o = [arguments[(arguments[0] = 'k', 0)], arguments[(arguments, 0)], a]; return o.join(); } f(1)", "k,k,k")]
+    [InlineData("function g() { return [].slice.call(arguments).join(''); } function f(a) { var x = arguments; a = 9; return g.apply(null, arguments) + g.apply(x, x) + g.apply(arguments, arguments); } f(1, 2)", "929292")]
+    [InlineData("var kept = []; function f(n) { if (n > 0) f(n - 1); kept.push(arguments); return arguments.length; } f(3, 'x'); kept.map(function (k) { return k[0] + ':' + k[1]; }).join()", "0:undefined,1:undefined,2:undefined,3:x")]
+    [InlineData("[[1, 2]].map(function () { var s = arguments; [9].map(function () { return arguments; }); return s[0] + ':' + s[1] + ':' + s.length; }).join()", "1,2:0:3")]
     public void BothModesAgree(string source, string expected)
     {
         Assert.Equal(expected, Eval(source, ExecutionMode.Fast));
         Assert.Equal(expected, Eval(source, ExecutionMode.Friendly));
+        Assert.Equal(expected, Eval(source, ExecutionMode.Fast, compileAfter: 1));
+    }
+
+    // The object is billed on entry whether or not it is ever made, so every budget ends all three runs at the same place.
+    [Fact]
+    public void EveryModeBillsAlike()
+    {
+        const string Source = "var kept = []; function f(a) { if (arguments.length > 2) kept.push([].slice.call(arguments, 2)); else if (arguments.length > 1) kept.push(arguments); return a; } for (var i = 0; i < 200; i++) { f(i); f(i, 1); f(i, 1, 2, 3); } kept.length";
+        foreach (long bytes in (long[])[2_000, 20_000, 100_000, 180_000, 1 << 20])
+        {
+            var limits = new EngineLimits { MaxAllocatedBytes = bytes };
+            string friendly = Billed(Source, limits, ExecutionMode.Friendly, 0);
+            Assert.Equal(friendly, Billed(Source, limits, ExecutionMode.Fast, 0));
+            Assert.Equal(friendly, Billed(Source, limits, ExecutionMode.Fast, 1));
+        }
+    }
+
+    private static string Billed(string source, EngineLimits limits, ExecutionMode mode, int compileAfter)
+    {
+        ScriptEngine? engine = null;
+        string outcome;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode, Limits = limits, CompileHotCode = compileAfter > 0, CompileThreshold = compileAfter });
+            outcome = engine.Evaluate(source, "t.js", Ct).ToString();
+        }
+        catch (JsLimitException e)
+        {
+            outcome = "limit " + e.Kind + " " + e.Report;
+        }
+
+        return outcome + "\nbilled " + engine?.AgentInternal.Allocated;
     }
 
     [Theory]

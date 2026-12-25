@@ -5,84 +5,40 @@ namespace RecursiveAI.OneEcma;
 internal sealed partial class Compiler
 {
     /// <summary>
-    /// True when the body of <paramref name="fn"/> only reads <c>arguments.length</c> and <c>arguments[x]</c> and passes <c>arguments</c> as
-    /// the second argument of a call to something named <c>apply</c>, so the object (ECMA-262 10.4.4) need not exist until one of those
-    /// turns out to need it at run time. An arrow function that mentions <c>arguments</c> rules the function out; other functions have
-    /// their own.
+    /// True when an arrow function inside <paramref name="fn"/> mentions <c>arguments</c>, which is then the object of
+    /// <paramref name="fn"/> (ECMA-262 10.2.11) and read in another frame. Otherwise the object need not exist until the function's own
+    /// code asks for more than <c>arguments.length</c>, <c>arguments[x]</c> or <c>apply</c> with it.
     /// </summary>
-    private static bool OnlyReadsArguments(FunctionNode fn)
+    private static bool ArrowReadsArguments(FunctionNode fn)
     {
-        var todo = new Stack<(Node Node, bool Target)>();
+        var todo = new Stack<Node>();
         var children = new List<Node?>();
-        todo.Push((fn.Body, false));
+        todo.Push(fn.Body);
         while (todo.Count > 0)
         {
-            (Node node, bool target) = todo.Pop();
-            switch (node)
+            Node node = todo.Pop();
+            if (node is FunctionNode inner)
             {
-                case Identifier { Name: "arguments" }:
-                    return false;
-                case FunctionNode inner:
-                    if (inner.IsArrow && inner.UsesArguments)
-                    {
-                        return false;
-                    }
+                if (inner.IsArrow && inner.UsesArguments)
+                {
+                    return true;
+                }
 
-                    continue;
-                case MemberExpression { Object: Identifier { Name: "arguments" } } m:
-                    if (target || m.IsOptional || (!m.Computed && m.Property is not Identifier { Name: "length" }))
-                    {
-                        return false;
-                    }
-
-                    if (m.Computed)
-                    {
-                        todo.Push((m.Property, false));
-                    }
-
-                    continue;
-                case MemberExpression m:
-                    todo.Push((m.Object, false));
-                    if (m.Computed || m.Property is not Identifier)
-                    {
-                        todo.Push((m.Property, false));
-                    }
-
-                    continue;
-                case CallExpression call:
-                    todo.Push((call.Callee, true));
-                    int plain = IsApplyOfArguments(call) ? call.Arguments.Count - 1 : call.Arguments.Count;
-                    for (int i = 0; i < plain; i++)
-                    {
-                        todo.Push((call.Arguments[i], false));
-                    }
-
-                    continue;
+                continue;
             }
 
             children.Clear();
             NodeShape.Children(node, children);
-
-            // Everything a write, delete or call would act on: its member expressions need the real object.
-            bool targets = node is UpdateExpression or UnaryExpression { Operator: UnaryOp.Delete } or TaggedTemplate or ArrayPattern or ObjectPattern or AssignmentPattern or RestElement
-                || (target && node is Property or ChainExpression);
-            Node? left = node switch
-            {
-                AssignmentExpression a => a.Left,
-                ForInStatement f => f.Left,
-                ForOfStatement f => f.Left,
-                _ => null,
-            };
             foreach (Node? child in children)
             {
                 if (child is not null)
                 {
-                    todo.Push((child, targets || ReferenceEquals(child, left)));
+                    todo.Push(child);
                 }
             }
         }
 
-        return true;
+        return false;
     }
 
     private static bool IsApplyOfArguments(CallExpression call) =>

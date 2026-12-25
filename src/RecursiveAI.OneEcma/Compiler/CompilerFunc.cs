@@ -207,7 +207,7 @@ internal sealed partial class Compiler
             // A direct eval or with statement can reach the binding by name, and a generator or async function outlives the argument
             // values its caller holds.
             _f.LazyArguments = _fast && !_evalUnit && !fn.HasDirectEval && !fn.IsGenerator && !fn.IsAsync && !fn.Scope.ContainsWith && fn.HasSimpleParameterList
-                && OnlyReadsArguments(fn);
+                && !ArrowReadsArguments(fn);
             if (_f.LazyArguments)
             {
                 code.LazyArgumentsMap = mapped ? (int[])_f.Tables[table] : null;

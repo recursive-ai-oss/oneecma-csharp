@@ -171,6 +171,14 @@ internal static partial class Vm
                     }
 
                     break;
+                case Op.ArgsObject:
+                    // The binding may have been assigned another value since, which is what was loaded then.
+                    if (st[sp - 1].IsLazyArguments)
+                    {
+                        st[sp - 1] = JsValue.FromObject(MaterializeArguments(f));
+                    }
+
+                    break;
                 case Op.CollectRest:
                     {
                         var arr = new JsArray(f.Realm.ArrayPrototype, Math.Max(f.ArgCount - ins.A, 0));

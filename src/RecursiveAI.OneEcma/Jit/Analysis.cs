@@ -168,7 +168,7 @@ internal sealed class Analysis
         or Op.CreateArguments or Op.DeclareGlobals or Op.InitGlobalLexical or Op.DefineGlobalFunction
         or Op.ForInStart or Op.GetIterator or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseSilent
         or Op.ThrowIfNotObject or Op.Debugger or Op.CallSpread or Op.NewSpread
-        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem or Op.ArgsForApply or Op.SaveThrow || Jumps(op);
+        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem or Op.ArgsForApply or Op.ArgsObject or Op.SaveThrow || Jumps(op);
 
     /// <summary>Shared instructions that may also go to their target, leaving the operand stack as it was.</summary>
     internal static bool Jumps(Op op) => op is Op.ForInNext or Op.IterNext;

@@ -74,9 +74,10 @@ internal enum Op : byte
     // explicit resource management: a local holds the DisposeRecord of the scope that owns the using declarations
     DisposeNew, DisposeAdd, DisposeSetErr, DisposeRun, DisposeStep, DisposeCatch, DisposeFinish,
 
-    // Fast mode, for a function whose arguments object may never be needed (see Compiler.OnlyReadsArguments): the binding holds a
-    // marker, and these read the arguments from the frame until one of them has to make the object.
-    LazyArguments, ArgsLength, ArgsElem, ArgsForApply,
+    // Fast mode, for a function whose arguments object may never be needed (see Compiler.ArrowReadsArguments): the binding holds a
+    // marker. ArgsLength, ArgsElem and ArgsForApply read the arguments from the frame; ArgsObject follows every other read of the
+    // binding and makes the object the first time.
+    LazyArguments, ArgsLength, ArgsElem, ArgsForApply, ArgsObject,
 }
 
 internal struct Instr
