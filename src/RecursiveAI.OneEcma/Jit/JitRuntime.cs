@@ -536,10 +536,12 @@ internal static partial class Vm
             CompiledCode? code = Compiled(ag, callee.Code);
             if (code is null || !ag.HasHostRoom(Agent.CompiledMargin(callee.Code)))
             {
+                Profiling.Exit(caller, code is null ? ProfileExit.CalleeNotCompiled : ProfileExit.NoHostStack, callee.Code);
                 return Exit();
             }
 
             JsValue r;
+            Profiling.Tier(callee, compiled: true);
             try
             {
                 r = code(ag, callee, 0);
@@ -548,6 +550,8 @@ internal static partial class Vm
             {
                 // Caught here, before the .NET stack of the compiled callers is lost with what they hold.
                 Catch(ag, callee, e);
+                Profiling.Exit(callee, ProfileExit.Caught);
+                Profiling.Exit(caller, ProfileExit.CalleeLeft, callee.Code);
                 return Exit();
             }
 
@@ -557,6 +561,10 @@ internal static partial class Vm
                 ag.Frame = caller;
                 SetRealm(ag, caller.Realm);
                 Frame.Recycle(callee);
+            }
+            else
+            {
+                Profiling.Exit(caller, ProfileExit.CalleeLeft, callee.Code);
             }
 
             return r;
@@ -639,12 +647,15 @@ internal static partial class Vm
         returned = false;
         if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
+            Profiling.Exit(f, ProfileExit.NoHostStack);
             return f;
         }
 
+        Profiling.Tier(f, compiled: true);
         JsValue rv = code(ag, f, entry);
         if (Jit.IsExit(rv))
         {
+            Profiling.Tier(f, compiled: false);
             return ag.Frame;
         }
 

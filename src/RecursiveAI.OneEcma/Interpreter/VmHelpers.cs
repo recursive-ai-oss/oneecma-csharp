@@ -1066,6 +1066,8 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
     {
+        Profiling.Miss(name, write: false);
+
         // A shape does not list everything an object has: an array's length, the indices of arrays, String objects and platform
         // collections, and the mapped values of an arguments object are held elsewhere. An object that shares a shape with one of
         // these must never put an answer for such a name in the cache, where it would be given without a look at the object.
@@ -1236,6 +1238,8 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void SetPropMiss(JsObject obj, string name, JsValue v, PropCache c, bool strict)
     {
+        Profiling.Miss(name, write: true);
+
         Shape shape = obj.Shape;
         for (ChainHit? hit = c.Chain; hit is not null; hit = hit.Older)
         {

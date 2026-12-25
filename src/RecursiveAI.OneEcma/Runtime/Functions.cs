@@ -85,6 +85,7 @@ internal sealed class NativeFunction : JsFunction
     internal JsValue Call(Agent a, JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
         a.EnterNative();
+        Profiling.Builtin(a, this);
         NativeFunction? prev = a.CurrentNative;
         if (prev is null && ReferenceEquals(a.Realm, Realm))
         {
@@ -133,6 +134,7 @@ internal sealed class NativeFunction : JsFunction
     {
         Agent a = Agent.Current;
         a.EnterNative();
+        Profiling.Builtin(a, this);
         a.Descend();
         Realm saved = a.Realm;
         NativeFunction? prev = a.CurrentNative;

@@ -220,12 +220,14 @@ internal static class HostCalls
         Agent ag = Agent.Current;
         StopScope? read = ag.TokenRead;
         ag.TokenRead = null;
+        Profiling.HostEnter(ag, site.Member);
         try
         {
             return Run(ag, fn, site, t, a);
         }
         finally
         {
+            Profiling.HostLeave(ag);
             ag.TokenRead = read;
         }
     }

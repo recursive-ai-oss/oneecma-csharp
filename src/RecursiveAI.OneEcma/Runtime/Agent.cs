@@ -214,6 +214,7 @@ internal sealed partial class Agent
 
     internal Agent(IJsHost host, EngineLimits limits)
     {
+        Profiling.Engine(this);
         Host = host;
         Limits = limits;
         _fuelTotal = limits.Fuel;

@@ -713,7 +713,7 @@ internal class ThisContext
 }
 
 /// <summary>An activation: operand stack, locals, environment and the bookkeeping the interpreter needs to suspend it.</summary>
-internal sealed class Frame : ThisContext
+internal sealed partial class Frame : ThisContext
 {
     internal FunctionCode Code;
     internal Frame? Caller;
@@ -947,9 +947,11 @@ internal sealed class Frame : ThisContext
         if (code.VirtualFree > 0)
         {
             code.VirtualFree--;
+            Profiling.NewFrame(code);
             return new Frame(code, realm, charge: false);
         }
 
+        Profiling.NewFrame(code);
         return new Frame(code, realm);
     }
 
