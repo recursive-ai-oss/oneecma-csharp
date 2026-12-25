@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 
 namespace RecursiveAI.OneEcma;
@@ -92,7 +93,7 @@ public sealed class HostJobCallback
     /// <param name="thisValue">The <c>this</c> value.</param>
     /// <param name="args">The arguments.</param>
     /// <exception cref="JsException">The function threw.</exception>
-    public JsValue Invoke(JsValue thisValue, ReadOnlySpan<JsValue> args) => Ops.Call(JsValue.FromObject(Callback), thisValue, args.ToArray());
+    public JsValue Invoke(JsValue thisValue, ReadOnlySpan<JsValue> args) => Faults.Call(JsValue.FromObject(Callback), thisValue, args);
 }
 
 /// <summary>
@@ -157,13 +158,23 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
         {
             rec.PendingJobs[job.Id] = job;
         }
-        else if (kind == HostJobKind.Promise)
-        {
-            inner!.EnqueuePromiseJob(job);
-        }
         else
         {
-            inner!.EnqueueFinalizationRegistryCleanupJob(job);
+            try
+            {
+                if (kind == HostJobKind.Promise)
+                {
+                    inner!.EnqueuePromiseJob(job);
+                }
+                else
+                {
+                    inner!.EnqueueFinalizationRegistryCleanupJob(job);
+                }
+            }
+            catch (Exception e) when (Faults.NoteHost(e, nameof(IJsJobQueueHost)))
+            {
+                throw; // the filter declines: never reached
+            }
         }
     }
 
@@ -173,7 +184,14 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
         var job = new HostJob(engine, checked((int)requestId), ScriptEngine.JsRealmOf(realm), HostJobKind.ModuleLoad, action);
         if (!rec.Replaying)
         {
-            inner!.EnqueueModuleLoadJob(job);
+            try
+            {
+                inner!.EnqueueModuleLoadJob(job);
+            }
+            catch (Exception e) when (Faults.NoteHost(e, "IJsJobQueueHost"))
+            {
+                throw; // the filter declines: never reached
+            }
         }
     }
 
@@ -181,12 +199,30 @@ internal sealed class LoggedJobs(ScriptEngine engine, Recorder rec, IJsJobQueueH
     {
         // The function reaches the host here, so it is numbered whether or not a host is present.
         rec.Register(JsValue.FromObject(callback));
-        object? data = rec.Replaying ? null : inner!.MakeJobCallback(callback, ScriptEngine.JsRealmOf(realm)!);
+        object? data;
+        try
+        {
+            data = rec.Replaying ? null : inner!.MakeJobCallback(callback, ScriptEngine.JsRealmOf(realm)!);
+        }
+        catch (Exception e) when (Faults.NoteHost(e, nameof(IJsJobQueueHost.MakeJobCallback)))
+        {
+            throw; // the filter declines: never reached
+        }
+
         return new HostJobCallback(callback, data);
     }
 
     internal JsValue Call(HostJobCallback callback, JsValue thisValue, ReadOnlySpan<JsValue> args)
-        => rec.Replaying ? callback.Invoke(thisValue, args) : inner!.CallJobCallback(callback, thisValue, args);
+    {
+        try
+        {
+            return rec.Replaying ? callback.Invoke(thisValue, args) : inner!.CallJobCallback(callback, thisValue, args);
+        }
+        catch (Exception e) when (!rec.Replaying && Faults.NoteHost(e, nameof(IJsJobQueueHost.CallJobCallback)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
 }
 
 public sealed partial class ScriptEngine
@@ -208,17 +244,17 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(job);
         if (!job.BelongsTo(this))
         {
-            throw new InvalidOperationException("The job was queued by another engine.");
+            throw Faults.Usage(new InvalidOperationException("The job was queued by another engine."));
         }
 
         if (job.HasRun)
         {
-            throw new InvalidOperationException("The job already ran.");
+            throw Faults.Usage(new InvalidOperationException("The job already ran."));
         }
 
         if (_active > 0)
         {
-            throw new InvalidOperationException("A job can only run from the host's event loop, not while script is running.");
+            throw Faults.Usage(new InvalidOperationException("A job can only run from the host's event loop, not while script is running."));
         }
 
         job.HasRun = true;
@@ -277,7 +313,7 @@ public sealed partial class ScriptEngine
     {
         if (_active > 0)
         {
-            throw new InvalidOperationException("ClearKeptObjects can only be called from the host's event loop, not while script is running.");
+            throw Faults.Usage(new InvalidOperationException("ClearKeptObjects can only be called from the host's event loop, not while script is running."));
         }
 
         Entry(LogTag.ClearKept, null, null, () =>

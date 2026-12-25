@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
 
@@ -224,7 +225,7 @@ internal sealed partial class Agent
         }
     }
 
-    internal static Agent Current => t_current ?? throw new InvalidOperationException("No engine is running on this thread.");
+    internal static Agent Current => t_current ?? throw Faults.Usage(new InvalidOperationException("No engine is running on this thread."));
 
     internal static Agent? CurrentOrNull => t_current;
 
@@ -1044,7 +1045,14 @@ internal sealed partial class Agent
             string name = f.Source.Name;
             if (!_stackMapCache.TryGetValue(name, out SourceMaps.SourceMap? map))
             {
-                map = StackMaps!(name);
+                try
+                {
+                    map = StackMaps!(name);
+                }
+                catch (Exception e) when (Faults.NoteHost(e, "source map resolver"))
+                {
+                    throw; // the filter declines: never reached
+                }
                 _stackMapCache[name] = map;
             }
 

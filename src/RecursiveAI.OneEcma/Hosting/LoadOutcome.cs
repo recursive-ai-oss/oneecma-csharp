@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
 
 namespace RecursiveAI.OneEcma;
@@ -49,7 +50,20 @@ internal sealed class LoadOutcome
         Factory = null;
         try
         {
-            (Names, Values) = engine.Guard(() => make(engine.RealmFor(realm)), default, realm);
+            (Names, Values) = engine.Guard(
+                () =>
+                {
+                    try
+                    {
+                        return make(engine.RealmFor(realm));
+                    }
+                    catch (Exception e) when (Faults.NoteHost(e, "synthetic module factory"))
+                    {
+                        throw; // the filter declines: never reached
+                    }
+                },
+                default,
+                realm);
         }
         catch (JsException e)
         {

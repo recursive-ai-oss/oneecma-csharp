@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -146,7 +147,7 @@ public sealed class SerializedValue
     {
         if (!IsPersistable)
         {
-            throw new InvalidOperationException("This value refers to shared memory or to live host objects, so it cannot be written as bytes. Serialize with StructuredCloneOptions.AllowSharedMemory = false to refuse shared memory.");
+            throw Faults.Usage(new InvalidOperationException("This value refers to shared memory or to live host objects, so it cannot be written as bytes. Serialize with StructuredCloneOptions.AllowSharedMemory = false to refuse shared memory."));
         }
 
         return (byte[])_bytes.Clone();

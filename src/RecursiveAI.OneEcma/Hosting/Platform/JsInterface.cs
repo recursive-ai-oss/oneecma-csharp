@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Diagnostics.CodeAnalysis;
 
 namespace RecursiveAI.OneEcma;
@@ -167,7 +168,7 @@ public sealed partial class JsInterface
         Parent = def.Parent;
         if (def.Parent is not null && !ReferenceEquals(def.Parent.Realm, realm))
         {
-            throw new ArgumentException("The parent interface belongs to another realm.", nameof(def));
+            throw Faults.Usage(new ArgumentException("The parent interface belongs to another realm.", nameof(def)));
         }
 
         Realm engineRealm = realm.Inner;
@@ -743,7 +744,7 @@ public sealed partial class JsInterface
                 {
                     has = pairAt(it.Target, it.Index, out key, out value);
                 }
-                catch (Exception e) when (e is not (JsException or JsLimitException or OperationCanceledException))
+                catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
                 {
                     throw HostErrors.FromException(e, Name + " iterator");
                 }
@@ -789,7 +790,7 @@ public sealed partial class JsInterface
                         break;
                     }
 
-                    Ops.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
+                    Faults.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
                 }
 
                 return default;
@@ -827,7 +828,7 @@ public sealed partial class JsInterface
 
             // The intrinsic functions, read once: later changes to Map.prototype or Set.prototype do not affect the interface.
             JsValue Intrinsic(string n) => coll.Get(n);
-            JsValue Run(JsValue fn, JsHostObject self, ReadOnlySpan<JsValue> a) => Ops.Call(fn, JsValue.FromObject(backing(self)), a);
+            JsValue Run(JsValue fn, JsHostObject self, ReadOnlySpan<JsValue> a) => Faults.Call(fn, JsValue.FromObject(backing(self)), a);
 
             JsValue sizeGetter = coll.GetOwnProperty("size", out PropertyDescriptor sd) && sd.Get.AsObject is { } sg ? JsValue.FromObject(sg) : default;
             Attribute("size", self => Run(sizeGetter, self, default));
@@ -863,7 +864,7 @@ public sealed partial class JsInterface
                     // 3.7.11.6: the callback sees the interface object, not the backing store.
                     JsValue v = Arg(ca, 0);
                     JsValue k = Arg(ca, 1);
-                    return Ops.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
+                    return Faults.Call(callback, thisArg, [v, k, JsValue.FromObject(self)]);
                 }));
                 Run(forEachFn, self, [wrapper]);
                 return default;

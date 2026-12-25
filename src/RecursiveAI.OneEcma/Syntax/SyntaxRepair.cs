@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Text;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Text;
@@ -42,7 +43,14 @@ public static class SyntaxRepair
     public static RepairResult Repair(string source, ParseOptions? options = null, RepairOptions? repair = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return new Session(source, options ?? new ParseOptions(), repair ?? new RepairOptions(), cancellationToken).Run();
+        try
+        {
+            return new Session(source, options ?? new ParseOptions(), repair ?? new RepairOptions(), cancellationToken).Run();
+        }
+        catch (Exception e) when (Faults.IsSourceFault(e))
+        {
+            throw Faults.Wrap(e);
+        }
     }
 
     private sealed class Session

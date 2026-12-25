@@ -1161,11 +1161,11 @@ internal sealed partial class ModuleChecker
         bool transient = false;
         foreach (var tag in doc?.Tags ?? [])
         {
-            if (extension.LinkMarkers.Contains(tag.Name) && tag.Text.Length > 0)
+            if (extension.AskLinkMarkers().Contains(tag.Name) && tag.Text.Length > 0)
             {
                 links.Add(new DocLink(tag.Name, tag.Text.Split(['\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)[0], tag.Span, null));
             }
-            else if (extension.TransientMarkers.Contains(tag.Name))
+            else if (extension.AskTransientMarkers().Contains(tag.Name))
             {
                 transient = true;
             }
@@ -1178,11 +1178,11 @@ internal sealed partial class ModuleChecker
                 continue;
             }
 
-            if (extension.TransientMarkers.Contains(dec.Name))
+            if (extension.AskTransientMarkers().Contains(dec.Name))
             {
                 transient = true;
             }
-            else if (extension.LinkMarkers.Contains(dec.Name))
+            else if (extension.AskLinkMarkers().Contains(dec.Name))
             {
                 foreach (var arg in dec.Arguments)
                 {

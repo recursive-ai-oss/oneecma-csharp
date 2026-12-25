@@ -1,3 +1,4 @@
+using RecursiveAI.OneEcma.Runtime;
 using System.Collections.Concurrent;
 
 namespace RecursiveAI.OneEcma;
@@ -114,6 +115,7 @@ public sealed partial class ScriptEngine
     /// </summary>
     /// <exception cref="InvalidOperationException">The engine is in use on another thread, or the caller is the job context hook.</exception>
     /// <exception cref="JsLimitException">The engine was interrupted or one of its limits is already spent, as for any call into it.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public void ReloadHostDefaults()
     {
         // A refused call must leave no trace in the log.
@@ -135,6 +137,7 @@ public sealed partial class ScriptEngine
     /// <param name="cancellationToken">Cancels the wait and any running script.</param>
     /// <exception cref="JsException">A job threw, or a promise was rejected and never handled.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
     public void RunUntilIdle(CancellationToken cancellationToken = default) => Pump(null, true, cancellationToken);
 
     /// <summary>Like <see cref="RunUntilIdle"/>, but waits for host tasks without blocking the calling thread.</summary>
@@ -361,7 +364,17 @@ public sealed partial class ScriptEngine
             }
             else
             {
-                engine.Post(() => d(state));
+                engine.Post(() =>
+                {
+                    try
+                    {
+                        d(state);
+                    }
+                    catch (Exception e) when (Faults.NoteHost(e, "posted callback"))
+                    {
+                        throw; // the filter declines: never reached
+                    }
+                });
             }
         }
 
