@@ -135,6 +135,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
 - `structuredClone` says so when it is the stack that ran out, instead of advising a higher `MaxDepth`.
 - The engine now contains one piece of unsafe code, which reads the address of the stack and nothing through it.
+- **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
+  `yield*` in it fails with "The iterator does not provide a 'throw' method".
 
 ## [1.5.0] - 2026-12-24
 
