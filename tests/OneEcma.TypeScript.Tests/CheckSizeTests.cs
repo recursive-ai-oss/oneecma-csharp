@@ -39,6 +39,27 @@ public sealed class CheckSizeTests
         Assert.True(next.Success, Errors(next));
     }
 
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(3000)]
+    public void A_cell_with_a_type_too_deep_to_work_out_does_not_fail_the_cells_after_it(int links)
+    {
+        var repl = new ReplEnvironment(new TypeUniverse());
+        var first = repl.CheckCell(string.Concat(Enumerable.Range(0, links).Select(i => $"type t{i} = Partial<t{i + 1}>; ")) + $"type t{links} = {{ a: 1 }}; let v: t0 = {{}};", "a.ts", Ct);
+        if (!first.Success)
+        {
+            return; // refusing the first cell is as good: nothing of it stays behind
+        }
+
+        repl.Commit(first);
+        for (int i = 0; i < 2; i++)
+        {
+            var next = repl.CheckCell($"const z{i}: number = 1 + 1;", "b.ts", Ct);
+            Assert.True(next.Success, Errors(next));
+            repl.Commit(next);
+        }
+    }
+
     [Fact]
     public void The_limit_grows_with_the_source_read()
     {

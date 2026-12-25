@@ -844,6 +844,22 @@ public sealed class ReplEnvironment
     {
         var found = new Dictionary<string, TypeSymbol?>(StringComparer.Ordinal);
         var best = new Dictionary<int, int>();
+        bool stopped = false;
+
+        // This only finds names, and reads types that nothing has asked for yet to do it. One that goes past a limit is
+        // left out: a cell that uses it is refused where it does, and every other cell goes on working.
+        void Try<T>(Action<T, int> walk, T of, int depth)
+        {
+            try
+            {
+                walk(of, depth);
+            }
+            catch (Exception e) when (e is TypeLimitException or InsufficientExecutionStackException)
+            {
+                stopped = true;
+            }
+        }
+
         void Visit(TypeSymbol? t, int depth)
         {
             DeepSource.Check();
@@ -925,7 +941,7 @@ public sealed class ReplEnvironment
         {
             foreach (var member in t.Members.Values.Where(m => m.Access == AccessLevel.Public && !m.IsPrivateName))
             {
-                Visit(member.Type, depth + 1);
+                Try((m, d) => Visit(m.Type, d), member, depth + 1);
             }
         }
 
@@ -933,8 +949,13 @@ public sealed class ReplEnvironment
         {
             if (symbol.HasValueFacet)
             {
-                Visit(symbol.GetValueType(), 0);
+                Try((s, d) => Visit(s.GetValueType(), d), symbol, 0);
             }
+        }
+
+        if (stopped)
+        {
+            _universe.Store.Abandon();
         }
 
         _reachable.Symbols.Clear();
@@ -1020,13 +1041,7 @@ public sealed class ReplEnvironment
             _modules.Clear();   // a module changed: everything that was checked against the old one goes with it
         }
 
-        _universe.Store.BeginCheck();
-        // a module kept from an earlier cell is not read again, and allows for its source as if it were
-        foreach (var kept in _modules.Values)
-        {
-            _universe.Store.AllowFor(kept.File.File.Text.Length);
-        }
-
+        BeginCellCheck();
         var session = new CheckSession(_universe, _host, _symbols) { Shared = _modules, TypeCheck = typeCheck };
         var m = new ModuleChecker(session, file, name, isLib: false, isCell: true) { AllowsReturn = allowReturn };
         session.Modules[name] = m;
@@ -1037,6 +1052,8 @@ public sealed class ReplEnvironment
         try
         {
             BindReachableTypes();
+            // what was read of earlier cells has had its own allowance; this cell's starts whole
+            BeginCellCheck();
             m.Bind(_scope);
             m.CheckFile();
             m.Finished = true;
@@ -1093,6 +1110,16 @@ public sealed class ReplEnvironment
         }
 
         return new CellResult(module, decls, result, m);
+    }
+
+    private void BeginCellCheck()
+    {
+        _universe.Store.BeginCheck();
+        // a module kept from an earlier cell is not read again, and allows for its source as if it were
+        foreach (var kept in _modules.Values)
+        {
+            _universe.Store.AllowFor(kept.File.File.Text.Length);
+        }
     }
 
     private CellDeclaration? DescribeDeclaration(string name, Sym sym)

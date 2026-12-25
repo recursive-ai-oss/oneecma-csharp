@@ -547,7 +547,7 @@ public sealed partial class Parser
                     Next();
                     if (At("import"))
                     {
-                        return ParseImportType(st);
+                        return ParseImportType(st, typeOf: true);
                     }
 
                     var n = ParseEntityName();
@@ -614,7 +614,7 @@ public sealed partial class Parser
         return e;
     }
 
-    private ImportType ParseImportType(Token st)
+    private ImportType ParseImportType(Token st, bool typeOf = false)
     {
         Next(); // import
         Expect("(");
@@ -632,7 +632,15 @@ public sealed partial class Parser
         Expression? q = null;
         if (Eat("."))
         {
-            q = ParseEntityName();
+            // any name may follow, `default` included
+            var first = _t;
+            q = ParseIdentifierName();
+            while (Eat("."))
+            {
+                Link();
+                var next = ParseIdentifierName();
+                q = Fin(new QualifiedName { Left = q, Right = next }, first);
+            }
         }
 
         IReadOnlyList<TypeNode> args = [];
@@ -641,7 +649,7 @@ public sealed partial class Parser
             args = ParseTypeArguments();
         }
 
-        return Fin(new ImportType { Argument = arg, Qualifier = q, TypeArguments = args }, st);
+        return Fin(new ImportType { Argument = arg, Qualifier = q, TypeArguments = args, IsTypeOf = typeOf }, st);
     }
 
     private TemplateLiteralType ParseTemplateLiteralType()

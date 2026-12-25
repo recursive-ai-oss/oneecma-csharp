@@ -28,10 +28,24 @@ internal sealed partial class TypeStore
     /// <summary>Runs one top-level relation question under the step budget; nested questions share the outer budget.</summary>
     private T WithRelationBudget<T>(Func<T> f)
     {
-        if (_relEntry++ == 0) _relSteps = 0;
+        if (_relEntry == 0)
+        {
+            _relSteps = 0;
+        }
+        else if (_relEntry >= RelationNestingLimit)
+        {
+            throw new RelationBudgetException("a constraint", "the next one it leads to");
+        }
+
+        _relEntry++;
         try { return f(); }
         finally { _relEntry--; }
     }
+
+    // Comparing a generic signature asks whether what was inferred satisfies its constraint, which is a question of its own
+    // with its own depth. A constraint that leads back to the signature asks without end, and the thousands of stack frames it
+    // would take to run out of stack also take seconds to unwind, past any deadline.
+    private const int RelationNestingLimit = 100;
 
     // what was found related may rest on a type that was only half there
     internal void ForgetRelations() => _relCache.Clear();
