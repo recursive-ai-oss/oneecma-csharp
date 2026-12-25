@@ -253,10 +253,17 @@ public class StructuredCloneTests
     [Fact]
     public void DeepNestingIsRefusedNotOverflowed()
     {
-        ScriptEngine e = Fresh();
-        JsValue deep = e.Eval("(() => { let v = {}; for (let i = 0; i < 100000; i++) v = { v }; return v; })()");
-        JsException ex = Assert.Throws<JsException>(() => e.Clone(deep));
-        Assert.Contains("Maximum structure depth exceeded", ex.Message, StringComparison.Ordinal);
+        // On a thread with room for all the levels the depth limit refuses it; on a small one the stack may run out first.
+        string? message = null;
+        var thread = new Thread(() =>
+        {
+            ScriptEngine e = Fresh();
+            JsValue deep = e.Eval("(() => { let v = {}; for (let i = 0; i < 100000; i++) v = { v }; return v; })()");
+            message = Record.Exception(() => e.Clone(deep))?.Message;
+        }, 8 << 20);
+        thread.Start();
+        thread.Join();
+        Assert.Contains("Maximum structure depth exceeded", message, StringComparison.Ordinal);
     }
 
     [Fact]

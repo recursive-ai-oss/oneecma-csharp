@@ -39,6 +39,9 @@ internal sealed class StructuredSerializer
         _leaving = leaving;
     }
 
+    internal static string NoStackMessage(int depth) =>
+        "Not enough stack left on the thread: the value is nested " + depth.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " levels deep and could not be cloned.";
+
     internal static SerializedValue Run(Agent agent, Realm realm, JsValue value, StructuredCloneOptions opt, bool leaving)
     {
         var s = new StructuredSerializer(agent, opt, leaving);
@@ -197,7 +200,12 @@ internal sealed class StructuredSerializer
             throw Fail(o, o.IsCallable ? "functions cannot be cloned: send the data the function needs, or a name to look it up by" : "a Proxy cannot be cloned: copy it into a plain object first");
         }
 
-        if (++_depth > _opt.MaxDepth || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (++_depth <= _opt.MaxDepth && !_agent.HasHostRoom())
+        {
+            throw FailText(NoStackMessage(_depth), "clone on a thread with a larger stack, lower EngineLimits.HostStackReserve, or flatten the value");
+        }
+
+        if (_depth > _opt.MaxDepth)
         {
             throw FailText("Maximum structure depth exceeded: the value is nested more than " + _opt.MaxDepth.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " levels deep and could not be cloned.", "flatten the value, or raise StructuredCloneOptions.MaxDepth");
         }

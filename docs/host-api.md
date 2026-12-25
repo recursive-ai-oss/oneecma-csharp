@@ -641,6 +641,39 @@ An engine runs one call at a time, on whichever thread entered it. A host that w
 - **Recording.** Each engine records its own log. A message delivered to a worker is logged as data: `JsRealm.Deserialize` remembers the bytes of the value it built, and when the host passes that value to a script callback the log holds the bytes (callback value kind 3, see [record-log.md](record-log.md)), so the worker replays alone without the sender. Pass each delivered message to one callback. An engine that shared a `SharedArrayBuffer` with another live agent (sent one, or received one) is marked not replayable, with the reason named.
 - **Structured clone.** `ScriptEngine.Serialize`, `Deserialize`, `Clone` and `JsRealm.Deserialize`, with `StructuredCloneOptions` (transfer list, host hook, `AllowSharedMemory`, `MaxDepth`) and `IStructuredCloneHost` for platform objects; see [structured-clone.md](structured-clone.md).
 
+## Stack for host functions
+
+Script decides how deeply it recurses before it calls into .NET, and a stack overflow ends a .NET process. So the engine keeps a reserve
+free: host functions, accessors, constructors, platform members, guards and `IJsHost` members reached from script start with at least
+the stack below, however script got there. Script that would leave less gets `RangeError: Maximum call stack size exceeded` (through
+built-ins and other calls from .NET back into script), or continues in the interpreter, which uses no host stack (calls between script
+functions).
+
+| Stack of the thread | Free at a host call, default limits |
+|---|---|
+| 256 KiB | 64 KiB |
+| 512 KiB | 192 KiB |
+| 1 MiB | 400 KiB |
+| 1.5 MiB | 512 KiB |
+| 2 MiB and more | 1 MiB |
+
+Threads between two rows have at least the figure of the smaller one.
+
+**A .NET function that needs more stack than this can still overflow it and end the process.** The engine cannot know beforehand what a
+.NET method will use. Either set `EngineLimits.HostStackReserve` or run that work on a thread of its own with a large stack.
+
+`HostStackReserve` is the number of bytes to keep free. Left unset (`null`), it gives the table above. A value that is set is kept on any
+thread large enough: a thread gives at most half of its stack to a value up to 512 KiB, and all but 256 KiB to a larger one, so that
+script keeps a share and a host function can always be called from code that has not recursed. For a function that needs 1 MiB on a
+thread of 1.5 MiB, set 1.25 MiB. A larger reserve leaves script less depth through built-ins.
+
+The guarantee rests on the following.
+
+- The size of a thread is what lies below the highest point at which the host has entered an engine on it, and the host enters with the
+  reserve and 128 KiB free.
+- It covers the stack at the moment .NET code is reached, not what that code then does. A host function that recurses by itself, over a
+  deeply nested value for example, is on its own. When it calls back into script, what is free is checked again there.
+
 ## Platform objects
 
 A Web IDL binding generator (a DOM, a worker global scope) targets this layer instead of `[JsExport]`. It builds, per realm, the objects

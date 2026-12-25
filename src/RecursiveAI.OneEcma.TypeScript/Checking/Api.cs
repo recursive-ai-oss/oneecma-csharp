@@ -652,7 +652,10 @@ public sealed class ReplEnvironment
 
             foreach (var (path, module) in checkedModules.Modules)
             {
-                _modules[path] = module.Checker;
+                if (!module.Checker.Session.Refused)
+                {
+                    _modules[path] = module.Checker;
+                }
             }
         }
     }
@@ -689,7 +692,7 @@ public sealed class ReplEnvironment
             foreach (var (path, module) in incoming)
             {
                 var checker = module.Checker;
-                if (checker.File.HasErrors || (_modules.TryGetValue(path, out var held) && held != checker))
+                if (checker.File.HasErrors || checker.Session.Refused || (_modules.TryGetValue(path, out var held) && held != checker))
                 {
                     leftOut.Add(path);
                 }
@@ -973,6 +976,7 @@ public sealed class ReplEnvironment
         var module = new CheckedModule(m);
         var decls = new List<CellDeclaration>();
         TypeSymbol? result = null;
+        bool finished = false;
         try
         {
             BindReachableTypes();
@@ -994,12 +998,23 @@ public sealed class ReplEnvironment
                     result = rt;
                 }
             }
+
+            finished = true;
         }
         catch (Exception e) when (e is InvalidOperationException or NullReferenceException or InsufficientExecutionStackException or KeyNotFoundException or ArgumentException)
         {
             m.ReportInternal(e);
             decls.Clear();
             result = null;
+            finished = true;
+        }
+        finally
+        {
+            // cancelled: see ModuleChecker.ReportInternal
+            if (!finished)
+            {
+                _universe.Store.Abandon();
+            }
         }
 
         foreach (var checkedModule in session.Modules.Values)
@@ -1007,7 +1022,7 @@ public sealed class ReplEnvironment
             checkedModule.Seal();
         }
 
-        if (typeCheck && (module.Success || keepWithErrors))
+        if (typeCheck && !session.Refused && (module.Success || keepWithErrors))
         {
             foreach (var (path, loaded) in session.Modules)
             {
@@ -1060,14 +1075,32 @@ public sealed class ReplEnvironment
     {
         using (_universe.EnterScope())
         {
+            bool refused = result.Checker.Session.Refused;
             foreach (var (n, sym) in result.Checker.TopLevelDeclared)
             {
                 if (include is null || !sym.HasValueFacet || include(n))
                 {
-                    _scope.Symbols[n] = sym;
+                    _scope.Symbols[n] = refused ? Unknown(n, sym, result.Checker) : sym;
                 }
             }
         }
+    }
+
+    // the name exists when the cell has run; what the stopped check made of its type does not carry over
+    private Sym Unknown(string name, Sym declared, ModuleChecker checker)
+    {
+        bool value = declared.HasValue || declared.Kind is SymKind.Class or SymKind.Enum or SymKind.Function;
+        var sym = new Sym(name, value ? SymKind.Variable : SymKind.TypeAlias, checker) { HasValue = value, HasType = declared.HasType, Span = declared.Span };
+        if (value)
+        {
+            sym.SetValueType(_universe.Store.Any);
+        }
+
+        if (declared.HasType)
+        {
+            sym.SetDeclaredType(_universe.Store.Any);
+        }
+        return sym;
     }
 
     /// <summary>
