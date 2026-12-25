@@ -9,6 +9,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A `return` out of a loop inside a `for await`...`of` loop closed the wrong iterator**, without an error, in every version up to and
   including 1.7.0: from a `for`...`in` loop the outer iterator stayed open, and from a `for`...`of` loop the inner iterator's `return()`
   was called twice and the outer one's not at all. This was a known issue of 1.7.0; it is gone.
+- **A `break` or `continue` in a `finally` block that a `return` ran through** left the iterators and `for`...`in` state of the inner loops
+  behind, in every version up to and including 1.7.0: an outer iterator could stay open without an error, or a later step failed with a
+  `TypeError` or an internal error.
 
 ### Added
 

@@ -218,7 +218,7 @@ internal sealed partial class Compiler
                     }
                     else
                     {
-                        Control c = new() { Kind = Control.K.Block, Labels = set, Break = NewLabel() };
+                        Control c = new() { Kind = Control.K.Block, Labels = set, Break = NewLabel(), Depth = _f.Depth };
                         _f.Controls.Add(c);
                         Stmt(ls.Body);
                         PopControl(c);
@@ -262,7 +262,7 @@ internal sealed partial class Compiler
 
     private Control PushLoop(List<string>? labels)
     {
-        var c = new Control { Kind = Control.K.Loop, Labels = labels, Break = NewLabel(), Continue = NewLabel() };
+        var c = new Control { Kind = Control.K.Loop, Labels = labels, Break = NewLabel(), Continue = NewLabel(), Depth = _f.Depth };
         _f.Controls.Add(c);
         return c;
     }
@@ -682,7 +682,7 @@ internal sealed partial class Compiler
         }
 
         Emit(Op.ForInStart);
-        Control c = new() { Kind = Control.K.ForIn, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 1 };
+        Control c = new() { Kind = Control.K.ForIn, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 1, Depth = _f.Depth };
         _f.Controls.Add(c);
         JumpLabel top = NewLabel();
         JumpLabel exit = NewLabel();
@@ -756,7 +756,7 @@ internal sealed partial class Compiler
         SetIterPosition(fo.Right);
         Emit(Op.GetIterator, isAwait ? 1 : 0, IterConst(fo.Right, isAwait, true));
         SetSpan(fo);
-        Control c = new() { Kind = Control.K.IterLoop, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 2, Async = isAwait, RecordDepth = _f.Depth };
+        Control c = new() { Kind = Control.K.IterLoop, Labels = labels, Break = NewLabel(), Continue = NewLabel(), StackItems = 2, Async = isAwait, RecordDepth = _f.Depth, Depth = _f.Depth };
         _f.Controls.Add(c);
         JumpLabel top = NewLabel();
         JumpLabel exit = NewLabel();
@@ -925,10 +925,16 @@ internal sealed partial class Compiler
             for (int i = saved.Count - 1; i > targetIndex; i--)
             {
                 _f.Controls = saved.GetRange(0, i);
+                if (saved[i].Kind is Control.K.IterLoop or Control.K.ForIn)
+                {
+                    PopDownTo(saved[i].Depth);
+                }
+
                 Cleanup(saved[i], false);
             }
 
             _f.Controls = saved.GetRange(0, targetIndex);
+            PopDownTo(target.Depth);
             if (!isContinue)
             {
                 CleanupTarget(target);
@@ -939,6 +945,14 @@ internal sealed partial class Compiler
             _f.Controls = saved;
             _f.Depth = savedDepth;
             _scope = savedScope;
+        }
+    }
+
+    private void PopDownTo(int depth)
+    {
+        while (_f.Depth > depth)
+        {
+            Emit(Op.Pop);
         }
     }
 
@@ -1245,7 +1259,7 @@ internal sealed partial class Compiler
         }
 
         HoistFunctions(all);
-        var c = new Control { Kind = Control.K.Switch, Labels = labels, Break = NewLabel() };
+        var c = new Control { Kind = Control.K.Switch, Labels = labels, Break = NewLabel(), Depth = _f.Depth };
         _f.Controls.Add(c);
         var caseLabels = new JumpLabel[sw.Cases.Count];
         JumpLabel defaultL = NewLabel();
