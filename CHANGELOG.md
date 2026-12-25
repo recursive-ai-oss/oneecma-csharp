@@ -88,11 +88,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   operations that call back into script (`toString`, iterators, spread, `Symbol.hasInstance`, Proxy traps, `replace` and more).
   No setting in 1.4.0 or 1.5.0 rules it out, neither `CompileHotCode = false` nor a larger thread: update. Host functions that use little
   stack make it much less likely; none of our runs with functions using 100 KiB crashed.
-- **Checking TypeScript could end the host process or use gigabytes of memory** (`RecursiveAI.OneEcma.TypeScript`, every version before
-  this one). Update if you check source you did not write.
+- **Checking TypeScript could end the host process** (`RecursiveAI.OneEcma.TypeScript`, every version before this one). Update if you
+  check source you did not write, and set a deadline for it: see the limits under Changed.
   - Short declarations of types that expand without end or contain themselves did it on a thread of any size, and a cancellation did not
     stop them. They now end in an error (such as `TS2589` or `TS2456`), and a cancellation or
-    deadline stops the check. Constructed source can still take minutes, and up to about 2 GB of memory, without a deadline: set one for source you did not write.
+    deadline stops the check.
   - Long chains of declarations that name each other (type aliases, interfaces, classes) did it from a few hundred on a thread with 1 MiB
     of stack and a few thousand on 8 MiB. They are now checked, or end in an error (`OETS0003`) where the thread has no room.
 - **A check stopped by a limit could leave half-made types behind** for later checks on the same `TypeUniverse`.
@@ -124,7 +124,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   of the stack; one entered only from deep code counts as a small thread.
 - **The TypeScript checker reports some mistakes it used to miss:** a recursive type that names itself inside `&` or `keyof` keeps that
   part, which could silently become `never` before.
-- **Limits in the TypeScript checker,** so that no single check can grow without end. All give the same answer on every machine.
+- **Limits in the TypeScript checker** for types that expand or contain themselves. **They do not bound memory in every case:** without a
+  deadline, a few hundred bytes of constructed source can still take minutes, or gigabytes of memory, and more source takes more, as in
+  1.5.0. Set a deadline for source you did not write: with one of 500 ms, our cases stayed below 200 MB.
   - One check may make 60,000 instances of type aliases, and 2,000,000 union, intersection and tuple entries while instantiating types;
     past either it reports `TS2589`. The packages we measured stay below 4,000 and 120,000.
   - A chain of 251 or more generic interfaces or classes, each extending the one before, is reported as
@@ -134,6 +136,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
     500 characters.
 - **Known fault:** returning a value from a generic function whose declared return type joins a recursive type and a mapped type with `&`
   can be reported as `TS2322` although it is correct.
+- **Known fault,** in 1.5.0 too: after a generator has caught an error that came in through `throw()` or a rejected `await`, a later
+  `yield*` in it fails with "The iterator does not provide a 'throw' method".
 - A `TypeUniverse` keeps memory from every check, as before, and a refused check can leave a few hundred MB each time. Use a new one for
   untrusted source.
 - A thread that has run an engine keeps up to about 1.5 MB of its stack in memory.
