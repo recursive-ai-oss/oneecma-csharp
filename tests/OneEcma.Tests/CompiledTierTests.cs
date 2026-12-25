@@ -67,6 +67,8 @@ public class CompiledTierTests
         // A method and a derived constructor too large for one compiled method: each is compiled as several, over ranges of its bytecode.
         LongFunctions,
         LongTry,
+        LongLoop,
+        LongScript,
     ];
 
     /// <summary>
@@ -113,12 +115,50 @@ public class CompiledTierTests
         }
     }
 
+    /// <summary>
+    /// A function cut inside a <c>for-of</c> loop, which keeps its iterator among the operands, and whose last statements leave
+    /// constants where those operands were: the jump back to the loop from the last method must store the operands themselves.
+    /// <see cref="LongScript"/> is the same loop as the code of a script.
+    /// </summary>
+    private static string LongLoop
+    {
+        get
+        {
+            var blocks = new System.Text.StringBuilder();
+            for (int k = 0; k < 60; k++)
+            {
+                blocks.Append($"if ((a + b) % 5 === {k % 5}) {{ s += o.a + f({k}).length; }} else {{ t += f(a + {k}); }} ");
+            }
+
+            return "function f(x) { return x % 3 ? '' : String(x % 10); } function g(x) { return x; } var out = []; "
+                + "function loop(list, o) { var s = 0, t = '', u; for (const [a, b] of list) { " + blocks + "} g(1); u = void 0; out.push(s + '|' + t); return null; } "
+                + "for (var i = 0; i < 12; i++) loop([[i, 1], [2, i], [3, 4]], { a: i }); out.join()";
+        }
+    }
+
+    private static string LongScript
+    {
+        get
+        {
+            var blocks = new System.Text.StringBuilder();
+            for (int k = 0; k < 60; k++)
+            {
+                blocks.Append($"if ((a + b) % 5 === {k % 5}) {{ s += f({k}).length; }} else {{ t += f(a + {k}); }} ");
+            }
+
+            return "function f(x) { return x % 3 ? '' : String(x % 10); } var s = 0, t = ''; "
+                + "for (const [a, b] of [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [11, 12]]) { " + blocks + "} s + '|' + t";
+        }
+    }
+
     [Theory]
     [InlineData("LongFunctions", "B", "B.prototype.big")]
     [InlineData("LongTry", "wide")]
+    [InlineData("LongLoop", "loop")]
+    [InlineData("LongScript")]
     public void AFunctionTooLargeForOneMethodIsCompiledAsSeveral(string script, params string[] functions)
     {
-        string source = script == "LongTry" ? LongTry : LongFunctions;
+        string source = script == "LongTry" ? LongTry : script == "LongLoop" ? LongLoop : script == "LongScript" ? LongScript : LongFunctions;
         var ct = TestContext.Current.CancellationToken;
         var interpreted = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
         var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = true, CompileThreshold = 1 });

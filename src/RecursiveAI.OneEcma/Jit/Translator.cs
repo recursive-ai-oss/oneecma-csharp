@@ -317,6 +317,8 @@ internal sealed class Translator
     /// </summary>
     private void Crossings()
     {
+        // What is known of the operands is known where an instruction is written, not here after the last one.
+        Array.Clear(_known);
         foreach ((int target, Label stub) in _crossings)
         {
             _il.MarkLabel(stub);
