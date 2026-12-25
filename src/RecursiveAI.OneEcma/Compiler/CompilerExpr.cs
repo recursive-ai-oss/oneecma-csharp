@@ -1071,6 +1071,26 @@ internal sealed partial class Compiler
 
     private int IterConst(Node n, bool isAwait, bool allowOptional) => NameConst(IterOperandText(n, isAwait, allowOptional));
 
+    /// <summary>True when evaluating the arguments cannot call into script: literals, functions, this and bindings that are not global.</summary>
+    private bool ArgumentsRunNoCode(IReadOnlyList<Node> arguments)
+    {
+        foreach (Node a in arguments.Iter())
+        {
+            bool none = a switch
+            {
+                NumberLiteral or StringLiteral or BooleanLiteral or NullLiteral or BigIntLiteral or ThisExpression or FunctionNode => true,
+                Identifier id => id.Name == "undefined" || Resolve(id.Name).Kind == RefKind.Local,
+                _ => false,
+            };
+            if (!none)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private void CallExpr(CallExpression call)
     {
         bool tailRequested = _tailCall;
@@ -1082,12 +1102,19 @@ internal sealed partial class Compiler
 
         if (callee is SuperExpression)
         {
-            // ECMA-262 13.3.7.1 SuperCall: evaluate the arguments, then construct through the parent constructor.
+            // ECMA-262 13.3.7.1 SuperCall: take the parent constructor, evaluate the arguments, then construct through it. Where the
+            // arguments can run no code, none of them can change the parent, and taking it at the call is the same.
+            bool takeFirst = !ArgumentsRunNoCode(call.Arguments);
+            if (takeFirst)
+            {
+                Emit(Op.SuperConstructor);
+            }
+
             if (hasSpread)
             {
                 ArgsArray(call.Arguments);
                 SetSpan(call);
-                Emit(Op.SuperCallSpread);
+                Emit(takeFirst ? Op.SuperCallSpreadOn : Op.SuperCallSpread);
             }
             else
             {
@@ -1097,7 +1124,7 @@ internal sealed partial class Compiler
                 }
 
                 SetSpan(call);
-                Emit(Op.SuperCall, call.Arguments.Count);
+                Emit(takeFirst ? Op.SuperCallOn : Op.SuperCall, call.Arguments.Count);
             }
 
             return;
