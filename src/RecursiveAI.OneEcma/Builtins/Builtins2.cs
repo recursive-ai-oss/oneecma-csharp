@@ -165,8 +165,14 @@ internal static partial class Builtins
                         state.Remaining++;
                         onF = kind == "any" ? cap.Resolve.Ref : element;
                         onR = kind == "all" ? cap.Reject.Ref : element;
-                        // The element functions are billed here whether or not they are made.
-                        agent.Alloc(kind == "allSettled" ? 2 * Realm.NativeFunctionBytes : Realm.NativeFunctionBytes);
+                        // The element functions are billed here whether or not they are made, one at a time: a limit reached at the
+                        // first leaves the second unbilled, and the polls fall where they did.
+                        agent.Alloc(Realm.NativeFunctionBytes);
+                        if (kind == "allSettled")
+                        {
+                            agent.Alloc(Realm.NativeFunctionBytes);
+                        }
+
                         JsValue then = Ops.GetV(np, "then");
                         // The realm's own then on a promise hands a handler to nobody but the job, unless a host watches the jobs.
                         if (agent.JobHost is null && ownPromise && np.Ref is PromiseObject p && Promises.IsThen(then, out NativeFunction? intrinsic) && intrinsic.Realm == r)
@@ -402,7 +408,13 @@ internal static class AsyncFromSync
             var unwrap = new Unwrap(sync, done);
             bool close = !done && closeOnRejection;
             Agent agent = Agent.Current;
-            agent.Alloc(close ? 2 * Realm.NativeFunctionBytes : Realm.NativeFunctionBytes);
+            // Billed one at a time, as when both were made.
+            agent.Alloc(Realm.NativeFunctionBytes);
+            if (close)
+            {
+                agent.Alloc(Realm.NativeFunctionBytes);
+            }
+
             bool made = agent.JobHost is not null;
             Promises.PerformThen(
                 (PromiseObject)vw,
