@@ -22,6 +22,9 @@ internal sealed partial class Compiler
             {
                 case Identifier { Name: "arguments" }:
                     return false;
+                // A block function named "arguments" assigns to the binding when it is evaluated (B.3.2.1).
+                case FunctionDeclaration { IsAnnexBHoisted: true, Function.Id.Name: "arguments" }:
+                    return false;
                 case FunctionNode inner:
                     if (inner.IsArrow && inner.UsesArguments)
                     {
