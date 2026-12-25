@@ -204,6 +204,15 @@ public interface IJsHost
     bool WantsWeakCollection() => false;
 
     /// <summary>
+    /// Called at a collection point that leaves weak targets alive once enough has been allocated since the last full collection
+    /// (256 MiB, or twice what the heap then held, if that is more): old targets are only reclaimed by a full collection. The default
+    /// asks the runtime for a background one. A host that manages collections itself, or that cannot afford the pause, overrides this,
+    /// to do nothing or to collect when it is idle; targets then die when the runtime next collects the whole heap. Not recorded, since
+    /// script sees only what a collection point declares dead. Not called in a process without concurrent collection.
+    /// </summary>
+    void CollectForWeakReferences() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
+
+    /// <summary>
     /// Replay hook for <see cref="WeakTargetsCollected"/>: when a replaying host returns a list, the engine does not run
     /// the garbage collector at a collection point and treats exactly those ids as dead, so a recorded run reproduces.
     /// Returns null (the default) to let the collector decide.

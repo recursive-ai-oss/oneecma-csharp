@@ -1287,6 +1287,8 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         return rec.Replaying ? rec.Reader!.Peek == LogTag.Weak : inner.WantsWeakCollection();
     }
 
+    public void CollectForWeakReferences() => inner.CollectForWeakReferences();
+
     public IReadOnlyList<long>? ReplayWeakCollection()
     {
         if (!rec.Replaying)
