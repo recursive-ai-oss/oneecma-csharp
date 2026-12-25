@@ -85,12 +85,13 @@ public class DeferredCutReplayTests
                     string label = $"{script}, host catches {hostCatches}, compiled {compiled}";
                     var options = new ScriptEngineOptions { Configure = Configure(end, hostCatches), Limits = Limits(end), CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 };
                     var engine = new ScriptEngine(options);
-                    Outcome(engine, script);
+                    string first = Outcome(engine, script);
                     engine.ClearInterrupt();
 
-                    // Read again: where the limit is of the run's total, this ends at it once more.
-                    string later = Outcome(engine, "box.lazy");
-                    if (end is Cause.WallClock or Cause.Interrupt)
+                    // Read again: where the limit is of the run's total, this ends at it once more. Not after the wall clock: whether
+                    // a later call still notices that it is spent depends on timing, and a replay does not follow it.
+                    string later = end == Cause.WallClock ? first : Outcome(engine, "box.lazy");
+                    if (end == Cause.Interrupt)
                     {
                         Assert.True(later == "v", label + ": " + later);
                     }

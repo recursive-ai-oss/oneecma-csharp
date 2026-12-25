@@ -23,4 +23,20 @@ public class BudgetDeadlineReplayTests
         Assert.True(replay.Divergence is null, replay.Divergence);
         Assert.Equal(limit.Message, replay.Limit?.Message);
     }
+
+    [Fact]
+    public void ADeadlineOfALaterCallDoesNotKeepAnEarlierOneRunning()
+    {
+        var limits = new EngineLimits { Fuel = long.MaxValue, MaxAllocatedBytes = long.MaxValue, WallClockMs = 150 };
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, Limits = limits });
+        Assert.Throws<JsLimitException>(() => engine.Evaluate("for (;;) {}", "t.js", Ct));
+        Assert.Throws<JsLimitException>(() => engine.RunWithBudget(() => engine.Evaluate("for (;;) {}", "u.js", Ct), true));
+
+        using var giveUp = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        giveUp.CancelAfter(TimeSpan.FromSeconds(30));
+        ReplayResult replay = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Configure = Configure, Limits = limits }, giveUp.Token);
+
+        Assert.False(giveUp.IsCancellationRequested, "the first call of the replay did not end by its own clock");
+        Assert.True(replay.Divergence is null, replay.Divergence);
+    }
 }
