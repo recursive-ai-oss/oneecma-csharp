@@ -327,7 +327,7 @@ internal sealed partial class Compiler
                 StoreMember(m, name, isPrivate);
                 Jump(Op.Jmp, end);
                 // Short-circuit: the stack holds [obj, (key), val]; keep only val.
-                _f.Depth += 1;
+                _f.Depth += keyItems == 1 ? 2 : 1;
                 Mark(shortL);
                 if (keyItems == 1)
                 {
