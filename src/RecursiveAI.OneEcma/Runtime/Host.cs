@@ -209,6 +209,7 @@ public interface IJsHost
     /// asks the runtime for a background one. A host that manages collections itself, or that cannot afford the pause, overrides this,
     /// to do nothing or to collect when it is idle; targets then die when the runtime next collects the whole heap. Not recorded, since
     /// script sees only what a collection point declares dead. Not called in a process without concurrent collection.
+    /// An implementation must not throw and must not call back into the engine.
     /// </summary>
     void CollectForWeakReferences() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false);
 
