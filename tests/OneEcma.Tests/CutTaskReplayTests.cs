@@ -212,6 +212,91 @@ public sealed class CutTaskReplayTests
         Assert.True(replay.Divergence is null, replay.Divergence);
     }
 
+    // A task that was done at once is settled in the log after its call: when the call throws, the replay has to start it again.
+    [Theory]
+    [InlineData("throws a .NET exception")]
+    [InlineData("throws a value")]
+    [InlineData("throws an error")]
+    [InlineData("its task failed, throws")]
+    public void ACallThatThrowsAfterATaskThatWasDoneAtOnceReplays(string call)
+    {
+        void Configure(ScriptEngine e) => e.DefineGlobalFunction("work", 0, (_, _) =>
+        {
+            JsMarshal.FromTask(
+                e.MainRealm,
+                "work",
+                () => call == "its task failed, throws" ? throw new InvalidOperationException("early") : Task.FromResult(1),
+                (_, x) => JsValue.FromNumber(x));
+            throw call switch
+            {
+                "throws a value" => new JsException(JsValue.FromNumber(7)),
+                "throws an error" => e.MainRealm.NewException("TypeError", "after"),
+                _ => new InvalidOperationException("after"),
+            };
+        });
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure, ThrowOnUnhandledRejection = false });
+        string ran = engine.Evaluate("var s; try { work() } catch (x) { s = String(x) } s", cancellationToken: Ct).ToString()!;
+
+        AssertReplays(engine, Configure, ran);
+    }
+
+    // Tasks of one call are settled in the log in the order they finished, not started: such a call is not run again.
+    [Theory]
+    [InlineData("returns the second promise")]
+    [InlineData("returns a function")]
+    public void ACallWithAnUnfinishedAndADoneTaskReplays(string call)
+    {
+        var never = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Configure(ScriptEngine e) => e.DefineGlobalFunction("work", 0, (_, _) =>
+        {
+            JsValue Start(Task<int> task) => JsMarshal.FromTask(e.MainRealm, "work", () => task, (_, x) => JsValue.FromNumber(x));
+            Start(never.Task);
+            JsValue done = Start(Task.FromResult(2));
+            return call == "returns a function" ? JsValue.FromObject(e.MainRealm.NewFunction("f", 0, (_, _) => done)) : done;
+        });
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure });
+        string script = call == "returns a function" ? "var s = 0; work()().then(x => s = x)" : "var s = 0; work().then(x => s = x)";
+        engine.Evaluate(script, cancellationToken: Ct);
+
+        // As a returned function, which runs the host function again, this diverged before and still does: it must only end.
+        ReplayResult replay = ScriptEngine.Replay(
+            RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = Configure, Trace = false }, Ct);
+        if (call != "returns a function")
+        {
+            Assert.True(replay.Divergence is null, replay.Divergence);
+        }
+    }
+
+    // A function that returns nothing is not run by a replay, so what it wrote comes from the log, whatever state it keeps.
+    [Fact]
+    public void AFunctionWithStateAndADoneTaskThatReturnsNothingIsNotRunAgain()
+    {
+        int calls = 0;
+        void Configure(ScriptEngine e) => e.DefineGlobalFunction("work", 1, (_, a) =>
+        {
+            JsMarshal.FromTask(e.MainRealm, "work", () => Task.FromResult(1), (_, x) => JsValue.FromNumber(x));
+            e.SetProperty(a[0].AsObject!, "counter", JsValue.FromNumber(calls += 2));
+            return default;
+        });
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Configure = Configure });
+        Assert.Equal(2, engine.Evaluate("var o = {}; work(o); o.counter", cancellationToken: Ct).AsNumber);
+        calls = 0;
+        AssertReplays(engine, Configure, "2");
+        Assert.Equal(0, calls);
+    }
+
+    private static void AssertReplays(ScriptEngine engine, Action<ScriptEngine> configure, string ran)
+    {
+        Assert.Null(engine.RecordLog.NotReplayableReason);
+        ReplayResult replay = ScriptEngine.Replay(
+            RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Configure = configure, Trace = false, ThrowOnUnhandledRejection = false }, Ct);
+        Assert.True(replay.Divergence is null, replay.Divergence);
+        Assert.Equal(ran, replay.Value.ToString());
+    }
+
     // The function a limit ended is not run again, so the replay has to be told what it had counted: a later stop is numbered by it.
     [Fact]
     public void AStopAfterACutCallIsReplayedWhereItWas()

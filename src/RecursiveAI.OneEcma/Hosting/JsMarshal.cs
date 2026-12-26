@@ -941,9 +941,22 @@ public static class JsMarshal
         ScriptEngine engine = realm.Engine;
         Recorder? rec = Agent.Current.Recorder;
         long callId = rec?.CurrentCall ?? -1;
+        bool second = rec?.TaskStarted == true;
         if (rec is not null)
         {
             rec.TaskStarted = true;
+            if (second && rec.DoneTaskCall == callId)
+            {
+                rec.DoneTaskCall = -1;
+            }
+        }
+
+        void NoteDone()
+        {
+            if (rec is not null && !second)
+            {
+                rec.DoneTaskCall = callId;
+            }
         }
 
         // A host function that runs again in a replay starts its task for real; the log says when it settles.
@@ -1033,6 +1046,7 @@ public static class JsMarshal
             promise.RejectRaw(e is JsException je ? je.Value : HostErrors.FromException(e, member, callSite).Value);
             LogFailure(true, e);
             NoteRejection(true);
+            NoteDone();
             if (replayingLive)
             {
                 // The recording logged the failure as a settlement that follows the call; the replay has nothing left to do for it.
@@ -1215,6 +1229,7 @@ public static class JsMarshal
         }
         else if (task.IsCompleted)
         {
+            NoteDone();
             Settle(true);
         }
         else
