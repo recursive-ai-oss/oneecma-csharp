@@ -11,7 +11,7 @@ namespace RecursiveAI.OneEcma;
 internal static partial class Vm
 {
     /// <summary>What compiled code returns when the interpreter has to carry on with <see cref="Agent.Frame"/>.</summary>
-    internal static class Jit
+    internal static partial class Jit
     {
         /// <summary>The reference of the value that means "exit"; no script value holds it.</summary>
         private static readonly object ExitMarker = new();
@@ -289,9 +289,9 @@ internal static partial class Vm
             JsValue.Copy(ref e.Slots[slot], v);
         }
 
-        internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f, fc.Names[name], fc.Cache(cache));
+        internal static JsValue LoadGlobal(Frame f, FunctionCode fc, int name, int cache) => Vm.LoadGlobal(f.Realm, fc.Names[name], fc.Cache(cache));
 
-        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int operand) => Vm.StoreGlobal(f, fc.Names[name], v, fc.Cache(operand >> 1), (operand & 1) != 0);
+        internal static void StoreGlobal(Frame f, FunctionCode fc, int name, JsValue v, int operand) => Vm.StoreGlobal(f.Realm, fc.Names[name], v, fc.Cache(operand >> 1), (operand & 1) != 0);
 
         internal static void PushScope(Frame f, FunctionCode fc, int scope) => f.Env = Env.Obtain(f.Env, fc.Scopes[scope]);
 
@@ -480,12 +480,22 @@ internal static partial class Vm
         // ---- calls ----
 
         /// <summary>The callee, receiver and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the call.</summary>
+        // Compiled into FramedCallN and FramedNewN (Frameless.g.cs), so that a call from script to script takes no more .NET frames than
+        // it did when the call site called this itself: how deep script gets through built-ins on a small stack depends on it.
+        [MethodImpl(Inline)]
         internal static JsValue Call(Agent ag, Frame f, int bs, int argc)
         {
             JsValue[] st = f.Stack;
             JsValue fv = st[bs];
             if (fv.Ref is ScriptFunction sf)
             {
+                if (sf.Code.Free is not null && ReferenceEquals(sf.Realm, ag.Realm))
+                {
+                    // The site's own test failed on the number of arguments (Frameless.cs).
+                    f.Sp = bs;
+                    return FreeAdapted(ag, sf, st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+                }
+
                 Fuel(ag);
                 if (ag.CallDepth >= ag.Limits.MaxCallDepth)
                 {
@@ -517,7 +527,29 @@ internal static partial class Vm
             throw Errors.NotAFunction(f.Code.NameAt(f.Code.Ops[f.Pc].B));
         }
 
+        /// <summary>
+        /// A call site of the plain form (CodeCache): <see cref="Call"/> as a method of its own, so that the site is a call and nothing more.
+        /// A call that reaches a frameless function from here goes through the adapter; the caller's code counts them, and gets the form
+        /// that calls such functions directly when there have been enough.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue PlainCall(Agent ag, Frame f, int bs, int argc)
+        {
+            FunctionCode code = f.Code;
+            if (code.AdaptedCalls != 0 && f.Stack[bs].Ref is ScriptFunction { Code.Free: not null })
+            {
+                WantDirect(ag, code);
+            }
+
+            return Call(ag, f, bs, argc);
+        }
+
+        /// <summary><see cref="Construct"/> for a site of the plain form.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue PlainConstruct(Agent ag, Frame f, int bs, int argc) => Construct(ag, f, bs, argc);
+
         /// <summary>The constructor and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the <c>new</c>.</summary>
+        [MethodImpl(Inline)]
         internal static JsValue Construct(Agent ag, Frame f, int bs, int argc)
         {
             JsValue[] st = f.Stack;
@@ -549,13 +581,20 @@ internal static partial class Vm
         {
             caller.Sp = bs;
             callee.Caller = caller;
-            ag.CallDepth++;
+            callee.Depth = ++ag.CallDepth;
             ag.Frame = callee;
             SetRealm(ag, callee.Realm);
             CompiledCode? code = Compiled(ag, callee.Code);
-            if (code is null || !ag.HasHostRoom(Agent.CompiledMargin(callee.Code)))
+            if (code is null)
             {
-                Profiling.Exit(caller, code is null ? ProfileExit.CalleeNotCompiled : ProfileExit.NoHostStack, callee.Code);
+                Profiling.Exit(caller, ProfileExit.CalleeNotCompiled, callee.Code);
+                return Exit();
+            }
+
+            if (!ag.HasHostRoom(Agent.CompiledMargin(callee.Code)))
+            {
+                Profiling.Exit(caller, ProfileExit.NoHostStack, callee.Code);
+                ag.Short = true;
                 return Exit();
             }
 
@@ -592,6 +631,7 @@ internal static partial class Vm
         /// <summary>Unwinds to the innermost handler of <paramref name="f"/>, as the interpreter does, leaving it to run the handler.</summary>
         private static void Catch(Agent ag, Frame f, JsException e)
         {
+            Settle(ag, e);
             JsValue thrown = e.Value;
             ag.Unwinding = e.Site.IsNone ? ThrowPoint.At(ag.Frame) : e.Site;
             ag.CurrentNative = null;
@@ -667,6 +707,7 @@ internal static partial class Vm
         if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
         {
             Profiling.Exit(f, ProfileExit.NoHostStack);
+            ag.Short = true;
             return f;
         }
 

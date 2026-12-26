@@ -99,12 +99,12 @@ internal sealed class Sampler(InstructionCounter? counter) : IDisposable
 
             if (phase >= 0 && now - time >= _interval)
             {
-                Frame? frame = Volatile.Read(ref _agent)?.Frame;
-                NativeFunction? native = _agent?.CurrentNative;
+                Agent? agent = Volatile.Read(ref _agent);
+                NativeFunction? native = agent?.CurrentNative;
                 long i = counter?.Read() ?? 0;
                 long bytes = GC.GetTotalAllocatedBytes();
                 long paused = GC.GetTotalPauseDuration().Ticks;
-                Add(_phases[phase], frame, native is not null, now - time, i - instructions, bytes - allocated, (long)((paused - pause) * ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond)));
+                Add(_phases[phase], agent, native is not null, now - time, i - instructions, bytes - allocated, (long)((paused - pause) * ((double)Stopwatch.Frequency / TimeSpan.TicksPerSecond)));
                 (time, instructions, allocated, pause) = (now, i, bytes, paused);
             }
 
@@ -112,7 +112,7 @@ internal sealed class Sampler(InstructionCounter? counter) : IDisposable
         }
     }
 
-    private static void Add(PhaseSamples samples, Frame? frame, bool builtin, long time, long instructions, long bytes, long pause)
+    private static void Add(PhaseSamples samples, Agent? agent, bool builtin, long time, long instructions, long bytes, long pause)
     {
         long id = ++samples.Count;
         if (pause > 0)
@@ -122,7 +122,9 @@ internal sealed class Sampler(InstructionCounter? counter) : IDisposable
             time -= collected;
         }
 
-        if (frame?.Code is not { } code)
+        // A function that runs without a frame is the innermost activation all the same: the walk gives it first.
+        Profiling.Walk walk = agent is null ? default : new Profiling.Walk(agent);
+        if (!walk.Next(out FunctionCode? code, out bool compiled) || code is null)
         {
             samples.Outside.Time += time;
             samples.Outside.Instructions += instructions;
@@ -134,11 +136,17 @@ internal sealed class Sampler(InstructionCounter? counter) : IDisposable
         self.Time += time;
         self.Instructions += instructions;
         self.Allocated += bytes;
-        self.CompiledTime += frame.ProfileCompiled ? time : 0;
+        self.CompiledTime += compiled ? time : 0;
         self.BuiltinTime += builtin ? time : 0;
-        for (int depth = 0; frame is not null && depth < MaxDepth; frame = frame.Caller, depth++)
+        FunctionCode? above = code;
+        for (int depth = 0; depth < MaxDepth; depth++)
         {
-            if (frame.Code is { } above)
+            if (depth > 0 && !walk.Next(out above, out _))
+            {
+                break;
+            }
+
+            if (above is not null)
             {
                 Cell cell = Of(samples, above);
 

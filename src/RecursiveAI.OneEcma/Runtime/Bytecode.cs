@@ -444,6 +444,27 @@ internal sealed class FunctionCode
     /// <summary>The IL form of this code once it has run often enough (see the Jit directory); null while it is interpreted.</summary>
     internal CompiledCode? Compiled;
 
+    /// <summary>
+    /// The frameless form of this code (Frameless.cs), a <c>FreeCodeN</c> for its N parameters; null when it has none, or none yet:
+    /// it is made when the compiled code has gone on being called with a frame (<see cref="FramedCalls"/>).
+    /// </summary>
+    internal Delegate? Free;
+
+    /// <summary>
+    /// Calls with a frame since this code was compiled, counted from 1 until its frameless form is asked for (Vm.WantFree); 0 when
+    /// they are not counted: it is not compiled, cannot run without a frame, or has been asked for.
+    /// </summary>
+    internal int FramedCalls;
+
+    /// <summary>
+    /// Calls of frameless functions from the call sites of the first compiled form, which reach them through an adapter, counted from
+    /// 1 until the form whose call sites call them directly is asked for (Vm.WantDirect); 0 when they are not counted.
+    /// </summary>
+    internal int AdaptedCalls;
+
+    /// <summary>How many .NET exceptions a script throw has cost in frameless activations of this code (Vm.Unwound); too many and it gets frames again.</summary>
+    internal int FreeThrows;
+
     /// <summary>Calls and loop back-edges so far; <see cref="int.MaxValue"/> once compiling was given up.</summary>
     internal int Heat;
     internal string[] Names = [];
@@ -511,8 +532,11 @@ internal sealed class FunctionCode
     internal Frame[]? FreeFrames;
     internal int FreeCount;
 
-    /// <summary>Frames a traced replay would have recycled, counted without keeping them (a traced replay does not pool frames but bills as the recorded run did).</summary>
-    internal int VirtualFree;
+    /// <summary>
+    /// Finished frames the library would have on the free list: what decides whether a call is billed for a new one. More than
+    /// <see cref="FreeCount"/> when calls ran without a frame, or in a traced replay, which pools none; both bill as the library does.
+    /// </summary>
+    internal int Bank;
 
     internal string SourceText => Source.Text.Substring(SrcStart, SrcEnd - SrcStart);
 
@@ -760,6 +784,15 @@ internal sealed partial class Frame : ThisContext
     internal List<Handler>? Handlers;
     internal bool IsEntry;
     internal bool IsConstruct;
+
+    /// <summary>An entry frame that frameless code made (Jit.FreeToFramed): its loop returns Exit when the host stack is short.</summary>
+    internal bool Nested;
+
+    /// <summary>For such a frame (<see cref="Nested"/>) once a tail call has taken its place: the frame that runs in its stead and returns for it.</summary>
+    internal Frame? Replacement;
+
+    /// <summary>What <see cref="Agent.CallDepth"/> was when this frame became the running one: frameless calls above it have records from here up.</summary>
+    internal int Depth;
     internal FrameState State;
     internal ResumeMode Mode;
 
@@ -821,8 +854,8 @@ internal sealed partial class Frame : ThisContext
         Context = this;
     }
 
-    // The bill is the same however the compiler lays out locals: it counts the temporaries and the operand stack only.
-    private static long Bill(FunctionCode code) => FrameBytes + (16L * (code.NumLocals + code.StackSize + 2 - code.BindingLocals));
+    /// <summary>What a new frame of <paramref name="code"/> is billed. The same however the compiler lays out locals: it counts the temporaries and the operand stack only.</summary>
+    internal static long Bill(FunctionCode code) => FrameBytes + (16L * (code.NumLocals + code.StackSize + 2 - code.BindingLocals));
 
     /// <summary>
     /// The context of this frame's <c>this</c> as something that may outlive the call. Arrow functions and eval code made from the
@@ -838,7 +871,7 @@ internal sealed partial class Frame : ThisContext
         return Context;
     }
 
-    private const int MaxFreePerCode = 64;
+    internal const int MaxFreePerCode = 64;
 
     /// <summary>
     /// Returns a finished frame to its code's free list. Only a frame that nothing else references qualifies. A generator or async
@@ -863,11 +896,21 @@ internal sealed partial class Frame : ThisContext
                 return;
             }
 
-            f.SentFrom = default;        }
-
-        if (c.FreeCount >= MaxFreePerCode)
+            f.SentFrom = default;
+            if (c.FreeCount >= MaxFreePerCode)
+            {
+                return;
+            }
+        }
+        else
         {
-            return;
+            // A plain function's frames are billed by the bank (see Obtain), which frameless calls fill and draw on too.
+            if (c.Bank >= MaxFreePerCode)
+            {
+                return;
+            }
+
+            c.Bank++;
         }
 
         Env.Release(f.Env);
@@ -901,6 +944,11 @@ internal sealed partial class Frame : ThisContext
 
         Frame[] free = c.FreeFrames ??= new Frame[MaxFreePerCode];
         int n = c.FreeCount;
+        if (n == free.Length)
+        {
+            return;
+        }
+
         if (!ReferenceEquals(free[n], f))
         {
             free[n] = f;
@@ -921,27 +969,44 @@ internal sealed partial class Frame : ThisContext
     internal static void NoteRecycled(Frame f)
     {
         FunctionCode c = f.Code;
-        if (c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.FreeCount + c.VirtualFree >= MaxFreePerCode)
+        if (c.IsAsync || c.IsGenerator || f.IsEntry || c.Kind is FunctionKind.Eval or FunctionKind.Script or FunctionKind.Module || c.Bank >= MaxFreePerCode)
         {
             return;
         }
 
-        c.VirtualFree++;
+        c.Bank++;
     }
 
     /// <summary>A frame for <paramref name="code"/>: a recycled one when available, else a new one.</summary>
     internal static Frame Obtain(FunctionCode code, Realm realm)
     {
+        // A plain function's bill follows the bank, which frameless calls draw on too; whether there is a frame to use again is
+        // another matter. A generator or async function has no bank: its frame is billed for every activation, reused or not.
+        if (code.Bank > 0)
+        {
+            code.Bank--;
+        }
+        else if (code.FreeCount > 0)
+        {
+            Agent.CurrentOrNull?.Alloc(Bill(code));
+        }
+        else
+        {
+            // Perhaps the first call, which compiles the body: only then is it known what a frame costs.
+            Profiling.NewFrame(code);
+            return new Frame(code, realm);
+        }
+
+        return Take(code, realm);
+    }
+
+    /// <summary>A frame that has been billed or taken from the bank already.</summary>
+    internal static Frame Take(FunctionCode code, Realm realm)
+    {
         if (code.FreeCount > 0)
         {
-            bool suspends = code.IsAsync || code.IsGenerator;
-            if (suspends)
-            {
-                Agent.CurrentOrNull?.Alloc(Bill(code));
-            }
-
             Frame f = code.FreeFrames![--code.FreeCount];
-            if (suspends)
+            if (code.IsAsync || code.IsGenerator)
             {
                 // A suspended call may be dropped, and the pool must not be what keeps it.
                 code.FreeFrames[code.FreeCount] = null!;
@@ -967,15 +1032,8 @@ internal sealed partial class Frame : ThisContext
             return f;
         }
 
-        if (code.VirtualFree > 0)
-        {
-            code.VirtualFree--;
-            Profiling.NewFrame(code);
-            return new Frame(code, realm, charge: false);
-        }
-
         Profiling.NewFrame(code);
-        return new Frame(code, realm);
+        return new Frame(code, realm, charge: false);
     }
 
     /// <summary>The built-in function that called into this frame (an entry frame), with its receiver, so traces show it between the two script frames.</summary>
@@ -995,49 +1053,53 @@ internal sealed partial class Frame : ThisContext
     {
         // A frame that is not running has already advanced past the instruction that suspended it.
         int at = State == FrameState.Awaiting || State == FrameState.SuspendedYield ? Pc - 1 : Pc;
-        int pc = Math.Clamp(at, 0, Math.Max(0, Code.SpanStart.Length - 1));
-        var span = Code.SpanStart.Length == 0 ? new Span(0, 0) : new Span(Code.SpanStart[pc], Code.SpanEnd[pc]);
-        bool top = Code.Kind is FunctionKind.Script or FunctionKind.Module || Code.IsBody;
         JsValue receiver = Code.Kind == FunctionKind.Arrow ? CallReceiver : Code.Kind == FunctionKind.DerivedConstructor ? Context.This : This;
+        StackFrameInfo info = InfoOf(Code, Func, Realm, receiver, at, async, IsConstruct);
+        return Agent.CurrentOrNull?.Trace is null ? info : info with { Locals = Diagnostics.Explain.LocalsOf(this), ScopeEnv = Env, ScopeRealm = Realm };
+    }
+
+    /// <summary>The same for any activation, with a frame or without.</summary>
+    internal static StackFrameInfo InfoOf(FunctionCode code, ScriptFunction? func, Realm realm, JsValue receiver, int at, bool async, bool construct)
+    {
+        int pc = Math.Clamp(at, 0, Math.Max(0, code.SpanStart.Length - 1));
+        var span = code.SpanStart.Length == 0 ? new Span(0, 0) : new Span(code.SpanStart[pc], code.SpanEnd[pc]);
+        bool top = code.Kind is FunctionKind.Script or FunctionKind.Module || code.IsBody;
         string? type = null;
-        if (!top && !IsConstruct && Func is not null && !receiver.IsNullish && !receiver.IsTdz && !(receiver.Ref is JsObject g && ReferenceEquals(g, Realm.Global)))
+        if (!top && !construct && func is not null && !receiver.IsNullish && !receiver.IsTdz && !(receiver.Ref is JsObject g && ReferenceEquals(g, realm.Global)))
         {
             type = TypeNameOf(receiver);
         }
 
-        string name = top ? "" : Code.StackName ?? (Code.Kind == FunctionKind.Eval ? "eval" : Code.Name);
-        if (name.Length == 0 && Func is not null)
+        string name = top ? "" : code.StackName ?? (code.Kind == FunctionKind.Eval ? "eval" : code.Name);
+        if (name.Length == 0 && func is not null)
         {
             // Computed keys and symbol-keyed methods get their name when the function is created, not when it is compiled.
-            int ns = Func.Shape.Lookup("name", out PropFlags nf);
-            if (ns >= 0 && (nf & PropFlags.Accessor) == 0 && Func.Slots[ns].IsString)
+            int ns = func.Shape.Lookup("name", out PropFlags nf);
+            if (ns >= 0 && (nf & PropFlags.Accessor) == 0 && func.Slots[ns].IsString)
             {
-                name = Func.Slots[ns].AsString;
+                name = func.Slots[ns].AsString;
             }
         }
 
-        if (name.Length == 0 && Code.InferredName is { } inferred)
+        if (name.Length == 0 && code.InferredName is { } inferred)
         {
             name = inferred;
             type = null;
         }
 
-        bool tracing = Agent.CurrentOrNull?.Trace is not null;
-        return new StackFrameInfo(name, Code.Source, span, async, IsConstruct)
+        return new StackFrameInfo(name, code.Source, span, async, construct)
         {
-            Pos = Code.Pos.Length > pc ? Code.Pos[pc] : -1,
+            Pos = code.Pos.Length > pc ? code.Pos[pc] : -1,
             TypeName = type,
             IsTopLevel = top,
-            Locals = tracing ? Diagnostics.Explain.LocalsOf(this) : null,
-            ScopeEnv = tracing ? Env : null,
-            ScopeRealm = tracing ? Realm : null,
         };
     }
 
     /// <summary>The file name of code made by <c>eval</c> or <c>new Function</c> from this frame: V8 shows where it was created, as <c>eval at f (file:1:2), &lt;anonymous&gt;</c>.</summary>
-    internal string EvalOrigin()
+    internal string EvalOrigin() => EvalOrigin(ToInfo());
+
+    internal static string EvalOrigin(StackFrameInfo i)
     {
-        StackFrameInfo i = ToInfo();
         LinePosition p = i.Position;
         string fn = i.Function.Length == 0 ? "<anonymous>" : i.Function;
         return "eval at " + fn + " (" + i.Source.Name + ":" + p.Line.ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + ":"

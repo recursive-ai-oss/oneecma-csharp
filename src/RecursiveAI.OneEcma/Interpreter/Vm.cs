@@ -40,6 +40,15 @@ internal static partial class Vm
             throw Agent.StackRanOut();
         }
 
+        // A function with a frameless form runs without a frame here too (Frameless.cs), inside a running script: the stack has been asked
+        // for above, where a refusal is recorded. Not above a frame that has stepped down to suspend or return (an await, the promise
+        // of an async function being resolved): the records of frameless calls lie above the depth of the frame under them.
+        if (newTarget is null && fn.Code.Free is not null && ag.CallDepth < ag.Limits.MaxCallDepth && ag.Trace is null
+            && ag.Frame is { } top && top.Depth <= ag.CallDepth && ReferenceEquals(fn.Realm, ag.Realm))
+        {
+            return CallFree(ag, fn, thisValue, args);
+        }
+
         Frame? savedFrame = ag.Frame;
         int savedDepth = ag.CallDepth;
         Realm savedRealm = ag.Realm;
@@ -123,8 +132,15 @@ internal static partial class Vm
             return Run(ag, f);
         }
 
+        return RunCompiledChecked(ag, f, compiled);
+    }
+
+    /// <summary>The same when the caller has seen to the host stack.</summary>
+    private static JsValue RunCompiledChecked(Agent ag, Frame f, CompiledCode compiled)
+    {
         ag.Frame = f;
         SetRealm(ag, f.Realm);
+        f.Depth = ag.CallDepth + 1;
         if (++ag.CallDepth > ag.Limits.MaxCallDepth)
         {
             ag.CallDepth--;
@@ -142,10 +158,16 @@ internal static partial class Vm
                 ag.Frame = f.Caller;
                 return result;
             }
+
+            if (ag.Short && f.Nested)
+            {
+                return result;
+            }
         }
         catch (JsException e)
         {
             // Handled outside the catch block, which would keep the stack of the throw alive below the loop.
+            Settle(ag, e);
             raised = e;
         }
         catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
@@ -239,6 +261,11 @@ internal static partial class Vm
             // A class that had no name where it was written gets Node's other wording.
             string subject = code.Name.Length == 0 ? "Class constructors" : "Class constructor " + code.Name;
             throw Errors.In(fn.Realm, "TypeError", subject + " cannot be invoked without 'new'");
+        }
+
+        if (code.FramedCalls != 0 && newTarget is null)
+        {
+            WantFree(ag, code);
         }
 
         var f = Frame.Obtain(code, fn.Realm);
@@ -378,6 +405,11 @@ internal static partial class Vm
         Frame f = entry;
         ag.Frame = f;
         ag.Realm = f.Realm;
+        if (f.State != FrameState.HandedOver)
+        {
+            f.Depth = ag.CallDepth + 1;
+        }
+
         if (++ag.CallDepth > ag.Limits.MaxCallDepth)
         {
             ag.CallDepth--;
@@ -400,6 +432,7 @@ internal static partial class Vm
             f.State = FrameState.Running;
             f = f.HandoverFrame!;
             ag.Frame = f;
+            ag.Short = false;
             SetRealm(ag, f.Realm);
             st = f.Stack;
             sp = f.Sp;
@@ -484,7 +517,7 @@ internal static partial class Vm
                     if (f.IsEntry)
                     {
                         ag.Frame = f.Caller;
-                        throw new JsException(thrown) { Site = ag.Unwinding };
+                        throw new JsException(thrown) { Site = ag.Unwinding, ByFrameless = f.NativeCaller is null };
                     }
 
                     f = f.Caller!;
@@ -513,6 +546,17 @@ internal static partial class Vm
                 if (resume is null)
                 {
                     return completion;
+                }
+
+                if (ag.Short)
+                {
+                    // For want of host stack. A loop that frameless code started (Jit.FreeToFramed) gives its own back too; its caller goes on.
+                    if (entry.Nested)
+                    {
+                        return Jit.Exit();
+                    }
+
+                    ag.Short = false;
                 }
 
                 f = resume;
@@ -861,10 +905,10 @@ internal static partial class Vm
                             }
 
                         case Op.LoadGlobal:
-                            st[sp++] = LoadGlobal(f, fc.Names[ins.A], fc.Cache(ins.B));
+                            st[sp++] = LoadGlobal(f.Realm, fc.Names[ins.A], fc.Cache(ins.B));
                             break;
                         case Op.StoreGlobal:
-                            StoreGlobal(f, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
+                            StoreGlobal(f.Realm, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
                             break;
                         case Op.PushScope:
                             f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
@@ -1516,7 +1560,7 @@ internal static partial class Vm
                                     f.Sp = bs;
                                     nf.Caller = f;
                                     f = nf;
-                                    ag.CallDepth++;
+                                    f.Depth = ++ag.CallDepth;
                                     ag.Frame = f;
                                     SetRealm(ag, f.Realm);
                                     st = f.Stack;
@@ -1592,7 +1636,14 @@ internal static partial class Vm
                                     f.Sp = bs;
                                     f.State = FrameState.Completed;
                                     nf.Caller = f.Caller;
+                                    nf.Depth = f.Depth;
                                     nf.IsEntry = f.IsEntry;
+                                    if (f.IsEntry && entry.Nested)
+                                    {
+                                        // Frameless code made the entry frame: it finishes with the frame that returns to it (Jit.FreeToFramed).
+                                        entry.Replacement = nf;
+                                    }
+
                                     f = nf;
                                     ag.Frame = f;
                                     SetRealm(ag, f.Realm);
@@ -1633,7 +1684,7 @@ internal static partial class Vm
                                     f.Sp = bs;
                                     nf.Caller = f;
                                     f = nf;
-                                    ag.CallDepth++;
+                                    f.Depth = ++ag.CallDepth;
                                     ag.Frame = f;
                                     SetRealm(ag, f.Realm);
                                     st = f.Stack;
@@ -1720,7 +1771,7 @@ internal static partial class Vm
                                     Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
                                     ef.Caller = f;
                                     f = ef;
-                                    ag.CallDepth++;
+                                    f.Depth = ++ag.CallDepth;
                                     ag.Frame = f;
                                     st = f.Stack;
                                     sp = f.Sp;
@@ -1894,7 +1945,8 @@ internal static partial class Vm
             }
             catch (JsException ex)
             {
-                // Compiled code may have thrown from a frame it entered itself: unwinding starts there.
+                // Compiled code may have thrown from a frame it entered itself: unwinding starts there, below any frameless calls.
+                Settle(ag, ex);
                 f = ag.Frame!;
                 ag.CurrentNative = null;
                 thrown = ex.Value;

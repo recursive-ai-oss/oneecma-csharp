@@ -46,6 +46,9 @@ public sealed class ScriptEngineOptions
     /// <summary>Overrides how often code must run before it is compiled (0 keeps the default); tests compile everything at once.</summary>
     internal int CompileThreshold { get; set; }
 
+    /// <summary>Overrides how often compiled code must go on being called before it gets its further forms (0 keeps the default).</summary>
+    internal int HotThreshold { get; set; }
+
     /// <summary>The host the engine reaches the outside world through. Default: <see cref="DefaultHost"/> (system clock, no modules).</summary>
     public IJsHost? Host { get; set; }
 
@@ -139,6 +142,16 @@ public sealed partial class ScriptEngine
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
 
+    /// <summary>The count after which compiled code gets its further forms, for engines that do not set one; 0: <see cref="HotFactor"/> times their compile threshold.</summary>
+    internal static int DefaultHotThreshold;
+
+    /// <summary>
+    /// How many times the compile threshold compiled code must go on being called to get its further forms. Chosen on page scripts: with
+    /// 1 and 2 a page's busiest functions get there while it loads, and the runtime compiles their further forms in its first run; from
+    /// 3 on a first run compiles about what it did with the plain forms alone, and with 5 a warm page waits noticeably longer for them.
+    /// </summary>
+    internal const int HotFactor = 3;
+
     /// <summary>Off in the test tools: compiled code then runs from the moment the threshold is reached.</summary>
     internal static bool DefaultCompileInBackground = true;
 
@@ -225,6 +238,9 @@ public sealed partial class ScriptEngine
             {
                 _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold : DefaultCompileThreshold;
                 _agent.CompileInBackground = DefaultCompileInBackground && options?.CompileThreshold is not > 0;
+                _agent.HotThreshold = options?.HotThreshold is > 0 and int hot ? hot
+                    : DefaultHotThreshold > 0 ? DefaultHotThreshold
+                    : (int)Math.Min(int.MaxValue, (long)HotFactor * _agent.CompileThreshold);
             }
         }
 
@@ -721,6 +737,7 @@ public sealed partial class ScriptEngine
         _agent.Frame = null;
         _agent.CurrentNative = null;
         _agent.CallDepth = 0;
+        _agent.ResetFreeRoom();
         _agent.NativeDepth = 0;
         _agent.Realm = realm ?? _realm;
 

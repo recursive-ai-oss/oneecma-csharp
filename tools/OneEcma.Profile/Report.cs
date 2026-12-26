@@ -11,6 +11,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
         internal readonly List<FunctionCode> Codes = [];
         internal readonly Cell Samples = new();
         internal long Calls;
+        internal long FreeCalls;
         internal long NewFrames;
         internal readonly Dictionary<string, long> Exits = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, long> Misses = new(StringComparer.Ordinal);
@@ -99,6 +100,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
             if (result.Counts.TryGetValue(code, out Profiling.Counts? counts))
             {
                 row.Calls += counts.Calls;
+                row.FreeCalls += counts.FreeCalls;
                 row.NewFrames += counts.NewFrames;
                 foreach (((ProfileExit why, object? other), long n) in counts.Exits)
                 {
@@ -317,7 +319,7 @@ internal sealed class Report(Sampler sampler, JitListener jit, int top, TextWrit
             }
         }
 
-        Line($"   calls {(double)row.Calls / runs:N1}, each with a full frame (this engine has no other kind); frames newly allocated, not reused: {(double)row.NewFrames / runs:N1}");
+        Line($"   calls {(double)row.Calls / runs:N1}, {(double)row.FreeCalls / runs:N1} of them without a frame; frames newly allocated, not reused: {(double)row.NewFrames / runs:N1}");
         Line($"   in built-ins {(row.Samples.Time == 0 ? 0 : 100.0 * row.Samples.BuiltinTime / row.Samples.Time):N0}% of its time; .NET memory allocated while in it: {row.Samples.Allocated / 1024.0 / runs:N0} KB");
         List("left compiled code", row.Exits, runs);
         List("property accesses that missed the cache", row.Misses, runs);

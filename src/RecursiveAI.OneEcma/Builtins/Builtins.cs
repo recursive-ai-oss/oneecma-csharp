@@ -804,7 +804,7 @@ internal static partial class Builtins
         // function that starts and ends where the pieces were joined it is the same text in the same context, and the parameters
         // can only add to what is wrong with it. It is parsed alone only to word the error.
         CheckAlone("(" + prefix + " (" + ps + "\n) {\n})");
-        Syntax.ParseResult pr = Syntax.JsParser.Parse("(" + src + ")", new Syntax.ParseOptions { FileName = r.Agent.Frame?.EvalOrigin() ?? "<anonymous>", LazyBodies = true, LazySourceMinLength = r.Agent.TreeThreshold(src.Length) });
+        Syntax.ParseResult pr = Syntax.JsParser.Parse("(" + src + ")", new Syntax.ParseOptions { FileName = r.Agent.EvalOrigin() ?? "<anonymous>", LazyBodies = true, LazySourceMinLength = r.Agent.TreeThreshold(src.Length) });
         int braceAt = 1 + prefix.Length + " anonymous(".Length + ps.Length + "\n) ".Length;
         if (pr.HasErrors
             || pr.Program.Body.Count != 1

@@ -212,7 +212,7 @@ internal static partial class Builtins
     internal static JsValue PerformEval(Realm r, string src)
     {
         EnsureCanCompile(r, CompileStringsKind.IndirectEval, [], src, src, [JsValue.FromString(src)]);
-        Syntax.ParseResult pr = Syntax.JsParser.Parse(src, new Syntax.ParseOptions { Goal = Syntax.ParseGoal.Eval, FileName = r.Agent.Frame?.EvalOrigin() ?? "<eval>" });
+        Syntax.ParseResult pr = Syntax.JsParser.Parse(src, new Syntax.ParseOptions { Goal = Syntax.ParseGoal.Eval, FileName = r.Agent.EvalOrigin() ?? "<eval>" });
         if (pr.HasErrors)
         {
             throw Errors.Syntax(pr.Diagnostics[0].Headline);

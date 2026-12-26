@@ -36,6 +36,12 @@ public sealed class JsException : Exception
     /// <summary>The same place in the form the engine carries it, set where the exception leaves script.</summary>
     internal ThrowPoint Site { get; set; }
 
+    /// <summary>
+    /// A script threw this and only frameless activations made it a .NET exception: between frames the interpreter would have unwound to the
+    /// handler (Vm.Unwound). False for an error the engine raised, and once a built-in is between the throw and the handler.
+    /// </summary>
+    internal bool ByFrameless { get; set; }
+
     /// <summary>Fixes <see cref="ThrowSite"/> with the original position added, for a host that asked for source maps in stacks.</summary>
     internal void MapThrowSite(Agent agent)
     {

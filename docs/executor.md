@@ -493,6 +493,17 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that
   does not depend on the thread's stack size.
+- **Calls without a frame.** A function that uses nothing a frame is needed for is translated a second time, to a method that takes
+  `this` and up to 12 parameters as .NET arguments and keeps its scope in a local (`Jit/Frameless.cs`). `try` is a .NET exception
+  block there. Functions with `arguments`, iterators, spread, `super` or a regular expression literal keep the frame. A compiled
+  caller calls such a callee directly, with no `Frame` and nothing written to a stack array; a built-in that calls back does the
+  same. What a stack trace, `f.caller`, a throw site and a limit report need of the call is one record per call depth
+  (`Agent.Acts`), and a frame knows its depth, so a walk finds the frameless calls between two frames. Steps, the depth limit and
+  billed memory are those of a call with a frame: `FunctionCode.Bank` counts the frames the free list would hold. When the host
+  stack runs short the callee and each frameless caller get their frames and the interpreter carries on, as for compiled code
+  with frames. A function that script throws pass through often (200 times) gets its frames back, because a throw through
+  frameless code is a .NET exception. A record lets go of its function and receiver when the step counter is next refilled
+  and when the outermost call returns.
 - **Calls from native code.** A callback, getter or other function called by a built-in or by .NET that is already compiled is
   entered directly, without the interpreter loop, which clears a large stack frame on each entry. The loop takes over if the
   function leaves compiled code or throws.

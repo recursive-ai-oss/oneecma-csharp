@@ -26,6 +26,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   of any string is also faster.
 - **Very large functions are compiled too.** A function too large for one .NET method used to stay interpreted however often it ran. It
   is now compiled in several methods.
+- **Calls between compiled functions no longer make a frame object.** A compiled function that needs nothing of a frame (no `arguments`, iterators, spread or `super`; `try` is fine) is called with its arguments as they are, from compiled code and from built-ins that call back. A function is compiled in its plain form first and gets the forms that make calls cheap only when it has gone on being called three times as often again, so the first run of a script compiles about what it did before. Results, errors and their stacks, steps, limits, billed memory and recordings are unchanged. Recursion that goes through a built-in on every call (a `map` or `forEach` callback that recurses) stops up to about a quarter earlier than before on small threads on Windows, with the same `RangeError` a script can catch; recursion that goes through a built-in or a getter only now and then gets deeper, and plain script recursion is unchanged. That depth always followed from the thread, not from the script. While a script runs, the function and receiver of a finished call can stay referenced until the step counter is next refilled (at most 4,096 steps).
 
 ### Fixed
 

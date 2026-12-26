@@ -45,7 +45,32 @@ internal sealed class Emitter(ILGenerator? il)
         return il is null ? new Counted(_locals - 1, type) : il.DeclareLocal(type);
     }
 
+    /// <summary>Counts <paramref name="locals"/> more of the JIT's locals: those of a helper it compiles into the method.</summary>
+    internal void Inlined(int locals) => JitLocals += locals;
+
     internal Label DefineLabel() => il is null ? default : il.DefineLabel();
+
+    /// <summary>A try block; the label is where the code goes on after it.</summary>
+    internal Label BeginExceptionBlock()
+    {
+        _blocks++;
+        return il is null ? default : il.BeginExceptionBlock();
+    }
+
+    /// <summary>The generator ends the block before with a jump to the end.</summary>
+    internal void BeginCatchBlock(Type type)
+    {
+        Count(OpCodes.Leave, 4);
+        _blocks += 2;
+        il?.BeginCatchBlock(type);
+    }
+
+    internal void EndExceptionBlock()
+    {
+        Count(OpCodes.Leave, 4);
+        _blocks += 2;
+        il?.EndExceptionBlock();
+    }
 
     internal void MarkLabel(Label label) => il?.MarkLabel(label);
 
@@ -59,6 +84,14 @@ internal sealed class Emitter(ILGenerator? il)
     {
         // The generator picks the shortest form of a constant (and of a local's number) itself.
         Count(op, v is >= -1 and <= 8 ? 0 : v is >= sbyte.MinValue and <= sbyte.MaxValue ? 1 : 4);
+        il?.Emit(op, v);
+    }
+
+    /// <summary>An argument by its number.</summary>
+    internal void Emit(OpCode op, byte v)
+    {
+        Count(op, 1);
+        References++;
         il?.Emit(op, v);
     }
 

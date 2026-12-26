@@ -26,6 +26,9 @@ internal static class Profiling
     internal sealed class Counts
     {
         internal long Calls;
+
+        /// <summary>Those of <see cref="Calls"/> that ran without a frame (Jit/Frameless.cs).</summary>
+        internal long FreeCalls;
         internal long NewFrames;
         internal readonly Dictionary<(ProfileExit Why, object? Other), long> Exits = [];
         internal readonly Dictionary<(string Name, bool Write), long> Misses = [];
@@ -76,6 +79,61 @@ internal static class Profiling
 
 #if ONEECMA_PROFILE
     /// <summary>
+    /// The code of the innermost activation: a call without a frame above the running frame (Jit/Frameless.cs), else that frame's.
+    /// On the script's own thread.
+    /// </summary>
+    private static FunctionCode? Running(Agent agent) =>
+        agent.Frame is not { } f ? null : agent.CallDepth > f.Depth && agent.Acts[agent.CallDepth].Func is { } fn ? fn.Code : f.Code;
+
+    /// <summary>
+    /// The activations of an engine from the innermost out, those without a frame among them, for a sampler. It may run on another
+    /// thread than the script, and then sees a call half made now and then: it is at worst one call off, and never fails.
+    /// </summary>
+    internal struct Walk
+    {
+        private readonly Act[]? _acts;
+        private Frame? _frame;
+        private int _depth;
+
+        internal Walk(Agent agent)
+        {
+            _frame = agent.Frame;
+            _acts = agent.Acts;
+            _depth = Math.Min(agent.CallDepth, _acts.Length - 1);
+        }
+
+        /// <summary>The next activation's code, and whether it is in compiled code: one without a frame always is.</summary>
+        internal bool Next(out FunctionCode? code, out bool compiled)
+        {
+            while (_frame is { } f)
+            {
+                if (_depth > f.Depth)
+                {
+                    // The records of calls without a frame lie between the depths of two frames. A look from another thread in the
+                    // middle of a call can find a depth that no record has been made for yet.
+                    Act? act = (uint)_depth < (uint)_acts!.Length ? _acts[_depth] : null;
+                    _depth--;
+                    if (act?.Func is { } fn)
+                    {
+                        (code, compiled) = (fn.Code, true);
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                _depth = f.Depth - 1;
+                _frame = f.Caller;
+                (code, compiled) = (f.Code, f.ProfileCompiled);
+                return true;
+            }
+
+            (code, compiled) = (null, false);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Every engine of the process, once a profiler that watches all of them has asked by setting the list; they stay alive, so
     /// it is null otherwise, like <see cref="Functions"/>.
     /// </summary>
@@ -89,7 +147,7 @@ internal static class Profiling
         {
             foreach ((FunctionCode code, Counts c) in Functions ?? [])
             {
-                var one = new Counts { Calls = c.Calls, NewFrames = c.NewFrames };
+                var one = new Counts { Calls = c.Calls, FreeCalls = c.FreeCalls, NewFrames = c.NewFrames };
                 foreach ((var key, long n) in c.Exits)
                 {
                     one.Exits[key] = n;
@@ -143,9 +201,9 @@ internal static class Profiling
         (agent.ProfileHosts ??= new Stack<string?>()).Push(agent.ProfileHost);
         agent.ProfileHost = member;
         agent.ProfileThread = Thread.CurrentThread;
-        if (member is not null && agent.Frame is { } f)
+        if (member is not null && Running(agent) is { } code)
         {
-            Count(f.Code, static c => c.HostCalls, member);
+            Count(code, static c => c.HostCalls, member);
         }
 #endif
     }
@@ -170,6 +228,71 @@ internal static class Profiling
             {
                 counts.Calls++;
             }
+        }
+#endif
+    }
+
+    /// <summary>
+    /// A call without a frame starts (Jit/Frameless.cs): one call more, as <see cref="Call"/> counts one with a frame. It is in
+    /// compiled code for as long as it has no frame.
+    /// </summary>
+    [Conditional(Symbol)]
+    internal static void FreeCall(FunctionCode code)
+    {
+#if ONEECMA_PROFILE
+        lock (s_gate)
+        {
+            if (Of(code) is { } counts)
+            {
+                counts.Calls++;
+                counts.FreeCalls++;
+            }
+        }
+#endif
+    }
+
+    /// <summary>
+    /// A call counted by <see cref="FreeCall"/> found no host stack to run on and got the frame <paramref name="f"/> before its first
+    /// instruction: it is a call with a frame after all, which the interpreter runs.
+    /// </summary>
+    [Conditional(Symbol)]
+    internal static void FreeFramed(Frame f)
+    {
+#if ONEECMA_PROFILE
+        f.ProfileCompiled = false;
+        lock (s_gate)
+        {
+            if (Of(f.Code) is { } counts)
+            {
+                counts.FreeCalls--;
+            }
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Compiled code hands <paramref name="f"/> to the interpreter at a call, because the frame <paramref name="above"/> of the callee went
+    /// there: for want of host stack if the callee has not started, else because it left compiled code itself.
+    /// </summary>
+    [Conditional(Symbol)]
+    internal static void ExitAt(Frame f, Frame above)
+    {
+#if ONEECMA_PROFILE
+        Exit(f, above.Pc == 0 ? ProfileExit.NoHostStack : ProfileExit.CalleeLeft, above.Code);
+#endif
+    }
+
+    /// <summary>
+    /// The interpreter takes over a call that built-in code made without a frame. If it has not started, it found no host stack to
+    /// run on, as where an entry frame finds none for its compiled code.
+    /// </summary>
+    [Conditional(Symbol)]
+    internal static void ExitToLoop(Frame f)
+    {
+#if ONEECMA_PROFILE
+        if (f.Pc == 0)
+        {
+            Exit(f, ProfileExit.NoHostStack);
         }
 #endif
     }
@@ -219,9 +342,9 @@ internal static class Profiling
     internal static void Miss(string name, bool write)
     {
 #if ONEECMA_PROFILE
-        if (Agent.CurrentOrNull?.Frame is { } f)
+        if (Agent.CurrentOrNull is { } agent && Running(agent) is { } code)
         {
-            Count(f.Code, static c => c.Misses, (name, write));
+            Count(code, static c => c.Misses, (name, write));
         }
 #endif
     }
@@ -230,9 +353,9 @@ internal static class Profiling
     internal static void Builtin(Agent agent, NativeFunction function)
     {
 #if ONEECMA_PROFILE
-        if (agent.Frame is { } f)
+        if (Running(agent) is { } code)
         {
-            Count(f.Code, static c => c.Builtins, function);
+            Count(code, static c => c.Builtins, function);
         }
 #endif
     }

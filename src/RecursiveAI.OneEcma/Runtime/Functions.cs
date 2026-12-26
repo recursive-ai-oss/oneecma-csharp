@@ -212,19 +212,36 @@ internal sealed class ScriptFunction : JsFunction
     /// <summary>The function that is calling this one right now, or null when it is not running, was called from non-function code, or the caller is strict.</summary>
     internal JsValue LegacyCaller()
     {
-        for (Frame? fr = Agent.Current.Frame; fr is not null; fr = fr.Caller)
+        // The activations, innermost first: the frames, and between them the records of frameless calls.
+        Agent ag = Agent.Current;
+        int depth = ag.CallDepth;
+        bool found = false;
+        for (Frame? fr = ag.Frame; fr is not null; fr = fr.Caller)
         {
-            // Code run by eval is no frame of its own here: neither the running function nor its caller.
-            if (ReferenceEquals(fr.Func, this) && fr.Code.Kind != FunctionKind.Eval)
+            for (; depth > fr.Depth; depth--)
             {
-                Frame? from = fr.Caller;
-                while (from?.Code.Kind == FunctionKind.Eval)
+                if (found)
                 {
-                    from = from.Caller;
+                    return ag.Acts[depth].Func is { } above && !above.Code.Strict ? JsValue.FromObject(above) : JsValue.Null;
                 }
 
-                return from?.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
+                found = ReferenceEquals(ag.Acts[depth].Func, this);
             }
+
+            depth = fr.Depth - 1;
+
+            // Code run by eval is no frame of its own here: neither the running function nor its caller.
+            if (fr.Code.Kind == FunctionKind.Eval)
+            {
+                continue;
+            }
+
+            if (found)
+            {
+                return fr.Func is { } caller && !caller.Code.Strict ? JsValue.FromObject(caller) : JsValue.Null;
+            }
+
+            found = ReferenceEquals(fr.Func, this);
         }
 
         return JsValue.Null;

@@ -516,7 +516,7 @@ internal static class Promises
 
         if (at.IsNone && Agent.CurrentOrNull is { } agent)
         {
-            at = agent.RejectingAt.IsNone ? ThrowPoint.At(agent.Frame) : agent.RejectingAt;
+            at = agent.RejectingAt.IsNone ? agent.Here() : agent.RejectingAt;
         }
 
         p.RejectedAt = at;

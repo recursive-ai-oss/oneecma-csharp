@@ -42,6 +42,7 @@ public class CutCheckTests
     public void TheMethodsOfAFunctionCutIntoSeveralPass(string script, string function)
     {
         Assert.Empty(Found(script, function, (_, _) => { }));
+        Assert.Empty(Found(script, function, (_, _) => { }, direct: true));
     }
 
     // The fault of a method entered inside a try block: its exit wrote back a local only the handler reads, which it never had.
@@ -120,22 +121,23 @@ public class CutCheckTests
 
     /// <summary>
     /// What the check finds in each method of a function cut into several, after <paramref name="change"/> to what was written down of it;
-    /// with <paramref name="whole"/>, in the one method all of the function would be.
+    /// with <paramref name="whole"/>, in the one method all of the function would be. With <paramref name="direct"/> the methods are those
+    /// of the form whose call sites call frameless functions directly, which has cuts of its own.
     /// </summary>
-    private static List<string> Found(string script, string function, Action<CutRecord, Analysis> change, bool whole = false)
+    private static List<string> Found(string script, string function, Action<CutRecord, Analysis> change, bool whole = false, bool direct = false)
     {
         string source = script == "LongTry" ? CompiledTierTests.LongTry : script == "LongLoop" ? CompiledTierTests.LongLoop : CompiledTierTests.LongFunctions;
         var ct = TestContext.Current.CancellationToken;
         var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = true, CompileThreshold = 1 });
         engine.Evaluate(source, cancellationToken: ct);
         FunctionCode code = ((ScriptFunction)engine.Evaluate(function, cancellationToken: ct).Ref!).Code;
-        SplitPlan cut = Assert.IsType<SplitCode>(code.Compiled?.Target).Plan;
-        SplitPlan? plan = whole ? null : cut;
         Analysis a = Analysis.Of(code)!;
+        SplitPlan cut = Assert.IsType<SplitCode>(direct ? Translator.Translate(code, a, direct: true).Target : code.Compiled?.Target).Plan;
+        SplitPlan? plan = whole ? null : cut;
         var found = new List<string>();
         for (int range = 0; range < (plan?.Starts.Length ?? 1); range++)
         {
-            CutRecord record = Translator.Describe(code, a, plan, range);
+            CutRecord record = Translator.Describe(code, a, plan, range, direct);
             Assert.Null(CutCheck.Find(code, a, plan, range, record));
             change(record, a);
             if (CutCheck.Find(code, a, plan, range, record) is { } fault)

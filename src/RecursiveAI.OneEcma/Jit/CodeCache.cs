@@ -13,7 +13,148 @@ internal static class CodeCache
     // Bounds what a long-lived process keeps; compiled methods no entry refers to are collected.
     private const int Capacity = 4096;
 
-    private static readonly ConcurrentDictionary<Key, CompiledCode> Methods = new();
+    private static readonly ConcurrentDictionary<Key, Forms> Methods = new();
+
+    // COMPILING IN TWO STEPS.
+    //
+    // Every form is a method for the runtime to compile, and that is what a script's first run pays for compiled code: a page
+    // gets many functions over the threshold while it loads, and few of them go on running. So code that reaches the threshold gets
+    // one form, the plain one: it runs a frame, and its call sites are a call of Vm.Jit.PlainCall and nothing else. The two forms that
+    // make calls cheap are larger, and each is made when what it is for has happened Agent.HotThreshold times since:
+    //
+    //    the frameless form (Frameless.cs)       the code was called with a frame (FunctionCode.FramedCalls)
+    //    the form with a frame whose call         call sites of the plain form called frameless functions, through the
+    //    sites call frameless functions directly  adapter (FunctionCode.AdaptedCalls); it takes the plain form's place
+    //
+    // The forms run the same frames from the same entries, so one takes over from another at any call or loop header.
+    //
+    // A function too large for one method (SplitCode) is compiled in two steps as well. Its form with direct call sites is made of
+    // several methods like its plain form, cut where its own size asks for it, since a direct call site is larger than a plain one.
+    // A frameless form is always one method, there being no frame to go from one method to the next with: it is made when the JIT
+    // would optimize it (Translator.TranslateFree), which for most functions that are cut it would not, and they keep running a frame.
+
+    /// <summary>What was compiled for one bytecode.</summary>
+    private sealed class Forms(CompiledCode code, bool mayBeFree)
+    {
+        /// <summary>The form that runs a frame: the plain one, or when <see cref="Direct"/> the one that calls frameless functions directly.</summary>
+        internal volatile CompiledCode Code = code;
+        internal volatile bool Direct;
+
+        /// <summary>The frameless form, once made; <see cref="MayBeFree"/> says whether the code can have one.</summary>
+        internal volatile Delegate? Free;
+        internal volatile bool MayBeFree = mayBeFree;
+    }
+
+    private static void Give(FunctionCode code, Forms forms)
+    {
+        // What is not there yet is counted towards; the counts are read once the code is compiled.
+        code.Free = forms.Free;
+        code.FramedCalls = forms.MayBeFree && forms.Free is null ? 1 : 0;
+        code.AdaptedCalls = forms.Direct ? 0 : 1;
+        code.Compiled = forms.Code;
+    }
+
+    /// <summary>
+    /// A further form of compiled code that has gone on running: its frameless form, or when <paramref name="direct"/> the form with a
+    /// frame that calls frameless functions directly. Made now or from a pool thread; until it is there the code runs as before.
+    /// </summary>
+    [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
+    internal static void RequestFurther(FunctionCode code, bool direct, bool background)
+    {
+        if (code.Compiled is not { } compiled)
+        {
+            return;
+        }
+
+        // The entry may have gone with a full cache; the code keeps what it has.
+        Forms forms = Methods.GetOrAdd(Key.Of(code), _ => new Forms(compiled, mayBeFree: true));
+        if (direct ? forms.Direct : forms.Free is not null)
+        {
+            // Another engine that runs the same code got there first.
+            GiveFurther(code, forms, direct);
+            return;
+        }
+
+        Analysis? analysis = Analysis.Of(code);
+        if (analysis is null)
+        {
+            return;
+        }
+
+        if (!background)
+        {
+            CompileFurther(code, analysis, forms, direct, background: false);
+            return;
+        }
+
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                CompileFurther(code, analysis, forms, direct, background: true);
+            }
+            // As in Request: the code keeps the forms it has, and a failed check is not passed over.
+            catch (Exception e) when (e is not OutOfMemoryException and not CutCheck.Fault)
+            {
+            }
+        });
+    }
+
+    private static void GiveFurther(FunctionCode code, Forms forms, bool direct)
+    {
+        if (direct)
+        {
+            code.Compiled = forms.Code;
+        }
+        else
+        {
+            code.Free = forms.Free;
+        }
+    }
+
+    [RequiresDynamicCode("Emits IL.")]
+    private static void CompileFurther(FunctionCode code, Analysis analysis, Forms forms, bool direct, bool background)
+    {
+        if (direct)
+        {
+            CompiledCode compiled = Translator.Translate(code, analysis, direct: true);
+            if (compiled.Target is SplitCode split)
+            {
+                // The frames in the plain form go on in its methods; this one starts with the ranges that have run, as that one did.
+                split.CompileWarm(code, analysis, background, Ready);
+            }
+            else
+            {
+                compiled(null!, null!, -1);
+                Ready();
+            }
+
+            return;
+
+            void Ready()
+            {
+                forms.Code = compiled;
+                forms.Direct = true;
+                GiveFurther(code, forms, direct: true);
+            }
+        }
+
+        if (Translator.TranslateFree(code, analysis) is { } free)
+        {
+            // The frameless form has no entry number to call it with. The runtime compiles the method of a delegate when asked to
+            // prepare it, and that runs none of it.
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(free);
+            forms.Free = free;
+        }
+        else
+        {
+            // Too large for one method the JIT optimizes: no engine that runs this code counts towards it again.
+            forms.MayBeFree = false;
+            return;
+        }
+
+        GiveFurther(code, forms, direct: false);
+    }
 
     // What typeof can answer. A literal's place in this list is all that compiled code takes from it (see CodeCache).
     private static readonly string[] TypeNames = ["undefined", "object", "boolean", "number", "string", "symbol", "bigint", "function"];
@@ -29,9 +170,9 @@ internal static class CodeCache
     internal static void Request(FunctionCode code, bool background)
     {
         var key = Key.Of(code);
-        if (Methods.TryGetValue(key, out CompiledCode? known))
+        if (Methods.TryGetValue(key, out Forms? known))
         {
-            code.Compiled = known;
+            Give(code, known);
             return;
         }
 
@@ -64,7 +205,8 @@ internal static class CodeCache
     [RequiresDynamicCode("Emits IL.")]
     private static void Compile(FunctionCode code, Analysis analysis, Key key, bool background)
     {
-        CompiledCode compiled = Translator.Translate(code, analysis);
+        CompiledCode compiled = Translator.Translate(code, analysis, direct: false);
+        bool mayBeFree = analysis.FreeArity() >= 0;
 
         // The runtime compiles the IL at the first call; make that call here, so a script does not wait for it.
         if (compiled.Target is SplitCode split)
@@ -84,7 +226,7 @@ internal static class CodeCache
                 Methods.Clear();
             }
 
-            code.Compiled = Methods.GetOrAdd(key, compiled);
+            Give(code, Methods.GetOrAdd(key, new Forms(compiled, mayBeFree)));
         }
     }
 
@@ -108,7 +250,7 @@ internal static class CodeCache
         internal static Key Of(FunctionCode code)
         {
             // The key is kept, so it is made at its exact length.
-            int length = 4 + (code.Ops.Length * 2);
+            int length = 5 + (code.Ops.Length * 2);
             foreach (Instr ins in code.Ops)
             {
                 length += ins.Op is Op.PushConst or Op.FAddConst ? 2 : 0;
@@ -118,8 +260,9 @@ internal static class CodeCache
             words[0] = code.NumLocals;
             words[1] = code.StackSize;
             words[2] = (long)code.Kind;
-            words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0);
-            int i = 4;
+            words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0) | (code.Strict ? 4 : 0);
+            words[4] = code.Length;
+            int i = 5;
             foreach (Instr ins in code.Ops)
             {
                 words[i++] = (long)ins.Op | ((long)ins.A << 8);

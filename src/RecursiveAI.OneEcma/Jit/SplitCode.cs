@@ -218,6 +218,11 @@ internal sealed class SplitCode
     /// <summary>Where the function is cut.</summary>
     internal SplitPlan Plan => _plan;
 
+    /// <summary>Whether the call sites of its methods call frameless functions directly (<see cref="Translator.Translate(FunctionCode, Analysis, bool)"/>).</summary>
+    internal bool Direct => _direct;
+
+    private readonly bool _direct;
+
     private readonly ushort[] _rangeOf;
     private readonly CompiledCode?[] _ranges;
     private readonly int[] _asked;
@@ -225,9 +230,10 @@ internal sealed class SplitCode
     // The ranges a function runs through are asked for soon after each other. It refers to the code it was made from, so it is not kept.
     private readonly WeakReference<Analysis> _analysis;
 
-    internal SplitCode(FunctionCode code, Analysis a, SplitPlan plan)
+    internal SplitCode(FunctionCode code, Analysis a, SplitPlan plan, bool direct)
     {
         _plan = plan;
+        _direct = direct;
         _analysis = new WeakReference<Analysis>(a);
         _rangeOf = new ushort[a.Ops.Length];
         for (int pc = 0; pc < _rangeOf.Length; pc++)
@@ -385,7 +391,7 @@ internal sealed class SplitCode
 
     private void Compile(FunctionCode code, Analysis a, int range)
     {
-        CompiledCode compiled = Translator.Translate(code, a, _plan, range);
+        CompiledCode compiled = Translator.Translate(code, a, _plan, range, _direct);
         compiled(null!, null!, -1);
         Volatile.Write(ref _ranges[range], compiled);
     }

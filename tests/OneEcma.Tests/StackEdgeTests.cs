@@ -110,6 +110,20 @@ public sealed class StackEdgeTests
             {
                 Write($"wrong host-compile {stackKb}KB: {host}");
             }
+
+            foreach (int hot in (int[])[100, 1_000, 2_500, 5_000, 10_000, 40_000, 160_000])
+            {
+                foreach (bool after in (bool[])[false, true])
+                {
+                    string id = $"further-form-of-a-cut-function {stackKb}KB after {hot} calls{(after ? ", with more to run on the way back" : "")}";
+                    Write("start " + id);
+                    string outcome = OnThread(stackKb, () => CompileCutFunctionAtDepth(stackKb, hot, after));
+                    if (outcome != "ok")
+                    {
+                        Write($"wrong {id}: {outcome}");
+                    }
+                }
+            }
         }
 
         Write("done");
@@ -172,6 +186,38 @@ public sealed class StackEdgeTests
 
         Deeper();
         return result;
+    }
+
+    // A function compiled as several methods recurses 2,000 deep: past the end of a small thread's stack, where the interpreter takes
+    // over and goes on, its frames being on the heap. Its form with direct call sites, several methods too, is asked for
+    // after some number of calls, so at some depth, and with a compile threshold set it is compiled on this thread. With <after> the
+    // function also has methods first entered, and so compiled, on the way back from the deepest call.
+    private static string CompileCutFunctionAtDepth(int stackKb, int hot, bool after)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions
+        {
+            ExplainErrors = false,
+            CompileHotCode = true,
+            CompileThreshold = 1,
+            HotThreshold = hot,
+            Limits = new EngineLimits { MaxNativeDepth = 1_000_000, MaxCallDepth = 1_000_000, Fuel = long.MaxValue / 4, WallClockMs = 600_000, MaxAllocatedBytes = 1L << 40 },
+        });
+        // The number makes the code this run's own: engines that run the same code share what is compiled.
+        string own = (stackKb * 1_000_000L + hot * 2 + (after ? 1 : 0)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string calls = string.Concat(Enumerable.Repeat("s += leaf(d, s); ", 150));
+        string source = "function leaf(a, b) { return a > " + own + " ? 0 : b & 1; } "
+            + "function big(d) { var s = 0; if (d > " + own + ") return; " + calls + "if (d < 2000) try { big(d + 1); } catch (x) { if (!(x instanceof RangeError)) throw x; } " + (after ? calls : "") + "return s; } "
+            + "try { big(0); } catch (x) { if (!(x instanceof RangeError)) throw x; } big(0); 'ok'";
+        try
+        {
+            string result = engine.Evaluate(source, cancellationToken: CancellationToken.None).ToString()!;
+            bool cut = ((ScriptFunction)engine.Evaluate("big", cancellationToken: CancellationToken.None).Ref!).Code.Compiled?.Target is Jit.SplitCode { Direct: var direct } && (direct || stackKb < 16384);
+            return cut ? result : "the function is not compiled as this test means it to be";
+        }
+        catch (Exception e)
+        {
+            return e.GetType().Name + ": " + e.Message.Split('\n')[0];
+        }
     }
 
     private static string OnThread(int stackKb, Func<string> work)
