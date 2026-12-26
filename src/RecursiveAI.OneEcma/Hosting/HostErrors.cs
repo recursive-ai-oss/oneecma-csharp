@@ -395,6 +395,9 @@ internal static class HostCalls
         {
             MarkSwallowedCut(ag, rec, site);
             rec.FlushDirty();
+
+            // Only a function that runs again starts its task, which the log settles after this call.
+            rec.ForceOpaque |= rec.DoneTaskCall == rec.CurrentCall;
             if (rec.ForceOpaque)
             {
                 rec.WriteOpaqueCall(member);
@@ -416,6 +419,7 @@ internal static class HostCalls
             if (thrown is not null)
             {
                 rec.FlushDirty();
+                rec.ForceOpaque |= rec.DoneTaskCall == rec.CurrentCall;
                 rec.WriteHostThrow(member, thrown, errorsBefore);
             }
 

@@ -25,7 +25,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   and comparing it with a string of another length, no longer copies it. Limits are reached where they were. Reading past the end
   of any string is also faster.
 - **Very large functions are compiled too.** A function too large for one .NET method used to stay interpreted however often it ran. It
-  is now compiled in several methods.
+  is now compiled in several methods. `JsValue` is no longer declared `readonly struct`; its members are `readonly` one by one, and it is
+  as immutable as before.
 - **Calls between compiled functions no longer make a frame object.** A compiled function that needs nothing of a frame (no `arguments`, iterators, spread or `super`; `try` is fine) is called with its arguments as they are, from compiled code and from built-ins that call back. A function is compiled in its plain form first and gets the forms that make calls cheap only when it has gone on being called three times as often again, so the first run of a script compiles about what it did before. Results, errors and their stacks, steps, limits, billed memory and recordings are unchanged. Recursion that goes through a built-in on every call (a `map` or `forEach` callback that recurses) stops up to about a quarter earlier than before on small threads on Windows, with the same `RangeError` a script can catch; recursion that goes through a built-in or a getter only now and then gets deeper, and plain script recursion is unchanged. That depth always followed from the thread, not from the script. While a script runs, the function and receiver of a finished call can stay referenced until the step counter is next refilled (at most 4,096 steps).
 
 ### Fixed
@@ -50,6 +51,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A released realm no longer stays in memory because one of its `WeakMap`s has a long-lived key.** `m.set(window, {})` in a frame kept the whole frame for as long as the window lived. `ReleaseRealm` now moves the entries of the realm's weak maps from the keys into the maps; they answer as before. A map of a live realm is unchanged.
 - **A replay of a run that the wall clock ended under `RunWithBudget` could diverge,** where a host function ran the script under
   its own budget: the replay ended by its own clock before it got there. 1.6.0 and 1.7.0 have the fault.
+- **A replay no longer diverges where a host function started one task that was already complete** and then threw: a .NET exception, a value or an error object.
 
 ## [1.7.0] - 2026-12-26
 
@@ -120,7 +122,6 @@ In short:
 - **Destructuring an array literal makes much less garbage.** A swap such as `[a[i], a[j]] = [a[j], a[i]]` needs no array and no iterator object while array iteration is unchanged. Results, limits and replays are as before.
 - **Functions with default parameter values allocate less.** Where nothing inside can capture them, their parameters and body variables no longer get two scope objects per call. Results, limits and replays are unchanged.
 - **Derived class constructors are compiled**, and so are functions that use `super(...)`, `super.name` or private fields. They ran interpreted before, and each `new` of such a class from compiled code went back to the interpreter. Results, errors, limits and recordings are unchanged.
-- **Large functions are compiled as well as small ones.** .NET's JIT stops optimizing a method over its size limits and stops inlining into one long before that, so the longest functions of a script, such as React's reconciler, ran slower when compiled than their length explains. A function over those limits is now compiled as several methods, and in a function of 300 bytecode instructions or more the compiled code writes its stores and constants itself. `JsValue` is no longer declared `readonly struct`; its members are `readonly` one by one, and it is as immutable as before. Results, limits and recordings are unchanged.
 - **Compiled code is faster at three everyday operations:** the `length` of an array, `typeof x` compared with a type name, and `== null`. Results, limits and recordings are unchanged.
 - **Functions with an object rest pattern (`const { a, ...rest } = o`) are compiled** when they are hot; before, they stayed interpreted.
 - **A function whose parameters destructure or take a rest element has one environment**, as ECMA-262 says, unless a default value or computed key is among them; before it had two.

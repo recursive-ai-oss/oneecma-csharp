@@ -122,6 +122,9 @@ internal sealed class Recorder
         }
     }
 
+    /// <summary>The latest host call that started one task, one that was done at once; its settlement follows the call in the log.</summary>
+    internal long DoneTaskCall = -1;
+
     /// <summary>Promises of replayed host tasks that have not settled, by call id.</summary>
     internal Dictionary<long, PromiseObject> PendingTasks => _pendingTasks ??= [];
 
