@@ -44,6 +44,30 @@ internal sealed partial class Agent
     }
 
     /// <summary>
+    /// What <see cref="Descend"/> asks before compiled code answers <c>f.call(...)</c> of a built-in itself, without going a level deeper: true, and
+    /// the question has its number. False and nothing is numbered where the answer is no or takes more than a look; the ordinary call then
+    /// asks. A replay always asks there, since the log may say no.
+    /// </summary>
+    internal bool CountsRoom()
+    {
+        // Above StackStop there is more room than is asked for here (FreeHostRoom).
+        if (_nesting >= MaxNesting || _describingLimit > 0 || Observing > 0 || Recorder is { Reader: not null }
+            || (StackAddress.Current() < StackStop && !HasHostRoom()))
+        {
+            return false;
+        }
+
+        StackChecks++;
+        return true;
+    }
+
+    /// <summary>
+    /// The level of a built-in called through Function.prototype.call whose question <see cref="CountsRoom"/> has asked; paired with
+    /// <see cref="Ascend"/>.
+    /// </summary>
+    internal void DescendCounted() => _nesting++;
+
+    /// <summary>
     /// The RangeError where there is no room to call into host code. A replay does not run the host code, so it cannot count the
     /// question that was refused: the run cannot be replayed.
     /// </summary>

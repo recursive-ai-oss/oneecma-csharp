@@ -493,6 +493,32 @@ internal sealed class FunctionCode
     /// </summary>
     internal Jit.GuessPlan? GuessPlan;
 
+    /// <summary>
+    /// By position: the built-in with a short form that the call there went to last while this code was interpreted, or for <c>f.call(...)</c> of
+    /// one, both functions (<see cref="CallOfBuiltin"/>). The inline caches hold the callee of a method call only, not that of <c>isArray(x)</c>
+    /// or <c>has.call(o, k)</c>. Only code that is getting warm has it (Vm.Warm), until the guesses are made from it (<see cref="GuessPlan"/>).
+    /// </summary>
+    internal object?[]? SeenBuiltins;
+
+    /// <summary>Notes the callee of the call at <paramref name="pc"/>, a function with <see cref="NativeFunction.Known"/> set, for <see cref="SeenBuiltins"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void SawBuiltin(int pc, NativeFunction fn, object? receiver)
+    {
+        object?[] seen = SeenBuiltins ??= new object?[Ops.Length];
+        if (fn.Known != KnownBuiltin.FunctionCall)
+        {
+            if (!ReferenceEquals(seen[pc], fn))
+            {
+                seen[pc] = fn;
+            }
+        }
+        else if (receiver is NativeFunction { Known: > KnownBuiltin.FunctionCall } inner
+            && !(seen[pc] is CallOfBuiltin c && ReferenceEquals(c.Builtin, inner) && ReferenceEquals(c.Call, fn)))
+        {
+            seen[pc] = new CallOfBuiltin(fn, inner);
+        }
+    }
+
     internal string Name = "";
 
     /// <summary>For an anonymous function assigned to a member (<c>o.handler = function () {}</c>), the target's text, which stack traces show as V8 does; null otherwise.</summary>
@@ -1215,6 +1241,9 @@ internal sealed partial class Frame : ThisContext
     }
 }
 
+/// <summary><c>f.call(...)</c> where <c>f</c> is a built-in: Function.prototype.call and f.</summary>
+internal sealed record CallOfBuiltin(NativeFunction Call, NativeFunction Builtin);
+
 /// <summary>
 /// One cell of <see cref="FunctionCode.Guesses"/>: the references compiled code compares with. Which of them a site uses is its
 /// <see cref="Jit.GuessKind"/>'s business. Written on the engine's own thread, and emptied when a realm is released: a null reference
@@ -1227,6 +1256,9 @@ internal struct Guess
 
     /// <summary>The prototype a property is on, or a function a call goes to.</summary>
     internal JsObject? Object;
+
+    /// <summary>A built-in a call goes to: with its type, so that the code which calls it does not test for that.</summary>
+    internal NativeFunction? Builtin;
 
     /// <summary>The shape <see cref="Object"/> had.</summary>
     internal Shape? ObjectShape;
@@ -1241,6 +1273,7 @@ internal struct Guess
     {
         Shape = ObjectShape = null;
         Object = null;
+        Builtin = null;
         Walk = null;
     }
 }

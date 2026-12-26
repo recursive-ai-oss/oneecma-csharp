@@ -129,7 +129,21 @@ internal sealed class NativeFunction : JsFunction
     {
         // The ordinary call counts itself and looks at the alarm, which may have rung since the site did.
         a.NativeCalls--;
-        return Call(a, thisValue, args);
+        Profiling.NotBuiltin(a, this);
+        if (!Vm.Jit.CalledThrough(a))
+        {
+            return Call(a, thisValue, args);
+        }
+
+        a.DescendCounted();
+        try
+        {
+            return Call(a, thisValue, args);
+        }
+        finally
+        {
+            a.Ascend();
+        }
     }
 
     /// <summary>Call for a caller that already holds the current agent (the interpreter loop), saving a thread-static read per native call.</summary>

@@ -63,6 +63,90 @@ internal static partial class Vm
             }
         }
 
+        // ---- built-ins called directly ----
+        // A site that saw one built-in with a short form (GuessKind.Builtin, CallOfBuiltin) asks whether the callee is that function again, charges
+        // the call as the call helpers do, and calls the short form (Builtins/ShortForms.cs). When any answer is no, nothing has happened yet and
+        // the call helper does all of it. The tests are branches in the emitted code (Translator.CallBuiltin): from helpers that return a bool or
+        // null, .NET lays the arm for a failed guess in the way of the expected one, and tests twice.
+
+        /// <summary>The function a cell guesses at; null once its realm is released.</summary>
+        [MethodImpl(Inline)]
+        internal static NativeFunction? GuessedBuiltin(FunctionCode fc, int cell) => fc.Guesses[cell].Builtin;
+
+        /// <summary>One step and the call of a built-in, where neither has to look for a reason to stop.</summary>
+        [MethodImpl(Inline)]
+        internal static void CountBuiltin(Agent ag, NativeFunction fn)
+        {
+            ag.Fuel--;
+            ag.NativeCalls++;
+            Profiling.Builtin(ag, fn);
+        }
+
+        /// <summary>The same for <paramref name="fn"/> called through Function.prototype.call, <paramref name="call"/>: one step, two calls.</summary>
+        [MethodImpl(Inline)]
+        internal static void CountThrough(Agent ag, NativeFunction call, NativeFunction fn)
+        {
+            ag.Fuel--;
+            ag.NativeCalls += 2;
+            Profiling.Builtin(ag, call);
+            Profiling.Builtin(ag, fn);
+        }
+
+        /// <summary>The question for stack that Function.prototype.call asks before it calls (<see cref="Agent.Descend"/>).</summary>
+        internal static bool RoomThrough(Agent ag) => ag.CountsRoom();
+
+        /// <summary>Whether the call the running compiled code is at was <c>f.call(...)</c> of a built-in it called directly.</summary>
+        internal static bool CalledThrough(Agent ag) =>
+            ag.Here() is { Code.GuessPlan: { } guesses } here && guesses.At(here.Pc, out int cell, out _) && guesses.KindOf(cell) == RecursiveAI.OneEcma.Jit.GuessKind.CallOfBuiltin;
+
+        /// <summary><c>Array.isArray</c>, answered in place for an array, a string and a value without a reference.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue IsArrayInPlace(NativeFunction fn, Agent ag, JsValue self, JsValue a0)
+        {
+            object? r = a0.Ref;
+            return r is JsArray ? JsValue.True : r is null or string ? JsValue.False : Builtins.ShortForms.IsArray(fn, ag, self, a0);
+        }
+
+        /// <summary><c>String(v)</c>, answered in place for a string.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue StringInPlace(NativeFunction fn, Agent ag, JsValue self, JsValue a0) =>
+            a0.Ref is string ? a0 : Builtins.ShortForms.StringConstructor(fn, ag, self, a0);
+
+        /// <summary>
+        /// <c>s.charCodeAt(i)</c> with its step, or -1 and nothing: where the code unit is there, the call is one step and not counted as a call of a
+        /// built-in, as in the interpreter.
+        /// </summary>
+        [MethodImpl(Inline)]
+        internal static int CharCodeInPlace(Agent ag, JsValue self, JsValue at)
+        {
+            if (self.Ref is string s && at.IsNumber && at.Num is >= 0 and var i && i < s.Length && ag.Fuel > 0)
+            {
+                ag.Fuel--;
+                return s[(int)i];
+            }
+
+            return CharCodeOther(ag, self, at);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int CharCodeOther(Agent ag, JsValue self, JsValue at)
+        {
+            if (ag.Fuel <= 0 || !at.IsNumber)
+            {
+                return -1;
+            }
+
+            // Before the read: a rope may be flattened for it, and that bill can end the run. When there is no such unit nothing was read.
+            ag.Fuel--;
+            if (TryCharCode(self.Ref, at.Num, out char unit))
+            {
+                return unit;
+            }
+
+            ag.Fuel++;
+            return -1;
+        }
+
         // ---- operators ----
 
         /// <summary>The text of a value a switch compares with strings, when it is a rope (flattened and charged for, as the first comparison does); else null.</summary>
@@ -771,6 +855,13 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompiledCode? Compiled(Agent ag, FunctionCode code) =>
         code.Compiled ?? (code.Heat < ag.CompileThreshold && ++code.Heat >= ag.CompileThreshold ? TryCompile(ag, code) : null);
+
+    /// <summary>
+    /// Whether <paramref name="code"/> is on its way to being compiled: past a quarter of the threshold. What its calls go to is noted only then,
+    /// since most code never gets that far and the notes take a reference per instruction.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Warm(Agent ag, FunctionCode code) => code.Heat < ag.CompileThreshold && code.Heat >= ag.CompileThreshold >> 2;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)

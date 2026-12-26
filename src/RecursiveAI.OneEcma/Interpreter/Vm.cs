@@ -1586,6 +1586,11 @@ internal static partial class Vm
 
                                     JsValue r;
                                     JsValue cv = st[bs + 1];
+                                    if (nfn.Known != KnownBuiltin.None && Warm(ag, fc))
+                                    {
+                                        fc.SawBuiltin(f.Pc, nfn, cv.Ref);
+                                    }
+
                                     JsValue c0 = argc == 1 ? st[bs + 2] : default;
                                     if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && TryCharCode(cv.Ref, c0.Num, out char unit))
                                     {

@@ -4,6 +4,14 @@ namespace RecursiveAI.OneEcma.Jit;
 internal enum GuessKind : byte
 {
     None,
+
+    /// <summary>A call of one built-in: its function in <see cref="Guess.Builtin"/>; the constant is its <see cref="KnownBuiltin"/>.</summary>
+    Builtin,
+
+    /// <summary>
+    /// <c>f.call(...)</c> of one built-in f: two cells, each as for <see cref="Builtin"/>, Function.prototype.call in the first and f in the second.
+    /// </summary>
+    CallOfBuiltin,
 }
 
 /// <summary>
@@ -86,7 +94,28 @@ internal sealed class GuessPlan
     /// </summary>
     private static void Find(FunctionCode code, int pc, Instr ins, Builder found)
     {
+        if (ins.Op == Op.Call && code.SeenBuiltins is { } seen)
+        {
+            FindBuiltin(pc, ins.A, seen[pc], found);
+        }
     }
+
+    private static void FindBuiltin(int pc, int argc, object? seen, Builder found)
+    {
+        if (seen is NativeFunction fn && Builtins.ShortForms.Takes(fn.Known, argc))
+        {
+            found.Add(pc, GuessKind.Builtin, (int)fn.Known, new Guess { Builtin = fn });
+        }
+        else if (seen is CallOfBuiltin c && c.Builtin.Known != KnownBuiltin.CharCodeAt && Builtins.ShortForms.Takes(c.Builtin.Known, argc - 1))
+        {
+            found.Add(pc, GuessKind.CallOfBuiltin, (int)KnownBuiltin.FunctionCall, new Guess { Builtin = c.Call });
+            found.Add(pc, GuessKind.CallOfBuiltin, (int)c.Builtin.Known, new Guess { Builtin = c.Builtin });
+        }
+    }
+
+    /// <summary>Set by a test on the thread its engines run on: the cells made there are empty and match nothing, so that every guess fails.</summary>
+    [ThreadStatic]
+    internal static bool GuessWrong;
 
     private sealed class Builder
     {
@@ -105,7 +134,7 @@ internal sealed class GuessPlan
 
         internal GuessPlan Build(out Guess[] cells)
         {
-            cells = [.. _cells];
+            cells = GuessWrong ? new Guess[_cells.Count] : [.. _cells];
             return cells.Length == 0 ? None : new GuessPlan([.. _pcs], [.. _kinds], [.. _constants]);
         }
     }

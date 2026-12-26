@@ -62,7 +62,7 @@ internal static class Profiling
         return counts;
     }
 
-    private static void Count<TKey>(FunctionCode code, Func<Counts, Dictionary<TKey, long>> of, TKey key)
+    private static void Count<TKey>(FunctionCode code, Func<Counts, Dictionary<TKey, long>> of, TKey key, int times = 1)
         where TKey : notnull
     {
         lock (s_gate)
@@ -71,7 +71,7 @@ internal static class Profiling
             {
                 Dictionary<TKey, long> map = of(counts);
                 map.TryGetValue(key, out long n);
-                map[key] = n + 1;
+                map[key] = n + times;
             }
         }
     }
@@ -356,6 +356,18 @@ internal static class Profiling
         if (Running(agent) is { } code)
         {
             Count(code, static c => c.Builtins, function);
+        }
+#endif
+    }
+
+    /// <summary>Takes back a <see cref="Builtin"/>: the call goes on as an ordinary one, which counts itself.</summary>
+    [Conditional(Symbol)]
+    internal static void NotBuiltin(Agent agent, NativeFunction function)
+    {
+#if ONEECMA_PROFILE
+        if (Running(agent) is { } code)
+        {
+            Count(code, static c => c.Builtins, function, -1);
         }
 #endif
     }

@@ -30,14 +30,21 @@ internal static class TierFuzz
         "var q = [3, 1, 2]; function g(k) { q.sort(function (x, y) { return k % 2 ? x - y : y - x; }); return q.join(); } var r; for (var k = 0; k < 20; k++) r = g(k); r",
         "function g() { return arguments.length; } function f(a) { var t = 0; for (var i = 0; i < arguments.length; i++) { arguments[i] += 1; t += a + arguments[i]; } return t + g.apply(this, arguments); } var s = 0; for (var i = 0; i < 30; i++) s += f(i, 2); s",
         "function P(x, y) { this.x = x; this.y = y; } var a = []; for (var i = 0; i < 30; i++) { var o = i % 2 ? new P(i, 1) : { y: i, x: 2 }; o.z = o.x + o.y; a.push(o.z, [o.x, o.y, i]); } a.join()",
+
+        // Built-ins that compiled code calls directly, and callees that change after the guess.
+        "var has = Object.prototype.hasOwnProperty, isArray = Array.isArray; function f(x, k) { return (isArray(x) ? 1 : 0) + (has.call(x, k) ? 2 : 0) + String(k).length; } var t = 0; for (var i = 0; i < 60; i++) t += f(i % 3 ? { a: i } : [i], i % 2 ? 'a' : 0); t",
+        "function f(m, k, v) { if (!m.has(k)) m.set(k, v); return m.get(k); } var t = 0; for (var j = 0; j < 4; j++) for (var i = 0, m = j % 2 ? new Map() : new WeakMap(); i < 20; i++) { try { t += f(m, j % 2 ? i : { i }, i); } catch (e) { t += e.stack.length; } } t",
+        "function f(s, a, i) { a.push(s.charCodeAt(i)); return a.indexOf(98) + s.indexOf('c') + (s.startsWith('ab') ? 1 : 0) + s.trim().length; } var a = [], s = 'ab', t = 0; for (var i = 0; i < 60; i++) { t += f(s, a, i % 5); if (i % 9 === 8) s = s + 'cd' + i; } t + a.join()",
+        "function one(g, x) { return g(x); } function via(g, o, k) { return g.call(o, k); } var gs = [Array.isArray, Object.keys, Math.clz32, String, function (x) { return x; }, Array.isArray.bind(null)], t = ''; for (var i = 0; i < 60; i++) { var g = gs[i < 40 ? 0 : i % 6]; try { t += one(g, i) + via(g, null, i); } catch (e) { t += e.message; } } t",
     ];
 
-    internal static string? Check(string source, long fuel, long bytes, int threshold)
+    internal static string? Check(string source, long fuel, long bytes, int threshold, bool guessWrong = false)
     {
         var limits = new EngineLimits { Fuel = fuel, MaxAllocatedBytes = bytes, MaxCallDepth = 600, MaxStringLength = 1 << 22 };
         string interpreted = Run(source, limits, 0);
+        Jit.GuessPlan.GuessWrong = guessWrong;
         string compiled = Run(source, limits, threshold);
-        return interpreted == compiled ? null : "tiers differ (fuel " + fuel + ", bytes " + bytes + ", threshold " + threshold + ")\n--- interpreted\n" + interpreted + "\n--- compiled\n" + compiled;
+        return interpreted == compiled ? null : "tiers differ (fuel " + fuel + ", bytes " + bytes + ", threshold " + threshold + (guessWrong ? ", guesses wrong" : "") + ")\n--- interpreted\n" + interpreted + "\n--- compiled\n" + compiled;
     }
 
     private sealed class ClockHost : DefaultHost
@@ -113,9 +120,10 @@ internal static class TierFuzz
             // Budgets spread over several orders of magnitude, so that limits land everywhere in a run.
             long fuel = rng.Next(3) == 0 ? 200_000 : 1 + rng.NextInt64(1L << rng.Next(3, 18));
             long bytes = rng.Next(3) == 0 ? 16L << 20 : 500 + rng.NextInt64(1L << rng.Next(9, 21));
-            int threshold = rng.Next(3) == 0 ? 1 + rng.Next(40) : 1;
+            int threshold = rng.Next(3) != 0 ? 1 + rng.Next(40) : 1;
+            bool guessWrong = threshold > 1 && rng.Next(3) == 0;
             string? failure = null;
-            var worker = new Thread(() => failure = Check(source, fuel, bytes, threshold), 16 * 1024 * 1024) { IsBackground = true };
+            var worker = new Thread(() => failure = Check(source, fuel, bytes, threshold, guessWrong), 16 * 1024 * 1024) { IsBackground = true };
             worker.Start();
             if (!worker.Join(TimeSpan.FromSeconds(60)))
             {

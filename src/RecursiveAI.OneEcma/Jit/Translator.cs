@@ -25,6 +25,11 @@ internal sealed partial class Translator
     private static readonly FieldInfo CodeConsts = typeof(FunctionCode).GetField("Consts", Members)!;
     private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
     private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
+    private static readonly FieldInfo FunctionRealm = typeof(JsFunction).GetField("Realm", Members)!;
+    private static readonly FieldInfo AgentRealm = typeof(Agent).GetField("Realm", Members)!;
+    private static readonly FieldInfo AgentFuel = typeof(Agent).GetField("Fuel", Members)!;
+    private static readonly FieldInfo AgentAlarm = typeof(Agent).GetField("Alarm", Members)!;
+    private static readonly MethodInfo AlarmRung = typeof(Alarm).GetProperty("Rung", Members)!.GetMethod!;
     private static readonly FieldInfo ExitMarker = typeof(Vm.Jit).GetField("ExitMarker", Members)!;
 
     private static readonly FieldInfo FuncCode = typeof(ScriptFunction).GetField("Code", Members)!;
@@ -3094,9 +3099,18 @@ internal sealed partial class Translator
 
     private void Invoke(int pc, Instr ins, Kind[] s)
     {
+        Position(pc);
+        if (!CallBuiltin(pc, ins, s))
+        {
+            Invoke(pc, ins, s, guessed: false);
+        }
+    }
+
+    /// <summary>The ordinary call; <paramref name="guessed"/> where a guess at the callee was wrong, for which nothing is compiled into the site.</summary>
+    private void Invoke(int pc, Instr ins, Kind[] s, bool guessed)
+    {
         int d = s.Length;
         int bs = d - ins.A - (ins.Op == Op.Call ? 2 : 1);
-        Position(pc);
         LocalBuilder result = ValueAt(bs);
         string argc = ins.A.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (_free)
@@ -3125,6 +3139,10 @@ internal sealed partial class Translator
             if (many)
             {
                 Call(ins.Op == Op.New ? nameof(Vm.Jit.FreeNewMany) : nameof(Vm.Jit.FreeCallMany));
+            }
+            else if (guessed)
+            {
+                Call("FreeCall" + argc);
             }
             else
             {
@@ -3161,7 +3179,14 @@ internal sealed partial class Translator
                 LoadValue(i, s[i]);
             }
 
-            Site((ins.Op == Op.New ? "FramedNew" : "FramedSite") + argc);
+            if (guessed)
+            {
+                Call("FramedCall" + argc);
+            }
+            else
+            {
+                Site((ins.Op == Op.New ? "FramedNew" : "FramedSite") + argc);
+            }
 
             // The helper stores them for a callee that runs a frame.
             _record?.Spills.Add((_at, _stub, bs, d));
@@ -3179,4 +3204,148 @@ internal sealed partial class Translator
         // The callee runs in the interpreter and returns into this frame: what is below the call must be there.
         IfExit(result, Way(pc, s, bs));
     }
+
+    // The built-ins a call site found to be the ones it guessed; the first only for f.call.
+    private LocalBuilder? _through;
+    private LocalBuilder? _builtin;
+    private LocalBuilder? _unit;
+
+    /// <summary>
+    /// A call whose callee was one built-in with a short form each time the interpreter noted it (<see cref="GuessKind.Builtin"/>, <see cref="GuessKind.CallOfBuiltin"/>).
+    /// When it is that function again and nothing asks the engine to stop, the step and the call are counted and the short form is called
+    /// with the operands; it answers, or makes the ordinary call itself, and never says "exit". Else the ordinary call is made, out of the
+    /// way; nothing has happened by then. False, and nothing written, when nothing is guessed here. The position is stored.
+    /// </summary>
+    private bool CallBuiltin(int pc, Instr ins, Kind[] s)
+    {
+        if (!_a.Guesses.At(pc, out int cell, out int cells) || _a.Guesses.KindOf(cell) is not (GuessKind.Builtin or GuessKind.CallOfBuiltin))
+        {
+            return false;
+        }
+
+        int d = s.Length;
+        int bs = d - ins.A - 2;
+        if (s[bs] == Kind.Number || (cells == 2 && s[bs + 1] == Kind.Number))
+        {
+            return false;
+        }
+
+        Label done = _il.DefineLabel();
+        Label cold = Cold(pc, () =>
+        {
+            Invoke(pc, ins, s, guessed: true);
+            _il.Emit(OpCodes.Br, done);
+        });
+        var known = (KnownBuiltin)_a.Guesses.ConstantOf(cell + cells - 1);
+        _builtin ??= _il.DeclareLocal(typeof(NativeFunction));
+
+        // f.call(o, ...): the receiver is the first argument, and the calls are two.
+        int self = bs + cells;
+        if (cells == 2)
+        {
+            // A Function.prototype.call from another realm is a call like any other.
+            _through ??= _il.DeclareLocal(typeof(NativeFunction));
+            GuardBuiltin(bs, cell, _through, cold);
+            _il.Emit(OpCodes.Ldloc, _through);
+            _il.Emit(OpCodes.Ldfld, FunctionRealm);
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Ldfld, AgentRealm);
+            _il.Emit(OpCodes.Bne_Un, cold);
+        }
+
+        GuardBuiltin(self - 1, cell + cells - 1, _builtin, cold);
+        if (known == KnownBuiltin.CharCodeAt)
+        {
+            _unit ??= _il.DeclareLocal(typeof(int));
+            _il.Emit(OpCodes.Ldarg_1);
+            LoadValue(self, s[self]);
+            LoadValue(self + 1, s[self + 1]);
+            Call(nameof(Vm.Jit.CharCodeInPlace));
+            _il.Emit(OpCodes.Stloc, _unit);
+            _il.Emit(OpCodes.Ldloc, _unit);
+            Int(0);
+            _il.Emit(OpCodes.Blt, cold);
+            _il.Emit(OpCodes.Ldloc, _unit);
+            _il.Emit(OpCodes.Conv_R8);
+            Call(nameof(Vm.Jit.Box));
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Ldfld, AgentFuel);
+            _il.Emit(OpCodes.Ldc_I8, 0L);
+            _il.Emit(OpCodes.Ble, cold);
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Ldfld, AgentAlarm);
+            _il.Emit(OpCodes.Call, AlarmRung);
+            _il.Emit(OpCodes.Brtrue, cold);
+            if (cells == 2)
+            {
+                // The last question, as it is numbered when the answer is yes.
+                _il.Emit(OpCodes.Ldarg_1);
+                Call(nameof(Vm.Jit.RoomThrough));
+                _il.Emit(OpCodes.Brfalse, cold);
+            }
+
+            _il.Emit(OpCodes.Ldarg_1);
+            if (cells == 2)
+            {
+                _il.Emit(OpCodes.Ldloc, _through!);
+            }
+
+            _il.Emit(OpCodes.Ldloc, _builtin);
+            Call(cells == 2 ? nameof(Vm.Jit.CountThrough) : nameof(Vm.Jit.CountBuiltin));
+            _il.Emit(OpCodes.Ldloc, _builtin);
+            _il.Emit(OpCodes.Ldarg_1);
+            for (int i = self; i < d; i++)
+            {
+                LoadValue(i, s[i]);
+            }
+
+            switch (known)
+            {
+                case KnownBuiltin.IsArray:
+                    Call(nameof(Vm.Jit.IsArrayInPlace));
+                    break;
+                case KnownBuiltin.StringConstructor:
+                    Call(nameof(Vm.Jit.StringInPlace));
+                    break;
+                default:
+                    _il.Emit(OpCodes.Call, ShortForm(known, d - self - 1));
+                    break;
+            }
+        }
+
+        StoreValue(bs);
+        _il.MarkLabel(done);
+        return true;
+    }
+
+    /// <summary>
+    /// Goes to <paramref name="cold"/> unless operand <paramref name="d"/> is the function in guess cell <paramref name="cell"/> of the running code, which is
+    /// then in <paramref name="found"/>. The cell is empty once its realm is released, and an operand can be without a reference.
+    /// </summary>
+    private void GuardBuiltin(int d, int cell, LocalBuilder found, Label cold)
+    {
+        _il.Emit(OpCodes.Ldloc, _fc);
+        Int(cell);
+        Call(nameof(Vm.Jit.GuessedBuiltin));
+        _il.Emit(OpCodes.Stloc, found);
+        _il.Emit(OpCodes.Ldloc, found);
+        _il.Emit(OpCodes.Brfalse, cold);
+        Reference(d);
+        _il.Emit(OpCodes.Ldloc, found);
+        _il.Emit(OpCodes.Bne_Un, cold);
+    }
+
+    /// <summary>The short form of a built-in for this many arguments (Builtins/ShortForms.cs), which has the built-in's name.</summary>
+    private static MethodInfo ShortForm(KnownBuiltin known, int argc) => ShortForms.GetOrAdd((known, argc), static k =>
+    {
+        var types = new Type[3 + k.Argc];
+        Array.Fill(types, typeof(JsValue));
+        (types[0], types[1]) = (typeof(NativeFunction), typeof(Agent));
+        return typeof(Builtins.ShortForms).GetMethod(k.Known.ToString(), Members, types)!;
+    });
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(KnownBuiltin Known, int Argc), MethodInfo> ShortForms = new();
 }

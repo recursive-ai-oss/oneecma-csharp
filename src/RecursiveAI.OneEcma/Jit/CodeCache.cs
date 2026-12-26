@@ -173,6 +173,7 @@ internal static class CodeCache
         // The guesses are made once, when the first form is asked for: a further form and a range compiled later go by them too.
         // The cells are there before any form is, since only this thread runs the code.
         code.GuessPlan ??= GuessPlan.Of(code, out code.Guesses);
+        code.SeenBuiltins = null;
         var key = Key.Of(code, code.GuessPlan);
         if (Methods.TryGetValue(key, out Forms? known))
         {
