@@ -4,7 +4,7 @@ using RecursiveAI.OneEcma.Text;
 namespace RecursiveAI.OneEcma;
 
 /// <summary>Bytecode operations. Operands are <c>A</c> and <c>B</c>; the operand stack is per frame.</summary>
-internal enum Op : byte
+internal enum Op : ushort
 {
     Nop,
 
@@ -78,13 +78,45 @@ internal enum Op : byte
     // marker. ArgsLength, ArgsElem and ArgsForApply read the arguments from the frame; ArgsObject follows every other read of the
     // binding and makes the object the first time.
     LazyArguments, ArgsLength, ArgsElem, ArgsForApply, ArgsObject,
+
+    // Fast mode, in Instr.Fast only (Compiler.Mark): the interpreter's own form of the first instruction of a sequence, which does the whole
+    // sequence when nothing in it can throw or call out and otherwise only what the instruction itself does. Instr.Op keeps the plain
+    // instruction (or one of the older forms above) for everyone else: the compiled tier, a traced replay, the tables. C holds what the
+    // form needs; J is a conditional jump, and the low bits of C say which and of what (Compiler.JumpBits).
+    // V is an instruction that pushes a value from the frame or a constant: LoadLocal, PushConst, PushInt, PushNull, PushUndef, PushTrue,
+    // PushFalse. C has it as the number of a local, or the complement of the number of a constant (Compiler.Mark adds what is missing).
+    // LoadLocal GetProp, and the same with a StoreLocal; LoadThis, Dup, LoadSlot(Checked) as the receiver; with a jump; GetMethod; .length.
+    FGetLocal, FGetLocalTo, FGetThis, FGetDup, FGetSlot, FGetJ, FGetMethodLocal, FGetLengthLocal,
+    // V V; LoadLocal LoadLocal GetElem; V GetElem; StoreLocal V; V Call; LoadSlot(Checked) PushUndef, and with V Call; two LoadSlot(Checked).
+    FPush2, FGetElem2, FGetElemV, FMove, FCallV, FSlotUndef, FSlotCallV, FSlots2,
+    // LoadArg StoreLocal and LoadArg InitSlot 0, repeated: the parameters copied at entry. PushInt Pop PushUndef: void 0. PushInt Not, PushInt Neg.
+    FArgs, FArgSlots, FVoid, FPushOther,
+    // SetProp Pop; V SetProp Pop; LoadThis V SetProp Pop; LoadLocal V SetProp Pop; V DefineField.
+    FSetPop, FSetPopV, FThisSet, FLocalSet, FDefineV,
+    // Comparisons with their jump: on the operand stack; with a V, on the stack or in a local; PushConst, PushInt or PushNull with a local or
+    // a property of one; typeof; loose; none but the value itself.
+    FStrictJ, FStrictV, FLocalStrictV, FConstLocalJ, FIntLocalJ, FNullLocalJ, FIntGetJ, FNullGetJ, FTypeofJ, FLooseJ, FNotJ, FLocalJ,
+    // Dup StoreLocal, and with a jump.
+    FDupStore, FDupStoreJ,
+    // A property of a local, and a constant: LoadLocal GetProp PushInt BitAnd, PushInt LoadLocal GetProp BitAnd, each with or without JmpIfFalse.
+    FGetAnd, FIntGetAnd,
+    // LoadLocal PushConst/PushInt JmpIfStrictEq, repeated for one local: a switch.
+    FCases,
+    // LoadSlotChecked ToNumeric Inc StoreSlotChecked; i++ with the JmpBack; i < a.length with the JmpIfFalse, both locals.
+    FIncSlotChecked, FIncLocalBack, FLessLength,
 }
 
 internal struct Instr
 {
     internal Op Op;
+
+    /// <summary>What the interpreter dispatches on: <see cref="Op"/>, or a form that also does the instructions after it (Compiler.Mark).</summary>
+    internal Op Fast;
     internal int A;
     internal int B;
+
+    /// <summary>The operands <see cref="Fast"/> has beside A and B, which stay those of the plain instruction.</summary>
+    internal int C;
 
     public override readonly string ToString() => Op + " " + A + " " + B;
 }

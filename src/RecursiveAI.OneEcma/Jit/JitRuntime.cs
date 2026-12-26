@@ -631,7 +631,7 @@ internal static partial class Vm
             return RunCold(ag, f, f.Stack, fc, fc.Ops[pc], sp, pc + 1).Pc;
         }
 
-        /// <summary><c>super(...)</c> with the arguments in the frame; the interpreter has it in its loop, so it is not one of the shared instructions.</summary>
+        /// <summary><c>super(...)</c> with the arguments in the frame.</summary>
         internal static int SuperCall(Agent ag, Frame f, int pc, int sp)
         {
             Instr ins = f.Code.Ops[pc];

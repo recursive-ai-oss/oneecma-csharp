@@ -80,7 +80,7 @@ internal sealed partial class Analysis
     }
 
     /// <summary>The instruction an interpreter shortcut replaced: the shortcuts keep the operands the plain form reads and leave the rest of the sequence in place.</summary>
-    private static Op Plain(Op op) => op switch
+    internal static Op Plain(Op op) => op switch
     {
         Op.FCmpLocalInt or Op.FIncLocal or Op.FAddIntLocal or Op.FAddIntLocalC or Op.FAddLocal => Op.LoadLocal,
         Op.FCmpSlotInt or Op.FIncSlot or Op.FAddIntSlot => Op.LoadSlot,

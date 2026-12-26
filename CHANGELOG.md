@@ -32,6 +32,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Less garbage from strings being built.** Reading a method, a missing property or past the end of a string made by appending,
   and comparing it with a string of another length, no longer copies it. Limits are reached where they were. Reading past the end
   of any string is also faster.
+- **Script that runs for the first time takes fewer steps in the interpreter.** Frequent sequences of instructions run as one step. The
+  first run of five web-framework benchmarks needs about 13% fewer processor instructions together. Results, limits and error positions
+  are as before; while script is still running, the object of a finished method call can stay alive a little longer.
 - **Very large functions are compiled too.** A function too large for one .NET method used to stay interpreted however often it ran. It
   is now compiled in several methods. `JsValue` is no longer declared `readonly struct`; its members are `readonly` one by one, and it is
   as immutable as before.

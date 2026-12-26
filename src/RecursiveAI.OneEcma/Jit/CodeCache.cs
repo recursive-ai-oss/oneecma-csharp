@@ -273,7 +273,7 @@ internal static class CodeCache
             for (int pc = 0; pc < code.Ops.Length; pc++)
             {
                 Instr ins = code.Ops[pc];
-                words[i++] = (long)ins.Op | ((long)ins.A << 8);
+                words[i++] = (long)ins.Op | ((long)ins.A << 16);
                 words[i++] = ins.B;
                 if (Analysis.CaseText(code, pc) is { } text)
                 {

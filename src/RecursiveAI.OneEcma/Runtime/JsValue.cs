@@ -41,13 +41,13 @@ public partial struct JsValue : IEquatable<JsValue>
     // with the sign bit set (negation clears it): every NaN a number holds stays allowed under both.
     // A value with a reference has bits below 2^32 (0, except where a slot keeps a small integer beside its object),
     // so the number test needs no look at the reference.
-    private const ulong NumberKey = 0x7FFC_0000_0000_0000UL;
-    private const int NumberShift = 33;
+    internal const ulong NumberKey = 0x7FFC_0000_0000_0000UL;
+    internal const int NumberShift = 33;
     private const ulong QuietNaN = 0x7FF8_0000_0000_0000UL;
-    private const ulong NullBits = (1UL << 32) + 1;
+    internal const ulong NullBits = (1UL << 32) + 1;
     private const ulong FalseBits = (1UL << 32) + 2;
-    private const ulong TrueBits = (1UL << 32) + 3;
-    private const ulong TdzBits = (1UL << 32) + 4;
+    internal const ulong TrueBits = (1UL << 32) + 3;
+    internal const ulong TdzBits = (1UL << 32) + 4;
     private const ulong HoleBits = (1UL << 32) + 5;
     private const ulong LazyArgumentsBits = (1UL << 32) + 6;
 
@@ -55,7 +55,7 @@ public partial struct JsValue : IEquatable<JsValue>
     // do to a readonly field. C# code sets them only here in the constructors. Every instance member is marked readonly instead: that
     // is what keeps the compiler from copying a value held in a readonly field or passed with `in` before each use.
     internal object? Ref;
-    private ulong _bits;
+    internal ulong _bits;
 
     /// <summary>A value that holds an object. <paramref name="payload"/> is a small integer kept beside it (or, with no reference, the origin id of a traced undefined).</summary>
     internal JsValue(object? r, int payload = 0)

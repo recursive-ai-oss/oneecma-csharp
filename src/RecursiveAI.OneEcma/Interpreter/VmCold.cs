@@ -9,7 +9,8 @@ internal static partial class Vm
     /// <summary>
     /// The operations that are rare in hot code and never change the running frame. They live outside <see cref="Run{TTrace}"/> so that the
     /// dispatch loop stays small enough for the compiler to keep its registers and inline its helpers; the loop passes its registers in and
-    /// takes the new stack pointer and program counter back.
+    /// takes the new stack pointer and program counter back. Its .NET frame is large: an operation that script code can recurse through
+    /// (a conversion, a getter, a constructor) reaches less deep from here than from the loop.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (int Sp, int Pc) RunCold(Agent ag, Frame f, JsValue[] st, FunctionCode fc, Instr ins, int sp, int pc)
@@ -17,6 +18,45 @@ internal static partial class Vm
         Instr[] code = fc.Ops;
         switch (ins.Op)
         {
+                case Op.Swap:
+                    (st[sp - 1], st[sp - 2]) = (st[sp - 2], st[sp - 1]);
+                    break;
+                case Op.InitLocalTdz:
+                    for (int i = 0; i < ins.B; i++)
+                    {
+                        st[ins.A + i] = JsValue.Tdz;
+                    }
+
+                    break;
+                case Op.ChargeEnv:
+                    ag.Alloc(ins.A);
+                    break;
+                case Op.CopyScope:
+                    f.Env = f.Env!.Copy();
+                    break;
+                case Op.JmpNullishUndef:
+                    if (st[sp - 1].IsNullish)
+                    {
+                        st[sp - 1] = default;
+                        pc = ins.A;
+                    }
+
+                    break;
+                case Op.JmpNullishUndef2:
+                    if (st[sp - 2].IsNullish)
+                    {
+                        sp -= 1;
+                        st[sp - 1] = default;
+                        pc = ins.A;
+                    }
+
+                    break;
+                case Op.TryEnter:
+                    (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = ins.A, Sp = sp - ins.B, Env = f.Env });
+                    break;
+                case Op.TryLeave:
+                    f.Handlers!.RemoveAt(f.Handlers.Count - 1);
+                    break;
                 case Op.Dup2:
                     st[sp] = st[sp - 2];
                     st[sp + 1] = st[sp - 1];
@@ -342,13 +382,6 @@ internal static partial class Vm
                     {
                         JsValue it = st[--sp];
                         SpreadInto((JsArray)st[sp - 1].Ref!, it, ins.A == 1, fc.NameAt(ins.B));
-                        break;
-                    }
-
-                case Op.DefineField:
-                    {
-                        JsValue v = st[--sp];
-                        DefineField((JsObject)st[sp - 1].Ref!, fc.Names[ins.A], v, fc.Cache(ins.B));
                         break;
                     }
 
@@ -896,6 +929,67 @@ internal static partial class Vm
 
         return (sp, pc);
     }
+
+    /// <summary>The instruction one of the older forms stands at.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Op Unfused(Op op) => RecursiveAI.OneEcma.Jit.Analysis.Plain(op);
+
+    /// <summary>a + b where one is a text and the other a text or a number, into <paramref name="a"/>. False for the rest, which may call script.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool AddTexts(Agent ag, ref JsValue a, ref readonly JsValue b)
+    {
+        if (!a.IsString || !(b.IsString || b.IsNumber))
+        {
+            return false;
+        }
+
+        a = Ops.Concat(ag, a, b.IsString ? b : JsValue.FromString(Ops.NumberToStr(b.Num)));
+        return true;
+    }
+
+    /// <summary>The rarer operators on two numbers, into <paramref name="a"/>. False for other operands, which may call script.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool RareArith(Op op, ref JsValue a, ref readonly JsValue b)
+    {
+        if (!a.IsNumber || !b.IsNumber)
+        {
+            return false;
+        }
+
+        a = JsValue.FromNumber(op switch
+        {
+            Op.Div => a.Num / b.Num,
+            Op.Mod => Ops.Remainder(a.Num, b.Num),
+            Op.BitXor => Ops.ToInt32(a.Num) ^ Ops.ToInt32(b.Num),
+            Op.Shl => Ops.ToInt32(a.Num) << (Ops.ToInt32(b.Num) & 31),
+            Op.Shr => Ops.ToInt32(a.Num) >> (Ops.ToInt32(b.Num) & 31),
+            _ => Ops.ToUint32(a.Num) >> (Ops.ToInt32(b.Num) & 31),
+        });
+        return true;
+    }
+
+    private static BinaryOp RareOperator(Op op) => op switch
+    {
+        Op.Div => BinaryOp.Divide,
+        Op.Mod => BinaryOp.Remainder,
+        Op.BitXor => BinaryOp.BitwiseXor,
+        Op.Shl => BinaryOp.ShiftLeft,
+        Op.Shr => BinaryOp.ShiftRight,
+        _ => BinaryOp.UnsignedShiftRight,
+    };
+
+    /// <summary>The arguments of a <c>super(...)</c>: the <paramref name="count"/> under <paramref name="sp"/>, or all of the frame's own when it is negative.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue[] SuperArguments(Frame f, JsValue[] st, int sp, int count)
+    {
+        var args = new JsValue[count < 0 ? f.ArgCount : count];
+        Array.Copy(count < 0 ? f.ArgArr! : st, count < 0 ? f.ArgOff : sp - count, args, 0, args.Length);
+        return args;
+    }
+
+    /// <summary>StrictEquals for two values with references that are not the same one: only texts and BigInts can still be equal.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool SameRefs(ref readonly JsValue a, ref readonly JsValue b) => a.Ref is not JsObject && b.Ref is not JsObject && Ops.StrictEquals(a, b);
 
     /// <summary>The error for <c>in</c> on a value that is not an object (ECMA-262 13.10.1).</summary>
     private static JsException InNonObject(JsValue k, JsValue o) =>

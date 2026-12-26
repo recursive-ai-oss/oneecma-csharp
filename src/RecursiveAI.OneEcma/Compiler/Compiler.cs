@@ -985,6 +985,326 @@ internal sealed partial class Compiler
         return ops;
     }
 
+    /// <summary>
+    /// Fast mode: what the interpreter dispatches on (<see cref="Instr.Fast"/>). A sequence that is frequent and mostly moves values gets one
+    /// form, at its first instruction; nothing else of any instruction changes, so each may still be jumped to, called from or entered
+    /// after compiled code. Goes backwards and takes, at each instruction, the form after which the fewest dispatches are left on the
+    /// way straight on; the first offered of equal ones. Which sequences: the most frequent ones, counted on page programs.
+    /// </summary>
+    private static void Mark(Instr[] ops, List<JsValue> consts, int locals)
+    {
+        // Constants added here for a V (Op.FGetLocal and on): instructions that carry their value themselves name none.
+        int own = consts.Count;
+        bool small = ops.Length + own < 0x2800 && locals <= short.MaxValue;
+        // By instruction: dispatches from it straight on to the end. Zeroes follow the last instruction.
+        int[] left = System.Buffers.ArrayPool<int>.Shared.Rent(ops.Length + 8);
+        Array.Clear(left, ops.Length, 8);
+        for (int i = ops.Length - 1; i >= 0; i--)
+        {
+            ref Instr ins = ref ops[i];
+            Op op = Jit.Analysis.Plain(ins.Op);
+            int best = left[i + LengthOf(ins.Op)];
+            Op fast = ins.Op;
+            int c = 0;
+            Op one = At(i + 1);
+            Op two = At(i + 2);
+            switch (op)
+            {
+                case Op.LoadLocal when ins.Op != Op.FAddIntLocalC:
+                    if (ins.Op == Op.FIncLocal && At(i + 4) == Op.JmpBack)
+                    {
+                        Offer(Op.FIncLocalBack, 5, 0);
+                    }
+                    else if (one == Op.GetProp && ops[i + 1].B < 0x10000)
+                    {
+                        int cache = ops[i + 1].B;
+                        if (JumpBits(two, false) is >= 0 and int bits)
+                        {
+                            Offer(Op.FGetJ, 3, (cache << 4) | (bits & 2) | (bits >> 2));
+                        }
+
+                        if (ops[i + 1].Op == Op.FGetLength)
+                        {
+                            Offer(Op.FGetLengthLocal, 2, 0);
+                        }
+
+                        if (two == Op.PushInt && At(i + 3) == Op.BitAnd)
+                        {
+                            bool jumps = At(i + 4) == Op.JmpIfFalse;
+                            Offer(Op.FGetAnd, jumps ? 5 : 4, (cache << 16) | (jumps ? 0 : 8));
+                        }
+
+                        if (two == Op.StoreLocal)
+                        {
+                            Offer(Op.FGetLocalTo, 3, cache);
+                        }
+
+                        Offer(Op.FGetLocal, 2, cache);
+                    }
+                    else if (one is Op.PushInt or Op.PushConst && two == Op.JmpIfStrictEq)
+                    {
+                        // The next case, if it is one of the same switch, costs nothing more.
+                        ref Instr next = ref ops[i + 3 < ops.Length ? i + 3 : i];
+                        fast = Op.FCases;
+                        best = left[i + 3] - (next.Fast == Op.FCases && next.A == ins.A ? 1 : 0);
+                    }
+                    else if (one == Op.LoadLocal && two == Op.GetElem)
+                    {
+                        Offer(Op.FGetElem2, 3, ops[i + 1].A);
+                    }
+                    else if (one == Op.LoadLocal && ops[i + 2 < ops.Length ? i + 2 : i].Op == Op.FGetLength && At(i + 3) == Op.Lt && At(i + 4) == Op.JmpIfFalse)
+                    {
+                        Offer(Op.FLessLength, 5, ops[i + 1].A);
+                    }
+                    else if (JumpBits(one, false) is >= 0 and int bits)
+                    {
+                        Offer(Op.FLocalJ, 2, (bits & 2) | (bits >> 2));
+                    }
+                    else if (one == Op.GetMethod)
+                    {
+                        Offer(Op.FGetMethodLocal, 2, ops[i + 1].B);
+                    }
+                    else if (IsValue(one) && Strict(i + 2, out int how) && Offer(Op.FLocalStrictV, 4, 0))
+                    {
+                        c = (Value(i + 1) << 4) | how;
+                    }
+                    else if (IsValue(one) && two == Op.SetProp && At(i + 3) == Op.Pop && Offer(Op.FLocalSet, 4, 0))
+                    {
+                        c = Value(i + 1);
+                    }
+
+                    Consumed(i);
+                    break;
+                case Op.PushConst or Op.PushInt or Op.PushNull or Op.PushUndef or Op.PushTrue or Op.PushFalse:
+                    if (op is Op.PushConst or Op.PushInt or Op.PushNull && one == Op.LoadLocal && ops[i + 1].A < 0x1000)
+                    {
+                        int local = ops[i + 1].A << 4;
+                        if (Compares(i + 2, out int how, out int length) && (how & 8) == 0)
+                        {
+                            Offer(op == Op.PushConst ? Op.FConstLocalJ : op == Op.PushInt ? Op.FIntLocalJ : Op.FNullLocalJ, 2 + length, local | how);
+                        }
+                        else if (two == Op.GetProp && ops[i + 2].B < 0x10000 && op != Op.PushConst)
+                        {
+                            local |= ops[i + 2].B << 16;
+                            if (Compares(i + 3, out how, out length) && (how & 8) == 0)
+                            {
+                                Offer(op == Op.PushInt ? Op.FIntGetJ : Op.FNullGetJ, 3 + length, local | how);
+                            }
+                            else if (op == Op.PushInt && At(i + 3) == Op.BitAnd)
+                            {
+                                bool jumps = At(i + 4) == Op.JmpIfFalse;
+                                Offer(Op.FIntGetAnd, jumps ? 5 : 4, local | (jumps ? 0 : 8));
+                            }
+                        }
+                        else if (two == Op.Typeof && op == Op.PushConst && consts[ins.A].Ref is string && Compares(i + 3, out how, out length, true))
+                        {
+                            Offer(Op.FTypeofJ, 3 + length, local | how);
+                        }
+                    }
+                    else if (op == Op.PushInt && one == Op.Pop && two == Op.PushUndef)
+                    {
+                        Offer(Op.FVoid, 3, 0);
+                    }
+                    else if (op == Op.PushInt && one is Op.Not or Op.Neg && Offer(Op.FPushOther, 2, 0))
+                    {
+                        c = Constant(one == Op.Neg ? JsValue.FromNumber(-(double)ins.A) : JsValue.FromBoolean(ins.A == 0));
+                    }
+
+                    Consumed(i);
+                    break;
+                case Op.StoreLocal when IsValue(one) && Offer(Op.FMove, 2, 0, true):
+                    c = Value(i + 1);
+                    break;
+                case Op.LoadArg when one == Op.StoreLocal || (one == Op.InitSlot && ops[i + 1].A == 0):
+                    {
+                        Op copy = one == Op.StoreLocal ? Op.FArgs : Op.FArgSlots;
+                        ref Instr next = ref ops[i + 2 < ops.Length ? i + 2 : i];
+                        fast = copy;
+                        c = next.Fast == copy ? next.C + 1 : 1;
+                        best = next.Fast == copy ? left[i + 2] - 1 : left[i + 2];
+                        break;
+                    }
+
+                case Op.LoadThis when IsValue(one) && two == Op.SetProp && At(i + 3) == Op.Pop && Offer(Op.FThisSet, 4, 0):
+                    c = Value(i + 1);
+                    break;
+                case Op.Dup when one == Op.StoreLocal && ins.Op != Op.FStore2:
+                    {
+                        if (JumpBits(two, false) is >= 0 and int bits)
+                        {
+                            Offer(Op.FDupStoreJ, 3, (ops[i + 1].A << 4) | (bits & 2) | (bits >> 2));
+                        }
+
+                        Offer(Op.FDupStore, 2, ops[i + 1].A);
+                        break;
+                    }
+
+                case Op.LoadThis or Op.Dup when one == Op.GetProp:
+                    {
+                        Op get = op == Op.Dup ? Op.FGetDup : Op.FGetThis;
+                        int into = two == Op.StoreLocal ? 1 : two == Op.InitSlot && ops[i + 2].A == 0 ? 2 : 0;
+                        Offer(get, into == 0 ? 2 : 3, (ops[i + 1].B << 2) | into);
+                        break;
+                    }
+
+                case Op.LoadSlot or Op.LoadSlotChecked:
+                    if (one == Op.GetProp)
+                    {
+                        Offer(Op.FGetSlot, 2, ops[i + 1].B);
+                    }
+                    else if (one == Op.PushUndef)
+                    {
+                        if (IsValue(two) && At(i + 3) == Op.Call && Offer(Op.FSlotCallV, 4, 0))
+                        {
+                            c = Value(i + 2);
+                        }
+
+                        Offer(Op.FSlotUndef, 2, 0);
+                    }
+                    else if (one is Op.LoadSlot or Op.LoadSlotChecked)
+                    {
+                        Offer(Op.FSlots2, 2, 0, true);
+                    }
+                    else if (op == Op.LoadSlotChecked && one == Op.ToNumeric && two == Op.Inc && i + 3 < ops.Length
+                        && ops[i + 3] is { Op: Op.StoreSlotChecked } to && to.A == ins.A && to.B == ins.B)
+                    {
+                        Offer(Op.FIncSlotChecked, 4, 0);
+                    }
+
+                    break;
+                case Op.SetProp when one == Op.Pop:
+                    Offer(Op.FSetPop, 2, 0);
+                    break;
+                case Op.Eq or Op.Ne when JumpBits(one, op == Op.Ne) is >= 0 and int bits:
+                    Offer(Op.FLooseJ, 2, bits);
+                    break;
+                case Op.StrictEq or Op.StrictNe or Op.Not when JumpBits(one, op == Op.StrictNe) is >= 0 and int bits:
+                    // !x is false when x is true: the other way round.
+                    Offer(op == Op.Not ? Op.FNotJ : Op.FStrictJ, 2, op == Op.Not ? bits ^ 1 : bits);
+                    break;
+            }
+
+            ins.Fast = fast;
+            ins.C = c;
+            left[i] = best + 1;
+
+            // One that only moves values must save a dispatch: the next instruction may start a form that saves the move itself.
+            bool Offer(Op form, int length, int operands, bool moves = false)
+            {
+                int then = left[i + length];
+                if (then < best || (then == best && !moves && fast == ops[i].Op))
+                {
+                    (best, fast, c) = (then, form, operands);
+                    return true;
+                }
+
+                return false;
+            }
+
+            // The forms any V can start: what takes it.
+            void Consumed(int i)
+            {
+                Op one = At(i + 1);
+                if (one == Op.SetProp && At(i + 2) == Op.Pop && Offer(Op.FSetPopV, 3, 0)
+                    || one == Op.DefineField && Offer(Op.FDefineV, 2, 0)
+                    || one == Op.GetElem && Offer(Op.FGetElemV, 2, 0)
+                    || one == Op.Call && Offer(Op.FCallV, 2, 0))
+                {
+                    c = Value(i);
+                }
+                else if (Strict(i + 1, out int how) && Offer(Op.FStrictV, 3, 0))
+                {
+                    c = (Value(i) << 4) | how;
+                }
+                else if (IsValue(one) && Offer(Op.FPush2, 2, 0, true))
+                {
+                    c = (Value(i) & 0xFFFF) | (Value(i + 1) << 16);
+                }
+            }
+        }
+
+        System.Buffers.ArrayPool<int>.Shared.Return(left);
+
+        Op At(int i) => i < ops.Length ? Jit.Analysis.Plain(ops[i].Op) : Op.Nop;
+
+        // An instruction that pushes a value of the frame or a constant, whose number fits 15 bits: at most three constants are added at one
+        // instruction, and the longest functions and those with the most locals are left alone.
+        bool IsValue(Op op) => op is Op.LoadLocal or Op.PushConst or Op.PushInt or Op.PushNull or Op.PushUndef or Op.PushTrue or Op.PushFalse && small;
+
+        int Value(int i) => Jit.Analysis.Plain(ops[i].Op) switch
+        {
+            Op.LoadLocal => ops[i].A,
+            Op.PushConst => ~ops[i].A,
+            Op.PushInt => ~Constant(JsValue.FromNumber(ops[i].A)),
+            Op.PushNull => ~Constant(JsValue.Null),
+            Op.PushTrue => ~Constant(JsValue.True),
+            Op.PushFalse => ~Constant(JsValue.False),
+            _ => ~Constant(default),
+        };
+
+        int Constant(JsValue v)
+        {
+            for (int k = Math.Max(own, consts.Count - 32); k < consts.Count; k++)
+            {
+                if (consts[k].Bits == v.Bits)
+                {
+                    return k;
+                }
+            }
+
+            consts.Add(v);
+            return consts.Count - 1;
+        }
+
+        // A strict comparison at i with its jump.
+        bool Strict(int i, out int bits)
+        {
+            Op op = At(i);
+            bits = op is Op.StrictEq or Op.StrictNe ? JumpBits(At(i + 1), op == Op.StrictNe) : -1;
+            return bits >= 0;
+        }
+
+        // A strict comparison at i (with a string on one side, any), with the conditional jump after it (2 instructions) or alone (1, bit 8).
+        bool Compares(int i, out int bits, out int length, bool texts = false)
+        {
+            Op op = At(i);
+            bool not = op == Op.StrictNe || (texts && op == Op.Ne);
+            if (!not && op != Op.StrictEq && !(texts && op == Op.Eq))
+            {
+                bits = length = 0;
+                return false;
+            }
+
+            bits = JumpBits(At(i + 1), not);
+            length = bits < 0 ? 1 : 2;
+            bits = bits < 0 ? not ? 9 : 8 : bits;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// How a fused comparison (of a, b; <paramref name="not"/>: is their difference asked for) goes on at the jump <paramref name="op"/>, or -1
+    /// when it is none: 1: it jumps when they are the same; 2: a jump leaves the outcome on the stack; 4: which is true.
+    /// </summary>
+    private static int JumpBits(Op op, bool not) => op switch
+    {
+        Op.JmpIfFalse => not ? 1 : 0,
+        Op.JmpIfFalseKeep => not ? 3 : 2,
+        Op.JmpIfTrue => not ? 4 : 5,
+        Op.JmpIfTrueKeep => not ? 6 : 7,
+        _ => -1,
+    };
+
+    /// <summary>How many instructions the older forms (<see cref="Fuse"/>) go over when their operands are numbers.</summary>
+    private static int LengthOf(Op op) => op switch
+    {
+        Op.FCmpLocalInt or Op.FCmpSlotInt or Op.FIncLocal or Op.FIncSlot or Op.FAddIntLocal or Op.FAddIntSlot => 4,
+        Op.FLtJf or Op.FLeJf or Op.FGtJf or Op.FGeJf or Op.FAddLocal or Op.FAddConst => 2,
+        Op.FStore2 => 3,
+        Op.FAddIntLocalC => 6,
+        _ => 1,
+    };
+
     private static bool SameStore(Instr load, Instr store) => load.Op == Op.LoadSlot
         ? store.Op == Op.StoreSlot && store.A == load.A && store.B == load.B
         : store.Op == Op.StoreLocal && store.A == load.A;
@@ -1021,7 +1341,19 @@ internal sealed partial class Compiler
             poses[i] = r.Pos;
         }
 
-        code.Ops = _fast ? Fuse(f.Ops.ToArray(), f.Names) : f.Ops.ToArray();
+        code.Ops = f.Ops.ToArray();
+        if (_fast)
+        {
+            Mark(Fuse(code.Ops, f.Names), f.Consts, f.NumLocals);
+        }
+        else
+        {
+            foreach (ref Instr ins in code.Ops.AsSpan())
+            {
+                ins.Fast = ins.Op;
+            }
+        }
+
         code.SpanStart = starts;
         code.SpanEnd = ends;
         code.Pos = poses;
