@@ -11,7 +11,7 @@ namespace RecursiveAI.OneEcma.Jit;
 /// (see "small operations written in place"), in locals and through the bounds-checked address of an array element.
 /// </summary>
 [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
-internal sealed class Translator
+internal sealed partial class Translator
 {
     private const BindingFlags Members = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
@@ -83,8 +83,17 @@ internal sealed class Translator
     private readonly LocalBuilder _slot;
     private readonly LocalBuilder _payload;
 
+    // For the operators written in place: the reference of the operand being tested, and the same as a string.
+    private readonly LocalBuilder _object;
+    private readonly LocalBuilder _string;
+
     // Operands whose value is known here, as the payload of a value without a reference; numbers already boxed by Ready.
     private readonly ulong?[] _known;
+
+    // The string constant an operand holds, where that is known here: its number in the constants, plus 1. One whose only reader is an operator
+    // that has it in its own code is not loaded at all (_unread), and the operator loads it itself if it has to.
+    private readonly int[] _text;
+    private readonly bool[] _unread;
     private readonly bool[] _ready;
 
     // Whether stores and constants are written in place, or as calls the JIT inlines (see "small operations written in place").
@@ -121,7 +130,11 @@ internal sealed class Translator
         _fc = il.DeclareLocal(typeof(FunctionCode));
         _slot = il.DeclareLocal(typeof(JsValue).MakeByRefType());
         _payload = il.DeclareLocal(typeof(ulong));
+        _object = il.DeclareLocal(typeof(object));
+        _string = il.DeclareLocal(typeof(string));
         _known = new ulong?[code.StackSize + 2];
+        _text = new int[code.StackSize + 2];
+        _unread = new bool[code.StackSize + 2];
         _ready = new bool[code.StackSize + 2];
         _inPlace = a.Ops.Length >= InPlaceFrom;
         il.LimitsLocals = _inPlace;
@@ -338,6 +351,7 @@ internal sealed class Translator
 
         // The instruction written before this one, when it is also the one before it in the bytecode.
         int last = -1;
+        int cold = _cold.Count;
         for (; pc < _a.Ops.Length; pc++)
         {
             if (_a.Region[pc] == region && _a.Stack[pc] is { } stack)
@@ -348,13 +362,13 @@ internal sealed class Translator
                 // were passed over or written elsewhere, which a TryLeave among them falls out of.
                 if (last != pc - 1 || _a.IsTarget[pc])
                 {
-                    Array.Clear(_known);
+                    ForgetAll();
                 }
 
                 if (_a.Ops[pc].Op == Op.TryEnter)
                 {
                     FreeTry(pc, stack);
-                    Array.Clear(_known);
+                    ForgetAll();
                 }
                 else
                 {
@@ -365,6 +379,8 @@ internal sealed class Translator
                 Array.Clear(_ready);
             }
         }
+
+        ColdArms(cold, null, null, null);
     }
 
     /// <summary>Writes the parameters to the array in <see cref="_st"/>.</summary>
@@ -922,7 +938,7 @@ internal sealed class Translator
                 _il.MarkLabel(_labels[pc]);
                 if (pc == _from || _a.IsTarget[pc])
                 {
-                    Array.Clear(_known);
+                    ForgetAll();
                 }
 
                 _at = pc;
@@ -944,6 +960,8 @@ internal sealed class Translator
                 }
             }
         }
+
+        ColdArms(0, bytes, references, locals);
 
         Crossings();
         Ways();
@@ -1045,7 +1063,7 @@ internal sealed class Translator
     private void Crossings()
     {
         // What is known of the operands is known where an instruction is written, not here after the last one.
-        Array.Clear(_known);
+        ForgetAll();
         foreach ((int target, Label stub) in _crossings)
         {
             _il.MarkLabel(stub);
@@ -1217,7 +1235,7 @@ internal sealed class Translator
     /// <summary>Reads operand <paramref name="d"/> from the frame.</summary>
     private void Reload(int d, Kind kind)
     {
-        _known[d] = null;
+        Forget(d);
         FrameValue(_code.NumLocals + d);
         if (kind == Kind.Number)
         {
@@ -1255,15 +1273,29 @@ internal sealed class Translator
 
     private void LoadNumber(int d) => _il.Emit(OpCodes.Ldloc, NumberAt(d));
 
-    private void StoreNumber(int d)
+    private void Forget(int d)
     {
         _known[d] = null;
+        _text[d] = 0;
+        _unread[d] = false;
+    }
+
+    private void ForgetAll()
+    {
+        Array.Clear(_known);
+        Array.Clear(_text);
+        Array.Clear(_unread);
+    }
+
+    private void StoreNumber(int d)
+    {
+        Forget(d);
         _il.Emit(OpCodes.Stloc, NumberAt(d));
     }
 
     private void StoreValue(int d)
     {
-        _known[d] = null;
+        Forget(d);
         _il.Emit(OpCodes.Stloc, ValueAt(d));
     }
 
@@ -1298,13 +1330,14 @@ internal sealed class Translator
     private void StoreConstant(int d, JsValue v)
     {
         Constant(ValueAt(d), v.Bits);
+        Forget(d);
         _known[d] = v.Bits;
     }
 
     /// <summary>With a bool on the IL stack: makes it operand <paramref name="d"/>.</summary>
     private void StoreBoolean(int d)
     {
-        _known[d] = null;
+        Forget(d);
         if (!_inPlace)
         {
             Call(nameof(Vm.Jit.Boolean));
@@ -1454,7 +1487,7 @@ internal sealed class Translator
     private void LoadElement(int d)
     {
         LocalBuilder to = ValueAt(d);
-        _known[d] = null;
+        Forget(d);
         if (!_inPlace)
         {
             _il.Emit(OpCodes.Ldelem, typeof(JsValue));
@@ -1561,6 +1594,7 @@ internal sealed class Translator
         }
 
         _known[to] = _known[from];
+        _text[to] = _text[from];
     }
 
     /// <summary>Writes operands below <paramref name="depth"/> into the frame.</summary>
@@ -1728,100 +1762,12 @@ internal sealed class Translator
         }
 
         Ready(s, 2);
-        LoadValue(a, s[a]);
-        LoadValue(b, s[b]);
+        LoadAny(a, s[a]);
+        LoadAny(b, s[b]);
         Call(op.ToString());
     }
 
     private static bool IsEquality(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe;
-
-    /// <summary>
-    /// For the <c>typeof</c> at <paramref name="pc"/>: whether its result is only compared with a string literal, written after it
-    /// (<c>typeof x === 'number'</c>) or before it (<c>"number" == typeof x</c>, as minifiers write it). Then no string is needed.
-    /// </summary>
-    private (int Word, int Compare, int Result)? TypeofCompared(int pc, Kind[] s)
-    {
-        Instr next = _a.Ops[pc + 1];
-        if (_a.IsTarget[pc + 1])
-        {
-            return null;
-        }
-
-        if (next.Op == Op.PushConst && Word(next.A) is { } after && IsEquality(_a.Ops[pc + 2].Op) && !_a.IsTarget[pc + 2])
-        {
-            return (after, pc + 2, s.Length - 1);
-        }
-
-        if (!IsEquality(next.Op) || s.Length < 2)
-        {
-            return null;
-        }
-
-        // Back to where the other operand was pushed, through straight-line code that leaves that stack slot alone.
-        int slot = s.Length - 2;
-        for (int j = pc - 1; j >= 0 && !_a.IsTarget[j + 1] && _a.Stack[j] is { } at; j--)
-        {
-            Instr x = _a.Ops[j];
-            if (at.Length == slot && x.Op == Op.PushConst)
-            {
-                return Word(x.A) is { } before ? (before, pc + 1, slot) : null;
-            }
-
-            // The lowest stack slot the instruction writes.
-            int lowest = x.Op switch
-            {
-                Op.LoadLocal or Op.LoadLocalChecked or Op.LoadSlot or Op.LoadSlotChecked or Op.LoadArg or Op.LoadThis or Op.LoadThisChecked
-                    or Op.LoadGlobal or Op.LoadImport or Op.PushConst or Op.PushInt => at.Length,
-                Op.GetProp => at.Length - 1,
-                Op.GetElem => at.Length - 2,
-                _ => -1,
-            };
-            if (lowest <= slot)
-            {
-                break;
-            }
-        }
-
-        return null;
-    }
-
-    private int? Word(int constant) => CodeCache.TypeWord(_code.Consts[constant]) is var word && word >= -1 ? word : null;
-
-    /// <summary><c>typeof</c>, the literal and the comparison in one step, with the branch on it where one follows.</summary>
-    private int TypeTest(Kind[] s, int word, int compare, int result)
-    {
-        int d = s.Length;
-        string? test = word switch
-        {
-            0 => nameof(Vm.Jit.TypeofUndefined),
-            1 => nameof(Vm.Jit.TypeofObject),
-            2 => nameof(Vm.Jit.TypeofBoolean),
-            3 => nameof(Vm.Jit.TypeofNumber),
-            4 => nameof(Vm.Jit.TypeofString),
-            5 => nameof(Vm.Jit.TypeofSymbol),
-            6 => nameof(Vm.Jit.TypeofBigInt),
-            7 => nameof(Vm.Jit.TypeofFunction),
-            _ => null,
-        };
-        if (test is null)
-        {
-            Int(0); // no value's type has this name
-        }
-        else
-        {
-            Ready(s, 1);
-            LoadValue(d - 1, s[d - 1]);
-            Call(test);
-        }
-
-        if (_a.Ops[compare].Op is Op.Ne or Op.StrictNe)
-        {
-            Int(0);
-            _il.Emit(OpCodes.Ceq);
-        }
-
-        return BoolResult(compare, result);
-    }
 
     /// <summary>With a bool on the IL stack that the comparison at <paramref name="pc"/> leaves in <paramref name="slot"/>.</summary>
     private int BoolResult(int pc, int slot)
@@ -1837,12 +1783,498 @@ internal sealed class Translator
         return Fall(pc, pc + 1);
     }
 
+    // ---- equality and typeof written in place ----
+    //
+    // ===, !==, == and != where one operand is a constant or a number are tests of the other operand's two fields; typeof x === "..."
+    // is a test of x. What the tests in place do not settle (a rope, a long text, a conversion, an object that may be document.all)
+    // calls the operator as it is. Of the strings compared with, the code depends on the length, the first character and which typeof
+    // name it is: those are in the key of the shared code (CodeCache.LabelOf); the text itself is read from the running function.
+
+    // The payload of every number is at least this, and no other value has one as large.
+    private const long NumbersFrom = 1L << 33;
+
+    private string TextAt(int d) => (string)_code.Consts[_text[d] - 1].Ref!;
+
+    private bool IsEmptyText(int d) => _text[d] != 0 && TextAt(d).Length == 0;
+
+    /// <summary>Whether the instruction at <paramref name="pc"/> can be translated as one with those before it.</summary>
+    private bool Joins(int pc) => pc < _to && !_a.IsTarget[pc] && _a.Stack[pc] is not null;
+
+    /// <summary>
+    /// Whether the string pushed at <paramref name="pc"/> as operand <paramref name="d"/> is read by nothing but an operator that loads it itself
+    /// (<see cref="LoadAny"/>): that operator comes next, or after instructions that make one more operand and cannot hand the operands over.
+    /// </summary>
+    private bool ReadByOperator(int pc, int d)
+    {
+        for (int at = pc + 1; Joins(at); at++)
+        {
+            Op op = _a.Ops[at].Op;
+            if (!_free && Analysis.Shared(op))
+            {
+                return false;
+            }
+
+            int depth = _a.Stack[at]!.Length;
+            if (IsEquality(op) || op == Op.Add)
+            {
+                return depth == d + 1 || depth == d + 2;
+            }
+
+            if (depth == d + 1 ? op is not (Op.LoadLocal or Op.LoadLocalChecked or Op.LoadSlot or Op.LoadSlotChecked or Op.LoadArg)
+                : depth != d + 2 || op is not (Op.GetProp or Op.Typeof))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Pushes operand <paramref name="d"/> as a <see cref="JsValue"/>, also one that was not loaded.</summary>
+    private void LoadAny(int d, Kind kind)
+    {
+        if (_unread[d])
+        {
+            _il.Emit(OpCodes.Ldloc, _fc);
+            Int(_text[d] - 1);
+            Call(nameof(Vm.Jit.Const));
+        }
+        else
+        {
+            LoadValue(d, kind);
+        }
+    }
+
+    private void Bits(int d)
+    {
+        _il.Emit(OpCodes.Ldloc, ValueAt(d));
+        _il.Emit(OpCodes.Ldfld, ValueBits);
+    }
+
+    private void Reference(int d)
+    {
+        _il.Emit(OpCodes.Ldloc, ValueAt(d));
+        _il.Emit(OpCodes.Ldfld, ValueRef);
+    }
+
+    /// <summary>The comparison at <paramref name="pc"/> with a constant or a number, or null when neither operand is one.</summary>
+    private int? Equality(int pc, Op op, Kind[] s)
+    {
+        int b = s.Length - 1;
+        int a = b - 1;
+        if ((s[a] == Kind.Number) == (s[b] == Kind.Number) ? s[a] == Kind.Number || !IsConstant(a) && !IsConstant(b) : false)
+        {
+            return null;
+        }
+
+        if (_text[a] != 0 && _text[b] != 0)
+        {
+            return null;
+        }
+
+        Label same = _il.DefineLabel();
+        Label other = _il.DefineLabel();
+        Test(pc, op is Op.Eq or Op.Ne ? Op.Eq : Op.StrictEq, s, same, other);
+        bool negated = op is Op.Ne or Op.StrictNe;
+        return Land(pc, s[..a], negated ? other : same, negated ? same : other);
+    }
+
+    private bool IsConstant(int d) => _text[d] != 0 || _known[d] is not null;
+
+    /// <summary>
+    /// Goes to <paramref name="same"/> or <paramref name="other"/> by whether the two top operands are equal; one is a constant or a number.
+    /// </summary>
+    private void Test(int pc, Op op, Kind[] s, Label same, Label other)
+    {
+        int b = s.Length - 1;
+        int a = b - 1;
+        bool loose = op == Op.Eq;
+        int c = _text[a] != 0 ? a : _text[b] != 0 ? b : _known[a] is not null ? a : _known[b] is not null ? b : s[a] == Kind.Number ? a : b;
+        int x = a + b - c;
+        if (_text[c] != 0)
+        {
+            if (s[x] == Kind.Number)
+            {
+                Rest(loose);
+                return;
+            }
+
+            TextTest(pc, c, x, loose, same, other);
+            return;
+        }
+
+        if (_known[c] is { } bits)
+        {
+            Taken(c);
+            bool nullish = bits <= JsValue.Null.Bits;
+            bool number = bits >= (ulong)NumbersFrom;
+            if (s[x] == Kind.Number)
+            {
+                // No number is undefined or null; true == 1 is the operator's.
+                Rest(loose && !nullish);
+                return;
+            }
+
+            if (nullish && (loose || bits == 0))
+            {
+                // Undefined is every payload below 2^32 without a reference; null is the next one there is.
+                Reference(x);
+                _il.Emit(OpCodes.Stloc, _object);
+                Label none = _il.DefineLabel();
+                _il.Emit(OpCodes.Ldloc, _object);
+                _il.Emit(OpCodes.Brfalse, none);
+                if (loose)
+                {
+                    _il.Emit(OpCodes.Ldloc, _object);
+                    Call(nameof(Vm.Jit.IsHtmlDda));
+                    _il.Emit(OpCodes.Brtrue, same);
+                }
+
+                _il.Emit(OpCodes.Br, other);
+                _il.MarkLabel(none);
+                Bits(x);
+                _il.Emit(OpCodes.Ldc_I8, loose ? (long)JsValue.Null.Bits : (1L << 32) - 1);
+                _il.Emit(OpCodes.Ble_Un, same);
+                _il.Emit(OpCodes.Br, other);
+                return;
+            }
+
+            double value = number ? JsValue.NumberFrom(bits) : 0;
+            Bits(x);
+            if (number && value == 0)
+            {
+                // 0 and -0 differ in the top bit alone.
+                _il.Emit(OpCodes.Ldc_I8, long.MaxValue);
+                _il.Emit(OpCodes.And);
+                bits = JsValue.FromNumber(0).Bits & long.MaxValue;
+            }
+
+            if (!double.IsNaN(value))
+            {
+                // Any other number, null and a boolean have one payload each.
+                _il.Emit(OpCodes.Ldc_I8, (long)bits);
+                _il.Emit(OpCodes.Beq, same);
+            }
+            else
+            {
+                _il.Emit(OpCodes.Pop);
+            }
+
+            if (loose)
+            {
+                if (number)
+                {
+                    IfNumber(x, other);
+                }
+
+                Rest(true);
+            }
+            else
+            {
+                _il.Emit(OpCodes.Br, other);
+            }
+
+            return;
+        }
+
+        // A number that is not constant.
+        Bits(x);
+        _il.Emit(OpCodes.Ldc_I8, NumbersFrom);
+        _il.Emit(OpCodes.Blt_Un, loose ? Cold(pc, Convert) : other);
+        LoadNumber(c);
+        _il.Emit(OpCodes.Ldloc, ValueAt(x));
+        Call(nameof(Vm.Jit.Num));
+        _il.Emit(OpCodes.Beq, same);
+        _il.Emit(OpCodes.Br, other);
+
+        // What is left: a comparison that converts, or one of different types.
+        void Rest(bool converts) => _il.Emit(OpCodes.Br, converts ? Cold(pc, Convert) : other);
+
+        void Convert()
+        {
+            Position(pc);
+            Ready(s, 2);
+            LoadAny(a, s[a]);
+            LoadAny(b, s[b]);
+            Call(nameof(Vm.Jit.EqOther));
+            _il.Emit(OpCodes.Brtrue, same);
+            _il.Emit(OpCodes.Br, other);
+        }
+    }
+
+    // What the tests in place leave to the operators as they are, in the order met: emitted after the code of the method (or of the try block), so
+    // that the usual way falls through. The JIT has no profile to move it.
+    private readonly List<(int Pc, Label At, ulong?[] Known, int[] Text, bool[] Unread, Action Emit)> _cold = [];
+
+    /// <summary>A label whose code, <paramref name="emit"/>, comes after the rest; it must end in a jump. Operands are as they are known here.</summary>
+    private Label Cold(int pc, Action emit)
+    {
+        Label at = _il.DefineLabel();
+        _cold.Add((pc, at, [.. _known], [.. _text], [.. _unread], emit));
+        return at;
+    }
+
+    private void ColdArms(int from, int[]? bytes, int[]? references, int[]? locals)
+    {
+        for (int i = from; i < _cold.Count; i++)
+        {
+            var cold = _cold[i];
+            (int offset, int before, int localsBefore) = (_il.Offset, _il.References, _il.JitLocals);
+            cold.Known.CopyTo(_known, 0);
+            cold.Text.CopyTo(_text, 0);
+            cold.Unread.CopyTo(_unread, 0);
+            _il.MarkLabel(cold.At);
+            _at = cold.Pc;
+            cold.Emit();
+            _at = -1;
+            Array.Clear(_ready);
+            if (bytes is not null)
+            {
+                bytes[cold.Pc] += _il.Offset - offset;
+                references![cold.Pc] += _il.References - before;
+                locals![cold.Pc] += _il.JitLocals - localsBefore;
+            }
+        }
+
+        _cold.RemoveRange(from, _cold.Count - from);
+        ForgetAll();
+    }
+
+    private void IfNumber(int x, Label to)
+    {
+        Bits(x);
+        _il.Emit(OpCodes.Ldc_I8, NumbersFrom);
+        _il.Emit(OpCodes.Bge_Un, to);
+    }
+
+    /// <summary><see cref="Test"/> of operand <paramref name="x"/> with the string constant that is operand <paramref name="c"/>.</summary>
+    private void TextTest(int pc, int c, int x, bool loose, Label same, Label other)
+    {
+        string text = TextAt(c);
+        int constant = _text[c] - 1;
+        int name = Array.IndexOf(CodeCache.TypeNames, text);
+        Label scan = Cold(pc, () => Ask(nameof(Vm.Jit.SameText), false));
+        Reference(x);
+        _il.Emit(OpCodes.Stloc, _object);
+        if (name >= 0)
+        {
+            // Often what typeof gave, and then the very string it gives.
+            _il.Emit(OpCodes.Ldloc, _object);
+            _il.Emit(OpCodes.Ldsfld, TypeNameFields[name]);
+            _il.Emit(OpCodes.Beq, same);
+        }
+
+        _il.Emit(OpCodes.Ldloc, _object);
+        _il.Emit(OpCodes.Isinst, typeof(string));
+        _il.Emit(OpCodes.Stloc, _string);
+        _il.Emit(OpCodes.Ldloc, _string);
+        _il.Emit(OpCodes.Brfalse, Cold(pc, NoString));
+        _il.Emit(OpCodes.Ldloc, _string);
+        _il.Emit(OpCodes.Call, TextLength);
+        Int(text.Length);
+        _il.Emit(OpCodes.Bne_Un, other);
+        if (text.Length is > 0 and < Agent.LongTextChars)
+        {
+            // A long text is billed for being compared, so the operator has to.
+            _il.Emit(OpCodes.Ldloc, _string);
+            Int(0);
+            _il.Emit(OpCodes.Call, TextChar);
+            Int(text[0]);
+            _il.Emit(OpCodes.Bne_Un, other);
+        }
+
+        _il.Emit(OpCodes.Br, text.Length == 0 ? same : scan);
+
+        void NoString()
+        {
+            _il.Emit(OpCodes.Ldloc, _object);
+            _il.Emit(OpCodes.Isinst, typeof(Rope));
+            _il.Emit(OpCodes.Brtrue, scan);
+            if (!loose)
+            {
+                _il.Emit(OpCodes.Br, other);
+                return;
+            }
+
+            // Undefined and null equal no string; a number, a boolean or an object is converted.
+            Label converts = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, _object);
+            _il.Emit(OpCodes.Brtrue, converts);
+            Bits(x);
+            _il.Emit(OpCodes.Ldc_I8, (long)JsValue.Null.Bits);
+            _il.Emit(OpCodes.Ble_Un, other);
+            _il.MarkLabel(converts);
+            Ask(nameof(Vm.Jit.EqText), true);
+        }
+
+        void Ask(string helper, bool value)
+        {
+            Position(pc);
+            _il.Emit(OpCodes.Ldloc, value ? ValueAt(x) : _object);
+            _il.Emit(OpCodes.Ldloc, _fc);
+            Int(constant);
+            Call(helper);
+            _il.Emit(OpCodes.Brtrue, same);
+            _il.Emit(OpCodes.Br, other);
+        }
+    }
+
+    // The strings typeof gives, in the order of CodeCache.TypeNames.
+    private static readonly FieldInfo[] TypeNameFields =
+    [
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.UndefinedName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.ObjectName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.BooleanName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.NumberName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.StringName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.SymbolName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.BigIntName), Members)!,
+        typeof(Vm.Jit).GetField(nameof(Vm.Jit.FunctionName), Members)!,
+    ];
+
+    /// <summary>
+    /// typeof of the top operand with the comparison it feeds, when that is with a string literal; null otherwise. The literal is pushed before
+    /// the operand (<c>"number" == typeof x</c>, as minifiers write it) or right after the typeof. Both and the comparison are in this method:
+    /// with a cut in between, each instruction is written on its own.
+    /// </summary>
+    private int? TypeTest(int pc, Kind[] s)
+    {
+        int x = s.Length - 1;
+        int at = pc + 1;
+        int constant;
+        if (Joins(at) && _a.Ops[at].Op is Op.PushConst)
+        {
+            constant = _a.Ops[at++].A;
+        }
+        else if (x > 0 && _text[x - 1] != 0)
+        {
+            constant = _text[x - 1] - 1;
+            x--;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (!Joins(at) || !IsEquality(_a.Ops[at].Op) || _code.Consts[constant].Ref is not string text)
+        {
+            return null;
+        }
+
+        Label yes = _il.DefineLabel();
+        Label no = _il.DefineLabel();
+        int d = s.Length - 1;
+        if (s[d] == Kind.Number || !CodeCache.TypeNames.Contains(text))
+        {
+            // Known here: no value's type has any other name. Nor would the comparison be charged for a long one, as the lengths differ.
+            _il.Emit(OpCodes.Br, text == "number" ? yes : no);
+        }
+        else
+        {
+            switch (text)
+            {
+                case "number":
+                    IfNumber(d, yes);
+                    break;
+                case "boolean":
+                    // False and true are neighbours.
+                    Bits(d);
+                    _il.Emit(OpCodes.Ldc_I8, 1L);
+                    _il.Emit(OpCodes.Or);
+                    _il.Emit(OpCodes.Ldc_I8, (long)JsValue.True.Bits);
+                    _il.Emit(OpCodes.Beq, yes);
+                    break;
+                case "undefined" or "object":
+                    Label none = _il.DefineLabel();
+                    Reference(d);
+                    _il.Emit(OpCodes.Stloc, _object);
+                    _il.Emit(OpCodes.Ldloc, _object);
+                    _il.Emit(OpCodes.Brfalse, none);
+                    _il.Emit(OpCodes.Ldloc, _object);
+                    Call(text == "object" ? nameof(Vm.Jit.IsTypeObject) : nameof(Vm.Jit.IsHtmlDda));
+                    _il.Emit(OpCodes.Brtrue, yes);
+                    _il.Emit(OpCodes.Br, no);
+                    _il.MarkLabel(none);
+                    Bits(d);
+                    _il.Emit(OpCodes.Ldc_I8, text == "object" ? (long)JsValue.Null.Bits : (1L << 32) - 1);
+                    _il.Emit(text == "object" ? OpCodes.Beq : OpCodes.Ble_Un, yes);
+                    break;
+                default:
+                    Reference(d);
+                    Call(text switch
+                    {
+                        "string" => nameof(Vm.Jit.IsText),
+                        "function" => nameof(Vm.Jit.IsTypeFunction),
+                        "symbol" => nameof(Vm.Jit.IsTypeSymbol),
+                        _ => nameof(Vm.Jit.IsTypeBigInt),
+                    });
+                    _il.Emit(OpCodes.Brtrue, yes);
+                    break;
+            }
+
+            _il.Emit(OpCodes.Br, no);
+        }
+
+        bool negated = _a.Ops[at].Op is Op.Ne or Op.StrictNe;
+        return Land(at, s[..x], negated ? no : yes, negated ? yes : no);
+    }
+
+    /// <summary>
+    /// Goes on after the comparison at <paramref name="last"/>, which has gone to <paramref name="yes"/> or <paramref name="no"/>, with the operands
+    /// <paramref name="below"/> it: with the jump it feeds, if one comes next, else with its boolean. Returns the last instruction covered.
+    /// </summary>
+    private int Land(int last, Kind[] below, Label yes, Label no)
+    {
+        int d = below.Length;
+        Forget(d);
+        Instr next = Joins(last + 1) ? _a.Ops[last + 1] : default;
+        bool keeps = next.Op is Op.JmpIfFalseKeep or Op.JmpIfTrueKeep;
+        if (keeps || next.Op is Op.JmpIfFalse or Op.JmpIfTrue)
+        {
+            bool when = next.Op is Op.JmpIfTrue or Op.JmpIfTrueKeep;
+            int target = next.A;
+
+            // a && b in an if: the jump on the kept false leads to the jump that tests it.
+            while (keeps && target >= _from && target < _to && _a.Ops[target] is var there && there.A >= _from && there.A < _to
+                && there.Op is var op && (op == next.Op || op == (when ? Op.JmpIfTrue : Op.JmpIfFalse))
+                && (!_free || (_a.Region[target] == _try && _a.Region[there.A] == _try)))
+            {
+                target = there.A;
+                keeps = op == next.Op;
+            }
+
+            _il.MarkLabel(when ? yes : no);
+            if (keeps)
+            {
+                Constant(ValueAt(d), JsValue.FromBoolean(when).Bits);
+            }
+
+            Goto(keeps ? [.. below, Kind.Any] : below, target);
+            _il.MarkLabel(when ? no : yes);
+            return Fall(last + 1, last + 2);
+        }
+
+        Label done = _il.DefineLabel();
+        _il.MarkLabel(no);
+        Constant(ValueAt(d), JsValue.False.Bits);
+        _il.Emit(OpCodes.Br, done);
+        _il.MarkLabel(yes);
+        Constant(ValueAt(d), JsValue.True.Bits);
+        _il.MarkLabel(done);
+        return Fall(last, last + 1);
+    }
+
     /// <summary>Emits the instruction at <paramref name="pc"/> and returns the last one it covered.</summary>
     private int Instruction(int pc, Kind[] s)
     {
         Instr ins = _a.Ops[pc];
         Op op = ins.Op;
         int d = s.Length;
+        if (_a.CasesAt(pc) is { } cases)
+        {
+            return Cases(cases, s);
+        }
+
         if (_free && FreeInstruction(pc, ins, s))
         {
             return Analysis.Leaves(op) || op is Op.Return or Op.ReturnUndef or Op.TryLeave ? pc : Fall(pc, pc + 1);
@@ -1942,10 +2374,21 @@ internal sealed class Translator
                 }
                 else
                 {
-                    _il.Emit(OpCodes.Ldloc, _fc);
-                    _il.Emit(OpCodes.Ldfld, CodeConsts);
-                    Int(ins.A);
-                    LoadElement(d);
+                    bool text = _code.Consts[ins.A].Ref is string;
+                    if (text && ReadByOperator(pc, d))
+                    {
+                        Forget(d);
+                        _unread[d] = true;
+                    }
+                    else
+                    {
+                        _il.Emit(OpCodes.Ldloc, _fc);
+                        _il.Emit(OpCodes.Ldfld, CodeConsts);
+                        Int(ins.A);
+                        LoadElement(d);
+                    }
+
+                    _text[d] = text ? ins.A + 1 : 0;
                 }
 
                 break;
@@ -2180,10 +2623,9 @@ internal sealed class Translator
                 Call(nameof(Vm.Jit.DefineField));
                 break;
             case Op.Typeof:
-                // Only when the comparison is in this method too: with a cut in between, each instruction is written on its own.
-                if (TypeofCompared(pc, s) is { } test && test.Compare < _to)
+                if (TypeTest(pc, s) is { } tested)
                 {
-                    return TypeTest(s, test.Word, test.Compare, test.Result);
+                    return tested;
                 }
 
                 Ready(s, 1);
@@ -2254,6 +2696,11 @@ internal sealed class Translator
                 Arithmetic(pc, op, s);
                 break;
             case Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge:
+                if (IsEquality(op) && Equality(pc, op, s) is { } compared)
+                {
+                    return compared;
+                }
+
                 if (s[d - 2] != Kind.Number || s[d - 1] != Kind.Number)
                 {
                     Position(pc);
@@ -2262,6 +2709,15 @@ internal sealed class Translator
                 Compare(op, s);
 
                 // A comparison feeding a conditional jump branches on it directly.
+                if (IsEquality(op) && Joins(pc + 1) && _a.Ops[pc + 1].Op is Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfTrue)
+                {
+                    Label yes = _il.DefineLabel();
+                    Label no = _il.DefineLabel();
+                    _il.Emit(OpCodes.Brtrue, yes);
+                    _il.Emit(OpCodes.Br, no);
+                    return Land(pc, s[..(d - 2)], yes, no);
+                }
+
                 return BoolResult(pc, d - 2);
             case Op.Neg or Op.ToNumeric or Op.Inc or Op.Dec:
                 if (s[d - 1] == Kind.Number)
@@ -2279,7 +2735,10 @@ internal sealed class Translator
                             _il.Emit(op == Op.Inc ? OpCodes.Add : OpCodes.Sub);
                         }
 
+                        // -1 in the source is 1 and a negation.
+                        ulong? negated = op == Op.Neg && _known[d - 1] is { } bits ? JsValue.FromNumber(-JsValue.NumberFrom(bits)).Bits : null;
                         StoreNumber(d - 1);
+                        _known[d - 1] = negated;
                     }
                 }
                 else
@@ -2345,6 +2804,18 @@ internal sealed class Translator
                 }
 
             case Op.JmpIfStrictEq:
+                // A label that is not in a run of string cases (StringCases.cs).
+                if (s[d - 2] != Kind.Number && _text[d - 2] == 0 && _known[d - 1] is not null)
+                {
+                    Label same = _il.DefineLabel();
+                    Label other = _il.DefineLabel();
+                    Test(pc, Op.StrictEq, s, same, other);
+                    _il.MarkLabel(same);
+                    Goto(s[..(d - 2)], ins.A);
+                    _il.MarkLabel(other);
+                    break;
+                }
+
                 Position(pc);
                 Compare(Op.StrictEq, s);
                 Branch(true, s[..(d - 2)], ins.A);
@@ -2432,6 +2903,7 @@ internal sealed class Translator
         }
 
         Array.Clear(_known, at, count);
+        Array.Clear(_text, at, count);
     }
 
     private void Arithmetic(int pc, Op op, Kind[] s)
@@ -2456,6 +2928,30 @@ internal sealed class Translator
             return;
         }
 
+        // "" + x and x + "" are x when x is a string. A literal that was not loaded has no value to pass on.
+        if (op == Op.Add && (IsEmptyText(a) && s[b] == Kind.Any || IsEmptyText(b) && s[a] == Kind.Any) && !_unread[IsEmptyText(a) ? b : a])
+        {
+            int x = IsEmptyText(a) ? b : a;
+            Label done = _il.DefineLabel();
+            Label convert = Cold(pc, () =>
+            {
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                LoadAny(a, s[a]);
+                LoadAny(b, s[b]);
+                Call(nameof(Vm.Jit.AddSlow));
+                StoreValue(a);
+                _il.Emit(OpCodes.Br, done);
+            });
+            Reference(x);
+            Call(nameof(Vm.Jit.IsText));
+            _il.Emit(OpCodes.Brfalse, convert);
+            _il.Emit(OpCodes.Ldloc, ValueAt(x));
+            StoreValue(a);
+            _il.MarkLabel(done);
+            return;
+        }
+
         if (!numbers)
         {
             Position(pc);
@@ -2467,8 +2963,8 @@ internal sealed class Translator
             _il.Emit(OpCodes.Ldarg_1);
         }
 
-        LoadValue(a, s[a]);
-        LoadValue(b, s[b]);
+        LoadAny(a, s[a]);
+        LoadAny(b, s[b]);
         Call(op.ToString());
         if (op == Op.UShr || (numbers) || (op != Op.Add && (s[a] == Kind.Number || s[b] == Kind.Number)))
         {

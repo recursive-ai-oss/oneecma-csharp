@@ -5,8 +5,9 @@ namespace RecursiveAI.OneEcma.Jit;
 
 /// <summary>
 /// Compiled methods by the bytecode they were made from. A translation depends on nothing else but what the key takes from the
-/// constants (names, the other constants and caches are read from the running frame), so engines that run the same code, such as one page script loaded again, share it and pay for
-/// compiling once.
+/// constants (<see cref="Key"/>): numbers, the texts of string cases, and of the other strings what operators test in place. Names, the
+/// texts of those strings, the other constants and caches are read from the running frame. So engines that run the same code, such as one page script loaded again, share it and pay
+/// for compiling once.
 /// </summary>
 internal static class CodeCache
 {
@@ -156,14 +157,12 @@ internal static class CodeCache
         GiveFurther(code, forms, direct: false);
     }
 
-    // What typeof can answer. A literal's place in this list is all that compiled code takes from it (see CodeCache).
-    private static readonly string[] TypeNames = ["undefined", "object", "boolean", "number", "string", "symbol", "bigint", "function"];
+    /// <summary>The names typeof gives. Which of them a string constant is, if any, is part of the key of the shared code (<see cref="LabelOf"/>).</summary>
+    internal static readonly string[] TypeNames = ["undefined", "object", "boolean", "number", "string", "symbol", "bigint", "function"];
 
-    /// <summary>
-    /// What a comparison of <c>typeof</c> with this constant is compiled from: the type it names, -1 for a short string that names
-    /// none, -2 for anything else. A long string keeps the general comparison, which may be charged for its length.
-    /// </summary>
-    internal static int TypeWord(JsValue constant) => constant.Ref is string { Length: <= 16 } word ? Array.IndexOf(TypeNames, word) : -2;
+    /// <summary>What compiled code depends on of a string constant: its length, its first character and whether it is a name typeof gives.</summary>
+    private static long LabelOf(string text) =>
+        (uint)text.Length | ((long)(text.Length == 0 ? 0 : text[0]) << 32) | ((long)(Array.IndexOf(TypeNames, text) + 1) << 48);
 
     /// <summary>Sets <see cref="FunctionCode.Compiled"/>, now or from a pool thread, unless the code stays interpreted.</summary>
     [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
@@ -251,9 +250,10 @@ internal static class CodeCache
         {
             // The key is kept, so it is made at its exact length.
             int length = 5 + (code.Ops.Length * 2);
-            foreach (Instr ins in code.Ops)
+            for (int pc = 0; pc < code.Ops.Length; pc++)
             {
-                length += ins.Op is Op.PushConst or Op.FAddConst ? 2 : 0;
+                length += code.Ops[pc].Op is Op.PushConst or Op.FAddConst ? 2 : 0;
+                length += Analysis.CaseText(code, pc) is { } text ? (text.Length + 3) / 4 : 0;
             }
 
             var words = new long[length];
@@ -263,17 +263,31 @@ internal static class CodeCache
             words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0) | (code.Strict ? 4 : 0);
             words[4] = code.Length;
             int i = 5;
-            foreach (Instr ins in code.Ops)
+            for (int pc = 0; pc < code.Ops.Length; pc++)
             {
+                Instr ins = code.Ops[pc];
                 words[i++] = (long)ins.Op | ((long)ins.A << 8);
                 words[i++] = ins.B;
-                if (ins.Op is Op.PushConst or Op.FAddConst)
+                if (Analysis.CaseText(code, pc) is { } text)
                 {
-                    // A number constant is part of the compiled code, and so is the type a string names where typeof is compared
-                    // with it; anything else is read from the running code.
+                    // Compiled code compares with the whole label of a string case (StringCases.cs): the word any string has, then four
+                    // characters to a word.
+                    words[i++] = 3;
+                    words[i++] = LabelOf(text);
+                    for (int c = 0; c < text.Length; c++)
+                    {
+                        words[i + (c >> 2)] |= (long)text[c] << ((c & 3) * 16);
+                    }
+
+                    i += (text.Length + 3) / 4;
+                }
+                else if (ins.Op is Op.PushConst or Op.FAddConst)
+                {
+                    // A number constant is part of the compiled code, and so is what an operator in place tests of a string first: its
+                    // length, its first character and which name of typeof it is. Anything else is read from the running code.
                     JsValue constant = code.Consts[ins.A];
-                    words[i++] = constant.IsNumber ? long.MaxValue : TypeWord(constant);
-                    words[i++] = constant.IsNumber ? BitConverter.DoubleToInt64Bits(constant.Num) : 0;
+                    words[i++] = constant.IsNumber ? 1 : constant.Ref is string ? 2 : 0;
+                    words[i++] = constant.IsNumber ? BitConverter.DoubleToInt64Bits(constant.Num) : constant.Ref is string other ? LabelOf(other) : 0;
                 }
             }
 

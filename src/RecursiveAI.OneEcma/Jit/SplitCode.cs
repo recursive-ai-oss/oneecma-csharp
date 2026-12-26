@@ -171,11 +171,11 @@ internal sealed class SplitPlan
     }
 
     /// <summary>
-    /// A comparison and the jump it feeds are translated as one, and stay together. A cut may fall between <c>typeof</c> and the
+    /// A comparison and the jump it feeds are translated as one, and so are the string cases of a switch: they stay together. A cut may fall between <c>typeof</c> and the
     /// literal it is compared with: the translator then writes each instruction on its own (<see cref="Translator"/>).
     /// </summary>
     private static bool CanCut(Analysis a, int c) =>
-        a.Stack[c] is not null && (a.IsTarget[c] || a.Ops[c].Op != Op.JmpIfFalse || a.Stack[c - 1] is null || !Analysis.IsCompare(a.Ops[c - 1].Op));
+        a.Stack[c] is not null && !a.InsideCases(c) && (a.IsTarget[c] || a.Ops[c].Op != Op.JmpIfFalse || a.Stack[c - 1] is null || !Analysis.IsCompare(a.Ops[c - 1].Op));
 
     /// <summary>1 outside loops, times ten for each loop around the instruction, up to four.</summary>
     private static double[] Weights(Analysis a)

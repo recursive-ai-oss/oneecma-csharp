@@ -363,7 +363,7 @@ public sealed class FramelessCallTests
     // 259 or all 400. Runs that the stack ends are compared, by what a replay makes of them, in StackReplayTests.
     private const int ThreadBytes = 16 << 20;
 
-    private static string Run(string source, EngineLimits limits, int compileAfter, bool tailCalls = false, int hotAfter = 0, bool counted = false)
+    internal static string Run(string source, EngineLimits limits, int compileAfter, bool tailCalls = false, int hotAfter = 0, bool counted = false)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         string outcome = "";

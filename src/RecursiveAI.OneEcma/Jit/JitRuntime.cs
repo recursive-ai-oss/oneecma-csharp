@@ -65,10 +65,14 @@ internal static partial class Vm
 
         // ---- operators ----
 
+        /// <summary>The text of a value a switch compares with strings, when it is a rope (flattened and charged for, as the first comparison does); else null.</summary>
+        [MethodImpl(Inline)]
+        internal static string? CaseText(JsValue v) => (v.Ref as Rope)?.Flatten();
+
         [MethodImpl(Inline)]
         internal static JsValue Add(Agent ag, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) + JsValue.NumberOf(b)) : AddSlow(ag, a, b);
 
-        private static JsValue AddSlow(Agent ag, JsValue a, JsValue b)
+        internal static JsValue AddSlow(Agent ag, JsValue a, JsValue b)
         {
             if (a.IsString && b.IsString)
             {
@@ -112,20 +116,127 @@ internal static partial class Vm
         internal static JsValue UShr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
 
         [MethodImpl(Inline)]
-        internal static bool Eq(JsValue a, JsValue b) =>
-            JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b)
-            // ECMA-262 7.2.14: nothing equals null or undefined but the two of them and an object like document.all (B.3.6).
-            : JsValue.Nullish(a) ? JsValue.Nullish(b) || IsHtmlDda(b)
-            : JsValue.Nullish(b) ? IsHtmlDda(a)
-            : Ops.LooseEquals(a, b);
-
-        private static bool IsHtmlDda(JsValue v) => v.Ref is JsObject o && o.IsHtmlDda;
+        internal static bool Eq(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b)
+            : (ReferenceEquals(a.Ref, b.Ref) && (a.Ref is null ? JsValue.BothNullish(a, b) : a.Ref is not Rope)) || EqOther(a, b);
 
         [MethodImpl(Inline)]
         internal static bool Ne(JsValue a, JsValue b) => !Eq(a, b);
 
         [MethodImpl(Inline)]
-        internal static bool StrictEq(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b) : Ops.StrictEquals(a, b);
+        internal static bool StrictEq(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b)
+            : ReferenceEquals(a.Ref, b.Ref) ? (a.Ref is null ? JsValue.SamePayload(a, b) : a.Ref is not Rope || SameRope(a.Ref))
+            : a.Ref is not null && b.Ref is not null && a.Ref.GetType() != typeof(JsObject) && StrictEqOther(a.Ref, b.Ref);
+
+        /// <summary>A rope compared with itself is made flat, and billed for it.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool SameRope(object rope)
+        {
+            ((Rope)rope).Flatten();
+            return true;
+        }
+
+        /// <summary>=== of two values with different references.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool StrictEqOther(object a, object b)
+        {
+            if (a is string x)
+            {
+                return b is string y ? x.Length == y.Length && Ops.StringsEqual(x, y) : b is Rope r && Ops.StringsEqual(x, r.Flatten());
+            }
+
+            if (a is Rope rope)
+            {
+                return b is string or Rope && Ops.StringsEqual(rope.Flatten(), b as string ?? ((Rope)b).Flatten());
+            }
+
+            return a is BigInteger m && b is BigInteger n && m == n;
+        }
+
+        /// <summary>== of what is not two numbers.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool EqOther(JsValue a, JsValue b)
+        {
+            if (a.Ref is string x && b.Ref is string y)
+            {
+                return x.Length == y.Length && Ops.StringsEqual(x, y);
+            }
+
+            if (JsValue.Nullish(a))
+            {
+                return b.Ref is null ? JsValue.Nullish(b) : IsHtmlDda(b.Ref);
+            }
+
+            if (JsValue.Nullish(b))
+            {
+                return a.Ref is not null && IsHtmlDda(a.Ref);
+            }
+
+            return Ops.LooseEquals(a, b);
+        }
+
+        // ---- what the tests written in place call (Translator, "equality and typeof written in place") ----
+
+        // The strings typeof gives, as in JsValue.TypeOf: the same objects.
+        internal static readonly string StringName = "string";
+        internal static readonly string NumberName = "number";
+        internal static readonly string BooleanName = "boolean";
+        internal static readonly string UndefinedName = "undefined";
+        internal static readonly string FunctionName = "function";
+        internal static readonly string ObjectName = "object";
+        internal static readonly string SymbolName = "symbol";
+        internal static readonly string BigIntName = "bigint";
+
+        /// <summary>Whether a string or rope has the text of constant <paramref name="i"/>.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool SameText(object text, FunctionCode fc, int i)
+        {
+            return Ops.StringsEqual(text as string ?? ((Rope)text).Flatten(), (string)fc.Consts[i].Ref!);
+        }
+
+        /// <summary>== of a value that is no string with the string that is constant <paramref name="i"/>.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool EqText(JsValue v, FunctionCode fc, int i)
+        {
+            return Ops.LooseEquals(v, fc.Consts[i]);
+        }
+
+        [MethodImpl(Inline)]
+        internal static bool IsText(object? r) => r is string or Rope;
+
+        /// <summary>Whether an object, or any other value with a reference, equals null and is undefined to typeof (ECMA-262 B.3.6).</summary>
+        [MethodImpl(Inline)]
+        internal static bool IsHtmlDda(object r) => r.GetType() != typeof(JsObject) && r is not (string or ScriptFunction or JsArray) && IsOtherHtmlDda(r);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsOtherHtmlDda(object r)
+        {
+            return r is JsObject { IsHtmlDda: true };
+        }
+
+        /// <summary>typeof is "object", for a value with a reference.</summary>
+        [MethodImpl(Inline)]
+        internal static bool IsTypeObject(object r) => r.GetType() == typeof(JsObject) || r is JsArray || (r is not (string or ScriptFunction) && IsOtherTypeObject(r));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsOtherTypeObject(object r)
+        {
+            return r is JsObject o && o.TypeOfName == ObjectName;
+        }
+
+        [MethodImpl(Inline)]
+        internal static bool IsTypeFunction(object? r) => r is ScriptFunction || (r is not null && r.GetType() != typeof(JsObject) && r is not string && IsOtherTypeFunction(r));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsOtherTypeFunction(object r)
+        {
+            return r is JsObject o && o.TypeOfName == FunctionName;
+        }
+
+        [MethodImpl(Inline)]
+        internal static bool IsTypeSymbol(object? r) => r is JsSymbol;
+
+        [MethodImpl(Inline)]
+        internal static bool IsTypeBigInt(object? r) => r is BigInteger;
 
         [MethodImpl(Inline)]
         internal static bool StrictNe(JsValue a, JsValue b) => !StrictEq(a, b);
@@ -176,31 +287,6 @@ internal static partial class Vm
         internal static void DefineField(FunctionCode fc, JsValue o, JsValue v, int name, int cache) => Vm.DefineField((JsObject)o.Ref!, fc.Names[name], v, fc.Cache(cache));
 
         internal static JsValue Typeof(JsValue v) => JsValue.FromString(v.TypeOf);
-
-        // One test of JsValue.TypeOf each.
-        [MethodImpl(Inline)]
-        internal static bool TypeofUndefined(JsValue v) => v.Ref is null ? !(v.IsNumber || v.IsNull || v.IsBoolean) : v.Ref is JsObject o && o.TypeOfName == "undefined";
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofObject(JsValue v) => v.IsNull || (v.Ref is JsObject o && o.TypeOfName == "object");
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofBoolean(JsValue v) => v.IsBoolean;
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofNumber(JsValue v) => v.IsNumber;
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofString(JsValue v) => v.IsString;
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofSymbol(JsValue v) => v.IsSymbol;
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofBigInt(JsValue v) => v.IsBigInt;
-
-        [MethodImpl(Inline)]
-        internal static bool TypeofFunction(JsValue v) => v.Ref is JsObject o && o.TypeOfName == "function";
 
         internal static double BitNotNumber(double d) => ~Ops.ToInt32(d);
 

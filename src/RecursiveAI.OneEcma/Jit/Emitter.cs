@@ -107,6 +107,12 @@ internal sealed class Emitter(ILGenerator? il)
         il?.Emit(op, v);
     }
 
+    internal void Emit(OpCode op, string text)
+    {
+        Count(op, 4);
+        il?.Emit(op, text);
+    }
+
     internal void Emit(OpCode op, LocalBuilder local)
     {
         Count(op, LocalOperand(op, local.LocalIndex));

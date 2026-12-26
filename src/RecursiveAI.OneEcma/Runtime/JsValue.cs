@@ -93,6 +93,17 @@ public partial struct JsValue : IEquatable<JsValue>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Nullish(JsValue v) => v.Ref is null && ((v._bits >> 32) == 0 || v._bits == NullBits);
 
+    /// <summary>The number whose payload is <paramref name="bits"/>.</summary>
+    internal static double NumberFrom(ulong bits) => BitConverter.Int64BitsToDouble((long)(bits ^ NumberKey));
+
+    /// <summary><see cref="SameSpecial"/> of two values without a reference, of which at most one is a number.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool SamePayload(JsValue a, JsValue b) => a._bits == b._bits || ((a._bits | b._bits) >> 32) == 0;
+
+    /// <summary>For two values without a reference: whether each is undefined or null.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool BothNullish(JsValue a, JsValue b) => a._bits <= NullBits && b._bits <= NullBits;
+
     /// <summary>The payload of the number <paramref name="d"/> (<see cref="FromNumber"/>).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ulong NumberBits(double d) => double.IsNaN(d) ? NaNBits(d) : (ulong)BitConverter.DoubleToInt64Bits(d) ^ NumberKey;

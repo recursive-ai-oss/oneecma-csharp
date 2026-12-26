@@ -418,6 +418,10 @@ internal static class CutCheck
                 case Op.PushConst:
                     Set(d, code.Consts[ins.A].IsNumber ? code.Consts[ins.A].Bits : null);
                     break;
+                // -1 in the source is 1 and a negation.
+                case Op.Neg:
+                    Set(d - 1, a.Stack[pc]![d - 1] == Kind.Number && before[d - 1] is { } number ? JsValue.FromNumber(-JsValue.NumberFrom(number)).Bits : null);
+                    break;
                 case Op.Dup:
                     Set(d, before[d - 1]);
                     break;

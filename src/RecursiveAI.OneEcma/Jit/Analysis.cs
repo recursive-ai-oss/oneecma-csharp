@@ -15,7 +15,7 @@ internal enum Kind : byte
 /// kinds) before each of them, which locals always hold numbers, which locals are read later from each loop header, and where the
 /// jump targets and loop entries are.
 /// </summary>
-internal sealed class Analysis
+internal sealed partial class Analysis
 {
     /// <summary>Functions larger than this stay interpreted: their native frames would eat the stack headroom kept for callees.</summary>
     private const int MaxSlots = 400;
