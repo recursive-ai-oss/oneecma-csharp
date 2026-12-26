@@ -168,6 +168,41 @@ internal sealed class MethodTable : PendingContents
         return table;
     }
 
+    /// <summary>
+    /// Puts an object that a host is about to define members on into the same state as a built-in prototype: a dictionary, which costs
+    /// an entry per key instead of a shape per key, until lookups make shapes worth their memory or something lists or changes it.
+    /// Members are then added with <see cref="TryAppend"/>; any other definition finishes the object first, as usual.
+    /// </summary>
+    internal static void Defer(Realm realm, JsObject target)
+    {
+        Shape shape = target.Shape;
+        if (shape.IsDictionary || shape.Pending is not null || target.Lazy)
+        {
+            return;
+        }
+
+        Shape dictionary = shape.ToDictionary(lazyIndex: true);
+        dictionary.Pending = new MethodTable(realm, target);
+        target.Shape = dictionary;
+        target.Lazy = true;
+    }
+
+    /// <summary>
+    /// Adds a new property to an object that is still deferred, leaving it so. Returns false, doing nothing, for any other object and
+    /// for a key the object has.
+    /// </summary>
+    internal static bool TryAppend(JsObject target, PropertyKey key, JsValue value, PropFlags flags)
+    {
+        Shape shape = target.Shape;
+        if (shape.Pending is not MethodTable table || !ReferenceEquals(table._owner, target) || shape.TryFindSlot(key, out _, out _))
+        {
+            return false;
+        }
+
+        target.AppendOwn(key, value, flags);
+        return true;
+    }
+
     /// <summary>The area that was building the object is done: from now on changes to the object finish it first.</summary>
     internal void Seal()
     {

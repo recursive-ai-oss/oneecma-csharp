@@ -195,7 +195,7 @@ public sealed partial class JsInterface
                 iteratorFunction = Operation("entries", definition.Length, (self, a) => JsValue.FromObject(Make(self, 2, a)));
             }
 
-            Prototype.DefineDirect(new PropertyKey(WellKnown.AsyncIterator), JsValue.FromObject(iteratorFunction), PropFlags.Hidden);
+            DefineOnPrototype(new PropertyKey(WellKnown.AsyncIterator), JsValue.FromObject(iteratorFunction), PropFlags.Hidden);
         });
     }
 

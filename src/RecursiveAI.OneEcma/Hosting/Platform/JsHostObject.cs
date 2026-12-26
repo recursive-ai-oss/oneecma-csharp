@@ -157,6 +157,7 @@ internal sealed class MemberCache
     {
         internal string Name = string.Empty;
         internal Shape[] Chain = [];
+        internal int[] Versions = [];
         internal JsObject? Holder;
         internal int Slot;
         internal bool IsAccessor;
@@ -168,7 +169,7 @@ internal sealed class MemberCache
             Shape[] chain = Chain;
             for (int i = 0; i < chain.Length; i++)
             {
-                if (o is null || !ReferenceEquals(o.Shape, chain[i]))
+                if (o is null || !ReferenceEquals(o.Shape, chain[i]) || o.Shape.Version != Versions[i])
                 {
                     return false;
                 }
@@ -182,8 +183,8 @@ internal sealed class MemberCache
 
     /// <summary>
     /// Looks the name up along the prototype chain and, when it is found on an interface prototype of <paramref name="iface"/> with only
-    /// ordinary, settled objects before it, remembers where. Returns null when the name is not cacheable (found elsewhere, an exotic or deferred
-    /// object on the way, a dictionary-mode shape), and allocates nothing then: a name that cannot be cached is asked for again on every read.
+    /// ordinary objects, or deferred ones whose lookups settle, before it, remembers where. Returns null when the name is not cacheable (found
+    /// elsewhere, or an exotic or other deferred object on the way), and allocates nothing then: a name that cannot be cached is asked for again on every read.
     /// </summary>
     internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key)
     {
@@ -191,7 +192,9 @@ internal sealed class MemberCache
         for (int depth = 1; o is not null && depth <= MaxDepth; depth++)
         {
             // A receiver with named properties may be asked: its caller has already found that it does not have the name itself.
-            if ((o.OverridesGet && depth > 1) || o.Lazy || o.Shape.IsDictionary)
+            // A dictionary grows in place, so the entry notes versions too. Of the deferred objects only those whose lookups settle what
+            // they find will do (functions made on first use).
+            if ((o.OverridesGet && depth > 1) || (o.Lazy && o.Shape.Pending is not MethodTable))
             {
                 return null;
             }
@@ -205,14 +208,16 @@ internal sealed class MemberCache
                 }
 
                 var chain = new Shape[depth];
+                var versions = new int[depth];
                 JsObject? link = receiver;
                 for (int i = 0; i < depth; i++)
                 {
                     chain[i] = link!.Shape;
+                    versions[i] = link.Shape.Version;
                     link = link.Shape.Proto;
                 }
 
-                var e = new Entry { Name = name, Chain = chain, Holder = o, Slot = slot, IsAccessor = (flags & PropFlags.Accessor) != 0 };
+                var e = new Entry { Name = name, Chain = chain, Versions = versions, Holder = o, Slot = slot, IsAccessor = (flags & PropFlags.Accessor) != 0 };
                 Entries[_next] = e;
                 _next = (_next + 1) % Capacity;
                 Count = Math.Min(Count + 1, Capacity);

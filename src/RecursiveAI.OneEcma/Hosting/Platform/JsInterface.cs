@@ -237,6 +237,29 @@ public sealed partial class JsInterface
 
     // ---- interface object (3.7.1) ------------------------------------------------------------------------
 
+    /// <summary>A regular operation as the record log and reports know it. Most operations of a realm are never called, so all else waits for a call.</summary>
+    private sealed class OperationSite : HostCalls.Site
+    {
+        private readonly JsInterface _interface;
+        private readonly string _name;
+        private readonly JsPlatformOperation _operation;
+        private HostFunction? _run;
+
+        internal OperationSite(JsInterface owner, string name, JsPlatformOperation operation)
+        {
+            _interface = owner;
+            _name = name;
+            _operation = operation;
+            Live = true;
+        }
+
+        private protected override string MakeMember() => _interface.Name + "." + _name;
+
+        internal JsValue Body(JsValue t, ReadOnlySpan<JsValue> a, JsObject? newTarget) => HostCalls.Invoke(_run ??= Run, this, t, a);
+
+        private JsValue Run(JsValue t, ReadOnlySpan<JsValue> a) => _operation(_interface.Receive(t, _name), a);
+    }
+
     private JsValue ConstructorSteps(JsValue thisValue, ReadOnlySpan<JsValue> args, JsObject? newTarget)
     {
         if (_def.Constructor is null)
@@ -526,8 +549,7 @@ public sealed partial class JsInterface
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(operation);
-        string member = Name + "." + name;
-        NativeFunction f = Realm.Inner.Fn(name, length, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap((t, a) => operation(Receive(t, name), a), member, live: true)));
+        NativeFunction f = Realm.Inner.Fn(name, length, JsPlatform.Returning(Realm.Inner, flags, new OperationSite(this, name, operation).Body));
         Place(new PropertyKey(name), JsValue.FromObject(f), default, false, flags);
         return f;
     }
@@ -661,8 +683,10 @@ public sealed partial class JsInterface
     public void Constant(string name, JsValue value)
     {
         ArgumentNullException.ThrowIfNull(name);
-        Constructor.DefineDirect(name, value, PropFlags.Enumerable);
-        Prototype.DefineDirect(name, value, PropFlags.Enumerable);
+        // Constants come in groups, on both objects (Web IDL 3.7.5).
+        DeferMembers(Constructor, ref _constructorDeferred);
+        Define(Constructor, name, value, PropFlags.Enumerable);
+        DefineOnPrototype(name, value, PropFlags.Enumerable);
     }
 
     /// <summary>Defines a static operation (3.7.7) on the interface object. <c>this</c> is whatever the caller passed; there is no brand check.</summary>
@@ -712,6 +736,49 @@ public sealed partial class JsInterface
         Constructor.DefineAccessorDirect(name, g, s, PropFlags.Enumerable | PropFlags.Configurable);
     }
 
+    // ---- storage ---------------------------------------------------------------------------------------------
+
+    // A realm has hundreds of interfaces that script never touches: their members go into dictionaries (see MethodTable.Defer). Once
+    // only, at the first member, so that an object script has had finished is not taken apart again.
+    private bool _prototypeDeferred;
+    private bool _constructorDeferred;
+
+    private void DeferMembers(JsObject target, ref bool done)
+    {
+        if (!done)
+        {
+            done = true;
+            MethodTable.Defer(Realm.Inner, target);
+        }
+    }
+
+    private static void Define(JsObject target, PropertyKey key, JsValue value, PropFlags flags)
+    {
+        if (!MethodTable.TryAppend(target, key, value, flags))
+        {
+            target.DefineDirect(key, value, flags);
+        }
+    }
+
+    private void DefineOnPrototype(PropertyKey key, JsValue value, PropFlags flags = PropFlags.Default)
+    {
+        DeferMembers(Prototype, ref _prototypeDeferred);
+        Define(Prototype, key, value, flags);
+    }
+
+    private void DefineAccessorOnPrototype(PropertyKey key, JsValue pair, PropFlags flags)
+    {
+        DeferMembers(Prototype, ref _prototypeDeferred);
+        if (!MethodTable.TryAppend(Prototype, key, pair, (flags & ~PropFlags.Writable) | PropFlags.Accessor))
+        {
+            Prototype.DefineAccessorDirect(key, pair, flags);
+        }
+        else if (pair.Ref is LazyAccessor)
+        {
+            Prototype.NoteLazyAccessors();
+        }
+    }
+
     private void Place(PropertyKey key, JsValue value, JsValue pair, bool accessor, JsExtendedAttributes flags)
     {
         bool unforgeable = (flags & JsExtendedAttributes.Unforgeable) != 0;
@@ -732,11 +799,11 @@ public sealed partial class JsInterface
         }
         else if (accessor)
         {
-            Prototype.DefineAccessorDirect(key, pair, pf);
+            DefineAccessorOnPrototype(key, pair, pf);
         }
         else
         {
-            Prototype.DefineDirect(key, value, pf);
+            DefineOnPrototype(key, value, pf);
         }
 
         if ((flags & JsExtendedAttributes.Unscopable) != 0 && key.String is { } us)
@@ -744,7 +811,7 @@ public sealed partial class JsInterface
             if (_unscopables is null)
             {
                 _unscopables = new JsObject((JsObject?)null);
-                Prototype.DefineDirect(new PropertyKey(WellKnown.Unscopables), JsValue.FromObject(_unscopables), PropFlags.Configurable);
+                DefineOnPrototype(new PropertyKey(WellKnown.Unscopables), JsValue.FromObject(_unscopables), PropFlags.Configurable);
             }
 
             _unscopables.DefineDirect(us, JsValue.True, PropFlags.Default);
@@ -764,10 +831,10 @@ public sealed partial class JsInterface
         // The intrinsics (3.7.9), not what Array.prototype holds now: script may have run and changed it.
         Realm engineRealm = Realm.Inner;
         JsValue[] original = engineRealm.Originals(engineRealm.ArrayPrototype, OriginalMembers.Array);
-        Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), engineRealm.ArrayProtoValues, PropFlags.Hidden);
+        DefineOnPrototype(new PropertyKey(WellKnown.Iterator), engineRealm.ArrayProtoValues, PropFlags.Hidden);
         for (int i = 0; i < original.Length; i++)
         {
-            Prototype.DefineDirect(OriginalMembers.Array.Names[i], original[i], PropFlags.Default);
+            DefineOnPrototype(OriginalMembers.Array.Names[i], original[i], PropFlags.Default);
         }
     });
 
@@ -850,7 +917,7 @@ public sealed partial class JsInterface
 
                 return default;
             });
-            Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(entries), PropFlags.Hidden);
+            DefineOnPrototype(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(entries), PropFlags.Hidden);
         });
     }
 
@@ -902,7 +969,7 @@ public sealed partial class JsInterface
             else
             {
                 // 3.7.12.4: keys is the very function values is.
-                Prototype.DefineDirect("keys", JsValue.FromObject(values), PropFlags.Default);
+                DefineOnPrototype("keys", JsValue.FromObject(values), PropFlags.Default);
             }
 
             string forEachMember = Name + ".forEach";
@@ -1002,7 +1069,7 @@ public sealed partial class JsInterface
                 });
             }
 
-            Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(isMap ? entries : values), PropFlags.Hidden);
+            DefineOnPrototype(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(isMap ? entries : values), PropFlags.Hidden);
         });
     }
 

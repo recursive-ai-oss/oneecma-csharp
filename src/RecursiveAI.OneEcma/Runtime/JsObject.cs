@@ -821,6 +821,13 @@ public class JsObject
             Realize();
         }
 
+        AppendOwn(key, value, flags);
+    }
+
+    /// <summary>The add itself, which leaves deferred contents as they are (see <see cref="MethodTable.TryAppend"/>).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AppendOwn(PropertyKey key, JsValue value, PropFlags flags)
+    {
         NoteOwnState();
         int slot = Shape.Count;
         Shape root = Shape;

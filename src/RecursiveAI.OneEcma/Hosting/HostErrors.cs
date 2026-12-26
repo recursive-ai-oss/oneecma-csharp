@@ -182,9 +182,20 @@ internal static class HostCalls
     }
 
     /// <summary>A wrapped host function's name, encoded for the log the first time it is written.</summary>
-    internal sealed class Site(string member)
+    internal class Site
     {
-        internal readonly string Member = member;
+        private string? _member;
+
+        internal Site(string member) => _member = member;
+
+        /// <summary>For a site that puts its name together when it is first asked for (see <see cref="MakeMember"/>).</summary>
+        private protected Site()
+        {
+        }
+
+        internal string Member => _member ??= MakeMember();
+
+        private protected virtual string MakeMember() => string.Empty;
 
         /// <summary>A replay runs the member again (see <see cref="Wrap"/>).</summary>
         internal bool Live { get; init; }

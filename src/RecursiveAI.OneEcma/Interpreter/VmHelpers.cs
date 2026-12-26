@@ -929,7 +929,8 @@ internal static partial class Vm
     /// <summary>
     /// Walks the prototypes of <paramref name="obj"/> (which has no own <paramref name="key"/>) once and remembers the walk in the site's
     /// cache: where the property was found, when that is an ordinary, settled object, or that no object on the chain has it. Returns null when
-    /// the read has to take the general path: an exotic object on the way, a hit behind a deferred one, or a site that keeps seeing new shapes.
+    /// the read has to take the general path: an exotic object on the way, a hit behind an object whose deferred contents a lookup can create
+    /// (see <see cref="LookupsSettle"/>), or a site that keeps seeing new shapes.
     /// </summary>
     private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c, out JsObject? holder)
     {
@@ -956,7 +957,7 @@ internal static partial class Vm
             }
 
             // A deferred object lists all its keys, or takes a new shape when it creates them, so a miss on it can be remembered.
-            deferred |= p.Lazy;
+            deferred |= p.Lazy && !LookupsSettle(p);
             seen.Add(p);
             int slot = p.Shape.Lookup(key, out PropFlags fl);
             if (slot < 0)
@@ -995,6 +996,13 @@ internal static partial class Vm
         Remember(c, miss);
         return miss;
     }
+
+    /// <summary>
+    /// Whether what a lookup of an object deferred this way answers stays true while its shape and version do: it holds functions not
+    /// made yet (built-in prototypes, interface prototypes), and a lookup that finds one has made it. A read remembered past such an
+    /// object leaves it deferred, which saves its shapes; most prototypes of a host are only ever looked through.
+    /// </summary>
+    private static bool LookupsSettle(JsObject o) => o.Shape.Pending is MethodTable;
 
     private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsObject? holder, JsValue receiver)
     {
@@ -1338,7 +1346,7 @@ internal static partial class Vm
                 return false;
             }
 
-            if (CanRemember(c, walked) && !p.Lazy)
+            if (CanRemember(c, walked) && (!p.Lazy || LookupsSettle(p)))
             {
                 RememberWalk(c!, new ChainHit { ReceiverId = before.Id, ReceiverVersion = before.Version, Found = true, Slot = slot, IsAccessor = true }, before, walked);
             }
