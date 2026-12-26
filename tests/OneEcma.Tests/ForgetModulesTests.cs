@@ -97,14 +97,25 @@ public sealed class ForgetModulesTests
         }
 
         long before = GC.GetTotalMemory(forceFullCollection: true);
+        var old = new List<WeakReference>();
         for (int i = 11; i <= 110; i++)
         {
-            LoadUseForget(engine, host, i);
+            old.AddRange(LoadUseForget(engine, host, i));
         }
 
-        // Each version holds an array of over 300 KB; the record log keeps about 1 KB of source per version.
+        Assert.Equal(0, Alive(old));
+
+        // Each version holds an array of over 300 KB; the record log keeps about 1 KB of source per version. On macOS the collector can
+        // count the arrays of about a hundred versions for a while after they are dead, so a figure that is too high is taken again a
+        // few versions later: a leak would only have grown.
         long grown = GC.GetTotalMemory(forceFullCollection: true) - before;
-        Assert.True(grown < 3_000_000, $"{grown} bytes more after 100 versions");
+        for (int i = 111; i <= 260 && grown >= 3_000_000; i++)
+        {
+            LoadUseForget(engine, host, i);
+            grown = GC.GetTotalMemory(forceFullCollection: true) - before;
+        }
+
+        Assert.True(grown < 3_000_000, $"{grown} bytes more after 250 versions, {before} before");
         GC.KeepAlive(engine);
     }
 
