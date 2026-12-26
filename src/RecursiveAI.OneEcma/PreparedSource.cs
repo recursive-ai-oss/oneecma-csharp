@@ -75,7 +75,9 @@ public sealed class PreparedSource
     /// <para>
     /// Nothing script or a host can observe changes: values, errors, stack traces, fuel and memory bills, limits and record logs are
     /// those of a run without the call. A function called for the first time afterwards parses its body again and keeps it, so what the
-    /// call costs is that parsing, once for each function that another engine calls later. Functions already compiled are not touched.
+    /// call costs is that parsing, once for each function that another engine calls later: its time, which counts towards a time limit,
+    /// and some stack, so on a nearly full stack that cannot be extended the call can fail with a RangeError a little earlier. Functions
+    /// already compiled are not touched.
     /// </para>
     /// <para>
     /// Safe from any thread at any time, while engines run and sources are prepared. It takes no lock and waits for nothing, calls no
