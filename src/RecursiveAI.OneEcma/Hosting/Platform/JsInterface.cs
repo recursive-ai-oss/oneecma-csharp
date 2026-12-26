@@ -753,8 +753,6 @@ public sealed partial class JsInterface
 
     // ---- iterable, maplike, setlike (3.7.9 to 3.7.12) -----------------------------------------------------------
 
-    private static readonly string[] ArrayIterationNames = ["entries", "keys", "values", "forEach"];
-
     private static JsValue Arg(ReadOnlySpan<JsValue> a, int i) => i < a.Length ? a[i] : default;
 
     /// <summary>
@@ -763,11 +761,13 @@ public sealed partial class JsInterface
     /// </summary>
     public void ValueIterable() => Realm.WhenReady(() =>
     {
-        JsObject ap = Realm.Inner.ArrayPrototype;
-        Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), Realm.Inner.ArrayProtoValues, PropFlags.Hidden);
-        foreach (string n in ArrayIterationNames)
+        // The intrinsics (3.7.9), not what Array.prototype holds now: script may have run and changed it.
+        Realm engineRealm = Realm.Inner;
+        JsValue[] original = engineRealm.Originals(engineRealm.ArrayPrototype, OriginalMembers.Array);
+        Prototype.DefineDirect(new PropertyKey(WellKnown.Iterator), engineRealm.ArrayProtoValues, PropFlags.Hidden);
+        for (int i = 0; i < original.Length; i++)
         {
-            Prototype.DefineDirect(n, ap.Get(n), PropFlags.Default);
+            Prototype.DefineDirect(OriginalMembers.Array.Names[i], original[i], PropFlags.Default);
         }
     });
 
@@ -879,16 +879,17 @@ public sealed partial class JsInterface
         ArgumentNullException.ThrowIfNull(backing);
         Realm.WhenReady(() =>
         {
-            JsObject coll = (JsObject)Realm.Inner.Intrinsics[isMap ? "%Map%" : "%Set%"].Get("prototype").Ref!;
-
-            // The intrinsic functions, read once: later changes to Map.prototype or Set.prototype do not affect the interface.
-            JsValue Intrinsic(string n) => coll.Get(n);
+            // The intrinsic functions: no change to Map.prototype or Set.prototype, before or after, affects the interface.
+            Realm engineRealm = Realm.Inner;
+            OriginalMembers members = isMap ? OriginalMembers.Map : OriginalMembers.Set;
+            JsValue[] originals = engineRealm.Originals(engineRealm.Intrinsics[isMap ? "%Map.prototype%" : "%Set.prototype%"], members);
+            JsValue Intrinsic(string n) => originals[Array.IndexOf(members.Names, n)];
             JsValue Run(JsValue fn, JsHostObject self, ReadOnlySpan<JsValue> a) => Faults.Call(fn, JsValue.FromObject(backing(self)), a);
 
-            JsValue sizeGetter = coll.GetOwnProperty("size", out PropertyDescriptor sd) && sd.Get.AsObject is { } sg ? JsValue.FromObject(sg) : default;
+            JsValue sizeGetter = Intrinsic("size");
             Attribute("size", self => Run(sizeGetter, self, default));
             JsValue entriesFn = Intrinsic("entries");
-            JsValue keysFn = Intrinsic("keys");
+            JsValue keysFn = isMap ? Intrinsic("keys") : default;
             JsValue valuesFn = Intrinsic("values");
             JsValue forEachFn = Intrinsic("forEach");
             JsValue hasFn = Intrinsic("has");

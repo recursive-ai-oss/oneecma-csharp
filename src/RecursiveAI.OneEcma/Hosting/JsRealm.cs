@@ -376,8 +376,9 @@ public sealed partial class JsRealm
     {
         RequireReady("WellKnownSymbol");
         ArgumentNullException.ThrowIfNull(name);
-        JsValue symbol = _realm.Global.Get("Symbol") is { Ref: JsObject sym } ? sym.Get(name) : default;
-        return symbol.IsSymbol ? symbol : throw Faults.Usage(new ArgumentException("There is no well-known symbol named '" + name + "'.", nameof(name)));
+        // The intrinsic %Symbol% and only a property that cannot be changed, as the well-known symbols are: no script runs.
+        bool found = _realm.Intrinsics["%Symbol%"].GetOwnProperty(name, out PropertyDescriptor d) && !d.IsAccessor && !d.Configurable && !d.Writable;
+        return found && d.Value.IsSymbol ? d.Value : throw Faults.Usage(new ArgumentException("There is no well-known symbol named '" + name + "'.", nameof(name)));
     }
 
     /// <summary>Creates an error object of the given kind with the V8 <c>stack</c> text. Throw it with <c>throw new JsException(value)</c>.</summary>

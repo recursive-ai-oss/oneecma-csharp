@@ -23,6 +23,7 @@ internal sealed class MethodTable : PendingContents
     private int _id = -1;
     private bool _recording;
     private int _hits;
+    private OriginalMembers? _keeps;
 
     private MethodTable(Realm realm, JsObject owner)
     {
@@ -100,6 +101,20 @@ internal sealed class MethodTable : PendingContents
         }
 
         return TryAdd(realm, target, key, name, length, fn, PropFlags.Hidden);
+    }
+
+    /// <summary>Has <paramref name="members"/> of <paramref name="target"/> kept when its functions are all made, ahead of the first change.
+    /// False when the object defers nothing.</summary>
+    internal static bool TryKeep(JsObject target, OriginalMembers members)
+    {
+        if (target.Shape.Pending is not MethodTable table || !ReferenceEquals(table._owner, target))
+        {
+            return false;
+        }
+
+        table._keeps = members;
+        target.WatchesWrites = true;
+        return true;
     }
 
     /// <summary>
@@ -234,6 +249,13 @@ internal sealed class MethodTable : PendingContents
         if (chain is not null)
         {
             _owner.Shape = chain;
+        }
+
+        // Nothing has changed the object yet: whatever changes it comes here first. Read once it is ordinary.
+        if (_keeps is { } members)
+        {
+            _owner.WatchesWrites = false;
+            _realm.NoteOriginals(_owner, members);
         }
     }
 }

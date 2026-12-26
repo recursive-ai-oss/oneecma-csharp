@@ -28,6 +28,23 @@ internal sealed partial class Realm
     /// <summary>Moves the entries of the maps made so far from their keys into them.</summary>
     internal void ReleaseWeakMaps() => _weakMaps?.Release();
 
+    private JsValue[]?[]? _originals;
+
+    /// <summary>Called by the area that made <paramref name="prototype"/>, once it has defined the members.</summary>
+    internal void KeepOriginals(JsObject prototype, OriginalMembers members)
+    {
+        if (!MethodTable.TryKeep(prototype, members))
+        {
+            NoteOriginals(prototype, members);
+        }
+    }
+
+    internal void NoteOriginals(JsObject prototype, OriginalMembers members)
+        => (_originals ??= new JsValue[OriginalMembers.Count][])[members.Index] = members.Read(prototype);
+
+    /// <summary>The members as <paramref name="prototype"/>, this realm's, was made with them. Runs no script.</summary>
+    internal JsValue[] Originals(JsObject prototype, OriginalMembers members) => _originals?[members.Index] ?? members.Read(prototype);
+
     internal Dictionary<string, Cell> GlobalLexicals => _globalLexicals ??= new(StringComparer.Ordinal);
 
     /// <summary>True when any global lexical declaration exists (lets the common global read skip the dictionary).</summary>

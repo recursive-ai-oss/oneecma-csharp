@@ -177,10 +177,19 @@ public class JsObject
     }
 
     /// <summary><see cref="OverridesSet"/> or <see cref="Guarded"/>: a write to this object as receiver may not go straight to its storage, so no fast path and no inline cache may serve it.</summary>
-    internal bool SlowWrite => (_writes & (ExoticWrites | GuardedWrites)) != 0;
+    internal bool SlowWrite => (_writes & (ExoticWrites | GuardedWrites | WatchedWrites)) != 0;
 
     private const byte ExoticWrites = 1;
     private const byte GuardedWrites = 2;
+    private const byte WatchedWrites = 8;
+
+    /// <summary>
+    /// Set while a write has something to do first (see <see cref="OriginalMembers"/>): it then takes the way that finishes the object.
+    /// </summary>
+    internal bool WatchesWrites
+    {
+        set => _writes = (byte)(value ? _writes | WatchedWrites : _writes & ~WatchedWrites);
+    }
 
     // Set, when the engine bounds wrapper chains, on a remembered wrapper until it first gets state of its own (see WrapperRetention). It
     // does not make writes slow: a write that skips every check only overwrites a property, and the property was added through one.

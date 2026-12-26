@@ -535,6 +535,7 @@ internal static partial class Builtins
             JsValue.FromObject(new CollectionIterator(IterProto(r, false), ThisMap(t, "Map.prototype.values").Table, 1, false)));
         proto.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(entries), PropFlags.Hidden);
         proto.DefineDirect(new PropertyKey(WellKnown.ToStringTag), Ops.Str("Map"), PropFlags.Configurable);
+        r.KeepOriginals(proto, OriginalMembers.Map);
     }
 
     private static void SetupCollectionIterators(Realm r)
@@ -702,6 +703,7 @@ internal static partial class Builtins
         proto.DefineDirect("keys", JsValue.FromObject(values), PropFlags.Hidden);
         proto.DefineDirect(new PropertyKey(WellKnown.Iterator), JsValue.FromObject(values), PropFlags.Hidden);
         proto.DefineDirect(new PropertyKey(WellKnown.ToStringTag), Ops.Str("Set"), PropFlags.Configurable);
+        r.KeepOriginals(proto, OriginalMembers.Set);
 
         // ES2025 set methods (24.2.4.x). Loops over this set's data walk the live list, as the spec's index loops do.
         r.Method(proto, "union", 1, (t, a, nt) =>

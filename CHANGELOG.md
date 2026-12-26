@@ -31,6 +31,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **An interface declared after script has run took what script had put on the built-ins.** `ValueIterable`, `Maplike` and
+  `Setlike` read `Array.prototype`, `Map.prototype` and `Set.prototype`, and `JsRealm.WellKnownSymbol` read the global `Symbol`:
+  a getter there ran in the middle of the host's set-up, and a throwing one broke the interface. They use the realm's original
+  functions and symbols.
 - **A `return` out of a loop inside a `for await`...`of` loop closed the wrong iterator**, without an error, in every version up to and
   including 1.7.0: from a `for`...`in` loop the outer iterator stayed open, and from a `for`...`of` loop the inner iterator's `return()`
   was called twice and the outer one's not at all. This was a known issue of 1.7.0; it is gone.

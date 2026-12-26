@@ -68,6 +68,7 @@ internal static partial class Builtins
         r.Method(proto, "with", 2, ArrayProto.With);
         r.Method(proto, "toLocaleString", 0, ArrayProto.ToLocaleString);
         r.Method(proto, "toString", 0, ArrayProto.ToString);
+        r.KeepOriginals(proto, OriginalMembers.Array);
 
         // 23.1.3.41 Array.prototype [ %Symbol.unscopables% ]
         // Only a `with` statement reads it, so it is made when something first looks.
