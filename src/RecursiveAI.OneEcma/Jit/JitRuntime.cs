@@ -149,9 +149,25 @@ internal static partial class Vm
 
         // ---- operators ----
 
-        /// <summary>The text of a value a switch compares with strings, when it is a rope (flattened and charged for, as the first comparison does); else null.</summary>
+        /// <summary>The text of a value a switch compares with the string cases in [start, end), when it is a rope and one of them has its length; else null.</summary>
         [MethodImpl(Inline)]
-        internal static string? CaseText(JsValue v) => (v.Ref as Rope)?.Flatten();
+        internal static string? CaseText(JsValue v, FunctionCode fc, int start, int end) => v.Ref is Rope rope ? RopeCaseText(rope, fc, start, end) : null;
+
+        // The first comparison charges for the text; only one with a label of the same length needs its characters.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string? RopeCaseText(Rope rope, FunctionCode fc, int start, int end)
+        {
+            rope.Bill();
+            for (int label = start + 1; label < end; label += 3)
+            {
+                if (((string)fc.Consts[fc.Ops[label].A].Ref!).Length == rope.Length)
+                {
+                    return rope.Flatten();
+                }
+            }
+
+            return null;
+        }
 
         [MethodImpl(Inline)]
         internal static JsValue Add(Agent ag, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) + JsValue.NumberOf(b)) : AddSlow(ag, a, b);
@@ -225,12 +241,12 @@ internal static partial class Vm
         {
             if (a is string x)
             {
-                return b is string y ? x.Length == y.Length && Ops.StringsEqual(x, y) : b is Rope r && Ops.StringsEqual(x, r.Flatten());
+                return b is string y ? x.Length == y.Length && Ops.StringsEqual(x, y) : b is Rope && Ops.TextsEqual(x, b);
             }
 
-            if (a is Rope rope)
+            if (a is Rope)
             {
-                return b is string or Rope && Ops.StringsEqual(rope.Flatten(), b as string ?? ((Rope)b).Flatten());
+                return b is string or Rope && Ops.TextsEqual(a, b);
             }
 
             return a is BigInteger m && b is BigInteger n && m == n;
@@ -274,7 +290,8 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool SameText(object text, FunctionCode fc, int i)
         {
-            return Ops.StringsEqual(text as string ?? ((Rope)text).Flatten(), (string)fc.Consts[i].Ref!);
+            object constant = fc.Consts[i].Ref!;
+            return text is string flat ? Ops.StringsEqual(flat, (string)constant) : Ops.TextsEqual(text, constant);
         }
 
         /// <summary>== of a value that is no string with the string that is constant <paramref name="i"/>.</summary>

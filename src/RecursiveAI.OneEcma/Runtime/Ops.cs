@@ -405,31 +405,31 @@ internal static class Ops
         return SameValueNonNumber(a, b);
     }
 
-    // Ropes of different lengths are unequal without their characters. They are billed as if both had been flattened.
-    private static bool StringValuesEqual(JsValue a, JsValue b)
+    /// <summary>Whether two strings, each flat or a rope, are equal. Ropes of different lengths are unequal without their characters, and billed as if both had been flattened.</summary>
+    internal static bool TextsEqual(object a, object b)
     {
-        if (a.Ref is string x && b.Ref is string y)
+        if (a is string x && b is string y)
         {
             return StringsEqual(x, y);
         }
 
-        var ra = a.Ref as Rope;
-        var rb = b.Ref as Rope;
-        if ((ra?.Length ?? ((string)a.Ref!).Length) != (rb?.Length ?? ((string)b.Ref!).Length))
+        var ra = a as Rope;
+        var rb = b as Rope;
+        if ((ra?.Length ?? ((string)a).Length) != (rb?.Length ?? ((string)b).Length))
         {
             ra?.Bill();
             rb?.Bill();
             return false;
         }
 
-        return StringsEqual(a.AsString, b.AsString);
+        return StringsEqual(ra?.Flatten() ?? (string)a, rb?.Flatten() ?? (string)b);
     }
 
     private static bool SameValueNonNumber(JsValue a, JsValue b)
     {
         if (a.IsString)
         {
-            return b.IsString && StringValuesEqual(a, b);
+            return b.IsString && TextsEqual(a.Ref!, b.Ref!);
         }
 
         if (a.Ref is BigInteger x)
@@ -462,7 +462,7 @@ internal static class Ops
 
             if (a.IsString && b.IsString)
             {
-                return StringValuesEqual(a, b);
+                return TextsEqual(a.Ref!, b.Ref!);
             }
 
             if (a.IsNullish)

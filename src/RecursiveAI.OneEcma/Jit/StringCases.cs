@@ -12,8 +12,8 @@ namespace RecursiveAI.OneEcma.Jit;
 // first wins. A label that does not fit (a number, null, a variable or a call) ends the run and is translated by itself; a later run
 // of strings is one jump again.
 //
-// Comparing strings charges nothing below Agent.LongTextChars, so labels of that length stay out. A value that is a rope is flattened
-// by the first string case that looks at it, which charges for the text: so does CaseText, at that instruction's position.
+// Comparing strings charges nothing below Agent.LongTextChars, so labels of that length stay out. A value that is a rope is charged for
+// by the first string case that looks at it, and flattened by the first label of its length: CaseText does both at the first case.
 //
 // The texts are part of the compiled method, so they are part of its key (CodeCache.Key), found by the same Analysis.CaseText.
 
@@ -152,6 +152,9 @@ internal sealed partial class Translator
         _il.MarkLabel(other);
         Position(run.Start + 2);
         _il.Emit(OpCodes.Ldloc, value);
+        _il.Emit(OpCodes.Ldloc, _fc);
+        Int(run.Start);
+        Int(run.End);
         Call(nameof(Vm.Jit.CaseText));
         _il.Emit(OpCodes.Stloc, text);
         _il.Emit(OpCodes.Ldloc, text);

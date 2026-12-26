@@ -94,6 +94,76 @@ public sealed class StringReadMissTests
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 8 << 20);
     }
 
+    // s and u are ropes, t is flat, and no two have the same length. The first of these need a length at most, the last ones the characters.
+    [Theory]
+    [InlineData("s === ''", "false", false)]
+    [InlineData("'' != s", "true", false)]
+    [InlineData("s == 'a text of thirty characters.'", "false", false)]
+    [InlineData("s === t", "false", false)]
+    [InlineData("t !== s", "true", false)]
+    [InlineData("s === u", "false", false)]
+    [InlineData("s == t", "false", false)]
+    [InlineData("s != u", "true", false)]
+    [InlineData("s === i", "false", false)]
+    [InlineData("s == null", "false", false)]
+    [InlineData("s ? 1 : 2", "1", false)]
+    [InlineData("!s", "false", false)]
+    [InlineData("typeof s === 'string'", "true", false)]
+    [InlineData("('' + s).length === s.length", "true", false)]
+    [InlineData("(s + u).length > s.length", "true", false)]
+    [InlineData("(() => { switch (s) { case '': return 1; case 'b': return 2; case 'a text of thirty characters.': return 3; } return 4; })()", "4", false)]
+    [InlineData("(() => { switch (s) { case 'b': return 1; case t: return 2; case 'c': return 3; case u: return 4; case i: return 5; default: return 6; } })()", "6", false)]
+    [InlineData("s === s", "true", true)]
+    [InlineData("s < u", "false", true)]
+    public void CompiledCodeCopiesARopeOnlyWhenTheInterpreterDoes(string expression, string expected, bool copies)
+    {
+        string script = "const f = (s, t, u, i) => " + expression + "; const a = 'x'.repeat(100000), b = 'b'.repeat(150000), t = 'x'.repeat(100001); let r;"
+            + "for (let i = 0; i < 200; i++) r = f(a + (i + 1000), t, b + i, i); r";
+        (string interpreted, long interpretedBytes) = Run(false);
+        (string compiled, long compiledBytes) = Run(true);
+
+        Assert.StartsWith(expected + " ", interpreted, StringComparison.Ordinal);
+        Assert.Equal(interpreted, compiled);
+
+        // 200 ropes of 200 KB: 40 MB when each is copied.
+        Assert.Equal(copies, interpretedBytes > 32 << 20);
+        Assert.Equal(copies, compiledBytes > 32 << 20);
+
+        (string, long) Run(bool compile)
+        {
+            const long Fuel = 100_000_000;
+            var limits = new EngineLimits { Fuel = Fuel, MaxAllocatedBytes = long.MaxValue };
+            var engine = new ScriptEngine(new ScriptEngineOptions { Limits = limits, CompileHotCode = compile, CompileThreshold = compile ? 1 : 0 });
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            string value = engine.Evaluate(script, cancellationToken: Ct).ToString()!;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            return ($"{value} billed {engine.AgentInternal.Allocated} steps {Fuel - engine.AgentInternal.FuelRemaining}", bytes);
+        }
+    }
+
+    // A rope is billed at the first case and copied at the first label of its length. A limit stops the script where it does when interpreted.
+    [Theory]
+    [InlineData("abcdefghijklmnopqrstuvwxyz0123", 2)]
+    [InlineData("abcdefghijklmnopqrstuvwxyz0124", 3)]
+    [InlineData("abcdefghijklmnopqrstuvwxyz01234567", 0)]
+    [InlineData("abcdefghijklmnopqrstuvwxyz01", 0)]
+    public void ASwitchOnARopeTakesTheCaseOfItsText(string text, int taken)
+    {
+        string script = "const f = s => { switch (s) { case 'b': return 1; case 'abcdefghijklmnopqrstuvwxyz0123': return 2; case 'abcdefghijklmnopqrstuvwxyz0124': return 3; } return 0; };"
+            + "const half = '" + text[..15] + "'.repeat(1), rest = '" + text[15..] + "'; let r = ''; for (let i = 0; i < 3; i++) { const s = half + rest; r += f(s) + '' + f(s) + (s === '" + text + "') + ' '; } r";
+        string each = $"{taken}{taken}true ";
+        for (long bytes = 0; bytes <= 2000; bytes += 20)
+        {
+            var limits = new EngineLimits { Fuel = 1_000_000, MaxAllocatedBytes = bytes == 0 ? 1 << 30 : 1000 + bytes };
+            string interpreted = FramelessCallTests.Run(script, limits, 0, counted: true);
+            Assert.Equal(interpreted, FramelessCallTests.Run(script, limits, 1, counted: true));
+            if (bytes == 0)
+            {
+                Assert.Contains(each + each + each, interpreted.Split('\n')[0], StringComparison.Ordinal);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("s.x = 1")]
     [InlineData("s[i] = 1")]
