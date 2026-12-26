@@ -972,6 +972,39 @@ style.Attributes(CssNames, i => (
 A legacy factory function (`Image`) can be made late too: `LegacyFactoryFunction(name, length, construct, exposeOnGlobal: false)`
 writes no global, so the host can define it with `DefineDeferredData`.
 
+### Many operations, made when first used
+
+`JsInterface.Operation` makes the function object at once. Most operations of a realm are never touched, so a host with many can give
+each group as lists of names and lengths, with a factory for the implementations:
+
+```csharp
+static readonly string[] NodeNames = ["appendChild", "removeChild", "contains"];
+static readonly int[] NodeLengths = [1, 1, 1];
+static readonly Func<int, JsPlatformOperation> NodeOperations = index => index switch
+{
+    0 => (self, args) => Append(self, args),
+    1 => (self, args) => Remove(self, args),
+    _ => (self, args) => Contains(self, args),
+};
+
+// In each realm.
+node.Operations(NodeNames, NodeLengths, NodeOperations);
+```
+
+- To script this is the same as `Operation(names[i], lengths[i], factory(i), flags)` for each name in order: key order, descriptors,
+  function names and lengths, `toString`, brand checks and messages, and the same function object at every read. The functions are of the
+  interface's realm and its own `Function.prototype`, whatever script has changed meanwhile.
+- The function is made when the property's value is first needed, or when the object's keys are listed or it is changed. Unforgeable
+  operations and those of a [Global] interface are properties of instances, so theirs are made at once.
+- `factory(i)` runs at the first call on an instance, once per realm: not for reading the function, and not for an illegal invocation.
+  It only makes the delegate. It must not use the realm (an operation that needs it has `self.Interface`), and it is not recorded, so
+  it must give the same behavior every time, also in a replay. If it throws or gives `null`, that call throws (with `ReturnsPromise`,
+  rejects) and the next one asks again.
+- The lists are kept and must not change; they and the factory can serve every realm. `flags` apply to all of them: for operations with
+  other flags call again, in declaration order.
+- Nothing is returned. A host that needs a function object reads the property.
+- The allocation limit is charged at the definition, as for `Operation`.
+
 ### Interfaces made when first needed
 
 A window has hundreds of interfaces and a page uses a few. `realm.DefineDeferredData(target, name, attributes, create)` (or a symbol or
@@ -989,6 +1022,19 @@ string `JsValue` as the key) defines a data property whose value `create(realm)`
 - It is not recorded: a replay runs it again, as it does `Configure`. Define deferred properties in `Configure`, a global factory, another
   `create`, a platform member or a function made with `runAgainInReplay`; elsewhere the log is marked not replayable.
 - `JsRealm.TryGetData` answers false for a value that is not made yet, and error reports never make one.
+
+A host with many of them can define them from one list, `DefineDeferredData(target, names, attributes, create)`, where
+`create(realm, index)` makes the value of `names[index]`:
+
+```csharp
+static readonly string[] InterfaceNames = ["EventTarget", "Node", "Element"];
+
+realm.DefineDeferredData(realm.GlobalThisValue, InterfaceNames, JsAttributes.Writable | JsAttributes.Configurable,
+    (r, index) => Make(r, InterfaceNames[index]));
+```
+
+It is the same as one call per name in order, everything above included, but a property that is never read costs the realm no object of
+its own. The list is kept and must not change. `attributes` apply to all; if a definition fails, those before it stay.
 
 For interfaces with a parent chain, keep one object per realm that script never sees, with a deferred property per interface. The global
 property reads it, and so does the host's .NET code, so an interface is always built inside a `create` (all or nothing), and script

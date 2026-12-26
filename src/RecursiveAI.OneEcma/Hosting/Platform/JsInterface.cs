@@ -242,7 +242,9 @@ public sealed partial class JsInterface
     {
         private readonly JsInterface _interface;
         private readonly string _name;
-        private readonly JsPlatformOperation _operation;
+        private readonly Func<int, JsPlatformOperation>? _factory;
+        private readonly int _index;
+        private JsPlatformOperation? _operation;
         private HostFunction? _run;
 
         internal OperationSite(JsInterface owner, string name, JsPlatformOperation operation)
@@ -253,11 +255,25 @@ public sealed partial class JsInterface
             Live = true;
         }
 
+        internal OperationSite(JsInterface owner, string name, Func<int, JsPlatformOperation> factory, int index)
+        {
+            _interface = owner;
+            _name = name;
+            _factory = factory;
+            _index = index;
+            Live = true;
+        }
+
         private protected override string MakeMember() => _interface.Name + "." + _name;
 
         internal JsValue Body(JsValue t, ReadOnlySpan<JsValue> a, JsObject? newTarget) => HostCalls.Invoke(_run ??= Run, this, t, a);
 
-        private JsValue Run(JsValue t, ReadOnlySpan<JsValue> a) => _operation(_interface.Receive(t, _name), a);
+        private JsValue Run(JsValue t, ReadOnlySpan<JsValue> a)
+        {
+            JsHostObject self = _interface.Receive(t, _name);
+            _operation ??= _factory!(_index) ?? throw new InvalidOperationException("The factory gave no operation.");
+            return _operation(self, a);
+        }
     }
 
     private JsValue ConstructorSteps(JsValue thisValue, ReadOnlySpan<JsValue> args, JsObject? newTarget)
@@ -555,6 +571,61 @@ public sealed partial class JsInterface
     }
 
     /// <summary>
+    /// Defines many regular operations at once, observably the same as calling <see cref="Operation"/> for each name in order with
+    /// <c>lengths[index]</c> and the implementation <paramref name="factory"/> gives for the index, except that nothing is returned and
+    /// that both the function and the implementation are made only when needed: the function when script (or the host) first reaches the
+    /// property's value or lists the object's keys, the implementation at the first call on an instance. An operation nobody reaches costs
+    /// the realm no object of its own, and the lists and the factory can serve every realm.
+    /// <para>The factory only makes the delegate: it must not use the realm, and as it is not recorded it must give the same behavior
+    /// every time, also in a replay. It is called at most once per index and realm unless it fails: if it throws or gives null, that call
+    /// throws (a .NET exception as an <c>Error</c>) and the next one asks again.</para>
+    /// <para>The allocation limit is charged here as for <see cref="Operation"/> calls.</para>
+    /// </summary>
+    /// <param name="names">The operation identifiers. The list is kept and must not change.</param>
+    /// <param name="lengths">Each function's <c>length</c>, in the order of <paramref name="names"/>. The list is kept and must not change.</param>
+    /// <param name="factory">Gives the implementation for an index into <paramref name="names"/>.</param>
+    /// <param name="flags">Extended attributes of all of them, as for <see cref="Operation"/>.</param>
+    /// <exception cref="ArgumentException">A name is null, or the lists differ in length.</exception>
+    public void Operations(IReadOnlyList<string> names, IReadOnlyList<int> lengths, Func<int, JsPlatformOperation> factory, JsExtendedAttributes flags = JsExtendedAttributes.None)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(lengths);
+        ArgumentNullException.ThrowIfNull(factory);
+        if (lengths.Count != names.Count)
+        {
+            throw Faults.Usage(new ArgumentException("There is not one length for each name.", nameof(lengths)));
+        }
+
+        for (int i = 0; i < names.Count; i++)
+        {
+            if (names[i] is null)
+            {
+                throw Faults.Usage(new ArgumentException("A name is null.", nameof(names)));
+            }
+        }
+
+        var batch = new OperationList(this, names, lengths, factory, flags);
+        for (int i = 0; i < names.Count; i++)
+        {
+            Agent.CurrentOrNull?.Alloc(RecursiveAI.OneEcma.Realm.NativeFunctionBytes);
+            Place(new PropertyKey(names[i]), new JsValue(batch, i), default, false, flags);
+        }
+    }
+
+    /// <summary>The operations of one <see cref="Operations"/> call.</summary>
+    private sealed class OperationList(
+        JsInterface owner, IReadOnlyList<string> names, IReadOnlyList<int> lengths, Func<int, JsPlatformOperation> factory, JsExtendedAttributes flags)
+        : LazyFunctions
+    {
+        internal override NativeFunction Make(int index)
+        {
+            Realm realm = owner.Realm.Inner;
+            string name = names[index];
+            return new NativeFunction(realm, name, lengths[index], JsPlatform.Returning(realm, flags, new OperationSite(owner, name, factory, index).Body));
+        }
+    }
+
+    /// <summary>
     /// Defines a regular attribute (3.7.6): an accessor with { enumerable, configurable } whose getter is named <c>get name</c>. Without
     /// <paramref name="setter"/> the attribute is read-only (assignment is ignored, or a TypeError in strict code).
     /// </summary>
@@ -756,9 +827,11 @@ public sealed partial class JsInterface
     {
         if (!MethodTable.TryAppend(target, key, value, flags))
         {
-            target.DefineDirect(key, value, flags);
+            target.DefineDirect(key, Made(value), flags);
         }
     }
+
+    private static JsValue Made(JsValue value) => value.Ref is LazyFunctions list ? JsValue.FromObject(list.Make(value.Payload)) : value;
 
     private void DefineOnPrototype(PropertyKey key, JsValue value, PropFlags flags = PropFlags.Default)
     {
@@ -785,6 +858,8 @@ public sealed partial class JsInterface
         PropFlags pf = PropFlags.Enumerable | (unforgeable ? 0 : PropFlags.Configurable | (accessor ? 0 : PropFlags.Writable));
         if (unforgeable || _def.IsGlobal)
         {
+            // Instances get these as their own properties, so the function is needed now.
+            value = Made(value);
             var m = new InstanceMember { Key = key, Value = accessor ? pair : value, Flags = pf, Accessor = accessor };
             _instanceMembers.Add(m);
             if (unforgeable && key.String is { } n)

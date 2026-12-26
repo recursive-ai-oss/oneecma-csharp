@@ -455,6 +455,11 @@ public class JsObject
             return MakeAccessor(slot, lazy).Getter is { } getter ? getter.Call(receiver, default) : default;
         }
 
+        if (pair is DeferredList list)
+        {
+            return list.Materialize(this, slot).Read(receiver);
+        }
+
         return pair is DeferredProperty deferred ? deferred.Read(receiver) : default;
     }
 
@@ -483,7 +488,7 @@ public class JsObject
         }
 
         int slot = Shape.Lookup(key, out PropFlags f);
-        return slot >= 0 && (f & PropFlags.Accessor) != 0 && Slots[slot].Ref is DeferredProperty;
+        return slot >= 0 && (f & PropFlags.Accessor) != 0 && Slots[slot].Ref is DeferredProperty or DeferredList;
     }
 
     /// <summary>
@@ -543,10 +548,19 @@ public class JsObject
         Slots[slot] = value;
     }
 
-    /// <summary>Defines <paramref name="key"/> as a data property whose value <paramref name="property"/> makes on first use.</summary>
-    internal void DefineDeferred(PropertyKey key, DeferredProperty property, PropFlags flags)
+    /// <summary>Keeps in its slot what a <see cref="DeferredList"/> entry became, so that the property has one from then on.</summary>
+    internal void KeepDeferred(int slot, DeferredProperty property)
     {
-        var placeholder = new JsValue(property, 0);
+        OwnSlots();
+        Slots[slot] = new JsValue(property, 0);
+    }
+
+    /// <summary>
+    /// Defines <paramref name="key"/> as a data property whose value is made on first use. <paramref name="placeholder"/> is what the slot
+    /// holds until then: a <see cref="DeferredProperty"/>, or a <see cref="DeferredList"/> and the index of this property in it.
+    /// </summary>
+    internal void DefineDeferred(PropertyKey key, JsValue placeholder, PropFlags flags)
+    {
         _traits |= DeferredSlots;
         if (IsPlainStorage && Extensible && Shape.Lookup(key, out _) < 0)
         {
@@ -636,6 +650,11 @@ public class JsObject
         if ((f & PropFlags.Accessor) != 0)
         {
             object? content = Slots[slot].Ref;
+            if (content is DeferredList list)
+            {
+                content = list.Materialize(this, slot);
+            }
+
             if (content is DeferredProperty deferred)
             {
                 deferred.Make();

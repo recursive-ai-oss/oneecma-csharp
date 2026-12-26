@@ -141,3 +141,24 @@ internal sealed class DeferredProperty : AccessorPair
         agent.DeferredJournal = journal;
     }
 }
+
+/// <summary>
+/// The deferred properties of one <see cref="JsRealm.DefineDeferredData(JsObject, IReadOnlyList{string}, JsAttributes, Func{JsRealm, int, JsValue})"/>
+/// call: a slot holds this and the index of its name, so that a property nobody reads costs no object of its own. The first that needs
+/// the value puts a <see cref="DeferredProperty"/> in the slot, and all else is as for a property defined singly.
+/// </summary>
+internal sealed class DeferredList(JsRealm realm, IReadOnlyList<string> names, Func<JsRealm, int, JsValue> create, int firstNumber)
+    : AccessorPair(null, null)
+{
+    internal DeferredProperty Materialize(JsObject holder, int slot)
+    {
+        int index = holder.Slots[slot].Payload;
+        PropertyKey key = Ops.ToPropertyKey(JsValue.FromString(names[index]));
+        var property = new DeferredProperty(realm, holder, key, Creator(index), firstNumber == 0 ? 0 : firstNumber + index);
+        holder.KeepDeferred(slot, property);
+        return property;
+    }
+
+    // A method of its own, so that the closure is allocated only here.
+    private Func<JsRealm, JsValue> Creator(int index) => r => create(r, index);
+}

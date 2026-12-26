@@ -1,6 +1,15 @@
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
+/// Functions a host defined together, each made when a lookup first finds it: a slot holds this and the function's index. Making one
+/// must run no script and no host code.
+/// </summary>
+internal abstract class LazyFunctions
+{
+    internal abstract NativeFunction Make(int index);
+}
+
+/// <summary>
 /// The built-in methods of one object (a prototype, a namespace, a constructor) whose function objects are created when a lookup
 /// finds them instead of when the area is built. The object's shape is in dictionary mode while methods are outstanding: each
 /// outstanding method is an entry with an empty slot and a record of its name, length and code here. Finding the key creates the
@@ -200,6 +209,11 @@ internal sealed class MethodTable : PendingContents
         }
 
         target.AppendOwn(key, value, flags);
+        if (value.Ref is LazyFunctions)
+        {
+            table._outstanding++;
+        }
+
         return true;
     }
 
@@ -229,7 +243,7 @@ internal sealed class MethodTable : PendingContents
             return;
         }
 
-        if (_owner.Slots[slot].Ref is NativeFn)
+        if (_owner.Slots[slot].Ref is NativeFn or LazyFunctions)
         {
             Create(shape, slot);
         }
@@ -258,6 +272,12 @@ internal sealed class MethodTable : PendingContents
     {
         JsValue spec = _owner.Slots[slot];
         _outstanding--;
+        if (spec.Ref is LazyFunctions list)
+        {
+            _owner.Slots[slot] = JsValue.FromObject(list.Make(spec.Payload));
+            return;
+        }
+
         string name = shape.KeyAt(slot).Ref is string s ? s : "[" + ((JsSymbol)shape.KeyAt(slot).Ref!).Description + "]";
         _owner.Slots[slot] = JsValue.FromObject(new NativeFunction(_realm, name, spec.Payload & ((1 << KnownShift) - 1), (NativeFn)spec.Ref!, known: (KnownBuiltin)(spec.Payload >> KnownShift)));
     }
@@ -274,7 +294,7 @@ internal sealed class MethodTable : PendingContents
         PublishLayout();
         for (int i = 0; _outstanding > 0 && i < shape.Count; i++)
         {
-            if (_owner.Slots[i].Ref is NativeFn)
+            if (_owner.Slots[i].Ref is NativeFn or LazyFunctions)
             {
                 Create(shape, i);
             }

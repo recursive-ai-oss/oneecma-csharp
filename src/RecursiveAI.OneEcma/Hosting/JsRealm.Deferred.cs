@@ -47,12 +47,7 @@ public sealed partial class JsRealm
             throw Faults.Usage(new ArgumentException("A property key is a string or a symbol.", nameof(key)));
         }
 
-        JsObject o = target is JsWindowProxy proxy ? proxy.Window : target;
-        if (o is ProxyObject)
-        {
-            throw Faults.Usage(new ArgumentException("A proxy cannot hold a deferred property.", nameof(target)));
-        }
-
+        JsObject o = DeferralTarget(target);
         int number = Engine.NumberDeferredDefinition(this, o);
         if (IsBuilding)
         {
@@ -68,16 +63,101 @@ public sealed partial class JsRealm
         });
     }
 
+    /// <summary>
+    /// Defines many deferred data properties at once, observably the same as calling
+    /// <see cref="DefineDeferredData(JsObject, string, JsAttributes, Func{JsRealm, JsValue})"/> for each name in order, with a delegate that
+    /// calls <paramref name="create"/> with the name's index: order, attributes, when values are made, limits and replays are as described
+    /// there. A property whose value is not needed costs the realm no object of its own, and one list and one delegate can serve every realm.
+    /// </summary>
+    /// <param name="target">The object. A window proxy stands for its current window.</param>
+    /// <param name="names">The property names. The list is kept and must not change.</param>
+    /// <param name="attributes">Attributes of all of the properties.</param>
+    /// <param name="create">Makes the value of the property named by <c>names[index]</c>; it is given this realm and the index.</param>
+    /// <exception cref="JsException">A property exists and cannot be redefined, or the object is not extensible; those before it stay defined.</exception>
+    /// <exception cref="ArgumentException">A name is null, <paramref name="target"/> is a proxy, or a property is an element or the length of an array.</exception>
+    public void DefineDeferredData(JsObject target, IReadOnlyList<string> names, JsAttributes attributes, Func<JsRealm, int, JsValue> create)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(create);
+        JsObject o = DeferralTarget(target);
+        int count = names.Count;
+        for (int i = 0; i < count; i++)
+        {
+            if (names[i] is not { } name)
+            {
+                throw Faults.Usage(new ArgumentException("A name is null.", nameof(names)));
+            }
+
+            if (o is JsArray)
+            {
+                RequireNoElement(o, Ops.ToPropertyKey(JsValue.FromString(name)), nameof(names));
+            }
+        }
+
+        int first = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int number = Engine.NumberDeferredDefinition(this, o);
+            first = i == 0 ? number : first;
+        }
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        var list = new DeferredList(this, names, create, first);
+        if (IsBuilding)
+        {
+            DefineDeferredList(o, names, count, attributes, list);
+            return;
+        }
+
+        Run(() =>
+        {
+            using Agent.HostChangeScope change = Engine.AgentInternal.EnterHostChange();
+            DefineDeferredList(o, names, count, attributes, list);
+            return default(JsValue);
+        });
+    }
+
+    private void DefineDeferredList(JsObject o, IReadOnlyList<string> names, int count, JsAttributes attributes, DeferredList list)
+    {
+        PropFlags flags = ToFlags(attributes);
+        for (int i = 0; i < count; i++)
+        {
+            PropertyKey key = Ops.ToPropertyKey(JsValue.FromString(names[i]));
+            o.DefineDeferred(key, new JsValue(list, i), flags);
+
+            // A replay looks definitions up by number, so it makes each property's own object at once.
+            if (Engine.ReplaysDeferred)
+            {
+                Engine.RememberForReplay(list.Materialize(o, o.Shape.Lookup(key, out _)));
+            }
+        }
+    }
+
+    private static JsObject DeferralTarget(JsObject target)
+    {
+        JsObject o = target is JsWindowProxy proxy ? proxy.Window : target;
+        return o is ProxyObject ? throw Faults.Usage(new ArgumentException("A proxy cannot hold a deferred property.", nameof(target))) : o;
+    }
+
+    private static void RequireNoElement(JsObject o, PropertyKey k, string parameter)
+    {
+        if (!o.IsPlainStorage && o is JsArray && (k.TryGetIndex(out _) || k.String == "length"))
+        {
+            throw Faults.Usage(new ArgumentException("An element or the length of an array cannot be deferred.", parameter));
+        }
+    }
+
     private void DefineDeferredCore(JsObject o, JsValue key, JsAttributes attributes, Func<JsRealm, JsValue> create, int number)
     {
         PropertyKey k = Ops.ToPropertyKey(key);
-        if (!o.IsPlainStorage && o is JsArray && (k.TryGetIndex(out _) || k.String == "length"))
-        {
-            throw Faults.Usage(new ArgumentException("An element or the length of an array cannot be deferred.", nameof(key)));
-        }
-
+        RequireNoElement(o, k, nameof(key));
         var property = new DeferredProperty(this, o, k, create, number);
-        o.DefineDeferred(k, property, ToFlags(attributes));
+        o.DefineDeferred(k, new JsValue(property, 0), ToFlags(attributes));
         Engine.RememberForReplay(property);
     }
 }
@@ -109,6 +189,9 @@ public sealed partial class ScriptEngine
 
         return 0;
     }
+
+    /// <summary>Whether this engine replays a log, and so has to know every deferred property by its number.</summary>
+    internal bool ReplaysDeferred => _recorder.Replaying;
 
     internal void RememberForReplay(DeferredProperty property)
     {

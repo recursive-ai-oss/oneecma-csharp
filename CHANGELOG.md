@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can define many operations or deferred properties at once.** `JsInterface.Operations(names, lengths, factory)` and
+  `JsRealm.DefineDeferredData(target, names, attributes, create)` do to script what the single forms do; what a realm never uses costs
+  it no object of its own, and one list and factory can serve every realm.
 - **A host can make an `ArrayBuffer` over the first part of a .NET array.** `JsRealm.NewArrayBuffer(bytes, length, charge)` shows script the first `length` bytes and nothing of the rest, so a host that keeps spare room at the end of an array can grow a buffer without copying: detach it and make a longer one over the same array.
 - **A host can end only the work that is running.** `ScriptEngine.InterruptKeepingJobs` stops it like `Interrupt` and leaves the queued
   jobs, promise reactions and `await` continuations alike, and the rejections noted so far. `Interrupt` and `Terminate` still drop them.
