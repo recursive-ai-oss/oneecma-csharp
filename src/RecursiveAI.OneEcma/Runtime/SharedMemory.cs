@@ -72,7 +72,7 @@ internal sealed class SharedWaiter
     internal PromiseObject? Promise { get; }
 
     /// <summary>Host monotonic milliseconds at which the wait times out; infinity for none.</summary>
-    internal double Deadline { get; }
+    internal double Deadline { get; set; }
 
     /// <summary>Set under the block's gate when Atomics.notify removed this waiter.</summary>
     internal bool Notified { get; set; }

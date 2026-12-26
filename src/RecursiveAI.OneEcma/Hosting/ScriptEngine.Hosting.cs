@@ -89,11 +89,19 @@ public sealed partial class ScriptEngine
 
     internal void Post(Action action)
     {
-        Inbox.Enqueue(action);
+        bool raise;
         lock (_gate)
         {
+            // Under the lock, so that two producers cannot each take the other's item for one already announced.
+            Inbox.Enqueue(action);
             _waiter?.TrySetResult();
             Monitor.PulseAll(_gate);
+            raise = WakeDue();
+        }
+
+        if (raise)
+        {
+            Raise();
         }
     }
 
@@ -235,48 +243,77 @@ public sealed partial class ScriptEngine
 
     private bool PumpStep(Func<bool>? done, CancellationToken token, out bool finished)
     {
-        if (_agent.AtomicsState is not null)
+        bool counted = _hostWorkReady is not null && BeginCall();
+        try
         {
-            // Atomics.waitAsync waiters on memory shared with other engines time out on the host clock, here, on the engine's thread.
-            Guard(() =>
+            // A token cancelled before anything is taken leaves it all for the next pump, as a stop request found on the way in does.
+            ThrowIfPumpCancelled(token);
+            if (_agent.AtomicsState is not null)
             {
-                AtomicsBuiltin.ExpireDue(_agent);
-                return 0;
-            }, token);
-        }
-
-        // Taken off the queue inside the entry call: a stop request found on the way in leaves it for the next pump. Losing the
-        // continuation of an async host method there would leave its task unfinished and the loop waiting for it for ever.
-        while (_inbox is { IsEmpty: false })
-        {
-            // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
-            // callback it makes is an entry call of its own in the record log.
-            Guard(() =>
-            {
-                if (!_inbox.TryDequeue(out Action? a))
+                // Atomics.waitAsync waiters on memory shared with other engines time out on the host clock, here, on the engine's thread.
+                Guard(() =>
                 {
+                    AtomicsBuiltin.ExpireDue(_agent);
                     return 0;
-                }
+                }, token);
+            }
 
-                using Agent.JobContextScope task = _agent.EnterHostTask();
-                bool before = _inHostContinuation;
-                _inHostContinuation = true;
-                try
-                {
-                    a();
-                }
-                finally
-                {
-                    _inHostContinuation = before;
-                }
+            // Taken off the queue inside the entry call: a stop request found on the way in leaves it for the next pump. Losing the
+            // continuation of an async host method there would leave its task unfinished and the loop waiting for it for ever.
+            while (_inbox is { IsEmpty: false })
+            {
+                ThrowIfPumpCancelled(token);
 
-                return 0;
-            }, token);
+                // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
+                // callback it makes is an entry call of its own in the record log.
+                Guard(() =>
+                {
+                    if (!_inbox.TryDequeue(out Action? a))
+                    {
+                        return 0;
+                    }
+
+                    using Agent.JobContextScope task = _agent.EnterHostTask();
+                    bool before = _inHostContinuation;
+                    _inHostContinuation = true;
+                    try
+                    {
+                        a();
+                    }
+                    finally
+                    {
+                        _inHostContinuation = before;
+                    }
+
+                    return 0;
+                }, token);
+            }
+
+            RunJobs(token);
+            finished = done is not null && done();
+            return finished || (_pendingHostOps == 0 && (_inbox is null || _inbox.IsEmpty));
         }
+        finally
+        {
+            // The drain may have taken what the deadline timer queued after the waits were looked at, so it is set again.
+            if (_agent.AtomicsState is not null)
+            {
+                WatchWaitDeadline();
+            }
 
-        RunJobs(token);
-        finished = done is not null && done();
-        return finished || (_pendingHostOps == 0 && (_inbox is null || _inbox.IsEmpty));
+            if (counted || _hostWorkReady is not null)
+            {
+                EndCall(counted);
+            }
+        }
+    }
+
+    private static void ThrowIfPumpCancelled(CancellationToken token)
+    {
+        if (token.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("Execution was cancelled", token);
+        }
     }
 
     private void Pump(Func<bool>? done, bool block, CancellationToken token)
@@ -429,6 +466,7 @@ public sealed partial class ScriptEngine
             finally
             {
                 Volatile.Write(ref _ownerThread, 0);
+                EndCall(false);
             }
         }
         else if (owner != me)

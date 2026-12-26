@@ -9,6 +9,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A host can define many operations or deferred properties at once.** `JsInterface.Operations(names, lengths, factory)` and
   `JsRealm.DefineDeferredData(target, names, attributes, create)` do to script what the single forms do; what a realm never uses costs
   it no object of its own, and one list and factory can serve every realm.
+- **A host with its own event loop is told when there is work to pump.** `ScriptEngine.HostWorkReady` is raised when work from
+  outside is queued into an empty queue, on subscribing while work is left, and when an outermost call into the engine ends with
+  queued host work or engine jobs left. Before, an idle loop could not learn that an async host method had finished.
 - **A host can make an `ArrayBuffer` over the first part of a .NET array.** `JsRealm.NewArrayBuffer(bytes, length, charge)` shows script the first `length` bytes and nothing of the rest, so a host that keeps spare room at the end of an array can grow a buffer without copying: detach it and make a longer one over the same array.
 - **A host can end only the work that is running.** `ScriptEngine.InterruptKeepingJobs` stops it like `Interrupt` and leaves the queued
   jobs, promise reactions and `await` continuations alike, and the rejections noted so far. `Interrupt` and `Terminate` still drop them.
@@ -47,6 +50,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **A platform object reads an array's `length` through its prototype chain.** With an array between the object and the interface
   prototype that also has a `length`, the read skipped the array and took the interface's.
+- `RunHostCompletions`, `RunUntilIdle` and `Await` called with a token that is already cancelled take nothing. Before, they took a
+  finished host task off the queue and dropped its result, so its promise never settled. Such a call now also leaves a pending
+  `Interrupt` for the next one, where it used to consume it.
+- The `return` function of the async iterator made from an `IAsyncEnumerable<T>` has `length` 1, as Web IDL gives it (was 0).
 - **An interface declared after script has run took what script had put on the built-ins.** `ValueIterable`, `Maplike` and
   `Setlike` read `Array.prototype`, `Map.prototype` and `Set.prototype`, and `JsRealm.WellKnownSymbol` read the global `Symbol`:
   a getter there ran in the middle of the host's set-up, and a throwing one broke the interface. They use the realm's original

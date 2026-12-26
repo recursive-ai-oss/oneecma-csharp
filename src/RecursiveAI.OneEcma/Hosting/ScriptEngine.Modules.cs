@@ -44,7 +44,8 @@ public sealed partial class ScriptEngine
 
     /// <summary>
     /// Runs what the host has finished since the last pump (module loads, continuations of host tasks) and the promise jobs they queue,
-    /// without waiting for anything that has not finished. A host with its own event loop calls this on each turn.
+    /// without waiting for anything that has not finished. A host with its own event loop calls this on each turn;
+    /// <see cref="HostWorkReady"/> tells an idle one that there is a turn to take.
     /// </summary>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>True when nothing is outstanding: no host task, no module load and nothing queued.</returns>

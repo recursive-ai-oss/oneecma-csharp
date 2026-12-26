@@ -408,6 +408,7 @@ internal static partial class AtomicsBuiltin
 
             // The waiter keeps the engine's event loop alive until it settles (a notify from another engine, or the deadline).
             agent.Engine.BeginHostOperation();
+            agent.Engine.WatchWaitDeadline();
             return Result(r, true, JsValue.FromObject(promise!));
         }
 
@@ -552,10 +553,17 @@ internal static partial class AtomicsBuiltin
 
             if (timedOut)
             {
+                // The job that settles it may wait in a host's queue: the deadline is over, so no timer is set for it again.
+                w.Deadline = double.PositiveInfinity;
+
                 Settle(agent, w, w.Promise!, "timed-out");
             }
         }
     }
+
+    /// <summary>Whether a wait with a timeout is still to be timed out in virtual time, which a drain of the job queue does.</summary>
+    internal static bool HasTimedWait(Agent agent)
+        => agent.AtomicsState is { } st && st.Waiters.Exists(static w => !double.IsPositiveInfinity(w.Deadline));
 
     /// <summary>Milliseconds until the next real waitAsync deadline of the engine, or infinity.</summary>
     internal static double NextDeadline(Agent agent)

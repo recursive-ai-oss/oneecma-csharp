@@ -293,6 +293,41 @@ JsValue w = await engine.EvaluateAsync("(async () => 1 + 1)()");  // also waits 
   diverged from the recorded run (with what differed), the replay did not fail the same way, or the rejected promise was not the result
   of an entry call. The error and its headline are never replaced.
 
+### A host with its own event loop
+
+`RunHostCompletions()` takes one turn: it runs what has finished, without waiting for the rest, and returns true when nothing is
+outstanding. An idle loop learns from `HostWorkReady` that there is a turn to take:
+
+```csharp
+using var wake = new AutoResetEvent(false);
+engine.HostWorkReady += () => wake.Set();          // on any thread: wake the loop, nothing else
+engine.Evaluate("globalThis.done = fetchThing();");
+while (!engine.RunHostCompletions()) wake.WaitOne();
+```
+
+- **When.** The event is raised when work from outside is queued into an empty queue (outside a call on that thread), on
+  subscribing while work is left, and whenever an outermost call into the engine ends, however it ends, with work left: queued
+  host work (completed tasks and async iterator steps, `Dispatch`ed actions, completed `HostOperation`s, module loads,
+  `Atomics` notifications and timeouts) or promise jobs still in the engine's own queue.
+- **Calls with nothing to do** happen. Use a flag that stays set until the loop reads it (an event, a semaphore, a message), and
+  clear it before pumping, not after.
+- **A spent limit.** An engine whose fuel or other limit is spent for good throws from every pump and raises the event again each
+  time; stop pumping it.
+- **One at a time.** An engine's handlers are never entered while they are running. What is raised meanwhile is delivered by one
+  more call a moment after they return, on a pool thread, so a handler that enters the engine neither recurses nor spins. It should
+  return promptly. Engines do not affect each other.
+- The handler runs on the thread that completed the work or made the call, or on a pool thread, never in the middle of a call on
+  that thread. It should only wake the loop: a call into the engine from it is an ordinary one, refused while another thread is
+  inside.
+- For the timeout of an `Atomics.waitAsync` on shared memory a timer runs while there is a handler; it reads
+  `IJsHost.MonotonicMs` on its own thread, so a host clock of your own must allow that.
+- An exception from the handler is caught and dropped, and the handlers after it are not called. While work is left the event is
+  raised again after a pause, a hundredth of a second at first and doubling up to a second, until a call returns.
+- A terminated engine raises it no more, though a call under way on another thread may still arrive. Releasing a realm changes
+  nothing: the pump disposes of that realm's work. Unsubscribe to stop the calls; an engine needs no disposal.
+- `RunUntilIdle`, `Await` and their async forms do not use the event and work as before; the handler is called while they run too.
+- The event is not recorded, and a replay does not raise it.
+
 ## Following who set work in motion
 
 A host that grants different capabilities to different code needs to know whose code led to a call. `CaptureStack` answers that while the

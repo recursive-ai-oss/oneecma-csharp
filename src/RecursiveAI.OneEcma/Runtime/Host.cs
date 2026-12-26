@@ -61,6 +61,10 @@ public interface IJsHost
     double CurrentTimeMs();
 
     /// <summary>A monotonic clock in milliseconds, used for the wall-clock limit and performance.now.</summary>
+    /// <remarks>
+    /// It can be read on a thread other than the engine's: by a timer once <see cref="ScriptEngine.StopToken"/> has been asked for, and,
+    /// with a <see cref="ScriptEngine.HostWorkReady"/> handler, while an <c>Atomics.waitAsync</c> with a timeout on shared memory is pending.
+    /// </remarks>
     double MonotonicMs();
 
     /// <summary>A value in [0, 1) for Math.random.</summary>

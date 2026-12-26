@@ -489,67 +489,79 @@ public sealed partial class ScriptEngine
     /// <summary>The same with the body's inputs passed in <paramref name="state"/>, so a call needs no closure.</summary>
     private T Entry<T, TState>(LogTag tag, string? a, string? b, TState state, Func<TState, T> body, long number = -1)
     {
-        CheckThread();
-        _agent.ThrowIfAsking();
-        if (_active > 0)
-        {
-            if (!_recorder.Replaying && !_configuring)
-            {
-                NoteNotReplayable("a host function ran an entry call (a module, an async body, a job drain or a wait) inside script, where a replay cannot repeat it");
-            }
-
-            return Reenter(state, body);
-        }
-
-        int index = _recorder.EntryCount++;
-        if (_recorder.Replaying)
-        {
-            T replayed = body(state);
-            CrossResult(replayed);
-            TrackEntryPromise(index, replayed);
-            return replayed;
-        }
-
-        _recorder.Log.Reserve(RecordLog.CopiedLength(a) + RecordLog.CopiedLength(b) + 64);
-        _recorder.Log.Tag(tag);
-        if (a is not null)
-        {
-            _recorder.Log.Str(a);
-        }
-
-        if (b is not null)
-        {
-            _recorder.Log.Str(b);
-        }
-
-        if (number >= 0)
-        {
-            _recorder.Log.Varint((ulong)number);
-        }
-
+        // Around the recording: a host called at the end of this finds the call's events complete.
+        bool counted = _hostWorkReady is not null && BeginCall();
         try
         {
-            T value = body(state);
-            EndEntry(null);
-            CrossResult(value);
-            TrackEntryPromise(index, value);
-            return value;
+            CheckThread();
+            _agent.ThrowIfAsking();
+            if (_active > 0)
+            {
+                if (!_recorder.Replaying && !_configuring)
+                {
+                    NoteNotReplayable("a host function ran an entry call (a module, an async body, a job drain or a wait) inside script, where a replay cannot repeat it");
+                }
+
+                return Reenter(state, body);
+            }
+
+            int index = _recorder.EntryCount++;
+            if (_recorder.Replaying)
+            {
+                T replayed = body(state);
+                CrossResult(replayed);
+                TrackEntryPromise(index, replayed);
+                return replayed;
+            }
+
+            _recorder.Log.Reserve(RecordLog.CopiedLength(a) + RecordLog.CopiedLength(b) + 64);
+            _recorder.Log.Tag(tag);
+            if (a is not null)
+            {
+                _recorder.Log.Str(a);
+            }
+
+            if (b is not null)
+            {
+                _recorder.Log.Str(b);
+            }
+
+            if (number >= 0)
+            {
+                _recorder.Log.Varint((ulong)number);
+            }
+
+            try
+            {
+                T value = body(state);
+                EndEntry(null);
+                CrossResult(value);
+                TrackEntryPromise(index, value);
+                return value;
+            }
+            catch (JsException e)
+            {
+                EndEntry(e.Report?.Headline ?? e.Message);
+                Explain(e, index);
+                throw;
+            }
+            catch (JsLimitException e)
+            {
+                EndEntry(e.Message);
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                EndEntry("cancelled");
+                throw;
+            }
         }
-        catch (JsException e)
+        finally
         {
-            EndEntry(e.Report?.Headline ?? e.Message);
-            Explain(e, index);
-            throw;
-        }
-        catch (JsLimitException e)
-        {
-            EndEntry(e.Message);
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            EndEntry("cancelled");
-            throw;
+            if (counted || _hostWorkReady is not null)
+            {
+                EndCall(counted);
+            }
         }
     }
 

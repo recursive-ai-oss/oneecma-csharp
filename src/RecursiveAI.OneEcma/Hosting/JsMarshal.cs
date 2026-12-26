@@ -1307,7 +1307,7 @@ public static class JsMarshal
                 done = true;
                 return JsValue.FromObject(Ops.CreateIterResult(default, true));
             }))), JsAttributes.Method);
-        realm.DefineData(it, "return", JsValue.FromObject(realm.NewFunction("return", 0, (_, a) =>
+        realm.DefineData(it, "return", JsValue.FromObject(realm.NewFunction("return", 1, (_, a) =>
         {
             JsValue arg = a.Length > 0 ? a[0] : default;
             if (done)

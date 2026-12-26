@@ -475,11 +475,13 @@ public sealed partial class ScriptEngine
     /// <exception cref="JsException">A job threw outside any promise.</exception>
     /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
     /// <exception cref="JsInternalException">A fault of the engine; see <see cref="HasFaulted"/>.</exception>
-    public void RunJobs(CancellationToken cancellationToken = default) => Entry(LogTag.Jobs, null, null, () => Guard(() =>
-    {
-        DrainJobs();
-        return default(JsValue);
-    }, cancellationToken));
+    public void RunJobs(CancellationToken cancellationToken = default)
+        // No closures: a host's event loop comes through here on every turn.
+        => Entry(LogTag.Jobs, null, null, (Engine: this, Token: cancellationToken), static run => run.Engine.Guard(run.Engine, static engine =>
+        {
+            engine.DrainJobs();
+            return default(JsValue);
+        }, run.Token));
 
     private void ThrowIfCapturing()
     {
@@ -729,6 +731,7 @@ public sealed partial class ScriptEngine
         }
 
         _active++;
+        bool counted = _hostWorkReady is not null && BeginCall();
         Agent.NoteStackEntry();
         _entryToken = token;
         Agent? old = Agent.Enter(_agent);
@@ -823,6 +826,10 @@ public sealed partial class ScriptEngine
             _agent.SetCancellation(default);
             Agent.Leave(old);
             Volatile.Write(ref _ownerThread, 0);
+            if (counted || _hostWorkReady is not null)
+            {
+                EndCall(counted);
+            }
         }
     }
 

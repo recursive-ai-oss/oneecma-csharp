@@ -465,6 +465,7 @@ public sealed partial class ScriptEngine
             _agent.LookForHost();
         }
 
+        bool counted = _hostWorkReady is not null && BeginCall();
         _hostOps++;
         ExceptionDispatchInfo held;
         try
@@ -480,6 +481,11 @@ public sealed partial class ScriptEngine
             if (--_hostOps == 0 && _active == 0)
             {
                 _keptReleased?.Clear();
+            }
+
+            if (counted || _hostWorkReady is not null)
+            {
+                EndCall(counted);
             }
         }
 
