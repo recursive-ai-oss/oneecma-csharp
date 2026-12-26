@@ -122,8 +122,23 @@ internal sealed class OrderedTable
             return;
         }
 
-        Agent.CurrentOrNull?.Alloc(80);
-        n = new Node { Key = key, Value = value, Prev = _tail };
+        Agent.CurrentOrNull?.Alloc(EntryBytes);
+        Append(key, value);
+    }
+
+    /// <summary>What an entry is billed, named, because the short forms of <c>set</c> bill it themselves.</summary>
+    internal const int EntryBytes = 80;
+
+    /// <summary>The index if there is one.</summary>
+    internal Dictionary<JsValue, Node>? IndexNow => _index;
+
+    /// <summary>True when the next new entry makes the table hash all its keys.</summary>
+    internal bool AddBuildsIndex => _index is null && _count >= MaxUnindexed;
+
+    /// <summary>Adds an entry that is billed and known not to be there; the key is canonical.</summary>
+    internal void Append(JsValue key, JsValue value)
+    {
+        var n = new Node { Key = key, Value = value, Prev = _tail };
         if (_tail is null)
         {
             First = n;
@@ -446,7 +461,7 @@ internal static partial class Builtins
             return JsValue.FromObject(map);
         });
 
-        r.Method(proto, "get", 1, (t, a, nt) => ThisMap(t, "Map.prototype.get").Table.Find(OrderedTable.Canonicalize(A(a, 0)))?.Value ?? default);
+        r.Method(proto, "get", 1, (t, a, nt) => ThisMap(t, "Map.prototype.get").Table.Find(OrderedTable.Canonicalize(A(a, 0)))?.Value ?? default, KnownBuiltin.MapGet);
         r.Method(proto, "set", 2, (t, a, nt) =>
         {
             JsMap m = ThisMap(t, "Map.prototype.set");
@@ -454,8 +469,8 @@ internal static partial class Builtins
             m.AskBeforeChange(JsMutationKind.AddEntry, key);
             m.Table.Set(key, A(a, 1));
             return t;
-        });
-        r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisMap(t, "Map.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null));
+        }, KnownBuiltin.MapSet);
+        r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisMap(t, "Map.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null), KnownBuiltin.MapHas);
         r.Method(proto, "delete", 1, (t, a, nt) =>
         {
             JsMap m = ThisMap(t, "Map.prototype.delete");
@@ -650,7 +665,7 @@ internal static partial class Builtins
             ConstructCollection("Set", nt, A(a, 0), static x => x.Intrinsics["%Set.prototype%"], p => new JsSet(p), "add", false), proto);
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
 
-        r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisSet(t, "Set.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null));
+        r.Method(proto, "has", 1, (t, a, nt) => Ops.Bool(ThisSet(t, "Set.prototype.has").Table.Find(OrderedTable.Canonicalize(A(a, 0))) is not null), KnownBuiltin.SetHas);
         r.Method(proto, "add", 1, (t, a, nt) =>
         {
             JsSet s = ThisSet(t, "Set.prototype.add");

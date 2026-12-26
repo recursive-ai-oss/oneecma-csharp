@@ -989,6 +989,21 @@ internal sealed partial class Agent
 
     private const long BytesPerPoll = 1 << 20;
 
+    /// <summary><see cref="Alloc"/> when that neither polls nor reaches the limit; else false, and nothing is accounted for.</summary>
+    internal bool TryAlloc(long bytes)
+    {
+        long allocated = _allocated + bytes;
+        long unpolled = _unpolled + bytes;
+        if (unpolled >= BytesPerPoll || allocated > (_allocationLimit ?? Limits.MaxAllocatedBytes) || _describingLimit > 0 || Observing != 0)
+        {
+            return false;
+        }
+
+        _allocated = allocated;
+        _unpolled = unpolled;
+        return true;
+    }
+
     private JsLimitException AllocationLimitReached() => Limit(LimitKind.Memory, "Execution exceeded the allocation limit of " + (_allocationLimit ?? Limits.MaxAllocatedBytes).ToString(System.Globalization.NumberFormatInfo.InvariantInfo) + " bytes");
 
     /// <summary>See <see cref="ScriptEngine.ChargeSteps"/>.</summary>

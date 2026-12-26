@@ -35,6 +35,9 @@ internal sealed class CutRecord
     /// <summary>Locals read back from the frame after an instruction the interpreter ran.</summary>
     internal readonly List<(int At, int Local)> Reloaded = [];
 
+    /// <summary>Instructions of the kind the interpreter runs on the frame that this method has in its own code: nothing goes to the frame for them.</summary>
+    internal readonly HashSet<int> InPlace = [];
+
     /// <summary>The last instruction the translation of each instruction covered.</summary>
     internal readonly List<(int First, int Last)> Covered = [];
 }
@@ -552,7 +555,7 @@ internal static class CutCheck
                         return fault;
                     }
                 }
-                else if (shape == Shape.Shared || ins.Op == Op.TryEnter)
+                else if ((shape == Shape.Shared && !record.InPlace.Contains(pc)) || ins.Op == Op.TryEnter)
                 {
                     int needed = shape == Shape.Shared ? d : d - ins.B;
                     if (!Covers(spilled[pc], needed))

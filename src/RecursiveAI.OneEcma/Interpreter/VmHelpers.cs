@@ -727,23 +727,26 @@ internal static partial class Vm
 
     private static JsArguments CreateArguments(Frame f, int[]? map)
     {
-        Realm r = f.Realm;
-        int n = f.ArgCount;
-        ChargeArguments(n, map is not null);
+        ChargeArguments(f.ArgCount, map is not null);
         if (map is not null)
         {
             f.Env?.MarkCaptured();
         }
 
-        return NewArguments(f, r, map, f.Env);
+        return NewArguments(f.Func!, ArgumentsOf(f), map, f.Env);
     }
 
     // 10.4.4.6/7: the object, a slot and a key string per argument, and the mapping when mapped.
-    private static void ChargeArguments(int n, bool mapped) => Agent.Current.Alloc(200 + (n * 72L) + (mapped ? n * 4L : 0));
+    private static long ArgumentsBytes(int n, bool mapped) => 200 + (n * 72L) + (mapped ? n * 4L : 0);
 
-    private static JsArguments NewArguments(Frame f, Realm r, int[]? map, Env? env)
+    private static void ChargeArguments(int n, bool mapped) => Agent.Current.Alloc(ArgumentsBytes(n, mapped));
+
+    private static ReadOnlySpan<JsValue> ArgumentsOf(Frame f) => f.ArgCount == 0 ? default : new ReadOnlySpan<JsValue>(f.ArgArr, f.ArgOff, f.ArgCount);
+
+    private static JsArguments NewArguments(ScriptFunction fn, ReadOnlySpan<JsValue> args, int[]? map, Env? env)
     {
-        int n = f.ArgCount;
+        Realm r = fn.Realm;
+        int n = args.Length;
         JsArguments a = new(r.ObjectPrototype);
         if (map is not null)
         {
@@ -760,17 +763,17 @@ internal static partial class Vm
         a.AddProperty("length", JsValue.FromNumber(n), PropFlags.Hidden);
         for (int i = 0; i < n; i++)
         {
-            a.AddProperty(new PropertyKey(Ops.NumberToStr(i)), f.ArgArr![f.ArgOff + i], PropFlags.Default);
+            a.AddProperty(new PropertyKey(Ops.NumberToStr(i)), args[i], PropFlags.Default);
         }
 
         a.AddProperty(new PropertyKey(WellKnown.Iterator), r.ArrayProtoValues, PropFlags.Hidden);
-        if (f.Code.Strict || map is null)
+        if (fn.Code.Strict || map is null)
         {
             a.DefineAccessorDirect("callee", r.ThrowTypeError, r.ThrowTypeError, PropFlags.None);
         }
         else
         {
-            a.AddProperty("callee", JsValue.FromObject(f.Func!), PropFlags.Hidden);
+            a.AddProperty("callee", JsValue.FromObject(fn), PropFlags.Hidden);
         }
 
         return a;
@@ -798,7 +801,7 @@ internal static partial class Vm
         {
             // A mapped object outlives the call with the environment it reads its elements from.
             f.ArgsEnv?.MarkCaptured();
-            f.ArgsObject = NewArguments(f, f.Realm, f.Code.LazyArgumentsMap, f.ArgsEnv);
+            f.ArgsObject = NewArguments(f.Func!, ArgumentsOf(f), f.Code.LazyArgumentsMap, f.ArgsEnv);
         }
 
         return f.ArgsObject;

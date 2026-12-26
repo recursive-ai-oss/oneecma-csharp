@@ -152,6 +152,59 @@ internal sealed class Shape
         return new Shape(this, key, flags, null, false);
     }
 
+    /// <summary>
+    /// Whether <see cref="Lookup(PropertyKey, out PropFlags)"/> finds the key. Scripts mostly ask about a name taken from the object itself
+    /// (for-in, Object.keys), which is the very string the shape holds, so a small shape is first asked by reference.
+    /// </summary>
+    internal bool Has(PropertyKey key)
+    {
+        if (Count <= 8 && !IsDictionary)
+        {
+            for (Shape? s = this; s is not null; s = s.Parent)
+            {
+                if (ReferenceEquals(s.Key.Ref, key.Ref))
+                {
+                    return s.Parent is not null;
+                }
+            }
+        }
+
+        return Lookup(key, out _) >= 0;
+    }
+
+    /// <summary>One more than the <see cref="Version"/> at which this shape was found to have no enumerable string key; 0 when it was not.</summary>
+    private int _quiet;
+
+    /// <summary>True when no live key is an enumerable string. Every for-in asks it of Object.prototype, so a yes is remembered.</summary>
+    internal bool HasNoEnumerableStringKeys => _quiet == Version + 1 || FindNoEnumerableStringKeys();
+
+    private bool FindNoEnumerableStringKeys()
+    {
+        if (IsDictionary)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                if (!IsDeleted(i) && KeyAt(i).Ref is string && (FlagsOfSlot(i) & PropFlags.Enumerable) != 0)
+                {
+                    return false;
+                }
+            }
+        }
+        else
+        {
+            for (Shape? c = this; c is not null && c.Parent is not null; c = c.Parent)
+            {
+                if (c.Key.Ref is string && (c.Flags & PropFlags.Enumerable) != 0)
+                {
+                    return false;
+                }
+            }
+        }
+
+        _quiet = Version + 1;
+        return true;
+    }
+
     private string[]? _plain;
     private bool _notPlain;
 

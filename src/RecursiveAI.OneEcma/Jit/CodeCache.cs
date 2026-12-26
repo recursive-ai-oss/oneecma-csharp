@@ -4,10 +4,11 @@ using System.Diagnostics.CodeAnalysis;
 namespace RecursiveAI.OneEcma.Jit;
 
 /// <summary>
-/// Compiled methods by the bytecode they were made from. A translation depends on nothing else but what the key takes from the
-/// constants (<see cref="Key"/>): numbers, the texts of string cases, and of the other strings what operators test in place. Names, the
-/// texts of those strings, the other constants and caches are read from the running frame. So engines that run the same code, such as one page script loaded again, share it and pay
-/// for compiling once.
+/// Compiled methods by the bytecode they were made from and the guesses they make (<see cref="GuessPlan"/>). A translation depends on
+/// nothing else but what the key takes from the constants (<see cref="Key"/>): numbers, the texts of string cases, and of the other
+/// strings what operators test in place. Names, the texts of those strings, the other constants, caches and the objects guessed at are
+/// read from the running code. So engines that run the same code, such as one page script loaded again, share it and pay for compiling
+/// once.
 /// </summary>
 internal static class CodeCache
 {
@@ -68,7 +69,7 @@ internal static class CodeCache
         }
 
         // The entry may have gone with a full cache; the code keeps what it has.
-        Forms forms = Methods.GetOrAdd(Key.Of(code), _ => new Forms(compiled, mayBeFree: true));
+        Forms forms = Methods.GetOrAdd(Key.Of(code, code.GuessPlan!), _ => new Forms(compiled, mayBeFree: true));
         if (direct ? forms.Direct : forms.Free is not null)
         {
             // Another engine that runs the same code got there first.
@@ -82,6 +83,7 @@ internal static class CodeCache
             return;
         }
 
+        analysis.Guesses = code.GuessPlan!;
         if (!background)
         {
             CompileFurther(code, analysis, forms, direct, background: false);
@@ -168,7 +170,10 @@ internal static class CodeCache
     [RequiresDynamicCode("Emits IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
     internal static void Request(FunctionCode code, bool background)
     {
-        var key = Key.Of(code);
+        // The guesses are made once, when the first form is asked for: a further form and a range compiled later go by them too.
+        // The cells are there before any form is, since only this thread runs the code.
+        code.GuessPlan ??= GuessPlan.Of(code, out code.Guesses);
+        var key = Key.Of(code, code.GuessPlan);
         if (Methods.TryGetValue(key, out Forms? known))
         {
             Give(code, known);
@@ -181,6 +186,7 @@ internal static class CodeCache
             return;
         }
 
+        analysis.Guesses = code.GuessPlan;
         if (!background)
         {
             Compile(code, analysis, key, background: false);
@@ -246,10 +252,10 @@ internal static class CodeCache
             _hash = hash.ToHashCode();
         }
 
-        internal static Key Of(FunctionCode code)
+        internal static Key Of(FunctionCode code, GuessPlan guesses)
         {
             // The key is kept, so it is made at its exact length.
-            int length = 5 + (code.Ops.Length * 2);
+            int length = 5 + (code.Ops.Length * 2) + (guesses.Count * 2);
             for (int pc = 0; pc < code.Ops.Length; pc++)
             {
                 length += code.Ops[pc].Op is Op.PushConst or Op.FAddConst ? 2 : 0;
@@ -258,7 +264,7 @@ internal static class CodeCache
 
             var words = new long[length];
             words[0] = code.NumLocals;
-            words[1] = code.StackSize;
+            words[1] = (uint)code.StackSize | ((long)code.Ops.Length << 32);
             words[2] = (long)code.Kind;
             words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0) | (code.Strict ? 4 : 0);
             words[4] = code.Length;
@@ -291,6 +297,8 @@ internal static class CodeCache
                 }
             }
 
+            // After the bytecode, whose length is in the key: a guess never reads as an instruction.
+            guesses.AddTo(words.AsSpan(i));
             return new Key(words);
         }
 

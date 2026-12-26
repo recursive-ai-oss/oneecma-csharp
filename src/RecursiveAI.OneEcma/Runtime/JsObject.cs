@@ -1168,29 +1168,7 @@ public class JsObject
             return false;
         }
 
-        Shape sh = Shape;
-        if (sh.IsDictionary)
-        {
-            for (int i = 0; i < sh.Count; i++)
-            {
-                if (!sh.IsDeleted(i) && sh.KeyAt(i).Ref is string && (sh.FlagsOfSlot(i) & PropFlags.Enumerable) != 0)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        for (Shape? c = sh; c is not null && c.Parent is not null; c = c.Parent)
-        {
-            if (c.Key.Ref is string && (c.Flags & PropFlags.Enumerable) != 0)
-            {
-                return false;
-            }
-        }
-
-        return true;
+        return Shape.HasNoEnumerableStringKeys;
     }
 
     /// <summary>OrdinaryDelete (10.1.10.1).</summary>

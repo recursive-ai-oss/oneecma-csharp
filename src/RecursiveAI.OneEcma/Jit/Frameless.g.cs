@@ -15,17 +15,19 @@ internal delegate JsValue FreeCode9(Agent ag, ScriptFunction fn, JsValue self, J
 internal delegate JsValue FreeCode10(Agent ag, ScriptFunction fn, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9);
 internal delegate JsValue FreeCode11(Agent ag, ScriptFunction fn, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10);
 internal delegate JsValue FreeCode12(Agent ag, ScriptFunction fn, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10, JsValue a11);
+internal delegate JsValue FreeCodeV(Agent ag, ScriptFunction fn, JsValue self, ReadOnlySpan<JsValue> args);
 
 internal static partial class Vm
 {
     internal static partial class Jit
     {
-        /// <summary>The delegate type of a frameless function by its number of parameters.</summary>
-        internal static readonly Type[] FreeTypes = [typeof(FreeCode0), typeof(FreeCode1), typeof(FreeCode2), typeof(FreeCode3), typeof(FreeCode4), typeof(FreeCode5), typeof(FreeCode6), typeof(FreeCode7), typeof(FreeCode8), typeof(FreeCode9), typeof(FreeCode10), typeof(FreeCode11), typeof(FreeCode12)];
+        /// <summary>The delegate type of a frameless function by its number of parameters; the last is that of one that reads <c>arguments</c>.</summary>
+        internal static readonly Type[] FreeTypes = [typeof(FreeCode0), typeof(FreeCode1), typeof(FreeCode2), typeof(FreeCode3), typeof(FreeCode4), typeof(FreeCode5), typeof(FreeCode6), typeof(FreeCode7), typeof(FreeCode8), typeof(FreeCode9), typeof(FreeCode10), typeof(FreeCode11), typeof(FreeCode12), typeof(FreeCodeV)];
 
         /// <summary>Calls the frameless form of <paramref name="sf"/> with any number of arguments: missing ones are undefined, extra ones dropped.</summary>
         internal static JsValue FreeAdapted(Agent ag, ScriptFunction sf, JsValue self, ReadOnlySpan<JsValue> a) => sf.Code.Free switch
         {
+            FreeCodeV c => c(ag, sf, self, a),
             FreeCode0 c => FreeAdapted0(c, ag, sf, self, a),
             FreeCode1 c => FreeAdapted1(c, ag, sf, self, a),
             FreeCode2 c => FreeAdapted2(c, ag, sf, self, a),
@@ -119,6 +121,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall0(Agent ag, Frame f, int bs, JsValue fv, JsValue self)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan0(ag, code, sf, self);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -133,7 +141,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall0(Agent ag, JsValue fv, JsValue self) => FreeCall(ag, fv, self, []);
+        private static JsValue FreeSpan0(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self) => code(ag, sf, self, []);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall0(Agent ag, JsValue fv, JsValue self)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan0(ag, code, sf, self);
+            }
+
+            return FreeCall(ag, fv, self, []);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew0(Agent ag, JsValue cv) => FreeNew(ag, cv, []);
@@ -163,6 +182,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall1(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan1(ag, code, sf, self, a0);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -179,7 +204,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall1(Agent ag, JsValue fv, JsValue self, JsValue a0) => FreeCall(ag, fv, self, [a0]);
+        private static JsValue FreeSpan1(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0) => code(ag, sf, self, [a0]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall1(Agent ag, JsValue fv, JsValue self, JsValue a0)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan1(ag, code, sf, self, a0);
+            }
+
+            return FreeCall(ag, fv, self, [a0]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew1(Agent ag, JsValue cv, JsValue a0) => FreeNew(ag, cv, [a0]);
@@ -209,6 +245,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall2(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan2(ag, code, sf, self, a0, a1);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -227,7 +269,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall2(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1) => FreeCall(ag, fv, self, [a0, a1]);
+        private static JsValue FreeSpan2(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1) => code(ag, sf, self, [a0, a1]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall2(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan2(ag, code, sf, self, a0, a1);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew2(Agent ag, JsValue cv, JsValue a0, JsValue a1) => FreeNew(ag, cv, [a0, a1]);
@@ -257,6 +310,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall3(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan3(ag, code, sf, self, a0, a1, a2);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -277,7 +336,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall3(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2) => FreeCall(ag, fv, self, [a0, a1, a2]);
+        private static JsValue FreeSpan3(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2) => code(ag, sf, self, [a0, a1, a2]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall3(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan3(ag, code, sf, self, a0, a1, a2);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew3(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2) => FreeNew(ag, cv, [a0, a1, a2]);
@@ -307,6 +377,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall4(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan4(ag, code, sf, self, a0, a1, a2, a3);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -329,7 +405,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall4(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3) => FreeCall(ag, fv, self, [a0, a1, a2, a3]);
+        private static JsValue FreeSpan4(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3) => code(ag, sf, self, [a0, a1, a2, a3]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall4(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan4(ag, code, sf, self, a0, a1, a2, a3);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew4(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3) => FreeNew(ag, cv, [a0, a1, a2, a3]);
@@ -359,6 +446,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall5(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan5(ag, code, sf, self, a0, a1, a2, a3, a4);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -383,7 +476,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall5(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4]);
+        private static JsValue FreeSpan5(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4) => code(ag, sf, self, [a0, a1, a2, a3, a4]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall5(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan5(ag, code, sf, self, a0, a1, a2, a3, a4);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew5(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4) => FreeNew(ag, cv, [a0, a1, a2, a3, a4]);
@@ -413,6 +517,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall6(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan6(ag, code, sf, self, a0, a1, a2, a3, a4, a5);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -439,7 +549,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall6(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5]);
+        private static JsValue FreeSpan6(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall6(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan6(ag, code, sf, self, a0, a1, a2, a3, a4, a5);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew6(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5]);
@@ -469,6 +590,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall7(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan7(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -497,7 +624,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall7(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6]);
+        private static JsValue FreeSpan7(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5, a6]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall7(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan7(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew7(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5, a6]);
@@ -527,6 +665,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall8(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan8(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -557,7 +701,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall8(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7]);
+        private static JsValue FreeSpan8(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5, a6, a7]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall8(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan8(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew8(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5, a6, a7]);
@@ -587,6 +742,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall9(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan9(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -619,7 +780,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall9(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8]);
+        private static JsValue FreeSpan9(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall9(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan9(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew9(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5, a6, a7, a8]);
@@ -649,6 +821,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall10(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan10(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -683,7 +861,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall10(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9]);
+        private static JsValue FreeSpan10(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall10(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan10(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew10(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9]);
@@ -713,6 +902,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall11(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan11(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -749,7 +944,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall11(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10]);
+        private static JsValue FreeSpan11(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall11(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan11(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew11(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10]);
@@ -779,6 +985,12 @@ internal static partial class Vm
 
         internal static JsValue FramedCall12(Agent ag, Frame f, int bs, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10, JsValue a11)
         {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                f.Sp = bs;
+                return FreeSpan12(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+            }
+
             JsValue[] st = f.Stack;
             Store(st, bs + 0, fv);
             Store(st, bs + 1, self);
@@ -817,7 +1029,18 @@ internal static partial class Vm
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static JsValue FreeCall12(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10, JsValue a11) => FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11]);
+        private static JsValue FreeSpan12(Agent ag, FreeCodeV code, ScriptFunction sf, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10, JsValue a11) => code(ag, sf, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11]);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static JsValue FreeCall12(Agent ag, JsValue fv, JsValue self, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10, JsValue a11)
+        {
+            if (fv.Ref is ScriptFunction sf && sf.Code.Free is FreeCodeV code && ReferenceEquals(sf.Realm, ag.Realm))
+            {
+                return FreeSpan12(ag, code, sf, self, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11);
+            }
+
+            return FreeCall(ag, fv, self, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11]);
+        }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static JsValue FreeNew12(Agent ag, JsValue cv, JsValue a0, JsValue a1, JsValue a2, JsValue a3, JsValue a4, JsValue a5, JsValue a6, JsValue a7, JsValue a8, JsValue a9, JsValue a10, JsValue a11) => FreeNew(ag, cv, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11]);

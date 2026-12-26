@@ -5,8 +5,8 @@ namespace RecursiveAI.OneEcma;
 
 // SCRIPT CALLS WITHOUT A HEAP FRAME.
 //
-// A function that compiles and that uses nothing which needs a Frame (Analysis.FreeArity: no shared instruction but for-in and delete, at
-// most 12 parameters) is translated a second time once it has gone on being called (CodeCache: compiling in two steps), to
+// A function that compiles and that uses nothing which needs a Frame (Analysis.FreeArity: no shared instruction but for-in, delete and
+// the reads of `arguments`, at most 12 parameters) is translated a second time once it has gone on being called (CodeCache: compiling in two steps), to
 //
 //     JsValue js_name(object unused, Agent ag, ScriptFunction fn, JsValue self, JsValue a0, ... JsValue aN-1)      FreeCodeN
 //
@@ -15,6 +15,17 @@ namespace RecursiveAI.OneEcma;
 // and position, one object per depth, made once and used again, in Agent.Acts at the index CallDepth. A Frame remembers the depth it
 // runs at (Frame.Depth), so a walk of the activations finds the frameless ones between two frames: Agent.CaptureFrames,
 // ScriptFunction.LegacyCaller, Agent.Here. Agent.Frame stays the innermost activation that has a frame.
+//
+// A function that does nothing with `arguments` but read its length and elements, and writes none of its parameters, takes them as a span,
+// however many the call passes:
+//
+//     JsValue js_name(object unused, Agent ag, ScriptFunction fn, JsValue self, ReadOnlySpan<JsValue> args)                 FreeCodeV
+//
+// The caller puts them in a span on its .NET stack (FreeSpanN), or passes the part of the array that has them already; they stay as they
+// are until the call returns, so an element is a read from the span. In a sloppy function an element is the parameter while there is
+// one for it: such a read goes to the parameter's slot, which a closure may have written. The object itself is made only when a read needs
+// one (an index out of range, a key that is no number) and is then kept in the record (Act.Arguments) for the reads that follow, as
+// Frame.ArgsObject is. A frame made on the way out gets the arguments and that object (FreeExitSpan, FreeNoRoomSpan).
 //
 // The calls, by who calls whom:
 //
@@ -66,6 +77,9 @@ internal sealed class Act
     internal readonly int Depth;
 
     internal Act(int depth) => Depth = depth;
+
+    /// <summary>The arguments object of a call that reads its arguments from a span, once a read has needed one; reset by <see cref="Vm.Jit.FreeArguments"/>.</summary>
+    internal JsArguments? Arguments;
 
     /// <summary>The built-in that made this call, with its receiver, as <see cref="Frame.NativeCaller"/>; null for a call from script.</summary>
     internal NativeFunction? NativeCaller;
@@ -123,6 +137,7 @@ internal sealed partial class Agent
         {
             Acts[i].Func = null;
             Acts[i].This = default;
+            Acts[i].Arguments = null;
         }
     }
 
@@ -486,6 +501,21 @@ internal static partial class Vm
             return own;
         }
 
+        /// <summary><see cref="FreeNoRoom"/> for a function that takes its arguments as a span: the frame gets them all.</summary>
+        internal static void FreeNoRoomSpan(Agent ag, ScriptFunction fn, JsValue self, ReadOnlySpan<JsValue> args) =>
+            args.CopyTo(FreeNoRoom(ag, fn, self, args.Length));
+
+        /// <summary>
+        /// What <see cref="FreeExit"/> leaves out for such a function: the arguments, the object made of them if there is one, and the
+        /// environment of the parameters they are mapped to (null when they are not).
+        /// </summary>
+        internal static void FreeExitSpan(Agent ag, Act act, ReadOnlySpan<JsValue> args, Env? parameters)
+        {
+            args.CopyTo(FreeExitArgs(ag, args.Length));
+            ag.Orphan!.ArgsObject = act.Arguments;
+            ag.Orphan.ArgsEnv = parameters;
+        }
+
         private static Frame FreeFrame(ScriptFunction fn, JsValue self)
         {
             Frame f = Frame.Take(fn.Code, fn.Realm);
@@ -593,7 +623,8 @@ internal static partial class Vm
 
         // ---- the call site ----
 
-        private static JsValue At(ReadOnlySpan<JsValue> a, int i) => i < a.Length ? a[i] : default;
+        [MethodImpl(Inline)]
+        private static JsValue At(ReadOnlySpan<JsValue> a, int i) => (uint)i < (uint)a.Length ? a[i] : default;
 
         /// <summary>A call from frameless code that its site did not make directly.</summary>
         private static JsValue FreeCall(Agent ag, JsValue fv, JsValue self, ReadOnlySpan<JsValue> args)
@@ -832,6 +863,86 @@ internal static partial class Vm
         internal static JsValue FreeDeleteElem(JsValue o, JsValue k, int strict) => o.IsNullish
             ? throw Errors.Type("Cannot convert undefined or null to object")
             : JsValue.FromBoolean(DeleteMember(o, Ops.ToPropertyKey(k), strict != 0));
+
+        // ---- arguments read from a span ----
+        // The operand is the marker Op.LazyArguments leaves, except where a function declared in a block has taken the name (B.3.2): hence
+        // the test of it. The way with the object sets the position itself, so that the reads that need none do not.
+
+        /// <summary><see cref="Op.LazyArguments"/>: bills what <see cref="LazyArguments"/> does, and the call has no object yet.</summary>
+        internal static JsValue FreeArguments(Agent ag, Act act, ReadOnlySpan<JsValue> args, Env? env, int mapped)
+        {
+            if (act.Arguments is not null)
+            {
+                act.Arguments = null;
+            }
+
+            ag.Alloc(ArgumentsBytes(args.Length, mapped != 0));
+            if (mapped != 0)
+            {
+                env?.ChargeAsCaptured();
+            }
+
+            return JsValue.LazyArguments;
+        }
+
+        [MethodImpl(Inline)]
+        internal static JsValue FreeArgumentsLength(JsValue value, ReadOnlySpan<JsValue> args, Act act, int pc) =>
+            value.IsLazyArguments && act.Arguments is null ? JsValue.FromNumber(args.Length) : FreeArgumentsLengthSlow(value, act, pc);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue FreeArgumentsLengthSlow(JsValue value, Act act, int pc)
+        {
+            act.Pc = pc;
+            return Ops.GetV(value.IsLazyArguments ? JsValue.FromObject(act.Arguments!) : value, new PropertyKey("length"));
+        }
+
+        /// <summary><see cref="Op.ArgsElem"/> with a number for the key, in a function whose arguments are not mapped.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue FreeArgumentAt(JsValue value, double k, ReadOnlySpan<JsValue> args, Act act, int pc)
+        {
+            int i = double.ConvertToIntegerNative<int>(k);
+            return (uint)i < (uint)args.Length && i == k && value.IsLazyArguments && act.Arguments is null
+                ? args[i]
+                : FreeArgumentSlow(value, JsValue.FromNumber(k), args, act, null, pc);
+        }
+
+        [MethodImpl(Inline)]
+        internal static JsValue FreeArgument(JsValue value, JsValue k, ReadOnlySpan<JsValue> args, Act act, int pc) =>
+            k.IsNumber ? FreeArgumentAt(value, k.Num, args, act, pc) : FreeArgumentSlow(value, k, args, act, null, pc);
+
+        /// <summary>
+        /// Every other read, and every one where the arguments are mapped to <paramref name="parameters"/>: <see cref="ArgumentsElement"/>
+        /// without a frame.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue FreeArgumentSlow(JsValue value, JsValue k, ReadOnlySpan<JsValue> args, Act act, Env? parameters, int pc)
+        {
+            act.Pc = pc;
+            if (value.IsLazyArguments)
+            {
+                int[]? map = act.Func!.Code.LazyArgumentsMap;
+                if (act.Arguments is null)
+                {
+                    if (k.IsNumber)
+                    {
+                        double d = k.Num;
+                        if (d >= 0 && d < args.Length && d == (int)d)
+                        {
+                            int i = (int)d;
+                            return map is not null && i < map.Length && map[i] >= 0 ? parameters!.Slots[map[i]] : args[i];
+                        }
+                    }
+
+                    // As in MaterializeArguments: a mapped object outlives the call with the environment it reads its elements from.
+                    parameters?.MarkCaptured();
+                    act.Arguments = NewArguments(act.Func, args, map, parameters);
+                }
+
+                value = JsValue.FromObject(act.Arguments);
+            }
+
+            return Vm.GetElem(value, k);
+        }
 
         // ---- throwing ----
 

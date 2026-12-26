@@ -141,6 +141,13 @@ internal static partial class Builtins
     /// <summary>TrimString (22.1.3.32.1): where=0 both, 1 start, 2 end.</summary>
     private static string TrimString(string s, int where)
     {
+        Cost(s.Length);
+        return TrimmedString(s, where);
+    }
+
+    /// <summary>The work of <see cref="TrimString"/>, already charged.</summary>
+    private static string TrimmedString(string s, int where)
+    {
         int a = 0;
         int b = s.Length;
         if (where != 2)
@@ -159,7 +166,6 @@ internal static partial class Builtins
             }
         }
 
-        Cost(s.Length);
         return a == 0 && b == s.Length ? s : s.Substring(a, b - a);
     }
 
@@ -231,7 +237,7 @@ internal static partial class Builtins
             }
 
             return JsValue.FromObject(new JsStringObject(Ops.GetPrototypeFromConstructor(nt, x => x.StringPrototype), s));
-        }, proto);
+        }, proto, known: KnownBuiltin.StringConstructor);
 
         // ---- constructor properties ----
         r.Method(ctor, "fromCharCode", 1, (t, a, nt) =>
@@ -321,7 +327,7 @@ internal static partial class Builtins
             double p = Ops.ToIntegerOrInfinity(A(a, 0));
             return Ops.Str(p >= 0 && p < s.Length ? Ops.CharStr(s[(int)p]) : string.Empty);
         });
-        r.Method(proto, "charCodeAt", 1, CharCodeAt);
+        r.Method(proto, "charCodeAt", 1, CharCodeAt, KnownBuiltin.CharCodeAt);
         r.Method(proto, "codePointAt", 1, (t, a, nt) =>
         {
             string s = ThisStr(t, "codePointAt");
@@ -386,7 +392,7 @@ internal static partial class Builtins
             int pos = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
             Cost(s.Length);
             return Ops.Bool(s.AsSpan(pos).IndexOf(search.AsSpan(), StringComparison.Ordinal) >= 0);
-        });
+        }, KnownBuiltin.StringIncludes);
         r.Method(proto, "indexOf", 1, (t, a, nt) =>
         {
             string s = ThisStr(t, "indexOf");
@@ -395,7 +401,7 @@ internal static partial class Builtins
             Cost(s.Length);
             int i = s.AsSpan(pos).IndexOf(search.AsSpan(), StringComparison.Ordinal);
             return Ops.Num(i < 0 ? -1 : i + pos);
-        });
+        }, KnownBuiltin.StringIndexOf);
         r.Method(proto, "isWellFormed", 0, (t, a, nt) =>
         {
             string s = ThisStr(t, "isWellFormed");
@@ -504,7 +510,7 @@ internal static partial class Builtins
             int start = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
             Cost(search.Length);
             return Ops.Bool(start + search.Length <= s.Length && string.CompareOrdinal(s, start, search, 0, search.Length) == 0);
-        });
+        }, KnownBuiltin.StringStartsWith);
         r.Method(proto, "substring", 2, (t, a, nt) =>
         {
             string s = ThisStr(t, "substring");
@@ -575,7 +581,7 @@ internal static partial class Builtins
 
             return Ops.Str(new string(chars));
         });
-        r.Method(proto, "trim", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trim"), 0)));
+        r.Method(proto, "trim", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trim"), 0)), KnownBuiltin.Trim);
         NativeFunction trimStart = r.MethodNow(proto, "trimStart", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimStart"), 1)));
         NativeFunction trimEnd = r.MethodNow(proto, "trimEnd", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimEnd"), 2)));
         // B.2.2.15 and B.2.2.16: the aliases are the same function objects.

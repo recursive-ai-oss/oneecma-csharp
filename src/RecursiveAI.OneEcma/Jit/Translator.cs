@@ -35,8 +35,11 @@ internal sealed partial class Translator
     private readonly Analysis _a;
 
     // The frameless form (Frameless.cs): argument 2 is the function and not the frame, 3 is `this`, 4 and up are the parameters.
+    // When it reads `arguments`, 4 is a span of them instead, and the environment they are mapped to is kept when they are (sloppy functions).
     private readonly bool _free;
     private readonly int _arity;
+    private readonly bool _span;
+    private LocalBuilder? _mapped;
 
     // The form with a frame that takes the plain one's place (CodeCache): its call sites test for a frameless callee and call it.
     private readonly bool _direct;
@@ -57,7 +60,7 @@ internal sealed partial class Translator
     private readonly Dictionary<int, LocalBuilder> _tryEnvs = [];
 
     // The ways out at a call, one for all calls with the same operands below them and the same handlers in place: the interpreter goes on in a frame.
-    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try)> _ways = [];
+    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks)> _ways = [];
     private readonly Emitter _il;
 
     // The instructions this method holds, [_from, _to): all of them, or one range of a function made of several methods (SplitCode).
@@ -116,6 +119,7 @@ internal sealed partial class Translator
     {
         _record = record;
         _arity = arity;
+        _span = free && arity == Analysis.SpanArity;
         _direct = direct;
         _code = code;
         _a = a;
@@ -153,6 +157,7 @@ internal sealed partial class Translator
         }
 
         _exit = il.DefineLabel();
+        FindWalks();
         _free = free;
         if (free)
         {
@@ -249,9 +254,15 @@ internal sealed partial class Translator
             return null;
         }
 
-        var args = new Type[4 + arity];
+        bool span = arity == Analysis.SpanArity;
+        var args = new Type[span ? 5 : 4 + arity];
         Array.Fill(args, typeof(JsValue));
         (args[0], args[1], args[2]) = (typeof(object), typeof(Agent), typeof(ScriptFunction));
+        if (span)
+        {
+            args[4] = typeof(ReadOnlySpan<JsValue>);
+        }
+
         string name = "js:" + code.Name + "~frameless";
         Profiling.UniqueName(ref name);
         var method = new DynamicMethod(name, typeof(JsValue), args, typeof(Translator).Module, skipVisibility: true);
@@ -328,10 +339,19 @@ internal sealed partial class Translator
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldarg_2);
         _il.Emit(OpCodes.Ldarg_3);
-        Int(_arity);
-        Call(nameof(Vm.Jit.FreeNoRoom));
-        _il.Emit(OpCodes.Stloc, _st);
-        StoreArguments();
+        if (_span)
+        {
+            Span();
+            Call(nameof(Vm.Jit.FreeNoRoomSpan));
+        }
+        else
+        {
+            Int(_arity);
+            Call(nameof(Vm.Jit.FreeNoRoom));
+            _il.Emit(OpCodes.Stloc, _st);
+            StoreArguments();
+        }
+
         Call(nameof(Vm.Jit.Exit));
         _il.Emit(OpCodes.Ret);
         if (_ways.Count > 0)
@@ -382,6 +402,8 @@ internal sealed partial class Translator
 
         ColdArms(cold, null, null, null);
     }
+
+    private void Span() => _il.Emit(OpCodes.Ldarg_S, (byte)4);
 
     /// <summary>Writes the parameters to the array in <see cref="_st"/>.</summary>
     private void StoreArguments()
@@ -456,14 +478,25 @@ internal sealed partial class Translator
             key += ' ' + string.Concat(live.Select(l => l ? '1' : '0'));
         }
 
+        // The interpreter has the engine's walk as the operand of a for-in, where this method may have the object: this way out makes it.
+        List<int>? walks = null;
+        foreach (Analysis.Walk walk in _walks)
+        {
+            if (walk.Depth < below && walk.Open[pc])
+            {
+                (walks ??= []).Add(walk.Depth);
+                key += " walk " + walk.Depth.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
         if (_try >= 0)
         {
             key += " try " + _try.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try) way))
+        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks) way))
         {
-            _ways[key] = way = (_il.DefineLabel(), kept, live, _try);
+            _ways[key] = way = (_il.DefineLabel(), kept, live, _try, walks);
         }
 
         // The way stores them (Ways).
@@ -507,7 +540,7 @@ internal sealed partial class Translator
     {
         bool sharesThis = _free && SharesThis();
         bool shared = !_free;
-        foreach ((Label label, Kind[] stack, bool[]? live, int handler) in _ways.Values)
+        foreach ((Label label, Kind[] stack, bool[]? live, int handler, List<int>? walks) in _ways.Values)
         {
             _il.MarkLabel(label);
             if (_free)
@@ -521,6 +554,11 @@ internal sealed partial class Translator
                 Call(nameof(Vm.Jit.FreeExit));
                 _il.Emit(OpCodes.Stloc, _st);
                 Handlers(handler);
+            }
+
+            foreach (int depth in walks ?? [])
+            {
+                HandOverWalk(depth);
             }
 
             StoreOperandsCold(stack, stack.Length);
@@ -778,8 +816,71 @@ internal sealed partial class Translator
                 StoreValue(d - 2);
                 return true;
             case Op.LoadArg:
-                _il.Emit(OpCodes.Ldarg_S, (byte)(4 + ins.A));
+                if (_span)
+                {
+                    Span();
+                    Int(ins.A);
+                    Call("At");
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldarg_S, (byte)(4 + ins.A));
+                }
+
                 StoreValue(d);
+                return true;
+            case Op.LazyArguments:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldloc, _act);
+                Span();
+                _il.Emit(OpCodes.Ldloc, _env);
+                Int(ins.A);
+                Call(nameof(Vm.Jit.FreeArguments));
+                StoreValue(d);
+                if (ins.A == 1)
+                {
+                    _mapped = _il.DeclareLocal(typeof(Env));
+                    _il.Emit(OpCodes.Ldloc, _env);
+                    _il.Emit(OpCodes.Stloc, _mapped);
+                }
+
+                return true;
+            case Op.ArgsLength:
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
+                Span();
+                _il.Emit(OpCodes.Ldloc, _act);
+                Int(pc);
+                Call(nameof(Vm.Jit.FreeArgumentsLength));
+                StoreValue(d - 1);
+                return true;
+            case Op.ArgsElem:
+                bool number = _mapped is null && s[d - 1] == Kind.Number;
+                if (!number)
+                {
+                    Ready(s, 1);
+                }
+
+                _il.Emit(OpCodes.Ldloc, ValueAt(d - 2));
+                if (number)
+                {
+                    LoadNumber(d - 1);
+                }
+                else
+                {
+                    LoadValue(d - 1, s[d - 1]);
+                }
+
+                Span();
+                _il.Emit(OpCodes.Ldloc, _act);
+                if (_mapped is not null)
+                {
+                    _il.Emit(OpCodes.Ldloc, _mapped);
+                }
+
+                Int(pc);
+                Call(_mapped is not null ? nameof(Vm.Jit.FreeArgumentSlow) : number ? nameof(Vm.Jit.FreeArgumentAt) : nameof(Vm.Jit.FreeArgument));
+                StoreValue(d - 2);
                 return true;
             case Op.LoadThis:
                 if (_code.Kind == FunctionKind.Arrow)
@@ -1009,7 +1110,15 @@ internal sealed partial class Translator
 
     private void Out()
     {
-        if (_free && ReadsArgumentsLate())
+        if (_span)
+        {
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Ldloc, _act);
+            Span();
+            LocalOrNull(_mapped);
+            Call(nameof(Vm.Jit.FreeExitSpan));
+        }
+        else if (_free && ReadsArgumentsLate())
         {
             _il.Emit(OpCodes.Ldarg_1);
             Int(_arity);
@@ -2275,6 +2384,20 @@ internal sealed partial class Translator
             return Cases(cases, s);
         }
 
+        if (op is Op.ForInStart or Op.ForInNext && WalkAt(pc, s) is { } walk)
+        {
+            if (op == Op.ForInStart)
+            {
+                StartWalk(pc, walk, s);
+            }
+            else
+            {
+                NextKey(pc, walk, s);
+            }
+
+            return Fall(pc, pc + 1);
+        }
+
         if (_free && FreeInstruction(pc, ins, s))
         {
             return Analysis.Leaves(op) || op is Op.Return or Op.ReturnUndef or Op.TryLeave ? pc : Fall(pc, pc + 1);
@@ -2666,25 +2789,6 @@ internal sealed partial class Translator
                 Int(ins.B);
                 Call(nameof(Vm.Jit.CheckDestructure));
                 break;
-            case Op.ForInNext:
-                // Both ways on expect every operand as an arbitrary value.
-                for (int i = 0; i < d; i++)
-                {
-                    if (s[i] == Kind.Number)
-                    {
-                        BoxOperand(i);
-                    }
-                }
-
-                Position(pc);
-                _il.Emit(OpCodes.Ldarg_1);
-                _il.Emit(OpCodes.Ldloc, ValueAt(d - 1));
-                Call(nameof(Vm.Jit.ForInNext));
-                StoreValue(d);
-                Label more = IfNotExit(ValueAt(d));
-                _il.Emit(OpCodes.Br, To(ins.A));
-                _il.MarkLabel(more);
-                break;
             case Op.ArrayPush:
                 Position(pc);
                 Ready(s, 2);
@@ -2821,7 +2925,18 @@ internal sealed partial class Translator
                 Branch(true, s[..(d - 2)], ins.A);
                 break;
             case Op.TryEnter:
-                // What is below the handler stays as it is for as long as the handler is in place, and must be in the frame for it.
+                // What is below the handler stays as it is for as long as the handler is in place, and must be in the frame for it: a for-in
+                // around the handler goes on with the engine's walk from here.
+                foreach (Analysis.Walk around in _walks)
+                {
+                    if (around.Open[pc] && around.Depth < d - ins.B)
+                    {
+                        HandOverWalk(around.Depth);
+                        _il.Emit(OpCodes.Ldnull);
+                        _il.Emit(OpCodes.Stloc, WalkLocals(around.Depth).Keys);
+                    }
+                }
+
                 Spill(s, 0, d - ins.B);
                 _il.Emit(OpCodes.Ldarg_2);
                 Int(ins.A);

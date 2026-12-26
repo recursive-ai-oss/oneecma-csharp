@@ -67,7 +67,7 @@ internal static partial class Builtins
             JsObject o = ReflectTarget(A(a, 0), "get");
             PropertyKey key = Ops.ToPropertyKey(A(a, 1));
             return o.Get(key, a.Length > 2 ? a[2] : A(a, 0));
-        });
+        }, KnownBuiltin.ReflectGet);
 
         r.Method(reflect, "getOwnPropertyDescriptor", 2, (t, a, nt) =>
         {

@@ -42,6 +42,44 @@ internal sealed class ForInState
     }
 
     /// <summary>
+    /// The walk that compiled code has begun over the keys of a plain object's shape (Jit/ForInKeys.cs) and gives up before key
+    /// <paramref name="pos"/>, in the state this class would have there: the object lost that shape, the prototypes are to be walked, or the
+    /// interpreter goes on with the loop.
+    /// </summary>
+    internal static ForInState Resume(Agent ag, JsObject o, string[] plain, Shape shape, int pos)
+    {
+        ForInState state = ag.SpareForIn ?? new ForInState();
+        ag.SpareForIn = null;
+        state._current = o;
+        state._links = 0;
+        state._plain = plain;
+        state._shape = shape;
+        state._pos = pos;
+        return state;
+    }
+
+    /// <summary>
+    /// Whether a walk that yielded all keys of <paramref name="o"/> is at its end: no prototype has an enumerable key (see <see cref="Next"/>).
+    /// When the answer is no nothing has been charged, and no script has run.
+    /// </summary>
+    internal static bool NothingAbove(JsObject o)
+    {
+        int links = 0;
+        for (JsObject? p = o.GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
+        {
+            links++;
+            if (!p.HasNoEnumerableStringKeys())
+            {
+                return false;
+            }
+        }
+
+        Agent.Links(links);
+        Shortcuts++;
+        return true;
+    }
+
+    /// <summary>
     /// Offers a walk that has run to its end to the next one. Only the loop's own stack slot refers to it, and the caller clears
     /// that; a loop left early keeps its walk until the collector takes it.
     /// </summary>

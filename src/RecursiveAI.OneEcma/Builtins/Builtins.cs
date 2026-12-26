@@ -245,7 +245,7 @@ internal static partial class Builtins
             return v.IsNullish ? JsValue.FromObject(r.NewObject()) : JsValue.FromObject(Ops.ToObject(v));
         }, proto);
 
-        r.Method(ctor, "getPrototypeOf", 1, (t, a, nt) => { JsObject? p = Ops.ToObject(A(a, 0)).GetPrototypeOf(); return p is null ? JsValue.Null : JsValue.FromObject(p); });
+        r.Method(ctor, "getPrototypeOf", 1, (t, a, nt) => { JsObject? p = Ops.ToObject(A(a, 0)).GetPrototypeOf(); return p is null ? JsValue.Null : JsValue.FromObject(p); }, KnownBuiltin.GetPrototypeOf);
         r.Method(ctor, "setPrototypeOf", 2, (t, a, nt) =>
         {
             JsValue o = Ops.RequireObjectCoercible(A(a, 0));
@@ -322,7 +322,7 @@ internal static partial class Builtins
         });
         r.Method(ctor, "getOwnPropertyNames", 1, (t, a, nt) => KeysArray(r, Ops.ToObject(A(a, 0)), false, true, 0));
         r.Method(ctor, "getOwnPropertySymbols", 1, (t, a, nt) => KeysArray(r, Ops.ToObject(A(a, 0)), true, false, 0));
-        r.Method(ctor, "keys", 1, (t, a, nt) => KeysArray(r, Ops.ToObject(A(a, 0)), false, true, 1, true));
+        r.Method(ctor, "keys", 1, (t, a, nt) => KeysArray(r, Ops.ToObject(A(a, 0)), false, true, 1, true), KnownBuiltin.Keys);
         r.Method(ctor, "values", 1, (t, a, nt) => KeysArray(r, Ops.ToObject(A(a, 0)), false, true, 2, true));
         r.Method(ctor, "entries", 1, (t, a, nt) => KeysArray(r, Ops.ToObject(A(a, 0)), false, true, 3, true));
         r.Method(ctor, "assign", 2, (t, a, nt) =>
@@ -357,7 +357,7 @@ internal static partial class Builtins
 
             return JsValue.FromObject(to);
         });
-        r.Method(ctor, "is", 2, (t, a, nt) => Ops.Bool(Ops.SameValue(A(a, 0), A(a, 1))));
+        r.Method(ctor, "is", 2, (t, a, nt) => Ops.Bool(Ops.SameValue(A(a, 0), A(a, 1))), KnownBuiltin.ObjectIs);
         r.Method(ctor, "preventExtensions", 1, (t, a, nt) =>
         {
             if (A(a, 0).Ref is JsObject o && !o.PreventExtensions())
@@ -367,7 +367,7 @@ internal static partial class Builtins
 
             return A(a, 0);
         });
-        r.Method(ctor, "isExtensible", 1, (t, a, nt) => Ops.Bool(A(a, 0).Ref is JsObject o && o.IsExtensibleOp()));
+        r.Method(ctor, "isExtensible", 1, (t, a, nt) => Ops.Bool(A(a, 0).Ref is JsObject o && o.IsExtensibleOp()), KnownBuiltin.IsExtensible);
         r.Method(ctor, "freeze", 1, (t, a, nt) => SetIntegrity(A(a, 0), true));
         r.Method(ctor, "seal", 1, (t, a, nt) => SetIntegrity(A(a, 0), false));
         r.Method(ctor, "isFrozen", 1, (t, a, nt) => Ops.Bool(TestIntegrity(A(a, 0), true)));
@@ -412,7 +412,7 @@ internal static partial class Builtins
         {
             PropertyKey k = Ops.ToPropertyKey(A(a, 0));
             return Ops.Bool(Ops.ToObject(t).HasOwnProperty(k));
-        });
+        }, KnownBuiltin.HasOwnProperty);
         r.Method(proto, "isPrototypeOf", 1, (t, a, nt) =>
         {
             if (A(a, 0).Ref is not JsObject v)
@@ -727,7 +727,7 @@ internal static partial class Builtins
             }
 
             return f.Call(A(a, 0), a.Length > 1 ? a[1..] : default);
-        });
+        }, KnownBuiltin.FunctionCall);
         r.Method(proto, "apply", 2, FunctionApply);
         r.Method(proto, "bind", 1, (t, a, nt) =>
         {

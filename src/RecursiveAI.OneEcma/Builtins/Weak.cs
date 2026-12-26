@@ -448,7 +448,7 @@ internal static partial class Builtins
         {
             JsWeakMap m = This(t, "WeakMap.prototype.get");
             return CanBeHeldWeakly(A(a, 0)) && m.Table.TryGetValue(A(a, 0).Ref!, out JsValue v) ? v : default;
-        });
+        }, KnownBuiltin.WeakMapGet);
         r.Method(proto, "set", 2, (t, a, nt) =>
         {
             JsWeakMap m = This(t, "WeakMap.prototype.set");
@@ -460,12 +460,12 @@ internal static partial class Builtins
             m.AskBeforeChange(JsMutationKind.AddEntry, A(a, 0));
             m.Table.Set(A(a, 0).Ref!, A(a, 1));
             return t;
-        });
+        }, KnownBuiltin.WeakMapSet);
         r.Method(proto, "has", 1, (t, a, nt) =>
         {
             JsWeakMap m = This(t, "WeakMap.prototype.has");
             return Ops.Bool(CanBeHeldWeakly(A(a, 0)) && m.Table.TryGetValue(A(a, 0).Ref!, out _));
-        });
+        }, KnownBuiltin.WeakMapHas);
 
         // 24.3.3.4 / 24.3.3.5 (ES2026 upsert)
         r.Method(proto, "getOrInsert", 2, (t, a, nt) =>

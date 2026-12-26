@@ -300,15 +300,15 @@ internal sealed partial class Realm
     /// Defines a built-in method. While an area is being built the function object is not made: it is created when the key is first found
     /// (see <see cref="MethodTable"/>). A caller that needs the function object itself uses <c>MethodNow</c>.
     /// </summary>
-    internal void Method(JsObject target, string name, int length, NativeFn fn)
+    internal void Method(JsObject target, string name, int length, NativeFn fn, KnownBuiltin known = KnownBuiltin.None)
     {
-        if (!MethodTable.TryAdd(this, target, new PropertyKey(name), name, length, fn, PropFlags.Hidden))
+        if (!MethodTable.TryAdd(this, target, new PropertyKey(name), name, length, fn, PropFlags.Hidden, known))
         {
-            MethodNow(target, name, length, fn);
+            MethodNow(target, name, length, fn, known);
         }
     }
 
-    /// <summary>Like <see cref="Method(JsObject, string, int, NativeFn)"/> for a name the area may already have defined: the new code takes the place of the old, and neither function object is created until a script finds it.</summary>
+    /// <summary>Like <see cref="Method(JsObject, string, int, NativeFn, KnownBuiltin)"/> for a name the area may already have defined: the new code takes the place of the old, and neither function object is created until a script finds it.</summary>
     internal void MethodReplacing(JsObject target, string name, int length, NativeFn fn)
     {
         if (!MethodTable.TryDefineOrReplace(this, target, name, length, fn))
@@ -317,9 +317,9 @@ internal sealed partial class Realm
         }
     }
 
-    internal NativeFunction MethodNow(JsObject target, string name, int length, NativeFn fn)
+    internal NativeFunction MethodNow(JsObject target, string name, int length, NativeFn fn, KnownBuiltin known = KnownBuiltin.None)
     {
-        var f = new NativeFunction(this, name, length, fn);
+        var f = new NativeFunction(this, name, length, fn, known: known);
         target.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden);
         return f;
     }
@@ -349,9 +349,9 @@ internal sealed partial class Realm
     internal static void Value(JsObject target, string name, JsValue v, PropFlags flags = PropFlags.Hidden) => target.DefineDirect(name, v, flags);
 
     /// <summary>Creates a constructor function with its prototype object and links them.</summary>
-    internal NativeFunction Ctor(string name, int length, NativeFn fn, JsObject prototype, JsObject? ctorProto = null)
+    internal NativeFunction Ctor(string name, int length, NativeFn fn, JsObject prototype, JsObject? ctorProto = null, KnownBuiltin known = KnownBuiltin.None)
     {
-        var f = new NativeFunction(this, name, length, fn, true, ctorProto);
+        var f = new NativeFunction(this, name, length, fn, true, ctorProto, known);
         f.DefineDirect("prototype", JsValue.FromObject(prototype), PropFlags.None);
         prototype.DefineDirect("constructor", JsValue.FromObject(f), PropFlags.Hidden);
         Global.DefineDirect(name, JsValue.FromObject(f), PropFlags.Hidden);

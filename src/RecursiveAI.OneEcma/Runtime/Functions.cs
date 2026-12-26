@@ -28,6 +28,42 @@ internal abstract class JsFunction : JsObject
     internal override bool IsCallable => true;
 }
 
+/// <summary>Built-ins that compiled code calls directly, by a form of their own (Builtins/ShortForms.cs), marked where they are defined.</summary>
+internal enum KnownBuiltin : byte
+{
+    None,
+    CharCodeAt,
+
+    /// <summary><c>Function.prototype.call</c>.</summary>
+    FunctionCall,
+
+    // From here on each has a method of its name in Builtins.ShortForms.
+    IsArray,
+    ObjectIs,
+    HasOwnProperty,
+    MapGet,
+    MapHas,
+    MapSet,
+    SetHas,
+    WeakMapGet,
+    WeakMapHas,
+    WeakMapSet,
+    StringIndexOf,
+    StringIncludes,
+    StringStartsWith,
+    StringConstructor,
+    Trim,
+    ArrayIndexOf,
+    ArrayIncludes,
+    ArrayPush,
+    ArrayConstructor,
+    GetPrototypeOf,
+    IsExtensible,
+    Keys,
+    ReflectGet,
+    Clz32,
+}
+
 /// <summary>A built-in function implemented in C#.</summary>
 internal sealed class NativeFunction : JsFunction
 {
@@ -35,17 +71,21 @@ internal sealed class NativeFunction : JsFunction
 
     /// <summary>The delegate behind the function, so the interpreter can recognise a few hot built-ins by reference.</summary>
     internal NativeFn Fn => _fn;
+
+    /// <summary>Set for the built-ins compiled code has a shorter way to call.</summary>
+    internal readonly KnownBuiltin Known;
     private readonly bool _ctor;
 
     /// <summary>The name the function was created with; Function.prototype.toString shows it even after the "name" property is redefined.</summary>
     internal readonly string InitialName;
 
-    internal NativeFunction(Realm realm, string name, int length, NativeFn fn, bool isConstructor = false, JsObject? proto = null)
+    internal NativeFunction(Realm realm, string name, int length, NativeFn fn, bool isConstructor = false, JsObject? proto = null, KnownBuiltin known = KnownBuiltin.None)
         : base(Realm.FunctionShape(proto ?? realm.FunctionPrototype, 0), realm)
     {
         _fn = fn;
         _ctor = isConstructor;
         InitialName = name;
+        Known = known;
         Slots[0] = JsValue.FromNumber(length);
         Slots[1] = JsValue.FromString(name);
     }
@@ -79,6 +119,17 @@ internal sealed class NativeFunction : JsFunction
         {
             a.Ascend();
         }
+    }
+
+    /// <summary>
+    /// The rest of a call from compiled code whose step and number are counted: the short form it went to (Builtins/ShortForms.cs) has
+    /// declined. No built-in is current there.
+    /// </summary>
+    internal JsValue CallCounted(Agent a, JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
+        // The ordinary call counts itself and looks at the alarm, which may have rung since the site did.
+        a.NativeCalls--;
+        return Call(a, thisValue, args);
     }
 
     /// <summary>Call for a caller that already holds the current agent (the interpreter loop), saving a thread-static read per native call.</summary>

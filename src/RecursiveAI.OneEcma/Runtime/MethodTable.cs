@@ -17,6 +17,8 @@ internal sealed class MethodTable : PendingContents
     /// <summary>Lookups that find a key on the object before it is finished. Sites cache ordinary shapes only, so a hot method call must not stay on the slow path.</summary>
     private const int HitsBeforeFinish = 64;
 
+    private const int KnownShift = 16;
+
     private readonly Realm _realm;
     private readonly JsObject _owner;
     private int _outstanding;
@@ -35,7 +37,7 @@ internal sealed class MethodTable : PendingContents
     /// Defines <paramref name="key"/> on <paramref name="target"/> as a built-in method created on first use. Returns false, defining
     /// nothing, when the object cannot hold deferred methods (it is not being built by an area, or its shape belongs to something else).
     /// </summary>
-    internal static bool TryAdd(Realm realm, JsObject target, PropertyKey key, string name, int length, NativeFn fn, PropFlags flags)
+    internal static bool TryAdd(Realm realm, JsObject target, PropertyKey key, string name, int length, NativeFn fn, PropFlags flags, KnownBuiltin known = KnownBuiltin.None)
     {
         if (!realm.Filling || !(key.Ref is string k ? ReferenceEquals(k, name) || k == name : key.Ref is JsSymbol sym && name == "[" + sym.Description + "]"))
         {
@@ -70,8 +72,8 @@ internal sealed class MethodTable : PendingContents
             Array.Resize(ref target.Slots, Math.Max(16, target.Slots.Length * 2));
         }
 
-        // The slot holds the code and the length until the function is made; the name is the key's.
-        target.Slots[slot] = new JsValue(fn, length);
+        // The slot holds the code and the length (with what NativeFunction.Known is to be above it) until the function is made; the name is the key's.
+        target.Slots[slot] = new JsValue(fn, length | ((int)known << KnownShift));
         table._outstanding++;
         return true;
     }
@@ -222,7 +224,7 @@ internal sealed class MethodTable : PendingContents
         JsValue spec = _owner.Slots[slot];
         _outstanding--;
         string name = shape.KeyAt(slot).Ref is string s ? s : "[" + ((JsSymbol)shape.KeyAt(slot).Ref!).Description + "]";
-        _owner.Slots[slot] = JsValue.FromObject(new NativeFunction(_realm, name, spec.Payload, (NativeFn)spec.Ref!));
+        _owner.Slots[slot] = JsValue.FromObject(new NativeFunction(_realm, name, spec.Payload & ((1 << KnownShift) - 1), (NativeFn)spec.Ref!, known: (KnownBuiltin)(spec.Payload >> KnownShift)));
     }
 
     /// <summary>Creates every outstanding function and restores the ordinary shape (when no key was deleted).</summary>

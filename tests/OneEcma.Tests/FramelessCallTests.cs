@@ -363,7 +363,7 @@ public sealed class FramelessCallTests
     // 259 or all 400. Runs that the stack ends are compared, by what a replay makes of them, in StackReplayTests.
     private const int ThreadBytes = 16 << 20;
 
-    internal static string Run(string source, EngineLimits limits, int compileAfter, bool tailCalls = false, int hotAfter = 0, bool counted = false)
+    internal static string Run(string source, EngineLimits limits, int compileAfter, bool tailCalls = false, int hotAfter = 0, bool counted = false, int threadBytes = ThreadBytes)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         string outcome = "";
@@ -380,11 +380,51 @@ public sealed class FramelessCallTests
                     failed = ExceptionDispatchInfo.Capture(e);
                 }
             },
-            ThreadBytes);
+            threadBytes);
         thread.Start();
         thread.Join();
         failed?.Throw();
         return outcome;
+    }
+
+    /// <summary>
+    /// Asserts that a run is the same interpreted and compiled, to the end and stopped by step and memory limits at <paramref name="parts"/>
+    /// places each, spread over the run, and by low call-depth limits: value or error, <c>err.stack</c> where the script reads it, billed
+    /// bytes, steps, recording, and both replays. Compiled code gets its further forms late, soon and at once.
+    /// </summary>
+    internal static void AssertSameAtEveryLimit(string source, int parts, int threadBytes = ThreadBytes)
+    {
+        const long Fuel = 100_000_000;
+        string whole = Run(source, new EngineLimits { Fuel = Fuel }, compileAfter: 0, counted: true, threadBytes: threadBytes);
+        Assert.StartsWith("value ", whole, StringComparison.Ordinal);
+        foreach ((int compile, int hot) in ((int, int)[])[(1, 0), (1, 1_000), (1, 2), (5, 7), (60, 1)])
+        {
+            Assert.Equal(whole, Run(source, new EngineLimits { Fuel = Fuel }, compile, hotAfter: hot, counted: true, threadBytes: threadBytes));
+        }
+
+        long Counted(string name) => long.Parse(whole.Split('\n').Last(l => l.StartsWith(name, StringComparison.Ordinal))[name.Length..], CultureInfo.InvariantCulture);
+        (long steps, long billed) = (Counted("steps "), Counted("billed "));
+        var limits = new List<Func<EngineLimits>>();
+        for (int i = 1; i <= parts; i++)
+        {
+            (long fuel, long bytes) = (Math.Max(1, steps * i / (parts + 1)), Math.Max(1, billed * i / (parts + 1)));
+            limits.Add(() => new EngineLimits { Fuel = fuel });
+            limits.Add(() => new EngineLimits { Fuel = Fuel, MaxAllocatedBytes = bytes });
+        }
+
+        foreach (int depth in (int[])[2, 3, 4, 5, 40])
+        {
+            limits.Add(() => new EngineLimits { Fuel = Fuel, MaxCallDepth = depth });
+        }
+
+        foreach (Func<EngineLimits> limit in limits)
+        {
+            string interpreted = Run(source, limit(), compileAfter: 0, counted: true, threadBytes: threadBytes);
+            foreach ((int compile, int hot) in ((int, int)[])[(1, 1), (5, 7)])
+            {
+                Assert.Equal(interpreted, Run(source, limit(), compile, hotAfter: hot, counted: true, threadBytes: threadBytes));
+            }
+        }
     }
 
     // Everything a host can see of the run, then of its replay without and with a trace. A replay must name the place the recording named.

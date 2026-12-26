@@ -62,7 +62,7 @@ internal static partial class Builtins
             r.Method(math, name, 1, fn);
         }
 
-        r.Method(math, "clz32", 1, (t, a, nt) => Ops.Num(BitOperations.LeadingZeroCount(Ops.ToUint32(A(a, 0)))));
+        r.Method(math, "clz32", 1, (t, a, nt) => Ops.Num(BitOperations.LeadingZeroCount(Ops.ToUint32(A(a, 0)))), KnownBuiltin.Clz32);
         r.Method(math, "atan2", 2, (t, a, nt) =>
         {
             double y = Ops.ToNumber(A(a, 0));

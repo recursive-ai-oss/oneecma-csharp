@@ -305,6 +305,9 @@ internal sealed class Rope
 
     internal int Length { get; }
 
+    /// <summary>The characters when they are in one string already, else null: <see cref="Flatten"/> would charge.</summary>
+    internal string? Flat => _flat;
+
     /// <summary>The first <paramref name="max"/> characters (all of them when the rope is shorter), read without flattening. Diagnostics use it so that showing a value never changes what the script is charged for or when its ropes flatten.</summary>
     internal string Head(int max)
     {

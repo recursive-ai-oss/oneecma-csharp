@@ -479,6 +479,20 @@ internal sealed class FunctionCode
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private PropCache NewCache(int index) => Caches[index] = new PropCache();
+
+    /// <summary>
+    /// For compiled code: what this engine had seen, at the sites that guess, when it asked for the compiled form (<see cref="Jit.GuessPlan"/>).
+    /// The method is shared by all engines that run the same bytecode with the same plan, so it names no shape or function itself: it reads
+    /// them here, at positions it knows. In another engine, which has seen other objects, the compares fail and the site goes the general way.
+    /// </summary>
+    internal Guess[] Guesses = [];
+
+    /// <summary>
+    /// The plan <see cref="Guesses"/> was filled by; null until a form is asked for, and never replaced afterwards: the forms this code has or
+    /// is still to get are made for it and hold its constants.
+    /// </summary>
+    internal Jit.GuessPlan? GuessPlan;
+
     internal string Name = "";
 
     /// <summary>For an anonymous function assigned to a member (<c>o.handler = function () {}</c>), the target's text, which stack traces show as V8 does; null otherwise.</summary>
@@ -1198,6 +1212,36 @@ internal sealed partial class Frame : ThisContext
         }
 
         return "Object";
+    }
+}
+
+/// <summary>
+/// One cell of <see cref="FunctionCode.Guesses"/>: the references compiled code compares with. Which of them a site uses is its
+/// <see cref="Jit.GuessKind"/>'s business. Written on the engine's own thread, and emptied when a realm is released: a null reference
+/// equals nothing a value can hold.
+/// </summary>
+internal struct Guess
+{
+    /// <summary>The shape of the receiver.</summary>
+    internal Shape? Shape;
+
+    /// <summary>The prototype a property is on, or a function a call goes to.</summary>
+    internal JsObject? Object;
+
+    /// <summary>The shape <see cref="Object"/> had.</summary>
+    internal Shape? ObjectShape;
+
+    /// <summary>A recorded walk of the prototype chain.</summary>
+    internal ChainHit? Walk;
+
+    /// <summary>The slot, for code that reads it here and does not have it as a constant.</summary>
+    internal int Slot;
+
+    internal void Forget()
+    {
+        Shape = ObjectShape = null;
+        Object = null;
+        Walk = null;
     }
 }
 

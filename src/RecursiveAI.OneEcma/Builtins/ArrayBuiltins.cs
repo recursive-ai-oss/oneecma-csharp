@@ -21,8 +21,8 @@ internal static partial class Builtins
         // A host-defined global is made after the array prototype, so the prototype may exist before this area runs (see Realm.Initialize).
         JsObject proto = r.ArrayPrototypeIfMade ?? new JsArray(r.ObjectPrototype);
         r.ArrayPrototype = proto;
-        NativeFunction ctor = r.Ctor("Array", 1, ArrayProto.Construct, proto);
-        r.Method(ctor, "isArray", 1, (t, a, nt) => Ops.Bool(Ops.IsArray(A(a, 0))));
+        NativeFunction ctor = r.Ctor("Array", 1, ArrayProto.Construct, proto, known: KnownBuiltin.ArrayConstructor);
+        r.Method(ctor, "isArray", 1, (t, a, nt) => Ops.Bool(Ops.IsArray(A(a, 0))), KnownBuiltin.IsArray);
         r.Method(ctor, "of", 0, ArrayProto.Of);
         r.Method(ctor, "from", 1, ArrayProto.From);
         r.Method(ctor, "fromAsync", 1, ArrayFromAsync.FromAsync);
@@ -38,15 +38,15 @@ internal static partial class Builtins
         r.Method(proto, "findLastIndex", 1, (t, a, nt) => ArrayProto.Find(t, a, "findLastIndex", true, true));
         r.Method(proto, "lastIndexOf", 1, ArrayProto.LastIndexOf);
         r.Method(proto, "pop", 0, ArrayProto.Pop);
-        r.Method(proto, "push", 1, ArrayProto.Push);
+        r.Method(proto, "push", 1, ArrayProto.Push, KnownBuiltin.ArrayPush);
         r.Method(proto, "reverse", 0, ArrayProto.Reverse);
         r.Method(proto, "shift", 0, ArrayProto.Shift);
         r.Method(proto, "unshift", 1, ArrayProto.Unshift);
         r.Method(proto, "slice", 2, ArrayProto.Slice);
         r.Method(proto, "sort", 1, ArrayProto.Sort);
         r.Method(proto, "splice", 2, ArrayProto.Splice);
-        r.Method(proto, "includes", 1, ArrayProto.Includes);
-        r.Method(proto, "indexOf", 1, ArrayProto.IndexOf);
+        r.Method(proto, "includes", 1, ArrayProto.Includes, KnownBuiltin.ArrayIncludes);
+        r.Method(proto, "indexOf", 1, ArrayProto.IndexOf, KnownBuiltin.ArrayIndexOf);
         r.Method(proto, "join", 1, ArrayProto.Join);
         r.Method(proto, "keys", 0, (t, a, nt) => MakeArrayIterator(r, t, IterKeys));
         r.Method(proto, "entries", 0, (t, a, nt) => MakeArrayIterator(r, t, IterEntries));

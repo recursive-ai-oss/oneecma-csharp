@@ -230,8 +230,12 @@ internal sealed class SplitCode
     // The ranges a function runs through are asked for soon after each other. It refers to the code it was made from, so it is not kept.
     private readonly WeakReference<Analysis> _analysis;
 
+    // The guesses the whole function was planned with: a range compiled later makes the same ones.
+    private readonly GuessPlan _guesses;
+
     internal SplitCode(FunctionCode code, Analysis a, SplitPlan plan, bool direct)
     {
+        _guesses = a.Guesses;
         _plan = plan;
         _direct = direct;
         _analysis = new WeakReference<Analysis>(a);
@@ -366,6 +370,7 @@ internal sealed class SplitCode
         if (!_analysis.TryGetTarget(out Analysis? a))
         {
             a = Analysis.Of(code)!;
+            a.Guesses = _guesses;
             _analysis.SetTarget(a);
         }
 

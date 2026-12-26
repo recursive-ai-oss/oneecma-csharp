@@ -311,6 +311,12 @@ internal static partial class Vm
         internal static JsValue ForInNext(Agent ag, JsValue state)
         {
             Fuel(ag);
+            return ForInGoOn(ag, state);
+        }
+
+        /// <summary><see cref="ForInNext"/> without its step.</summary>
+        internal static JsValue ForInGoOn(Agent ag, JsValue state)
+        {
             var walk = (ForInState)state.Ref!;
             if (walk.Next(out string? key))
             {

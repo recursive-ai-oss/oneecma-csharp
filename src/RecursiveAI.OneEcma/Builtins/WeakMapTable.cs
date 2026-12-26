@@ -84,8 +84,15 @@ internal sealed class WeakMapTable
         if (!TryGetValue(key, out _))
         {
             // Before anything changes: the memory limit may end the run here.
-            Agent.CurrentOrNull?.Alloc(80);
+            Agent.CurrentOrNull?.Alloc(OrderedTable.EntryBytes);
         }
+
+        SetBilled(key, value);
+    }
+
+    /// <summary><see cref="Set"/> for an entry that is there or has been billed.</summary>
+    internal void SetBilled(object key, JsValue value)
+    {
 
         if (Permanent(key))
         {

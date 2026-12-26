@@ -49,6 +49,9 @@ internal sealed partial class Analysis
     /// </summary>
     internal int[] Region { get; private set; } = [];
 
+    /// <summary>Where the code to be written guesses. Set by <see cref="CodeCache"/>; it is the plan in the key of the method.</summary>
+    internal GuessPlan Guesses { get; set; } = GuessPlan.None;
+
     private ulong[][] _liveIn = [];
 
     private Analysis(FunctionCode code, Instr[] ops)
@@ -200,9 +203,13 @@ internal sealed partial class Analysis
     /// <summary>The most parameters a frameless function has, and the most arguments a call passes as .NET arguments.</summary>
     internal const int MaxFreeArity = 12;
 
+    /// <summary>What <see cref="FreeArity"/> is for a function that gets its arguments as a span, however many, because it reads <c>arguments</c>.</summary>
+    internal const int SpanArity = MaxFreeArity + 1;
+
     /// <summary>
-    /// How many parameters the frameless form of this function takes (Frameless.cs), or -1 when it must have a frame: it runs a shared
-    /// instruction, which works on the frame, its handlers do not nest, or it is not a function that script calls plainly.
+    /// How many parameters the frameless form of this function takes (Frameless.cs), <see cref="SpanArity"/> when it takes them as a span, or
+    /// -1 when it must have a frame: it runs a shared instruction, which works on the frame, its handlers do not nest, it reads
+    /// <c>arguments</c> and writes a parameter, or it is not a function that script calls plainly.
     /// </summary>
     internal int FreeArity()
     {
@@ -212,6 +219,7 @@ internal sealed partial class Analysis
         }
 
         int arity = _code.Length;
+        bool span = false;
         for (int pc = 0; pc < Ops.Length; pc++)
         {
             if (Stack[pc] is null)
@@ -229,9 +237,47 @@ internal sealed partial class Analysis
             {
                 arity = Math.Max(arity, ins.A + 1);
             }
+
+            span |= ins.Op == Op.LazyArguments;
+        }
+
+        if (span)
+        {
+            return !WritesParameter() && FindRegions() ? SpanArity : -1;
         }
 
         return arity <= MaxFreeArity && FindRegions() ? arity : -1;
+    }
+
+    /// <summary>
+    /// Whether the function itself assigns to a parameter after the store that begins with. Depths of scopes are not compared, so a store to
+    /// another scope's slot of the same number counts too. A closure's assignment does not show here (its bytecode is not part of this one,
+    /// nor of the code cache's key), which is why a mapped element is read from the parameter's slot.
+    /// </summary>
+    private bool WritesParameter()
+    {
+        for (int load = 0; load + 1 < Ops.Length; load++)
+        {
+            if (Stack[load] is null || Ops[load].Op != Op.LoadArg)
+            {
+                continue;
+            }
+
+            Instr begins = Ops[load + 1];
+            bool local = begins.Op is Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal;
+            for (int pc = 0; pc < Ops.Length; pc++)
+            {
+                Instr ins = Ops[pc];
+                if (pc != load + 1 && Stack[pc] is not null && (local
+                    ? ins.Op is Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal && ins.A == begins.A
+                    : ins.Op is Op.StoreSlot or Op.StoreSlotChecked && ins.B == begins.B))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -301,7 +347,8 @@ internal sealed partial class Analysis
     }
 
     /// <summary>Shared instructions that need nothing of the frame but their operands, so frameless code calls a helper with those.</summary>
-    internal static bool SharedFree(Op op) => op is Op.ForInStart or Op.ForInNext or Op.DeleteProp or Op.DeleteElem or Op.SaveThrow;
+    internal static bool SharedFree(Op op) => op is Op.ForInStart or Op.ForInNext or Op.DeleteProp or Op.DeleteElem or Op.SaveThrow
+        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem;
 
     /// <summary>Whether the function reads <c>this</c>, itself or perhaps through a closure it makes.</summary>
     internal bool ReadsThis()
@@ -518,8 +565,11 @@ internal sealed partial class Analysis
             case Op.BitNot:
                 o[d - 1] = s[d - 1];
                 break;
-            case Op.In:
+            case Op.In or Op.ArgsElem:
                 o[d - 2] = Kind.Any;
+                break;
+            case Op.ArgsLength:
+                o[d - 1] = Kind.Any;
                 break;
             default:
                 if (Shared(ins.Op))
