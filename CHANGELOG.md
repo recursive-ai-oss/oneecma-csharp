@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can give back the memory of function bodies parsed again.** `PreparedSource.ReleaseReparsedBodies()` lets go, in every
+  prepared source of the process, of the syntax trees kept so that the next engine need not parse a called function again. They go
+  with the next full garbage collection; a later first call parses the body again. Nothing script can observe changes.
 - **A host can define many operations or deferred properties at once.** `JsInterface.Operations(names, lengths, factory)` and
   `JsRealm.DefineDeferredData(target, names, attributes, create)` do to script what the single forms do; what a realm never uses costs
   it no object of its own, and one list and factory can serve every realm.

@@ -145,6 +145,7 @@ internal sealed partial class Compiler
                 if (lazy.Keep)
                 {
                     node = Interlocked.CompareExchange(ref lazy.Reparsed, node, null) ?? node;
+                    lazy.Known.NoteReparsed();
                 }
             }
 

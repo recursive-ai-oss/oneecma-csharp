@@ -17,7 +17,8 @@ namespace RecursiveAI.OneEcma;
 /// <para>
 /// An instance holds the source text and its syntax tree without the bodies of its functions. A body is parsed again when some engine first
 /// calls the function, and kept for the engines that follow, so an instance grows with the set of functions ever called (never beyond a
-/// full tree). Nothing else refers to it: it is released when the host and the engines that ran it drop it.
+/// full tree) until <see cref="ReleaseReparsedBodies"/> lets go of those bodies. Nothing else refers to it: it is released when the host
+/// and the engines that ran it drop it.
 /// </para>
 /// <para>Instances are thread-safe.</para>
 /// </remarks>
@@ -64,6 +65,25 @@ public sealed class PreparedSource
         ArgumentNullException.ThrowIfNull(id);
         return new PreparedSource(source, id, ParseGoal.Module, cancellationToken);
     }
+
+    /// <summary>
+    /// Lets go of the function bodies that were parsed again at a first call, in every prepared source of the process that is still
+    /// alive: also those the host no longer holds but whose functions some engine does. A host that is short of memory, or has left the
+    /// screen, calls it; the memory comes back with the next full garbage collection, which this does not start.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Nothing script or a host can observe changes: values, errors, stack traces, fuel and memory bills, limits and record logs are
+    /// those of a run without the call. A function called for the first time afterwards parses its body again and keeps it, so what the
+    /// call costs is that parsing, once for each function that another engine calls later. Functions already compiled are not touched.
+    /// </para>
+    /// <para>
+    /// Safe from any thread at any time, while engines run and sources are prepared. It takes no lock and waits for nothing, calls no
+    /// host code, allocates nothing and does not throw, so it may be called under a host's lock or when memory is exhausted. A body
+    /// that is being parsed at that moment may be kept. A call soon after another does next to nothing.
+    /// </para>
+    /// </remarks>
+    public static void ReleaseReparsedBodies() => LazyBodies.ReleaseReparsed();
 
     /// <summary>The text and the name it was prepared with.</summary>
     public SourceText Source { get; }

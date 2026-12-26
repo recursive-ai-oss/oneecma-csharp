@@ -592,6 +592,13 @@ A host with its own module loading completes a load with `new HostModule(prepare
   engine first calls it. For several megabytes of page scripts expect from 1 to 10 MB of tree per million characters, more the more of the
   code is run, in addition to the text. Nothing else refers to it: it is freed when the host and the engines that ran it drop it. There is
   no cache by text or name; a host that wants one keeps its own.
+- **Giving memory back.** `PreparedSource.ReleaseReparsedBodies()` lets go of the bodies added by first calls, in every prepared source of
+  the process, also those the host has dropped but functions in some engine still come from. Call it when the process should shrink: off
+  screen, or near a memory limit. It may be called from any thread while engines run, takes no lock, waits for nothing, calls no host code,
+  allocates nothing and does not throw. It collects nothing itself: the memory comes back with the next full garbage collection, blocking
+  or not. Nothing observable changes. A function that another engine calls for the first time later parses its body again, which is kept
+  as before; a body that is being parsed during the call may be kept. Bodies of functions that are inside a released one and not yet
+  called stay as long as the engine that made them.
 
 ## Modules
 
