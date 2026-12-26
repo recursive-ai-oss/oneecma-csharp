@@ -1241,8 +1241,9 @@ public class JsObject
         Slots[slot] = default;
         if (Shape.NeedsCompaction)
         {
+            // Allocated before the keys move, so that running out of memory cannot leave keys and values out of step.
+            var ns = new JsValue[Math.Max(4, Shape.LiveCount * 2)];
             int[] map = Shape.Compact();
-            var ns = new JsValue[Math.Max(4, map.Length * 2)];
             for (int i = 0; i < map.Length; i++)
             {
                 ns[i] = Slots[map[i]];

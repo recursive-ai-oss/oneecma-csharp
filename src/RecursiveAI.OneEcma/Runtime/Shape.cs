@@ -83,11 +83,10 @@ internal sealed class Shape
 
     /// <summary>Set on a dictionary shape whose contents are still being deferred (see <see cref="PendingContents"/>).</summary>
     internal PendingContents? Pending;
-    private List<DictEntry>? _entries;
+    private DictStore? _entries;
 
     /// <summary>While set, the keys of this dictionary shape are the first <see cref="Count"/> keys of this process-wide layout and <c>_entries</c> is null.</summary>
     private SharedLayout? _shared;
-    private Dictionary<object, int>? _dictIndex;
     private int _live;
     private byte _lookups;
 
@@ -122,7 +121,6 @@ internal sealed class Shape
         Pending = from.Pending;
         _entries = from._entries;
         _shared = from._shared;
-        _dictIndex = from._dictIndex;
         _live = from._live;
         _lookups = from._lookups;
     }
@@ -249,14 +247,6 @@ internal sealed class Shape
     /// </summary>
     internal int DigitKeys { get; private set; }
 
-    private struct DictEntry
-    {
-        internal PropertyKey Key;
-        internal PropFlags Flags;
-        internal bool Deleted;
-
-    }
-
     /// <summary>
     /// Counts in-place changes of a dictionary shape that can alter what a lookup finds (a key added, removed or reconfigured, slots
     /// compacted, the prototype replaced). A cache that remembers a prototype-chain hit compares it along with the shape reference, since an
@@ -357,9 +347,9 @@ internal sealed class Shape
         return -1;
     }
 
-    private PropertyKey KeyOf(int i) => _shared is not null ? _shared.Keys[i] : _entries![i].Key;
+    private PropertyKey KeyOf(int i) => _shared is not null ? _shared.Keys[i] : _entries!.KeyAt(i);
 
-    private PropFlags FlagsOf(int i) => _shared is not null ? _shared.Flags[i] : _entries![i].Flags;
+    private PropFlags FlagsOf(int i) => _shared is not null ? _shared.Flags[i] : _entries!.FlagsAt(i);
 
     /// <summary>Copies the keys this shape has added so far out of the shared layout, before anything that changes them.</summary>
     private void Unshare()
@@ -370,16 +360,15 @@ internal sealed class Shape
             return;
         }
 
-        Version++;
-        _shared = null;
-        var list = new List<DictEntry>(Math.Max(16, s.Keys.Length));
+        var store = new DictStore(Math.Max(16, s.Keys.Length));
         for (int i = 0; i < Count; i++)
         {
-            list.Add(new DictEntry { Key = s.Keys[i], Flags = s.Flags[i] });
+            store.Add(s.Keys[i], s.Flags[i]);
         }
 
-        _entries = list;
-        _dictIndex = null;
+        Version++;
+        _entries = store;
+        _shared = null;
     }
 
     /// <summary>
@@ -443,54 +432,39 @@ internal sealed class Shape
         // A small dictionary is scanned until it has been looked up many times: a built-in object is created, looked up a few times and
         // dropped, and a key index (a hash table of its own) costs more than the scans it saves. While the area that owns the object is
         // still adding to it, lookups do not count.
-        if (_dictIndex is null && _entries is { Count: > 0 and <= 48 } entries && (_lookups < 64 || Pending is { Building: true }))
-        {
-            if (_lookups < 64 && Pending is not { Building: true })
-            {
-                _lookups++;
-            }
-
-            for (int i = 0; i < entries.Count; i++)
-            {
-                DictEntry e = entries[i];
-                if (!e.Deleted && e.Key.Equals(key))
-                {
-                    slot = i;
-                    return true;
-                }
-            }
-
-            slot = -1;
-            return false;
-        }
-
-        if (_dictIndex is null && _entries is not { Count: > 0 })
+        if (_entries is not { Count: > 0 } entries)
         {
             slot = -1;
             return false;
         }
 
-        return EnsureIndex().TryGetValue(key.Ref, out slot);
-    }
-
-    private Dictionary<object, int> EnsureIndex()
-    {
-        if (_dictIndex is null)
+        if (!entries.Indexed)
         {
-            int n = _entries?.Count ?? 0;
-            var m = new Dictionary<object, int>(n + 4);
-            for (int i = 0; i < n; i++)
+            if (entries.Count <= 48 && (_lookups < 64 || Pending is { Building: true }))
             {
-                if (!_entries![i].Deleted)
+                if (_lookups < 64 && Pending is not { Building: true })
                 {
-                    m[_entries[i].Key.Ref] = i;
+                    _lookups++;
                 }
+
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (!entries.IsDeleted(i) && entries.KeyAt(i).Equals(key))
+                    {
+                        slot = i;
+                        return true;
+                    }
+                }
+
+                slot = -1;
+                return false;
             }
 
-            _dictIndex = m;
+            entries.BuildIndex();
         }
 
-        return _dictIndex;
+        slot = entries.Find(key);
+        return slot >= 0;
     }
 
     private int LookupDictionary(PropertyKey key, out PropFlags flags)
@@ -551,14 +525,9 @@ internal sealed class Shape
             }
 
             // A shape that starts out empty and pending allocates its table when the first property arrives.
-            _entries ??= [];
+            _entries ??= new DictStore();
             Version++;
-            if (_dictIndex is not null)
-            {
-                _dictIndex[key.Ref] = _entries.Count;
-            }
-
-            _entries.Add(new DictEntry { Key = key, Flags = flags });
+            _entries.Add(key, flags);
             Count++;
             _live++;
             if (StartsWithDigit(key))
@@ -625,14 +594,9 @@ internal sealed class Shape
 
         // The key index is built when a lookup needs it: an object that is only ever asked for one method never pays for a hash table.
         Version++;
-        _entries ??= new List<DictEntry>(16);
+        _entries ??= new DictStore(16);
         int slot = _entries.Count;
-        if (_dictIndex is not null)
-        {
-            _dictIndex[key.Ref] = slot;
-        }
-
-        _entries.Add(new DictEntry { Key = key, Flags = flags });
+        _entries.Add(key, flags);
         Count++;
         _live++;
         return slot;
@@ -684,8 +648,8 @@ internal sealed class Shape
         var flags = new PropFlags[Count];
         for (int i = 0; i < keys.Length; i++)
         {
-            keys[i] = _entries[i].Key;
-            flags[i] = _entries[i].Flags;
+            keys[i] = _entries.KeyAt(i);
+            flags[i] = _entries.FlagsAt(i);
         }
 
         SharedLayout.Publish(id, new SharedLayout(keys, flags));
@@ -726,11 +690,11 @@ internal sealed class Shape
                 return;
             }
 
-            foreach (DictEntry e in _entries ?? [])
+            for (int i = 0, n = _entries?.Count ?? 0; i < n; i++)
             {
-                if (!e.Deleted)
+                if (!_entries!.IsDeleted(i))
                 {
-                    into.Add(e.Key);
+                    into.Add(_entries.KeyAt(i));
                 }
             }
 
@@ -764,30 +728,33 @@ internal sealed class Shape
 
     internal PropFlags FlagsOfSlot(int slot) => IsDictionary ? FlagsOf(slot) : FlagsAt(slot);
 
-    internal bool IsDeleted(int slot) => IsDictionary && _shared is null && _entries![slot].Deleted;
+    internal bool IsDeleted(int slot) => IsDictionary && _shared is null && _entries!.IsDeleted(slot);
 
     /// <summary>A private dictionary-mode copy with the same keys, attributes and prototype.</summary>
     internal Shape ToDictionary(bool lazyIndex = false)
     {
-        var d = new Shape(null, default, 0, Proto, true)
-        {
-            _entries = new List<DictEntry>(lazyIndex ? Math.Max(16, Count + 8) : Count + 4),
-            _dictIndex = lazyIndex ? null : new Dictionary<object, int>(Count + 4),
-        };
+        // The keys come off the chain last first.
+        var keys = new Shape[Count];
         for (Shape? s = this; s is not null && s.Parent is not null; s = s.Parent)
         {
-            d._entries.Add(new DictEntry { Key = s.Key, Flags = s.Flags });
+            keys[s.Count - 1] = s;
         }
 
-        d._entries.Reverse();
-        if (d._dictIndex is not null)
+        var entries = new DictStore(lazyIndex ? Math.Max(16, Count + 8) : Count + 4);
+        foreach (Shape s in keys)
         {
-            for (int i = 0; i < d._entries.Count; i++)
-            {
-                d._dictIndex[d._entries[i].Key.Ref] = i;
-            }
+            entries.Add(s.Key, s.Flags);
         }
 
+        if (!lazyIndex)
+        {
+            entries.BuildIndex();
+        }
+
+        var d = new Shape(null, default, 0, Proto, true)
+        {
+            _entries = entries,
+        };
         d.Count = d._entries.Count;
         d._live = d.Count;
         d.DigitKeys = DigitKeys;
@@ -798,21 +765,17 @@ internal sealed class Shape
     {
         Unshare();
         Version++;
-        DictEntry e = _entries![slot];
-        e.Flags = flags;
-        _entries[slot] = e;
+        _entries!.SetFlags(slot, flags);
     }
 
     internal void Remove(int slot)
     {
         Unshare();
         Version++;
-        DictEntry e = _entries![slot];
-        e.Deleted = true;
-        _entries[slot] = e;
-        _dictIndex?.Remove(e.Key.Ref);
+        PropertyKey key = _entries!.KeyAt(slot);
+        _entries.Remove(slot);
         _live--;
-        if (StartsWithDigit(e.Key))
+        if (StartsWithDigit(key))
         {
             DigitKeys--;
         }
@@ -825,22 +788,22 @@ internal sealed class Shape
     {
         Unshare();
         Version++;
-        var map = new List<int>(_live);
-        var ne = new List<DictEntry>(_live);
-        EnsureIndex().Clear();
+        var map = new int[_live];
+        int moved = 0;
+        var ne = new DictStore(_live);
         for (int i = 0; i < _entries!.Count; i++)
         {
-            if (!_entries[i].Deleted)
+            if (!_entries.IsDeleted(i))
             {
-                _dictIndex![_entries[i].Key.Ref] = ne.Count;
-                ne.Add(_entries[i]);
-                map.Add(i);
+                ne.Add(_entries.KeyAt(i), _entries.FlagsAt(i));
+                map[moved++] = i;
             }
         }
 
+        ne.BuildIndex();
         _entries = ne;
         Count = ne.Count;
-        return [.. map];
+        return map;
     }
 
     /// <summary>The shape with the same properties and another prototype.</summary>
