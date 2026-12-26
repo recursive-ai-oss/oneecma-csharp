@@ -319,7 +319,7 @@ internal sealed partial class Compiler
     {
         // Find the enclosing var scope; the block binding is the innermost match.
         CScope? varScope = _scope;
-        while (varScope is not null && !(varScope.Ast is not null && varScope.Ast.IsVarScope) && !varScope.IsFunctionTop)
+        while (varScope is not null && !varScope.IsVarScope && !varScope.IsFunctionTop)
         {
             varScope = varScope.Parent;
         }

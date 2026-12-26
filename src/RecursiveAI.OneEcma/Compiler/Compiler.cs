@@ -8,7 +8,11 @@ namespace RecursiveAI.OneEcma;
 internal sealed class CScope
 {
     internal CScope? Parent;
-    internal Scope? Ast;
+    /// <summary>
+    /// True for a scope that holds <c>var</c> declarations. The chain of these scopes lives as long as a function inside has not been
+    /// compiled, so it holds nothing of the syntax tree: a tree node here would keep every function of the script.
+    /// </summary>
+    internal bool IsVarScope;
     internal ScopeInfo? Info;
     internal Dictionary<string, int>? Slots;
     internal bool IsWith;
@@ -702,7 +706,7 @@ internal sealed partial class Compiler
 
         var cs = new CScope
         {
-            Parent = _scope, Ast = ast, Info = info, Slots = new Dictionary<string, int>(names.Count, StringComparer.Ordinal),
+            Parent = _scope, IsVarScope = ast?.IsVarScope ?? false, Info = info, Slots = new Dictionary<string, int>(names.Count, StringComparer.Ordinal),
             IsFunctionTop = functionTop, DynamicNames = dynamic, IsStrict = ast?.IsStrict ?? false, Kind = ast?.Kind ?? ScopeKind.Block,
         };
         for (int i = 0; i < names.Count; i++)
@@ -754,7 +758,7 @@ internal sealed partial class Compiler
     {
         var cs = new CScope
         {
-            Parent = _scope, Ast = ast, Elided = true, Fn = _f, IsFunctionTop = functionTop, IsStrict = ast.IsStrict, Kind = ast.Kind,
+            Parent = _scope, IsVarScope = ast.IsVarScope, Elided = true, Fn = _f, IsFunctionTop = functionTop, IsStrict = ast.IsStrict, Kind = ast.Kind,
             Locals = new Dictionary<string, FrameVar>(names.Count, StringComparer.Ordinal),
         };
         int tdzCount = 0;

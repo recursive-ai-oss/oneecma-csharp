@@ -95,6 +95,9 @@ internal sealed partial class Compiler
         }
 
         // The bytecode is made at the first call: most functions of a large script are never run. A cell body is called at once.
+        // Until then the function keeps its own part of the tree and nothing else: the link up from its scope would keep the whole
+        // tree, and nothing reads it once the parser is done. Trees a caller built are copied before they get here.
+        fn.Scope.Parent = null;
         var pending = new PendingBody(fn, _scope, EffectiveKind(_f), _fast, _tailCalls, _evalUnit, _unknownParent);
         if (cell)
         {
