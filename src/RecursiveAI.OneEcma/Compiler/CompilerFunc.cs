@@ -106,9 +106,28 @@ internal sealed partial class Compiler
         else
         {
             code.Pending = pending;
+            if (fn is { Lazy: not null, Body: BlockStatement { Body.Count: > 0 } } && Agent.CurrentOrNull is { } agent)
+            {
+                (agent.UncalledWithBodies ??= []).Add(code);
+            }
         }
 
         return code;
+    }
+
+    /// <summary>
+    /// Takes the bodies of the functions in <paramref name="codes"/> that have still not been called out of their trees; a later first
+    /// call parses them again, as for a body the parser left out. Called between entries, when no code is being compiled or run.
+    /// </summary>
+    internal static void DropBodies(List<FunctionCode> codes)
+    {
+        foreach (FunctionCode code in codes)
+        {
+            if (code.Pending is { } p)
+            {
+                code.Pending = p with { Node = Syntax.Parser.WithoutBody(p.Node) };
+            }
+        }
     }
 
     /// <summary>Compiles the body of a function that has not run yet; the frame about to be made for it needs its bytecode.</summary>
@@ -117,7 +136,7 @@ internal sealed partial class Compiler
     private static bool CompilePendingHere(FunctionCode code)
     {
         PendingBody p = code.Pending!;
-        if (p.Node.Lazy is { } lazy)
+        if (p.Node is { Lazy: { } lazy, Body: BlockStatement { Body.Count: 0 } })
         {
             FunctionNode? node = Volatile.Read(ref lazy.Reparsed);
             if (node is null)

@@ -374,7 +374,7 @@ public sealed partial class ScriptEngine
         // compiled ahead of time, so every process would compile it again.
         return Guard(() =>
         {
-            ParseResult pr = prepared?.Parsed ?? JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
+            ParseResult pr = prepared?.Parsed ?? JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);
@@ -417,7 +417,7 @@ public sealed partial class ScriptEngine
         ArgumentNullException.ThrowIfNull(fileName);
         return Entry(LogTag.AsyncBody, source, fileName, () => Guard(() =>
         {
-            ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
+            ParseResult pr = JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.AsyncFunctionBody, FileName = fileName, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);
@@ -809,6 +809,13 @@ public sealed partial class ScriptEngine
                 // What was cut short concerns the events of this run only.
                 _recorder.CutShort = false;
                 _recorder.CutHere = false;
+
+                // Once per function: the list holds only what was compiled around since the last time.
+                if (_agent.UncalledWithBodies is { } uncalled)
+                {
+                    _agent.UncalledWithBodies = null;
+                    Compiler.DropBodies(uncalled);
+                }
             }
 
             EndRealmUse();

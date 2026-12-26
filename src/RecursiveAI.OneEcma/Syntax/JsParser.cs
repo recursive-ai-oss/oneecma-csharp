@@ -85,6 +85,12 @@ public sealed class ParseOptions
     /// <summary>Set by the engine, which only runs the tree: function bodies are left out and parsed again at their first call.</summary>
     internal bool LazyBodies { get; set; }
 
+    /// <summary>
+    /// Set by an engine for a script or module of its own: a body that stays in the tree for its size is noted too, so that the engine
+    /// can drop it later if the function has not been called by then.
+    /// </summary>
+    internal bool NoteKeptBodies { get; init; }
+
     /// <summary>Set for a tree that several engines run: a body parsed again is kept for the engines that follow.</summary>
     internal bool KeepReparsedBodies { get; init; }
 

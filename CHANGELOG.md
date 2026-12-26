@@ -39,6 +39,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   a getter there ran in the middle of the host's set-up, and a throwing one broke the interface. They use the realm's original
   functions and symbols.
 - **Compiled code no longer keeps its syntax tree.** A function that had not been called yet kept the tree of its whole script, so compiled functions held theirs for as long as it did. Now only functions still to be compiled keep a tree, their own.
+- **Scripts hold less memory for functions that are never called.** When the entry that read a script or module ends, the bodies of the functions still not called are dropped and parsed again at a first call (about half the memory of a 280 KB library).
 - **A `return` out of a loop inside a `for await`...`of` loop closed the wrong iterator**, without an error, in every version up to and
   including 1.7.0: from a `for`...`in` loop the outer iterator stayed open, and from a `for`...`of` loop the inner iterator's `return()`
   was called twice and the outer one's not at all. This was a known issue of 1.7.0; it is gone.

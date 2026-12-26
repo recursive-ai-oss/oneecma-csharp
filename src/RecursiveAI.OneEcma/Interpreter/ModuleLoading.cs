@@ -248,7 +248,7 @@ internal static partial class ModuleLoader
         // The prepared tree is used only for the very name and text it was made from.
         ParseResult pr = prepared?.Parsed is { } parsed && parsed.Source.Name == id && ReferenceEquals(parsed.Source.Text, source)
             ? parsed
-            : JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) });
+            : JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) });
         return Link(realm, id, pr, info, dependency);
     }
 

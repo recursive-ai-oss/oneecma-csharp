@@ -1217,6 +1217,12 @@ internal sealed partial class Agent
     /// <summary>Texts of the scripts and modules run so far by name, so a replay can rebuild the frames of an async context it reads from the log.</summary>
     internal readonly Dictionary<string, SourceText> Sources = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Code not yet compiled whose function still has its body in the tree, made since the last entry ended. Only scripts and modules
+    /// add to it: code that script makes, by <c>eval</c> or <c>Function</c>, could fill it without bound within one entry.
+    /// </summary>
+    internal List<FunctionCode>? UncalledWithBodies;
+
     private long _parsedChars;
 
     /// <summary>

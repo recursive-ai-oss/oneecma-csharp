@@ -4,7 +4,7 @@ using RecursiveAI.OneEcma.Text;
 namespace RecursiveAI.OneEcma.Syntax;
 
 /// <summary>
-/// A function body left out of the tree: where it is, what the parser knew there that decides how it reads, and what the code
+/// A function body that is left out of the tree, or can be taken out of it later (it is still there while the block is not empty): where it is, what the parser knew there that decides how it reads, and what the code
 /// around it needs from it. <paramref name="Known"/> holds every body left out of the same source, by where it starts; it is not
 /// written after the first parse, so engines on different threads may read it at once.
 /// </summary>
@@ -29,6 +29,8 @@ internal sealed class LazyBodies : Dictionary<int, LazyBody>
 
 // Most functions of a large script are never called, so the engine does not keep their bodies. A body is parsed in full the
 // first time, which reports every syntax and early error before anything runs, and again when the function is first called.
+// A large source leaves bodies out as it is read. A small one is kept whole, so that what runs at once is read only once, and
+// the engine takes out the bodies of the functions still not called when the entry that read it ends.
 internal sealed partial class Parser
 {
     private bool _reparsing;
@@ -56,23 +58,33 @@ internal sealed partial class Parser
         }
 
         lazy = null;
-        if (!_opt.LazyBodies || _diags is not null || _s.Length < _opt.LazySourceMinLength || !simple || body.End - body.Start < _opt.LazyBodyMinLength
-            || fn.HasDirectEval || scope.ContainsDirectEval || scope.ContainsWith || (_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start, body.End - body.Start - fn.LeftOut)))
+        bool can = _opt.LazyBodies && _diags is null && simple && body.End - body.Start >= _opt.LazyBodyMinLength
+            && !fn.HasDirectEval && !scope.ContainsDirectEval && !scope.ContainsWith;
+        bool leave = can && _s.Length >= _opt.LazySourceMinLength && !(_opt.LazyBodyMinLength > 0 && IsRunAtOnce(start, body.End - body.Start - fn.LeftOut));
+        if (!leave)
         {
             if (fn.Parent is { } around)
             {
                 around.LeftOut += fn.LeftOut;
             }
 
+            if (can && _opt.NoteKeptBodies)
+            {
+                lazy = Note(body, fn, scope);
+
+                // In a source that is kept whole, a body parsed again steps over this one too. In a large source this is a wrapper
+                // kept to be read once: an outer function that is parsed again reads it in full, as it did before.
+                if (_s.Length < _opt.LazySourceMinLength)
+                {
+                    _lazyBodies![body.Start] = lazy;
+                }
+            }
+
             return body;
         }
 
-        _lazyBodies ??= new LazyBodies { Names = _lex.Names };
-        lazy = new LazyBody(
-            body.Start, body.End, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
-            fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
-            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies, _opt.KeepReparsedBodies);
-        _lazyBodies[body.Start] = lazy;
+        lazy = Note(body, fn, scope);
+        _lazyBodies![body.Start] = lazy;
         scope.Forget();
         if (fn.Parent is { } outer)
         {
@@ -83,6 +95,28 @@ internal sealed partial class Parser
         var stub = new BlockStatement(body.Start, body.End, [], null);
         _nodes.Release(fn.PoolMark);
         return stub;
+    }
+
+    private LazyBody Note(BlockStatement body, FnState fn, Scope scope)
+    {
+        _lazyBodies ??= new LazyBodies { Names = _lex.Names };
+        return new LazyBody(
+            body.Start, body.End, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
+            fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
+            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies, _opt.KeepReparsedBodies);
+    }
+
+    /// <summary>
+    /// <paramref name="node"/> without its body, as the parser makes a function whose body it leaves out. A new node: the tree
+    /// around the old one may still be in use.
+    /// </summary>
+    internal static FunctionNode WithoutBody(FunctionNode node)
+    {
+        var scope = new Scope(ScopeKind.Function, null, node.Scope.Start) { IsStrict = node.Scope.IsStrict, IsArrowFunction = node.Scope.IsArrowFunction };
+        var body = new BlockStatement(node.Body.Start, node.Body.End, [], null);
+        return new FunctionNode(
+            node.Start, node.End, node.Id, node.Params, body, node.IsAsync, node.IsGenerator, node.IsArrow, node.Flavor, node.IsStrict,
+            node.HasSimpleParameterList, scope, node.UsesArguments, node.UsesThis, node.HasDirectEval) { Lazy = node.Lazy };
     }
 
     /// <summary>

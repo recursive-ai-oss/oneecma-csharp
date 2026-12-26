@@ -453,6 +453,11 @@ Most functions of a large script are never called, so the engine does nothing fo
   function with default or destructuring parameters are kept, as is a function written after `!` or a grouping `(`, which is
   usually a wrapper called at once, and a function passed to a call (written after `(` or `,`) that holds 64K characters or more
   outside the bodies dropped from it, as module loaders are given: parsing that much twice costs more than holding its tree.
+- **A body kept at parse time is dropped later if nothing has called the function.** In a smaller script or module, what runs at
+  once is read only once; when the entry that read the source ends (the outermost one, when it throws or meets a limit too),
+  the engine takes the body out of the tree of every function it has not compiled. A function is dropped at most once, so it
+  is parsed twice at most. The same applies to a wrapper that a larger script keeps. The rules above about which bodies can be
+  left out hold here too. Code from `eval` and the `Function` constructors, prepared sources and built trees are not touched.
 - **A dropped body costs little to check.** The parser keeps the nodes, scopes and bindings it made for the body and uses the
   same objects for what it reads next, so reading a script allocates about what its kept tree and its largest dropped body need.
   A parse that keeps every body (`JsParser.Parse`) makes each node once.
