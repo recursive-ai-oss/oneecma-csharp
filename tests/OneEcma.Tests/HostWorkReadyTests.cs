@@ -2,8 +2,46 @@ using System.Collections.Concurrent;
 
 namespace RecursiveAI.OneEcma.Tests;
 
-public sealed class HostWorkReadyTests
+public sealed class HostWorkReadyTests : IDisposable
 {
+    // Every engine of a test is ended with it, also when it fails: a handler left subscribed to a failing engine is called from
+    // the pool for the rest of the run.
+    private readonly System.Collections.Concurrent.ConcurrentBag<ScriptEngine> _engines = [];
+    private int _handlerCalls;
+
+    private ScriptEngine New(ScriptEngineOptions? options = null)
+    {
+        var engine = new ScriptEngine(options ?? new ScriptEngineOptions());
+        _engines.Add(engine);
+        return engine;
+    }
+
+    // Subscribes, counting the calls so that the end of the test can tell that they stopped.
+    private Action Listen(ScriptEngine engine, Action handler)
+    {
+        Action counted = () =>
+        {
+            Interlocked.Increment(ref _handlerCalls);
+            handler();
+        };
+        engine.HostWorkReady += counted;
+        return counted;
+    }
+
+    public void Dispose()
+    {
+        foreach (ScriptEngine engine in _engines)
+        {
+            engine.Terminate();
+        }
+
+        // A call under way on another thread may still arrive; none comes after it.
+        Thread.Sleep(20);
+        int before = Volatile.Read(ref _handlerCalls);
+        Thread.Sleep(50);
+        Assert.Equal(before, Volatile.Read(ref _handlerCalls));
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static void OnAnotherThread(Action action)
@@ -24,11 +62,11 @@ public sealed class HostWorkReadyTests
     public void AnIdleHostIsToldOnceWhenATaskCompletes()
     {
         var task = new TaskCompletionSource<int>();
-        var engine = new ScriptEngine();
+        var engine = New();
         DefineWork(engine, task.Task);
         engine.Evaluate("globalThis.got = 0; work().then(v => got = v);", cancellationToken: Ct);
         int calls = 0;
-        engine.HostWorkReady += () => Interlocked.Increment(ref calls);
+        Listen(engine, () => Interlocked.Increment(ref calls));
 
         Assert.False(engine.RunHostCompletions(Ct));
         Assert.Equal(0, calls);
@@ -43,11 +81,11 @@ public sealed class HostWorkReadyTests
     public void ABatchOfCompletionsIsOneCall()
     {
         TaskCompletionSource<int>[] tasks = [.. Enumerable.Range(0, 100).Select(_ => new TaskCompletionSource<int>())];
-        var engine = new ScriptEngine();
+        var engine = New();
         DefineWork(engine, [.. tasks.Select(t => t.Task)]);
         engine.Evaluate("globalThis.n = 0; for (let i = 0; i < 100; i++) work().then(() => n++);", cancellationToken: Ct);
         int calls = 0;
-        engine.HostWorkReady += () => Interlocked.Increment(ref calls);
+        Listen(engine, () => Interlocked.Increment(ref calls));
 
         OnAnotherThread(() =>
         {
@@ -68,9 +106,9 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void WorkThatArrivesWhileTheEngineIsPumpedIsNotLost()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         int calls = 0, ran = 0;
-        engine.HostWorkReady += () => calls++;
+        Listen(engine, () => calls++);
 
         // Behind an item that is still queued: the running pump takes both, and no call is added.
         engine.Dispatch(() => OnAnotherThread(() => engine.Dispatch(() => ran++)));
@@ -90,13 +128,12 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void SubscribingWithWorkQueuedCallsAtOnce()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         engine.Dispatch(() => { });
         int first = 0, second = 0;
-        engine.HostWorkReady += () => first++;
+        Listen(engine, () => first++);
         Assert.Equal(1, first);
-        Action other = () => second++;
-        engine.HostWorkReady += other;
+        Action other = Listen(engine, () => second++);
         // The event is raised, to every handler.
         Assert.Equal((2, 1), (first, second));
 
@@ -116,9 +153,9 @@ public sealed class HostWorkReadyTests
             int id = i;
             threads[i] = new Thread(() =>
             {
-                var engine = new ScriptEngine();
+                var engine = New();
                 using var wake = new SemaphoreSlim(0);
-                engine.HostWorkReady += () => wake.Release();
+                Listen(engine, () => wake.Release());
                 engine.DefineGlobalFunction("work", 0, (_, _) => JsMarshal.FromTask(engine.MainRealm, "work", async () =>
                 {
                     await Task.Delay(1).ConfigureAwait(false);
@@ -146,9 +183,9 @@ public sealed class HostWorkReadyTests
     public void NoWakeUpIsLostUnderLoad()
     {
         const int Producers = 4, Each = 20_000;
-        var engine = new ScriptEngine();
+        var engine = New();
         using var wake = new AutoResetEvent(false);
-        engine.HostWorkReady += () => wake.Set();
+        Listen(engine, () => wake.Set());
         int ran = 0;
         Thread[] producers = [.. Enumerable.Range(0, Producers).Select(p => new Thread(() =>
         {
@@ -180,13 +217,13 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void AHandlerThatThrowsIsCalledAgainWhileWorkIsLeft()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         using var told = new ManualResetEventSlim();
         int calls = 0, ran = 0;
         engine.Dispatch(() => ran++);
 
         // Nothing more is queued and nothing calls into the engine: only the event itself can try again.
-        engine.HostWorkReady += () =>
+        Listen(engine, () =>
         {
             if (Interlocked.Increment(ref calls) < 3)
             {
@@ -194,7 +231,7 @@ public sealed class HostWorkReadyTests
             }
 
             told.Set();
-        };
+        });
         Assert.True(told.Wait(10_000, Ct), "not called again");
         engine.RunHostCompletions(Ct);
         Assert.Equal(1, ran);
@@ -204,44 +241,116 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void AHandlerThatAlwaysThrowsIsCalledEverMoreSeldomAndKeepsNoEngineAlive()
     {
-        int[] calls = new int[1];
-        WeakReference<ScriptEngine> engine = DroppedWithABrokenHandler(calls);
-        Thread.Sleep(1000);
-
-        // Pauses of 10, 20, 40 ms and so on make seven calls in the first second; a fixed one of 10 ms would make about a hundred.
-        Assert.InRange(Volatile.Read(ref calls[0]), 2, 10);
-        for (int i = 0; i < 100 && Alive(engine); i++)
+        var at = new System.Collections.Concurrent.ConcurrentQueue<long>();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        ScriptEngine?[] held = new ScriptEngine?[1];
+        WeakReference<ScriptEngine> engine = HeldWithABrokenHandler(held, () => at.Enqueue(watch.ElapsedMilliseconds));
+        try
         {
-            Thread.Sleep(20);
-            GC.Collect();
-        }
+            Assert.True(SpinWait.SpinUntil(() => at.Count >= 7, 60_000), "not called again");
 
-        Assert.False(Alive(engine), "the pause between calls keeps the engine alive");
+            // Pauses of 10, 20 and so on up to 320 ms are 630 ms; fixed ones of 10 ms would be 60 to 100. A timer is at most a
+            // tick early, and a busy machine only makes them longer.
+            long[] times = [.. at];
+            Assert.InRange(times[6] - times[0], 500, long.MaxValue);
+
+            held[0] = null;
+            Assert.True(
+                SpinWait.SpinUntil(
+                    () =>
+                    {
+                        GC.Collect();
+                        return !Alive(engine);
+                    },
+                    60_000),
+                "the pause between calls keeps the engine alive");
+        }
+        finally
+        {
+            Terminate(engine);
+        }
     }
 
-    // In a frame of its own, so that no temporary of the test holds the engine while it collects.
+    // In frames of their own, so that no temporary of the test holds the engine while it collects.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static bool Alive(WeakReference<ScriptEngine> engine) => engine.TryGetTarget(out _);
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static WeakReference<ScriptEngine> DroppedWithABrokenHandler(int[] calls)
+    private static void Terminate(WeakReference<ScriptEngine> engine)
     {
-        var engine = new ScriptEngine();
+        if (engine.TryGetTarget(out ScriptEngine? alive))
+        {
+            alive.Terminate();
+        }
+    }
+
+    // Not from New: the list of the test's engines would hold it.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<ScriptEngine> HeldWithABrokenHandler(ScriptEngine?[] held, Action called)
+    {
+        var engine = held[0] = new ScriptEngine();
         engine.HostWorkReady += () =>
         {
-            Interlocked.Increment(ref calls[0]);
+            called();
             throw new InvalidOperationException("broken loop");
         };
         engine.Dispatch(() => { });
         return new WeakReference<ScriptEngine>(engine);
     }
 
+    // Nothing but its own handler refers to the engine, so only a due call can hold it while the collector runs.
+    [Fact]
+    public void AnEngineOnlyItsHandlerRefersToGetsAllItsDueCalls()
+    {
+        using var done = new ManualResetEventSlim();
+        WeakReference<ScriptEngine> engine = OnlyItsHandlerRefersTo(done);
+        try
+        {
+            Assert.True(
+                SpinWait.SpinUntil(
+                    () =>
+                    {
+                        GC.Collect();
+                        return done.IsSet;
+                    },
+                    60_000),
+                "the engine was collected with a call due");
+        }
+        finally
+        {
+            Terminate(engine);
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<ScriptEngine> OnlyItsHandlerRefersTo(ManualResetEventSlim done)
+    {
+        var engine = new ScriptEngine();
+        for (int i = 0; i < 20; i++)
+        {
+            engine.Dispatch(() => throw new InvalidOperationException("boom"));
+        }
+
+        engine.Dispatch(done.Set);
+        engine.HostWorkReady += () =>
+        {
+            try
+            {
+                engine.RunHostCompletions();
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        };
+        return new WeakReference<ScriptEngine>(engine);
+    }
+
     [Fact]
     public void AHandlerThatDoesNothingIsNotCalledAgainByItself()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         int calls = 0;
-        engine.HostWorkReady += () => Interlocked.Increment(ref calls);
+        Listen(engine, () => Interlocked.Increment(ref calls));
         engine.Dispatch(() => { });
         Thread.Sleep(100);
         Assert.Equal(1, Volatile.Read(ref calls));
@@ -250,9 +359,9 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void WorkLeftByAPumpThatThrowsIsAnnouncedAgain()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         int calls = 0, ran = 0;
-        engine.HostWorkReady += () => calls++;
+        Listen(engine, () => calls++);
         engine.Dispatch(() => throw new InvalidOperationException("first"));
         engine.Dispatch(() => ran++);
         Assert.ThrowsAny<Exception>(() => engine.RunHostCompletions(Ct));
@@ -272,9 +381,9 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void EveryCallThatEndsWithWorkLeftAnnouncesIt()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         int calls = 0;
-        engine.HostWorkReady += () => calls++;
+        Listen(engine, () => calls++);
         engine.Dispatch(() => { });
         for (int i = 0; i < 5; i++)
         {
@@ -308,11 +417,11 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void AWaitAsyncTimeoutThatRunsOutDuringADrainWakesTheHost()
     {
-        var main = new ScriptEngine();
-        var e = new ScriptEngine();
+        var main = New();
+        var e = New();
         e.SetProperty(e.Global, "sab", e.Deserialize(main.Serialize(main.Evaluate("new SharedArrayBuffer(8)", cancellationToken: Ct))));
         using var wake = new AutoResetEvent(false);
-        e.HostWorkReady += () => wake.Set();
+        Listen(e, () => wake.Set());
         bool settled = false;
         e.DefineGlobalFunction("seen", 0, (_, _) =>
         {
@@ -328,12 +437,12 @@ public sealed class HostWorkReadyTests
     }
 
     // An engine whose work() promise is already queued to settle, with seen() to tell that a reaction ran.
-    private static (ScriptEngine Engine, Func<bool> Seen) SettlingEngine(AutoResetEvent wake, string script)
+    private (ScriptEngine Engine, Func<bool> Seen) SettlingEngine(AutoResetEvent wake, string script)
     {
         var task = new TaskCompletionSource<int>();
-        var engine = new ScriptEngine();
+        var engine = New();
         bool seen = false;
-        engine.HostWorkReady += () => wake.Set();
+        Listen(engine, () => wake.Set());
         DefineWork(engine, task.Task);
         engine.DefineGlobalFunction("seen", 0, (_, _) =>
         {
@@ -375,7 +484,7 @@ public sealed class HostWorkReadyTests
         foreach (bool evaluate in new[] { false, true })
         {
             using var wake = new AutoResetEvent(false);
-            var engine = new ScriptEngine();
+            var engine = New();
             bool seen = false;
             engine.DefineGlobalFunction("seen", 0, (_, _) =>
             {
@@ -387,7 +496,7 @@ public sealed class HostWorkReadyTests
                 engine.InterruptKeepingJobs();
                 return default;
             });
-            engine.HostWorkReady += () => wake.Set();
+            Listen(engine, () => wake.Set());
             const string Script = "const p = Promise.resolve(); p.then(() => { stop(); for (;;) {} }); p.then(seen);";
             if (evaluate)
             {
@@ -414,8 +523,8 @@ public sealed class HostWorkReadyTests
     {
         using var wake = new AutoResetEvent(false);
         var task = new TaskCompletionSource<int>();
-        var engine = new ScriptEngine();
-        engine.HostWorkReady += () => wake.Set();
+        var engine = New();
+        Listen(engine, () => wake.Set());
         DefineWork(engine, task.Task);
         engine.Evaluate("work();", cancellationToken: Ct);
         task.SetException(new InvalidOperationException("task failed"));
@@ -436,9 +545,9 @@ public sealed class HostWorkReadyTests
         using var wake = new AutoResetEvent(false);
         using var inside = new ManualResetEventSlim();
         using var leave = new ManualResetEventSlim();
-        var engine = new ScriptEngine();
+        var engine = New();
         int ran = 0;
-        engine.HostWorkReady += () => wake.Set();
+        Listen(engine, () => wake.Set());
         engine.DefineGlobalFunction("block", 0, (_, _) =>
         {
             inside.Set();
@@ -476,7 +585,7 @@ public sealed class HostWorkReadyTests
     public void WorkLeftByAFailedPumpInsideAnEvaluationIsAnnouncedWhenItEnds()
     {
         using var wake = new AutoResetEvent(false);
-        var engine = new ScriptEngine();
+        var engine = New();
         int ran = 0;
         engine.DefineGlobalFunction("pump", 0, (_, _) =>
         {
@@ -486,7 +595,7 @@ public sealed class HostWorkReadyTests
             wake.WaitOne(0);
             return default;
         });
-        engine.HostWorkReady += () => wake.Set();
+        Listen(engine, () => wake.Set());
         engine.Dispatch(() => throw new InvalidOperationException("boom"));
         engine.Dispatch(() => ran++);
         engine.Evaluate("pump()", cancellationToken: Ct);
@@ -525,16 +634,16 @@ public sealed class HostWorkReadyTests
     [InlineData(true)]
     public void AHandlerThatEntersTheEngineAfterAFailedCallDoesNotChangeTheReplay(bool enter)
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         bool done = false;
-        engine.HostWorkReady += () =>
+        Listen(engine, () =>
         {
             if (enter && !done)
             {
                 done = true;
                 engine.Evaluate("globalThis.h = 1", cancellationToken: Ct);
             }
-        };
+        });
         Assert.Throws<JsException>(() => engine.Evaluate("Promise.resolve().then(() => {}); throw new Error('a')", cancellationToken: Ct));
         engine.RunJobs(Ct);
 
@@ -551,9 +660,9 @@ public sealed class HostWorkReadyTests
     public void JobsLeftByACallThatCompletesAreRunByTheLoop(string how)
     {
         using var wake = new AutoResetEvent(false);
-        var engine = new ScriptEngine();
+        var engine = New();
         bool seen = false;
-        engine.HostWorkReady += () => wake.Set();
+        Listen(engine, () => wake.Set());
         engine.DefineGlobalFunction("seen", 0, (_, _) =>
         {
             seen = true;
@@ -592,7 +701,7 @@ public sealed class HostWorkReadyTests
     [InlineData(50)]
     public void AHandlerThatPumpsAFailingEngineIsCalledUntilTheWorkIsDone(int failing)
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         using var done = new ManualResetEventSlim();
         for (int i = 0; i < failing; i++)
         {
@@ -600,9 +709,11 @@ public sealed class HostWorkReadyTests
         }
 
         engine.Dispatch(done.Set);
-        int depth = 0, deepest = 0;
-        engine.HostWorkReady += () =>
+        int depth = 0, deepest = 0, calls = 0;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Listen(engine, () =>
         {
+            Interlocked.Increment(ref calls);
             deepest = Math.Max(deepest, Interlocked.Increment(ref depth));
             try
             {
@@ -615,15 +726,19 @@ public sealed class HostWorkReadyTests
             {
                 Interlocked.Decrement(ref depth);
             }
-        };
-        Assert.True(done.Wait(30_000, Ct), "a call was lost");
+        });
+        for (int seen = -1; !done.Wait(60_000, Ct); seen = Volatile.Read(ref calls))
+        {
+            Assert.True(Volatile.Read(ref calls) > seen, $"a call was lost: {calls} calls in {watch.ElapsedMilliseconds} ms");
+        }
+
         Assert.Equal(1, deepest);
     }
 
     [Fact]
     public void AHandlerWhosePumpAlwaysFailsDoesNotHoldItsThread()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         engine.Dispatch(() => { });
         int calls = 0;
         Action handler = () =>
@@ -640,28 +755,30 @@ public sealed class HostWorkReadyTests
 
         // Returns, though every pump fails and raises the event again; those calls come from the pool, one a moment.
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        engine.HostWorkReady += handler;
-        Thread.Sleep(100);
-        engine.HostWorkReady -= handler;
+        Action subscribed = Listen(engine, handler);
+
+        // A busy pool may run the follow-up late.
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref calls) > 1, 10_000), "not called again");
+        engine.HostWorkReady -= subscribed;
         Assert.InRange(Volatile.Read(ref calls), 2, watch.ElapsedMilliseconds + 2);
     }
 
     [Fact]
     public void OneEnginesHandlerDoesNotAffectAnothers()
     {
-        ScriptEngine[] engines = [.. Enumerable.Range(0, 5).Select(_ => new ScriptEngine())];
+        ScriptEngine[] engines = [.. Enumerable.Range(0, 5).Select(_ => New())];
         int woken = 0;
         for (int i = 0; i < engines.Length; i++)
         {
             int next = i + 1;
-            engines[i].HostWorkReady += () =>
+            Listen(engines[i], () =>
             {
                 woken++;
                 if (next < engines.Length)
                 {
                     engines[next].Dispatch(() => { });
                 }
-            };
+            });
         }
 
         engines[0].Dispatch(() => { });
@@ -672,10 +789,10 @@ public sealed class HostWorkReadyTests
     public void TwoThreadsTakingTurnsLoseNoWakeUp()
     {
         const int Rounds = 400;
-        var engine = new ScriptEngine(new ScriptEngineOptions { ExplainErrors = false });
+        var engine = New(new ScriptEngineOptions { ExplainErrors = false });
         using var wake = new AutoResetEvent(false);
         var turn = new object();
-        engine.HostWorkReady += () => wake.Set();
+        Listen(engine, () => wake.Set());
         int seen = 0, ran = 0;
         engine.DefineGlobalFunction("seen", 0, (_, _) =>
         {
@@ -723,7 +840,7 @@ public sealed class HostWorkReadyTests
         using var wake = new AutoResetEvent(false);
         using var inside = new ManualResetEventSlim();
         using var leave = new ManualResetEventSlim();
-        var engine = new ScriptEngine();
+        var engine = New();
         int ran = 0, calls = 0;
         engine.DefineGlobalFunction("block", 0, (_, _) =>
         {
@@ -734,11 +851,11 @@ public sealed class HostWorkReadyTests
         var other = new Thread(() => engine.Evaluate("block()", cancellationToken: CancellationToken.None));
         other.Start();
         inside.Wait(Ct);
-        engine.HostWorkReady += () =>
+        Listen(engine, () =>
         {
             Interlocked.Increment(ref calls);
             wake.Set();
-        };
+        });
         engine.Dispatch(() => ran++);
         Assert.True(wake.WaitOne(10_000));
         Assert.Throws<InvalidOperationException>(() => engine.RunHostCompletions(Ct));
@@ -754,26 +871,26 @@ public sealed class HostWorkReadyTests
     [Fact]
     public void ATerminatedEngineCallsNoMore()
     {
-        var engine = new ScriptEngine();
+        var engine = New();
         int calls = 0;
-        engine.HostWorkReady += () => calls++;
+        Listen(engine, () => calls++);
         engine.Terminate();
         engine.Dispatch(() => { });
-        engine.HostWorkReady += () => calls++;
+        Listen(engine, () => calls++);
         Assert.Equal(0, calls);
     }
 
     [Fact]
     public void AWaitAsyncTimeoutWakesTheHost()
     {
-        var main = new ScriptEngine();
-        var other = new ScriptEngine();
+        var main = New();
+        var other = New();
         other.SetProperty(other.Global, "sab", other.Deserialize(main.Serialize(main.Evaluate("new SharedArrayBuffer(8)", cancellationToken: Ct))));
         using var wake = new SemaphoreSlim(0);
         other.Evaluate("globalThis.out = []; const a = new Int32Array(sab); Atomics.waitAsync(a, 0, 0, 200).value.then(v => out.push(v));", cancellationToken: Ct);
 
         // One wait was started before the handler subscribed, one after.
-        other.HostWorkReady += () => wake.Release();
+        Listen(other, () => wake.Release());
         other.Evaluate("Atomics.waitAsync(a, 1, 0, 30).value.then(v => out.push('short'));", cancellationToken: Ct);
         while (!other.RunHostCompletions(Ct))
         {
@@ -791,12 +908,12 @@ public sealed class HostWorkReadyTests
         void Subscribing(ScriptEngine e)
         {
             Configure(e);
-            e.HostWorkReady += () => calls++;
+            Listen(e, () => calls++);
         }
 
         byte[] Record(Action<ScriptEngine> configure)
         {
-            var engine = new ScriptEngine(new ScriptEngineOptions { Configure = configure });
+            var engine = New(new ScriptEngineOptions { Configure = configure });
             engine.Evaluate("work().then(v => v + 1);", cancellationToken: Ct);
             engine.Dispatch(() => engine.Evaluate("1", cancellationToken: Ct));
             engine.RunUntilIdle(Ct);

@@ -50,9 +50,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **A platform object reads an array's `length` through its prototype chain.** With an array between the object and the interface
   prototype that also has a `length`, the read skipped the array and took the interface's.
-- `RunHostCompletions`, `RunUntilIdle` and `Await` called with a token that is already cancelled take nothing. Before, they took a
-  finished host task off the queue and dropped its result, so its promise never settled. Such a call now also leaves a pending
-  `Interrupt` for the next one, where it used to consume it.
+- `RunHostCompletions`, `RunUntilIdle` and `Await` called with a token that is already cancelled take nothing off the queue, and
+  throw `OperationCanceledException` where work is left there. Before, they took a finished host task and dropped its result, so its
+  promise never settled.
 - The `return` function of the async iterator made from an `IAsyncEnumerable<T>` has `length` 1, as Web IDL gives it (was 0).
 - **An interface declared after script has run took what script had put on the built-ins.** `ValueIterable`, `Maplike` and
   `Setlike` read `Array.prototype`, `Map.prototype` and `Set.prototype`, and `JsRealm.WellKnownSymbol` read the global `Symbol`:

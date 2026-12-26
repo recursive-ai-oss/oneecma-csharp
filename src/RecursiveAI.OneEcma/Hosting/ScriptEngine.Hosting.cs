@@ -246,8 +246,6 @@ public sealed partial class ScriptEngine
         bool counted = _hostWorkReady is not null && BeginCall();
         try
         {
-            // A token cancelled before anything is taken leaves it all for the next pump, as a stop request found on the way in does.
-            ThrowIfPumpCancelled(token);
             if (_agent.AtomicsState is not null)
             {
                 // Atomics.waitAsync waiters on memory shared with other engines time out on the host clock, here, on the engine's thread.
@@ -260,10 +258,9 @@ public sealed partial class ScriptEngine
 
             // Taken off the queue inside the entry call: a stop request found on the way in leaves it for the next pump. Losing the
             // continuation of an async host method there would leave its task unfinished and the loop waiting for it for ever.
-            while (_inbox is { IsEmpty: false })
+            // Nor is anything taken once the token is cancelled: a task's result taken then would be lost.
+            while (_inbox is { IsEmpty: false } && !token.IsCancellationRequested)
             {
-                ThrowIfPumpCancelled(token);
-
                 // Host code resumed on the engine's thread (a continuation of an async host method): no script is running, so a
                 // callback it makes is an entry call of its own in the record log.
                 Guard(() =>
@@ -290,6 +287,11 @@ public sealed partial class ScriptEngine
             }
 
             RunJobs(token);
+            if (token.IsCancellationRequested && _inbox is { IsEmpty: false })
+            {
+                LeaveForCancellation(token);
+            }
+
             finished = done is not null && done();
             return finished || (_pendingHostOps == 0 && (_inbox is null || _inbox.IsEmpty));
         }
@@ -308,12 +310,12 @@ public sealed partial class ScriptEngine
         }
     }
 
-    private static void ThrowIfPumpCancelled(CancellationToken token)
+    // The pump leaves queued work behind because of its token. The log is told, as when a wait is cancelled, so that a replay ends here.
+    private void LeaveForCancellation(CancellationToken token)
     {
-        if (token.IsCancellationRequested)
-        {
-            throw new OperationCanceledException("Execution was cancelled", token);
-        }
+        var cancelled = new OperationCanceledException("Execution was cancelled", token);
+        NoteWaitEnded(cancelled, token);
+        throw cancelled;
     }
 
     private void Pump(Func<bool>? done, bool block, CancellationToken token)
@@ -431,7 +433,7 @@ public sealed partial class ScriptEngine
         }
     }
 
-    // The wall clock or a cancellation ended a wait. No entry call was running and the work done does not say where this happens, so
+    // The wall clock or a cancellation ended a loop: in a wait, or with queued work it would not take. No entry call was running and the work done does not say where this happens, so
     // the log gets an event of its own between entry calls. (A stop request is noted by the check that finds it.) A wait inside a
     // host function or a host task's continuation belongs to that call. Called from a finally block, after what the wait had entered was left.
     private void NoteWaitEnded(Exception e, CancellationToken token)

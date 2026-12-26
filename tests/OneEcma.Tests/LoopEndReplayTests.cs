@@ -129,6 +129,42 @@ public sealed class LoopEndReplayTests
         Assert.Equal("a", after.Value.AsString);
     }
 
+    // A cancelled token: one turn of the host's own loop takes nothing and says so in the log; with nothing to take it does as ever.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheReplayEndsWhereACancelledTurnDid(bool queued)
+    {
+        var engine = new ScriptEngine();
+        engine.Evaluate("var seen = ['a']", "a.js", Ct);
+        int ran = 0;
+        if (queued)
+        {
+            engine.Dispatch(() => ran++);
+        }
+
+        var cancelled = new CancellationToken(true);
+        if (queued)
+        {
+            Assert.ThrowsAny<OperationCanceledException>(() => engine.RunHostCompletions(cancelled));
+        }
+        else
+        {
+            Assert.True(engine.RunHostCompletions(cancelled));
+        }
+
+        ReplayResult replay = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Trace = false }, Ct);
+        Assert.True(replay.Divergence is null, replay.Divergence);
+        Assert.Equal(queued ? LimitKind.Cancelled : null, replay.Limit?.Kind);
+
+        Assert.True(engine.RunHostCompletions(Ct));
+        Assert.Equal(queued ? 1 : 0, ran);
+        Assert.Equal("a", engine.Evaluate("seen[0]", "b.js", Ct).AsString);
+        ReplayResult after = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Trace = false }, Ct);
+        Assert.True(after.Divergence is null, after.Divergence);
+        Assert.Equal("a", after.Value.AsString);
+    }
+
     // The loop inside a host function: the replay does not run it. It must end the same way or say that it does not.
     [Theory]
     [InlineData(true)]

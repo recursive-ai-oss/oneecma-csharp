@@ -53,6 +53,12 @@ public sealed partial class ScriptEngine
     /// the loop: a call into the engine from it is an ordinary one, refused while another thread is inside.
     /// </para>
     /// <para>
+    /// <b>Keeping the engine.</b> Hold a reference to an engine for as long as you want its work run: subscribing does not keep it
+    /// alive, and neither does the pause after a handler that threw, so work queued in an engine nothing refers to can be lost with
+    /// it. A call due after a handler that returned does hold the engine; unsubscribe or call <see cref="Terminate"/> to end the
+    /// calls of an engine whose handler pumps and whose pumps go on failing.
+    /// </para>
+    /// <para>
     /// <b>Errors.</b> An exception from a handler is caught and dropped, because there is no caller it belongs to, and the handlers
     /// after it are not called. While work is left the event is raised again after a
     /// pause, a hundredth of a second at first and doubling up to a second, until a call returns.
@@ -186,20 +192,34 @@ public sealed partial class ScriptEngine
         _retryMs = threw ? Math.Clamp(_retryMs * 2, FirstRetryMs, LongestRetryMs) : 0;
 
         // A handler that threw has not been told. One that returned has, unless there was another raise while it ran.
-        if ((threw && WorkLeft) || Interlocked.CompareExchange(ref _raises, 0, answered) != answered)
+        bool again = (threw && WorkLeft) || Interlocked.CompareExchange(ref _raises, 0, answered) != answered;
+        if (again)
         {
-            // Later and from the pool, not in a loop here: a handler that enters a failing engine raises the event every time.
-            // Held weakly: the pause alone must not keep a dropped engine alive.
-            _ = Task.Delay(threw ? _retryMs : RaiseAgainMs).ContinueWith(
-                static (_, state) =>
-                {
-                    if (((WeakReference<ScriptEngine>)state!).TryGetTarget(out ScriptEngine? engine))
-                    {
-                        engine.Deliver();
-                    }
-                },
-                new WeakReference<ScriptEngine>(this), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            CallAgain(threw);
         }
+    }
+
+    // Later and from the pool, not in a loop here: a handler that enters a failing engine raises the event every time.
+    private void CallAgain(bool threw)
+    {
+        if (!threw)
+        {
+            // The engine is held: a call that is due must come, also when only the handler refers to the engine.
+            _ = Task.Delay(RaiseAgainMs).ContinueWith(
+                static (_, engine) => ((ScriptEngine)engine!).Deliver(), this, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return;
+        }
+
+        // Held weakly: a handler that goes on throwing must not keep a dropped engine alive.
+        _ = Task.Delay(_retryMs).ContinueWith(
+            static (_, state) =>
+            {
+                if (((WeakReference<ScriptEngine>)state!).TryGetTarget(out ScriptEngine? engine))
+                {
+                    engine.Deliver();
+                }
+            },
+            new WeakReference<ScriptEngine>(this), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     /// <summary>Arms the timer for the next <c>Atomics.waitAsync</c> deadline on shared memory, when a handler is there to be woken by it.</summary>

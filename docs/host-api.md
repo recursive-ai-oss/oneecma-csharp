@@ -325,6 +325,10 @@ while (!engine.RunHostCompletions()) wake.WaitOne();
   raised again after a pause, a hundredth of a second at first and doubling up to a second, until a call returns.
 - A terminated engine raises it no more, though a call under way on another thread may still arrive. Releasing a realm changes
   nothing: the pump disposes of that realm's work. Unsubscribe to stop the calls; an engine needs no disposal.
+- **What to hold.** Keep a reference to the engine for as long as you want its work run. Subscribing does not keep it alive, nor
+  does the pause after a handler that threw, so work queued in an engine nothing refers to can be lost with it. A call due after a
+  handler that returned does hold the engine, so a handler that pumps an engine whose pumps always fail keeps it alive and busy:
+  unsubscribe or `Terminate` it.
 - `RunUntilIdle`, `Await` and their async forms do not use the event and work as before; the handler is called while they run too.
 - The event is not recorded, and a replay does not raise it.
 
