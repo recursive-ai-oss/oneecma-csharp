@@ -19,6 +19,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Faster `value[name]` on strings and other primitives:** a property or method read by a computed name costs about what `value.name`
+  costs.
 - **Less garbage from strings being built.** Reading a method, a missing property or past the end of a string made by appending,
   and comparing it with a string of another length, no longer copies it. Limits are reached where they were. Reading past the end
   of any string is also faster.

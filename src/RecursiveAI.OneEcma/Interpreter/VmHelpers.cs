@@ -1528,7 +1528,62 @@ internal static partial class Vm
             throw Errors.Type("Cannot read properties of " + (o.IsNull ? "null" : "undefined") + KeySuffix("reading", k));
         }
 
-        return Ops.GetV(o, Ops.ToPropertyKey(k));
+        return k.Ref is string name ? GetPrimitiveNamed(o, name) : Ops.GetV(o, Ops.ToPropertyKey(k));
+    }
+
+    /// <summary>
+    /// <c>value[name]</c> on a primitive, with what a named read of it has: <c>length</c> of a string at once, and a data property of
+    /// the value's prototype remembered against that prototype's shape. The key is not known at the site, so the realm remembers it.
+    /// Everything else takes the ordinary lookup.
+    /// </summary>
+    private static JsValue GetPrimitiveNamed(JsValue value, string name)
+    {
+        Realm realm = Ops.CurrentRealm;
+        JsObject proto;
+        var rope = value.Ref as Rope;
+        if (rope is not null || value.Ref is string)
+        {
+            if (name == "length")
+            {
+                rope?.Bill();
+                return Ops.Num(rope?.Length ?? ((string)value.Ref!).Length);
+            }
+
+            proto = realm.StringPrototype;
+        }
+        else
+        {
+            proto = Ops.ProtoForPrimitive(value);
+        }
+
+        // A name that starts with a digit may be an index of a string, and a very long one is charged as it is made a key: neither is
+        // remembered.
+        if (name.Length is > 0 and < Agent.LongTextChars && name[0] is not (>= '0' and <= '9'))
+        {
+            Shape shape = proto.Shape;
+            PrimitiveRead[] reads = realm.PrimitiveReads ??= new PrimitiveRead[PrimitiveRead.Count];
+            ref PrimitiveRead read = ref reads[(name.Length + (name[0] * 5) + (name[^1] * 3)) & (PrimitiveRead.Count - 1)];
+            if (read.ShapeId == shape.Id && read.Name == name)
+            {
+                rope?.Bill();
+                return proto.Slots[read.Slot];
+            }
+
+            // As for a named site: the shape of an ordinary object changes with every change to which properties it has and of what
+            // kind, so the slot stays right while the shape is the same. A dictionary's does not.
+            if (!shape.IsDictionary)
+            {
+                int slot = shape.Lookup(new PropertyKey(name), out PropFlags flags);
+                if (slot >= 0 && (flags & PropFlags.Accessor) == 0)
+                {
+                    read = new PrimitiveRead(name, shape.Id, slot);
+                    rope?.Bill();
+                    return proto.Slots[slot];
+                }
+            }
+        }
+
+        return Ops.GetV(value, Ops.ToPropertyKey(JsValue.FromString(name)));
     }
 
     /// <summary>The " (reading 'key')" part of the message. A key object is never converted (that would run script code): plain objects print as #&lt;Object&gt;, others leave the part out.</summary>

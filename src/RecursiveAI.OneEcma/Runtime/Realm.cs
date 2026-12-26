@@ -114,6 +114,9 @@ internal sealed partial class Realm
     /// <summary>The shape of <c>{ value, done }</c> iterator results, created on first use.</summary>
     private Shape? _stringWrapperShape;
 
+    /// <summary>Properties of primitives' prototypes recently read by a computed name; made at the first such read.</summary>
+    internal PrimitiveRead[]? PrimitiveReads;
+
     /// <summary>The layout every wrapper object of a string primitive starts with.</summary>
     internal Shape StringWrapperShape => _stringWrapperShape ??= JsStringObject.LengthShape(StringPrototype);
 
@@ -407,4 +410,11 @@ internal sealed class FunctionPrototypeObject : JsFunction
     }
 
     internal override JsValue Call(JsValue thisValue, ReadOnlySpan<JsValue> args) => default;
+}
+
+/// <summary>A data property of a primitive's prototype: its name, the shape it was found in (by number, so no prototype is kept alive) and its slot.</summary>
+internal readonly record struct PrimitiveRead(string Name, long ShapeId, int Slot)
+{
+    /// <summary>How many a realm remembers, a power of two.</summary>
+    internal const int Count = 32;
 }
