@@ -25,6 +25,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A host's interfaces cost less memory per realm.** The members of interface prototypes, and the constants of interface objects, take
   about an eighth of the property storage until a realm uses them, and a regular operation that is never called about a third less
   memory. A realm with a few hundred interface members is some tens of kilobytes smaller. Nothing script can observe changes.
+- **Faster structured cloning of strings.** Strings are copied into and out of the serialized bytes whole instead of one character at
+  a time. The bytes are unchanged.
 - **Faster `value[name]` on strings and other primitives:** a property or method read by a computed name costs about what `value.name`
   costs.
 - **Less garbage from strings being built.** Reading a method, a missing property or past the end of a string made by appending,

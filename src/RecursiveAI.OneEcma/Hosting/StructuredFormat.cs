@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Text;
 
 namespace RecursiveAI.OneEcma;
 
@@ -127,32 +128,26 @@ internal sealed class StructuredWriter
     /// <summary>A string record: String8 (one byte per code unit) when every unit is below 256, else String16 (little-endian units, lone surrogates kept).</summary>
     internal void String(string s)
     {
-        bool narrow = true;
-        foreach (char c in s)
-        {
-            if (c > 0xFF)
-            {
-                narrow = false;
-                break;
-            }
-        }
-
+        // Whole strings at a time: hosts post messages that are mostly long strings.
+        bool narrow = !s.AsSpan().ContainsAnyExceptInRange('\0', '\u00FF');
         Byte(narrow ? StructuredFormat.String8 : StructuredFormat.String16);
         Varint((ulong)s.Length);
-        Span<byte> dst = _w.GetSpan(narrow ? s.Length : s.Length * 2);
-        for (int i = 0; i < s.Length; i++)
+        int length = narrow ? s.Length : s.Length * 2;
+        Span<byte> dst = _w.GetSpan(length);
+        if (narrow)
         {
-            if (narrow)
-            {
-                dst[i] = (byte)s[i];
-            }
-            else
+            Encoding.Latin1.GetBytes(s, dst);
+        }
+        else
+        {
+            // Unit by unit: an encoder would replace lone surrogates, which a script string keeps.
+            for (int i = 0; i < s.Length; i++)
             {
                 BinaryPrimitives.WriteUInt16LittleEndian(dst[(i * 2)..], s[i]);
             }
         }
 
-        _w.Advance(narrow ? s.Length : s.Length * 2);
+        _w.Advance(length);
     }
 
     internal void BigInt(BigInteger b)
@@ -250,14 +245,8 @@ internal ref struct StructuredReader
         int n = Count(1 << 29);
         if (tag == StructuredFormat.String8)
         {
-            ReadOnlySpan<byte> s = Take(n);
-            return string.Create(n, s.ToArray(), static (dst, src) =>
-            {
-                for (int i = 0; i < dst.Length; i++)
-                {
-                    dst[i] = (char)src[i];
-                }
-            });
+            // Every byte is the code unit of the same value.
+            return Encoding.Latin1.GetString(Take(n));
         }
 
         if (n > (_b.Length - _pos) / 2)

@@ -151,6 +151,34 @@ public class StructuredCloneTests
         + "0000000000001440060166140104000000000000F03F04000000000000004006"
         + "016719011702000102000300";
 
+    [Theory]
+    [InlineData("", 0x06)]
+    [InlineData("a", 0x06)]
+    [InlineData("\0\u007F\u0080\u00FF", 0x06)]
+    [InlineData("\u0100", 0x05)]
+    [InlineData("abc\u0100", 0x05)]
+    [InlineData("\uD800 \uDC00 \uFFFF", 0x05)]
+    [InlineData("\uD83D\uDE00", 0x05)]
+    public void StringsKeepEveryCodeUnit(string text, int tag)
+    {
+        // Short and long, so that both the scalar and the vector paths of the copies are taken.
+        foreach (int repeat in new[] { 1, 1000 })
+        {
+            string value = string.Concat(Enumerable.Repeat(text, repeat));
+            var e = new ScriptEngine();
+            byte[] bytes = e.Serialize(JsValue.FromString(value)).ToArray();
+            int at = 7; // past the magic, the version, the flags and the empty table
+            Assert.Equal(tag, bytes[at++]);
+            while ((bytes[at++] & 0x80) != 0)
+            {
+            }
+
+            byte[] units = tag == 0x06 ? [.. value.Select(c => (byte)c)] : [.. value.SelectMany(c => new[] { (byte)c, (byte)(c >> 8) })];
+            Assert.True(bytes.AsSpan(at).StartsWith(units));
+            Assert.Equal(value, e.Deserialize(SerializedValue.FromBytes(bytes)).AsString);
+        }
+    }
+
     [Fact]
     public void NewerFormatVersionIsRefused()
     {
