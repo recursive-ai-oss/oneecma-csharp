@@ -37,6 +37,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A platform object reads an array's `length` through its prototype chain.** With an array between the object and the interface
+  prototype that also has a `length`, the read skipped the array and took the interface's.
 - **An interface declared after script has run took what script had put on the built-ins.** `ValueIterable`, `Maplike` and
   `Setlike` read `Array.prototype`, `Map.prototype` and `Set.prototype`, and `JsRealm.WellKnownSymbol` read the global `Symbol`:
   a getter there ran in the middle of the host's set-up, and a throwing one broke the interface. They use the realm's original

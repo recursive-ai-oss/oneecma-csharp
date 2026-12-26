@@ -183,18 +183,27 @@ internal sealed class MemberCache
 
     /// <summary>
     /// Looks the name up along the prototype chain and, when it is found on an interface prototype of <paramref name="iface"/> with only
-    /// ordinary objects, or deferred ones whose lookups settle, before it, remembers where. Returns null when the name is not cacheable (found
-    /// elsewhere, or an exotic or other deferred object on the way), and allocates nothing then: a name that cannot be cached is asked for again on every read.
+    /// plain objects, or deferred ones whose lookups settle, between, remembers where. Returns null when the name is not cacheable (an
+    /// index, found elsewhere, or another kind of object or other deferred object on the way), and allocates nothing then: a name that cannot be cached is asked for again on every read.
     /// </summary>
     internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key)
     {
+        // An index can be a property that no shape lists (an element of an array, a character of a String object, a platform object's
+        // indexed property).
+        if (name.Length > 0 && char.IsAsciiDigit(name[0]))
+        {
+            return null;
+        }
+
         JsObject? o = receiver;
         for (int depth = 1; o is not null && depth <= MaxDepth; depth++)
         {
             // A receiver with named properties may be asked: its caller has already found that it does not have the name itself.
+            // Behind it, only objects of the plain kind are passed, as interface prototypes are: an array, a proxy or any other kind may
+            // have a property its shape does not list, such as an array's length.
             // A dictionary grows in place, so the entry notes versions too. Of the deferred objects only those whose lookups settle what
             // they find will do (functions made on first use).
-            if ((o.OverridesGet && depth > 1) || (o.Lazy && o.Shape.Pending is not MethodTable))
+            if ((depth > 1 && o.GetType() != typeof(JsObject)) || (o.Lazy && o.Shape.Pending is not MethodTable))
             {
                 return null;
             }

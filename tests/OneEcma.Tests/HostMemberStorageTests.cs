@@ -202,4 +202,38 @@ public class HostMemberStorageTests
             """;
         Assert.Equal("added|function|set 3|shadow|replaced|other|", Run(engine, Script));
     }
+
+    private static readonly JsBrand Sized = new("Sized");
+    private static readonly JsBrand Leaf = new("Leaf", Sized);
+
+    private static void Lengths(JsRealm r)
+    {
+        JsInterface s = r.DefineInterface(new JsInterfaceDefinition("Sized", Sized));
+        s.Attribute("length", _ => JsValue.FromNumber(7));
+        JsInterface l = r.DefineInterface(new JsInterfaceDefinition("Leaf", Leaf) { Parent = s });
+        r.DefineData(r.Global, "leaf", JsValue.FromObject(l.NewObject(new object())));
+    }
+
+    [Theory]
+    [InlineData("Object.setPrototypeOf(Array.prototype, Sized.prototype); Object.setPrototypeOf(Leaf.prototype, Array.prototype)", "length", "0")]
+    [InlineData("const a = [1, 2]; Object.setPrototypeOf(a, Sized.prototype); Object.setPrototypeOf(Leaf.prototype, a)", "length", "2")]
+    [InlineData("const s = new String('abc'); Object.setPrototypeOf(s, Sized.prototype); Object.setPrototypeOf(Leaf.prototype, s)", "length", "3")]
+    [InlineData("function f(a, b, c, d) {} Object.setPrototypeOf(f, Sized.prototype); Object.setPrototypeOf(Leaf.prototype, f)", "length", "4")]
+    [InlineData("const a = [5]; Object.setPrototypeOf(a, Sized.prototype); Object.setPrototypeOf(Leaf.prototype, a); Sized.prototype[0] = 'no'", "0", "5")]
+    public void AReadOfAPlatformObjectAsksEveryKindOfObjectOnTheWay(string setUp, string name, string expected)
+    {
+        foreach (int threshold in new[] { 0, 1, 3 })
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions
+            {
+                CompileHotCode = threshold > 0,
+                CompileThreshold = threshold,
+                Configure = e => Lengths(e.MainRealm),
+            });
+            string script = setUp + $";const read = () => leaf['{name}'], dotted = () => leaf.length, out = [];"
+                + "for (let i = 0; i < 100; i++) out.push(String(read())"
+                + (name == "length" ? ", String(dotted())" : string.Empty) + "); [...new Set(out)].join()";
+            Assert.Equal(expected, Run(engine, script));
+        }
+    }
 }
