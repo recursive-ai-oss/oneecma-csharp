@@ -557,6 +557,14 @@ internal static class ArrayAlgo
         return true;
     }
 
+    /// <summary>
+    /// True when an index past the end of a string primitive can find nothing: <c>String.prototype</c> and the ordinary
+    /// <c>Object.prototype</c> above it, the usual chain, hold no key that could be an index. False for every other chain, a longer
+    /// one included, which the ordinary lookup then walks.
+    /// </summary>
+    internal static bool StringChainIndexFree(JsObject stringPrototype)
+        => stringPrototype.Shape.DigitKeys == 0 && stringPrototype.Proto is ObjectPrototypeObject { Proto: null } root && root.Shape.DigitKeys == 0;
+
     // ---- sparse objects --------------------------------------------------------------------------------------------------
 
     /// <summary>Parses a canonical integer key ("0", "17", never "01") up to 2^53 - 1.</summary>

@@ -405,11 +405,31 @@ internal static class Ops
         return SameValueNonNumber(a, b);
     }
 
+    // Ropes of different lengths are unequal without their characters. They are billed as if both had been flattened.
+    private static bool StringValuesEqual(JsValue a, JsValue b)
+    {
+        if (a.Ref is string x && b.Ref is string y)
+        {
+            return StringsEqual(x, y);
+        }
+
+        var ra = a.Ref as Rope;
+        var rb = b.Ref as Rope;
+        if ((ra?.Length ?? ((string)a.Ref!).Length) != (rb?.Length ?? ((string)b.Ref!).Length))
+        {
+            ra?.Bill();
+            rb?.Bill();
+            return false;
+        }
+
+        return StringsEqual(a.AsString, b.AsString);
+    }
+
     private static bool SameValueNonNumber(JsValue a, JsValue b)
     {
         if (a.IsString)
         {
-            return b.IsString && StringsEqual(a.AsString, b.AsString);
+            return b.IsString && StringValuesEqual(a, b);
         }
 
         if (a.Ref is BigInteger x)
@@ -442,7 +462,7 @@ internal static class Ops
 
             if (a.IsString && b.IsString)
             {
-                return StringsEqual(a.AsString, b.AsString);
+                return StringValuesEqual(a, b);
             }
 
             if (a.IsNullish)
@@ -834,13 +854,11 @@ internal static class Ops
 
     // ---- property access on any value ---------------------------------------------------------
 
-    internal static JsObject ProtoForPrimitive(JsValue v, out string? str)
+    internal static JsObject ProtoForPrimitive(JsValue v)
     {
         Realm r = CurrentRealm;
-        str = null;
         if (v.IsString)
         {
-            str = v.AsString;
             return r.StringPrototype;
         }
 
@@ -875,19 +893,23 @@ internal static class Ops
             throw Errors.Type("Cannot read properties of " + (v.IsNull ? "null" : "undefined") + " (reading '" + KeyText(key) + "')");
         }
 
-        JsObject proto = ProtoForPrimitive(v, out string? s);
-        if (s is not null)
+        JsObject proto = ProtoForPrimitive(v);
+        if (v.Ref is string or Rope)
         {
+            // A rope is billed here as if it were flattened, but stays as it is: a length or a method is read without its characters.
+            var rope = v.Ref as Rope;
+            rope?.Bill();
             if (key.Ref is string ks)
             {
+                int length = rope?.Length ?? ((string)v.Ref!).Length;
                 if (ks == "length")
                 {
-                    return Num(s.Length);
+                    return Num(length);
                 }
 
-                if (PropertyKey.TryParseIndex(ks, out uint i) && i < (uint)s.Length)
+                if (PropertyKey.TryParseIndex(ks, out uint i) && i < (uint)length)
                 {
-                    return Str(CharStr(s[(int)i]));
+                    return Str(CharStr(rope?.CharAt((int)i) ?? ((string)v.Ref!)[(int)i]));
                 }
             }
         }
@@ -915,7 +937,9 @@ internal static class Ops
             throw Errors.Type("Cannot set properties of " + (baseValue.IsNull ? "null" : "undefined") + " (setting '" + KeyText(key) + "')");
         }
 
-        JsObject proto = ProtoForPrimitive(baseValue, out _);
+        // A write needs no character of a rope, and is billed as if it were flattened, before a setter runs.
+        (baseValue.Ref as Rope)?.Bill();
+        JsObject proto = ProtoForPrimitive(baseValue);
         bool ok = proto.Set(key, value, baseValue);
         if (!ok && strict)
         {

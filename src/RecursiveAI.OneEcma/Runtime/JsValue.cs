@@ -388,6 +388,19 @@ internal sealed class Rope
         return Flatten()[index];
     }
 
+    /// <summary>
+    /// Charges the script for the flat string, once, without making it: for an operation that used to flatten and needs no character,
+    /// so that a limit is reached where it was. Free while diagnostics run, as flattening is.
+    /// </summary>
+    internal void Bill()
+    {
+        if (_flat is null && !_charged && Agent.CurrentOrNull is { Diagnosing: false } agent)
+        {
+            agent.Alloc((long)Length * 2);
+            _charged = true;
+        }
+    }
+
     /// <summary>Flattens with an explicit stack: ropes built in a loop are as deep as the loop ran.</summary>
     internal string Flatten()
     {

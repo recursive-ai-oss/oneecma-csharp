@@ -1480,17 +1480,35 @@ internal static partial class Vm
             else if (o.Ref is string s)
             {
                 uint i = (uint)d;
-                if (i == d && i < (uint)s.Length)
+                if (i == d)
                 {
-                    return JsValue.FromString(Ops.CharStr(s[(int)i]));
+                    if (i < (uint)s.Length)
+                    {
+                        return JsValue.FromString(Ops.CharStr(s[(int)i]));
+                    }
+
+                    // Past the end. With no index on the prototypes the read is undefined, and no key need be made to find that out.
+                    if (ArrayAlgo.StringChainIndexFree(Ops.CurrentRealm.StringPrototype))
+                    {
+                        return default;
+                    }
                 }
             }
             else if (o.Ref is Rope rope)
             {
                 uint i = (uint)d;
-                if (i == d && i < (uint)rope.Length)
+                if (i == d)
                 {
-                    return JsValue.FromString(Ops.CharStr(rope.CharAt((int)i)));
+                    if (i < (uint)rope.Length)
+                    {
+                        return JsValue.FromString(Ops.CharStr(rope.CharAt((int)i)));
+                    }
+
+                    if (ArrayAlgo.StringChainIndexFree(Ops.CurrentRealm.StringPrototype))
+                    {
+                        rope.Bill();
+                        return default;
+                    }
                 }
             }
         }
