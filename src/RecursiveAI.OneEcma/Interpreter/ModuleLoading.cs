@@ -98,6 +98,10 @@ internal static partial class ModuleLoader
         var request = new ModuleLoadRequest(realm, rq.Specifier, rq.Attributes, info.Kind, info.Id, info.Name, dynamic ? info.CallSpan : rq.Span, dynamic, ag.Recorder);
         request.OnOutcome = outcome =>
         {
+            // A later answer arrives with whatever realm the pump left current: what fails from here, in parsing or linking the module
+            // and what waits for it, throws errors of the realm that asked (16.2.1.10 FinishLoadingImportedModule).
+            Realm current = realm.Agent.Realm;
+            realm.Agent.Realm = realm;
             ModuleRecord? rec = null;
             JsValue err = default;
             try
@@ -109,7 +113,14 @@ internal static partial class ModuleLoader
                 err = e.Value;
             }
 
-            finish(rec, err);
+            try
+            {
+                finish(rec, err);
+            }
+            finally
+            {
+                realm.Agent.Realm = current;
+            }
         };
         ag.Host.HostLoadImportedModule(request);
     }
@@ -428,6 +439,9 @@ internal static partial class ModuleLoader
             // host answered at once: an import() made while a module evaluates cannot preempt that evaluation.
             LoadGraph(m, () => realm.Agent.EnqueueJob(() =>
             {
+                // What linking finds wrong is thrown in the realm that asked, not in whichever the job was run from.
+                Realm current = realm.Agent.Realm;
+                realm.Agent.Realm = realm;
                 try
                 {
                     Link(m);
@@ -437,6 +451,10 @@ internal static partial class ModuleLoader
                 catch (JsException e)
                 {
                     Promises.Reject(promise, e.Value, e.Site);
+                }
+                finally
+                {
+                    realm.Agent.Realm = current;
                 }
             }, realm), e => Promises.Reject(promise, e));
         });
