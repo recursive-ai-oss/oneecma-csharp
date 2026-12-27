@@ -1,3 +1,4 @@
+using System;
 using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma;
@@ -10,6 +11,9 @@ namespace RecursiveAI.OneEcma;
 internal sealed class JsWindowProxy : JsObject
 {
     internal JsObject Window;
+
+    // Told of each [[Get]] and [[Set]] before it is done; null, as nearly always, when no host asked.
+    internal Action<JsValue>? Observer;
 
     internal JsWindowProxy(JsObject window)
         : base((JsObject?)null)
@@ -62,6 +66,7 @@ internal sealed class JsWindowProxy : JsObject
 
     internal override JsValue Get(PropertyKey key, JsValue receiver)
     {
+        Observer?.Invoke(key.ToValue());
         Agent? agent = Agent.CurrentOrNull;
         agent?.Descend();
         try
@@ -76,6 +81,7 @@ internal sealed class JsWindowProxy : JsObject
 
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
     {
+        Observer?.Invoke(key.ToValue());
         Agent? agent = Agent.CurrentOrNull;
         agent?.Descend();
         try

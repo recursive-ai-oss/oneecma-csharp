@@ -1143,7 +1143,7 @@ internal static partial class Vm
             return obj.Get(key, receiver);
         }
 
-        if (obj is JsWindowProxy { Window: JsHostObject { OverridesGet: false, Lazy: false } window })
+        if (obj is JsWindowProxy { Observer: null, Window: JsHostObject { OverridesGet: false, Lazy: false } window })
         {
             return GetThroughWindowProxy(ag, window, receiver, name, c);
         }
