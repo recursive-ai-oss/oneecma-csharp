@@ -52,6 +52,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Errors from loading, parsing or linking a module are of the realm that asked for it, also when the host answers later.
 - **A platform object reads an array's `length` through its prototype chain.** With an array between the object and the interface
   prototype that also has a `length`, the read skipped the array and took the interface's.
 - `RunHostCompletions`, `RunUntilIdle` and `Await` called with a token that is already cancelled take nothing off the queue, and
