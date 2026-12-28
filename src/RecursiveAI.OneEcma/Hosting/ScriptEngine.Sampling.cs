@@ -21,7 +21,7 @@ public sealed partial class ScriptEngine
     public Action<IReadOnlyList<SampledFrame>>? StackSampled
     {
         get => _agent.StackSampled;
-        set => _agent.StackSampled = value;
+        set => _agent.SetStackSampled(value);
     }
 
     /// <summary>
@@ -30,4 +30,12 @@ public sealed partial class ScriptEngine
     /// An engine nobody asks pays nothing. A replay takes no samples.
     /// </summary>
     public void RequestStackSample() => _agent.RequestSample();
+
+    /// <summary>
+    /// <see cref="RequestStackSample()"/> once <paramref name="delay"/> has passed, however busy the engine's thread and the host's are then: the
+    /// wait is the engine's own. A later call takes the place of one still waiting, and setting <see cref="StackSampled"/> to null drops it.
+    /// A profiler asks again from <see cref="StackSampled"/>. On the engine's thread.
+    /// </summary>
+    /// <param name="delay">How long from now; zero or less asks at once.</param>
+    public void RequestStackSample(TimeSpan delay) => _agent.RequestSample(delay);
 }

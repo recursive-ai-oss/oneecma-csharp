@@ -60,4 +60,22 @@ public sealed class StackSamplingTests
         Assert.Equal(ScriptEngine.MaxSampledFrames, Assert.Single(samples).Count);
         Assert.All(samples[0], f => Assert.Equal("deep", f.Function));
     }
+
+    [Fact]
+    public void ADelayedRequestIsAnsweredInABusyLoopAndDroppedWithTheSampler()
+    {
+        var samples = new List<IReadOnlyList<SampledFrame>>();
+        ScriptEngine engine = Engine(false, samples);
+        engine.DefineGlobalFunction("sampled", 0, (_, _) => JsValue.FromBoolean(samples.Count > 0));
+        engine.RequestStackSample(TimeSpan.FromMilliseconds(20));
+        engine.Evaluate("function wait() { while (!sampled()) {} } wait()", "w.js", Ct);
+        Assert.Equal("wait", Assert.Single(samples)[0].Function);
+
+        engine.RequestStackSample(TimeSpan.FromMilliseconds(20));
+        engine.StackSampled = null;
+        engine.StackSampled = samples.Add;
+        Thread.Sleep(60);
+        engine.Evaluate("for (let i = 0; i < 100000; i++) sampled()", "v.js", Ct);
+        Assert.Single(samples);
+    }
 }

@@ -12,6 +12,37 @@ internal sealed partial class Agent
 
     internal Action<IReadOnlyList<SampledFrame>>? StackSampled;
 
+    private Timer? _sampleTimer;
+
+    internal void SetStackSampled(Action<IReadOnlyList<SampledFrame>>? sampled)
+    {
+        StackSampled = sampled;
+        if (sampled is null)
+        {
+            _sampleTimer?.Dispose();
+            _sampleTimer = null;
+            Volatile.Write(ref _sampleRequested, 0);
+        }
+    }
+
+    internal void RequestSample(TimeSpan delay)
+    {
+        if (delay <= TimeSpan.Zero)
+        {
+            RequestSample();
+            return;
+        }
+
+        if (_sampleTimer is null)
+        {
+            // No async locals are captured, as for the deadline's timer.
+            using AsyncFlowControl? flow = ExecutionContext.IsFlowSuppressed() ? null : ExecutionContext.SuppressFlow();
+            _sampleTimer = new Timer(static s => ((Agent)s!).RequestSample(), this, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        _sampleTimer.Change((long)Math.Min(delay.TotalMilliseconds, int.MaxValue), Timeout.Infinite);
+    }
+
     internal void RequestSample()
     {
         Volatile.Write(ref _sampleRequested, 1);
