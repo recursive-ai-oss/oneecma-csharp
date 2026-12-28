@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can surround the evaluation of an imported graph.** `JsRealm.ImportModule(specifier, aroundEvaluation)` imports into that realm and calls the host
+  when the graph has loaded, with the step that links and evaluates it, so that a web page can treat it as a module script that is
+  running (`document.write` ignored) and can tell an evaluation that awaits from one that is done.
 - **A host can restrict what other realms reach through a window proxy.** `JsRealm.GuardWindowProxy` asks the host at each access which object the current realm gets: the window, or a stand-in that refuses what that realm may not see. Brand checks, warm inline caches and error explanations go through it too, so a host can follow `document.domain` between documents that share an engine.
 - **A host can hear of gets and sets made through a window proxy.** `JsRealm.ObserveWindowProxy` calls a host observer for property reads and writes that go through a window proxy, inside the call-depth guard and never re-entered; what the observer throws reaches script as an Error, except that running out of memory or stack ends the run at a limit.
 - **A host can give back the memory of function bodies parsed again.** `PreparedSource.ReleaseReparsedBodies()` lets go, in every

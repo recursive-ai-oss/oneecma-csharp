@@ -78,10 +78,10 @@ public sealed class ModuleLoadRequest
     /// <summary>The name of the importing code in reports: the module id, or the script's or async body's file name.</summary>
     public string ReferrerName { get; }
 
-    /// <summary>Where in the importing code the request was made: the specifier of a static import, or the <c>import(…)</c> call. Offsets into the referrer's source; empty (0,0) for a request the host made through <see cref="ScriptEngine.ImportModule"/>.</summary>
+    /// <summary>Where in the importing code the request was made: the specifier of a static import, or the <c>import(…)</c> call. Offsets into the referrer's source; empty (0,0) for a request the host made through <see cref="ScriptEngine.ImportModule(string, System.Threading.CancellationToken)"/>.</summary>
     public Span ReferrerSpan { get; }
 
-    /// <summary>True for <c>import()</c> and <see cref="ScriptEngine.ImportModule"/>, false for static <c>import</c> and <c>export … from</c>.</summary>
+    /// <summary>True for <c>import()</c> and <see cref="ScriptEngine.ImportModule(string, System.Threading.CancellationToken)"/>, false for static <c>import</c> and <c>export … from</c>.</summary>
     public bool IsDynamic { get; }
 
     /// <summary>True once one of the <c>Complete…</c> or <c>Fail…</c> methods has been called.</summary>

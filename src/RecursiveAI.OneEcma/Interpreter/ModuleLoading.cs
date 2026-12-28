@@ -546,7 +546,7 @@ internal static partial class ModuleLoader
     // ---- import() and host imports ------------------------------------------------------------------------
 
     /// <summary>Loads, links and evaluates the module <paramref name="rq"/> names and settles <paramref name="promise"/> with its namespace (EvaluateImportCall, 13.3.10.1; ContinueDynamicImport, 13.3.10.1.1).</summary>
-    internal static void StartImport(Realm realm, ModuleRecord? referrer, ReferrerInfo info, ModuleRequest rq, PromiseObject promise)
+    internal static void StartImport(Realm realm, ModuleRecord? referrer, ReferrerInfo info, ModuleRequest rq, PromiseObject promise, Action<Func<JsValue>>? aroundEvaluation = null)
     {
         RequestModule(realm, referrer, info, rq, true, (m, err) =>
         {
@@ -560,24 +560,40 @@ internal static partial class ModuleLoader
             // host answered at once: an import() made while a module evaluates cannot preempt that evaluation.
             LoadGraph(m, () => realm.Agent.EnqueueJob(() =>
             {
-                // What linking finds wrong is thrown in the realm that asked, not in whichever the job was run from.
-                Realm current = realm.Agent.Realm;
-                realm.Agent.Realm = realm;
-                try
+                if (aroundEvaluation is null)
                 {
-                    Link(m);
-                    PromiseObject ev = Evaluate(m);
-                    Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), e => Promises.Reject(promise, e, ev.RejectedAt));
+                    LinkAndEvaluate(realm, m, promise);
                 }
-                catch (JsException e)
+                else
                 {
-                    Promises.Reject(promise, e.Value, e.Site);
-                }
-                finally
-                {
-                    realm.Agent.Realm = current;
+                    aroundEvaluation(() => JsValue.FromObject(LinkAndEvaluate(realm, m, promise)));
                 }
             }, realm), e => Promises.Reject(promise, e));
         });
+    }
+
+    // Links and evaluates a loaded graph for an import; returns the evaluation's promise, or the import's own, already rejected,
+    // when the graph does not link.
+    private static PromiseObject LinkAndEvaluate(Realm realm, ModuleRecord m, PromiseObject promise)
+    {
+        // What linking finds wrong is thrown in the realm that asked, not in whichever the job was run from.
+        Realm current = realm.Agent.Realm;
+        realm.Agent.Realm = realm;
+        try
+        {
+            Link(m);
+            PromiseObject ev = Evaluate(m);
+            Promises.ThenNative(ev, _ => Promises.ResolveWith(promise, JsValue.FromObject(GetNamespace(m))), e => Promises.Reject(promise, e, ev.RejectedAt));
+            return ev;
+        }
+        catch (JsException e)
+        {
+            Promises.Reject(promise, e.Value, e.Site);
+            return promise;
+        }
+        finally
+        {
+            realm.Agent.Realm = current;
+        }
     }
 }

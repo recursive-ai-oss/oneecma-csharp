@@ -660,7 +660,7 @@ internal enum LogTag : byte
     /// <summary>The host refused to compile a string (HostEnsureCanCompileStrings).</summary>
     Csp = 23,
 
-    /// <summary>An entry call: <see cref="ScriptEngine.ImportModule"/>.</summary>
+    /// <summary>An entry call: <see cref="ScriptEngine.ImportModule(string, System.Threading.CancellationToken)"/>.</summary>
     Import = 24,
 
     /// <summary>The import attributes the host supports.</summary>
