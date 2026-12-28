@@ -10,7 +10,8 @@ has to keep its identity while everything behind it changes. HTML 7.2.2 defines 
 |---|---|---|
 | `JsRealm.NewWindowProxy(window)` | `Hosting/Platform/JsWindowProxy.cs` | An exotic object forwarding [[GetPrototypeOf]], [[GetOwnProperty]], [[DefineOwnProperty]], [[HasProperty]], [[Get]], [[Set]], [[Delete]] and [[OwnPropertyKeys]] to its window. [[PreventExtensions]] fails, [[IsExtensible]] is true and the prototype is immutable (HTML 7.2.2.2 to 7.2.2.4). |
 | `JsRealm.ObserveWindowProxy(proxy, observer)` | same | Calls the observer with the property key before each [[Get]] and [[Set]] through the proxy, for reports about accesses between windows. |
-| `JsRealm.SetWindowProxyTarget(proxy, window)` | same | Swaps the window. The proxy object, its identity and its [[Extensible]] state stay. |
+| `JsRealm.SetWindowProxyTarget(proxy, window)` | same | Swaps the window. The proxy object, its identity and its [[Extensible]] state stay; the indexed properties go with the old window. |
+| `JsRealm.SetWindowProxyIndexedProperties(proxy, element)` | same | Child browsing contexts at the array indexes (HTML 7.2.3): read from the host's function of the index; not settable, definable or deletable. |
 | `Realm.GlobalThis` / `JsRealm.SetGlobalThisValue(proxy)` | `Runtime/Realm.cs` | ECMA-262 9.3 keeps the global object (where bindings live) apart from the global this value (what script sees as `this` and `globalThis`). The proxy is installed as the latter; name lookup and `var` declarations still use the Window. |
 | Brand checks | `JsInterface.Receive` | A receiver that is a window proxy is replaced by its window before the brand test, so `window.alert()` and `alert.call(window)` both reach the Window (HTML 3.7.6 "if esValue is a WindowProxy, set it to its [[Window]]"). |
 | `ScriptEngine.CreateRealm(JsGlobalFactory)` | `Hosting/ScriptEngine.Hosting.cs` | The new Window is created like the first one; the host then points the proxy at it. |
@@ -31,8 +32,7 @@ next.SetGlobalThisValue(proxy);                                                 
   overload of `NewWindowProxy`.
 - **The security check** of Web IDL 3.7.6 and 3.7.7 ("perform a security check") on attributes and operations of a platform object that is cross-origin.
   The receiver check is the one place to add it; `JsInterface.Receive` would call the host's predicate with the receiver and member.
-- **Child browsing contexts as indexed and named properties** (`window[0]`, `window.frameName`): [[GetOwnProperty]] of the proxy consults the
-  host before forwarding. The legacy platform handler machinery (`JsLegacyPlatformHandler`) already expresses this; the proxy needs a handler slot.
+- **Named child browsing contexts** (`window.frameName`): the host defines them on the Window or answers them from its named properties object.
 - **Document and realm lifetime.** Replaced Windows stay alive as long as script holds objects from them (same as a browser). The engine has one
   job queue and one limit set for all realms, so a discarded realm costs nothing once nothing refers to it.
 - **The initial `about:blank` Window** is reused for the first navigation when same-origin: create the proxy over the old Window, then swap only when the

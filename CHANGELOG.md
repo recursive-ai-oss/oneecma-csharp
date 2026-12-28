@@ -7,6 +7,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - **A host can restrict what other realms reach through a window proxy.** `JsRealm.GuardWindowProxy` asks the host at each access which object the current realm gets: the window, or a stand-in that refuses what that realm may not see. Brand checks, warm inline caches and error explanations go through it too, so a host can follow `document.domain` between documents that share an engine.
+- **A window proxy can have the child windows of HTML at its array indexes.** `JsRealm.SetWindowProxyIndexedProperties` takes a
+  function of the index; the properties are enumerable and configurable, and cannot be set, defined or deleted, as in browsers.
 - **A host can hear of gets and sets made through a window proxy.** `JsRealm.ObserveWindowProxy` calls a host observer for property reads and writes that go through a window proxy, inside the call-depth guard and never re-entered; what the observer throws reaches script as an Error, except that running out of memory or stack ends the run at a limit.
 - **A host can give back the memory of function bodies parsed again.** `PreparedSource.ReleaseReparsedBodies()` lets go, in every
   prepared source of the process, of the syntax trees kept so that the next engine need not parse a called function again. They go

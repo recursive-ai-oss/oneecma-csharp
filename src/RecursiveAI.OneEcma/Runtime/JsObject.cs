@@ -516,7 +516,8 @@ public class JsObject
     {
         if (this is JsWindowProxy proxy)
         {
-            return proxy.Here.PeekOwnProperty(key, out desc);
+            // The proxy answers for its array indexes itself.
+            return proxy.Indexed is not null && key.TryGetIndex(out _) ? proxy.GetOwnProperty(key, out desc) : proxy.Here.PeekOwnProperty(key, out desc);
         }
 
         if (IsUnmadeAccessor(key))
