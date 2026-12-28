@@ -221,6 +221,33 @@ public sealed partial class JsRealm
 
     internal T Run<T>(Func<T> body) => Engine.Guard(body, default, _realm);
 
+    /// <summary>
+    /// <see cref="ScriptEngine.ImportModule(string, CancellationToken)"/> into this realm, for a host that must do something just before
+    /// and just after the graph is evaluated, as a web page does for a module script. When the graph has loaded,
+    /// <paramref name="aroundEvaluation"/> is called on the engine's thread in place of the evaluation, with a delegate that links and
+    /// evaluates the graph and returns the evaluation's promise: pending only while a top-level <c>await</c> is, and rejected when linking
+    /// or evaluation failed. The delegate can be called once, on that thread, before the callback returns; any other call throws
+    /// <see cref="InvalidOperationException"/>. If it is not called, the graph is not evaluated and the promise stays pending. An exception
+    /// the callback throws rejects the promise. The callback is not called for a graph that fails to load. A recording with such an import
+    /// into a realm other than the main one cannot be replayed.
+    /// </summary>
+    /// <param name="specifier">The module specifier.</param>
+    /// <param name="aroundEvaluation">The host's surroundings of the evaluation.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>The promise of the namespace object.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="JsException">The load failed before the call returned and nothing handled the rejection, with <see cref="ScriptEngineOptions.ThrowOnUnhandledRejection"/> on.</exception>
+    /// <exception cref="JsLimitException">A resource limit ended the run.</exception>
+    /// <exception cref="JsInternalException">A fault of the engine; see <see cref="ScriptEngine.HasFaulted"/>.</exception>
+    public JsValue ImportModule(string specifier, Action<Func<JsValue>> aroundEvaluation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(specifier);
+        ArgumentNullException.ThrowIfNull(aroundEvaluation);
+        RequireReady("ImportModule");
+        RequireNotReleased();
+        return Engine.ImportModuleInto(Index == 0 ? null : this, specifier, aroundEvaluation, cancellationToken);
+    }
+
     /// <summary>Runs a classic script in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate(string, string, CancellationToken)"/>).</summary>
     /// <param name="source">The script text.</param>
     /// <param name="fileName">The name reports and <c>err.stack</c> use.</param>

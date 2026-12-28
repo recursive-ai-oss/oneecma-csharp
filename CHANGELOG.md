@@ -9,6 +9,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **A host can make resizable buffers over bytes it manages.** `JsRealm.NewResizableArrayBuffer` and `SetArrayBufferData` give an
   `ArrayBuffer` whose `resize` the host carries out, and `NewSharedArrayBuffer(source, ...)` with `TryGrowSharedArrayBuffer` gives
   `SharedArrayBuffer`s of several lengths over one block: what the buffers of a `WebAssembly.Memory` need.
+- **A host can surround the evaluation of an imported graph.** `JsRealm.ImportModule(specifier, aroundEvaluation)` imports into that realm and calls the host
+  when the graph has loaded, with the step that links and evaluates it, so that a web page can treat it as a module script that is
+  running (`document.write` ignored) and can tell an evaluation that awaits from one that is done.
 - **A host can restrict what other realms reach through a window proxy.** `JsRealm.GuardWindowProxy` asks the host at each access which object the current realm gets: the window, or a stand-in that refuses what that realm may not see. Brand checks, warm inline caches and error explanations go through it too, so a host can follow `document.domain` between documents that share an engine.
 - **A window proxy can have the child windows of HTML at its array indexes.** `JsRealm.SetWindowProxyIndexedProperties` takes a
   function of the index, which is also told when only the presence is asked; the properties are enumerable and configurable, and cannot be set, defined or deleted, as in browsers.

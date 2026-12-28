@@ -21,13 +21,21 @@ public sealed partial class ScriptEngine
     public JsValue ImportModule(string specifier, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(specifier);
-        return Entry(LogTag.Import, specifier, null, () => Guard(() =>
+        return ImportModuleInto(null, specifier, null, cancellationToken);
+    }
+
+    internal JsValue ImportModuleInto(JsRealm? realm, string specifier, Action<Func<JsValue>>? aroundEvaluation, CancellationToken cancellationToken) =>
+        Entry(LogTag.Import, specifier, null, () => Guard(() =>
         {
-            PromiseObject p = BeginImport(specifier);
+            if (realm is not null)
+            {
+                NoteNotReplayable("a module was imported into a realm other than the main one");
+            }
+
+            PromiseObject p = BeginImport(realm?.Inner ?? _realm, specifier, aroundEvaluation);
             DrainJobs();
             return JsValue.FromObject(p);
-        }, cancellationToken));
-    }
+        }, cancellationToken, realm?.Inner));
 
     /// <summary>Like <see cref="EvaluateModule"/>, but for a host that finishes module loads later: waits for the loads and the evaluation without blocking the calling thread.</summary>
     /// <param name="specifier">The module specifier.</param>
@@ -54,11 +62,13 @@ public sealed partial class ScriptEngine
     /// <summary>The <see cref="JsRealm"/> wrapper of an inner realm: the main realm's own wrapper, so host objects installed on it are shared.</summary>
     internal JsRealm RealmFor(Realm realm) => JsRealmOf(realm) ?? MainRealm;
 
-    private PromiseObject BeginImport(string specifier)
+    private PromiseObject BeginImport(string specifier) => BeginImport(_realm, specifier, null);
+
+    private static PromiseObject BeginImport(Realm realm, string specifier, Action<Func<JsValue>>? aroundEvaluation)
     {
-        PromiseObject p = Promises.NewPromise(_realm);
+        PromiseObject p = Promises.NewPromise(realm);
         var info = new ReferrerInfo(ModuleReferrerKind.Script, null, "<host>", null, default);
-        ModuleLoader.StartImport(_realm, null, info, new ModuleRequest { Specifier = specifier }, p);
+        ModuleLoader.StartImport(realm, null, info, new ModuleRequest { Specifier = specifier }, p, aroundEvaluation);
         return p;
     }
 
