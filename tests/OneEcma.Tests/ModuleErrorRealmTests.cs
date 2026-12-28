@@ -110,4 +110,22 @@ public sealed class ModuleErrorRealmTests
         Assert.Equal(3, host.Loads.Count);
         Assert.Equal("TypeError", engine.Evaluate("seen", "main.js", Ct).ToString());
     }
+
+    // As HTML has it: a module that could not be had outweighs one that did not parse, wherever each is in the graph.
+    [Fact]
+    public void AModuleTheHostCannotGiveIsReportedBeforeOneThatDoesNotParse()
+    {
+        var host = new LaterHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        engine.Evaluate("var seen = 'nothing'; import('a.js').catch(e => seen = e.constructor.name);", "main.js", Ct);
+        host.Loads[0].Complete(new HostModule("a.js", "import 'broken.js'; import 'gone.js';"));
+        engine.RunHostCompletions(Ct);
+
+        host.Loads[1].Complete(new HostModule("broken.js", "("));
+        engine.RunHostCompletions(Ct);
+        host.Loads[2].Fail("TypeError", "gone");
+        engine.RunHostCompletions(Ct);
+
+        Assert.Equal("TypeError", engine.Evaluate("seen", "main.js", Ct).ToString());
+    }
 }
