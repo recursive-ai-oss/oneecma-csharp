@@ -276,7 +276,7 @@ internal static partial class AtomicsBuiltin
             for (int i = 0; i < st.Waiters.Count && n < c;)
             {
                 Waiter w = st.Waiters[i];
-                if (ReferenceEquals(w.Buffer.Block, buffer.Block) && w.ByteIndex == byteIndex)
+                if (ReferenceEquals(w.Buffer.Block!.Gate, buffer.Block!.Gate) && w.ByteIndex == byteIndex)
                 {
                     st.Waiters.RemoveAt(i);
                     n++;

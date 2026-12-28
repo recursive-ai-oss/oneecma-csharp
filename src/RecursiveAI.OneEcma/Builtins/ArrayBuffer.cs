@@ -23,6 +23,12 @@ internal sealed class JsArrayBuffer : JsObject
 
     internal bool Detached;
 
+    /// <summary>
+    /// For a resizable or growable buffer over a data block of the host's: the function that <c>resize</c> and <c>grow</c> call with the new
+    /// length in place of resizing, or undefined. The host changes the block.
+    /// </summary>
+    internal JsValue HostResize;
+
     /// <summary>[[ArrayBufferDetachKey]] (25.1.3.5): detaching needs the same key; undefined unless the host that made the buffer set one.</summary>
     internal JsValue DetachKey;
 
@@ -138,6 +144,13 @@ internal sealed class JsArrayBuffer : JsObject
         Data = [];
         _length = 0;
         Detached = true;
+    }
+
+    /// <summary>Gives a host's resizable buffer the bytes its data block has now.</summary>
+    internal void Rebind(byte[] bytes, int length)
+    {
+        Data = bytes;
+        _length = length;
     }
 
     /// <summary>Resizes in place (ArrayBuffer.prototype.resize, SharedArrayBuffer.prototype.grow); new bytes are zero.</summary>
@@ -295,6 +308,12 @@ internal static class ArrayBuffers
                 throw Errors.Range("ArrayBuffer.prototype.resize: Invalid length parameter");
             }
 
+            if (!b.HostResize.IsUndefined)
+            {
+                Ops.Call(b.HostResize, default, [Ops.Num(n)]);
+                return default;
+            }
+
             b.ResizeTo(n);
             return default;
         });
@@ -414,6 +433,12 @@ internal static class ArrayBuffers
             if (n > b.MaxByteLength || n < b.ByteLength)
             {
                 throw Errors.Range("SharedArrayBuffer.prototype.grow: Invalid length parameter");
+            }
+
+            if (!b.HostResize.IsUndefined)
+            {
+                Ops.Call(b.HostResize, default, [Ops.Num(n)]);
+                return default;
             }
 
             b.ResizeTo(n);

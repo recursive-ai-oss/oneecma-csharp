@@ -13,23 +13,42 @@ internal sealed class SharedBlock
     {
         Bytes = bytes;
         _length = length;
+        _waits = new WaitList();
+    }
+
+    /// <summary>
+    /// The same data block at another length, for a host's second SharedArrayBuffer over it: the wait lists and the critical section
+    /// are the block's, so a wait on one buffer is woken through the other.
+    /// </summary>
+    internal SharedBlock(SharedBlock whole, int length)
+    {
+        Bytes = whole.Bytes;
+        _length = length;
+        _waits = whole._waits;
+    }
+
+    private readonly WaitList _waits;
+
+    private sealed class WaitList
+    {
+        internal readonly object Gate = new();
+        internal readonly List<SharedWaiter> Waiters = [];
+        internal bool Multi;
     }
 
     /// <summary>The bytes; as long as the maximum length for a growable buffer.</summary>
     internal byte[] Bytes { get; }
 
     /// <summary>The monitor of 29.8 (the critical section of the wait lists, and of every Atomics read-modify-write on this block).</summary>
-    internal object Gate { get; } = new();
+    internal object Gate => _waits.Gate;
 
     /// <summary>Waiting agents in the order they began waiting; guarded by <see cref="Gate"/>.</summary>
-    internal List<SharedWaiter> Waiters { get; } = [];
+    internal List<SharedWaiter> Waiters => _waits.Waiters;
 
     /// <summary>True once the block has been handed to another engine; from then on waits use real time and cross-engine wake-ups.</summary>
-    internal bool Multi => Volatile.Read(ref _multi);
+    internal bool Multi => Volatile.Read(ref _waits.Multi);
 
-    private bool _multi;
-
-    internal void MarkMulti() => Volatile.Write(ref _multi, true);
+    internal void MarkMulti() => Volatile.Write(ref _waits.Multi, true);
 
     /// <summary>The current length in bytes.</summary>
     internal int Length => Volatile.Read(ref _length);
