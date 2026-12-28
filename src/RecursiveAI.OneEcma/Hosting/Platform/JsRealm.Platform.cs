@@ -369,6 +369,38 @@ public sealed partial class JsRealm
         }
 
         wp.Window = window;
+        wp.Indexed = null;
+    }
+
+    /// <summary>
+    /// Gives a window proxy its array index properties, the child windows of HTML 7.2.3: an index reads as what <paramref name="element"/>
+    /// returns for it, as a property that is enumerable and configurable but not writable, and cannot be set, defined or deleted. Past the
+    /// last child there is no own property, whatever the Window has under that name, and a read goes on up the prototype chain. They belong
+    /// to the Window the proxy stands for: <see cref="SetWindowProxyTarget"/> drops them.
+    /// </summary>
+    /// <param name="proxy">An object made by <see cref="NewWindowProxy"/>.</param>
+    /// <param name="element">
+    /// A function called with an index and a boolean that returns the child at the index, or <c>undefined</c> when the index is not below the
+    /// number of children (every index below it must return a value). When the boolean is true only the presence is asked (<c>in</c>,
+    /// <c>hasOwnProperty</c>, listing keys, <c>delete</c>): any value but <c>undefined</c> will do and the function should make nothing.
+    /// Listing the proxy's keys calls it once per child and once more. Error explanations and other looks that run no host code skip the
+    /// indexes. Null takes the properties away.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy, or <paramref name="element"/> is not a function.</exception>
+    public static void SetWindowProxyIndexedProperties(JsObject proxy, JsObject? element)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        if (proxy is not JsWindowProxy wp)
+        {
+            throw Faults.Usage(new ArgumentException("The object is not a window proxy.", nameof(proxy)));
+        }
+
+        if (element is { IsCallable: false })
+        {
+            throw Faults.Usage(new ArgumentException("The object is not a function.", nameof(element)));
+        }
+
+        wp.Indexed = element;
     }
 
     /// <summary>

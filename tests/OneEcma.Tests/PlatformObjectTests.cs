@@ -467,6 +467,53 @@ public sealed class PlatformObjectTests
     // ---- WindowProxy -----------------------------------------------------------------------------------------------------
 
     [Fact]
+    public void AWindowProxyHasItsChildWindowsAtTheirIndexes()
+    {
+        JsRealm a = _engine.MainRealm;
+        JsObject proxy = a.NewWindowProxy(_dom.WindowObject);
+        a.SetGlobalThisValue(proxy);
+        Js("var kids = [{}, {}]; var at = i => i < kids.length ? kids[i] : undefined; Object.prototype[1] = 'inherited'; Object.prototype[5] = 'inherited';");
+        JsRealm.SetWindowProxyIndexedProperties(proxy, _engine.Evaluate("at", "t.js", Ct).AsObject);
+
+        Assert.Equal("true,true,true,true", Js("[window[0] === kids[0], window['1'] === kids[1], window[5] === 'inherited', window[7] === undefined].join()"));
+        Assert.Equal("true,true,false,false", Js("[0 in window, 5 in window, 7 in window, Object.prototype.hasOwnProperty.call(window, 5)].join()"));
+        IsTrue("(d => d.value === kids[0] && !d.writable && d.enumerable && d.configurable)(Object.getOwnPropertyDescriptor(window, 0))");
+        IsTrue("Object.keys(window).slice(0, 2).join() === '0,1' && Reflect.ownKeys(window).filter(k => k === '0').length === 1");
+        IsTrue("!Reflect.set(window, 0, 1) && !Reflect.set(window, 7, 1) && !Reflect.defineProperty(window, 7, { value: 1 })");
+        IsTrue("!Reflect.deleteProperty(window, 0) && Reflect.deleteProperty(window, 7)");
+        Js("kids.pop()");
+        IsTrue("window[1] === 'inherited' && delete window[1]");
+
+        // What a guard gives a realm it turns away answers for its own indexes: nothing of the child windows.
+        JsRealm other = _engine.CreateRealm();
+        JsObject refused = other.NewObject();
+        a.GuardWindowProxy(proxy, asking => ReferenceEquals(asking, a) ? null : refused);
+        other.DefineData(other.Global, "w", JsValue.FromObject(proxy));
+        Assert.Equal("undefined,false,0", _engine.ToDisplayString(other.Evaluate("[String(w[0]), 0 in w, Reflect.ownKeys(w).length].join()", "t.js", Ct)));
+        a.GuardWindowProxy(proxy, null);
+
+        JsRealm.SetWindowProxyTarget(proxy, _dom.WindowObject);
+        IsTrue("window[0] === undefined && Reflect.set(window, 0, 1) && window[0] === 1");
+    }
+
+    [Fact]
+    public void ALookThatNeedsNoChildWindowAsksOnlyWhetherThereIsOne()
+    {
+        JsRealm a = _engine.MainRealm;
+        JsObject proxy = a.NewWindowProxy(_dom.WindowObject);
+        a.SetGlobalThisValue(proxy);
+        Js("var made = 0; var at = (i, presence) => i < 2 ? (presence ? true : ++made && {}) : undefined;");
+        JsRealm.SetWindowProxyIndexedProperties(proxy, _engine.Evaluate("at", "t.js", Ct).AsObject);
+
+        IsTrue("Object.prototype.hasOwnProperty.call(window, 0) && Object.hasOwn(window, 1) && !Object.hasOwn(window, 2)");
+        IsTrue("1 in window && !(2 in window) && Object.prototype.propertyIsEnumerable.call(window, 0) && !delete window[0]");
+        IsTrue("Reflect.ownKeys(window).slice(0, 2).join() === '0,1' && !Reflect.set(window, 0, 1)");
+        Assert.True(proxy.IsDeferred(new PropertyKey("0")));
+        IsTrue("made === 0");
+        IsTrue("typeof window[0] === 'object' && made === 1");
+    }
+
+    [Fact]
     public void AWindowProxyKeepsItsIdentityWhenTheWindowIsSwapped()
     {
         JsRealm a = _engine.MainRealm;

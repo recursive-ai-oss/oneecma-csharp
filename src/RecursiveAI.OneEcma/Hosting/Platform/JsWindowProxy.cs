@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Runtime;
 
@@ -21,6 +22,10 @@ internal sealed class JsWindowProxy : JsObject
     // every internal method goes to. Null, as nearly always, when no host restricts access.
     internal Func<JsRealm, JsObject?>? Guard;
     private bool _guarding;
+
+    // The host's indexed properties of the Window the proxy stands for (its child windows): a function of the index, and of whether only the
+    // presence is asked, that answers undefined past the last. Null when the host gave none; dropped with the Window.
+    internal JsObject? Indexed;
 
     internal JsWindowProxy(JsObject window)
         : base((JsObject?)null)
@@ -53,9 +58,74 @@ internal sealed class JsWindowProxy : JsObject
     // HTML 7.2.2.4: [[PreventExtensions]] returns false.
     internal override bool PreventExtensions() => false;
 
-    internal override bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc) => Here.GetOwnProperty(key, out desc);
+    // Whether the key is an array index that the indexed properties answer for where the running code reaches the Window itself, and if so
+    // what is there: undefined for none. What a guard gave instead answers for its own indexes.
+    private bool TryGetIndexed(JsObject here, PropertyKey key, out JsValue value)
+    {
+        if (Indexed is { } element && ReferenceEquals(here, Window) && key.TryGetIndex(out uint index))
+        {
+            value = element.Call(default, [JsValue.FromNumber(index), JsValue.FromBoolean(false)]);
+            return true;
+        }
 
-    internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc) => Here.DefineOwnProperty(key, desc);
+        value = default;
+        return false;
+    }
+
+    // As TryGetIndexed, for a caller that asks only whether there is a child window at the index: the host makes nothing for it.
+    private bool TryHasIndexed(JsObject here, PropertyKey key, out bool present)
+    {
+        if (Indexed is { } element && ReferenceEquals(here, Window) && key.TryGetIndex(out uint index))
+        {
+            present = HasChild(element, index);
+            return true;
+        }
+
+        present = false;
+        return false;
+    }
+
+    private static bool HasChild(JsObject element, uint index) =>
+        !element.Call(default, [JsValue.FromNumber(index), JsValue.FromBoolean(true)]).IsUndefined;
+
+    // [[GetOwnProperty]] that does not look at the value (see JsObject.PeekOwnProperty).
+    internal bool Peek(PropertyKey key, out PropertyDescriptor desc)
+    {
+        JsObject here = Here;
+        if (TryHasIndexed(here, key, out bool present))
+        {
+            desc = present ? PropertyDescriptor.Data(default, PropFlags.Enumerable | PropFlags.Configurable) : default;
+            return present;
+        }
+
+        return here.PeekOwnProperty(key, out desc);
+    }
+
+    // Whether the key is one the host answers for, so that nothing that must not run host code reads it.
+    internal bool IsHostIndex(PropertyKey key) => Indexed is not null && key.TryGetIndex(out _);
+
+    // Whether the key is an array index that cannot be written, defined or changed here.
+    private bool IsIndex(JsObject here, PropertyKey key) => Indexed is not null && ReferenceEquals(here, Window) && key.TryGetIndex(out _);
+
+    // HTML 7.2.3.5: an array index is a child window or nothing, whatever the Window has under that name.
+    internal override bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc)
+    {
+        JsObject here = Here;
+        if (TryGetIndexed(here, key, out JsValue child))
+        {
+            desc = child.IsUndefined ? default : PropertyDescriptor.Data(child, PropFlags.Enumerable | PropFlags.Configurable);
+            return !child.IsUndefined;
+        }
+
+        return here.GetOwnProperty(key, out desc);
+    }
+
+    // HTML 7.2.3.6: an array index cannot be defined.
+    internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc)
+    {
+        JsObject here = Here;
+        return !IsIndex(here, key) && here.DefineOwnProperty(key, desc);
+    }
 
     // A Window's prototype chain can lead to another proxy, so what walks it counts a level of nesting.
     internal override bool HasProperty(PropertyKey key)
@@ -64,7 +134,13 @@ internal sealed class JsWindowProxy : JsObject
         agent?.Descend();
         try
         {
-            return Here.HasProperty(key);
+            JsObject here = Here;
+            if (TryHasIndexed(here, key, out bool present))
+            {
+                return present || (here.GetPrototypeOf()?.HasProperty(key) ?? false);
+            }
+
+            return here.HasProperty(key);
         }
         finally
         {
@@ -72,7 +148,11 @@ internal sealed class JsWindowProxy : JsObject
         }
     }
 
-    internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value) => Here.TryGetOwn(key, receiver, out value);
+    internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value)
+    {
+        JsObject here = Here;
+        return TryGetIndexed(here, key, out value) ? !value.IsUndefined : here.TryGetOwn(key, receiver, out value);
+    }
 
     internal override JsValue Get(PropertyKey key, JsValue receiver)
     {
@@ -80,7 +160,14 @@ internal sealed class JsWindowProxy : JsObject
         agent?.Descend();
         try
         {
-            return Heard(key).Get(key, receiver);
+            JsObject here = Heard(key);
+            if (TryGetIndexed(here, key, out JsValue child))
+            {
+                // Past the last child the lookup goes on up the prototype chain, not to the Window's own properties.
+                return !child.IsUndefined ? child : here.GetPrototypeOf()?.Get(key, receiver) ?? default;
+            }
+
+            return here.Get(key, receiver);
         }
         finally
         {
@@ -94,7 +181,9 @@ internal sealed class JsWindowProxy : JsObject
         agent?.Descend();
         try
         {
-            return Heard(key).Set(key, value, receiver);
+            // HTML 7.2.3.8: an array index cannot be set.
+            JsObject here = Heard(key);
+            return !IsIndex(here, key) && here.Set(key, value, receiver);
         }
         finally
         {
@@ -179,7 +268,37 @@ internal sealed class JsWindowProxy : JsObject
         }
     }
 
-    internal override bool Delete(PropertyKey key) => Here.Delete(key);
+    // HTML 7.2.3.9: a child window's index cannot be deleted, and there is nothing to delete at any other index.
+    internal override bool Delete(PropertyKey key)
+    {
+        JsObject here = Here;
+        return TryHasIndexed(here, key, out bool present) ? !present : here.Delete(key);
+    }
 
-    internal override void OwnKeys(List<PropertyKey> keys) => Here.OwnKeys(keys);
+    // HTML 7.2.3.10: the indices of the child windows, then the Window's own keys.
+    internal override void OwnKeys(List<PropertyKey> keys)
+    {
+        JsObject here = Here;
+        if (Indexed is not { } element || !ReferenceEquals(here, Window))
+        {
+            here.OwnKeys(keys);
+            return;
+        }
+
+        for (uint i = 0; i < uint.MaxValue && HasChild(element, i); i++)
+        {
+            Agent.CurrentOrNull?.Charge(1);
+            keys.Add(new PropertyKey(i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        var own = new List<PropertyKey>();
+        here.OwnKeys(own);
+        foreach (PropertyKey key in own)
+        {
+            if (!key.TryGetIndex(out _))
+            {
+                keys.Add(key);
+            }
+        }
+    }
 }

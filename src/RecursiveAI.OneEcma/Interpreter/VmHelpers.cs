@@ -1143,7 +1143,8 @@ internal static partial class Vm
             return obj.Get(key, receiver);
         }
 
-        if (obj is JsWindowProxy { Observer: null, Guard: null, Window: JsHostObject { OverridesGet: false, Lazy: false } window })
+        // An array index is the proxy's own to answer (child windows), so a name that could be one takes the whole [[Get]].
+        if (obj is JsWindowProxy { Observer: null, Guard: null, Window: JsHostObject { OverridesGet: false, Lazy: false } window } && !(name.Length > 0 && char.IsAsciiDigit(name[0])))
         {
             return GetThroughWindowProxy(ag, window, receiver, name, c);
         }

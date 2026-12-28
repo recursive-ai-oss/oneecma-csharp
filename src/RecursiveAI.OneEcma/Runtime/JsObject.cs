@@ -480,7 +480,7 @@ public class JsObject
 
     private protected void NoteMayDefer() => _traits |= DeferredSlots;
 
-    /// <summary>Whether this is an own property whose value is not made yet. On a window proxy the window answers, as for <see cref="IsUnmadeAccessor"/>.</summary>
+    /// <summary>Whether this is an own property whose value is not made yet. On a window proxy the window answers, as for <see cref="IsUnmadeAccessor"/>, and so does every index the host answers for.</summary>
     internal bool IsDeferred(PropertyKey key)
     {
         if ((_traits & DeferredSlots) == 0)
@@ -490,7 +490,8 @@ public class JsObject
 
         if (this is JsWindowProxy proxy)
         {
-            return proxy.Window.IsDeferred(key);
+            // A child window at an index is the host's to make, like a deferred value.
+            return proxy.IsHostIndex(key) || proxy.Window.IsDeferred(key);
         }
 
         int slot = Shape.Lookup(key, out PropFlags f);
@@ -516,7 +517,8 @@ public class JsObject
     {
         if (this is JsWindowProxy proxy)
         {
-            return proxy.Here.PeekOwnProperty(key, out desc);
+            // The proxy answers for its array indexes itself.
+            return proxy.Peek(key, out desc);
         }
 
         if (IsUnmadeAccessor(key))
