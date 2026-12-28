@@ -566,10 +566,43 @@ internal static partial class ModuleLoader
                 }
                 else
                 {
-                    aroundEvaluation(() => JsValue.FromObject(LinkAndEvaluate(realm, m, promise)));
+                    Surround(realm, m, promise, aroundEvaluation);
                 }
             }, realm), e => Promises.Reject(promise, e));
         });
+    }
+
+    // Gives the host the step that links and evaluates the graph: it works once, on this thread, while the host's callback runs. What the
+    // callback throws rejects the import.
+    private static void Surround(Realm realm, ModuleRecord m, PromiseObject promise, Action<Func<JsValue>> aroundEvaluation)
+    {
+        bool open = true;
+        int thread = Environment.CurrentManagedThreadId;
+        try
+        {
+            aroundEvaluation(() =>
+            {
+                if (Environment.CurrentManagedThreadId != thread || !open)
+                {
+                    throw new InvalidOperationException("The evaluation can be run once, on the engine's thread, inside the callback that was given it.");
+                }
+
+                open = false;
+                return JsValue.FromObject(LinkAndEvaluate(realm, m, promise));
+            });
+        }
+        catch (JsException e)
+        {
+            Promises.Reject(promise, e.Value, e.Site);
+        }
+        catch (Exception e) when (e is not (JsLimitException or JsInternalException or OperationCanceledException or ReplayDivergedException))
+        {
+            Promises.Reject(promise, HostErrors.FromException(e, "ImportModule").Value);
+        }
+        finally
+        {
+            open = false;
+        }
     }
 
     // Links and evaluates a loaded graph for an import; returns the evaluation's promise, or the import's own, already rejected,

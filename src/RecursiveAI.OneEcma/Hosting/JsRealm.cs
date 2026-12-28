@@ -224,10 +224,12 @@ public sealed partial class JsRealm
     /// <summary>
     /// <see cref="ScriptEngine.ImportModule(string, CancellationToken)"/> into this realm, for a host that must do something just before
     /// and just after the graph is evaluated, as a web page does for a module script. When the graph has loaded,
-    /// <paramref name="aroundEvaluation"/> is called on the engine's thread in place of the evaluation: it must call the delegate it is
-    /// given exactly once, and must not throw. The delegate links and evaluates the graph and returns the evaluation's promise: pending
-    /// only while a top-level <c>await</c> is, and rejected when linking or evaluation failed. It is not called for a graph that fails to
-    /// load. A recording with such an import into a realm other than the main one cannot be replayed.
+    /// <paramref name="aroundEvaluation"/> is called on the engine's thread in place of the evaluation, with a delegate that links and
+    /// evaluates the graph and returns the evaluation's promise: pending only while a top-level <c>await</c> is, and rejected when linking
+    /// or evaluation failed. The delegate can be called once, on that thread, before the callback returns; any other call throws
+    /// <see cref="InvalidOperationException"/>. If it is not called, the graph is not evaluated and the promise stays pending. An exception
+    /// the callback throws rejects the promise. The callback is not called for a graph that fails to load. A recording with such an import
+    /// into a realm other than the main one cannot be replayed.
     /// </summary>
     /// <param name="specifier">The module specifier.</param>
     /// <param name="aroundEvaluation">The host's surroundings of the evaluation.</param>

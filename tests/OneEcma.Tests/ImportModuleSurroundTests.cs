@@ -53,4 +53,48 @@ public sealed class ImportModuleSurroundTests
         Assert.True(other.Evaluate("globalThis.ran === true", "q.js", Ct).AsBoolean);
         Assert.False(engine.Evaluate("globalThis.ran === true", "q.js", Ct).AsBoolean);
     }
+
+    [Fact]
+    public void TheEvaluationRunsOnceAndOnlyInsideTheCallback()
+    {
+        var host = new InMemoryModuleHost().Add("m", "globalThis.ran = (globalThis.ran ?? 0) + 1;").Add("n", "globalThis.late = true;");
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        Exception? second = null;
+        Func<JsValue>? kept = null;
+
+        engine.MainRealm.ImportModule("m", evaluate =>
+        {
+            evaluate();
+            second = Record.Exception(() => evaluate());
+        }, Ct);
+        JsValue never = engine.MainRealm.ImportModule("n", evaluate => kept = evaluate, Ct);
+
+        Assert.IsType<InvalidOperationException>(second);
+        Assert.Throws<InvalidOperationException>(() => kept!());
+        Assert.Equal(JsPromiseState.Pending, engine.MainRealm.AsPromise(never)!.State);
+        Assert.True(engine.Evaluate("ran === 1 && globalThis.late === undefined", "q.js", Ct).AsBoolean);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhatTheCallbackThrowsRejectsTheImport(bool evaluated)
+    {
+        var host = new InMemoryModuleHost().Add("m", "export default 1;");
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, ThrowOnUnhandledRejection = false });
+
+        JsValue promise = engine.MainRealm.ImportModule("m", evaluate =>
+        {
+            if (evaluated)
+            {
+                evaluate();
+            }
+
+            throw new InvalidOperationException("the host failed");
+        }, Ct);
+
+        JsPromise settled = engine.MainRealm.AsPromise(promise)!;
+        Assert.Equal(JsPromiseState.Rejected, settled.State);
+        Assert.Contains("the host failed", engine.ToDisplayString(settled.Result));
+    }
 }
