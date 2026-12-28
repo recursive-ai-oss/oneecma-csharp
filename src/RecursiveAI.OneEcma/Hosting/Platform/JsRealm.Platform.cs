@@ -380,8 +380,11 @@ public sealed partial class JsRealm
     /// </summary>
     /// <param name="proxy">An object made by <see cref="NewWindowProxy"/>.</param>
     /// <param name="element">
-    /// A function called with an index that returns the child at it, or <c>undefined</c> when the index is not below the number of children
-    /// (every index below it must return a value). Listing the proxy's keys calls it once per child and once more. Null takes the properties away.
+    /// A function called with an index and a boolean that returns the child at the index, or <c>undefined</c> when the index is not below the
+    /// number of children (every index below it must return a value). When the boolean is true only the presence is asked (<c>in</c>,
+    /// <c>hasOwnProperty</c>, listing keys, <c>delete</c>): any value but <c>undefined</c> will do and the function should make nothing.
+    /// Listing the proxy's keys calls it once per child and once more. Error explanations and other looks that run no host code skip the
+    /// indexes. Null takes the properties away.
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy, or <paramref name="element"/> is not a function.</exception>
     public static void SetWindowProxyIndexedProperties(JsObject proxy, JsObject? element)

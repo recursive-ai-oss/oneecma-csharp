@@ -497,6 +497,23 @@ public sealed class PlatformObjectTests
     }
 
     [Fact]
+    public void ALookThatNeedsNoChildWindowAsksOnlyWhetherThereIsOne()
+    {
+        JsRealm a = _engine.MainRealm;
+        JsObject proxy = a.NewWindowProxy(_dom.WindowObject);
+        a.SetGlobalThisValue(proxy);
+        Js("var made = 0; var at = (i, presence) => i < 2 ? (presence ? true : ++made && {}) : undefined;");
+        JsRealm.SetWindowProxyIndexedProperties(proxy, _engine.Evaluate("at", "t.js", Ct).AsObject);
+
+        IsTrue("Object.prototype.hasOwnProperty.call(window, 0) && Object.hasOwn(window, 1) && !Object.hasOwn(window, 2)");
+        IsTrue("1 in window && !(2 in window) && Object.prototype.propertyIsEnumerable.call(window, 0) && !delete window[0]");
+        IsTrue("Reflect.ownKeys(window).slice(0, 2).join() === '0,1' && !Reflect.set(window, 0, 1)");
+        Assert.True(proxy.IsDeferred(new PropertyKey("0")));
+        IsTrue("made === 0");
+        IsTrue("typeof window[0] === 'object' && made === 1");
+    }
+
+    [Fact]
     public void AWindowProxyKeepsItsIdentityWhenTheWindowIsSwapped()
     {
         JsRealm a = _engine.MainRealm;

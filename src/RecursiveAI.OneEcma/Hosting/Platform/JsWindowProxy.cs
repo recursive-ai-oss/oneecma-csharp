@@ -23,8 +23,8 @@ internal sealed class JsWindowProxy : JsObject
     internal Func<JsRealm, JsObject?>? Guard;
     private bool _guarding;
 
-    // The host's indexed properties of the Window the proxy stands for (its child windows): a function of the index that answers undefined
-    // past the last. Null when the host gave none; dropped with the Window.
+    // The host's indexed properties of the Window the proxy stands for (its child windows): a function of the index, and of whether only the
+    // presence is asked, that answers undefined past the last. Null when the host gave none; dropped with the Window.
     internal JsObject? Indexed;
 
     internal JsWindowProxy(JsObject window)
@@ -64,13 +64,45 @@ internal sealed class JsWindowProxy : JsObject
     {
         if (Indexed is { } element && ReferenceEquals(here, Window) && key.TryGetIndex(out uint index))
         {
-            value = element.Call(default, [JsValue.FromNumber(index)]);
+            value = element.Call(default, [JsValue.FromNumber(index), JsValue.FromBoolean(false)]);
             return true;
         }
 
         value = default;
         return false;
     }
+
+    // As TryGetIndexed, for a caller that asks only whether there is a child window at the index: the host makes nothing for it.
+    private bool TryHasIndexed(JsObject here, PropertyKey key, out bool present)
+    {
+        if (Indexed is { } element && ReferenceEquals(here, Window) && key.TryGetIndex(out uint index))
+        {
+            present = HasChild(element, index);
+            return true;
+        }
+
+        present = false;
+        return false;
+    }
+
+    private static bool HasChild(JsObject element, uint index) =>
+        !element.Call(default, [JsValue.FromNumber(index), JsValue.FromBoolean(true)]).IsUndefined;
+
+    // [[GetOwnProperty]] that does not look at the value (see JsObject.PeekOwnProperty).
+    internal bool Peek(PropertyKey key, out PropertyDescriptor desc)
+    {
+        JsObject here = Here;
+        if (TryHasIndexed(here, key, out bool present))
+        {
+            desc = present ? PropertyDescriptor.Data(default, PropFlags.Enumerable | PropFlags.Configurable) : default;
+            return present;
+        }
+
+        return here.PeekOwnProperty(key, out desc);
+    }
+
+    // Whether the key is one the host answers for, so that nothing that must not run host code reads it.
+    internal bool IsHostIndex(PropertyKey key) => Indexed is not null && key.TryGetIndex(out _);
 
     // Whether the key is an array index that cannot be written, defined or changed here.
     private bool IsIndex(JsObject here, PropertyKey key) => Indexed is not null && ReferenceEquals(here, Window) && key.TryGetIndex(out _);
@@ -103,9 +135,9 @@ internal sealed class JsWindowProxy : JsObject
         try
         {
             JsObject here = Here;
-            if (TryGetIndexed(here, key, out JsValue child))
+            if (TryHasIndexed(here, key, out bool present))
             {
-                return !child.IsUndefined || (here.GetPrototypeOf()?.HasProperty(key) ?? false);
+                return present || (here.GetPrototypeOf()?.HasProperty(key) ?? false);
             }
 
             return here.HasProperty(key);
@@ -240,7 +272,7 @@ internal sealed class JsWindowProxy : JsObject
     internal override bool Delete(PropertyKey key)
     {
         JsObject here = Here;
-        return TryGetIndexed(here, key, out JsValue child) ? child.IsUndefined : here.Delete(key);
+        return TryHasIndexed(here, key, out bool present) ? !present : here.Delete(key);
     }
 
     // HTML 7.2.3.10: the indices of the child windows, then the Window's own keys.
@@ -253,7 +285,7 @@ internal sealed class JsWindowProxy : JsObject
             return;
         }
 
-        for (uint i = 0; i < uint.MaxValue && !element.Call(default, [JsValue.FromNumber(i)]).IsUndefined; i++)
+        for (uint i = 0; i < uint.MaxValue && HasChild(element, i); i++)
         {
             Agent.CurrentOrNull?.Charge(1);
             keys.Add(new PropertyKey(i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
