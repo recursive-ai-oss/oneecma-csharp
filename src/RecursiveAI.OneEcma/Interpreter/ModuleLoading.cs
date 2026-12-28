@@ -19,8 +19,17 @@ internal sealed class LoadState
     internal Action<JsValue> OnFailed = null!;
     internal ModuleRecord Root = null!;
 
-    // The requests of this load that failed, by the module that made them.
-    internal Dictionary<(ModuleRecord Referrer, string Key), JsValue>? Failed;
+    // The requests of this load that failed, by the module that made them: the error, and whether the host had no module to give, as
+    // against one that did not parse.
+    internal Dictionary<(ModuleRecord Referrer, string Key), (JsValue Error, bool ByHost)>? Failed;
+
+    internal bool HostFailed;
+}
+
+internal sealed partial class Agent
+{
+    // Set while a request is being finished with a failure of the host's.
+    internal bool LoadFailedInHost;
 }
 
 /// <summary>Asynchronous module loading: HostLoadImportedModule, FinishLoadingImportedModule and LoadRequestedModules (16.2.1.5.1, 16.2.1.10).</summary>
@@ -117,12 +126,15 @@ internal static partial class ModuleLoader
                 err = e.Value;
             }
 
+            bool outer = ag.LoadFailedInHost;
+            ag.LoadFailedInHost = outcome.Kind is LoadKind.NotFound or LoadKind.Fail or LoadKind.FailValue;
             try
             {
                 finish(rec, err);
             }
             finally
             {
+                ag.LoadFailedInHost = outer;
                 realm.Agent.Realm = current;
             }
         };
@@ -343,7 +355,7 @@ internal static partial class ModuleLoader
 
     // ---- the graph --------------------------------------------------------------------------------------
 
-    /// <summary>LoadRequestedModules (16.2.1.5.1): loads every module <paramref name="root"/> needs, then calls <paramref name="onLoaded"/>, or, once every request of the graph has its answer, <paramref name="onFailed"/> with the error that comes first in the order of the graph.</summary>
+    /// <summary>LoadRequestedModules (16.2.1.5.1): loads every module <paramref name="root"/> needs, then calls <paramref name="onLoaded"/>, or, once every request made has its answer, <paramref name="onFailed"/> with the error that comes first in the order of the graph.</summary>
     internal static void LoadGraph(ModuleRecord root, Action onLoaded, Action<JsValue> onFailed)
     {
         var st = new LoadState { OnLoaded = onLoaded, OnFailed = onFailed, Root = root };
@@ -383,12 +395,22 @@ internal static partial class ModuleLoader
 
         if (!m.IsSynthetic && st.Visited.Add(m))
         {
+            // Once the host has failed a request, only what it could fail before that one in the order of the graph is asked for: the rest
+            // cannot change the error, and waiting for it would let an answer that never comes keep the load open.
+            HashSet<string>? before = st.HostFailed ? BeforeFailure(st.Root, m, st.Failed!) : null;
             foreach (string key in m.RequestOrder.ToArray())
             {
-                st.Pending++;
-                if (m.Requested.TryGetValue(key, out ModuleRecord? loaded))
+                bool cached = m.Requested.TryGetValue(key, out ModuleRecord? loaded);
+                if (!cached && before?.Contains(key) == false)
                 {
-                    Enqueue(st, () => Inner(st, loaded));
+                    continue;
+                }
+
+                st.Pending++;
+                if (cached)
+                {
+                    ModuleRecord dependency = loaded!;
+                    Enqueue(st, () => Inner(st, dependency));
                     continue;
                 }
 
@@ -396,7 +418,12 @@ internal static partial class ModuleLoader
                 string name = m.Id;
                 var info = new ReferrerInfo(ModuleReferrerKind.Module, m.Id, name, m.Source, rq.Span);
                 string requestKey = key;
-                RequestModule(m.Realm, m, info, rq, false, (dep, err) => Enqueue(st, () => Continue(st, m, requestKey, dep, err)));
+                Agent agent = m.Realm.Agent;
+                RequestModule(m.Realm, m, info, rq, false, (dep, err) =>
+                {
+                    bool byHost = agent.LoadFailedInHost;
+                    Enqueue(st, () => Continue(st, m, requestKey, dep, err, byHost));
+                });
             }
         }
 
@@ -404,15 +431,17 @@ internal static partial class ModuleLoader
     }
 
     /// <summary>ContinueModuleLoading (16.2.1.5.1.2).</summary>
-    private static void Continue(LoadState st, ModuleRecord referrer, string key, ModuleRecord? dep, JsValue err)
+    private static void Continue(LoadState st, ModuleRecord referrer, string key, ModuleRecord? dep, JsValue err, bool byHost)
     {
         if (dep is null)
         {
             // 16.2.1.5.1.2 rejects with the failure that arrives first, which would make the error a graph reports depend on the
-            // host's timing. It is chosen as HTML's users see it, in the order of the graph, so the rest of the graph is waited for.
+            // host's timing. It is chosen as HTML's users see it: a module that could not be had before one that did not parse, each in
+            // the order of the graph, so the rest of the graph is waited for.
             if (st.IsLoading)
             {
-                (st.Failed ??= [])[(referrer, key)] = err;
+                (st.Failed ??= [])[(referrer, key)] = (err, byHost);
+                st.HostFailed |= byHost;
                 Finished(st);
             }
 
@@ -442,9 +471,30 @@ internal static partial class ModuleLoader
         }
     }
 
-    // The first failed request a depth-first walk of the requests, each module's in source order, comes to. A stack of its own: a graph
-    // may be a long chain.
-    private static JsValue FirstFailure(ModuleRecord root, Dictionary<(ModuleRecord Referrer, string Key), JsValue> failed)
+    // The requests of one module that the walk of FirstFailure passes before it comes to a failed one.
+    private static HashSet<string> BeforeFailure(ModuleRecord root, ModuleRecord module, Dictionary<(ModuleRecord Referrer, string Key), (JsValue Error, bool ByHost)> failed)
+    {
+        var before = new HashSet<string>(StringComparer.Ordinal);
+        Walk(root, (referrer, key) =>
+        {
+            if (failed.TryGetValue((referrer, key), out (JsValue Error, bool ByHost) failure) && failure.ByHost)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(referrer, module))
+            {
+                before.Add(key);
+            }
+
+            return true;
+        });
+        return before;
+    }
+
+    // Every request of the graph as far as it is loaded, depth first and each module's in source order, until the visitor says to stop. A
+    // stack of its own: a graph may be a long chain.
+    private static void Walk(ModuleRecord root, Func<ModuleRecord, string, bool> visit)
     {
         var visited = new HashSet<ModuleRecord>(ReferenceEqualityComparer.Instance) { root };
         var path = new Stack<(ModuleRecord Module, int Next)>();
@@ -458,9 +508,9 @@ internal static partial class ModuleLoader
 
             path.Push((at.Module, at.Next + 1));
             string key = at.Module.RequestOrder[at.Next];
-            if (failed.TryGetValue((at.Module, key), out JsValue error))
+            if (!visit(at.Module, key))
             {
-                return error;
+                return;
             }
 
             if (at.Module.Requested.TryGetValue(key, out ModuleRecord? next) && !next.IsSynthetic && visited.Add(next))
@@ -468,14 +518,29 @@ internal static partial class ModuleLoader
                 path.Push((next, 0));
             }
         }
+    }
+
+    // The first request the host failed that the walk comes to, and else the first that failed at all.
+    private static JsValue FirstFailure(ModuleRecord root, Dictionary<(ModuleRecord Referrer, string Key), (JsValue Error, bool ByHost)> failed)
+    {
+        JsValue? first = null;
+        JsValue? host = null;
+        Walk(root, (referrer, key) =>
+        {
+            if (failed.TryGetValue((referrer, key), out (JsValue Error, bool ByHost) failure))
+            {
+                first ??= failure.Error;
+                if (failure.ByHost)
+                {
+                    host = failure.Error;
+                }
+            }
+
+            return host is null;
+        });
 
         // Every failed request was made by a module the walk reaches.
-        foreach (JsValue error in failed.Values)
-        {
-            return error;
-        }
-
-        return default;
+        return host ?? first ?? failed.Values.First().Error;
     }
 
     // ---- import() and host imports ------------------------------------------------------------------------
