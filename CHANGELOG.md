@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can sample the running script's stack,** for a sampling profiler. `ScriptEngine.RequestStackSample()`, from any thread,
+  has `StackSampled` told the script functions that are running at the next safepoint; script goes on. Nothing is paid unless asked.
 - **A host can make resizable buffers over bytes it manages.** `JsRealm.NewResizableArrayBuffer` and `SetArrayBufferData` give an
   `ArrayBuffer` whose `resize` the host carries out, and `NewSharedArrayBuffer(source, ...)` with `TryGrowSharedArrayBuffer` gives
   `SharedArrayBuffer`s of several lengths over one block: what the buffers of a `WebAssembly.Memory` need.

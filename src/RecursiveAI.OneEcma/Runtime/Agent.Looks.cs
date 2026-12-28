@@ -78,6 +78,11 @@ internal sealed partial class Agent
 
         // Lowered before the sources are read, so a request made while they are read raises it again.
         Alarm.Lower();
+        if (_sampleRequested != 0)
+        {
+            Sample();
+        }
+
         int s = Volatile.Read(ref _stopRequest);
         if (s != 0)
         {

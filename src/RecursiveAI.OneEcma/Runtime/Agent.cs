@@ -945,6 +945,11 @@ internal sealed partial class Agent
         // Give back what the finished chunk did not use (negative overshoot is consumed).
         _fuelTotal += Fuel < 0 ? Fuel : 0;
         CheckStop();
+        if (_sampleRequested != 0)
+        {
+            Sample();
+        }
+
         if (_cancel.IsCancellationRequested)
         {
             NoteCut(CutAt.Check, _stopChecks - EntryChecks, StopCause.Cancel, 0);
