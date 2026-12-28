@@ -91,4 +91,23 @@ public sealed class ModuleErrorRealmTests
 
         Assert.Equal("true true false", engine.Evaluate("[seen.a === seen.d, seen.b === seen.c, seen.a === seen.b].join(' ')", "main.js", Ct).ToString());
     }
+
+    // What comes after a failed request in the order of the graph cannot change the error, so it is not asked for.
+    [Fact]
+    public void AfterAFailureNothingLaterInTheGraphIsAskedFor()
+    {
+        var host = new LaterHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        engine.Evaluate("var seen = 'nothing'; import('a.js').catch(e => seen = e.constructor.name);", "main.js", Ct);
+        host.Loads[0].Complete(new HostModule("a.js", "import 'b.js'; import 'c.js';"));
+        engine.RunHostCompletions(Ct);
+
+        host.Loads[1].Fail("TypeError", "gone");
+        engine.RunHostCompletions(Ct);
+        host.Loads[2].Complete(new HostModule("c.js", "import 'never.js';"));
+        engine.RunHostCompletions(Ct);
+
+        Assert.Equal(3, host.Loads.Count);
+        Assert.Equal("TypeError", engine.Evaluate("seen", "main.js", Ct).ToString());
+    }
 }
