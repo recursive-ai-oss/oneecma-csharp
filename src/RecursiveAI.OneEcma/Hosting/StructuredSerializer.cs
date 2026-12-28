@@ -274,7 +274,8 @@ internal sealed class StructuredSerializer
                     Properties(o);
                     break;
                 default:
-                    if (o.GetType() != typeof(JsObject) && o is not JsArguments)
+                    // HTML StructuredSerializeInternal: an exotic object is refused unless it is a realm's %Object.prototype%, which is copied as a plain object.
+                    if (o.GetType() != typeof(JsObject) && o is not (JsArguments or ObjectPrototypeObject))
                     {
                         throw Fail(o, "this kind of object has internal state that cannot be cloned: convert it to plain data first");
                     }

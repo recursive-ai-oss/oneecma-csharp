@@ -117,6 +117,15 @@ public class StructuredCloneTests
     }
 
     [Fact]
+    public void ObjectPrototypeIsCopiedAsAPlainObject()
+    {
+        ScriptEngine e = Fresh();
+        e.SetProperty(e.Global, "__c", e.Clone(e.Eval("Object.prototype")));
+        Assert.Equal("true", e.ToDisplayString(e.Eval(
+            "__c !== Object.prototype && Object.getPrototypeOf(__c) === Object.prototype && Object.setPrototypeOf(__c, null) === __c && Object.getPrototypeOf(__c) === null")));
+    }
+
+    [Fact]
     public void GettersRunAndSharedReferencesStayShared()
     {
         ScriptEngine e = Fresh();
