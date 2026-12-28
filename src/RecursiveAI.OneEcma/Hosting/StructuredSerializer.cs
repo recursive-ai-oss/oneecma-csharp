@@ -443,7 +443,7 @@ internal sealed class StructuredSerializer
 
             _w.Byte(StructuredFormat.SharedArrayBuffer);
             _w.Varint((ulong)slot);
-            _w.Varint((ulong)(Math.Min(b.MaxByteLength, JsArrayBuffer.MaxBlockBytes) + 1));
+            _w.Varint((ulong)(b.MaxByteLength + 1));
             return;
         }
 
@@ -457,7 +457,7 @@ internal sealed class StructuredSerializer
         _agent.ChargeWork(len >> 4, true);
         _w.Byte(StructuredFormat.ArrayBuffer);
         _w.Varint((ulong)len);
-        _w.Varint((ulong)(Math.Min(b.MaxByteLength, JsArrayBuffer.MaxBlockBytes) + 1));
+        _w.Varint((ulong)(b.MaxByteLength + 1));
         _w.Bytes(b.Data.AsSpan(0, len));
     }
 

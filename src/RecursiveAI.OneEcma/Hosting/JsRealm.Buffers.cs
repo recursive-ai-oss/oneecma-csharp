@@ -232,12 +232,14 @@ public sealed partial class JsRealm
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, bytes.Length);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxByteLength, length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxByteLength, MaxSafeByteLength);
         RequireResize(resize);
         return Run(() =>
         {
             JsArrayBuffer b = JsArrayBuffer.Adopt(ArrayBufferPrototype(false), bytes, length, charge);
             b.MaxByteLength = maxByteLength;
             b.HostResize = resize;
+            b.HostOwner = Engine;
             return b;
         });
     }
@@ -245,34 +247,42 @@ public sealed partial class JsRealm
     /// <summary>
     /// Sets the bytes and length of a buffer made by <see cref="NewResizableArrayBuffer"/>, in place: the object and every view of it
     /// stay, and views that follow the length follow the new one. The new array is not charged. A detached buffer stays detached.
+    /// Like any change of what script sees, it is for the thread the engine runs on, or any thread while the engine is idle.
     /// </summary>
     /// <param name="buffer">The buffer.</param>
     /// <param name="bytes">The array, shared with the buffer.</param>
     /// <param name="length">The new length: from 0 to the array's length and the buffer's maximum.</param>
+    /// <returns>False when the buffer is detached, and so was not changed.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException">The buffer is not one of <see cref="NewResizableArrayBuffer"/>.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> is negative or too large.</exception>
-    public static void SetArrayBufferData(JsObject buffer, byte[] bytes, int length)
+    /// <exception cref="ArgumentException">The buffer is not one of <see cref="NewResizableArrayBuffer"/> of this engine.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> is negative or too large, or so is the array.</exception>
+    /// <exception cref="InvalidOperationException">Another thread is inside the engine.</exception>
+    public bool SetArrayBufferData(JsObject buffer, byte[] bytes, int length)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(bytes);
-        if (buffer is not JsArrayBuffer { Shared: false, HostResize.IsUndefined: false } b)
+        if (buffer is not JsArrayBuffer { Shared: false, HostResize.IsUndefined: false } b || b.HostOwner != Engine)
         {
-            throw Faults.Usage(new ArgumentException("The object is not a resizable ArrayBuffer of the host's.", nameof(buffer)));
+            throw Faults.Usage(new ArgumentException("The object is not a resizable ArrayBuffer of this engine's host.", nameof(buffer)));
         }
 
+        Engine.CheckThread();
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(bytes.Length, JsArrayBuffer.MaxBlockBytes, nameof(bytes));
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, bytes.Length);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, b.MaxByteLength);
-        if (!b.Detached)
+        if (b.Detached)
         {
-            b.Rebind(bytes, length);
+            return false;
         }
+
+        b.Rebind(bytes, length);
+        return true;
     }
 
     /// <summary>
     /// Creates a fixed-length SharedArrayBuffer over the first <paramref name="byteLength"/> bytes of another's data block: the two share
-    /// those bytes and the agents waiting on them. With <see cref="GrowSharedArrayBuffer"/> on a growable buffer the host keeps to itself,
+    /// those bytes and the agents waiting on them. With <see cref="TryGrowSharedArrayBuffer"/> on a growable buffer the host keeps to itself,
     /// this makes the longer buffers of a shared <c>WebAssembly.Memory</c> that grew.
     /// </summary>
     /// <param name="source">A SharedArrayBuffer.</param>
@@ -290,50 +300,51 @@ public sealed partial class JsRealm
     }
 
     /// <summary>
-    /// Creates a growable SharedArrayBuffer over another's data block whose length is the source's at every moment. Its <c>grow</c> makes
-    /// its own checks (below the current length, above <paramref name="maxByteLength"/>) and then calls <paramref name="resize"/> with
-    /// the new byte length, which grows the source or throws.
+    /// Creates a growable SharedArrayBuffer over another's data block whose length is the block's at every moment. Its <c>grow</c>, here
+    /// and in every engine a structured clone takes it to, lengthens the block: never past <paramref name="maxByteLength"/>, and only
+    /// to a multiple of <paramref name="growthStep"/>. No host code runs, so a host reads the length back with
+    /// <see cref="GetBufferByteLength"/> and keeps no copy of it.
     /// </summary>
-    /// <param name="source">A growable SharedArrayBuffer.</param>
-    /// <param name="maxByteLength">What <c>maxByteLength</c> reads; it may be more than the source can reach.</param>
-    /// <param name="resize">A function of the new byte length, made with <c>runAgainInReplay: true</c>.</param>
+    /// <param name="source">A SharedArrayBuffer.</param>
+    /// <param name="maxByteLength">From the source's length to what its block holds: the maximum the source was created with.</param>
+    /// <param name="growthStep">What a new length has to be a multiple of; it becomes the block's.</param>
     /// <returns>The buffer.</returns>
-    /// <exception cref="ArgumentException">The source is not a SharedArrayBuffer, or <paramref name="resize"/> is not a function.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The maximum is below the source's length.</exception>
-    public JsObject NewSharedArrayBuffer(JsObject source, long maxByteLength, JsValue resize)
+    /// <exception cref="ArgumentException">The source is not a SharedArrayBuffer.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The maximum is out of that range, or the step is not positive.</exception>
+    public JsObject NewSharedArrayBuffer(JsObject source, int maxByteLength, int growthStep)
     {
         RequireReady("NewSharedArrayBuffer");
         JsArrayBuffer whole = SharedSource(source);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxByteLength, whole.ByteLength);
-        RequireResize(resize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxByteLength, whole.Block!.Bytes.Length);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(growthStep);
         return Run(() =>
         {
-            JsArrayBuffer b = JsArrayBuffer.OverBlock(ArrayBufferPrototype(true), whole.Block!, maxByteLength);
-            b.HostResize = resize;
-            return Made(b);
+            whole.Block.GrowthStep = growthStep;
+            return Made(JsArrayBuffer.OverBlock(ArrayBufferPrototype(true), whole.Block, maxByteLength));
         });
     }
 
     /// <summary>
-    /// Grows a growable SharedArrayBuffer as its <c>grow</c> method does, without script being able to intervene. The new bytes are zero.
-    /// A replay does not record it: the host function that calls it must be made with <c>runAgainInReplay: true</c>.
+    /// Lengthens a SharedArrayBuffer's block by <paramref name="delta"/> bytes as one step, without script being able to intervene. The
+    /// new bytes are zero. Safe against other engines growing the same block. A replay does not record it: the host function that calls
+    /// it must be made with <c>runAgainInReplay: true</c>.
     /// </summary>
-    /// <param name="buffer">A growable SharedArrayBuffer.</param>
-    /// <param name="byteLength">The new length: from the current one to the maximum the buffer was created with.</param>
-    /// <exception cref="ArgumentException">The object is not a growable SharedArrayBuffer.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The length is below the current one or above the maximum.</exception>
-    public static void GrowSharedArrayBuffer(JsObject buffer, int byteLength)
+    /// <param name="buffer">A SharedArrayBuffer.</param>
+    /// <param name="delta">How many bytes to add.</param>
+    /// <param name="previousByteLength">The length before.</param>
+    /// <returns>False, with nothing changed, when the buffer's maximum (its length, when it is not growable) does not allow it.</returns>
+    /// <exception cref="ArgumentException">The object is not a SharedArrayBuffer.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="delta"/> is negative.</exception>
+    public static bool TryGrowSharedArrayBuffer(JsObject buffer, int delta, out int previousByteLength)
     {
         JsArrayBuffer b = SharedSource(buffer);
-        if (!b.Resizable)
-        {
-            throw Faults.Usage(new ArgumentException("The SharedArrayBuffer is not growable.", nameof(buffer)));
-        }
-
-        ArgumentOutOfRangeException.ThrowIfLessThan(byteLength, b.ByteLength);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(byteLength, Math.Min(b.MaxByteLength, b.Block!.Bytes.Length));
-        b.ResizeTo(byteLength);
+        ArgumentOutOfRangeException.ThrowIfNegative(delta);
+        return b.Block!.TryAdd(delta, b.Resizable ? b.MaxByteLength : b.ByteLength, out previousByteLength);
     }
+
+    // 2^53 - 1: the largest length a Number holds exactly, and so the largest maxByteLength.
+    internal const long MaxSafeByteLength = (1L << 53) - 1;
 
     private static JsArrayBuffer SharedSource(JsObject source)
     {

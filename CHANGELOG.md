@@ -7,7 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - **A host can make resizable buffers over bytes it manages.** `JsRealm.NewResizableArrayBuffer` and `SetArrayBufferData` give an
-  `ArrayBuffer` whose `resize` the host carries out, and `NewSharedArrayBuffer(source, ...)` with `GrowSharedArrayBuffer` gives
+  `ArrayBuffer` whose `resize` the host carries out, and `NewSharedArrayBuffer(source, ...)` with `TryGrowSharedArrayBuffer` gives
   `SharedArrayBuffer`s of several lengths over one block: what the buffers of a `WebAssembly.Memory` need.
 - **A host can restrict what other realms reach through a window proxy.** `JsRealm.GuardWindowProxy` asks the host at each access which object the current realm gets: the window, or a stand-in that refuses what that realm may not see. Brand checks, warm inline caches and error explanations go through it too, so a host can follow `document.domain` between documents that share an engine.
 - **A host can hear of gets and sets made through a window proxy.** `JsRealm.ObserveWindowProxy` calls a host observer for property reads and writes that go through a window proxy, inside the call-depth guard and never re-entered; what the observer throws reaches script as an Error, except that running out of memory or stack ends the run at a limit.

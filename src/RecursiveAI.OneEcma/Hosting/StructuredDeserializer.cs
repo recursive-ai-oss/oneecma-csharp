@@ -243,13 +243,15 @@ internal sealed class StructuredDeserializer
                     int len = r.Count(int.MaxValue);
                     long maxPlus = (long)r.Varint();
                     long max = maxPlus - 1;
-                    if (max >= 0 && max < len)
+                    if (max > JsRealm.MaxSafeByteLength || (max >= 0 && max < len))
                     {
                         throw r.Damaged("a buffer's maximum length is smaller than its length");
                     }
 
                     ReadOnlySpan<byte> bytes = r.Take(len);
-                    JsArrayBuffer b = JsArrayBuffer.Allocate(_realm.Intrinsics["%ArrayBuffer.prototype%"], len, max);
+                    // A host's buffer can say more than a block can hold, and its copy says the same; resizing that far fails.
+                    JsArrayBuffer b = JsArrayBuffer.Allocate(_realm.Intrinsics["%ArrayBuffer.prototype%"], len, Math.Min(max, JsArrayBuffer.MaxBlockBytes));
+                    b.MaxByteLength = max;
                     bytes.CopyTo(b.Data);
                     Register(b);
                     return b;

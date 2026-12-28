@@ -53,9 +53,37 @@ internal sealed class SharedBlock
     /// <summary>The current length in bytes.</summary>
     internal int Length => Volatile.Read(ref _length);
 
+    /// <summary>
+    /// What the length <c>grow</c> is given has to be a multiple of: 1, or the page size for a host's block that grows by pages. It is
+    /// the block's, so every agent's buffer over it is held to it.
+    /// </summary>
+    internal int GrowthStep { get; set; } = 1;
+
+    /// <summary>Adds bytes if the new length is no more than <paramref name="limit"/> and the block holds it, as one step.</summary>
+    internal bool TryAdd(int delta, long limit, out int previous)
+    {
+        lock (Gate)
+        {
+            previous = _length;
+            if (delta > Math.Min(limit, Bytes.Length) - previous)
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _length, previous + delta);
+            return true;
+        }
+    }
+
     /// <summary>SharedArrayBuffer.prototype.grow: lengths only increase (25.2.5.3 step 7).</summary>
     internal void Grow(int newLength)
     {
+        // Whatever a buffer's maxByteLength says, the length never passes the bytes there are.
+        if (newLength > Bytes.Length)
+        {
+            throw Errors.Range("SharedArrayBuffer.prototype.grow: Invalid length parameter");
+        }
+
         lock (Gate)
         {
             if (newLength > _length)

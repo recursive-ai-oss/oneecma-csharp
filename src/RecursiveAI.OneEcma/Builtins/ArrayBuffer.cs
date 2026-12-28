@@ -24,10 +24,13 @@ internal sealed class JsArrayBuffer : JsObject
     internal bool Detached;
 
     /// <summary>
-    /// For a resizable or growable buffer over a data block of the host's: the function that <c>resize</c> and <c>grow</c> call with the new
-    /// length in place of resizing, or undefined. The host changes the block.
+    /// For a resizable buffer over a data block of the host's: the function that <c>resize</c> calls with the new length in place of
+    /// resizing, or undefined. The host changes the block.
     /// </summary>
     internal JsValue HostResize;
+
+    /// <summary>The engine a <see cref="HostResize"/> buffer was made in, the only one that may change what it shows.</summary>
+    internal ScriptEngine? HostOwner;
 
     /// <summary>[[ArrayBufferDetachKey]] (25.1.3.5): detaching needs the same key; undefined unless the host that made the buffer set one.</summary>
     internal JsValue DetachKey;
@@ -311,7 +314,8 @@ internal static class ArrayBuffers
             if (!b.HostResize.IsUndefined)
             {
                 Ops.Call(b.HostResize, default, [Ops.Num(n)]);
-                return default;
+                // A host that did not do it must not pass for one that did (25.1.6.6: the buffer has the new length afterwards).
+                return b.ByteLength == n && !b.Detached ? default : throw Errors.Type("ArrayBuffer.prototype.resize: the buffer could not be resized");
             }
 
             b.ResizeTo(n);
@@ -430,15 +434,9 @@ internal static class ArrayBuffers
         {
             JsArrayBuffer b = t.Ref is JsArrayBuffer { Shared: true, Resizable: true } x ? x : throw Incompatible("SharedArrayBuffer.prototype.grow", t);
             long n = Index(A(a, 0), "SharedArrayBuffer.prototype.grow: Invalid length parameter");
-            if (n > b.MaxByteLength || n < b.ByteLength)
+            if (n > b.MaxByteLength || n < b.ByteLength || n % b.Block!.GrowthStep != 0)
             {
                 throw Errors.Range("SharedArrayBuffer.prototype.grow: Invalid length parameter");
-            }
-
-            if (!b.HostResize.IsUndefined)
-            {
-                Ops.Call(b.HostResize, default, [Ops.Num(n)]);
-                return default;
             }
 
             b.ResizeTo(n);
