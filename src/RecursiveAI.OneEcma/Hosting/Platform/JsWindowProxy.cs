@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma;
@@ -6,7 +7,7 @@ namespace RecursiveAI.OneEcma;
 /// <summary>
 /// A WindowProxy exotic object (HTML 7.2.2): the object script sees as <c>window</c>, <c>self</c> and the top-level <c>this</c>. It forwards every
 /// internal method to the Window it currently stands for, so a navigation can swap the Window (and its realm) while the proxy's identity stays.
-/// Same-origin behavior only: there is no cross-origin restriction layer.
+/// A host that restricts access sets <see cref="Guard"/>: code of a realm it turns away gets the object the host gives for that realm instead.
 /// </summary>
 internal sealed class JsWindowProxy : JsObject
 {
@@ -16,6 +17,11 @@ internal sealed class JsWindowProxy : JsObject
     internal Action<JsValue>? Observer;
     private bool _observing;
 
+    // Asked, for code of a realm other than the Window's, what that realm's code is to get: null for the Window itself, else the object
+    // every internal method goes to. Null, as nearly always, when no host restricts access.
+    internal Func<JsRealm, JsObject?>? Guard;
+    private bool _guarding;
+
     internal JsWindowProxy(JsObject window)
         : base((JsObject?)null)
     {
@@ -24,6 +30,9 @@ internal sealed class JsWindowProxy : JsObject
         OverridesSet = true;
         NoteMayDefer();
     }
+
+    // What the running code reaches through the proxy. Everything script can observe goes to this, never straight to Window.
+    internal JsObject Here => Guard is null ? Window : AskGuard();
 
     internal override bool IsPlainStorage => false;
 
@@ -36,7 +45,7 @@ internal sealed class JsWindowProxy : JsObject
     {
         // A walk up a prototype chain that comes round through here must still meet the limits.
         JsLegacyHostObject.Step(Agent.CurrentOrNull);
-        return Window.GetPrototypeOf();
+        return Here.GetPrototypeOf();
     }
 
     internal override bool IsExtensibleOp() => true;
@@ -44,9 +53,9 @@ internal sealed class JsWindowProxy : JsObject
     // HTML 7.2.2.4: [[PreventExtensions]] returns false.
     internal override bool PreventExtensions() => false;
 
-    internal override bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc) => Window.GetOwnProperty(key, out desc);
+    internal override bool GetOwnProperty(PropertyKey key, out PropertyDescriptor desc) => Here.GetOwnProperty(key, out desc);
 
-    internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc) => Window.DefineOwnProperty(key, desc);
+    internal override bool DefineOwnProperty(PropertyKey key, in PropertyDescriptor desc) => Here.DefineOwnProperty(key, desc);
 
     // A Window's prototype chain can lead to another proxy, so what walks it counts a level of nesting.
     internal override bool HasProperty(PropertyKey key)
@@ -55,7 +64,7 @@ internal sealed class JsWindowProxy : JsObject
         agent?.Descend();
         try
         {
-            return Window.HasProperty(key);
+            return Here.HasProperty(key);
         }
         finally
         {
@@ -63,7 +72,7 @@ internal sealed class JsWindowProxy : JsObject
         }
     }
 
-    internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value) => Window.TryGetOwn(key, receiver, out value);
+    internal override bool TryGetOwn(PropertyKey key, JsValue receiver, out JsValue value) => Here.TryGetOwn(key, receiver, out value);
 
     internal override JsValue Get(PropertyKey key, JsValue receiver)
     {
@@ -72,7 +81,7 @@ internal sealed class JsWindowProxy : JsObject
         try
         {
             Observe(key);
-            return Window.Get(key, receiver);
+            return Here.Get(key, receiver);
         }
         finally
         {
@@ -87,11 +96,47 @@ internal sealed class JsWindowProxy : JsObject
         try
         {
             Observe(key);
-            return Window.Set(key, value, receiver);
+            return Here.Set(key, value, receiver);
         }
         finally
         {
             agent?.Ascend();
+        }
+    }
+
+    // HTML 7.2.3.1 IsPlatformObjectSameOrigin, asked at each access because document.domain can change the answer at any time. The
+    // Window's own code is not asked about. It fails closed: what the host throws reaches the script, and nothing of the Window does.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsObject AskGuard()
+    {
+        Func<JsRealm, JsObject?> guard = Guard!;
+        if (Agent.CurrentOrNull is not { } agent || ReferenceEquals(agent.Realm.Global, Window))
+        {
+            return Window;
+        }
+
+        agent.Descend();
+        bool nested = _guarding;
+        _guarding = true;
+        try
+        {
+            // A guard that reads through the proxy it guards would have no answer to give the inner read.
+            return nested
+                ? throw HostErrors.FromException(new InvalidOperationException("A window proxy guard read through the proxy it guards."), "window proxy guard")
+                : guard(agent.Engine.HostRealmFor(agent.Realm)) ?? Window;
+        }
+        catch (InsufficientExecutionStackException)
+        {
+            throw agent.Limit(LimitKind.NativeDepth, "The stack ran out in a window proxy guard");
+        }
+        catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
+        {
+            throw HostErrors.FromException(e, "window proxy guard");
+        }
+        finally
+        {
+            _guarding = nested;
+            agent.Ascend();
         }
     }
 
@@ -124,7 +169,7 @@ internal sealed class JsWindowProxy : JsObject
         }
     }
 
-    internal override bool Delete(PropertyKey key) => Window.Delete(key);
+    internal override bool Delete(PropertyKey key) => Here.Delete(key);
 
-    internal override void OwnKeys(List<PropertyKey> keys) => Window.OwnKeys(keys);
+    internal override void OwnKeys(List<PropertyKey> keys) => Here.OwnKeys(keys);
 }

@@ -521,7 +521,7 @@ public sealed partial class JsInterface
     }
 
     /// <summary>The platform object a receiver stands for: itself, or the window a window proxy currently forwards to (HTML 7.2.2.1).</summary>
-    private static JsHostObject? Unwrap(JsValue v) => v.Ref is JsHostObject h ? h : v.Ref is JsWindowProxy { Window: JsHostObject w } ? w : null;
+    private static JsHostObject? Unwrap(JsValue v) => v.Ref is JsHostObject h ? h : v.Ref is JsWindowProxy { Here: JsHostObject w } ? w : null;
 
     private JsHostObject Receive(JsValue t, string name)
     {
@@ -535,7 +535,7 @@ public sealed partial class JsInterface
 
     private JsHostObject? ReceiveSlow(JsValue t)
     {
-        if (t.Ref is JsWindowProxy { Window: JsHostObject r } && r.Brand is { } rb && rb.ImplementsFast(Brand))
+        if (t.Ref is JsWindowProxy { Here: JsHostObject r } && r.Brand is { } rb && rb.ImplementsFast(Brand))
         {
             return r;
         }

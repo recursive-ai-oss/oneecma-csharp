@@ -306,6 +306,11 @@ public static class JsMarshal
                 return "an array of " + arr.Length.ToString(NumberFormatInfo.InvariantInfo) + (arr.Length == 1 ? " item" : " items");
             }
 
+            if (o is JsWindowProxy { Guard: not null })
+            {
+                return "a window proxy";
+            }
+
             var keys = new List<PropertyKey>();
             o.OwnKeys(keys);
             var names = new List<string>();

@@ -955,7 +955,7 @@ internal static class Ops
 
     internal static string SetFailureMessage(JsObject o, PropertyKey key)
     {
-        if (o is ProxyObject)
+        if (o.IsOpaque)
         {
             return "'set' on proxy: trap returned falsish for property '" + KeyText(key) + "'";
         }
@@ -993,7 +993,7 @@ internal static class Ops
     /// </summary>
     internal static string ObjectLabel(JsObject o)
     {
-        if (o is ProxyObject)
+        if (o.IsOpaque)
         {
             return "#<Object>";
         }

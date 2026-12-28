@@ -174,12 +174,12 @@ internal static class ErrorReport
             Agent.Link(ref links);
             bool found = false;
             PropertyDescriptor d = default;
-            if (q is not ProxyObject)
+            if (!q.IsOpaque)
             {
                 found = q.GetOwnProperty(name, out d);
             }
 
-            if (q is ProxyObject || (found && d.IsAccessor))
+            if (q.IsOpaque || (found && d.IsAccessor))
             {
                 agent.Recorder?.Log.MarkNotReplayable("the thrown value has accessors, which a report does not run while a job context is tracked");
                 return default;

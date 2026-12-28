@@ -21,7 +21,7 @@ internal static partial class Explain
             _ => v.IsNumber ? realm.NumberPrototype : v.IsBoolean ? realm.BooleanPrototype : null,
         };
         int guard = 0;
-        for (JsObject? o = start; o is not null && guard++ < 16 && o is not ProxyObject; o = o.Proto)
+        for (JsObject? o = start; o is not null && guard++ < 16 && !o.IsOpaque; o = o.Proto)
         {
             if (o is JsTypedArray || o is JsArray { Length: > 10_000 })
             {

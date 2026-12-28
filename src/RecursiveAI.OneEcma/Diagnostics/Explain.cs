@@ -93,7 +93,7 @@ internal static partial class Explain
             case JsObject o:
                 {
                     string prefix = ClassPrefix(o);
-                    if (o is ProxyObject)
+                    if (o.IsOpaque)
                     {
                         return "Proxy";
                     }
@@ -195,7 +195,7 @@ internal static partial class Explain
         int guard = 0;
         for (JsObject? o = start; o is not null && guard++ < 64; o = o.Proto)
         {
-            if (o is ProxyObject)
+            if (o.IsOpaque)
             {
                 return false;
             }
@@ -230,7 +230,7 @@ internal static partial class Explain
         }
 
         int guard = 0;
-        for (JsObject? o = start; o is not null and not ProxyObject && guard++ < 64; o = o.Proto)
+        for (JsObject? o = start; o is { IsOpaque: false } && guard++ < 64; o = o.Proto)
         {
             if (o.IsDeferred(new PropertyKey(key)))
             {
@@ -245,7 +245,7 @@ internal static partial class Explain
     private static List<string> OwnKeys(JsObject o)
     {
         var result = new List<string>();
-        if (o is ProxyObject or JsTypedArray || o is JsArray { Length: > 10_000 })
+        if (o.IsOpaque || o is JsTypedArray || o is JsArray { Length: > 10_000 })
         {
             // Listing the keys of a huge indexed object would cost more than the explanation is worth.
             return result;
@@ -409,7 +409,7 @@ internal static partial class Explain
                 found = true;
             }
 
-            if (!found && cur.Ref is JsObject o2 && (o2 is ProxyObject || HasAccessor(o2, p.Keys[i])))
+            if (!found && cur.Ref is JsObject o2 && (o2.IsOpaque || HasAccessor(o2, p.Keys[i])))
             {
                 return null;
             }

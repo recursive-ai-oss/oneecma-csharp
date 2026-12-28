@@ -404,6 +404,9 @@ public class JsObject
 
     internal virtual bool IsExtensibleOp() => Extensible;
 
+    /// <summary>Whether a report or a suggestion leaves the object unread: reading it would run a trap, or a guard's stand-in.</summary>
+    internal bool IsOpaque => this is ProxyObject or JsWindowProxy { Guard: not null };
+
     internal virtual bool PreventExtensions()
     {
         AskBeforeChange(JsMutationKind.PreventExtensions);
@@ -420,7 +423,7 @@ public class JsObject
     {
         if ((_traits & LazyAccessorSlots) == 0)
         {
-            return this is JsWindowProxy proxy && proxy.Window.IsUnmadeAccessor(key);
+            return this is JsWindowProxy proxy && proxy.Here.IsUnmadeAccessor(key);
         }
 
         int slot = Shape.Lookup(key, out PropFlags f);
@@ -484,7 +487,7 @@ public class JsObject
 
         if (this is JsWindowProxy proxy)
         {
-            return proxy.Window.IsDeferred(key);
+            return proxy.Here.IsDeferred(key);
         }
 
         int slot = Shape.Lookup(key, out PropFlags f);
@@ -510,7 +513,7 @@ public class JsObject
     {
         if (this is JsWindowProxy proxy)
         {
-            return proxy.Window.PeekOwnProperty(key, out desc);
+            return proxy.Here.PeekOwnProperty(key, out desc);
         }
 
         if (IsUnmadeAccessor(key))

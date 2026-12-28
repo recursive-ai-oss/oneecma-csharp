@@ -439,7 +439,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
         {
             if (o is JsWindowProxy window)
             {
-                o = window.Window;
+                o = window.Here;
             }
             else if (o is ProxyObject proxy && proxy.TryForwardWalk(agent, out JsObject? target))
             {

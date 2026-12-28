@@ -1453,6 +1453,8 @@ currently stands for, [[PreventExtensions]] fails and the prototype is immutable
 swaps the window (a navigation) and the proxy keeps its identity. Brand checks see through the proxy. The design, and what a browser still has to add (cross-origin
 behavior, the security check of 3.7.6/3.7.7, frames as indexed properties), is in [window-proxy.md](window-proxy.md).
 
+`realm.GuardWindowProxy(proxy, standIn)` restricts a proxy for documents that share an engine and may stop being same origin-domain (`document.domain`). `standIn(realm)` is asked at every internal method and every brand check made by code whose current realm is not the window's own: null lets the access through, another object takes the window's place for it, so that realm sees the same proxy with the stand-in's properties and refusals. A guard that throws refuses the access. Restrict `location` the same way, with a proxy made over the location object. The guard covers the proxy only: a host must not hand the window, or another object of its realm, to a realm it turns away. It does not make documents of different origins safe to put in one engine by itself.
+
 ### Added members
 
 `JsHostObject` is no longer sealed and has `Brand` and `Interface`. `JsRealm` gained `DefineInterface`, `GetInterface`, `GetWrapper`, `TryGetWrapper`,

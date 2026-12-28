@@ -394,6 +394,43 @@ public sealed partial class JsRealm
         wp.Observer = observer;
     }
 
+    /// <summary>
+    /// Restricts what code of other realms reaches through a window proxy (HTML 7.2.3, cross-origin objects): a host whose documents of
+    /// different origin-domains share an engine sets this, as <c>document.domain</c> requires. Each internal method of the proxy, and each
+    /// brand check of an operation or accessor called on it, first asks <paramref name="standIn"/> about the current realm (ECMA-262 9.3):
+    /// null lets it through to the window, any other object receives it in the window's place. So a realm turned away sees the same proxy,
+    /// with the stand-in's properties, prototype and refusals. Code of the window's own realm is not asked about. Nothing is remembered:
+    /// the answer may change from one access to the next. A location object is restricted the same way, through a proxy made with
+    /// <see cref="NewWindowProxy"/> over it.
+    /// </summary>
+    /// <remarks>
+    /// Only the proxy is restricted. The window itself, and every other object of its realm, must not reach a realm that is turned away.
+    /// The host's own reads count as code of the realm that ran last, so a host should read the target rather than the proxy.
+    /// An engine that is being recorded cannot be replayed once a guard is set.
+    /// </remarks>
+    /// <param name="proxy">An object made by <see cref="NewWindowProxy"/>.</param>
+    /// <param name="standIn">
+    /// Called on the thread that runs the script, with the current realm; null to lift the restriction. It should return the same object
+    /// for the same realm, and must not read through <paramref name="proxy"/>. What it throws is thrown to the accessing script, a .NET
+    /// exception as an <c>Error</c>; nothing of the window is reached then.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy.</exception>
+    public void GuardWindowProxy(JsObject proxy, Func<JsRealm, JsObject?>? standIn)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        if (proxy is not JsWindowProxy wp)
+        {
+            throw Faults.Usage(new ArgumentException("The object is not a window proxy.", nameof(proxy)));
+        }
+
+        if (standIn is not null)
+        {
+            Engine.NoteNotReplayable("a window proxy was guarded");
+        }
+
+        wp.Guard = standIn;
+    }
+
     /// <summary>The Window a window proxy currently stands for, or <see langword="null"/> when <paramref name="proxy"/> is not a window proxy.</summary>
     /// <param name="proxy">Any object.</param>
     public static JsObject? GetWindowProxyTarget(JsObject proxy)

@@ -529,6 +529,69 @@ public sealed class PlatformObjectTests
         JsRealm.ObserveWindowProxy(proxy, null);
     }
 
+    [Fact]
+    public void AGuardedWindowProxyGivesARealmItTurnsAwayTheStandInAndNothingElse()
+    {
+        JsRealm a = _engine.MainRealm;
+        JsObject proxy = a.NewWindowProxy(_dom.WindowObject);
+        a.SetGlobalThisValue(proxy);
+        Js("window.secret = 1; window.fn = function () { return 'A'; };");
+        JsRealm b = _engine.CreateRealm(r => MiniDomRuntime.Create(r).WindowObject);
+        b.DefineData(b.Global, "other", JsValue.FromObject(proxy));
+        object Run(string source) => b.ToDisplayString(b.Evaluate(source, "b.js", Ct));
+        Run("function read() { return other.secret; } function readOwn() { return other.window === other; }");
+        JsObject standIn = b.Evaluate("(function () { const deny = () => { throw new RangeError('denied'); };"
+            + " return new Proxy({ __proto__: null }, { get(t, k) { return k === 'open' ? 'yes' : deny(); }, set: deny, has: deny,"
+            + " getOwnPropertyDescriptor: deny, defineProperty: deny, deleteProperty: deny, ownKeys() { return ['open']; },"
+            + " getPrototypeOf() { return null; }, setPrototypeOf() { return false; }, preventExtensions() { return false; } }); })()", "s.js", Ct).AsObject!;
+        bool denied = false;
+        var asked = new List<JsRealm>();
+
+        // Read often enough, before the guard is set, for the sites to have their caches.
+        Run("for (var i = 0; i < 5000; i++) { read(); other.document; other.fn(); }");
+        a.GuardWindowProxy(proxy, realm =>
+        {
+            asked.Add(realm);
+            return denied ? standIn : null;
+        });
+        Assert.Equal("1,A,true", Run("[read(), other.fn(), readOwn()].join()"));
+        Assert.All(asked, r => Assert.Same(b, r));
+        Assert.NotEmpty(asked);
+        asked.Clear();
+        Js("window.secret; 'secret' in window; Object.keys(window); this.secret");
+        Assert.Empty(asked);
+
+        // The answer is asked at each access: the same sites, warm, are turned away from one access to the next.
+        denied = true;
+        foreach (string access in new[]
+        {
+            "read()", "other.secret", "other['secret']", "other.fn()", "other.document", "other.secret = 2", "'secret' in other", "delete other.secret",
+            "Object.getOwnPropertyDescriptor(other, 'secret')", "Object.defineProperty(other, 'secret', { value: 3 })", "Reflect.get(other, 'secret')",
+            "Object.prototype.hasOwnProperty.call(other, 'secret')", "with (other) { secret }", "new Proxy(other, {}).secret",
+            "Object.create(other).secret", "Reflect.get({ __proto__: other }, 'secret', {})", "JSON.stringify(other)",
+        })
+        {
+            Assert.Equal("RangeError", Run("try { " + access + "; 'reached' } catch (e) { e.constructor.name }"));
+        }
+
+        Assert.Equal("yes,open,null,false,false", Run("[other.open, Reflect.ownKeys(other).join(), String(Object.getPrototypeOf(other)), Reflect.setPrototypeOf(other, {}), Reflect.preventExtensions(other)].join()"));
+
+        // A brand check does not see through to the window either, with an accessor or an operation of the asker's own realm.
+        Assert.Equal("TypeError", Run("try { Object.getOwnPropertyDescriptor(globalThis, 'document').get.call(other); 'reached' } catch (e) { e.constructor.name }"));
+        Assert.Equal("TypeError", Run("try { log.call(other, 'x'); 'reached' } catch (e) { e.constructor.name }"));
+        Assert.Equal("1", Js("String(window.secret)"));
+
+        // What the guard throws is the access's failure: nothing of the window is reached.
+        a.GuardWindowProxy(proxy, _ => throw new InvalidOperationException("no"));
+        Assert.Equal("Error", Run("try { other.secret; 'reached' } catch (e) { e.constructor.name }"));
+        a.GuardWindowProxy(proxy, _ => { a.Get(proxy, "secret"); return null; });
+        Assert.Equal("Error", Run("try { other.secret; 'reached' } catch (e) { e.constructor.name }"));
+
+        a.GuardWindowProxy(proxy, null);
+        Assert.Equal("1", Run("String(read())"));
+        Assert.Throws<ArgumentException>(() => a.GuardWindowProxy(_dom.WindowObject, null));
+    }
+
     // ---- 7. boundary errors ------------------------------------------------------------------------------------------------
 
     [Fact]
