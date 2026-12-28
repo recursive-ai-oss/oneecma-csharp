@@ -224,6 +224,23 @@ public class StructuredCloneTests
     }
 
     [Fact]
+    public void ADetachedBufferInTheTransferListIsLookedForAfterTheValue()
+    {
+        ScriptEngine a = Fresh();
+        JsObject gone = a.Eval("const b = new ArrayBuffer(1); b.transfer(); b").AsObject!;
+        var options = new StructuredCloneOptions { Transfer = [gone] };
+
+        // HTML StructuredSerializeWithTransfer: the getter's own error comes before the detached buffer's.
+        JsException thrown = Assert.Throws<JsException>(() => a.Serialize(a.Eval("({ get x() { throw new RangeError('mine') } })"), options));
+        Assert.Equal("RangeError", a.ToDisplayString(a.GetProperty(thrown.Value.AsObject!, "name")));
+
+        // A buffer that a getter moves away is refused too.
+        JsObject moved = a.Eval("globalThis.m = new ArrayBuffer(1)").AsObject!;
+        JsException late = Assert.Throws<JsException>(() => a.Serialize(a.Eval("({ get x() { m.transfer(); return 1 } })"), new StructuredCloneOptions { Transfer = [moved] }));
+        Assert.Equal("DataCloneError", a.ToDisplayString(a.GetProperty(late.Value.AsObject!, "name")));
+    }
+
+    [Fact]
     public void ABufferWithADetachKeyCannotBeTransferred()
     {
         ScriptEngine a = Fresh();

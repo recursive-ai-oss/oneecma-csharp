@@ -63,11 +63,6 @@ internal sealed class StructuredSerializer
                         throw Fail(t, "a SharedArrayBuffer cannot be transferred: it is shared, not moved");
                     }
 
-                    if (b.Detached)
-                    {
-                        throw FailText("An ArrayBuffer is detached and could not be cloned.", "the buffer in the transfer list was already transferred or detached; each buffer can be moved once");
-                    }
-
                     if (_transferBuffers.Contains(b))
                     {
                         throw FailText("Transfer list contains duplicate ArrayBuffer.", "list each object once");
@@ -94,10 +89,16 @@ internal sealed class StructuredSerializer
 
         Value(value);
 
-        // HTML detaches a transferred buffer without a key, so one that has a key is a TypeError. All are checked before the first
-        // transfer step, so that nothing has moved when it throws.
+        // StructuredSerializeWithTransfer step 5: a buffer is looked at for being detached only now, after the value: what a getter threw
+        // comes first, and a getter may have detached it. HTML detaches a transferred buffer without a key, so one that has a key is a
+        // TypeError. All are checked before the first transfer step, so that nothing has moved when it throws.
         foreach (JsArrayBuffer b in _transferBuffers)
         {
+            if (b.Detached)
+            {
+                throw FailText("An ArrayBuffer is detached and could not be cloned.", "the buffer in the transfer list was already transferred or detached; each buffer can be moved once");
+            }
+
             if (!b.DetachKey.IsUndefined)
             {
                 throw ArrayBuffers.NotDetachable();
