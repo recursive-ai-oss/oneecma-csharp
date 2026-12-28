@@ -21,6 +21,9 @@ public sealed class PlatformObjectTests
         _dom = dom!;
     }
 
+    // As the runtime would have thrown it: code may not construct these itself.
+    private static Exception Thrown<T>() where T : Exception, new() => new T();
+
     private string Js(string source) => _engine.ToDisplayString(_engine.Evaluate(source, "t.js", Ct));
 
     private void IsTrue(string expr) => Assert.Equal("true", Js("String(" + expr + ")"));
@@ -514,6 +517,15 @@ public sealed class PlatformObjectTests
         Js("var got = ''; try { w.name } catch (e) { got = e.constructor.name }");
         Assert.Equal(1, calls);
         Js("if (got !== 'Error') throw new Error('got ' + got)");
+
+        // Running out of memory or stack in the observer is not an error the script can catch: the run ends at a limit.
+        foreach ((Exception thrown, LimitKind kind) in new (Exception, LimitKind)[] { (Thrown<OutOfMemoryException>(), LimitKind.Memory), (Thrown<InsufficientExecutionStackException>(), LimitKind.NativeDepth) })
+        {
+            JsRealm.ObserveWindowProxy(proxy, _ => throw thrown);
+            JsLimitException limit = Assert.Throws<JsLimitException>(() => Js("try { w.name } catch (e) { }"));
+            Assert.Equal(kind, limit.Kind);
+        }
+
         JsRealm.ObserveWindowProxy(proxy, null);
     }
 

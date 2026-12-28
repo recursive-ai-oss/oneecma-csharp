@@ -379,7 +379,8 @@ public sealed partial class JsRealm
     /// <param name="observer">
     /// Called with the property key, a string or a symbol, on the thread that runs the script; null to stop. It may read state (the call
     /// stack, say) and must not change what script can observe. What it throws is thrown to the accessing script, a .NET exception as an
-    /// <c>Error</c>. Accesses it makes through the same proxy are not told of.
+    /// <c>Error</c>; an <see cref="OutOfMemoryException"/> or <see cref="InsufficientExecutionStackException"/> ends the run with a
+    /// <see cref="JsLimitException"/>, which script cannot catch. Accesses it makes through the same proxy are not told of.
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy.</exception>
     public static void ObserveWindowProxy(JsObject proxy, Action<JsValue>? observer)
