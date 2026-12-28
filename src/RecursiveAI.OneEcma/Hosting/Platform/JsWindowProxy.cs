@@ -14,6 +14,7 @@ internal sealed class JsWindowProxy : JsObject
 
     // Told of each [[Get]] and [[Set]] before it is done; null, as nearly always, when no host asked.
     internal Action<JsValue>? Observer;
+    private bool _observing;
 
     internal JsWindowProxy(JsObject window)
         : base((JsObject?)null)
@@ -66,11 +67,11 @@ internal sealed class JsWindowProxy : JsObject
 
     internal override JsValue Get(PropertyKey key, JsValue receiver)
     {
-        Observer?.Invoke(key.ToValue());
         Agent? agent = Agent.CurrentOrNull;
         agent?.Descend();
         try
         {
+            Observe(key);
             return Window.Get(key, receiver);
         }
         finally
@@ -81,16 +82,40 @@ internal sealed class JsWindowProxy : JsObject
 
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
     {
-        Observer?.Invoke(key.ToValue());
         Agent? agent = Agent.CurrentOrNull;
         agent?.Descend();
         try
         {
+            Observe(key);
             return Window.Set(key, value, receiver);
         }
         finally
         {
             agent?.Ascend();
+        }
+    }
+
+    // The host's callback, inside the depth guard. What it reads through this proxy in turn is not told of again, and a .NET exception
+    // of its own reaches the script as an Error rather than unwinding the interpreter.
+    private void Observe(PropertyKey key)
+    {
+        if (Observer is not { } observer || _observing)
+        {
+            return;
+        }
+
+        _observing = true;
+        try
+        {
+            observer(key.ToValue());
+        }
+        catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
+        {
+            throw HostErrors.FromException(e, "window proxy observer");
+        }
+        finally
+        {
+            _observing = false;
         }
     }
 

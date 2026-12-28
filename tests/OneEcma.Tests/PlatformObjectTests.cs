@@ -502,6 +502,19 @@ public sealed class PlatformObjectTests
         JsRealm.ObserveWindowProxy(proxy, null);
         Js("w.name");
         Assert.Equal(5, heard.Count);
+
+        // A .NET exception of the observer's is an Error to the script, and what the observer reads through the proxy is not told of again.
+        int calls = 0;
+        JsRealm.ObserveWindowProxy(proxy, _ =>
+        {
+            calls++;
+            a.Get(proxy, "name");
+            throw new InvalidOperationException("no");
+        });
+        Js("var got = ''; try { w.name } catch (e) { got = e.constructor.name }");
+        Assert.Equal(1, calls);
+        Js("if (got !== 'Error') throw new Error('got ' + got)");
+        JsRealm.ObserveWindowProxy(proxy, null);
     }
 
     // ---- 7. boundary errors ------------------------------------------------------------------------------------------------
