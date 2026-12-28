@@ -80,8 +80,7 @@ internal sealed class JsWindowProxy : JsObject
         agent?.Descend();
         try
         {
-            Observe(key);
-            return Here.Get(key, receiver);
+            return Heard(key).Get(key, receiver);
         }
         finally
         {
@@ -95,8 +94,7 @@ internal sealed class JsWindowProxy : JsObject
         agent?.Descend();
         try
         {
-            Observe(key);
-            return Here.Set(key, value, receiver);
+            return Heard(key).Set(key, value, receiver);
         }
         finally
         {
@@ -138,6 +136,18 @@ internal sealed class JsWindowProxy : JsObject
             _guarding = nested;
             agent.Ascend();
         }
+    }
+
+    // What the running code reaches, told to the observer only where that is the Window: a refused access is none the host hears of.
+    private JsObject Heard(PropertyKey key)
+    {
+        JsObject here = Here;
+        if (ReferenceEquals(here, Window))
+        {
+            Observe(key);
+        }
+
+        return here;
     }
 
     // The host's callback, inside the depth guard. What it reads through this proxy in turn is not told of again, and a .NET exception

@@ -418,12 +418,15 @@ public class JsObject
 
     internal void NoteLazyAccessors() => _traits |= LazyAccessorSlots;
 
-    /// <summary>Whether this is an own accessor whose functions are not made yet.</summary>
+    /// <summary>
+    /// Whether this is an own accessor whose functions are not made yet. On a window proxy the window answers, guard or none: it says
+    /// only whether something is still to be made, and whoever reads the property goes through the proxy.
+    /// </summary>
     internal bool IsUnmadeAccessor(PropertyKey key)
     {
         if ((_traits & LazyAccessorSlots) == 0)
         {
-            return this is JsWindowProxy proxy && proxy.Here.IsUnmadeAccessor(key);
+            return this is JsWindowProxy proxy && proxy.Window.IsUnmadeAccessor(key);
         }
 
         int slot = Shape.Lookup(key, out PropFlags f);
@@ -477,7 +480,7 @@ public class JsObject
 
     private protected void NoteMayDefer() => _traits |= DeferredSlots;
 
-    /// <summary>Whether this is an own property whose value is not made yet.</summary>
+    /// <summary>Whether this is an own property whose value is not made yet. On a window proxy the window answers, as for <see cref="IsUnmadeAccessor"/>.</summary>
     internal bool IsDeferred(PropertyKey key)
     {
         if ((_traits & DeferredSlots) == 0)
@@ -487,7 +490,7 @@ public class JsObject
 
         if (this is JsWindowProxy proxy)
         {
-            return proxy.Here.IsDeferred(key);
+            return proxy.Window.IsDeferred(key);
         }
 
         int slot = Shape.Lookup(key, out PropFlags f);

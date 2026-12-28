@@ -581,9 +581,23 @@ public sealed class PlatformObjectTests
         Assert.Equal("TypeError", Run("try { log.call(other, 'x'); 'reached' } catch (e) { e.constructor.name }"));
         Assert.Equal("1", Js("String(window.secret)"));
 
+        // An observer hears of what reaches the window, not of what is refused.
+        var heard = new List<string>();
+        JsRealm.ObserveWindowProxy(proxy, k => heard.Add(k.AsString));
+        Run("try { other.secret } catch {} try { other.secret = 4 } catch {}");
+        Assert.Empty(heard);
+        denied = false;
+        Run("other.secret; other.seen = 1");
+        Assert.Equal(["secret", "seen"], heard);
+        JsRealm.ObserveWindowProxy(proxy, null);
+
         // What the guard throws is the access's failure: nothing of the window is reached.
         a.GuardWindowProxy(proxy, _ => throw new InvalidOperationException("no"));
         Assert.Equal("Error", Run("try { other.secret; 'reached' } catch (e) { e.constructor.name }"));
+        // Whether something is still to be made is not a read: a host's question during another realm's run does not ask the guard.
+        b.DefineData(b.Global, "unmade", JsValue.FromObject(b.NewFunction("unmade", 0, (_, _) =>
+            JsValue.FromBoolean(proxy.IsDeferred("secret") || proxy.IsUnmadeAccessor("secret")))));
+        Assert.Equal("false", Run("try { String(unmade()) } catch (e) { e.message }"));
         a.GuardWindowProxy(proxy, _ => { a.Get(proxy, "secret"); return null; });
         Assert.Equal("Error", Run("try { other.secret; 'reached' } catch (e) { e.constructor.name }"));
 

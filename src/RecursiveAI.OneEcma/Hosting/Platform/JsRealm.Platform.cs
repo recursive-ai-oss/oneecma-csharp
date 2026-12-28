@@ -373,7 +373,8 @@ public sealed partial class JsRealm
 
     /// <summary>
     /// Asks to hear of each [[Get]] and [[Set]] made through a window proxy, before it is done: HTML's cross-origin opener policy reporting
-    /// watches the accesses of one window to another. Accesses through the global object itself and by bare name are not heard of.
+    /// watches the accesses of one window to another. Accesses through the global object itself and by bare name are not heard of,
+    /// nor are those a guard (<see cref="GuardWindowProxy"/>) turns away.
     /// </summary>
     /// <param name="proxy">An object made by <see cref="NewWindowProxy"/>.</param>
     /// <param name="observer">
@@ -412,7 +413,8 @@ public sealed partial class JsRealm
     /// <param name="standIn">
     /// Called on the thread that runs the script, with the current realm; null to lift the restriction. It should return the same object
     /// for the same realm, and must not read through <paramref name="proxy"/>. What it throws is thrown to the accessing script, a .NET
-    /// exception as an <c>Error</c>; nothing of the window is reached then.
+    /// exception as an <c>Error</c>; nothing of the window is reached then. To refuse with an error of the realm's own, such as a
+    /// <c>SecurityError</c> <c>DOMException</c>, throw a <see cref="JsException"/> that holds it.
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy.</exception>
     public void GuardWindowProxy(JsObject proxy, Func<JsRealm, JsObject?>? standIn)
