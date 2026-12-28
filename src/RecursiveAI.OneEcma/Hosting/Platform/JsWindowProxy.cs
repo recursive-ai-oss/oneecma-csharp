@@ -96,7 +96,8 @@ internal sealed class JsWindowProxy : JsObject
     }
 
     // The host's callback, inside the depth guard. What it reads through this proxy in turn is not told of again, and a .NET exception
-    // of its own reaches the script as an Error rather than unwinding the interpreter.
+    // of its own reaches the script as an Error rather than unwinding the interpreter. Running out of memory or of stack is no error of the
+    // script's to catch: both end the run as limits.
     private void Observe(PropertyKey key)
     {
         if (Observer is not { } observer || _observing)
@@ -108,6 +109,10 @@ internal sealed class JsWindowProxy : JsObject
         try
         {
             observer(key.ToValue());
+        }
+        catch (InsufficientExecutionStackException) when (Agent.CurrentOrNull is { } running)
+        {
+            throw running.Limit(LimitKind.NativeDepth, "The stack ran out in a window proxy observer");
         }
         catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
         {

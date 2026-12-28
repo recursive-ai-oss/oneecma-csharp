@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- **A host can hear of gets and sets made through a window proxy.** `JsRealm.ObserveWindowProxy` calls a host observer for property reads and writes that go through a window proxy, inside the call-depth guard and never re-entered; what the observer throws reaches script as an Error.
+- **A host can hear of gets and sets made through a window proxy.** `JsRealm.ObserveWindowProxy` calls a host observer for property reads and writes that go through a window proxy, inside the call-depth guard and never re-entered; what the observer throws reaches script as an Error, except that running out of memory or stack ends the run at a limit.
 - **A host can give back the memory of function bodies parsed again.** `PreparedSource.ReleaseReparsedBodies()` lets go, in every
   prepared source of the process, of the syntax trees kept so that the next engine need not parse a called function again. They go
   with the next full garbage collection; a later first call parses the body again. Nothing script can observe changes.
