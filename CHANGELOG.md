@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can give an object an immutable prototype** (`JsRealm.SetImmutablePrototype`), as Web IDL asks of the prototypes of a
+  `[Global]` interface and of the global object itself.
+- **A platform error is an error to `Error.isError`:** an instance of an interface with `JsInterfaceDefinition.HasErrorData`
+  (`DOMException`) or of one derived from it.
+- The named properties object of a `[Global]` interface has its class string (`[object WindowProperties]`), and a `[Replaceable]`
+  setter takes a null or undefined `this` for the global object.
 - **A host can sample the running script's stack,** for a sampling profiler. `ScriptEngine.RequestStackSample()`, from any thread,
   has `StackSampled` told the script functions that are running at the next safepoint; script goes on. `RequestStackSample(delay)` asks after a delay the engine times itself. Nothing is paid unless asked.
 - **A host can make resizable buffers over bytes it manages.** `JsRealm.NewResizableArrayBuffer` and `SetArrayBufferData` give an

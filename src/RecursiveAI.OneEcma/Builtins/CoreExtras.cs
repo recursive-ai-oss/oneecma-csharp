@@ -82,8 +82,9 @@ internal static partial class Builtins
     /// <summary>Error.isError.</summary>
     private static void SetupErrorExtras(Realm r)
     {
-        // ECMA-262 20.5.2.1 Error.isError ( arg ): true for objects with an [[ErrorData]] internal slot.
-        r.Method(r.Intrinsics["%Error%"], "isError", 1, (t, a, nt) => Ops.Bool(A(a, 0).Ref is JsError));
+        // ECMA-262 20.5.2.1 Error.isError ( arg ): true for objects with an [[ErrorData]] internal slot, which a platform object of an
+        // interface such as DOMException has too.
+        r.Method(r.Intrinsics["%Error%"], "isError", 1, (t, a, nt) => Ops.Bool(A(a, 0).Ref is JsError or JsHostObject { Interface.HasErrorData: true }));
     }
 
     /// <summary>Promise.try.</summary>

@@ -160,6 +160,7 @@ public class JsObject
     private const byte SharedSlots = 4;
     private const byte DeferredSlots = 8;
     private const byte LazyAccessorSlots = 16;
+    private const byte FixedPrototype = 32;
     private byte _traits;
 
     /// <summary>Set by exotic subclasses that override <see cref="Set"/>.</summary>
@@ -399,8 +400,10 @@ public class JsObject
         return true;
     }
 
-    /// <summary>True for objects with an immutable prototype (Object.prototype, 10.4.7).</summary>
-    internal virtual bool ImmutablePrototype => false;
+    /// <summary>True for objects with an immutable prototype (Object.prototype, 10.4.7, and those the host fixed).</summary>
+    internal virtual bool ImmutablePrototype => (_traits & FixedPrototype) != 0;
+
+    internal void FixPrototype() => _traits |= FixedPrototype;
 
     internal virtual bool IsExtensibleOp() => Extensible;
 

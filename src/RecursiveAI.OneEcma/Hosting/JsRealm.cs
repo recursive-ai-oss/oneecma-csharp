@@ -822,6 +822,26 @@ public sealed partial class JsRealm
         Engine.HostOp(OpKind.GuardObject, new OpArgs { Realm = Index, A = JsValue.FromObject(target), Guard = guard });
     }
 
+    /// <summary>
+    /// Makes <paramref name="target"/> an immutable prototype exotic object (ECMA-262 10.4.7), as Web IDL asks of the global object and the
+    /// interface prototype objects of a <c>[Global]</c> interface: <c>Object.setPrototypeOf</c> and <c>__proto__</c> with another prototype
+    /// throw a <c>TypeError</c> and <c>Reflect.setPrototypeOf</c> returns false. It cannot be undone and costs nothing on other operations.
+    /// It has no effect on a proxy.
+    /// </summary>
+    /// <param name="target">The object. To stay replayable it must be one script has received, or be fixed in <see cref="ScriptEngineOptions.Configure"/>.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
+    public void SetImmutablePrototype(JsObject target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (IsBuilding)
+        {
+            target.FixPrototype();
+            return;
+        }
+
+        Engine.HostOp(OpKind.SetImmutablePrototype, new OpArgs { Realm = Index, A = JsValue.FromObject(target) });
+    }
+
     /// <summary>Lists own property keys in the spec's order: integer keys ascending, then strings, then (if asked) symbols, in creation order.</summary>
     /// <param name="target">The object (a proxy runs its <c>ownKeys</c> trap).</param>
     /// <param name="onlyEnumerable">Keep only enumerable properties. Default true.</param>

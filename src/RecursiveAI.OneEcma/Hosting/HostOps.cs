@@ -47,6 +47,9 @@ internal enum OpKind : byte
 
     /// <summary><see cref="JsRealm.ForgetModules"/>: the ids, as strings.</summary>
     ForgetModules = 24,
+
+    /// <summary><see cref="JsRealm.SetImmutablePrototype"/>: the object.</summary>
+    SetImmutablePrototype = 25,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -94,7 +97,7 @@ internal static class OpCodec
         OpKind.DefineData => "A1BF",
         OpKind.DefineAccessor => "A1BCF",
         OpKind.OwnKeys => "AF",
-        OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum or OpKind.GuardObject => "A",
+        OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum or OpKind.GuardObject or OpKind.SetImmutablePrototype => "A",
         OpKind.Eval => "12",
         OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm or OpKind.HostDefaultsChanged => string.Empty,
         OpKind.PromiseResolve or OpKind.PromiseReject or OpKind.Detach => "AB",
@@ -267,6 +270,9 @@ public sealed partial class ScriptEngine
                 return Target(a).Get(a.S1!);
             case OpKind.GuardObject:
                 _agent.Guard(Target(a), a.Guard, RealmAt(a.Realm).Inner);
+                return default;
+            case OpKind.SetImmutablePrototype:
+                Target(a).FixPrototype();
                 return default;
             case OpKind.Set:
                 {
@@ -517,7 +523,7 @@ public sealed partial class ScriptEngine
             return Raw(kind, a, token);
         }
 
-        if (kind == OpKind.GuardObject && !rec.Replaying && a.A.Ref is JsObject unnumbered && !Recorder.TryGetId(unnumbered, out _))
+        if (kind is OpKind.GuardObject or OpKind.SetImmutablePrototype && !rec.Replaying && a.A.Ref is JsObject unnumbered && !Recorder.TryGetId(unnumbered, out _))
         {
             // A replay could not tell which of its objects this is, and would not ask where the recorded run did.
             NoteNotReplayable("the host guarded an object it made itself that script never received, so the log cannot name it");

@@ -124,6 +124,12 @@ public sealed class JsInterfaceDefinition
     /// the instances of this interface only. Default <see langword="null"/>: instances cannot be called.
     /// </summary>
     public JsPlatformOperation? LegacyCaller { get; set; }
+
+    /// <summary>
+    /// Instances have the [[ErrorData]] internal slot, as Web IDL gives <c>DOMException</c>: <c>Error.isError</c> is true for them. Interfaces
+    /// derived from this one have it too. Default false.
+    /// </summary>
+    public bool HasErrorData { get; set; }
 }
 
 /// <summary>
@@ -158,6 +164,7 @@ public sealed partial class JsInterface
         _def = def;
         _logged = def.LegacyHandler is { } legacy ? new LoggedHandler(legacy, def.Name) : null;
         IsHtmlDda = def.IsHtmlDda;
+        HasErrorData = def.HasErrorData || def.Parent is { HasErrorData: true };
         if (def.LegacyCaller is { } caller)
         {
             LegacyCallerFunction = realm.Inner.Fn(def.Name, 0, HostCalls.Wrap((t, a) => caller((JsHostObject)t.Ref!, a), def.Name + " legacy caller", live: true));
@@ -174,6 +181,8 @@ public sealed partial class JsInterface
         if (def.IsGlobal && _logged is { SupportsNamed: true } named)
         {
             NamedPropertiesObject = new JsNamedPropertiesObject(protoParent, named, realm, def.Name);
+            // Web IDL 3.7.4: its class string. The object refuses every change, so this is set past [[DefineOwnProperty]].
+            NamedPropertiesObject.DefineDirect(new PropertyKey(WellKnown.ToStringTag), JsValue.FromString(def.Name + "Properties"), PropFlags.Configurable);
             protoParent = NamedPropertiesObject;
         }
 
@@ -218,6 +227,8 @@ public sealed partial class JsInterface
     public JsLegacyPlatformHandler? LegacyHandler => _def.LegacyHandler;
 
     internal bool IsHtmlDda { get; }
+
+    internal bool HasErrorData { get; }
 
     /// <summary>The function behind <see cref="JsInterfaceDefinition.LegacyCaller"/>; script never sees it, the instances are what is called.</summary>
     internal NativeFunction? LegacyCallerFunction { get; }
@@ -702,7 +713,8 @@ public sealed partial class JsInterface
             // 3.7.6: CreateDataPropertyOrThrow(jsValue, id, V).
             s = new NativeFunction(Realm.Inner, "set " + name, 1, (t, a, _) =>
             {
-                if (t.Ref is not JsObject target)
+                // 3.7.6: a null or undefined this is the realm's global object, as for any setter.
+                if ((t.IsNullish ? ReceiveSlow(t) : t.Ref) is not JsObject target)
                 {
                     throw JsPlatform.IllegalInvocation(Name, name, t, Realm.Engine.DetailedIllegalInvocation);
                 }

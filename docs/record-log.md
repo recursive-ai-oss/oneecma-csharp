@@ -105,6 +105,7 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | HostDefaultsChanged (22) | `ScriptEngine.ReloadHostDefaults` | none (it applies to every realm; the event's realm number is 0) |
 | GuardObject (23) | `JsRealm.GuardObject` | object |
 | ForgetModules (24) | `ScriptEngine.ForgetModules`, `JsRealm.ForgetModules` | the module ids (a list of strings); only ids the realm had, and no event when it had none |
+| SetImmutablePrototype (25) | `JsRealm.SetImmutablePrototype` | object |
 
 Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
 discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.
