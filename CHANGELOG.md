@@ -59,6 +59,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- The error of a JSON module that does not parse is placed in that module (file, line and column) instead of in its importer, and `JsRealm.TryGetErrorPosition` gives that place, also for a module that does not parse.
 - Structured cloning copies `Object.prototype` as a plain object instead of refusing it, as HTML has it.
 - **The error a module graph reports is the first in the order of the graph**, not that of the module whose load happened to finish first. A module the host fails is reported before one that does not parse, as HTML has it. After the host fails a load, only the modules that could come before it are still asked for, and the failure is reported once those asked for have answered.
 - Every import of a module whose source did not parse throws the same error object, as ECMA-262 says, instead of parsing again.

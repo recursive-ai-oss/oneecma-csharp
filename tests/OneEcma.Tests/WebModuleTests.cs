@@ -183,6 +183,22 @@ public sealed class WebModuleTests
     }
 
     [Fact]
+    public async Task AJsonModuleThatDoesNotParseIsReportedAtItsOwnText()
+    {
+        var (engine, _) = Make(h =>
+        {
+            h.Files["data.json"] = "{\n  \"a\": nope\n}";
+            h.Files["main.js"] = "import data from './data.json' with { type: 'json' };";
+        });
+        JsException e = await Assert.ThrowsAsync<JsException>(() => engine.EvaluateModuleAsync("main.js", Ct));
+        Assert.Equal("data.json", e.Report!.Source.Name);
+        Assert.Equal(2, e.Report.Position.Line);
+        // A host that only has the rejection value reads the same place from it.
+        Assert.True(JsRealm.TryGetErrorPosition(e.Value, out StackFrameInfo at));
+        Assert.Equal(("data.json", 2), (at.Source.Name, at.Position.Line));
+    }
+
+    [Fact]
     public async Task ImportAttributesReachTheHostAndAreChecked()
     {
         var (engine, host) = Make(h =>

@@ -320,6 +320,7 @@ public sealed partial class JsRealm
     /// It works for any error object a script or the engine made (<c>new Error</c>, a <c>TypeError</c> the engine raised), including one a script caught and handed to
     /// the host, not only for an uncaught <see cref="JsException"/>. The frame has the file name (<see cref="StackFrameInfo.Source"/>), the 1-based line and column
     /// (<see cref="StackFrameInfo.Position"/>), the span (<see cref="StackFrameInfo.Span"/>) and the function name; for code built from a syntax tree they are the original text's.
+    /// The error of a module that did not parse or link, which no script threw, gives the place in the module's text that is wrong.
     /// </summary>
     /// <param name="error">An error object value.</param>
     /// <param name="frame">The frame, when the value is an error with a script frame.</param>
@@ -335,6 +336,13 @@ public sealed partial class JsRealm
                     frame = f;
                     return true;
                 }
+            }
+
+            // The error of a module that did not load has no frames: the engine knows the place in the text that is wrong.
+            if (e.Preset is { } placed)
+            {
+                frame = new StackFrameInfo(string.Empty, placed.Source, placed.PrimarySpan) { IsTopLevel = true };
+                return true;
             }
         }
 

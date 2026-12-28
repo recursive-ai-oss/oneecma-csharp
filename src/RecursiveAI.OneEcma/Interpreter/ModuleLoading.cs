@@ -158,6 +158,17 @@ internal static partial class ModuleLoader
         return e.Value;
     }
 
+    // The error of a JSON module that does not parse is placed in that module's text, so a host reports the file and line that are wrong.
+    private static JsValue JsonModuleError(string message, LoadOutcome o, int position, ReferrerInfo info)
+    {
+        JsException e = Errors.Make("SyntaxError", message);
+        int at = Math.Clamp(position, 0, o.Text.Length);
+        var d = new Diagnostic("SyntaxError", "link", message, new SourceText(o.Text, o.Id), new Span(at, at));
+        d.Notes.Add((info.Kind == ModuleReferrerKind.Module ? "imported by module " : "requested by script ") + info.Name);
+        ((JsError)e.Value.Ref!).Preset = d;
+        return e.Value;
+    }
+
     // ---- turning an outcome into a module record ---------------------------------------------------------
 
     private static ModuleRecord Materialize(Realm realm, LoadOutcome o, ReferrerInfo info, ModuleRequest rq, bool dynamic)
@@ -208,15 +219,16 @@ internal static partial class ModuleLoader
 
                 realm.Agent.Alloc((4L * o.Text.Length) + 64);
                 JsValue json;
+                var parser = new JsonParser(o.Text, false);
                 try
                 {
-                    json = new JsonParser(o.Text, false).Parse(out _);
+                    json = parser.Parse(out _);
                 }
                 catch (JsException je)
                 {
                     // ParseJSONModule (16.2.1.7): a parse failure is a link-time error of the import, not a runtime one.
                     string text = je.Report?.Headline ?? je.Message;
-                    throw new JsException(FailValue("SyntaxError", text.StartsWith("SyntaxError: ", StringComparison.Ordinal) ? text[13..] : text, info, at));
+                    throw new JsException(JsonModuleError(text.StartsWith("SyntaxError: ", StringComparison.Ordinal) ? text[13..] : text, o, parser.Position, info));
                 }
 
                 return MakeSynthetic(realm, o.Id, ["default"], [json]);
