@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>An error of loading, parsing or linking a module is of the realm that asked for the module, whenever the host answers.</summary>
@@ -52,5 +54,41 @@ public sealed class ModuleErrorRealmTests
         }
 
         Assert.Equal("3 true", engine.Evaluate("seen.length + ' ' + seen.every(e => e === seen[0] && e instanceof SyntaxError)", "main.js", Ct).ToString());
+    }
+
+    // Two roots in one cycle, each with a broken module of its own: each is told of the one its graph comes to first, whichever answer is in first.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AGraphReportsItsFirstErrorInGraphOrder(bool lastAskedFirst)
+    {
+        var sources = new Dictionary<string, string>
+        {
+            ["a.js"] = "import 'b.js'; import 'c.js';",
+            ["b.js"] = "import 'a.js'; import 'd.js';",
+            ["c.js"] = "(",
+            ["d.js"] = "{",
+        };
+        var host = new LaterHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        var answered = new HashSet<int>();
+        void AnswerAll()
+        {
+            while (answered.Count < host.Loads.Count)
+            {
+                int[] open = [.. Enumerable.Range(0, host.Loads.Count).Where(i => !answered.Contains(i))];
+                int next = lastAskedFirst ? open[^1] : open[0];
+                answered.Add(next);
+                host.Loads[next].Complete(new HostModule(host.Loads[next].Specifier, sources[host.Loads[next].Specifier]));
+                engine.RunHostCompletions(Ct);
+            }
+        }
+
+        engine.Evaluate("var seen = {}; for (const s of ['a', 'b']) import(s + '.js').catch(e => seen[s] = e);", "main.js", Ct);
+        AnswerAll();
+        engine.Evaluate("for (const s of ['c', 'd']) import(s + '.js').catch(e => seen[s] = e);", "main.js", Ct);
+        AnswerAll();
+
+        Assert.Equal("true true false", engine.Evaluate("[seen.a === seen.d, seen.b === seen.c, seen.a === seen.b].join(' ')", "main.js", Ct).ToString());
     }
 }

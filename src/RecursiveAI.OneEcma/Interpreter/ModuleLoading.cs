@@ -17,6 +17,10 @@ internal sealed class LoadState
     internal bool Running;
     internal Action OnLoaded = null!;
     internal Action<JsValue> OnFailed = null!;
+    internal ModuleRecord Root = null!;
+
+    // The requests of this load that failed, by the module that made them.
+    internal Dictionary<(ModuleRecord Referrer, string Key), JsValue>? Failed;
 }
 
 /// <summary>Asynchronous module loading: HostLoadImportedModule, FinishLoadingImportedModule and LoadRequestedModules (16.2.1.5.1, 16.2.1.10).</summary>
@@ -339,10 +343,10 @@ internal static partial class ModuleLoader
 
     // ---- the graph --------------------------------------------------------------------------------------
 
-    /// <summary>LoadRequestedModules (16.2.1.5.1): loads every module <paramref name="root"/> needs, then calls <paramref name="onLoaded"/>, or <paramref name="onFailed"/> with the first error.</summary>
+    /// <summary>LoadRequestedModules (16.2.1.5.1): loads every module <paramref name="root"/> needs, then calls <paramref name="onLoaded"/>, or, once every request of the graph has its answer, <paramref name="onFailed"/> with the error that comes first in the order of the graph.</summary>
     internal static void LoadGraph(ModuleRecord root, Action onLoaded, Action<JsValue> onFailed)
     {
-        var st = new LoadState { OnLoaded = onLoaded, OnFailed = onFailed };
+        var st = new LoadState { OnLoaded = onLoaded, OnFailed = onFailed, Root = root };
         Enqueue(st, () => Inner(st, root));
     }
 
@@ -404,10 +408,12 @@ internal static partial class ModuleLoader
     {
         if (dep is null)
         {
+            // 16.2.1.5.1.2 rejects with the failure that arrives first, which would make the error a graph reports depend on the
+            // host's timing. It is chosen as HTML's users see it, in the order of the graph, so the rest of the graph is waited for.
             if (st.IsLoading)
             {
-                st.IsLoading = false;
-                st.OnFailed(err);
+                (st.Failed ??= [])[(referrer, key)] = err;
+                Finished(st);
             }
 
             return;
@@ -425,8 +431,51 @@ internal static partial class ModuleLoader
         if (--st.Pending == 0 && st.IsLoading)
         {
             st.IsLoading = false;
-            st.OnLoaded();
+            if (st.Failed is { } failed)
+            {
+                st.OnFailed(FirstFailure(st.Root, failed));
+            }
+            else
+            {
+                st.OnLoaded();
+            }
         }
+    }
+
+    // The first failed request a depth-first walk of the requests, each module's in source order, comes to. A stack of its own: a graph
+    // may be a long chain.
+    private static JsValue FirstFailure(ModuleRecord root, Dictionary<(ModuleRecord Referrer, string Key), JsValue> failed)
+    {
+        var visited = new HashSet<ModuleRecord>(ReferenceEqualityComparer.Instance) { root };
+        var path = new Stack<(ModuleRecord Module, int Next)>();
+        path.Push((root, 0));
+        while (path.TryPop(out (ModuleRecord Module, int Next) at))
+        {
+            if (at.Next == at.Module.RequestOrder.Count)
+            {
+                continue;
+            }
+
+            path.Push((at.Module, at.Next + 1));
+            string key = at.Module.RequestOrder[at.Next];
+            if (failed.TryGetValue((at.Module, key), out JsValue error))
+            {
+                return error;
+            }
+
+            if (at.Module.Requested.TryGetValue(key, out ModuleRecord? next) && !next.IsSynthetic && visited.Add(next))
+            {
+                path.Push((next, 0));
+            }
+        }
+
+        // Every failed request was made by a module the walk reaches.
+        foreach (JsValue error in failed.Values)
+        {
+            return error;
+        }
+
+        return default;
     }
 
     // ---- import() and host imports ------------------------------------------------------------------------
