@@ -371,6 +371,28 @@ public sealed partial class JsRealm
         wp.Window = window;
     }
 
+    /// <summary>
+    /// Asks to hear of each [[Get]] and [[Set]] made through a window proxy, before it is done: HTML's cross-origin opener policy reporting
+    /// watches the accesses of one window to another. Accesses through the global object itself and by bare name are not heard of.
+    /// </summary>
+    /// <param name="proxy">An object made by <see cref="NewWindowProxy"/>.</param>
+    /// <param name="observer">
+    /// Called with the property key, a string or a symbol, on the thread that runs the script; null to stop. It may read state (the call
+    /// stack, say) and must not change what script can observe. What it throws is thrown to the accessing script, a .NET exception as an
+    /// <c>Error</c>. Accesses it makes through the same proxy are not told of.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="proxy"/> is not a window proxy.</exception>
+    public static void ObserveWindowProxy(JsObject proxy, Action<JsValue>? observer)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        if (proxy is not JsWindowProxy wp)
+        {
+            throw Faults.Usage(new ArgumentException("The object is not a window proxy.", nameof(proxy)));
+        }
+
+        wp.Observer = observer;
+    }
+
     /// <summary>The Window a window proxy currently stands for, or <see langword="null"/> when <paramref name="proxy"/> is not a window proxy.</summary>
     /// <param name="proxy">Any object.</param>
     public static JsObject? GetWindowProxyTarget(JsObject proxy)

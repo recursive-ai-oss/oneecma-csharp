@@ -493,6 +493,28 @@ public sealed class PlatformObjectTests
         Js("w.log('after');");
         Assert.Equal(["after"], domB.Window.Log);
         Assert.Throws<ArgumentException>(() => JsRealm.SetWindowProxyTarget(_dom.WindowObject, b.Global));
+
+        // A host that watches the proxy hears each key read or written through it, from either realm, and no more once it stops.
+        var heard = new List<string>();
+        JsRealm.ObserveWindowProxy(proxy, k => heard.Add(k.IsString ? k.AsString : "symbol"));
+        Js("w.name; w.stash = 1; w.log('x'); w[0]; w[Symbol.toStringTag]; 'name' in w;");
+        Assert.Equal(["name", "stash", "log", "0", "symbol"], heard);
+        JsRealm.ObserveWindowProxy(proxy, null);
+        Js("w.name");
+        Assert.Equal(5, heard.Count);
+
+        // A .NET exception of the observer's is an Error to the script, and what the observer reads through the proxy is not told of again.
+        int calls = 0;
+        JsRealm.ObserveWindowProxy(proxy, _ =>
+        {
+            calls++;
+            a.Get(proxy, "name");
+            throw new InvalidOperationException("no");
+        });
+        Js("var got = ''; try { w.name } catch (e) { got = e.constructor.name }");
+        Assert.Equal(1, calls);
+        Js("if (got !== 'Error') throw new Error('got ' + got)");
+        JsRealm.ObserveWindowProxy(proxy, null);
     }
 
     // ---- 7. boundary errors ------------------------------------------------------------------------------------------------
