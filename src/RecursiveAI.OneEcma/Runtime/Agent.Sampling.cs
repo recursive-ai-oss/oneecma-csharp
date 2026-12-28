@@ -12,15 +12,15 @@ internal sealed partial class Agent
 
     internal Action<IReadOnlyList<SampledFrame>>? StackSampled;
 
-    private Timer? _sampleTimer;
+    // As with the deadline's timer: the Change method, which keeps the timer alive.
+    private Func<long, long, bool>? _setSampleTimer;
 
     internal void SetStackSampled(Action<IReadOnlyList<SampledFrame>>? sampled)
     {
         StackSampled = sampled;
         if (sampled is null)
         {
-            _sampleTimer?.Dispose();
-            _sampleTimer = null;
+            _setSampleTimer?.Invoke(Timeout.Infinite, Timeout.Infinite);
             Volatile.Write(ref _sampleRequested, 0);
         }
     }
@@ -33,14 +33,14 @@ internal sealed partial class Agent
             return;
         }
 
-        if (_sampleTimer is null)
+        if (_setSampleTimer is null)
         {
             // No async locals are captured, as for the deadline's timer.
             using AsyncFlowControl? flow = ExecutionContext.IsFlowSuppressed() ? null : ExecutionContext.SuppressFlow();
-            _sampleTimer = new Timer(static s => ((Agent)s!).RequestSample(), this, Timeout.Infinite, Timeout.Infinite);
+            _setSampleTimer = new Timer(static s => ((Agent)s!).RequestSample(), this, Timeout.Infinite, Timeout.Infinite).Change;
         }
 
-        _sampleTimer.Change((long)Math.Min(delay.TotalMilliseconds, int.MaxValue), Timeout.Infinite);
+        _setSampleTimer((long)Math.Clamp(delay.TotalMilliseconds, 1, int.MaxValue), Timeout.Infinite);
     }
 
     internal void RequestSample()

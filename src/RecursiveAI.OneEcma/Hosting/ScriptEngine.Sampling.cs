@@ -1,6 +1,6 @@
 namespace RecursiveAI.OneEcma;
 
-/// <summary>One script function on a sampled stack (<see cref="ScriptEngine.RequestStackSample"/>).</summary>
+/// <summary>One script function on a sampled stack (<see cref="ScriptEngine.RequestStackSample()"/>).</summary>
 /// <param name="Realm">The function's realm; null for a realm the host has no object for.</param>
 /// <param name="Function">The function's name as a stack trace shows it; empty for an anonymous function and for a script or module.</param>
 /// <param name="SourceName">The name its source was run under.</param>
@@ -14,7 +14,7 @@ public sealed partial class ScriptEngine
     public const int MaxSampledFrames = 128;
 
     /// <summary>
-    /// Told the stack each time a <see cref="RequestStackSample"/> is answered: the script functions that are running, innermost first, without
+    /// Told the stack each time a <see cref="RequestStackSample()"/> is answered: the script functions that are running, innermost first, without
     /// built-in and host functions. Called on the engine's thread in the middle of running script, which goes on when it returns. It must
     /// not call into the engine; what it throws is ignored. Set it on the engine's thread.
     /// </summary>
