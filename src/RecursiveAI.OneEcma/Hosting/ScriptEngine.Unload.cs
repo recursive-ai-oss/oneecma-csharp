@@ -42,6 +42,7 @@ public sealed partial class ScriptEngine
         var forgotten = new List<ModuleRecord>(ids.Length);
         foreach (JsValue id in ids)
         {
+            realm.BrokenModules?.Remove(Ops.ToStr(id));
             if (realm.Modules.Remove(Ops.ToStr(id), out ModuleRecord? module))
             {
                 module.Forgotten = true;

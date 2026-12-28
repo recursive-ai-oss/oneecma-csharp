@@ -61,6 +61,9 @@ internal sealed partial class Realm
 
     internal bool HasModule(string id) => _modules?.ContainsKey(id) ?? false;
 
+    // The modules that did not parse: the text each was made from, and the error every import of that text is given.
+    internal Dictionary<string, (string Text, JsValue Error)>? BrokenModules { get; set; }
+
     // The named intrinsics. Those of an area that is not created yet read through the area gate; ObjectPrototype, FunctionPrototype and
     // Global exist from the start and fill themselves in on first use (see ShellContents and GlobalContents).
     private JsObject? _arrayPrototype;

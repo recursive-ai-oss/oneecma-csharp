@@ -33,4 +33,24 @@ public sealed class ModuleErrorRealmTests
 
         Assert.Equal("true", frame.Evaluate("String(seen)", "frame.js", Ct).ToString());
     }
+
+    [Fact]
+    public void AModuleThatDidNotParseFailsEveryImportWithTheSameError()
+    {
+        var host = new LaterHost();
+        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host });
+        engine.Evaluate("var seen = []; for (const s of ['a.js', 'b.js', 'broken.js']) import(s).catch(e => seen.push(e));", "main.js", Ct);
+
+        host.Loads[0].Complete(new HostModule("a.js", "import 'broken.js';"));
+        host.Loads[1].Complete(new HostModule("b.js", "import 'broken.js';"));
+        host.Loads[2].Complete(new HostModule("broken.js", "("));
+        engine.RunHostCompletions(Ct);
+        for (int i = 3; i < host.Loads.Count; i++)
+        {
+            host.Loads[i].Complete(new HostModule("broken.js", "("));
+            engine.RunHostCompletions(Ct);
+        }
+
+        Assert.Equal("3 true", engine.Evaluate("seen.length + ' ' + seen.every(e => e === seen[0] && e instanceof SyntaxError)", "main.js", Ct).ToString());
+    }
 }

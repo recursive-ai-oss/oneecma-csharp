@@ -171,6 +171,11 @@ internal static partial class ModuleLoader
                     return existing;
                 }
 
+                if (realm.BrokenModules is { } broken && broken.TryGetValue(o.Id, out (string Text, JsValue Error) failed) && failed.Text == o.Text)
+                {
+                    throw new JsException(failed.Error);
+                }
+
                 return ParseSource(realm, o.Id, o.Text, info, !dynamic, o.Prepared);
             case LoadKind.Tree:
                 if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? built))
@@ -284,6 +289,8 @@ internal static partial class ModuleLoader
             }
 
             ((JsError)pe.Value.Ref!).Preset = first;
+            // ECMA-262 HostLoadImportedModule: the same request completes the same way again, a parse error with the same value.
+            (realm.BrokenModules ??= new(StringComparer.Ordinal))[id] = (pr.Source.Text, pe.Value);
             throw pe;
         }
 
