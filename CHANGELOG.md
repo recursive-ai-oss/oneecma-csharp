@@ -52,6 +52,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Every import of a module whose source did not parse throws the same error object, as ECMA-262 says, instead of parsing again.
 - Errors from loading, parsing or linking a module are of the realm that asked for it, also when the host answers later.
 - **A platform object reads an array's `length` through its prototype chain.** With an array between the object and the interface
   prototype that also has a `length`, the read skipped the array and took the interface's.
