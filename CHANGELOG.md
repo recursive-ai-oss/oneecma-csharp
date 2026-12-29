@@ -55,6 +55,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Reading a name that a platform object doesn't have is faster.** A host object remembers that a name is on no object of its prototype chain until any object of that chain changes. Named-property objects, window proxies and proxies are never cached.
 - `JSON.stringify`, wrapping a .NET object, `JsRealm.RealmOf` and `CaptureStack` allocate less.
 - Faster: `Object.assign` from an object that keeps its keys in a dictionary and `concat` of dense arrays.
+- **Scripts that are loaded again run compiled sooner.** A function takes up code already compiled for the same bytecode after 16
+  calls or loop turns instead of 10,000.
 - **Large objects take less memory.** An object with many properties, such as a global object or a prototype with hundreds of host members, now keeps its keys and their index in about a third of the room in every realm. Behaviour, billed memory and recordings are unchanged.
 - **A host's interfaces cost less memory per realm.** The members of interface prototypes, and the constants of interface objects, take
   about an eighth of the property storage until a realm uses them, and a regular operation that is never called about a third less
