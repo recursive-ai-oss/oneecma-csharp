@@ -565,6 +565,11 @@ internal static partial class Vm
             {
                 ag.FreeBill(code);
             }
+
+            if (code.OptCountdown != 0 && --code.OptCountdown == 0)
+            {
+                RecursiveAI.OneEcma.Jit.Opt.Optimizer.Consider(ag, fn);
+            }
         }
 
         /// <summary>Then whether there is host stack to run on; mostly every few levels only.</summary>
