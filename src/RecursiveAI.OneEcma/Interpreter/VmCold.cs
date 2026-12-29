@@ -124,7 +124,7 @@ internal static partial class Vm
                     st[sp++] = JsValue.FromBoolean(!f.Realm.GlobalLexicals.ContainsKey(fc.Names[ins.A]) && !f.Realm.Global.HasProperty(new PropertyKey(fc.Names[ins.A])));
                     break;
                 case Op.TypeofGlobal:
-                    st[sp++] = JsValue.FromString(TypeofGlobal(f, fc.Names[ins.A]));
+                    st[sp++] = JsValue.FromString(TypeofGlobal(f.Realm, fc.Names[ins.A]));
                     break;
                 case Op.DeclareGlobals:
                     DeclareGlobals(f.Realm, (GlobalDeclsView)fc.Tables[ins.A]);
@@ -358,25 +358,8 @@ internal static partial class Vm
 
                 // ---- literals ----
                 case Op.ArrayPushHole:
-                    {
-                        var arr = (JsArray)st[sp - 1].Ref!;
-                        if (arr.Dense is not null && arr.Count == arr.Length)
-                        {
-                            if (arr.Count == arr.Dense.Length)
-                            {
-                                arr.GrowDense(Math.Max(4L, arr.Count * 2L));
-                            }
-
-                            arr.Dense[arr.Count++] = JsValue.Hole;
-                            arr.Length++;
-                        }
-                        else
-                        {
-                            arr.Length++;
-                        }
-
-                        break;
-                    }
+                    ArrayPushHole((JsArray)st[sp - 1].Ref!);
+                    break;
 
                 case Op.ArraySpread:
                     {
@@ -431,16 +414,7 @@ internal static partial class Vm
                 case Op.ObjectRest:
                     {
                         JsValue keys = st[--sp];
-                        var rest = new JsObject(f.Realm.ObjectPrototype);
-                        List<PropertyKey> ex = KeyLists.Rent();
-                        foreach (JsValue kv in ((JsArray)keys.Ref!).Dense!.AsSpan(0, ((JsArray)keys.Ref!).Count))
-                        {
-                            ex.Add(Ops.ToPropertyKey(kv));
-                        }
-
-                        CopyDataProperties(rest, st[sp - 1], ex);
-                        KeyLists.Return(ex);
-                        st[sp - 1] = JsValue.FromObject(rest);
+                        st[sp - 1] = ObjectRest(f.Realm, st[sp - 1], (JsArray)keys.Ref!);
                         break;
                     }
 
@@ -661,18 +635,7 @@ internal static partial class Vm
                         }
                         else
                         {
-                            JsValue m = iterable.IsNullish ? default : Ops.GetV(iterable, new PropertyKey(WellKnown.Iterator));
-                            if (!Ops.IsCallable(m))
-                            {
-                                throw Errors.Type(IterErrorText(iterable, fc.NameAt(ins.B)));
-                            }
-
-                            // What GetIteratorFromMethod does, without the record: the two parts live on the stack.
-                            if (Ops.Call(m, iterable).Ref is not JsObject io)
-                            {
-                                throw Errors.Type("Result of the Symbol.iterator method is not an object");
-                            }
-
+                            JsObject io = OpenIterator(iterable, fc.NameAt(ins.B));
                             st[sp - 1] = JsValue.FromObject(io);
                             st[sp] = io.Get("next");
                             sp++;
@@ -691,26 +654,13 @@ internal static partial class Vm
                             ag.Tick();
                         }
 
-                        var it = (JsObject)st[sp - 2].Ref!;
-                        if (Builtins.TryStepDense(st[sp - 1], it, out JsValue element))
+                        if (TryIterNext((JsObject)st[sp - 2].Ref!, st[sp - 1], out JsValue element))
                         {
                             st[sp++] = element;
-                            break;
-                        }
-
-                        JsValue r = Ops.Call(st[sp - 1], JsValue.FromObject(it));
-                        if (r.Ref is not JsObject ro)
-                        {
-                            throw Errors.Type("Iterator result " + Ops.DisplayValue(r) + " is not an object");
-                        }
-
-                        if (Ops.ToBoolean(ro.Get("done")))
-                        {
-                            pc = ins.A;
                         }
                         else
                         {
-                            st[sp++] = ro.Get("value");
+                            pc = ins.A;
                         }
 
                         break;
@@ -718,75 +668,15 @@ internal static partial class Vm
 
                 case Op.IterStep:
                     {
-                        if (st[ins.A].IsTrue)
-                        {
-                            st[sp++] = default;
-                            break;
-                        }
-
-                        var it = (JsObject)st[sp - 2].Ref!;
-                        if (Builtins.TryStepDense(st[sp - 1], it, out JsValue element))
-                        {
-                            st[sp++] = element;
-                            break;
-                        }
-
-                        JsValue r;
-                        JsException? abrupt = null;
-                        try
-                        {
-                            r = Ops.Call(st[sp - 1], JsValue.FromObject(it));
-                            if (r.Ref is not JsObject ro)
-                            {
-                                throw Errors.Type("Iterator result " + Ops.DisplayValue(r) + " is not an object");
-                            }
-
-                            if (Ops.ToBoolean(ro.Get("done")))
-                            {
-                                st[ins.A] = JsValue.True;
-                                st[sp++] = default;
-                            }
-                            else
-                            {
-                                st[sp++] = ro.Get("value");
-                            }
-                        }
-                        catch (Exception e) when (Unwind.Note(e, ref abrupt))
-                        {
-                            throw; // the filter declines: never reached
-                        }
-                        finally
-                        {
-                            if (abrupt is not null)
-                            {
-                                st[ins.A] = JsValue.True;
-                            }
-                        }
-
+                        JsValue value = IterStep(ag, (JsObject)st[sp - 2].Ref!, st[sp - 1], ref st[ins.A]);
+                        st[sp++] = value;
                         break;
                     }
 
                 case Op.IterRest:
                     {
-                        var arr = new JsArray(f.Realm.ArrayPrototype);
-                        if (!st[ins.A].IsTrue)
-                        {
-                            var rec = new IteratorRecord((JsObject)st[sp - 2].Ref!, st[sp - 1]);
-                            try
-                            {
-                                while (Ops.IteratorStepValue(rec, out JsValue v))
-                                {
-                                    ag.Tick();
-                                    arr.Push(v);
-                                }
-                            }
-                            finally
-                            {
-                                st[ins.A] = JsValue.True;
-                            }
-                        }
-
-                        st[sp++] = JsValue.FromObject(arr);
+                        JsValue rest = IterRest(ag, f.Realm, (JsObject)st[sp - 2].Ref!, st[sp - 1], ref st[ins.A]);
+                        st[sp++] = rest;
                         break;
                     }
 

@@ -220,6 +220,7 @@ internal sealed partial class Analysis
 
         int arity = _code.Length;
         bool span = false;
+        bool rest = false;
         for (int pc = 0; pc < Ops.Length; pc++)
         {
             if (Stack[pc] is null)
@@ -239,11 +240,13 @@ internal sealed partial class Analysis
             }
 
             span |= ins.Op == Op.LazyArguments;
+            rest |= ins.Op == Op.CollectRest;
         }
 
-        if (span)
+        // A rest parameter takes every argument there is, so it takes the span too.
+        if (span || rest)
         {
-            return !WritesParameter() && FindRegions() ? SpanArity : -1;
+            return (!span || !WritesParameter()) && FindRegions() ? SpanArity : -1;
         }
 
         return arity <= MaxFreeArity && FindRegions() ? arity : -1;
@@ -348,7 +351,28 @@ internal sealed partial class Analysis
 
     /// <summary>Shared instructions that need nothing of the frame but their operands, so frameless code calls a helper with those.</summary>
     internal static bool SharedFree(Op op) => op is Op.ForInStart or Op.ForInNext or Op.DeleteProp or Op.DeleteElem or Op.SaveThrow
-        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem;
+        or Op.LazyArguments or Op.ArgsLength or Op.ArgsElem || FreeHelper(op);
+
+    /// <summary>The shared instructions that <c>Translator.FreeShared</c> writes (FramelessOps.cs).</summary>
+    internal static bool FreeHelper(Op op) => op is Op.ToStringOp or Op.RequireObjectCoercible or Op.ThrowIfNotObject or Op.TemplateConcat
+        or Op.InstanceOf or Op.Exp or Op.TypeofGlobal or Op.TemplateObject or Op.NewRegExp or Op.ToPropKey or Op.ArrayPushHole
+        or Op.CopyDataProps or Op.SetProtoLiteral or Op.ObjectRest or Op.ArraySpread or Op.DefineFieldComputed or Op.DefineMethodOp
+        or Op.SetFnNameKey or Op.CollectRest or Op.NewArrayLit or Op.CallSpread or Op.NewSpread or Op.GetIterator or Op.GetIteratorLit
+        or Op.IterNext or Op.IterStep or Op.IterRest or Op.IterClose or Op.IterCloseIfNotDone or Op.IterCloseLit or Op.IterCloseSilent;
+
+    /// <summary>Whether the function reads <c>arguments</c> through the instructions that leave the object unmade.</summary>
+    internal bool ReadsArgumentsObject()
+    {
+        for (int pc = 0; pc < Ops.Length; pc++)
+        {
+            if (Stack[pc] is not null && Ops[pc].Op == Op.LazyArguments)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Whether the function reads <c>this</c>, itself or perhaps through a closure it makes.</summary>
     internal bool ReadsThis()
@@ -660,6 +684,9 @@ internal sealed partial class Analysis
                         live[ins.A >> 6] &= ~(1UL << ins.A);
                         break;
                     case Op.StoreLocalChecked:
+                        live[ins.A >> 6] |= 1UL << ins.A;
+                        break;
+                    case Op.IterStep or Op.IterRest or Op.IterCloseIfNotDone or Op.IterCloseLit or Op.IterCloseSilent when ins.A >= 0:
                         live[ins.A >> 6] |= 1UL << ins.A;
                         break;
                     case Op.InitLocalTdz:

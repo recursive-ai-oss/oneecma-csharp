@@ -227,9 +227,8 @@ internal static partial class Vm
         }
     }
 
-    private static string TypeofGlobal(Frame f, string name)
+    private static string TypeofGlobal(Realm r, string name)
     {
-        Realm r = f.Realm;
         if (r.GlobalLexicals.TryGetValue(name, out Cell? lc))
         {
             if (lc.Value.IsTdz)
@@ -1911,6 +1910,129 @@ internal static partial class Vm
             ag.Tick();
             target.Push(v);
         }
+    }
+
+    private static void ArrayPushHole(JsArray arr)
+    {
+        if (arr.Dense is not null && arr.Count == arr.Length)
+        {
+            if (arr.Count == arr.Dense.Length)
+            {
+                arr.GrowDense(Math.Max(4L, arr.Count * 2L));
+            }
+
+            arr.Dense[arr.Count++] = JsValue.Hole;
+            arr.Length++;
+        }
+        else
+        {
+            arr.Length++;
+        }
+    }
+
+    private static JsValue ObjectRest(Realm r, JsValue source, JsArray keys)
+    {
+        var rest = new JsObject(r.ObjectPrototype);
+        List<PropertyKey> excluded = KeyLists.Rent();
+        foreach (JsValue kv in keys.Dense!.AsSpan(0, keys.Count))
+        {
+            excluded.Add(Ops.ToPropertyKey(kv));
+        }
+
+        CopyDataProperties(rest, source, excluded);
+        KeyLists.Return(excluded);
+        return JsValue.FromObject(rest);
+    }
+
+    // GetIteratorFromMethod without the record: the iterator and its next method are kept apart, as operands.
+    private static JsObject OpenIterator(JsValue iterable, string text)
+    {
+        JsValue m = iterable.IsNullish ? default : Ops.GetV(iterable, new PropertyKey(WellKnown.Iterator));
+        if (!Ops.IsCallable(m))
+        {
+            throw Errors.Type(IterErrorText(iterable, text));
+        }
+
+        return Ops.Call(m, iterable).Ref as JsObject ?? throw Errors.Type("Result of the Symbol.iterator method is not an object");
+    }
+
+    // One turn of for-of: false when the iterator is done.
+    private static bool TryIterNext(JsObject iterator, JsValue next, out JsValue value)
+    {
+        if (Builtins.TryStepDense(next, iterator, out value))
+        {
+            return true;
+        }
+
+        JsValue r = Ops.Call(next, JsValue.FromObject(iterator));
+        if (r.Ref is not JsObject result)
+        {
+            throw Errors.Type("Iterator result " + Ops.DisplayValue(r) + " is not an object");
+        }
+
+        if (Ops.ToBoolean(result.Get("done")))
+        {
+            return false;
+        }
+
+        value = result.Get("value");
+        return true;
+    }
+
+    // One element of an array pattern; `done` is set when the iterator ends or fails, so that it is not closed afterwards.
+    private static JsValue IterStep(Agent ag, JsObject iterator, JsValue next, ref JsValue done)
+    {
+        if (done.IsTrue)
+        {
+            return default;
+        }
+
+        JsException? abrupt = null;
+        try
+        {
+            if (TryIterNext(iterator, next, out JsValue value))
+            {
+                return value;
+            }
+
+            done = JsValue.True;
+            return default;
+        }
+        catch (Exception e) when (Unwind.Note(e, ref abrupt))
+        {
+            throw; // the filter declines: never reached
+        }
+        finally
+        {
+            if (abrupt is not null)
+            {
+                done = JsValue.True;
+            }
+        }
+    }
+
+    // The rest element of an array pattern.
+    private static JsValue IterRest(Agent ag, Realm r, JsObject iterator, JsValue next, ref JsValue done)
+    {
+        var arr = new JsArray(r.ArrayPrototype);
+        if (!done.IsTrue)
+        {
+            var rec = new IteratorRecord(iterator, next);
+            try
+            {
+                while (Ops.IteratorStepValue(rec, out JsValue v))
+                {
+                    ag.Tick();
+                    arr.Push(v);
+                }
+            }
+            finally
+            {
+                done = JsValue.True;
+            }
+        }
+
+        return JsValue.FromObject(arr);
     }
 
     internal static void CopyDataProperties(JsObject target, JsValue source, List<PropertyKey>? excluded)

@@ -504,7 +504,8 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   does not depend on the thread's stack size.
 - **Calls without a frame.** A function that uses nothing a frame is needed for is translated a second time, to a method that takes
   `this` and up to 12 parameters as .NET arguments and keeps its scope in a local (`Jit/Frameless.cs`). `try` is a .NET exception
-  block there. Functions with `arguments`, iterators, spread, `super` or a regular expression literal keep the frame. A compiled
+  block there. A function with a rest parameter takes its arguments as a span. Iterators (`for-of`, array patterns, spread) work on values
+  the method holds, so they need no frame either. Functions that make an `arguments` object, or use `super` or private names, keep it. A compiled
   caller calls such a callee directly, with no `Frame` and nothing written to a stack array; a built-in that calls back does the
   same. What a stack trace, `f.caller`, a throw site and a limit report need of the call is one record per call depth
   (`Agent.Acts`), and a frame knows its depth, so a walk finds the frameless calls between two frames. Steps, the depth limit and

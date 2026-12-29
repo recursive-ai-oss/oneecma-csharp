@@ -325,6 +325,13 @@ internal sealed partial class Translator
         _il.Emit(OpCodes.Ldarg_3);
         Call(nameof(Vm.Jit.FreeRecord));
         _il.Emit(OpCodes.Stloc, _act);
+        if (_span && !_a.ReadsArgumentsObject())
+        {
+            // The record is used again from call to call, and a frame made on the way out takes the object in it: none here.
+            _il.Emit(OpCodes.Ldloc, _act);
+            Call(nameof(Vm.Jit.FreeNoArguments));
+        }
+
         _il.Emit(OpCodes.Ldarg_2);
         _il.Emit(OpCodes.Ldfld, FuncCode);
         _il.Emit(OpCodes.Stloc, _fc);
@@ -658,6 +665,11 @@ internal sealed partial class Translator
     private bool FreeInstruction(int pc, Instr ins, Kind[] s)
     {
         int d = s.Length;
+        if (FreeShared(pc, ins, s))
+        {
+            return true;
+        }
+
         switch (ins.Op)
         {
             case Op.TryLeave:
