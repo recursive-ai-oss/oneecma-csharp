@@ -163,4 +163,58 @@ public class OptimizerGraphTests
 
         Assert.Equal(0, Count(graph, IrOp.GuardType));
     }
+
+    /// <summary>Keeps the graphs it is handed and replaces nothing.</summary>
+    private sealed class Capture : IBackend
+    {
+        internal readonly List<Graph> Graphs = [];
+
+        public Delegate? Compile(Graph graph, OptData data)
+        {
+            Graphs.Add(graph);
+            return null;
+        }
+    }
+
+    private static List<Graph> Considered(string script)
+    {
+        var capture = new Capture();
+        OptSettings.ForThisThread = new OptSettings { Backend = capture, Threshold = 50 };
+        try
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 100, HotThreshold = 1 });
+            engine.Evaluate(script, cancellationToken: TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        return capture.Graphs;
+    }
+
+    [Fact]
+    public void AHotFunctionIsBuiltWithWhatItsOwnRunsRecorded()
+    {
+        List<Graph> graphs = Considered("function add(a, b) { return a.x + b; } function f(o, i) { return add(o, i); } var o = { x: 1 }; for (var i = 0; i < 1000; i++) f(o, i);");
+
+        Graph f = Assert.Single(graphs, g => g.Root.Code.Name == "f");
+        Assert.Equal(1, Count(f, IrOp.EnterInline));
+        Assert.Equal(1, Count(f, IrOp.LoadField));
+        Assert.Equal(1, Count(f, IrOp.FAdd));
+        Check(f);
+    }
+
+    [Fact]
+    public void AGuessThatFailedIsNotMadeAgain()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
+        var f = Assert.IsType<ScriptFunction>(engine.Evaluate("function f(o) { return o.a; } f({ a: 1 }); f", cancellationToken: TestContext.Current.CancellationToken).Ref);
+        f.Code.FailedGuesses = [.. Enumerable.Range(0, f.Code.Ops.Length)];
+
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f.Code, CacheFeedback.Instance));
+
+        Assert.Equal(0, Count(graph, IrOp.GuardShape));
+        Assert.Equal(1, Count(graph, IrOp.GetProp));
+    }
 }

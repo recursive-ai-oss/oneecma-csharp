@@ -112,6 +112,9 @@ internal sealed class Builder
         }
     }
 
+    /// <summary>What was seen at a site; nothing where a guess made from it has failed before, so that it is not made again.</summary>
+    private SiteFeedback At(FunctionCode code, int pc) => code.FailedGuesses?.Contains(pc) == true ? default : _feedback.At(code, pc);
+
     // ---- what is modelled ----
 
     private static Analysis? Shapeable(FunctionCode code, bool root)
@@ -741,7 +744,7 @@ internal sealed class Builder
         FrameState before = StateAt(f, pc, s, s.Stack.Count);
         Node y = s.Pop();
         Node x = s.Pop();
-        SiteFeedback seen = _feedback.At(f.Context.Code, pc);
+        SiteFeedback seen = At(f.Context.Code, pc);
 
         // Speculate on numbers where only numbers were seen; a type already known needs no guard.
         // Not where one operand can never be a number: the test of the other would only be a guess about a concatenation.
@@ -802,7 +805,7 @@ internal sealed class Builder
     {
         FrameState before = StateAt(f, pc, s, s.Stack.Count);
         receiver = s.Pop();
-        if (Same(_feedback.At(f.Context.Code, pc), out Shape[] shapes) is not { } property)
+        if (Same(At(f.Context.Code, pc), out Shape[] shapes) is not { } property)
         {
             return Generic(block, f, pc, IrOp.GetProp, receiver);
         }
@@ -831,7 +834,7 @@ internal sealed class Builder
         FrameState before = StateAt(f, pc, s, s.Stack.Count);
         Node value = s.Pop();
         Node target = s.Pop();
-        if (Same(_feedback.At(f.Context.Code, pc), out Shape[] shapes) is { Holder: null } property)
+        if (Same(At(f.Context.Code, pc), out Shape[] shapes) is { Holder: null } property)
         {
             Node guarded = Guard(block, f, pc, before, IrOp.GuardShape, target);
             guarded.Shapes = shapes;
@@ -865,7 +868,7 @@ internal sealed class Builder
 
         // The state a caller's frame keeps during the call: what lies below the function, receiver and arguments.
         FrameState during = StateAt(f, pc, s, s.Stack.Count);
-        SiteFeedback seen = _feedback.At(f.Context.Code, pc);
+        SiteFeedback seen = At(f.Context.Code, pc);
         if (seen.Ran && !seen.Megamorphic && seen.Targets is [var target])
         {
             // charCodeAt has no short form: its call bills differently and stays a general call.
