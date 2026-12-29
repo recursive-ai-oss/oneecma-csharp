@@ -196,14 +196,22 @@ namespace RecursiveAI.OneEcma
             }
 
             // Puts the frameless form back, unless something newer is installed or nothing is: an older activation may still be leaving.
+            // A method still compiling for this code is dropped with it (the epoch): it was made before these failures.
             private static void Discard(OptData data, int countdown)
             {
                 FunctionCode code = data.Code;
-                if (ReferenceEquals(code.Free?.Target, data))
+                lock (code)
                 {
-                    code.Free = data.Baseline;
-                    code.OptDiscards++;
-                    code.OptCountdown = countdown;
+                    if (ReferenceEquals(code.Free?.Target, data))
+                    {
+                        code.Free = data.Baseline;
+                        code.OptEpoch++;
+                        code.OptDiscards++;
+                        code.OptCountdown = countdown;
+
+                        // Nothing will be made again: call sites need not note what they call.
+                        code.CallsSettled = countdown == 0;
+                    }
                 }
             }
 
