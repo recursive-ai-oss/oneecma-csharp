@@ -286,10 +286,15 @@ namespace RecursiveAI.OneEcma
                     : new JsValue(ForInState.Resume(ag, walked, keys, shape, next), 0);
             }
 
-            /// <summary>The operand of a <c>for-in</c> as the interpreter has it, when it is to have the frame: the walk, made from what compiled code keeps instead.</summary>
+            /// <summary>
+            /// The operand of a <c>for-in</c> as the interpreter has it, when it is to have the frame: the walk, made from what compiled code keeps
+            /// instead. Past the end of the loop, where the operand only waits to be dropped, it is no object any more.
+            /// </summary>
             [MethodImpl(MethodImplOptions.NoInlining)]
             internal static JsValue ForInHandOver(Agent ag, JsValue o, string[]? keys, Shape shape, int next) =>
-                keys is null ? o : new JsValue(ForInState.Resume(ag, (JsObject)o.Ref!, keys, shape, next), 0);
+                keys is null ? o
+                    : o.Ref is JsObject walked ? new JsValue(ForInState.Resume(ag, walked, keys, shape, next), 0)
+                    : default;
         }
     }
 }
