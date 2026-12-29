@@ -1103,6 +1103,7 @@ internal static partial class Vm
     {
         // Before any compiled form is looked for: an engine with the optimizing tier on needs forms that note their callees.
         code.NotesCalls = ag.Opt is not null;
+        code.DeoptChecks = ag.DeoptEvery > 0;
         if (code.Heat < ag.CompileThreshold)
         {
             // Not hot yet, only old enough to look for what is compiled already.

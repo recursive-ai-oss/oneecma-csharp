@@ -99,6 +99,12 @@ internal sealed partial class FunctionCode
     /// <summary>Its engine has the optimizing tier on, so its compiled forms have call sites that note their callees.</summary>
     internal bool NotesCalls;
 
+    /// <summary>
+    /// Compiled code gets a forced way out before every instruction (<see cref="Agent.TakeDeopt"/>), for tests: its engine asked for
+    /// that. Part of the key of compiled code, so engines that did not ask are not given it.
+    /// </summary>
+    internal bool DeoptChecks;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawTypes(int pc, in JsValue left, in JsValue right) =>
         (_types ??= new uint[Ops.Length])[pc] |= (uint)TypeOf(left) | ((uint)TypeOf(right) << 16);

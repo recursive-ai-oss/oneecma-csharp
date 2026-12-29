@@ -123,7 +123,7 @@ internal sealed partial class Translator
     private Translator(FunctionCode code, Analysis a, Emitter il, SplitPlan? plan, int range, CutRecord? record, bool free = false, int arity = 0, bool direct = false)
     {
         _record = record;
-        _deoptChecks = Agent.DeoptChecks;
+        _deoptChecks = code.DeoptChecks;
         _arity = arity;
         _span = free && arity == Analysis.SpanArity;
         _direct = direct;
