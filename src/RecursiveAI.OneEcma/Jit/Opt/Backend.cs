@@ -28,6 +28,16 @@ internal sealed class Backend : IBackend
     /// <summary>Whether a method not compiled yet is compiled on a pool thread; null: as the engine compiles.</summary>
     internal bool? Background;
 
+    // A method that fails on a pool thread has nobody to throw to, and the code goes on as it was: without these, invalid IL would
+    // never be seen.
+    private int _failures;
+
+    /// <summary>Methods of this backend that failed to compile on a pool thread.</summary>
+    internal int BackgroundFailures => Volatile.Read(ref _failures);
+
+    /// <summary>The last of those failures.</summary>
+    internal Exception? BackgroundFailure { get; private set; }
+
     [RequiresDynamicCode("Emits IL.")]
     public Delegate? Compile(Graph graph, OptData data)
     {
@@ -78,6 +88,8 @@ internal sealed class Backend : IBackend
             // As for the compiled tier (CodeCache.Request): the code keeps what it has.
             catch (Exception e) when (e is not OutOfMemoryException)
             {
+                BackgroundFailure = e;
+                Interlocked.Increment(ref _failures);
             }
         });
         return null;
@@ -131,6 +143,7 @@ internal sealed class Backend : IBackend
 
         // The exits, written after the code.
         private readonly List<(Target Target, int Point, FrameState State, bool AtCall)> _exits = [];
+        private readonly List<(int Pc, int Point, FrameState State)> _catches = [];
 
         // Where a value's object is at hand, typed: the guards that put it there, by the value and the block.
         private readonly Dictionary<Node, List<(Block Block, Var Object)>> _objects = [];
@@ -163,6 +176,17 @@ internal sealed class Backend : IBackend
 
             Target noRoom = _il.DefineLabel();
             Prologue(noRoom);
+
+            // With handlers, all of the method after its prologue is in one try block: where it was is read from the root's record.
+            bool catches = _graph.Blocks.Any(b => b.Nodes.Any(n => n.Op == IrOp.CatchPoint));
+            Var? result = null, caught = null;
+            Target ret = default, handle = default;
+            if (catches)
+            {
+                (result, caught, ret, handle) = (_il.DeclareLocal(typeof(JsValue)), _il.DeclareLocal(typeof(JsException)), _il.DefineLabel(), _il.DefineLabel());
+                _il.BeginTry(result, ret);
+            }
+
             for (int i = 0; i < _graph.Blocks.Count; i++)
             {
                 _block = _graph.Blocks[i];
@@ -174,11 +198,25 @@ internal sealed class Backend : IBackend
                 }
             }
 
-            NoRoom(noRoom);
+            // The exits made so far are inside the try block with what jumps to them.
             foreach ((Target label, int point, FrameState state, bool atCall) in _exits)
             {
                 Exit(label, point, state, atCall);
             }
+
+            if (catches)
+            {
+                _il.BeginCatch(typeof(JsException));
+                _il.Emit(OpCodes.Stloc, caught!);
+                _il.Emit(OpCodes.Leave, handle);
+                _il.EndTry();
+                _il.MarkLabel(ret);
+                _il.Emit(OpCodes.Ldloc, result!);
+                _il.Emit(OpCodes.Ret);
+                Catches(handle, caught!);
+            }
+
+            NoRoom(noRoom);
 
             _data.Constants = [.. _constants];
             _data.Points = [.. _points];
@@ -297,6 +335,15 @@ internal sealed class Backend : IBackend
         private void Exit(Target label, int point, FrameState state, bool atCall)
         {
             _il.MarkLabel(label);
+            Values(point, state);
+            Call(atCall ? nameof(Vm.Jit.LeaveAtCall) : nameof(Vm.Jit.Deoptimize));
+            Call(nameof(Vm.Jit.Exit));
+            _il.Emit(OpCodes.Ret);
+        }
+
+        // The first arguments of a way out: the agent, the data, the point and the values of its state.
+        private void Values(int point, FrameState state)
+        {
             Node?[] values = [.. state.Values()];
             _il.Emit(OpCodes.Ldarg_1);
             _il.Emit(OpCodes.Ldarg_0);
@@ -313,10 +360,47 @@ internal sealed class Backend : IBackend
                     _il.Emit(OpCodes.Stelem, typeof(JsValue));
                 }
             }
+        }
 
-            Call(atCall ? nameof(Vm.Jit.LeaveAtCall) : nameof(Vm.Jit.Deoptimize));
-            Call(nameof(Vm.Jit.Exit));
-            _il.Emit(OpCodes.Ret);
+        // Outside the try block, so that what no handler covers is thrown on with none of .NET's dispatch below it.
+        private void Catches(Target handle, Var caught)
+        {
+            _il.MarkLabel(handle);
+            Var point = _il.DeclareLocal(typeof(int));
+            Var thrown = _il.DeclareLocal(typeof(JsValue));
+            _il.Emit(OpCodes.Ldloc, caught);
+            _il.Emit(OpCodes.Ldarg_0);
+            _il.Emit(OpCodes.Ldloc, _acts[_graph.Root]);
+            Call(nameof(Vm.Jit.CatchPointOf));
+            _il.Emit(OpCodes.Stloc, point);
+            _il.Emit(OpCodes.Ldloc, caught);
+            _il.Emit(OpCodes.Ldarg_1);
+            _il.Emit(OpCodes.Ldloc, _acts[_graph.Root]);
+            Call(nameof(Vm.Jit.FreeCatch));
+            _il.Emit(OpCodes.Stloc, thrown);
+
+            var ways = new List<(Target Label, int Point, FrameState State)>();
+            foreach ((int pc, int index, FrameState state) in _catches)
+            {
+                Target label = _il.DefineLabel();
+                ways.Add((label, index, state));
+                _il.Emit(OpCodes.Ldloc, point);
+                _il.Emit(OpCodes.Ldc_I4, index);
+                _il.Emit(OpCodes.Beq, label);
+            }
+
+            // Not reached: every point the lookup gives is among these.
+            _il.Emit(OpCodes.Ldnull);
+            _il.Emit(OpCodes.Throw);
+            foreach ((Target label, int index, FrameState state) in ways)
+            {
+                _il.MarkLabel(label);
+                Values(index, state);
+                _il.Emit(OpCodes.Ldloc, thrown);
+                Call(nameof(Vm.Jit.CatchInInterpreter));
+                Call(nameof(Vm.Jit.Exit));
+                _il.Emit(OpCodes.Ret);
+            }
         }
 
         // ---- values ----
@@ -972,6 +1056,14 @@ internal sealed class Backend : IBackend
                     Leave(node, node.Inputs.Count > 1 ? node.Inputs[1] : null);
                     Push(node.Inputs[0], Rep.Tagged);
                     _il.Emit(OpCodes.Ret);
+                    break;
+                case IrOp.CatchPoint:
+                    _il.Emit(OpCodes.Ldloc, _acts[node.Context]);
+                    _il.Emit(OpCodes.Ldc_I4, node.Pc);
+                    _il.Emit(OpCodes.Stfld, ActPc);
+                    _data.CatchPoints[node.Pc] = _points.Count;
+                    _catches.Add((node.Pc, _points.Count, node.State!));
+                    _points.Add(DeoptPoint.Of(DeoptReason.Catch, node.State!));
                     break;
                 case IrOp.Deopt:
                     _il.Emit(OpCodes.Br, Bail(DeoptReason.Unseen, node));

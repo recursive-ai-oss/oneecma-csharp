@@ -205,6 +205,10 @@ internal enum IrOp : byte
     /// <summary>Returns input 0 from the root; input 1, when there, is its environment (FreeLeaveScopes).</summary>
     Return,
 
+    /// <summary>Before an instruction of the root that a handler covers: what the handler would find, in <see cref="Node.State"/>, should the
+    /// instruction, or a call inlined at it, throw. Does nothing but say in the root's record which instruction that is.</summary>
+    CatchPoint,
+
     /// <summary>Leaves to the interpreter at <see cref="Node.State"/>, unconditionally.</summary>
     Deopt,
 

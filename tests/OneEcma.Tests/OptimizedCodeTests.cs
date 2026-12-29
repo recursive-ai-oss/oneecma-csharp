@@ -143,6 +143,22 @@ public class OptimizedCodeTests
     }
 
     [Fact]
+    public void AMethodThatFailsOnAPoolThreadIsCounted()
+    {
+        var m = new Method("function f(a) { return a }", 1);
+
+        // One operand short, which makes IL the runtime refuses.
+        m.Node(IrOp.ArrayPush, Rep.None, [m.Args[0]]);
+        m.Return(m.Args[0]);
+        var backend = new Backend { Background = true };
+        var data = new OptData(m.Function.Code, new FreeCode1((_, _, _, _) => default));
+        Assert.Null(backend.Compile(m.Graph, data));
+
+        Assert.True(SpinWait.SpinUntil(() => backend.BackgroundFailures == 1, TimeSpan.FromSeconds(30)));
+        Assert.IsType<InvalidProgramException>(backend.BackgroundFailure);
+    }
+
+    [Fact]
     public void ArithmeticOnGuardedNumbers()
     {
         var m = new Method("function f(a, b) { return 'interpreted' }", 2);
