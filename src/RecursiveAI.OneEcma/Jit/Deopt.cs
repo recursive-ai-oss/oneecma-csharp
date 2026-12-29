@@ -18,19 +18,13 @@ using RecursiveAI.OneEcma.Jit.Opt;
 //
 // No frame made here is billed: the call that made the activation was.
 //
-// DeoptChecks makes every translated instruction a way out that is taken now and then, for tests: a run that does so must be
+// FunctionCode.DeoptChecks makes every translated instruction a way out that is taken now and then, for tests: a run that does so must be
 // indistinguishable from one that is only interpreted.
 
 namespace RecursiveAI.OneEcma
 {
     internal sealed partial class Agent
     {
-        /// <summary>
-        /// Translate every instruction with a forced way out before it (<see cref="TakeDeopt"/>). Set by the first engine that asks for
-        /// forced ways out, before it compiles anything, and never cleared: an engine with <see cref="DeoptEvery"/> at 0 asks and goes on.
-        /// </summary>
-        internal static volatile bool DeoptChecks;
-
         /// <summary>About how many instructions of compiled code run between two forced ways out (1: every one); 0: none are forced.</summary>
         internal int DeoptEvery;
 
@@ -233,7 +227,16 @@ namespace RecursiveAI.OneEcma
                     return;
                 }
 
+                if (point.Reason == DeoptReason.Holder)
+                {
+                    // The prototype has changed, so this fails for every receiver: the method goes at once. The next one guesses here
+                    // again, from what the interpreter has seen since (the graph leaves out hits on a prototype as it was).
+                    Discard(data, data.Code.OptDiscards < MethodsPerFunction - 1 ? ag.Opt?.Threshold ?? 0 : 0);
+                    return;
+                }
+
                 // The next graph does not guess here; after some rounds the function keeps its frameless form.
+                ag.ShareOf(where.Code);
                 (where.Code.FailedGuesses ??= []).Add(where.Pc);
                 if (++data.Deopts >= DeoptsPerMethod || ++point.Count >= DeoptsPerPoint)
                 {
@@ -253,10 +256,14 @@ namespace RecursiveAI.OneEcma
                         code.Free = data.Baseline;
                         code.OptEpoch++;
                         code.OptDiscards++;
-                        code.OptCountdown = countdown;
+                        code.OptCountdown = code.OptChunk = countdown;
 
                         // Nothing will be made again: call sites need not note what they call.
-                        code.CallsSettled = countdown == 0;
+                        code.NoteCallsAgain();
+                        if (countdown == 0)
+                        {
+                            RecursiveAI.OneEcma.Jit.Opt.Optimizer.GiveUp(code);
+                        }
                     }
                 }
             }

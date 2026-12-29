@@ -27,6 +27,12 @@ internal struct SiteFeedback
     /// <summary>Call and construct sites: at most four, the most frequent first.</summary>
     internal SeenTarget[]? Targets;
 
+    /// <summary>
+    /// Call sites that went to <c>Function.prototype.call</c> or <c>apply</c>: the one function they ran, with how often; null when there
+    /// were none, several, or one that is neither a script function nor a built-in.
+    /// </summary>
+    internal SeenTarget? Forwarded;
+
     /// <summary>More shapes or targets were seen than are kept.</summary>
     internal bool Megamorphic;
 }

@@ -25,6 +25,28 @@ internal sealed class CallSite
     /// <summary>More than <see cref="MaxTargets"/> callees were seen; none is kept.</summary>
     internal bool Megamorphic;
 
+    /// <summary>
+    /// What <c>call</c> or <c>apply</c> at this site ran, so long as it was one function only: its <see cref="FunctionCode"/> or the
+    /// built-in; <see cref="Several"/> once there was more than one.
+    /// </summary>
+    internal object? Forwarded;
+    internal int ForwardedCount;
+
+    internal static readonly object Several = new();
+
+    internal void SawForwarded(object callee)
+    {
+        if (Forwarded is null || ReferenceEquals(Forwarded, callee))
+        {
+            Forwarded = callee;
+            ForwardedCount++;
+        }
+        else
+        {
+            Forwarded = Several;
+        }
+    }
+
     internal void Saw(object callee)
     {
         if (Megamorphic)
@@ -93,8 +115,33 @@ internal sealed partial class FunctionCode
     private uint[]? _types;
     private CallSite?[]? _calls;
 
-    /// <summary>The optimizing tier has looked at this code and left it as it is: its compiled calls need not be noted any more.</summary>
+    /// <summary>
+    /// Its compiled calls need not be noted any more: enough have been, or the optimizing tier has looked at this code and left it as
+    /// it is. Compiled code reads this before it makes a note.
+    /// </summary>
     internal bool CallsSettled;
+
+    // Notes from compiled code, over all sites of the function, after which it stops making them: the callees are known by then, and
+    // one that shows up later only fails a guard, once. Without a bound every call in a function never optimized pays for its note.
+    private const int CallNotes = 512;
+
+    internal int CallNotesLeft = CallNotes;
+
+    /// <summary>Has compiled code note callees again, from a full allowance.</summary>
+    internal void NoteCallsAgain()
+    {
+        CallNotesLeft = CallNotes;
+        CallsSettled = false;
+    }
+
+    /// <summary>Its engine has the optimizing tier on, so its compiled forms have call sites that note their callees.</summary>
+    internal bool NotesCalls;
+
+    /// <summary>
+    /// Compiled code gets a forced way out before every instruction (<see cref="Agent.TakeDeopt"/>), for tests: its engine asked for
+    /// that. Part of the key of compiled code, so engines that did not ask are not given it.
+    /// </summary>
+    internal bool DeoptChecks;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawTypes(int pc, in JsValue left, in JsValue right) =>
@@ -103,12 +150,25 @@ internal sealed partial class FunctionCode
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawCall(int pc, object callee) => ((_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite()).Saw(callee);
 
+    /// <summary>A call of a built-in, with its receiver: for <c>call</c> and <c>apply</c> that is the function about to run.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void SawCall(int pc, NativeFunction callee, object? receiver)
+    {
+        CallSite site = (_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite();
+        site.Saw(callee);
+        if (callee.Known == KnownBuiltin.FunctionCall || ReferenceEquals(callee.Fn, Builtins.FunctionApply))
+        {
+            // A receiver that is no script or built-in function (a bound function, a proxy) counts as one more kind of target.
+            site.SawForwarded(receiver is ScriptFunction script ? script.Code : receiver as NativeFunction ?? CallSite.Several);
+        }
+    }
+
     /// <summary>Drops what was recorded: callees may belong to a realm that is being released.</summary>
     internal void ForgetFeedback()
     {
         _types = null;
         _calls = null;
-        CallsSettled = false;
+        NoteCallsAgain();
     }
 
     internal TypeSet LeftTypes(int pc) => _types is { } t ? (TypeSet)(ushort)t[pc] : TypeSet.None;

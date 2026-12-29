@@ -353,7 +353,7 @@ public sealed class DeoptTests
         + "\nlog " + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(engine.RecordLog.ToArray()));
 
     // Everything a host can see of a run and of its replay. deoptEvery below 0: interpreted.
-    private static string Run(string source, EngineLimits limits, int deoptEvery, out long forced)
+    internal static string Run(string source, EngineLimits limits, int deoptEvery, out long forced)
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         bool compiled = deoptEvery >= 0;
