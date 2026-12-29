@@ -48,10 +48,14 @@ internal static class Optimizer
     /// </summary>
     internal static void Discard(FunctionCode code)
     {
-        if (code.Free?.Target is OptData data)
+        lock (code)
         {
-            code.Free = data.Baseline;
-            code.OptCountdown = 0;
+            code.OptEpoch++;
+            if (code.Free?.Target is OptData data)
+            {
+                code.Free = data.Baseline;
+                code.OptCountdown = 0;
+            }
         }
     }
 

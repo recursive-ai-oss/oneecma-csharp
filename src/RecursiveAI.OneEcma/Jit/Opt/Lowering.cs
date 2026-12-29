@@ -9,7 +9,7 @@ namespace RecursiveAI.OneEcma.Jit.Opt;
 /// A value is read and written field by field (<c>ldloca</c> feeds only a field access): a slot just written is written in two halves,
 /// and reading it back as one 16-byte value stalls the processor, and the JIT keeps two fields in registers.
 /// </summary>
-internal sealed class Lowering(Emitter il)
+internal sealed class Lowering(IlCode il)
 {
     private const BindingFlags Members = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
@@ -18,27 +18,27 @@ internal sealed class Lowering(Emitter il)
     private static readonly MethodInfo SlotOf = typeof(Vm.Jit).GetMethod("SlotOf", Members)!;
     private static readonly MethodInfo DoubleOfBits = typeof(BitConverter).GetMethod(nameof(BitConverter.Int64BitsToDouble))!;
 
-    private LocalBuilder? _bits;
-    private LocalBuilder? _reference;
+    private Var? _bits;
+    private Var? _reference;
 
-    private LocalBuilder Bits => _bits ??= il.DeclareLocal(typeof(ulong));
+    private Var Bits => _bits ??= il.DeclareLocal(typeof(ulong));
 
     /// <summary>The <c>Ref</c> field of the value in a local, on the IL stack.</summary>
-    internal void Reference(LocalBuilder value)
+    internal void Reference(Var value)
     {
         il.Emit(OpCodes.Ldloca, value);
         il.Emit(OpCodes.Ldfld, ValueRef);
     }
 
     /// <summary>The bits of the value in a local, on the IL stack.</summary>
-    internal void ValueBitsOf(LocalBuilder value)
+    internal void ValueBitsOf(Var value)
     {
         il.Emit(OpCodes.Ldloca, value);
         il.Emit(OpCodes.Ldfld, ValueBits);
     }
 
     /// <summary><paramref name="to"/> = the object <paramref name="value"/> holds; to <paramref name="bail"/> when it holds none of the local's type.</summary>
-    internal void ObjectOf(LocalBuilder value, LocalBuilder to, Label bail)
+    internal void ObjectOf(Var value, Var to, Target bail)
     {
         Reference(value);
         il.Emit(OpCodes.Isinst, to.LocalType);
@@ -47,7 +47,7 @@ internal sealed class Lowering(Emitter il)
         il.Emit(OpCodes.Brfalse, bail);
     }
 
-    private void SlotAddress(LocalBuilder obj, int slot)
+    private void SlotAddress(Var obj, int slot)
     {
         il.Emit(OpCodes.Ldloc, obj);
         il.Emit(OpCodes.Ldc_I4, slot);
@@ -55,7 +55,7 @@ internal sealed class Lowering(Emitter il)
     }
 
     /// <summary><paramref name="to"/> = slot <paramref name="slot"/> of a guarded object. The array access stays bounds-checked.</summary>
-    internal void LoadSlot(LocalBuilder obj, int slot, LocalBuilder to)
+    internal void LoadSlot(Var obj, int slot, Var to)
     {
         SlotAddress(obj, slot);
         il.Emit(OpCodes.Dup);
@@ -73,10 +73,10 @@ internal sealed class Lowering(Emitter il)
     }
 
     /// <summary>The address of a slot of a guarded object, for a by-reference write.</summary>
-    internal void SlotReference(LocalBuilder obj, int slot) => SlotAddress(obj, slot);
+    internal void SlotReference(Var obj, int slot) => SlotAddress(obj, slot);
 
     /// <summary>To <paramref name="bail"/> unless the bits of a value, on the IL stack, are a number's.</summary>
-    internal void GuardNumberBits(Label bail)
+    internal void GuardNumberBits(Target bail)
     {
         il.Emit(OpCodes.Ldc_I4, JsValue.NumberShift);
         il.Emit(OpCodes.Shr_Un);
