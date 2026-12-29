@@ -164,23 +164,39 @@ namespace RecursiveAI.OneEcma
                 return (outer!, inner!);
             }
 
-            // Notes the site, so that the next graph does not guess there, and discards a method that keeps failing: it is made once more,
-            // then the function is left with its frameless form.
+            // Counts a way out that was taken for a reason, and discards a method that keeps taking them.
             private static void Failed(Agent ag, OptData data, DeoptPoint point)
             {
                 DeoptFrame where = point.Frames[^1];
-                (where.Code.FailedGuesses ??= []).Add(where.Pc);
-                if (++data.Deopts < DeoptsPerMethod && ++point.Count < DeoptsPerPoint)
+                if (where.Code.Ops[where.Pc].Op is Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal)
                 {
+                    // Not a guess: a method made again would leave here too. A few throws cost less than losing the method; one that
+                    // goes on throwing is left to the frameless form, which has its own limit for that, and is not made again.
+                    if (++point.Count > MaxFreeThrows)
+                    {
+                        Discard(data, 0);
+                    }
+
                     return;
                 }
 
-                // Not when something newer is installed, or nothing: an older activation may still be leaving.
+                // The next graph does not guess here; the method is made once more, then the function keeps its frameless form.
+                (where.Code.FailedGuesses ??= []).Add(where.Pc);
+                if (++data.Deopts >= DeoptsPerMethod || ++point.Count >= DeoptsPerPoint)
+                {
+                    Discard(data, data.Code.OptDiscards == 0 ? ag.Opt?.Threshold ?? 0 : 0);
+                }
+            }
+
+            // Puts the frameless form back, unless something newer is installed or nothing is: an older activation may still be leaving.
+            private static void Discard(OptData data, int countdown)
+            {
                 FunctionCode code = data.Code;
                 if (ReferenceEquals(code.Free?.Target, data))
                 {
                     code.Free = data.Baseline;
-                    code.OptCountdown = ++code.OptDiscards < 2 ? ag.Opt?.Threshold ?? 0 : 0;
+                    code.OptDiscards++;
+                    code.OptCountdown = countdown;
                 }
             }
 
