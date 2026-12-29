@@ -850,6 +850,34 @@ internal static partial class Vm
 
         // ---- calls ----
 
+        /// <summary>A compiled call site's note of its callee, for the optimizing tier.</summary>
+        [MethodImpl(Inline)]
+        internal static void NoteCall(Agent ag, FunctionCode fc, int pc, object? callee)
+        {
+            if (ag.Opt is not null)
+            {
+                Noted(fc, pc, callee);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Noted(FunctionCode fc, int pc, object? callee)
+        {
+            if (fc.CallsSettled)
+            {
+                return;
+            }
+
+            if (callee is ScriptFunction sf)
+            {
+                fc.SawCall(pc, sf.Code);
+            }
+            else if (callee is NativeFunction native)
+            {
+                fc.SawCall(pc, native);
+            }
+        }
+
         /// <summary>The callee, receiver and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the call.</summary>
         // Compiled into FramedCallN and FramedNewN (Frameless.g.cs), so that a call from script to script takes no more .NET frames than
         // it did when the call site called this itself: how deep script gets through built-ins on a small stack depends on it.
@@ -873,21 +901,11 @@ internal static partial class Vm
                     throw Errors.Range("Maximum call stack size exceeded");
                 }
 
-                if (ag.Opt is not null)
-                {
-                    f.Code.SawCall(f.Pc, sf.Code);
-                }
-
                 return Invoke(ag, f, PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null), bs);
             }
 
             if (fv.Ref is NativeFunction nfn)
             {
-                if (ag.Opt is not null)
-                {
-                    f.Code.SawCall(f.Pc, nfn);
-                }
-
                 Fuel(ag);
                 JsValue cv = st[bs + 1];
                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
@@ -941,11 +959,6 @@ internal static partial class Vm
                 if (ag.CallDepth >= ag.Limits.MaxCallDepth)
                 {
                     throw Errors.Range("Maximum call stack size exceeded");
-                }
-
-                if (ag.Opt is not null)
-                {
-                    f.Code.SawCall(f.Pc, sf.Code);
                 }
 
                 return Invoke(ag, f, PrepareFrame(ag, sf, default, st, bs + 1, argc, sf), bs);

@@ -55,6 +55,7 @@ internal sealed class Backend : IBackend
         }
 
         // Nothing of the engine is touched off its thread: the IL is written down, and the data is complete.
+        data.Pending = true;
         int epoch = data.Code.OptEpoch;
         ThreadPool.QueueUserWorkItem(_ =>
         {

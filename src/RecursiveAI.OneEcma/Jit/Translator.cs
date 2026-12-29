@@ -3132,10 +3132,28 @@ internal sealed partial class Translator
     private void Invoke(int pc, Instr ins, Kind[] s)
     {
         Position(pc);
+        NoteCall(pc, ins, s);
         if (!CallBuiltin(pc, ins, s))
         {
             Invoke(pc, ins, s, guessed: false);
         }
+    }
+
+    // Every compiled call site says what it is about to call (Feedback.cs): the calls between two frameless functions pass no
+    // other place that could.
+    private void NoteCall(int pc, Instr ins, Kind[] s)
+    {
+        int callee = s.Length - ins.A - (ins.Op == Op.Call ? 2 : 1);
+        if (s[callee] == Kind.Number)
+        {
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldloc, _fc);
+        Int(pc);
+        Reference(callee);
+        Call(nameof(Vm.Jit.NoteCall));
     }
 
     /// <summary>The ordinary call; <paramref name="guessed"/> where a guess at the callee was wrong, for which nothing is compiled into the site.</summary>

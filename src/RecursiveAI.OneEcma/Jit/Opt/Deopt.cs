@@ -127,4 +127,7 @@ internal sealed class OptData(FunctionCode code, Delegate baseline)
 
     /// <summary>Deoptimizations so far.</summary>
     internal int Deopts;
+
+    /// <summary>The method is being compiled off the engine's thread and installs itself.</summary>
+    internal bool Pending;
 }

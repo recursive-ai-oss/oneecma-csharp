@@ -9,7 +9,8 @@ internal interface IBackend
     /// <summary>
     /// The method that takes the place of <see cref="OptData.Baseline"/>: a delegate of the same type, bound to <paramref name="data"/>,
     /// with <see cref="OptData.Constants"/> and <see cref="OptData.Points"/> filled in. Null when the graph holds something it does not
-    /// do, in which case the function keeps what it has.
+    /// do, in which case the function keeps what it has, or when the method is still being compiled and will install itself
+    /// (<see cref="OptData.Pending"/>).
     /// </summary>
     [RequiresDynamicCode("Emits IL.")]
     Delegate? Compile(Graph graph, OptData data);
@@ -54,6 +55,7 @@ internal static class Optimizer
         lock (code)
         {
             code.OptEpoch++;
+            code.CallsSettled = false;
             if (code.Free?.Target is OptData data)
             {
                 code.Free = data.Baseline;
@@ -75,12 +77,18 @@ internal static class Optimizer
         if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
         {
             opt.Log?.Add("refused " + fn.Code.Name + ": " + Builder.Refusal(fn.Code));
+            fn.Code.CallsSettled = true;
             return;
         }
 
         Passes.Run(graph);
         var data = new OptData(fn.Code, baseline);
         bool made = backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType() && (fn.Code.Free = free) is not null;
-        opt.Log?.Add((made ? "made " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth);
+        if (!made && !data.Pending)
+        {
+            fn.Code.CallsSettled = true;
+        }
+
+        opt.Log?.Add((made ? "made " : data.Pending ? "queued " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth);
     }
 }
