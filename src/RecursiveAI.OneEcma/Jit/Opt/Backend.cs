@@ -449,15 +449,13 @@ internal sealed class Backend : IBackend
 
                 // The second place has the sources of the first too: simpler than a numbering for each, and no longer.
                 int[] wanted = [.. exits.SelectMany(e => maps[e.Point]).Where(i => i >= 0).Distinct().Order()];
-                _il.Emit(OpCodes.Ldc_I4, pooled.Count);
-                _il.Emit(OpCodes.Newarr, typeof(JsValue));
+                Var array = NewValues(pooled.Count);
                 foreach (int i in wanted)
                 {
-                    _il.Emit(OpCodes.Dup);
-                    _il.Emit(OpCodes.Ldc_I4, i);
-                    PushCold(pooled[i]);
-                    _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                    Store(array, i, pooled[i]);
                 }
+
+                _il.Emit(OpCodes.Ldloc, array);
 
                 Call(atCall ? nameof(Vm.Jit.ExitAtCallPooled) : nameof(Vm.Jit.ExitDeoptimizedPooled));
                 _il.Emit(OpCodes.Ret);
@@ -482,31 +480,63 @@ internal sealed class Backend : IBackend
         private void Values(FrameState state)
         {
             Node?[] values = [.. state.Values()];
-            _il.Emit(OpCodes.Ldc_I4, values.Length);
-            _il.Emit(OpCodes.Newarr, typeof(JsValue));
+            Var array = NewValues(values.Length);
             for (int i = 0; i < values.Length; i++)
             {
                 if (values[i] is { } value)
                 {
-                    _il.Emit(OpCodes.Dup);
-                    _il.Emit(OpCodes.Ldc_I4, i);
-                    PushCold(value);
-                    _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                    Store(array, i, value);
                 }
             }
+
+            _il.Emit(OpCodes.Ldloc, array);
         }
 
-        private void PushCold(Node value)
+        private Var NewValues(int length)
+        {
+            Var array = Scratch(typeof(JsValue[]), "values");
+            _il.Emit(OpCodes.Ldc_I4, length);
+            _il.Emit(OpCodes.Newarr, typeof(JsValue));
+            _il.Emit(OpCodes.Stloc, array);
+            return array;
+        }
+
+        // By a call that takes the value as it is at hand. Writing the element here, or making a value here to pass on, has the JIT set
+        // aside a temporary for every store, all of them cleared on every entry of the method: most of its time in a large one.
+        private void Store(Var array, int index, Node value)
         {
             value = Resolve(value);
-            if (value.Rep is Rep.Tagged or Rep.None)
+
+            // A new array holds undefined.
+            if (value.Op == IrOp.Constant && value.Value.Ref is null && value.Value.Bits == 0)
             {
-                Push(value, Rep.Tagged);
                 return;
             }
 
-            Push(value, value.Rep);
-            Call(value.Rep switch { Rep.Float64 => nameof(Vm.Jit.Box), Rep.Env => nameof(Vm.Jit.EnvValue), _ => nameof(Vm.Jit.BooleanOfBit) });
+            _il.Emit(OpCodes.Ldloc, array);
+            _il.Emit(OpCodes.Ldc_I4, index);
+            if (value.Op == IrOp.Constant && value.Value.Ref is not null)
+            {
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldc_I4, _constants.Count);
+                _constants.Add(value.Value);
+                Call(nameof(Vm.Jit.PutConstant));
+            }
+            else if (value.Op == IrOp.Callee)
+            {
+                _il.Emit(OpCodes.Ldarg_2);
+                Call(nameof(Vm.Jit.PutObject));
+            }
+            else if (value.Rep is Rep.Float64 or Rep.Env or Rep.Bit)
+            {
+                Push(value, value.Rep);
+                Call(value.Rep switch { Rep.Float64 => nameof(Vm.Jit.PutNumber), Rep.Env => nameof(Vm.Jit.PutEnv), _ => nameof(Vm.Jit.PutBit) });
+            }
+            else
+            {
+                Push(value, Rep.Tagged);
+                Call(nameof(Vm.Jit.Put));
+            }
         }
 
         // Outside the try block, so that what no handler covers is thrown on with none of .NET's dispatch below it.
@@ -798,12 +828,13 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ceq);
         }
 
-        /// <summary>The slot array of an environment in a node, and the slot's number, on the IL stack.</summary>
+        /// <summary>The address of a slot of an environment in a node, on the IL stack.</summary>
         private void SlotOfEnv(Node env, int slot)
         {
             Push(env, Rep.Env);
             _il.Emit(OpCodes.Ldfld, EnvSlots);
             _il.Emit(OpCodes.Ldc_I4, slot);
+            Call(nameof(Vm.Jit.ElementOf));
         }
 
         private void Convert(Rep from, Rep to)
@@ -1063,14 +1094,13 @@ internal sealed class Backend : IBackend
                     break;
                 case IrOp.LoadSlot or IrOp.LoadSlotChecked:
                     Position(node);
+                    Var read = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : Scratch(typeof(JsValue), "result");
                     SlotOfEnv(node.Inputs[0], node.Imm);
-                    _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                    _low.Load(read);
                     if (node.Op == IrOp.LoadSlotChecked)
                     {
                         // The helper only for a slot that has no value yet: it throws.
-                        Var read = Scratch(typeof(JsValue), "slot");
                         Target initialized = _il.DefineLabel();
-                        _il.Emit(OpCodes.Stloc, read);
                         _low.ValueBitsOf(read);
                         _il.Emit(OpCodes.Ldc_I8, unchecked((long)JsValue.TdzBits));
                         _il.Emit(OpCodes.Bne_Un, initialized);
@@ -1080,15 +1110,18 @@ internal sealed class Backend : IBackend
                         Call(nameof(Vm.Jit.FreeLoadSlotChecked));
                         _il.Emit(OpCodes.Stloc, read);
                         _il.MarkLabel(initialized);
-                        _il.Emit(OpCodes.Ldloc, read);
                     }
 
-                    Set(node, Rep.Tagged);
+                    if (node.Rep != Rep.Tagged)
+                    {
+                        _il.Emit(OpCodes.Ldloc, read);
+                        Set(node, Rep.Tagged);
+                    }
                     break;
                 case IrOp.StoreSlot:
                     SlotOfEnv(node.Inputs[0], node.Imm);
                     Push(node.Inputs[1], Rep.Tagged);
-                    _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                    _il.Emit(OpCodes.Call, CopyValue);
                     break;
 
                 case IrOp.PushScope:

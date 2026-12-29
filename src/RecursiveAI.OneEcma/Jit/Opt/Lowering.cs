@@ -12,9 +12,13 @@ internal sealed class Lowering(IlCode il)
 {
     private const BindingFlags Members = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+    private Var? _bits;
+    private Var? _reference;
+
+    private Var Bits => _bits ??= il.DeclareLocal(typeof(ulong));
+
     private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
     private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
-    private static readonly FieldInfo ObjectSlots = typeof(JsObject).GetField("Slots", Members)!;
     private static readonly MethodInfo SlotOf = typeof(Vm.Jit).GetMethod("SlotOf", Members)!;
     private static readonly MethodInfo DoubleOfBits = typeof(BitConverter).GetMethod(nameof(BitConverter.Int64BitsToDouble))!;
 
@@ -52,11 +56,28 @@ internal sealed class Lowering(IlCode il)
     /// <summary><paramref name="to"/> = slot <paramref name="slot"/> of a guarded object. The array access stays bounds-checked.</summary>
     internal void LoadSlot(Var obj, int slot, Var to)
     {
-        il.Emit(OpCodes.Ldloc, obj);
-        il.Emit(OpCodes.Ldfld, ObjectSlots);
-        il.Emit(OpCodes.Ldc_I4, slot);
-        il.Emit(OpCodes.Ldelem, typeof(JsValue));
-        il.Emit(OpCodes.Stloc, to);
+        SlotAddress(obj, slot);
+        Load(to);
+    }
+
+    /// <summary>
+    /// <paramref name="to"/> = the value at the address on the IL stack. Field by field, and never as a whole element: for a value
+    /// read whole out of an array the JIT sets aside a temporary of its own at every such place, all cleared on every entry.
+    /// </summary>
+    internal void Load(Var to)
+    {
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Ldfld, ValueRef);
+        _reference ??= il.DeclareLocal(typeof(object));
+        il.Emit(OpCodes.Stloc, _reference);
+        il.Emit(OpCodes.Ldfld, ValueBits);
+        il.Emit(OpCodes.Stloc, Bits);
+        il.Emit(OpCodes.Ldloca, to);
+        il.Emit(OpCodes.Ldloc, _reference);
+        il.Emit(OpCodes.Stfld, ValueRef);
+        il.Emit(OpCodes.Ldloca, to);
+        il.Emit(OpCodes.Ldloc, Bits);
+        il.Emit(OpCodes.Stfld, ValueBits);
     }
 
     /// <summary>The address of a slot of a guarded object, for a by-reference write.</summary>

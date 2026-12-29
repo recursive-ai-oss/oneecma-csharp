@@ -12,6 +12,10 @@ internal static partial class Vm
         [MethodImpl(Inline)]
         internal static ref JsValue SlotOf(JsObject o, int slot) => ref o.Slots[slot];
 
+        /// <summary>A slot of an environment's array, by reference; bounds-checked as any other.</summary>
+        [MethodImpl(Inline)]
+        internal static ref JsValue ElementOf(JsValue[] slots, int slot) => ref slots[slot];
+
         [MethodImpl(Inline)]
         internal static JsValue OfObject(ScriptFunction fn) => JsValue.FromObject(fn);
 
@@ -67,6 +71,25 @@ internal static partial class Vm
 
             return values;
         }
+
+        // A value of a frame state, into the array of a way out (see <c>Emission.Store</c>).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Put(JsValue[] values, int index, JsValue value) => values[index] = value;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutNumber(JsValue[] values, int index, double number) => values[index] = JsValue.FromNumber(number);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutEnv(JsValue[] values, int index, Env env) => values[index] = EnvValue(env);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutBit(JsValue[] values, int index, int bit) => values[index] = BooleanOfBit(bit);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutObject(JsValue[] values, int index, ScriptFunction function) => values[index] = OfObject(function);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutConstant(JsValue[] values, int index, OptData data, int constant) => values[index] = (JsValue)data.Constants[constant];
 
         /// <summary>Whether a stress run's guard fails now: every <c>StressEvery</c>-th time.</summary>
         internal static bool StressFails(Agent ag)
