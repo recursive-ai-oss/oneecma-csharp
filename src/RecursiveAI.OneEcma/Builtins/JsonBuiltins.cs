@@ -1113,7 +1113,7 @@ internal static partial class Builtins
     }
 
     // The ASCII characters a JSON string holds as they are. A string of nothing else is appended whole. The span range tests
-    // (ContainsAnyInRange and the like) would allocate here until their code is tiered up, once or more for every string quoted.
+    // (ContainsAnyInRange and the like) can box a char on every call in precompiled or not yet optimized code.
     private static readonly SearchValues<char> PlainAscii = SearchValues.Create(" !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f");
 
     /// <summary>QuoteJSONString (25.5.4.3): lone surrogates are escaped so the output is well-formed.</summary>

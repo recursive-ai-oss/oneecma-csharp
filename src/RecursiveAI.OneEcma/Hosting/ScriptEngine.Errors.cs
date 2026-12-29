@@ -27,7 +27,8 @@ public sealed partial class ScriptEngine
         }
         else
         {
-            frames = Guard(() => _agent.CaptureFrames(max, null, applySourceMaps), default);
+            // The state goes in by value: a closure would be allocated on every path through the method.
+            frames = Guard((_agent, max, applySourceMaps), static s => s._agent.CaptureFrames(s.max, null, s.applySourceMaps), default);
         }
 
         // The native function on top is the host function that asks; under a guard it is the built-in making the change.
