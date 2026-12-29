@@ -102,8 +102,7 @@ public sealed partial class JsRealm
         {
             if (Engine.AgentInternal.DeferredJournal is { } journal)
             {
-                TryFindWrapper(target, out JsHostObject? before);
-                journal.Add(() => Restore(target, before));
+                Journal(journal, target);
             }
 
             // An object that holds its wrappers is not entered in the table: an entry there is what a chain is made of.
@@ -129,6 +128,13 @@ public sealed partial class JsRealm
                 }
             }
         }
+    }
+
+    // A method of its own: a lambda in Remember would allocate its closure for every wrapper, journal or not.
+    private void Journal(List<Action> journal, object target)
+    {
+        TryFindWrapper(target, out JsHostObject? before);
+        journal.Add(() => Restore(target, before));
     }
 
     // What the realm remembered for the target before a deferred value's delegate, which then failed, had it remember another.
@@ -306,7 +312,8 @@ public sealed partial class JsRealm
     public JsRealm RealmOf(JsObject function)
     {
         ArgumentNullException.ThrowIfNull(function);
-        return Run(() => Engine.HostRealmFor(Ops.GetFunctionRealm(function)));
+        // The state goes in by value, so that asking allocates nothing.
+        return Engine.Guard((Engine, function), static s => s.Engine.HostRealmFor(Ops.GetFunctionRealm(s.function)), default, _realm);
     }
 
     /// <summary>Sets the prototype of <paramref name="target"/> (the [[SetPrototypeOf]] internal method); returns false when the object refuses. HTML 3.2.3 uses it to upgrade an element to its custom element class.</summary>

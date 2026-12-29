@@ -1105,6 +1105,12 @@ internal static class Wtf8
     internal static bool IsWellFormed(string s)
     {
         // Nearly all text holds no surrogate at all, which a vectorised search settles; a whole script is checked when it is logged.
+        // ASCII is answered without the range search, which allocates until its code is tiered up.
+        if (System.Text.Ascii.IsValid(s))
+        {
+            return true;
+        }
+
         int first = s.AsSpan().IndexOfAnyInRange('\uD800', '\uDFFF');
         if (first < 0)
         {

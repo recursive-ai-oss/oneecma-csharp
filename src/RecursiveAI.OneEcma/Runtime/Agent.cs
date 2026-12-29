@@ -547,6 +547,9 @@ internal sealed partial class Agent
     /// <summary>While a deferred value is being made: what to take back if that fails.</summary>
     internal List<Action>? DeferredJournal;
 
+    /// <summary>The builder the last JSON.stringify left for the next one, so that each call does not grow its own.</summary>
+    internal System.Text.StringBuilder? SpareJson;
+
     /// <summary>For engine work a script did not cause: what is allocated until <see cref="ResumeAllocationBilling"/> is not counted.</summary>
     internal (long, long?) SuspendAllocationBilling()
     {
