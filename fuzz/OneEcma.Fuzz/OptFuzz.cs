@@ -170,7 +170,9 @@ internal static class OptFuzz
             Line("P.prototype.kind = 'p';");
             Line("P.prototype.m = function (k) { return this.x + k; };");
             Line("class C { #n = 1; constructor(i) { this.y = i; this.x = i * 2; this.z = i + 0.5; this.a = [i]; this.o = { x: 1 }; } m(k) { return this.#n++ + this.x - k; } get kind() { return 'c'; } }");
-            Line("function lit(i) { return { x: i, y: i * 3, z: true, a: [1.5, i], o: { x: 'o' }, kind: 'l', m(k) { return k; } }; }");
+            // A method with an arrow function that reads the method's this.
+            Line("P.prototype.n = C.prototype.n = function (k) { var f = (v) => this.x + v + this.y; return f(k) + f(1); };");
+            Line("function lit(i) { return { x: i, y: i * 3, z: true, a: [1.5, i], o: { x: 'o' }, kind: 'l', m(k) { return k; }, n: P.prototype.n }; }");
 
             // Ways to run script in the middle of an expression. They act on "cur", the object the running call works on.
             Line("var cur = null;");
@@ -286,7 +288,7 @@ internal static class OptFuzz
 
         private string Atom(int leaf)
         {
-            switch (rng.Next(12))
+            switch (rng.Next(18))
             {
                 case 0: return "k";
                 case 1: return One("0", "1", "2", "-1", "0.5", "2147483647", "4294967295", "9007199254740991", "-0", "'q'", "true", "null", "undefined");
@@ -299,6 +301,12 @@ internal static class OptFuzz
                 case 8: return "o?.o?." + Key();
                 case 9 when leaf > 0: return "leaf" + rng.Next(leaf) + "(" + One("o", "o.o", "objs[0]") + ", " + One("k", "1", "o.x") + ")";
                 case 10: return "o.m(k)";
+                // Calls through call and apply, string code units and elements, in range or not.
+                case 11: return "o.n(k)";
+                case 12: return One("o.m.call(o, k)", "o.m.call(o.o, k)", "o.m.apply(o, [k])", "Math.max.apply(null, o.a)", "P.prototype.m.call(o, k, 1)");
+                case 13: return "o.z.charCodeAt(" + One("0", "1", "k", "k - 2", "0.5", "-0", "o.x") + ")";
+                case 14: return "('ab' + o.z + 'c').charCodeAt(k % 5)";
+                case 15: return "o.a[" + One("k", "k - 1", "o.x", "'1'", "0.5", "-0") + "]";
                 default: return "o." + Key();
             }
         }
@@ -329,12 +337,15 @@ internal static class OptFuzz
             };
         }
 
-        private string Statement(int leaf) => rng.Next(16) switch
+        private string Statement(int leaf) => rng.Next(19) switch
         {
             // Throws through inlined frames, and handlers that go on with what the guarded part left behind.
             12 => "if (tick > breakAt && (k & 3) === " + rng.Next(4) + ") throw new TypeError('t' + k + o." + Key() + ");",
             13 when _fancy => "try { t += " + Expr(1, leaf) + "; o." + Key() + " = t; " + Atom(leaf) + ".p.q; } catch (e) { t = 'c' + e.message; o." + Key() + " = t; " + One("", "log.push(e.stack);", "trap.g;", "throw e;") + " } finally { t += o." + Key() + "; }",
             14 when _fancy => "for (var q = 0; q < 3; q++) { try { if (q === 1) { o." + Key() + "++; continue; } if (q === 2) break; t += " + Atom(leaf) + "; } finally { t += q + o." + Key() + "; } }",
+            // Walks of the keys, with the object changing under them.
+            16 => "for (var key in o) { t += key + typeof o[key]; " + One("", "trap.g;", "o.added = 1;", "delete o." + Key() + ";", "+hook;", "if (key === 'y') break;", "o[key] = o[key];") + " }",
+            17 => "for (var i = 0; i < " + rng.Next(2, 8) + "; i++) t += " + One("o.a[i]", "o.z.charCodeAt(i)", "o.a[i] + o.a.length") + " + " + One("0", "+hook", "trap.g") + ";",
             // A write after script ran, to a slot found before it ran.
             9 => "{ let h = o." + Key() + "; " + One("trap.g", "+hook", "px.p", "trap.s = h", "px.q = h", "log.push(px.p)") + "; o." + Key() + " = h; }",
             10 => "o." + Key() + " = " + One("+hook", "trap.g", "px.p", "'' + hook") + ";",
@@ -365,7 +376,7 @@ internal static class OptFuzz
                     "Object.defineProperty(document.createElement('div').__proto__, '" + Key() + "', { get() { return " + value + "; }, configurable: true });");
             }
 
-            return rng.Next(32) switch
+            return rng.Next(42) switch
             {
                 0 => o + "." + Key() + " = " + value + ";",
                 1 => "delete " + o + "." + Key() + ";",
@@ -401,6 +412,17 @@ internal static class OptFuzz
                 29 => o + " = new (realm().P)(" + rng.Next(9) + ");",
                 30 => o + " = realm().eval(" + One("'({ x: 1, y: 2, z: 3, a: [4], o: { x: 5 }, m: function (k) { return k; } })'", "'[1, 2]'", "'new Proxy({ x: 1, o: {}, a: [] }, {})'", "'(function () {})'") + ");",
                 31 => One("leaf0 = realm().far;", "P.prototype.m = realm().far;", o + ".m = realm().eval('(function (k) { return this.x + k; })');"),
+                // What code that reads elements, code units, keys or calls in place assumes.
+                32 => "delete " + o + ".a[1];",
+                33 => o + ".a" + One("[100000] = 1;", "[-1] = 1;", ".push(9);", ".pop();", ".length = 0;", "[0] = 'first';"),
+                34 => "Object.defineProperty(" + One("Array.prototype", "Object.prototype") + ", '" + rng.Next(5) + "', { get() { log.push('index'); return " + value + "; }, configurable: true });",
+                35 => "String.prototype.charCodeAt = " + One("function () { return -1; };", "null;", "Math.abs;", "String.prototype.codePointAt;"),
+                36 => o + ".z = " + One("'\\uD800' + " + o + ".z;", "'';", "'long'.repeat(40) + " + o + ".z;", "new String('boxed');", "{ charCodeAt() { log.push('own'); return 5; } };"),
+                37 => One("P.prototype.m", "Math.max", o + ".m") + "." + One("call", "apply") + " = function () { log.push('own call'); return 'own'; };",
+                38 => "Function.prototype." + One("call", "apply") + " = function () { log.push('patched call'); return 'patched'; };",
+                39 => "Object.prototype.inherited = 1;",
+                40 => "Object.defineProperty(" + o + ", 'hidden', { value: 1, enumerable: false, configurable: true }); " + o + ".later = 2;",
+                41 => "P.prototype.n = C.prototype.n = " + One("function (k) { return () => this.x; };", "(k) => k;"),
                 _ => "objs.push(" + One("Object.create(" + o + ")", "{ z: 1, y: 2, x: 3, a: [], o: {}, m: P.prototype.m }") + "); " + o + " = objs[objs.length - 1];",
             };
         }
