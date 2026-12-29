@@ -744,7 +744,9 @@ internal sealed class Builder
         SiteFeedback seen = _feedback.At(f.Context.Code, pc);
 
         // Speculate on numbers where only numbers were seen; a type already known needs no guard.
-        if (seen.Ran && seen.Left == TypeSet.Number && seen.Right == TypeSet.Number && !seen.Megamorphic)
+        // Not where one operand can never be a number: the test of the other would only be a guess about a concatenation.
+        if (seen.Ran && seen.Left == TypeSet.Number && seen.Right == TypeSet.Number && !seen.Megamorphic
+            && (x.Type & TypeSet.Number) != 0 && (y.Type & TypeSet.Number) != 0)
         {
             x = Number(x);
             y = Number(y);
@@ -755,12 +757,6 @@ internal sealed class Builder
         Node Number(Node value)
         {
             if (value.Type == TypeSet.Number)
-            {
-                return value;
-            }
-
-            // A value that can never be one would fail on every pass.
-            if ((value.Type & TypeSet.Number) == 0)
             {
                 return value;
             }
@@ -872,7 +868,8 @@ internal sealed class Builder
         SiteFeedback seen = _feedback.At(f.Context.Code, pc);
         if (seen.Ran && !seen.Megamorphic && seen.Targets is [var target])
         {
-            if (target.Builtin is { } builtin && Builtins.ShortForms.Takes(builtin.Known, argc))
+            // charCodeAt has no short form: its call bills differently and stays a general call.
+            if (target.Builtin is { } builtin && builtin.Known != KnownBuiltin.CharCodeAt && Builtins.ShortForms.Takes(builtin.Known, argc))
             {
                 Node g = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[0]);
                 g.Value = JsValue.FromObject(builtin);
