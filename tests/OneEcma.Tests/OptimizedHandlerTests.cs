@@ -34,7 +34,7 @@ public sealed class OptimizedHandlerTests
         foreach (int every in (int[])[0, 1, 3, 7])
         {
             Assert.Equal(interpreted, Optimized(source, limits, every, out List<OptData> made));
-            Assert.True(made.Any(d => d.CatchPoints.Count > 0 || d.Points.Any(p => p.Count > 0)), "no throw left optimized code: " + string.Join("; ", s_log));
+            Assert.True(made.Any(d => d.CatchPoints.Count > 0) || s_log.Any(line => line.EndsWith("Throw", StringComparison.Ordinal)), "no throw left optimized code: " + string.Join("; ", s_log));
         }
     }
 
