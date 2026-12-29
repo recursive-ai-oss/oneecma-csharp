@@ -743,7 +743,7 @@ internal sealed class PropCache
     {
         if (Seen is { Megamorphic: false } list)
         {
-            list.Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
+            list.Saw(shape, slot, holder, holderShape);
         }
 
         if (Shape is { } old && !ReferenceEquals(old, shape))
@@ -751,8 +751,8 @@ internal sealed class PropCache
             if (Seen is null && Agent.CurrentOrNull?.Opt is not null)
             {
                 Seen = new SeenProperties();
-                Seen.Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(old, Slot, Holder, HolderShape));
-                Seen.Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
+                Seen.Saw(old, Slot, Holder, HolderShape);
+                Seen.Saw(shape, slot, holder, holderShape);
             }
 
             var displaced = new PropHit { ShapeId = old.Id, Slot = Slot, HolderShapeId = Holder is null ? 0 : HolderShape!.Id };

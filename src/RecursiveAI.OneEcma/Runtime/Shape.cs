@@ -98,6 +98,9 @@ internal sealed class Shape
     /// </summary>
     internal readonly long Id = Interlocked.Increment(ref s_lastId);
 
+    /// <summary>How the optimizing tier's feedback names this shape without keeping it.</summary>
+    internal WeakReference<Shape>? Weak;
+
     internal Shape(Shape? parent, PropertyKey key, PropFlags flags, JsObject? proto, bool dict)
     {
         Parent = parent;

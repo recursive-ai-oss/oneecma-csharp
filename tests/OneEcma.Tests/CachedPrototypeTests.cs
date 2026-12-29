@@ -42,7 +42,7 @@ public sealed class CachedPrototypeTests
     }
 
     // The same with the optimizing tier on: what only records what sites met, and what has made optimized methods from it.
-    [Theory(Skip = "fails: what the optimizing tier records at a site keeps a dropped prototype alive")]
+    [Theory]
     [InlineData(int.MaxValue)]
     [InlineData(2)]
     public void TheOptimizingTierDoesNotKeepADroppedPrototype(int optimizeAfter)
@@ -51,6 +51,33 @@ public sealed class CachedPrototypeTests
         try
         {
             ADroppedPrototypeIsNotKept(ExecutionMode.Fast, 1);
+        }
+        finally
+        {
+            Jit.Opt.OptSettings.ForThisThread = null;
+        }
+    }
+
+    // A call site's record of its callee: a function the host or the engine makes anew, such as the one that resolves a promise,
+    // holds what it was made for.
+    [Fact]
+    public void TheOptimizingTierDoesNotKeepADroppedCallee()
+    {
+        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { Threshold = int.MaxValue, RecordAfter = 0 };
+        try
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = int.MaxValue });
+            engine.Evaluate("""
+                function use(f, v) { f(v); f.call(null, v); f.bind(null)(v); }
+                function make() { var data = {}; new Promise(function (resolve) { use(resolve, data); }); return data; }
+                """, cancellationToken: TestContext.Current.CancellationToken);
+            WeakReference first = Make(engine);
+            Make(engine);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(first.IsAlive);
         }
         finally
         {
