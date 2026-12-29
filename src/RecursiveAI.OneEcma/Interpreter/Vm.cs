@@ -756,14 +756,14 @@ internal static partial class Vm
                         // Where GetElem is, for what it may throw or call.
                         pc += 2;
                         f.Pc = pc - 1;
-                        st[sp] = GetElem(st[ins.A], st[ins.C]);
+                        st[sp] = GetElem(st[ins.A], st[ins.C], ag);
                         sp++;
                         break;
                     case Op.FGetElemV:
                         // Where GetElem is, for what it may throw or call.
                         f.Pc = pc;
                         pc++;
-                        st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
+                        st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C], ag);
                         break;
                     case Op.FMove:
                         {
@@ -1730,7 +1730,7 @@ internal static partial class Vm
                         {
                             JsValue k = st[--sp];
                             JsValue o = st[sp - 1];
-                            st[sp - 1] = GetElem(o, k);
+                            st[sp - 1] = GetElem(o, k, ag);
                             break;
                         }
 
@@ -1880,7 +1880,7 @@ internal static partial class Vm
                         f.Pc = pc - 1;
                         {
                             JsValue o = st[sp - 2];
-                            st[sp - 2] = GetElem(o, st[sp - 1]);
+                            st[sp - 2] = GetElem(o, st[sp - 1], ag);
                             st[sp - 1] = o;
                             break;
                         }
