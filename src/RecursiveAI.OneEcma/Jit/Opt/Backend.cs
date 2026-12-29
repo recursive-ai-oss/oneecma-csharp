@@ -1707,8 +1707,17 @@ internal sealed class Backend : IBackend
         {
             var function = node.Value.Ref as NativeFunction ?? throw new Unsupported("a built-in that is not one");
             KnownBuiltin known = function.Known;
+            // f.call(o, ...): the receiver is the first argument of call, and the calls are two.
+            bool through = node.Imm == 1;
+            int self = through ? 2 : 1;
             int argc = node.Inputs.Count - 2;
-            if (!Builtins.ShortForms.Takes(known, argc) || argc > Analysis.MaxFreeArity)
+            int taken = node.Inputs.Count - self - 1;
+            if (through && (!Builtins.ShortForms.Takes(known, taken) || argc > Analysis.MaxFreeArity))
+            {
+                throw new Unsupported();
+            }
+
+            if (!through && (!Builtins.ShortForms.Takes(known, argc) || argc > Analysis.MaxFreeArity))
             {
                 _il.Emit(OpCodes.Ldarg_1);
                 PushAll(node);
@@ -1745,12 +1754,26 @@ internal sealed class Backend : IBackend
                 _il.Emit(OpCodes.Ldfld, AgentAlarm);
                 _il.Emit(OpCodes.Callvirt, AlarmRung);
                 _il.Emit(OpCodes.Brtrue, cold);
+                if (through)
+                {
+                    // The last question, as it is numbered when the answer is yes (Translator.CallBuiltin).
+                    _il.Emit(OpCodes.Ldarg_1);
+                    Call(nameof(Vm.Jit.RoomThrough));
+                    _il.Emit(OpCodes.Brfalse, cold);
+                }
+
                 _il.Emit(OpCodes.Ldarg_1);
+                if (through)
+                {
+                    _low.Reference(Held(node.Inputs[0]));
+                    _il.Emit(OpCodes.Castclass, typeof(NativeFunction));
+                }
+
                 Constant(function, typeof(NativeFunction));
-                Call(nameof(Vm.Jit.CountBuiltin));
+                Call(through ? nameof(Vm.Jit.CountThrough) : nameof(Vm.Jit.CountBuiltin));
                 Constant(function, typeof(NativeFunction));
                 _il.Emit(OpCodes.Ldarg_1);
-                PushAll(node, 1);
+                PushAll(node, self);
                 if (known == KnownBuiltin.IsArray)
                 {
                     Call(nameof(Vm.Jit.IsArrayInPlace));
@@ -1761,7 +1784,7 @@ internal sealed class Backend : IBackend
                 }
                 else
                 {
-                    var types = new Type[3 + argc];
+                    var types = new Type[3 + taken];
                     Array.Fill(types, typeof(JsValue));
                     (types[0], types[1]) = (typeof(NativeFunction), typeof(Agent));
                     _il.Emit(OpCodes.Call, typeof(Builtins.ShortForms).GetMethod(known.ToString(), Members, types)!);

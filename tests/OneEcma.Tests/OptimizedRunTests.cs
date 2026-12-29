@@ -90,6 +90,38 @@ public class OptimizedRunTests
         }
     }
 
+    /// <summary><c>f.call(...)</c> of a built-in with a short form, where the short form answers and where it declines.</summary>
+    [Theory]
+    // It answers, then declines: another kind of object, a key that is not a string, one that throws, no object.
+    [InlineData("var has = Object.prototype.hasOwnProperty; function f(o, k) { return has.call(o, k) } var t = []; for (var i = 0; i < 200; i++) t.push(f({ a: 1 }, i % 2 ? 'a' : 'b')); t.push(f([1], 0), f('xy', '1'), f({ 1: 0 }, 1), f({ a: 1 }, { toString() { return 'a' } })); try { f(null, 'a') } catch (e) { t.push(e.message, e.stack) } try { f({}, { toString() { throw new Error('ts') } }) } catch (e) { t.push(e.stack) } t.join()")]
+    // The guards: another function, and a call that is the function's own.
+    [InlineData("var has = Object.prototype.hasOwnProperty; var g = has; function f(o) { return g.call(o, 'a') } var t = []; for (var i = 0; i < 200; i++) t.push(f({ a: 1 })); g = function (k) { return 'mine ' + k }; t.push(f({})); g = has; t.push(f({ a: 1 })); has.call = function () { return 'own call' }; t.push(f({})); t.join()")]
+    // Each call through call that declines counts a level of nesting, so the limit is reached where it is without compiled code.
+    [InlineData("var has = Object.prototype.hasOwnProperty; var deepest = 0; function f(k) { return has.call({ a: 1 }, k) } function r(n) { deepest = n; return f({ toString() { r(n + 1); return 'a' } }) } var t = []; for (var i = 0; i < 200; i++) t.push(f('a')); try { r(0) } catch (e) { t.push(e.name, e.message) } t.push(deepest); t.join()")]
+    public void ACallThroughCallOfABuiltinIsTheCallItWas(string script)
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string Run(ScriptEngine engine)
+        {
+            string result = engine.Evaluate(script, cancellationToken: cancel).ToString();
+            return result + " steps " + engine.AgentInternal.FuelRemaining;
+        }
+
+        string expected = Run(new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false }));
+        var backend = new Counting();
+        OptSettings.ForThisThread = OptSettings.Forced(backend);
+        try
+        {
+            Assert.Equal(expected, Run(new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 40, HotThreshold = 10 })));
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        Assert.True(backend.CalledThrough, "no call was made through call");
+    }
+
     private static T Optimized<T>(Counting backend, Func<ScriptEngine, T> run, int stress = 0)
     {
         var settings = OptSettings.Forced(backend);
@@ -267,6 +299,7 @@ public class OptimizedRunTests
         internal int Refused;
         internal readonly List<OptData> Data = [];
         internal readonly HashSet<IrOp> Ops = [];
+        internal bool CalledThrough;
         internal readonly Backend Backend = new() { Background = false };
 
         [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Emits IL.")]
@@ -276,6 +309,7 @@ public class OptimizedRunTests
             if (method is not null)
             {
                 Data.Add(data);
+                CalledThrough |= graph.Blocks.SelectMany(b => b.Nodes).Any(n => n.Op == IrOp.CallBuiltin && n.Imm == 1);
                 Ops.UnionWith(graph.Blocks.SelectMany(b => b.Phis.Concat(b.Nodes)).Select(n => n.Op));
             }
 
