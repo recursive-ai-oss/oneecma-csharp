@@ -17,6 +17,9 @@ internal static class CodeCache
 
     private static readonly ConcurrentDictionary<Key, Forms> Methods = new();
 
+    // By the bytecode alone, whatever its forms guess: the first forms compiled for it, with the plan they were made for.
+    private static readonly ConcurrentDictionary<Key, (Forms Forms, GuessPlan Plan)> ByBytecode = new();
+
     // TAKING OVER WHAT IS ALREADY THERE.
     //
     // The threshold is there to pay for compiling only what is worth it. Code that another engine, or another evaluation in the same one,
@@ -27,18 +30,20 @@ internal static class CodeCache
     internal const int AdoptAt = 16;
 
     /// <summary>
-    /// Gives <paramref name="code"/> the compiled forms made for the same bytecode, if they guess nothing. Forms that guess need this
-    /// engine to have seen what they guess at, so such code waits for the threshold: asking sooner would compile a second version of it
-    /// whenever this engine had seen something else.
+    /// Gives <paramref name="code"/> the compiled forms made for the same bytecode. Where they guess, this engine has seen nothing to
+    /// fill the cells with yet: they stay empty, every guess fails and the site goes the general way. That costs less than compiling
+    /// a second version for what this engine would have guessed.
     /// </summary>
     [RequiresDynamicCode("Runs emitted IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
     internal static void Adopt(FunctionCode code)
     {
-        if (Methods.TryGetValue(Key.Of(code, GuessPlan.None), out Forms? known))
+        if (ByBytecode.TryGetValue(Key.Of(code, GuessPlan.None), out var known))
         {
-            code.GuessPlan = GuessPlan.None;
+            code.GuessPlan = known.Plan;
+            code.Guesses = known.Plan.Count == 0 ? [] : new Guess[known.Plan.Count];
+            code.SeenBuiltins = null;
             code.Heat = int.MaxValue;
-            Give(code, known);
+            Give(code, known.Forms);
         }
     }
 
@@ -255,9 +260,12 @@ internal static class CodeCache
             if (Methods.Count >= Capacity)
             {
                 Methods.Clear();
+                ByBytecode.Clear();
             }
 
-            Give(code, Methods.GetOrAdd(key, new Forms(compiled, mayBeFree)));
+            Forms forms = Methods.GetOrAdd(key, new Forms(compiled, mayBeFree));
+            ByBytecode.TryAdd(Key.Of(code, GuessPlan.None), (forms, code.GuessPlan!));
+            Give(code, forms);
         }
     }
 

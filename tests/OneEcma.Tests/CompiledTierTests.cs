@@ -185,10 +185,11 @@ public class CompiledTierTests
     }
 
     // The second engine's threshold is out of reach, so compiled code it has can only be what the first one made.
-    [Fact]
-    public void CodeCompiledBeforeIsTakenUpLongBeforeTheThreshold()
+    [Theory]
+    [InlineData("function adopted(a, b) { return a * b + 3141; } var t = 0; for (var i = 0; i < 40; i++) t += adopted(i, 2); t")]
+    [InlineData("function adopted(a) { return Array.isArray(a) ? 2718 : 1; } var t = 0; for (var i = 0; i < 80; i++) t += adopted(i % 2 ? [] : i); t")]
+    public void CodeCompiledBeforeIsTakenUpLongBeforeTheThreshold(string source)
     {
-        const string source = "function adopted(a, b) { return a * b + 3141; } var t = 0; for (var i = 0; i < 40; i++) t += adopted(i, 2); t";
         var ct = TestContext.Current.CancellationToken;
         var first = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 30 });
         var second = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1_000_000 });
