@@ -22,23 +22,24 @@ internal sealed class Builder
     private readonly IFeedback _feedback;
     private readonly Graph _graph;
     private readonly int _stressEvery;
+    private readonly Agent? _agent;
     private int _inlinedOps;
 
-    private Builder(FunctionCode root, IFeedback feedback, int stressEvery)
+    private Builder(FunctionCode root, IFeedback feedback, int stressEvery, Agent? agent)
     {
-        (_feedback, _stressEvery) = (feedback, stressEvery);
+        (_feedback, _stressEvery, _agent) = (feedback, stressEvery, agent);
         _graph = new Graph(root);
     }
 
     /// <summary>The graph of <paramref name="code"/>, or null when it holds something the tier does not do.</summary>
-    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0)
+    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0, Agent? agent = null)
     {
         if (Shapeable(code, root: true) is not { } analysis)
         {
             return null;
         }
 
-        var b = new Builder(code, feedback, stressEvery);
+        var b = new Builder(code, feedback, stressEvery, agent);
         var f = new Function(b._graph.Root, analysis, analysis.FreeArity(), null);
         Block entry = b._graph.NewBlock();
         b._graph.Blocks.Add(entry);
@@ -122,7 +123,16 @@ internal sealed class Builder
     }
 
     /// <summary>What was seen at a site; nothing where a guess made from it has failed before, so that it is not made again.</summary>
-    private SiteFeedback At(FunctionCode code, int pc) => code.FailedGuesses?.Contains(pc) == true ? default : _feedback.At(code, pc);
+    private SiteFeedback At(FunctionCode code, int pc)
+    {
+        // An inlined callee may not have been asked about yet; guesses that failed in other code with its bytecode count for it too.
+        if (code.Share is null)
+        {
+            _agent?.ShareOf(code);
+        }
+
+        return code.FailedGuesses?.Contains(pc) == true ? default : _feedback.At(code, pc);
+    }
 
     // ---- what is modelled ----
 

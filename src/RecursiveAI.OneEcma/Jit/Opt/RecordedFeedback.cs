@@ -78,6 +78,9 @@ internal sealed class RecordedFeedback : IFeedback
         }
 
         targets.Sort(static (a, b) => b.Count.CompareTo(a.Count));
-        return new SiteFeedback { Ran = true, Targets = [.. targets], Megamorphic = calls.Megamorphic };
+        SeenTarget? forwarded = calls.Forwarded is FunctionCode or NativeFunction
+            ? new SeenTarget(calls.Forwarded as FunctionCode, calls.Forwarded as NativeFunction, calls.ForwardedCount)
+            : null;
+        return new SiteFeedback { Ran = true, Targets = [.. targets], Forwarded = forwarded, Megamorphic = calls.Megamorphic };
     }
 }

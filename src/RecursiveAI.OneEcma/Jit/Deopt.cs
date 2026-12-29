@@ -236,6 +236,7 @@ namespace RecursiveAI.OneEcma
                 }
 
                 // The next graph does not guess here; after some rounds the function keeps its frameless form.
+                ag.ShareOf(where.Code);
                 (where.Code.FailedGuesses ??= []).Add(where.Pc);
                 if (++data.Deopts >= DeoptsPerMethod || ++point.Count >= DeoptsPerPoint)
                 {
@@ -255,10 +256,14 @@ namespace RecursiveAI.OneEcma
                         code.Free = data.Baseline;
                         code.OptEpoch++;
                         code.OptDiscards++;
-                        code.OptCountdown = countdown;
+                        code.OptCountdown = code.OptChunk = countdown;
 
                         // Nothing will be made again: call sites need not note what they call.
-                        code.CallsSettled = countdown == 0;
+                        code.NoteCallsAgain();
+                        if (countdown == 0)
+                        {
+                            RecursiveAI.OneEcma.Jit.Opt.Optimizer.GiveUp(code);
+                        }
                     }
                 }
             }

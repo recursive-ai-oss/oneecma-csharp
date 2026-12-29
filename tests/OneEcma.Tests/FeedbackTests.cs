@@ -250,4 +250,66 @@ public class FeedbackTests
         Assert.Equal(off.AgentInternal.FuelRemaining, on.AgentInternal.FuelRemaining);
         Assert.Equal(off.RecordLog.ToArray(), on.RecordLog.ToArray());
     }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void CallAndApplyNameTheFunctionTheyRun(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine,
+            "function a(x) { return x; } function b(x) { return x; }" +
+            "function call(f) { return f.call(null, 1); } function apply(f) { return f.apply(null, [1]); } function both(f) { return f.call(null); }" +
+            "function bound(f) { return f.call(null); }" +
+            "call(a); call(a); apply(Math.abs); both(a); both(b); bound(a.bind(null)); bound(a);");
+
+        SiteFeedback call = Site(Code(engine, "call"), Op.Call);
+        Assert.NotNull(Assert.Single(call.Targets!).Builtin);
+        Assert.Equal((Code(engine, "a"), 2), (call.Forwarded!.Value.Code, call.Forwarded.Value.Count));
+        Assert.NotNull(Site(Code(engine, "apply"), Op.Call).Forwarded!.Value.Builtin);
+        Assert.Null(Site(Code(engine, "both"), Op.Call).Forwarded);
+        Assert.Null(Site(Code(engine, "bound"), Op.Call).Forwarded);
+    }
+
+    // Each evaluation makes its functions anew, as each frame that loads a script does.
+    [Fact]
+    public void CallsOfAllCodeWithOneBytecodeCountTowardsOptimizing()
+    {
+        var settings = new OptSettings { Threshold = 50, KnownThreshold = 10, Backend = new Backend(), Log = [] };
+        OptSettings.ForThisThread = settings;
+        ScriptEngine engine;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1, HotThreshold = 1 });
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        const string source = "(function () { function f(x) { return x + 1; } (function () { for (var i = 0; i < 40; i++) f(i); })(); return f; })()";
+        FunctionCode first = ((ScriptFunction)Run(engine, source).Ref!).Code;
+        Assert.IsNotType<OptData>(first.Free?.Target);
+        FunctionCode second = ((ScriptFunction)Run(engine, source).Ref!).Code;
+        Assert.NotSame(first, second);
+        Assert.Same(first.Share, second.Share);
+        Assert.IsType<OptData>(second.Free?.Target);
+
+        // A guess that failed in one is not made in the other.
+        (second.FailedGuesses ??= []).Add(1);
+        Assert.Contains(1, first.FailedGuesses!);
+    }
+
+    // Every call with a note costs, so a function that is never optimized stops making them.
+    [Fact]
+    public void CompiledCodeStopsNotingAfterEnoughCalls()
+    {
+        ScriptEngine engine = Engine(1);
+        Run(engine, "function a() {} function call(f) { f(); } for (let i = 0; i < 2000; i++) call(a);");
+
+        FunctionCode code = Code(engine, "call");
+        Assert.True(code.CallsSettled);
+        SeenTarget target = Assert.Single(Site(code, Op.Call).Targets!);
+        Assert.Same(Code(engine, "a"), target.Code);
+        Assert.InRange(target.Count, 1, 600);
+    }
 }

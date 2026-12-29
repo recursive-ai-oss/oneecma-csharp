@@ -2333,7 +2333,7 @@ internal static partial class Vm
 
                                 if (ag.Opt is not null)
                                 {
-                                    fc.SawCall(f.Pc, nfn);
+                                    fc.SawCall(f.Pc, nfn, cv.Ref);
                                 }
 
                                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
