@@ -299,7 +299,7 @@ internal static class Passes
             n.Effects = n.Op switch
             {
                 IrOp.LoadSlot or IrOp.LoadField => Effects.ReadsMemory,
-                IrOp.LoadSlotChecked => Effects.ReadsMemory | Effects.CanThrow,
+                IrOp.LoadSlotChecked or IrOp.OuterThis => Effects.ReadsMemory | Effects.CanThrow,
                 IrOp.StoreSlot or IrOp.StoreField => Effects.WritesMemory,
                 IrOp.NewObject or IrOp.NewArray or IrOp.PushScope or IrOp.CopyScope or IrOp.MakeClosure or IrOp.Fuel or IrOp.Alloc or IrOp.EnterInline => Effects.CanThrow,
                 IrOp.GetProp or IrOp.SetProp or IrOp.GetElem or IrOp.SetElem or IrOp.LoadGlobal or IrOp.StoreGlobal or IrOp.ForInStart or IrOp.ForInNext
