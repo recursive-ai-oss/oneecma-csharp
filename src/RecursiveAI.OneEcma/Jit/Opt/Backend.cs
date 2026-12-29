@@ -1714,7 +1714,7 @@ internal sealed class Backend : IBackend
             int taken = node.Inputs.Count - self - 1;
             if (through && (!Builtins.ShortForms.Takes(known, taken) || argc > Analysis.MaxFreeArity))
             {
-                throw new Unsupported();
+                throw new Unsupported("a call through call() that has no short form");
             }
 
             if (!through && (!Builtins.ShortForms.Takes(known, argc) || argc > Analysis.MaxFreeArity))
