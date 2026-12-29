@@ -423,10 +423,16 @@ internal sealed record PendingBody(
     Syntax.FunctionNode Node, CScope? Scope, FunctionKind EnclosingKind, bool Fast, bool TailCalls, bool EvalUnit, bool UnknownParent);
 
 /// <summary>Compiled code of one function, script, module or eval body.</summary>
-internal sealed class FunctionCode
+internal sealed partial class FunctionCode
 {
     /// <summary>Frameless calls left until the optimizing tier looks at this code; 0 (the start) never gets there.</summary>
     internal int OptCountdown;
+
+    /// <summary>Instructions at which a guess of optimized code has failed.</summary>
+    internal HashSet<int>? FailedGuesses;
+
+    /// <summary>How many optimized methods of this code were discarded.</summary>
+    internal int OptDiscards;
 
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
@@ -652,6 +658,9 @@ internal sealed class PropCache
     /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
     internal int Oldest;
 
+    /// <summary>For the optimizing tier: the hits this cache has held. Null while the tier is off.</summary>
+    internal SeenProperties? Seen;
+
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
     internal JsObject? GlobalObject;
     internal int GlobalVersion;
@@ -674,6 +683,7 @@ internal sealed class PropCache
         Cell = null;
         Chain = null;
         Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
+        Seen = null;
         if (Others is { } others)
         {
             Array.Clear(others);
@@ -698,6 +708,10 @@ internal sealed class PropCache
         Slot = slot;
         Holder = holder;
         HolderShape = holderShape;
+        if (Agent.CurrentOrNull?.Opt is not null)
+        {
+            (Seen ??= new SeenProperties()).Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
+        }
     }
 }
 

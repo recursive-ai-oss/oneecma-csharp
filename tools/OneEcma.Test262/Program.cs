@@ -18,6 +18,7 @@ internal static class Program
           --tiers <a,b,...>       run everything in each tier and compare all a run shows with the first: interp, jit1, jit, jit-wrong
           --programs              with --tiers: the filters are script files (one with __run() is also run --iterations times)
           --iterations <n>        default 5
+          --deopt-every <n>       with --compile-after: compiled code leaves for the interpreter about every n instructions
           --parse-only            only parse: negative parse-phase tests and positive parses
           --via-factory           engine backend: parse each script and module, rebuild its tree through SyntaxFactory, and run the built tree
           --prepared              engine backend: prepare each script and module once and run each test twice, in two engines, reporting the second
@@ -75,6 +76,7 @@ internal static class Program
                     case "--tiers": tiers.AddRange(Next().Split(',').Select(Tier.Named)); break;
                     case "--programs": programs = true; break;
                     case "--iterations": iterations = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--deopt-every": ScriptEngine.DefaultDeoptEvery = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
                     case "--prepared": prepared = true; break;

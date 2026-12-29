@@ -494,6 +494,10 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   therefore need no second implementation.
 - **Taking over a running frame.** Compiled code is entered at the start of a function, at a loop header and at the instruction after a
   call, so a loop that becomes hot while its function runs, or a caller whose callee had to be interpreted, gets back to compiled code.
+- **Leaving at any instruction.** A frameless activation that leaves gets its frame from its activation record, and its
+  callers get theirs as for a short host stack. An activation that is compiled into its caller keeps the same record, and
+  takes the step, the depth and the frame's bill that a call takes, so stack traces and limits are those of a call; leaving
+  makes its frame on the caller's. Tests translate every instruction with a forced way out that is taken now and then.
 - **Numbers.** Locals and operands that are numbers on every path are kept unboxed. Other values are tested where they are used.
 - **Calls.** A compiled function calls a compiled function directly, with the same frames as the interpreter. When the callee is not
   compiled, or the host stack runs low, every compiled caller returns to the interpreter, so script call depth stays a counter that

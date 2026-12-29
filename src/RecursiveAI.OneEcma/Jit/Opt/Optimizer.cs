@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace RecursiveAI.OneEcma.Jit.Opt;
 
@@ -28,7 +29,7 @@ internal sealed class OptSettings
 
     internal IBackend? Backend;
 
-    /// <summary>Null: the builder reads what the interpreter's own caches hold.</summary>
+    /// <summary>Null: <see cref="RecordedFeedback"/>.</summary>
     internal IFeedback? Feedback;
 
     /// <summary>What engines made on this thread are given. Set by tests and measuring harnesses.</summary>
@@ -43,12 +44,33 @@ internal sealed class OptSettings
 internal static class Optimizer
 {
     /// <summary>
+    /// Puts the frameless form back where an optimized method stands: what that method guesses at belongs to a realm being released.
+    /// </summary>
+    internal static void Discard(FunctionCode code)
+    {
+        if (code.Free?.Target is OptData data)
+        {
+            code.Free = data.Baseline;
+            code.OptCountdown = 0;
+        }
+    }
+
+    /// <summary>
     /// Called on the engine's thread from the prologue of a frameless call whose countdown ran out. Runs no script and bills nothing.
     /// </summary>
     internal static void Consider(Agent ag, ScriptFunction fn)
     {
-        // The graph builder comes next; until then nothing is replaced.
-        _ = ag;
-        _ = fn;
+        if (ag.Opt is not { Backend: { } backend } opt || fn.Code.Free is not { } baseline || !RuntimeFeature.IsDynamicCodeSupported
+            || Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
+        {
+            return;
+        }
+
+        Passes.Run(graph);
+        var data = new OptData(fn.Code, baseline);
+        if (backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType())
+        {
+            fn.Code.Free = free;
+        }
     }
 }

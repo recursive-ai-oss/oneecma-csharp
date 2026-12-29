@@ -65,7 +65,7 @@ internal sealed partial class Translator
     private readonly Dictionary<int, LocalBuilder> _tryEnvs = [];
 
     // The ways out at a call, one for all calls with the same operands below them and the same handlers in place: the interpreter goes on in a frame.
-    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks)> _ways = [];
+    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks, bool Deopt)> _ways = [];
     private readonly Emitter _il;
 
     // The instructions this method holds, [_from, _to): all of them, or one range of a function made of several methods (SplitCode).
@@ -123,6 +123,7 @@ internal sealed partial class Translator
     private Translator(FunctionCode code, Analysis a, Emitter il, SplitPlan? plan, int range, CutRecord? record, bool free = false, int arity = 0, bool direct = false)
     {
         _record = record;
+        _deoptChecks = Agent.DeoptChecks;
         _arity = arity;
         _span = free && arity == Analysis.SpanArity;
         _direct = direct;
@@ -499,9 +500,9 @@ internal sealed partial class Translator
             key += " try " + _try.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks) way))
+        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks, bool Deopt) way))
         {
-            _ways[key] = way = (_il.DefineLabel(), kept, live, _try, walks);
+            _ways[key] = way = (_il.DefineLabel(), kept, live, _try, walks, false);
         }
 
         // The way stores them (Ways).
@@ -545,7 +546,7 @@ internal sealed partial class Translator
     {
         bool sharesThis = _free && SharesThis();
         bool shared = !_free;
-        foreach ((Label label, Kind[] stack, bool[]? live, int handler, List<int>? walks) in _ways.Values)
+        foreach ((Label label, Kind[] stack, bool[]? live, int handler, List<int>? walks, bool deopt) in _ways.Values)
         {
             _il.MarkLabel(label);
             if (_free)
@@ -556,7 +557,7 @@ internal sealed partial class Translator
                 LocalOrNull(_scopes ? _env : null);
                 LocalOrNull(sharesThis ? _context : null);
                 Int(_code.NumLocals + stack.Length);
-                Call(nameof(Vm.Jit.FreeExit));
+                Call(deopt ? nameof(Vm.Jit.FreeDeopt) : nameof(Vm.Jit.FreeExit));
                 _il.Emit(OpCodes.Stloc, _st);
                 Handlers(handler);
             }
@@ -575,6 +576,17 @@ internal sealed partial class Translator
             else
             {
                 StoreLocals(live);
+
+                // Before any call too: the interpreter may read a parameter that no instruction after a call does.
+                if (deopt && !_span && _arity > 0 && !ReadsArgumentsLate())
+                {
+                    _il.Emit(OpCodes.Ldarg_1);
+                    Int(_arity);
+                    Call(nameof(Vm.Jit.FreeExitArgs));
+                    _il.Emit(OpCodes.Stloc, _st);
+                    StoreArguments();
+                }
+
                 Out();
             }
         }
@@ -1847,7 +1859,7 @@ internal sealed partial class Translator
     }
 
     /// <summary>Leaves a comparison of the two top operands on the IL stack as a bool.</summary>
-    private void Compare(Op op, Kind[] s)
+    private void Compare(int pc, Op op, Kind[] s)
     {
         int b = s.Length - 1;
         int a = b - 1;
@@ -1876,9 +1888,21 @@ internal sealed partial class Translator
         }
 
         Ready(s, 2);
+        if (!IsEquality(op))
+        {
+            SiteOf(pc);
+        }
+
         LoadAny(a, s[a]);
         LoadAny(b, s[b]);
         Call(op.ToString());
+    }
+
+    // The first arguments of a helper that records what it is given (FunctionCode.SawTypes).
+    private void SiteOf(int pc)
+    {
+        _il.Emit(OpCodes.Ldloc, _fc);
+        Int(pc);
     }
 
     private static bool IsEquality(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe;
@@ -2384,6 +2408,11 @@ internal sealed partial class Translator
         Instr ins = _a.Ops[pc];
         Op op = ins.Op;
         int d = s.Length;
+        if (_deoptChecks)
+        {
+            DeoptCheck(pc, s);
+        }
+
         if (_a.CasesAt(pc) is { } cases)
         {
             return Cases(cases, s);
@@ -2708,6 +2737,7 @@ internal sealed partial class Translator
             case Op.GetElem:
                 Position(pc);
                 Ready(s, 2);
+                SiteOf(pc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.GetElem));
@@ -2716,6 +2746,7 @@ internal sealed partial class Translator
             case Op.GetElemMethod:
                 Position(pc);
                 Ready(s, 2);
+                SiteOf(pc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.GetElem));
@@ -2725,7 +2756,7 @@ internal sealed partial class Translator
             case Op.SetElem:
                 Position(pc);
                 Ready(s, 3);
-                _il.Emit(OpCodes.Ldloc, _fc);
+                SiteOf(pc);
                 LoadValue(d - 3, s[d - 3]);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
@@ -2815,7 +2846,7 @@ internal sealed partial class Translator
                     Position(pc);
                 }
 
-                Compare(op, s);
+                Compare(pc, op, s);
 
                 // A comparison feeding a conditional jump branches on it directly.
                 if (IsEquality(op) && Joins(pc + 1) && _a.Ops[pc + 1].Op is Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfTrue)
@@ -2926,7 +2957,7 @@ internal sealed partial class Translator
                 }
 
                 Position(pc);
-                Compare(Op.StrictEq, s);
+                Compare(pc, Op.StrictEq, s);
                 Branch(true, s[..(d - 2)], ins.A);
                 break;
             case Op.TryEnter:
@@ -3078,6 +3109,7 @@ internal sealed partial class Translator
         }
 
         Ready(s, 2);
+        SiteOf(pc);
         if (op == Op.Add)
         {
             _il.Emit(OpCodes.Ldarg_1);

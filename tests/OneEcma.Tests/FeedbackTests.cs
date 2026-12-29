@@ -1,0 +1,225 @@
+using RecursiveAI.OneEcma.Jit.Opt;
+
+namespace RecursiveAI.OneEcma.Tests;
+
+/// <summary>What the optimizing tier is told about a site, from the interpreter and from compiled code, and that telling it changes nothing.</summary>
+public class FeedbackTests
+{
+    // 0: the threshold is never reached, so the interpreter records. 1: compiled at the first call, so that compiled code records.
+    public static TheoryData<int> Tiers() => [0, 1];
+
+    private static ScriptEngine Engine(int tier, bool on = true)
+    {
+        OptSettings.ForThisThread = on ? new OptSettings { Threshold = int.MaxValue, Feedback = RecordedFeedback.Instance } : null;
+        try
+        {
+            return new ScriptEngine(new ScriptEngineOptions
+            {
+                CompileHotCode = true,
+                CompileThreshold = tier == 0 ? int.MaxValue : 1,
+                HotThreshold = tier > 0 ? int.MaxValue : 0,
+            });
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+    }
+
+    private static JsValue Run(ScriptEngine engine, string source) => engine.Evaluate(source, cancellationToken: TestContext.Current.CancellationToken);
+
+    private static FunctionCode Code(ScriptEngine engine, string name) => ((ScriptFunction)Run(engine, name).Ref!).Code;
+
+    private static List<SiteFeedback> Sites(FunctionCode code, params Op[] ops)
+    {
+        var found = new List<SiteFeedback>();
+        for (int pc = 0; pc < code.Ops.Length; pc++)
+        {
+            if (ops.Contains(Jit.Analysis.Plain(code.Ops[pc].Op)))
+            {
+                found.Add(RecordedFeedback.Instance.At(code, pc));
+            }
+        }
+
+        return found;
+    }
+
+    private static SiteFeedback Site(FunctionCode code, params Op[] ops) => Assert.Single(Sites(code, ops));
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void CallTargetsAreCounted(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, "function a() { return 1; } function b() { return 2; } function call(f) { return f(-1); } call(b); call(a); call(a); call(Math.abs);");
+
+        SiteFeedback site = Site(Code(engine, "call"), Op.Call);
+        Assert.True(site.Ran);
+        Assert.False(site.Megamorphic);
+        Assert.Equal(3, site.Targets!.Length);
+        Assert.Equal((Code(engine, "a"), 2), (site.Targets[0].Code, site.Targets[0].Count));
+        Assert.Contains(site.Targets, t => ReferenceEquals(t.Code, Code(engine, "b")));
+        Assert.Contains(site.Targets, t => t.Builtin is not null && t.Code is null);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void ConstructorsAreTargetsAndFiveCalleesAreTooMany(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, "function P() {} function make() { return new P(); } make();");
+        Run(engine, "function many(f) { return f(); } many(() => 1); many(() => 2); many(() => 3); many(() => 4); many(() => 5);");
+
+        Assert.Same(Code(engine, "P"), Assert.Single(Site(Code(engine, "make"), Op.New).Targets!).Code);
+        SiteFeedback many = Site(Code(engine, "many"), Op.Call);
+        Assert.True(many.Megamorphic);
+        Assert.Empty(many.Targets!);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void EveryShapeOfAPropertySiteIsKept(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, 
+            "function read(o) { return o.x; } function write(o) { o.x = 2; } var proto = { x: 1 };" +
+            "var own = { x: 1 }, other = { y: 0, x: 1 }, inherits = Object.create(proto);" +
+            "for (let i = 0; i < 3; i++) { read(own); read(other); read(inherits); write(own); write(other); }");
+
+        SiteFeedback read = Site(Code(engine, "read"), Op.GetProp);
+        Assert.Equal(3, read.Properties!.Length);
+        Assert.False(read.Megamorphic);
+        Assert.Equal(2, read.Properties.Count(p => p.Holder is null));
+        SeenProperty inherited = Assert.Single(read.Properties, p => p.Holder is not null);
+        Assert.Same(inherited.Holder!.Shape, inherited.HolderShape);
+        Assert.Equal(2, Site(Code(engine, "write"), Op.SetProp, Op.SetPropStrict).Properties!.Length);
+
+        Run(engine, "read({ a: 0, x: 1 }); read({ b: 0, x: 1 });");
+        Assert.True(Site(Code(engine, "read"), Op.GetProp).Megamorphic);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void ObjectsNoCacheHoldsGiveNoShapes(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, 
+            "function read(o) { return o.x; } function write(o) { o.x = 2; } var p = new Proxy({ x: 1 }, {});" +
+            "for (let i = 0; i < 3; i++) { read(p); write(p); }");
+
+        SiteFeedback read = Site(Code(engine, "read"), Op.GetProp);
+        Assert.True(read.Ran);
+        Assert.Null(read.Properties);
+        Assert.Null(Site(Code(engine, "write"), Op.SetProp, Op.SetPropStrict).Properties);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void OperandTypesAreWhatLeftTheNumberPath(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, 
+            "function add(a, b) { return a + b; } function sub(a, b) { return a - b; } function less(a, b) { if (a < b) return 1; return 0; }" +
+            "function numbers(a, b) { return a * b; } function same(a, b) { return a === b; }" +
+            "add('s', 1); add(undefined, null); sub({}, true); less('a', 'b'); numbers(2, 3); same(1, 2);");
+
+        SiteFeedback add = Site(Code(engine, "add"), Op.Add);
+        Assert.Equal((TypeSet.String | TypeSet.Undefined, TypeSet.Number | TypeSet.Null), (add.Left, add.Right));
+        SiteFeedback sub = Site(Code(engine, "sub"), Op.Sub);
+        Assert.Equal((TypeSet.Object, TypeSet.Boolean), (sub.Left, sub.Right));
+        SiteFeedback less = Site(Code(engine, "less"), Op.Lt);
+        Assert.Equal((TypeSet.String, TypeSet.String), (less.Left, less.Right));
+        SiteFeedback numbers = Site(Code(engine, "numbers"), Op.Mul);
+        Assert.Equal((TypeSet.Number, TypeSet.Number), (numbers.Left, numbers.Right));
+        Assert.Equal(TypeSet.Any, Site(Code(engine, "same"), Op.StrictEq).Left);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void ElementSitesRecordWhatIsNotAnArrayWithANumber(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, 
+            "function get(o, k) { return o[k]; } function set(o, k) { o[k] = 1; } function array(o, k) { return o[k]; } function method(o, k) { return o[k](); } function fixed(o) { return o['a']; }" +
+            "get({ x: 1 }, 'x'); get('abc', 0); set(new Uint8Array(1), 0); set(function () {}, Symbol()); array([1], 0); method({ m() {} }, 'm'); fixed({ a: 1 });");
+        Assert.Equal(TypeSet.String, Site(Code(engine, "method"), Op.GetElemMethod).Right);
+        Assert.Equal(TypeSet.Object, Site(Code(engine, "fixed"), Op.GetElem).Left);
+
+        SiteFeedback get = Site(Code(engine, "get"), Op.GetElem);
+        Assert.Equal((TypeSet.Object | TypeSet.String, TypeSet.String | TypeSet.Number), (get.Left, get.Right));
+        SiteFeedback set = Site(Code(engine, "set"), Op.SetElem, Op.SetElemStrict);
+        Assert.Equal((TypeSet.Object | TypeSet.Function, TypeSet.Number | TypeSet.Symbol), (set.Left, set.Right));
+        SiteFeedback array = Site(Code(engine, "array"), Op.GetElem);
+        Assert.Equal((TypeSet.Array, TypeSet.Number), (array.Left, array.Right));
+    }
+
+    // With the tiers taking over as they do by themselves: the sites of a function that ends up frameless were seen on the way
+    // there, and that is enough to inline what they call.
+    [Theory]
+    [InlineData(100, 200)]
+    [InlineData(1, 50)]
+    [InlineData(1000, 3)]
+    public void TheBuilderInlinesWhatAFunctionCalledOnItsWayToCompiledCode(int compile, int hot)
+    {
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        ScriptEngine engine;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = compile, HotThreshold = hot });
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        Run(engine,
+            "function double(x) { return x * 2; } var o = { bump: function (x) { return x + 1; } };" +
+            "function f(i) { return double(i) + o.bump(i) + Math.abs(-i); }" +
+            "var t = 0; for (let i = 0; i < 20000; i++) t += f(i);");
+
+        FunctionCode f = Code(engine, "f");
+        List<SiteFeedback> calls = Sites(f, Op.Call);
+        Assert.Equal(3, calls.Count);
+        Assert.Same(Code(engine, "double"), Assert.Single(calls[0].Targets!).Code);
+        Assert.Same(Code(engine, "o.bump"), Assert.Single(calls[1].Targets!).Code);
+        Assert.NotNull(Assert.Single(calls[2].Targets!).Builtin);
+
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f, RecordedFeedback.Instance));
+        Assert.Equal(2, graph.Blocks.SelectMany(b => b.Nodes).Count(n => n.Op == IrOp.EnterInline));
+    }
+
+    private const string Mixed =
+        "function P(x) { this.x = x; } P.prototype.get = function () { return this.x; };" +
+        "function f(p, i) { var o = { k: i }; return p.get() + o['k'] + ('s' + i < 's5' ? 1 : 0) + [i][0]; }" +
+        "var t = ''; for (let i = 0; i < 40; i++) t += f(new P(i), i); t";
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void NothingIsRecordedWithTheTierOff(int tier)
+    {
+        ScriptEngine engine = Engine(tier, on: false);
+        Run(engine, Mixed);
+
+        FunctionCode f = Code(engine, "f");
+        for (int pc = 0; pc < f.Ops.Length; pc++)
+        {
+            Assert.Null(f.CallsAt(pc));
+            Assert.Equal(TypeSet.None, f.LeftTypes(pc));
+        }
+
+        Assert.All(f.Caches, c => Assert.Null(c?.Seen));
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void RecordingChangesNoResultBillOrRecording(int tier)
+    {
+        ScriptEngine off = Engine(tier, on: false);
+        ScriptEngine on = Engine(tier);
+
+        Assert.Equal(Run(off, Mixed).ToString(), Run(on, Mixed).ToString());
+        Assert.Equal(off.AgentInternal.Allocated, on.AgentInternal.Allocated);
+        Assert.Equal(off.AgentInternal.FuelRemaining, on.AgentInternal.FuelRemaining);
+        Assert.Equal(off.RecordLog.ToArray(), on.RecordLog.ToArray());
+    }
+}
