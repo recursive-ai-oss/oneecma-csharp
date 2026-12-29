@@ -9,6 +9,7 @@ internal static class Passes
         RemoveTrivialPhis(graph);
         InferTypes(graph);
         RemoveProvenTypeGuards(graph);
+        RemoveProvenInitialized(graph);
         SpecializeNumbers(graph);
         SetEffects(graph);
         RemoveRedundantGuards(graph);
@@ -102,6 +103,8 @@ internal static class Passes
                     {
                         s.Args[i] = Resolve(replaced, s.Args[i]);
                     }
+
+                    s.Env = s.Env is { } env ? Resolve(replaced, env) : null;
                 }
 
                 if (contexts.Add(n.Context))
@@ -161,7 +164,7 @@ internal static class Passes
     /// <summary>The types an operator, a phi or a guard can give, from those of its inputs: the least solution, so that loops keep what they keep.</summary>
     internal static void InferTypes(Graph graph)
     {
-        Node[] derived = [.. All(graph).Where(n => n.Op is IrOp.Phi or IrOp.Operator or IrOp.GuardType or IrOp.GuardShape or IrOp.GuardBuiltin)];
+        Node[] derived = [.. All(graph).Where(n => n.Op is IrOp.Phi or IrOp.Operator or IrOp.GuardType or IrOp.GuardInitialized or IrOp.GuardShape or IrOp.GuardBuiltin)];
         foreach (Node n in derived)
         {
             n.Type = TypeSet.None;
@@ -177,6 +180,7 @@ internal static class Passes
                 {
                     IrOp.Phi => n.Inputs.Aggregate(TypeSet.None, (t, i) => t | i.Type),
                     IrOp.GuardType => n.Inputs[0].Type & (TypeSet)n.Imm,
+                    IrOp.GuardInitialized => n.Inputs[0].Type,
                     IrOp.GuardShape => n.Inputs[0].Type & TypeSet.AnyObject,
                     IrOp.GuardBuiltin => TypeSet.Function,
                     _ => Result(n),
@@ -197,6 +201,27 @@ internal static class Passes
     internal static void RemoveProvenTypeGuards(Graph graph) =>
         Apply(graph, All(graph).Where(n => n.Op == IrOp.GuardType && (n.Inputs[0].Type & ~(TypeSet)n.Imm) == 0).ToDictionary(n => n, n => n.Inputs[0]));
 
+    /// <summary>Drops initialization tests of values that no uninitialized binding can have reached.</summary>
+    internal static void RemoveProvenInitialized(Graph graph)
+    {
+        var maybe = new HashSet<Node>(All(graph).Where(n => n.Op == IrOp.Constant && n.Value.IsTdz));
+        bool changed = maybe.Count > 0;
+        while (changed)
+        {
+            changed = false;
+            foreach (Node phi in graph.Blocks.SelectMany(b => b.Phis))
+            {
+                changed |= phi.Inputs.Exists(maybe.Contains) && maybe.Add(phi);
+            }
+        }
+
+        // A slot read for a checked store holds what the binding holds, which may be nothing yet. A test of a tested value stays:
+        // the pass over repeated guards takes it.
+        Apply(graph, All(graph).Where(n => n.Op == IrOp.GuardInitialized && !maybe.Contains(n.Inputs[0])
+                && n.Inputs[0].Op is not (IrOp.LoadSlot or IrOp.GuardInitialized))
+            .ToDictionary(n => n, n => n.Inputs[0]));
+    }
+
     private static TypeSet Result(Node n)
     {
         TypeSet a = n.Inputs[0].Type;
@@ -211,6 +236,7 @@ internal static class Passes
         {
             Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe or Op.Lt or Op.Le or Op.Gt or Op.Ge or Op.Not or Op.JmpIfStrictEq => TypeSet.Boolean,
             Op.Typeof => TypeSet.String,
+            Op.In or Op.DeleteProp or Op.DeleteElem => TypeSet.Boolean,
             Op.Plus or Op.UShr => TypeSet.Number,
             Op.Add => numbers ? TypeSet.Number : Numeric | TypeSet.String,
             _ => numbers ? TypeSet.Number : Numeric,
@@ -275,14 +301,16 @@ internal static class Passes
                 IrOp.LoadSlot or IrOp.LoadField => Effects.ReadsMemory,
                 IrOp.LoadSlotChecked => Effects.ReadsMemory | Effects.CanThrow,
                 IrOp.StoreSlot or IrOp.StoreField => Effects.WritesMemory,
-                IrOp.NewObject or IrOp.NewArray or IrOp.Fuel or IrOp.Alloc or IrOp.EnterInline => Effects.CanThrow,
-                IrOp.GetProp or IrOp.SetProp or IrOp.GetElem or IrOp.SetElem or IrOp.LoadGlobal
+                IrOp.NewObject or IrOp.NewArray or IrOp.PushScope or IrOp.CopyScope or IrOp.MakeClosure or IrOp.Fuel or IrOp.Alloc or IrOp.EnterInline => Effects.CanThrow,
+                IrOp.GetProp or IrOp.SetProp or IrOp.GetElem or IrOp.SetElem or IrOp.LoadGlobal or IrOp.StoreGlobal
                     or IrOp.Call or IrOp.Construct => Effects.CallsOut | Effects.CanThrow | Effects.ReadsMemory | Effects.WritesMemory,
                 // These fill a literal that nothing else has seen yet: no fact about any other object changes.
                 IrOp.ArrayPush or IrOp.DefineField => Effects.WritesMemory | Effects.CanThrow,
                 IrOp.CallBuiltin => Of((NativeFunction)n.Value.Ref!),
                 // An operator on an object may call its conversion methods; on primitives it can still throw (BigInt, Symbol) or bill.
                 IrOp.Operator => n.BytecodeOp is Op.Not or Op.Typeof ? Effects.None
+                    // These reach a proxy's traps, and a delete changes a shape.
+                    : n.BytecodeOp is Op.In or Op.DeleteProp or Op.DeleteElem ? Effects.CallsOut | Effects.CanThrow | Effects.WritesMemory
                     : n.Inputs.All(i => (i.Type & ~Primitive) == 0) || n.BytecodeOp is Op.StrictEq or Op.StrictNe or Op.JmpIfStrictEq ? Effects.CanThrow
                     : Effects.CallsOut | Effects.CanThrow,
                 _ => Effects.None,
@@ -296,7 +324,7 @@ internal static class Passes
 
     // ---- redundant guards ----
 
-    private static bool IsGuard(IrOp op) => op is IrOp.GuardType or IrOp.GuardShape or IrOp.GuardHolder or IrOp.GuardCallee or IrOp.GuardBuiltin or IrOp.GuardStress;
+    private static bool IsGuard(IrOp op) => op is IrOp.GuardType or IrOp.GuardInitialized or IrOp.GuardShape or IrOp.GuardHolder or IrOp.GuardCallee or IrOp.GuardBuiltin or IrOp.GuardStress;
 
     /// <summary>What a passed guard says, about the value under any guards on it. Object is the holder for <see cref="IrOp.GuardHolder"/>.</summary>
     private readonly record struct Fact(IrOp Kind, object Subject, object Expected, int Imm);
@@ -314,13 +342,14 @@ internal static class Passes
             IrOp.GuardType => new Fact(g.Op, value!, g.Imm, 0),
             IrOp.GuardShape => new Fact(g.Op, value!, string.Join(',', g.Shapes!.Select(s => s.Id)), g.Imm),
             IrOp.GuardHolder => new Fact(g.Op, g.Value.Ref!, g.Shapes![0], 0),
+            IrOp.GuardInitialized => new Fact(g.Op, value!, g.Op, 0),
             IrOp.GuardCallee => new Fact(g.Op, value!, g.Target!, 0),
             _ => new Fact(g.Op, value!, g.Value.Ref!, 0),
         };
     }
 
     // A value keeps its type and identity; what an object holds lasts until something runs that could change it.
-    private static bool Lasting(Fact f) => f.Kind is IrOp.GuardType or IrOp.GuardCallee or IrOp.GuardBuiltin;
+    private static bool Lasting(Fact f) => f.Kind is IrOp.GuardType or IrOp.GuardInitialized or IrOp.GuardCallee or IrOp.GuardBuiltin;
 
     /// <summary>
     /// Forward over the blocks to a fixed point: a fact holds at a point when every way there passed its guard and nothing since could
@@ -467,6 +496,11 @@ internal static class Passes
                 foreach (Node v in s.Args)
                 {
                     Keep(v);
+                }
+
+                if (s.Env is { } env)
+                {
+                    Keep(env);
                 }
             }
         }

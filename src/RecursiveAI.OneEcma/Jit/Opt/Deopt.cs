@@ -11,8 +11,11 @@ namespace RecursiveAI.OneEcma.Jit.Opt;
 // undefined for a null entry) and calls  Vm.Jit.Deoptimize(Agent, OptData, int point, JsValue[] values),  then returns Vm.Jit.Exit().
 
 /// <summary>What the interpreter needs to go on: one function's state before an instruction, and its inlined callers'.</summary>
-internal sealed class FrameState(InlineContext context, int pc, Node?[] locals, Node[] stack, Node[] args, FrameState? caller)
+internal sealed class FrameState(InlineContext context, int pc, Node?[] locals, Node[] stack, Node[] args, FrameState? caller, Node? env = null)
 {
+    /// <summary>The environment, of a function that makes scopes; null for one whose environment is the one it was made in.</summary>
+    internal Node? Env = env;
+
     internal readonly InlineContext Context = context;
 
     /// <summary>
@@ -31,7 +34,8 @@ internal sealed class FrameState(InlineContext context, int pc, Node?[] locals, 
 
     internal readonly FrameState? Caller = caller;
 
-    /// <summary>The values to store, outermost function first: of each its locals, then its stack, then its arguments.</summary>
+    /// <summary>The values to store, outermost function first: of each its locals, then its stack, then its arguments, then its environment if it has one
+    /// of its own (a <see cref="Rep.Env"/> node: stored with <c>Vm.Jit.EnvValue</c>).</summary>
     internal IEnumerable<Node?> Values()
     {
         if (Caller is not null)
@@ -56,6 +60,11 @@ internal sealed class FrameState(InlineContext context, int pc, Node?[] locals, 
         {
             yield return n;
         }
+
+        if (Env is not null)
+        {
+            yield return Env;
+        }
     }
 }
 
@@ -74,7 +83,7 @@ internal enum DeoptReason : byte
 }
 
 /// <summary>The layout of one function's share of a deoptimization's values.</summary>
-internal readonly record struct DeoptFrame(FunctionCode Code, int Pc, int Locals, int Stack, int Args);
+internal readonly record struct DeoptFrame(FunctionCode Code, int Pc, int Locals, int Stack, int Args, bool Env = false);
 
 /// <summary>One place optimized code can leave from.</summary>
 internal sealed class DeoptPoint(DeoptReason reason, DeoptFrame[] frames)
@@ -92,7 +101,7 @@ internal sealed class DeoptPoint(DeoptReason reason, DeoptFrame[] frames)
         var frames = new List<DeoptFrame>();
         for (FrameState? s = state; s is not null; s = s.Caller)
         {
-            frames.Add(new DeoptFrame(s.Context.Code, s.Pc, s.Locals.Length, s.Stack.Length, s.Args.Length));
+            frames.Add(new DeoptFrame(s.Context.Code, s.Pc, s.Locals.Length, s.Stack.Length, s.Args.Length, s.Env is not null));
         }
 
         frames.Reverse();

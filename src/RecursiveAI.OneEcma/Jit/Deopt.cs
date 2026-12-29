@@ -61,6 +61,10 @@ namespace RecursiveAI.OneEcma
     {
         internal static partial class Jit
         {
+            /// <summary>An environment among the values handed to <see cref="Deoptimize"/>.</summary>
+            [MethodImpl(Inline)]
+            internal static JsValue EnvValue(Env env) => new(env);
+
             [MethodImpl(Inline)]
             internal static bool DeoptNow(Agent ag) => ag.TakeDeopt();
 
@@ -140,6 +144,11 @@ namespace RecursiveAI.OneEcma
                     next += d.Stack;
                     values.AsSpan(next, d.Args).CopyTo(FreeArgs(f, d.Args));
                     next += d.Args;
+                    if (d.Env)
+                    {
+                        f.Env = (Env)values[next++].Ref!;
+                    }
+
                     if (inner is null)
                     {
                         outer = f;
