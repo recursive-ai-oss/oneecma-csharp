@@ -18,8 +18,6 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
 {
     private static long s_optimized;
 
-    /// <summary>The code generator of the optimizing tier; null in a build that has none, which leaves its tiers out.</summary>
-    private static IBackend? NewBackend() => null;
     /// <summary>The reference every other tier is compared with.</summary>
     public static Tier Interpreter { get; } = new("interp", 0);
 
@@ -33,14 +31,11 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
         new("jit1", 1, 1),
         new("jit", 3, 4),
         new("jit-wrong", 3, 4, GuessWrong: true),
-        .. NewBackend() is null ? Array.Empty<Tier>() :
-        [
-            // As early as can be, so nearly nothing has been seen; then with something to go on; then leaving all the time.
-            new("opt", 1, 1, OptimizeAfter: 2),
-            new("opt-warm", 3, 4, OptimizeAfter: 8),
-            new("opt-leave", 3, 4, OptimizeAfter: 8, FailEvery: 1),
-            new("opt-leave-some", 3, 4, OptimizeAfter: 8, FailEvery: 13),
-        ],
+        // As early as can be, so nearly nothing has been seen; then with something to go on; then leaving all the time.
+        new("opt", 1, 1, OptimizeAfter: 2),
+        new("opt-warm", 3, 4, OptimizeAfter: 8),
+        new("opt-leave", 3, 4, OptimizeAfter: 8, FailEvery: 1),
+        new("opt-leave-some", 3, 4, OptimizeAfter: 8, FailEvery: 13),
     ];
 
     /// <summary>How many methods the optimizing tier has made.</summary>
@@ -59,7 +54,7 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
 
         // The engine reads this from the thread that creates it.
         OptSettings.ForThisThread = OptimizeAfter == 0 ? null
-            : new OptSettings { Threshold = OptimizeAfter, StressEvery = FailEvery, Backend = new Counting(NewBackend()!) };
+            : new OptSettings { Threshold = OptimizeAfter, StressEvery = FailEvery, Backend = new Counting(new Backend()) };
     }
 
     /// <summary>
@@ -128,7 +123,7 @@ public static class TierRun
     /// Evaluates <paramref name="source"/> and then, <paramref name="iterations"/> times, its <c>__run()</c> (which returns a
     /// string, or <c>"async"</c> and leaves the string in <c>__out</c>). The result is the whole observation.
     /// </summary>
-    public static string Script(string source, Tier tier, EngineLimits? limits = null, int iterations = 0, Action<ScriptEngineOptions>? setUp = null)
+    public static string Script(string source, Tier tier, EngineLimits? limits = null, int iterations = 0, Action<ScriptEngineOptions>? setUp = null, Action<ScriptEngine>? started = null)
     {
         ArgumentNullException.ThrowIfNull(tier);
         var host = new SteadyHost();
@@ -142,6 +137,7 @@ public static class TierRun
         {
             engine = new ScriptEngine(options);
             ScriptEngine e1 = engine;
+            started?.Invoke(e1);
             engine.DefineGlobalFunction("print", 1, (_, a) =>
             {
                 host.Print(a.Length > 0 ? e1.ToDisplayString(a[0]) : "");
