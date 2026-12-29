@@ -93,7 +93,8 @@ public class OptimizerGraphTests
     {
         Graph graph = Build("function f(o) { var x = o.a; o.a = x; return x; } f({ a: 1 }); f({ a: 2 }); [f]");
 
-        Assert.Contains(graph.Blocks.SelectMany(b => b.Nodes), n => n.Op == IrOp.GuardShape && n.Imm == 1);
+        // The read's guard does not stand in for the write's, which also asks whether the object takes writes directly.
+        Assert.Equal([0, 1], graph.Blocks.SelectMany(b => b.Nodes).Where(n => n.Op == IrOp.GuardShape).Select(n => n.Imm).Order());
         Assert.Equal(1, Count(graph, IrOp.StoreField));
     }
 
