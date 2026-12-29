@@ -3109,7 +3109,12 @@ internal sealed partial class Translator
         }
 
         Ready(s, 2);
-        SiteOf(pc);
+        if (op != Op.UShr)
+        {
+            // Its result is always a number, so its helper records nothing and takes no site.
+            SiteOf(pc);
+        }
+
         if (op == Op.Add)
         {
             _il.Emit(OpCodes.Ldarg_1);
