@@ -8,6 +8,8 @@ public class OptimizedRunTests
     public static TheoryData<string> Scripts =>
     [
         "function f(a, b) { return a + b * 2 - a / b % 3 } var t = []; for (var i = 1; i < 60; i++) t.push(f(i, i + 1)); t.push(f('a', 2)); t.join()",
+        // Each binary and unary operator, on numbers and then on what is not one.
+        "function f(a, b) { var c = a; c++; var d = b; d--; return [a - b, a * b, a / b, a % b, a ** b, a & b, a | b, a ^ b, a << b, a >> b, a >>> b, -a, +a, ~a, c, d, typeof a, a < b, a <= b, a > b, a >= b, a == b, a != b, a === b, a !== b].join() } var t = []; for (var i = 1; i < 40; i++) t.push(f(-i, i + 1)); t.push(f('7', 2), f(null, {}), f({ valueOf() { return 5 } }, '3')); t.join()",
         "function add(a, b) { return a + b } function f(n) { var s = 0; for (var i = 0; i < n; i++) s = add(s, i); return s } var t = []; for (var i = 0; i < 40; i++) t.push(f(20)); t.push(f('5')); t.join()",
         "function V(x, y) { this.x = x; this.y = y } V.prototype.len = function () { return this.x * this.x + this.y * this.y }; function f(v) { return v.len() } var t = 0; for (var i = 0; i < 60; i++) t += f(new V(i, 1)); t += f({ x: 1, y: 2, len: V.prototype.len }); V.prototype.len = function () { return -1 }; t += f(new V(1, 1)); t",
         "function f(o) { o.n = o.n + 1; return o.n } var a = { n: 0 }, b = { m: 1, n: 100 }, t = []; for (var i = 0; i < 40; i++) t.push(f(a)); t.push(f(b), f(a)); t.join()",

@@ -1059,7 +1059,7 @@ internal sealed class Backend : IBackend
                     PushAll(node);
                     Call(nameof(Vm.Jit.Add));
                     break;
-                case global::RecursiveAI.OneEcma.Op.Sub or global::RecursiveAI.OneEcma.Op.Mul or global::RecursiveAI.OneEcma.Op.Div or global::RecursiveAI.OneEcma.Op.Mod or global::RecursiveAI.OneEcma.Op.BitAnd or global::RecursiveAI.OneEcma.Op.BitOr or global::RecursiveAI.OneEcma.Op.BitXor or global::RecursiveAI.OneEcma.Op.Shl or global::RecursiveAI.OneEcma.Op.Shr:
+                case global::RecursiveAI.OneEcma.Op.Sub or global::RecursiveAI.OneEcma.Op.Mul or global::RecursiveAI.OneEcma.Op.Div or global::RecursiveAI.OneEcma.Op.Mod or global::RecursiveAI.OneEcma.Op.BitAnd or global::RecursiveAI.OneEcma.Op.BitOr or global::RecursiveAI.OneEcma.Op.BitXor or global::RecursiveAI.OneEcma.Op.Shl or global::RecursiveAI.OneEcma.Op.Shr or global::RecursiveAI.OneEcma.Op.UShr:
                     Site(node);
                     PushAll(node);
                     Call(node.BytecodeOp.ToString());
@@ -1070,7 +1070,7 @@ internal sealed class Backend : IBackend
                     Call(node.BytecodeOp.ToString());
                     made = Rep.Bit;
                     break;
-                case global::RecursiveAI.OneEcma.Op.UShr or global::RecursiveAI.OneEcma.Op.Neg or global::RecursiveAI.OneEcma.Op.ToNumeric or global::RecursiveAI.OneEcma.Op.Inc or global::RecursiveAI.OneEcma.Op.Dec or global::RecursiveAI.OneEcma.Op.Typeof or global::RecursiveAI.OneEcma.Op.BitNot or global::RecursiveAI.OneEcma.Op.In:
+                case global::RecursiveAI.OneEcma.Op.Neg or global::RecursiveAI.OneEcma.Op.ToNumeric or global::RecursiveAI.OneEcma.Op.Inc or global::RecursiveAI.OneEcma.Op.Dec or global::RecursiveAI.OneEcma.Op.Typeof or global::RecursiveAI.OneEcma.Op.BitNot or global::RecursiveAI.OneEcma.Op.In:
                     PushAll(node);
                     Call(node.BytecodeOp.ToString());
                     break;
