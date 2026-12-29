@@ -1059,6 +1059,13 @@ internal sealed class Backend : IBackend
                     Push(node.Inputs[0], Rep.Tagged);
                     _il.Emit(OpCodes.Ret);
                     break;
+                case IrOp.OuterThis:
+                    Position(node);
+                    _low.Reference(Held(node.Inputs[0]));
+                    _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
+                    Call(nameof(Vm.Jit.FreeOuterThis));
+                    Set(node, Rep.Tagged);
+                    break;
                 case IrOp.ForInStart or IrOp.ForInNext:
                     Position(node);
                     _il.Emit(OpCodes.Ldarg_1);

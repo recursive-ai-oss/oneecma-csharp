@@ -205,6 +205,9 @@ internal enum IrOp : byte
     /// <summary>Returns input 0 from the root; input 1, when there, is its environment (FreeLeaveScopes).</summary>
     Return,
 
+    /// <summary><c>this</c> of the arrow function input 0, which is its maker's; throws while that has none yet.</summary>
+    OuterThis,
+
     /// <summary>The walk a <c>for-in</c> over input 0 goes on with: the interpreter's own, so a way out inside the loop has nothing to make.</summary>
     ForInStart,
 
