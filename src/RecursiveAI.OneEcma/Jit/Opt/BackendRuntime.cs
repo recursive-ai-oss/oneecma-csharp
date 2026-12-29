@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using RecursiveAI.OneEcma.Jit.Opt;
 
 namespace RecursiveAI.OneEcma;
 
@@ -27,6 +28,45 @@ internal static partial class Vm
 
         /// <summary>The same for a method whose native frame is large.</summary>
         internal static bool OptimizedRoomLarge(Agent ag, ScriptFunction fn, int frame) => ag.HasHostRoom(Math.Max(frame, Agent.CompiledMargin(fn.Code)));
+
+        // Ways out of optimized code. Not inlined: they are cold, and compiled into the method they would take of what the JIT has for it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitDeoptimized(Agent ag, OptData data, int point, JsValue[] values)
+        {
+            Deoptimize(ag, data, point, values);
+            return Exit();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitAtCall(Agent ag, OptData data, int point, JsValue[] values)
+        {
+            LeaveAtCall(ag, data, point, values);
+            return Exit();
+        }
+
+        /// <summary>The same for a method that pools the values of its states: <see cref="OptData.ExitValues"/> picks this point's.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitDeoptimizedPooled(Agent ag, OptData data, int point, JsValue[] pooled) =>
+            ExitDeoptimized(ag, data, point, ValuesOfPoint(data, point, pooled));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitAtCallPooled(Agent ag, OptData data, int point, JsValue[] pooled) =>
+            ExitAtCall(ag, data, point, ValuesOfPoint(data, point, pooled));
+
+        private static JsValue[] ValuesOfPoint(OptData data, int point, JsValue[] pooled)
+        {
+            int[] map = data.ExitValues![point];
+            var values = new JsValue[map.Length];
+            for (int i = 0; i < map.Length; i++)
+            {
+                if (map[i] >= 0)
+                {
+                    values[i] = pooled[map[i]];
+                }
+            }
+
+            return values;
+        }
 
         /// <summary>Whether a stress run's guard fails now: every <c>StressEvery</c>-th time.</summary>
         internal static bool StressFails(Agent ag)

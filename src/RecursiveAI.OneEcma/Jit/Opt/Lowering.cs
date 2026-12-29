@@ -6,8 +6,7 @@ namespace RecursiveAI.OneEcma.Jit.Opt;
 /// <summary>
 /// The IL of the small operations optimized code is made of. Every guard branches to a label the caller gives, with nothing left on the
 /// IL stack and nothing the script can observe done, so that the code there can give up the optimized method at that point.
-/// A value is read and written field by field (<c>ldloca</c> feeds only a field access): a slot just written is written in two halves,
-/// and reading it back as one 16-byte value stalls the processor, and the JIT keeps two fields in registers.
+/// A value in a local is read field by field (<c>ldloca</c> feeds only a field access), so that the JIT keeps the two fields in registers.
 /// </summary>
 internal sealed class Lowering(IlCode il)
 {
@@ -15,13 +14,9 @@ internal sealed class Lowering(IlCode il)
 
     private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
     private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
+    private static readonly FieldInfo ObjectSlots = typeof(JsObject).GetField("Slots", Members)!;
     private static readonly MethodInfo SlotOf = typeof(Vm.Jit).GetMethod("SlotOf", Members)!;
     private static readonly MethodInfo DoubleOfBits = typeof(BitConverter).GetMethod(nameof(BitConverter.Int64BitsToDouble))!;
-
-    private Var? _bits;
-    private Var? _reference;
-
-    private Var Bits => _bits ??= il.DeclareLocal(typeof(ulong));
 
     /// <summary>The <c>Ref</c> field of the value in a local, on the IL stack.</summary>
     internal void Reference(Var value)
@@ -57,19 +52,11 @@ internal sealed class Lowering(IlCode il)
     /// <summary><paramref name="to"/> = slot <paramref name="slot"/> of a guarded object. The array access stays bounds-checked.</summary>
     internal void LoadSlot(Var obj, int slot, Var to)
     {
-        SlotAddress(obj, slot);
-        il.Emit(OpCodes.Dup);
-        il.Emit(OpCodes.Ldfld, ValueRef);
-        _reference ??= il.DeclareLocal(typeof(object));
-        il.Emit(OpCodes.Stloc, _reference);
-        il.Emit(OpCodes.Ldfld, ValueBits);
-        il.Emit(OpCodes.Stloc, Bits);
-        il.Emit(OpCodes.Ldloca, to);
-        il.Emit(OpCodes.Ldloc, _reference);
-        il.Emit(OpCodes.Stfld, ValueRef);
-        il.Emit(OpCodes.Ldloca, to);
-        il.Emit(OpCodes.Ldloc, Bits);
-        il.Emit(OpCodes.Stfld, ValueBits);
+        il.Emit(OpCodes.Ldloc, obj);
+        il.Emit(OpCodes.Ldfld, ObjectSlots);
+        il.Emit(OpCodes.Ldc_I4, slot);
+        il.Emit(OpCodes.Ldelem, typeof(JsValue));
+        il.Emit(OpCodes.Stloc, to);
     }
 
     /// <summary>The address of a slot of a guarded object, for a by-reference write.</summary>

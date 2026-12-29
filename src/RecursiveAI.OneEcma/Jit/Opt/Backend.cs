@@ -20,7 +20,14 @@ internal sealed class Backend : IBackend
     // what was compiled for the last one. A null method is one the JIT would not optimize.
     private const int Capacity = 1024;
 
+
     private static readonly ConcurrentDictionary<IlCode, Lazy<DynamicMethod?>> Methods = new();
+
+    /// <summary>
+    /// Values stored by all exits of a method together, past which they are pooled (<c>Emission.Pooled</c>): about a third of what the
+    /// JIT takes in one method. Tests lower it.
+    /// </summary>
+    internal int PooledOver = 2000;
 
     /// <summary>Methods assembled by the process so far.</summary>
     internal static int Assembled;
@@ -44,7 +51,7 @@ internal sealed class Backend : IBackend
         IlCode written;
         try
         {
-            written = new Emission(graph, data).Write();
+            written = new Emission(graph, data, PooledOver).Write();
         }
         catch (Unsupported e)
         {
@@ -125,6 +132,12 @@ internal sealed class Backend : IBackend
         private static readonly MethodInfo AlarmRung = typeof(Alarm).GetProperty("Rung", Members)!.GetMethod!;
         private static readonly MethodInfo SlowWrite = typeof(JsObject).GetProperty("SlowWrite", Members)!.GetMethod!;
         private static readonly MethodInfo Alloc = typeof(Agent).GetMethod("Alloc", Members)!;
+        private static readonly FieldInfo EnvSlots = typeof(Env).GetField("Slots", Members)!;
+        private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
+        private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
+        private static readonly FieldInfo ExitMarker = typeof(Vm.Jit).GetField("ExitMarker", Members)!;
+        private static readonly MethodInfo BitsOfDouble = typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits))!;
+        private static readonly MethodInfo ToBooleanOf = typeof(Ops).GetMethod("ToBoolean", Members, [typeof(JsValue)])!;
         private static readonly MethodInfo CopyValue = typeof(JsValue).GetMethod("Copy", Members)!;
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MethodInfo> Helpers = new();
@@ -136,6 +149,14 @@ internal sealed class Backend : IBackend
         private readonly Lowering _low;
 
         private readonly Var?[] _values;
+        private readonly LocalPlan _plan;
+        private readonly int _pooledOver;
+
+        // Locals the method has one of for each use and number: what several values share, and what one instruction needs for a moment.
+        private readonly Dictionary<(Type Type, int Number), Var> _shared = [];
+        private readonly Dictionary<(Type Type, int Number), Var> _typed = [];
+        private readonly Dictionary<(Type Type, string Use), Var> _scratch = [];
+        private readonly Dictionary<ulong, Var> _plain = [];
         private readonly Dictionary<Block, Target> _labels = [];
         private readonly Dictionary<InlineContext, Var> _acts = [];
         private readonly Dictionary<InlineContext, Var> _codes = [];
@@ -152,8 +173,9 @@ internal sealed class Backend : IBackend
 
         private Block _block = null!;
 
-        internal Emission(Graph graph, OptData data)
+        internal Emission(Graph graph, OptData data, int pooledOver)
         {
+            _pooledOver = pooledOver;
             _graph = graph;
             _data = data;
             _arity = Array.IndexOf(Vm.Jit.FreeTypes, data.Baseline.GetType());
@@ -165,6 +187,7 @@ internal sealed class Backend : IBackend
             _il = new IlCode(_arity);
             _low = new Lowering(_il);
             _values = new Var?[graph.NodeCount];
+            _plan = LocalPlan.Of(graph, Resolve, InLocal);
         }
 
         internal IlCode Write()
@@ -177,6 +200,7 @@ internal sealed class Backend : IBackend
 
             Target noRoom = _il.DefineLabel();
             Prologue(noRoom);
+            PlainConstants();
 
             // With handlers, all of the method after its prologue is in one try block: where it was is read from the root's record.
             bool catches = _graph.Blocks.Any(b => b.Nodes.Any(n => n.Op == IrOp.CatchPoint));
@@ -200,10 +224,7 @@ internal sealed class Backend : IBackend
             }
 
             // The exits made so far are inside the try block with what jumps to them.
-            foreach ((Target label, int point, FrameState state, bool atCall) in _exits)
-            {
-                Exit(label, point, state, atCall);
-            }
+            Exits();
 
             if (catches)
             {
@@ -333,22 +354,134 @@ internal sealed class Backend : IBackend
 
         private Target Bail(DeoptReason reason, Node node) => Bail(reason, node.State);
 
-        private void Exit(Target label, int point, FrameState state, bool atCall)
+        // Most of a large method is this: every exit stores the values of its state. Neighbouring guards mostly have the same values, and
+        // those share the code.
+        private void Exits()
         {
-            _il.MarkLabel(label);
-            Values(point, state);
-            Call(atCall ? nameof(Vm.Jit.LeaveAtCall) : nameof(Vm.Jit.Deoptimize));
-            Call(nameof(Vm.Jit.Exit));
-            _il.Emit(OpCodes.Ret);
+            var groups = new List<(Node?[] Values, bool AtCall, List<(Target Label, int Point, FrameState State)> Ways)>();
+            var found = new Dictionary<(bool, string), int>();
+            foreach ((Target label, int point, FrameState state, bool atCall) in _exits)
+            {
+                Node?[] values = [.. state.Values()];
+                var key = (atCall, string.Join(',', values.Select(v => v is null ? -1 : Resolve(v).Id)));
+                if (!found.TryGetValue(key, out int group))
+                {
+                    found[key] = group = groups.Count;
+                    groups.Add((values, atCall, []));
+                }
+
+                groups[group].Ways.Add((label, point, state));
+            }
+
+            if (groups.Sum(g => g.Values.Length) > _pooledOver)
+            {
+                Pooled();
+                return;
+            }
+
+            foreach ((_, bool atCall, var ways) in groups)
+            {
+                Var? point = ways.Count > 1 ? Scratch(typeof(int), "point") : null;
+                Target shared = point is null ? default : _il.DefineLabel();
+                foreach ((Target label, int index, FrameState state) in ways)
+                {
+                    _il.MarkLabel(label);
+                    if (point is null)
+                    {
+                        _il.Emit(OpCodes.Ldarg_1);
+                        _il.Emit(OpCodes.Ldarg_0);
+                        _il.Emit(OpCodes.Ldc_I4, index);
+                        Values(state);
+                    }
+                    else
+                    {
+                        _il.Emit(OpCodes.Ldc_I4, index);
+                        _il.Emit(OpCodes.Stloc, point);
+                        _il.Emit(OpCodes.Br, shared);
+                    }
+                }
+
+                if (point is not null)
+                {
+                    _il.MarkLabel(shared);
+                    _il.Emit(OpCodes.Ldarg_1);
+                    _il.Emit(OpCodes.Ldarg_0);
+                    _il.Emit(OpCodes.Ldloc, point);
+                    Values(ways[0].State);
+                }
+
+                Call(atCall ? nameof(Vm.Jit.ExitAtCall) : nameof(Vm.Jit.ExitDeoptimized));
+                _il.Emit(OpCodes.Ret);
+            }
         }
 
-        // The first arguments of a way out: the agent, the data, the point and the values of its state.
-        private void Values(int point, FrameState state)
+        // A store for each value of each state is more than the JIT optimizes in one method. Past that, every exit goes through one
+        // place that stores each value once, whichever states it is in, and the data says which of them make up a state. It keeps
+        // every value alive at every guard, which costs registers, so small methods are not done this way.
+        private void Pooled()
+        {
+            var sources = new Dictionary<(Rep Rep, int Number), int>();
+            var pooled = new List<Node>();
+            var maps = new int[_points.Count][];
+            foreach (bool atCall in (bool[])[false, true])
+            {
+                var exits = _exits.Where(e => e.AtCall == atCall).ToList();
+                if (exits.Count == 0)
+                {
+                    continue;
+                }
+
+                Target shared = _il.DefineLabel();
+                Var point = Scratch(typeof(int), "point");
+                foreach ((Target label, int index, FrameState state, _) in exits)
+                {
+                    maps[index] = [.. state.Values().Select(v => v is null ? -1 : Source(Resolve(v)))];
+                    _il.MarkLabel(label);
+                    _il.Emit(OpCodes.Ldc_I4, index);
+                    _il.Emit(OpCodes.Stloc, point);
+                    _il.Emit(OpCodes.Br, shared);
+                }
+
+                _il.MarkLabel(shared);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldloc, point);
+
+                // The second place has the sources of the first too: simpler than a numbering for each, and no longer.
+                int[] wanted = [.. exits.SelectMany(e => maps[e.Point]).Where(i => i >= 0).Distinct().Order()];
+                _il.Emit(OpCodes.Ldc_I4, pooled.Count);
+                _il.Emit(OpCodes.Newarr, typeof(JsValue));
+                foreach (int i in wanted)
+                {
+                    _il.Emit(OpCodes.Dup);
+                    _il.Emit(OpCodes.Ldc_I4, i);
+                    PushCold(pooled[i]);
+                    _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                }
+
+                Call(atCall ? nameof(Vm.Jit.ExitAtCallPooled) : nameof(Vm.Jit.ExitDeoptimizedPooled));
+                _il.Emit(OpCodes.Ret);
+            }
+
+            _data.ExitValues = maps;
+
+            int Source(Node value)
+            {
+                (Rep, int) key = InLocal(value) ? (value.Rep, _plan[value]) : (Rep.None, value.Id);
+                if (!sources.TryGetValue(key, out int index))
+                {
+                    sources[key] = index = pooled.Count;
+                    pooled.Add(value);
+                }
+
+                return index;
+            }
+        }
+
+        // The values of a state, in an array on the IL stack.
+        private void Values(FrameState state)
         {
             Node?[] values = [.. state.Values()];
-            _il.Emit(OpCodes.Ldarg_1);
-            _il.Emit(OpCodes.Ldarg_0);
-            _il.Emit(OpCodes.Ldc_I4, point);
             _il.Emit(OpCodes.Ldc_I4, values.Length);
             _il.Emit(OpCodes.Newarr, typeof(JsValue));
             for (int i = 0; i < values.Length; i++)
@@ -357,10 +490,23 @@ internal sealed class Backend : IBackend
                 {
                     _il.Emit(OpCodes.Dup);
                     _il.Emit(OpCodes.Ldc_I4, i);
-                    Push(value, Rep.Tagged);
+                    PushCold(value);
                     _il.Emit(OpCodes.Stelem, typeof(JsValue));
                 }
             }
+        }
+
+        private void PushCold(Node value)
+        {
+            value = Resolve(value);
+            if (value.Rep is Rep.Tagged or Rep.None)
+            {
+                Push(value, Rep.Tagged);
+                return;
+            }
+
+            Push(value, value.Rep);
+            Call(value.Rep switch { Rep.Float64 => nameof(Vm.Jit.Box), Rep.Env => nameof(Vm.Jit.EnvValue), _ => nameof(Vm.Jit.BooleanOfBit) });
         }
 
         // Outside the try block, so that what no handler covers is thrown on with none of .NET's dispatch below it.
@@ -396,7 +542,10 @@ internal sealed class Backend : IBackend
             foreach ((Target label, int index, FrameState state) in ways)
             {
                 _il.MarkLabel(label);
-                Values(index, state);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldc_I4, index);
+                Values(state);
                 _il.Emit(OpCodes.Ldloc, thrown);
                 Call(nameof(Vm.Jit.CatchInInterpreter));
                 Call(nameof(Vm.Jit.Exit));
@@ -418,7 +567,23 @@ internal sealed class Backend : IBackend
             return node;
         }
 
-        private Var Local(Node node, Type type) => _values[node.Id] ??= _il.DeclareLocal(type);
+        /// <summary>Whether a node's value is kept in a local; the others are loaded where they are used.</summary>
+        private static bool InLocal(Node node) => node.Op is not (IrOp.Constant or IrOp.Param or IrOp.Callee or IrOp.Receiver);
+
+        private Var Local(Node node, Type type) => _values[node.Id] ??= Numbered(_shared, type, _plan[node]);
+
+        /// <summary>The local of an object value as <paramref name="type"/>: values that share a local share this one too.</summary>
+        private Var Typed(Node value, Type type)
+        {
+            value = Resolve(value);
+            return Numbered(_typed, type, InLocal(value) ? _plan[value] : -1 - value.Id);
+        }
+
+        private Var Numbered(Dictionary<(Type, int), Var> locals, Type type, int number) =>
+            locals.TryGetValue((type, number), out Var? local) ? local : locals[(type, number)] = _il.DeclareLocal(type);
+
+        /// <summary>A local for the length of one instruction's IL.</summary>
+        private Var Scratch(Type type, string use) => _scratch.TryGetValue((type, use), out Var? local) ? local : _scratch[(type, use)] = _il.DeclareLocal(type);
 
         private static Type TypeOfRep(Rep rep) => rep switch
         {
@@ -454,7 +619,7 @@ internal sealed class Backend : IBackend
                     }
                     else
                     {
-                        Call(nameof(Vm.Jit.Undefined));
+                        PushUndefined();
                     }
 
                     has = Rep.Tagged;
@@ -477,6 +642,170 @@ internal sealed class Backend : IBackend
             Convert(has, rep);
         }
 
+        // The small operations are written here rather than called: past a few hundred locals the JIT no longer compiles a helper into
+        // the method, and a large method has that many.
+
+        /// <summary>A local set on entry for each constant that needs no object, so that using one is a load.</summary>
+        private void PlainConstants()
+        {
+            foreach (Block block in _graph.Blocks)
+            {
+                foreach (Node node in block.Phis.Concat(block.Nodes))
+                {
+                    Plain(node);
+                    foreach (Node input in node.Inputs)
+                    {
+                        Plain(input);
+                    }
+
+                    foreach (Node? value in node.State?.Values() ?? [])
+                    {
+                        if (value is not null)
+                        {
+                            Plain(value);
+                        }
+                    }
+                }
+            }
+
+            void Plain(Node node)
+            {
+                node = Resolve(node);
+                if (node.Op == IrOp.Constant && node.Value.Ref is null && node.Value.Bits != 0 && !_plain.ContainsKey(node.Value.Bits))
+                {
+                    Var local = _plain[node.Value.Bits] = _il.DeclareLocal(typeof(JsValue));
+                    _il.Emit(OpCodes.Ldloca, local);
+                    _il.Emit(OpCodes.Ldc_I8, unchecked((long)node.Value.Bits));
+                    _il.Emit(OpCodes.Stfld, ValueBits);
+                }
+            }
+        }
+
+        // Undefined is a local nothing writes: the method's locals start as zeros.
+        private void PushUndefined() => _il.Emit(OpCodes.Ldloc, Scratch(typeof(JsValue), "undefined"));
+
+        /// <summary>With the reference and then nothing on the IL stack, makes the value of that reference and those bits.</summary>
+        private void PushValue(Var? reference, Var? bits)
+        {
+            Var made = Scratch(typeof(JsValue), "made");
+            _il.Emit(OpCodes.Ldloca, made);
+            if (reference is null)
+            {
+                _il.Emit(OpCodes.Ldnull);
+            }
+            else
+            {
+                _il.Emit(OpCodes.Ldloc, reference);
+            }
+
+            _il.Emit(OpCodes.Stfld, ValueRef);
+            _il.Emit(OpCodes.Ldloca, made);
+            if (bits is null)
+            {
+                _il.Emit(OpCodes.Ldc_I8, 0L);
+            }
+            else
+            {
+                _il.Emit(OpCodes.Ldloc, bits);
+            }
+
+            _il.Emit(OpCodes.Stfld, ValueBits);
+            _il.Emit(OpCodes.Ldloc, made);
+        }
+
+        /// <summary>The value on the IL stack, as the double it holds.</summary>
+        private void NumberOfValue()
+        {
+            Var value = Scratch(typeof(JsValue), "converted");
+            _il.Emit(OpCodes.Stloc, value);
+            _low.ValueBitsOf(value);
+            _low.DoubleFromBits();
+        }
+
+        /// <summary>The double on the IL stack, as a value.</summary>
+        private void ValueOfNumber()
+        {
+            Var number = Scratch(typeof(double), "number");
+            Var bits = Scratch(typeof(ulong), "bits");
+            Target nan = _il.DefineLabel();
+            Target done = _il.DefineLabel();
+            _il.Emit(OpCodes.Stloc, number);
+            _il.Emit(OpCodes.Ldloc, number);
+            _il.Emit(OpCodes.Ldloc, number);
+            _il.Emit(OpCodes.Bne_Un, nan);
+            _il.Emit(OpCodes.Ldloc, number);
+            _il.Emit(OpCodes.Call, BitsOfDouble);
+            _il.Emit(OpCodes.Ldc_I8, unchecked((long)JsValue.NumberKey));
+            _il.Emit(OpCodes.Xor);
+            _il.Emit(OpCodes.Stloc, bits);
+            PushValue(null, bits);
+            _il.Emit(OpCodes.Br, done);
+
+            // Some of the payloads a NaN can have are other kinds of value.
+            _il.MarkLabel(nan);
+            _il.Emit(OpCodes.Ldloc, number);
+            Call(nameof(Vm.Jit.Box));
+            _il.MarkLabel(done);
+        }
+
+        private void ValueOfEnv()
+        {
+            Var env = Scratch(typeof(Env), "env");
+            _il.Emit(OpCodes.Stloc, env);
+            PushValue(env, null);
+        }
+
+        private void ValueOfBit()
+        {
+            Var bits = Scratch(typeof(ulong), "bits");
+            _il.Emit(OpCodes.Conv_U8);
+            _il.Emit(OpCodes.Ldc_I8, unchecked((long)(JsValue.TrueBits - 1)));
+            _il.Emit(OpCodes.Add);
+            _il.Emit(OpCodes.Stloc, bits);
+            PushValue(null, bits);
+        }
+
+        /// <summary>The value on the IL stack, as whether it is truthy: the two booleans here, everything else by the call.</summary>
+        private void BitOfValue()
+        {
+            Var value = Scratch(typeof(JsValue), "tested");
+            Target yes = _il.DefineLabel();
+            Target no = _il.DefineLabel();
+            Target done = _il.DefineLabel();
+            _il.Emit(OpCodes.Stloc, value);
+            _low.ValueBitsOf(value);
+            _il.Emit(OpCodes.Ldc_I8, unchecked((long)JsValue.TrueBits));
+            _il.Emit(OpCodes.Beq, yes);
+            _low.ValueBitsOf(value);
+            _il.Emit(OpCodes.Ldc_I8, unchecked((long)(JsValue.TrueBits - 1)));
+            _il.Emit(OpCodes.Beq, no);
+            _il.Emit(OpCodes.Ldloc, value);
+            _il.Emit(OpCodes.Call, ToBooleanOf);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(yes);
+            _il.Emit(OpCodes.Ldc_I4, 1);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(no);
+            _il.Emit(OpCodes.Ldc_I4, 0);
+            _il.MarkLabel(done);
+        }
+
+        /// <summary>Whether the value in a local is the mark of a callee that left.</summary>
+        private void IsExitMark(Var value)
+        {
+            _low.Reference(value);
+            _il.Emit(OpCodes.Ldsfld, ExitMarker);
+            _il.Emit(OpCodes.Ceq);
+        }
+
+        /// <summary>The slot array of an environment in a node, and the slot's number, on the IL stack.</summary>
+        private void SlotOfEnv(Node env, int slot)
+        {
+            Push(env, Rep.Env);
+            _il.Emit(OpCodes.Ldfld, EnvSlots);
+            _il.Emit(OpCodes.Ldc_I4, slot);
+        }
+
         private void Convert(Rep from, Rep to)
         {
             if (from == to)
@@ -484,45 +813,44 @@ internal sealed class Backend : IBackend
                 return;
             }
 
-            Call((from, to) switch
+            switch (from, to)
             {
-                (Rep.Tagged, Rep.Float64) => nameof(Vm.Jit.Num),
-                (Rep.Float64, Rep.Tagged) => nameof(Vm.Jit.Box),
-                (Rep.Env, Rep.Tagged) => nameof(Vm.Jit.EnvValue),
-                (Rep.Bit, Rep.Tagged) => nameof(Vm.Jit.BooleanOfBit),
-                (Rep.Tagged, Rep.Bit) => nameof(Vm.Jit.Truthy),
-                (Rep.Float64, Rep.Bit) => nameof(Vm.Jit.TruthyNumber),
-                _ => throw new Unsupported("a conversion"),
-            });
+                case (Rep.Tagged, Rep.Float64):
+                    NumberOfValue();
+                    break;
+                case (Rep.Float64, Rep.Tagged):
+                    ValueOfNumber();
+                    break;
+                case (Rep.Env, Rep.Tagged):
+                    ValueOfEnv();
+                    break;
+                case (Rep.Bit, Rep.Tagged):
+                    ValueOfBit();
+                    break;
+                case (Rep.Tagged, Rep.Bit):
+                    BitOfValue();
+                    break;
+                case (Rep.Float64, Rep.Bit):
+                    Call(nameof(Vm.Jit.TruthyNumber));
+                    break;
+                default:
+                    throw new Unsupported("a conversion");
+            }
         }
 
         private void PushConstant(JsValue value)
         {
-            if (value.IsUndefined)
+            if (value.Ref is not null)
             {
-                Call(nameof(Vm.Jit.Undefined));
+                Constant(value, typeof(JsValue));
             }
-            else if (value.IsNumber)
+            else if (value.Bits == 0)
             {
-                _il.Emit(OpCodes.Ldc_R8, value.Num);
-                Call(nameof(Vm.Jit.Box));
-            }
-            else if (value.IsTdz)
-            {
-                Call(nameof(Vm.Jit.Tdz));
-            }
-            else if (value.IsNull)
-            {
-                Call(nameof(Vm.Jit.Null));
-            }
-            else if (value.IsBoolean)
-            {
-                _il.Emit(OpCodes.Ldc_I4, value.AsBoolean ? 1 : 0);
-                Call(nameof(Vm.Jit.BooleanOfBit));
+                PushUndefined();
             }
             else
             {
-                Constant(value, typeof(JsValue));
+                _il.Emit(OpCodes.Ldloc, _plain[value.Bits]);
             }
         }
 
@@ -548,12 +876,12 @@ internal sealed class Backend : IBackend
         private Var Held(Node node)
         {
             node = Resolve(node);
-            if (node.Rep == Rep.Tagged && node.Op is not (IrOp.Constant or IrOp.Param or IrOp.Callee or IrOp.Receiver))
+            if (node.Rep == Rep.Tagged && InLocal(node))
             {
                 return Local(node, typeof(JsValue));
             }
 
-            Var copy = _il.DeclareLocal(typeof(JsValue));
+            Var copy = Scratch(typeof(JsValue), "held");
             Push(node, Rep.Tagged);
             _il.Emit(OpCodes.Stloc, copy);
             return copy;
@@ -663,7 +991,7 @@ internal sealed class Backend : IBackend
                 }
             }
 
-            Var local = _il.DeclareLocal(typeof(JsObject));
+            Var local = Typed(value, typeof(JsObject));
             _low.Reference(Held(value));
             _il.Emit(OpCodes.Castclass, typeof(JsObject));
             _il.Emit(OpCodes.Stloc, local);
@@ -735,18 +1063,32 @@ internal sealed class Backend : IBackend
                     break;
                 case IrOp.LoadSlot or IrOp.LoadSlotChecked:
                     Position(node);
-                    Push(node.Inputs[0], Rep.Env);
-                    _il.Emit(OpCodes.Ldc_I4, 0);
-                    _il.Emit(OpCodes.Ldc_I4, node.Imm);
-                    Call(node.Op == IrOp.LoadSlot ? nameof(Vm.Jit.FreeLoadSlot) : nameof(Vm.Jit.FreeLoadSlotChecked));
+                    SlotOfEnv(node.Inputs[0], node.Imm);
+                    _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                    if (node.Op == IrOp.LoadSlotChecked)
+                    {
+                        // The helper only for a slot that has no value yet: it throws.
+                        Var read = Scratch(typeof(JsValue), "slot");
+                        Target initialized = _il.DefineLabel();
+                        _il.Emit(OpCodes.Stloc, read);
+                        _low.ValueBitsOf(read);
+                        _il.Emit(OpCodes.Ldc_I8, unchecked((long)JsValue.TdzBits));
+                        _il.Emit(OpCodes.Bne_Un, initialized);
+                        Push(node.Inputs[0], Rep.Env);
+                        _il.Emit(OpCodes.Ldc_I4, 0);
+                        _il.Emit(OpCodes.Ldc_I4, node.Imm);
+                        Call(nameof(Vm.Jit.FreeLoadSlotChecked));
+                        _il.Emit(OpCodes.Stloc, read);
+                        _il.MarkLabel(initialized);
+                        _il.Emit(OpCodes.Ldloc, read);
+                    }
+
                     Set(node, Rep.Tagged);
                     break;
                 case IrOp.StoreSlot:
-                    Push(node.Inputs[0], Rep.Env);
-                    _il.Emit(OpCodes.Ldc_I4, 0);
-                    _il.Emit(OpCodes.Ldc_I4, node.Imm);
+                    SlotOfEnv(node.Inputs[0], node.Imm);
                     Push(node.Inputs[1], Rep.Tagged);
-                    Call(nameof(Vm.Jit.FreeStoreSlot));
+                    _il.Emit(OpCodes.Stelem, typeof(JsValue));
                     break;
 
                 case IrOp.PushScope:
@@ -767,7 +1109,7 @@ internal sealed class Backend : IBackend
                     {
                         // None that uses its maker's `this`: no receiver and no context to share.
                         Position(node);
-                        Var maker = _il.DeclareLocal(typeof(ScriptFunction));
+                        Var maker = Scratch(typeof(ScriptFunction), "maker");
                         _low.Reference(Held(node.Inputs[1]));
                         _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
                         _il.Emit(OpCodes.Stloc, maker);
@@ -775,8 +1117,8 @@ internal sealed class Backend : IBackend
                         Push(node.Inputs[0], Rep.Env);
                         Code(node);
                         _il.Emit(OpCodes.Ldc_I4, node.Imm);
-                        Call(nameof(Vm.Jit.Undefined));
-                        _il.Emit(OpCodes.Ldloca, _il.DeclareLocal(typeof(ThisContext)));
+                        PushUndefined();
+                        _il.Emit(OpCodes.Ldloca, Scratch(typeof(ThisContext), "context"));
                         Call(nameof(Vm.Jit.FreeClosure));
                         Set(node, Rep.Tagged);
                         break;
@@ -812,8 +1154,22 @@ internal sealed class Backend : IBackend
                     }
                     else
                     {
-                        Push(node.Inputs[0], Rep.Tagged);
-                        Call(node.Imm switch { 0 => nameof(Vm.Jit.Truthy), 1 => nameof(Vm.Jit.IsNullish), 3 => nameof(Vm.Jit.IsExit), _ => nameof(Vm.Jit.IsUndefined) });
+                        if (node.Imm == 3)
+                        {
+                            IsExitMark(Held(node.Inputs[0]));
+                        }
+                        else
+                        {
+                            Push(node.Inputs[0], Rep.Tagged);
+                            if (node.Imm == 0)
+                            {
+                                BitOfValue();
+                            }
+                            else
+                            {
+                                Call(node.Imm == 1 ? nameof(Vm.Jit.IsNullish) : nameof(Vm.Jit.IsUndefined));
+                            }
+                        }
                     }
 
                     Set(node, Rep.Bit);
@@ -909,7 +1265,7 @@ internal sealed class Backend : IBackend
                 case IrOp.GuardCallee:
                     {
                         Target bail = Bail(DeoptReason.Callee, node);
-                        Var function = _il.DeclareLocal(typeof(ScriptFunction));
+                        Var function = Typed(node.Inputs[0], typeof(ScriptFunction));
                         _low.ObjectOf(Held(node.Inputs[0]), function, bail);
                         _il.Emit(OpCodes.Ldloc, function);
                         _il.Emit(OpCodes.Ldfld, FunctionCodeOf);
@@ -947,7 +1303,7 @@ internal sealed class Backend : IBackend
                 case IrOp.LoadField:
                     {
                         Var obj = ObjectIn(node.Inputs[0]);
-                        Var to = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+                        Var to = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : Scratch(typeof(JsValue), "result");
                         _low.LoadSlot(obj, node.Imm, to);
                         if (node.Rep != Rep.Tagged)
                         {
@@ -1206,7 +1562,7 @@ internal sealed class Backend : IBackend
                     break;
                 case global::RecursiveAI.OneEcma.Op.Not:
                     Push(node.Inputs[0], Rep.Tagged);
-                    Call(nameof(Vm.Jit.Truthy));
+                    BitOfValue();
                     _il.Emit(OpCodes.Ldc_I4, 0);
                     _il.Emit(OpCodes.Ceq);
                     made = Rep.Bit;
@@ -1294,13 +1650,12 @@ internal sealed class Backend : IBackend
         /// <summary>Stores what a call returned, first leaving the method when the callee left (the frame state is the one at the call).</summary>
         private void Result(Node node, bool required)
         {
-            Var result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+            Var result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : Scratch(typeof(JsValue), "result");
             _il.Emit(OpCodes.Stloc, result);
             if (required || node.State is not null)
             {
                 Target exit = Bail(DeoptReason.Callee, node.State, atCall: true);
-                _il.Emit(OpCodes.Ldloc, result);
-                Call(nameof(Vm.Jit.IsExit));
+                IsExitMark(result);
                 _il.Emit(OpCodes.Brtrue, exit);
             }
 
@@ -1331,10 +1686,10 @@ internal sealed class Backend : IBackend
 
             Target cold = _il.DefineLabel();
             Target done = _il.DefineLabel();
-            Var result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+            Var result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : Scratch(typeof(JsValue), "result");
             if (known == KnownBuiltin.CharCodeAt)
             {
-                Var unit = _il.DeclareLocal(typeof(int));
+                Var unit = Scratch(typeof(int), "unit");
                 _il.Emit(OpCodes.Ldarg_1);
                 Push(node.Inputs[1], Rep.Tagged);
                 Push(node.Inputs[2], Rep.Tagged);
@@ -1430,7 +1785,7 @@ internal sealed class Backend : IBackend
         private void GuardShape(Node node)
         {
             Target bail = Bail(DeoptReason.Shape, node);
-            Var obj = _il.DeclareLocal(typeof(JsObject));
+            Var obj = Typed(node.Inputs[0], typeof(JsObject));
             _low.ObjectOf(Held(node.Inputs[0]), obj, bail);
             // The test of the interpreter's cache hit: the object's shape is one of those seen.
             _il.Emit(OpCodes.Ldloc, obj);
@@ -1442,7 +1797,7 @@ internal sealed class Backend : IBackend
             }
             else
             {
-                Var shape = _il.DeclareLocal(typeof(Shape));
+                Var shape = Scratch(typeof(Shape), "shape");
                 _il.Emit(OpCodes.Stloc, shape);
                 Target found = _il.DefineLabel();
                 foreach (Shape seen in node.Shapes)
@@ -1472,7 +1827,7 @@ internal sealed class Backend : IBackend
         {
             InlineContext context = node.Context;
             FunctionCode code = context.Code;
-            Var function = _il.DeclareLocal(typeof(ScriptFunction));
+            Var function = Scratch(typeof(ScriptFunction), "inlined");
             _low.Reference(Held(node.Inputs[0]));
             _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
             _il.Emit(OpCodes.Stloc, function);
@@ -1486,7 +1841,7 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ldarg_1);
             _il.Emit(OpCodes.Ldloc, function);
             Call(nameof(Vm.Jit.FreeCharge));
-            Var self = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+            Var self = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : Scratch(typeof(JsValue), "result");
             if (!code.Strict && code.Kind != FunctionKind.Arrow)
             {
                 _il.Emit(OpCodes.Ldloc, function);

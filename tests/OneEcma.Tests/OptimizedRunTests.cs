@@ -64,9 +64,15 @@ public class OptimizedRunTests
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
         string expected = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false }).Evaluate(script, cancellationToken: cancel).ToString();
-        foreach (int stress in new[] { 0, 3 })
+        // The second time round, every method pools the values of its states, which otherwise only large ones do.
+        foreach ((int stress, bool pooled) in new[] { (0, false), (3, false), (0, true), (3, true) })
         {
             var backend = new Counting();
+            if (pooled)
+            {
+                backend.Backend.PooledOver = 0;
+            }
+
             var settings = OptSettings.Forced(backend);
             settings.StressEvery = stress;
             OptSettings.ForThisThread = settings;
