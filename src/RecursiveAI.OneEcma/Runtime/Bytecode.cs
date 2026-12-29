@@ -425,6 +425,9 @@ internal sealed record PendingBody(
 /// <summary>Compiled code of one function, script, module or eval body.</summary>
 internal sealed class FunctionCode
 {
+    /// <summary>Frameless calls left until the optimizing tier looks at this code; 0 (the start) never gets there.</summary>
+    internal int OptCountdown;
+
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
 
