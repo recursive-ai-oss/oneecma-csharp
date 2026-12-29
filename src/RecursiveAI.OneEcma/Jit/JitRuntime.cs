@@ -323,7 +323,18 @@ internal static partial class Vm
         }
 
         [MethodImpl(Inline)]
-        internal static JsValue UShr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
+        internal static JsValue UShr(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : UShrSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue UShrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
+            return Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
+        }
 
         [MethodImpl(Inline)]
         internal static bool Eq(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b)
@@ -839,6 +850,34 @@ internal static partial class Vm
 
         // ---- calls ----
 
+        /// <summary>A compiled call site's note of its callee, for the optimizing tier.</summary>
+        [MethodImpl(Inline)]
+        internal static void NoteCall(Agent ag, FunctionCode fc, int pc, object? callee)
+        {
+            if (ag.Opt is not null)
+            {
+                Noted(fc, pc, callee);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Noted(FunctionCode fc, int pc, object? callee)
+        {
+            if (fc.CallsSettled)
+            {
+                return;
+            }
+
+            if (callee is ScriptFunction sf)
+            {
+                fc.SawCall(pc, sf.Code);
+            }
+            else if (callee is NativeFunction native)
+            {
+                fc.SawCall(pc, native);
+            }
+        }
+
         /// <summary>The callee, receiver and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the call.</summary>
         // Compiled into FramedCallN and FramedNewN (Frameless.g.cs), so that a call from script to script takes no more .NET frames than
         // it did when the call site called this itself: how deep script gets through built-ins on a small stack depends on it.
@@ -862,21 +901,11 @@ internal static partial class Vm
                     throw Errors.Range("Maximum call stack size exceeded");
                 }
 
-                if (ag.Opt is not null)
-                {
-                    f.Code.SawCall(f.Pc, sf.Code);
-                }
-
                 return Invoke(ag, f, PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null), bs);
             }
 
             if (fv.Ref is NativeFunction nfn)
             {
-                if (ag.Opt is not null)
-                {
-                    f.Code.SawCall(f.Pc, nfn);
-                }
-
                 Fuel(ag);
                 JsValue cv = st[bs + 1];
                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
@@ -930,11 +959,6 @@ internal static partial class Vm
                 if (ag.CallDepth >= ag.Limits.MaxCallDepth)
                 {
                     throw Errors.Range("Maximum call stack size exceeded");
-                }
-
-                if (ag.Opt is not null)
-                {
-                    f.Code.SawCall(f.Pc, sf.Code);
                 }
 
                 return Invoke(ag, f, PrepareFrame(ag, sf, default, st, bs + 1, argc, sf), bs);
@@ -1053,7 +1077,7 @@ internal static partial class Vm
     /// <summary>The compiled form of <paramref name="code"/>, compiling it once it has run often enough.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompiledCode? Compiled(Agent ag, FunctionCode code) =>
-        code.Compiled ?? (code.Heat < ag.CompileThreshold && ++code.Heat >= ag.CompileThreshold ? TryCompile(ag, code) : null);
+        code.Compiled ?? (code.Heat < ag.CompileThreshold && (++code.Heat >= ag.CompileThreshold || code.Heat == RecursiveAI.OneEcma.Jit.CodeCache.AdoptAt) ? TryCompile(ag, code) : null);
 
     /// <summary>
     /// Whether <paramref name="code"/> is on its way to being compiled: past a quarter of the threshold. What its calls go to is noted only then,
@@ -1065,6 +1089,17 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
+        if (code.Heat < ag.CompileThreshold)
+        {
+            // Not hot yet, only old enough to look for what is compiled already.
+            if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            {
+                RecursiveAI.OneEcma.Jit.CodeCache.Adopt(code);
+            }
+
+            return code.Compiled;
+        }
+
         // Asked for once: a background compilation fills code.Compiled in when it is done.
         code.Heat = int.MaxValue;
         if (ag.Opt is { } opt)

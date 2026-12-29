@@ -58,6 +58,9 @@ internal sealed class RecordedFeedback : IFeedback
             site.Megamorphic = seen.Megamorphic;
         }
 
+        // A read found along the prototype chain is not among the shapes kept: a guard on those would fail on it again and again.
+        site.Megamorphic |= cache.Chain is not null;
+
         return site;
     }
 

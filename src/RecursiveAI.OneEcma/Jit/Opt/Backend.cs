@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -15,17 +16,79 @@ namespace RecursiveAI.OneEcma.Jit.Opt;
 /// <summary>The optimizing tier's code generator.</summary>
 internal sealed class Backend : IBackend
 {
+    // Methods by what they are made of, shared by the engines of the process: a page's next frame runs the same scripts again and binds
+    // what was compiled for the last one. A null method is one the JIT would not optimize.
+    private const int Capacity = 1024;
+
+    private static readonly ConcurrentDictionary<IlCode, Lazy<DynamicMethod?>> Methods = new();
+
+    /// <summary>Methods assembled by the process so far.</summary>
+    internal static int Assembled;
+
+    /// <summary>Whether a method not compiled yet is compiled on a pool thread; null: as the engine compiles.</summary>
+    internal bool? Background;
+
     [RequiresDynamicCode("Emits IL.")]
     public Delegate? Compile(Graph graph, OptData data)
     {
+        IlCode written;
         try
         {
-            return new Emission(graph, data).Run();
+            written = new Emission(graph, data).Write();
         }
         catch (Unsupported)
         {
             return null;
         }
+
+        if (Methods.Count >= Capacity)
+        {
+            Methods.Clear();
+        }
+
+        string name = "js:" + graph.Root.Code.Name + "~optimized";
+        Lazy<DynamicMethod?> method = Methods.GetOrAdd(written, code => new Lazy<DynamicMethod?>(() => Assemble(code, name)));
+        Type type = data.Baseline.GetType();
+        if (method.IsValueCreated || !(Background ?? Agent.CurrentOrNull?.CompileInBackground ?? false))
+        {
+            return method.Value?.CreateDelegate(type, data);
+        }
+
+        // Nothing of the engine is touched off its thread: the IL is written down, and the data is complete.
+        data.Pending = true;
+        int epoch = data.Code.OptEpoch;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                if (method.Value?.CreateDelegate(type, data) is { } compiled)
+                {
+                    System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(compiled);
+
+                    // Only over the form it was made to replace, and not after a discard: what it guesses at may belong to a released realm.
+                    lock (data.Code)
+                    {
+                        if (data.Code.OptEpoch == epoch)
+                        {
+                            Interlocked.CompareExchange(ref data.Code.Free, compiled, data.Baseline);
+                        }
+                    }
+                }
+            }
+            // As for the compiled tier (CodeCache.Request): the code keeps what it has.
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+            }
+        });
+        return null;
+    }
+
+    [RequiresDynamicCode("Emits IL.")]
+    private static DynamicMethod? Assemble(IlCode code, string name)
+    {
+        Profiling.UniqueName(ref name);
+        Interlocked.Increment(ref Assembled);
+        return code.Assemble(name);
     }
 
     /// <summary>The graph holds something there is no IL for yet.</summary>
@@ -56,22 +119,21 @@ internal sealed class Backend : IBackend
         private readonly Graph _graph;
         private readonly OptData _data;
         private readonly int _arity;
-        private readonly DynamicMethod _method;
-        private readonly Emitter _il;
+        private readonly IlCode _il;
         private readonly Lowering _low;
 
-        private readonly LocalBuilder?[] _values;
-        private readonly Dictionary<Block, Label> _labels = [];
-        private readonly Dictionary<InlineContext, LocalBuilder> _acts = [];
-        private readonly Dictionary<InlineContext, LocalBuilder> _codes = [];
+        private readonly Var?[] _values;
+        private readonly Dictionary<Block, Target> _labels = [];
+        private readonly Dictionary<InlineContext, Var> _acts = [];
+        private readonly Dictionary<InlineContext, Var> _codes = [];
         private readonly List<object> _constants = [];
         private readonly List<DeoptPoint> _points = [];
 
         // The exits, written after the code.
-        private readonly List<(Label Label, int Point, FrameState State, bool AtCall)> _exits = [];
+        private readonly List<(Target Target, int Point, FrameState State, bool AtCall)> _exits = [];
 
         // Where a value's object is at hand, typed: the guards that put it there, by the value and the block.
-        private readonly Dictionary<Node, List<(Block Block, LocalBuilder Object)>> _objects = [];
+        private readonly Dictionary<Node, List<(Block Block, Var Object)>> _objects = [];
         private readonly Dictionary<Block, Block> _dominators = [];
 
         private Block _block = null!;
@@ -86,18 +148,12 @@ internal sealed class Backend : IBackend
                 throw new Unsupported();
             }
 
-            var types = new Type[4 + _arity];
-            Array.Fill(types, typeof(JsValue));
-            (types[0], types[1], types[2]) = (typeof(OptData), typeof(Agent), typeof(ScriptFunction));
-            string name = "js:" + graph.Root.Code.Name + "~optimized";
-            Profiling.UniqueName(ref name);
-            _method = new DynamicMethod(name, typeof(JsValue), types, typeof(Backend).Module, skipVisibility: true);
-            _il = new Emitter(_method.GetILGenerator()) { LimitsLocals = false };
+            _il = new IlCode(_arity);
             _low = new Lowering(_il);
-            _values = new LocalBuilder?[graph.NodeCount];
+            _values = new Var?[graph.NodeCount];
         }
 
-        internal Delegate? Run()
+        internal IlCode Write()
         {
             Dominators();
             foreach (Block block in _graph.Blocks)
@@ -105,7 +161,7 @@ internal sealed class Backend : IBackend
                 _labels[block] = _il.DefineLabel();
             }
 
-            Label noRoom = _il.DefineLabel();
+            Target noRoom = _il.DefineLabel();
             Prologue(noRoom);
             for (int i = 0; i < _graph.Blocks.Count; i++)
             {
@@ -119,24 +175,19 @@ internal sealed class Backend : IBackend
             }
 
             NoRoom(noRoom);
-            foreach ((Label label, int point, FrameState state, bool atCall) in _exits)
+            foreach ((Target label, int point, FrameState state, bool atCall) in _exits)
             {
                 Exit(label, point, state, atCall);
             }
 
-            if (!_il.JitOptimizes)
-            {
-                return null;
-            }
-
             _data.Constants = [.. _constants];
             _data.Points = [.. _points];
-            return _method.CreateDelegate(_data.Baseline.GetType(), _data);
+            return _il;
         }
 
         // ---- the frame of the method ----
 
-        private void Prologue(Label noRoom)
+        private void Prologue(Target noRoom)
         {
             FunctionCode code = _graph.Root.Code;
             _il.Emit(OpCodes.Ldarg_1);
@@ -174,7 +225,7 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ldarg_2);
             _il.Emit(OpCodes.Ldarg_3);
             Call(nameof(Vm.Jit.FreeRecord));
-            LocalBuilder act = _il.DeclareLocal(typeof(Act));
+            Var act = _il.DeclareLocal(typeof(Act));
             _il.Emit(OpCodes.Stloc, act);
             _acts[_graph.Root] = act;
 
@@ -185,7 +236,7 @@ internal sealed class Backend : IBackend
                 {
                     if (node.Context is { } context && !_codes.ContainsKey(context))
                     {
-                        LocalBuilder local = _il.DeclareLocal(typeof(FunctionCode));
+                        Var local = _il.DeclareLocal(typeof(FunctionCode));
                         if (context.Parent is null)
                         {
                             _il.Emit(OpCodes.Ldarg_2);
@@ -205,7 +256,7 @@ internal sealed class Backend : IBackend
 
         private static bool ReadsThis(FunctionCode code) => Analysis.Of(code) is not { } a || a.ReadsThis();
 
-        private void NoRoom(Label label)
+        private void NoRoom(Target label)
         {
             _il.MarkLabel(label);
             _il.Emit(OpCodes.Ldarg_1);
@@ -213,7 +264,7 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ldarg_3);
             _il.Emit(OpCodes.Ldc_I4, _arity);
             Call(nameof(Vm.Jit.FreeNoRoom));
-            LocalBuilder stack = _il.DeclareLocal(typeof(JsValue[]));
+            Var stack = _il.DeclareLocal(typeof(JsValue[]));
             _il.Emit(OpCodes.Stloc, stack);
             for (int i = 0; i < _arity; i++)
             {
@@ -228,22 +279,22 @@ internal sealed class Backend : IBackend
         }
 
         /// <summary>A label to leave from to <paramref name="state"/>.</summary>
-        private Label Bail(DeoptReason reason, FrameState? state, bool atCall = false)
+        private Target Bail(DeoptReason reason, FrameState? state, bool atCall = false)
         {
             if (state is null)
             {
                 throw new Unsupported();
             }
 
-            Label label = _il.DefineLabel();
+            Target label = _il.DefineLabel();
             _exits.Add((label, _points.Count, state, atCall));
             _points.Add(DeoptPoint.Of(reason, state));
             return label;
         }
 
-        private Label Bail(DeoptReason reason, Node node) => Bail(reason, node.State);
+        private Target Bail(DeoptReason reason, Node node) => Bail(reason, node.State);
 
-        private void Exit(Label label, int point, FrameState state, bool atCall)
+        private void Exit(Target label, int point, FrameState state, bool atCall)
         {
             _il.MarkLabel(label);
             Node?[] values = [.. state.Values()];
@@ -282,7 +333,7 @@ internal sealed class Backend : IBackend
             return node;
         }
 
-        private LocalBuilder Local(Node node, Type type) => _values[node.Id] ??= _il.DeclareLocal(type);
+        private Var Local(Node node, Type type) => _values[node.Id] ??= _il.DeclareLocal(type);
 
         private static Type TypeOfRep(Rep rep) => rep switch
         {
@@ -409,7 +460,7 @@ internal sealed class Backend : IBackend
         }
 
         /// <summary>A local that holds <paramref name="node"/> as a value: its own, or a copy made now.</summary>
-        private LocalBuilder Held(Node node)
+        private Var Held(Node node)
         {
             node = Resolve(node);
             if (node.Rep == Rep.Tagged && node.Op is not (IrOp.Constant or IrOp.Param or IrOp.Callee or IrOp.Receiver))
@@ -417,7 +468,7 @@ internal sealed class Backend : IBackend
                 return Local(node, typeof(JsValue));
             }
 
-            LocalBuilder copy = _il.DeclareLocal(typeof(JsValue));
+            Var copy = _il.DeclareLocal(typeof(JsValue));
             Push(node, Rep.Tagged);
             _il.Emit(OpCodes.Stloc, copy);
             return copy;
@@ -500,7 +551,7 @@ internal sealed class Backend : IBackend
             return a == b;
         }
 
-        private void Keep(Node value, LocalBuilder obj)
+        private void Keep(Node value, Var obj)
         {
             if (!_objects.TryGetValue(Resolve(value), out var list))
             {
@@ -514,11 +565,11 @@ internal sealed class Backend : IBackend
         /// The object of <paramref name="value"/> in a local of type JsObject. A guard on every way here has put it in one; without
         /// that it is cast here, so that no missing guard can make another kind of value pass for an object.
         /// </summary>
-        private LocalBuilder ObjectIn(Node value)
+        private Var ObjectIn(Node value)
         {
             if (_objects.TryGetValue(Resolve(value), out var list))
             {
-                foreach ((Block block, LocalBuilder obj) in list)
+                foreach ((Block block, Var obj) in list)
                 {
                     if (Dominates(block, _block))
                     {
@@ -527,7 +578,7 @@ internal sealed class Backend : IBackend
                 }
             }
 
-            LocalBuilder local = _il.DeclareLocal(typeof(JsObject));
+            Var local = _il.DeclareLocal(typeof(JsObject));
             _low.Reference(Held(value));
             _il.Emit(OpCodes.Castclass, typeof(JsObject));
             _il.Emit(OpCodes.Stloc, local);
@@ -631,7 +682,7 @@ internal sealed class Backend : IBackend
                     {
                         // None that uses its maker's `this`: no receiver and no context to share.
                         Position(node);
-                        LocalBuilder maker = _il.DeclareLocal(typeof(ScriptFunction));
+                        Var maker = _il.DeclareLocal(typeof(ScriptFunction));
                         _low.Reference(Held(node.Inputs[1]));
                         _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
                         _il.Emit(OpCodes.Stloc, maker);
@@ -657,7 +708,7 @@ internal sealed class Backend : IBackend
                     break;
                 case IrOp.GuardInitialized:
                     {
-                        Label bail = Bail(DeoptReason.Unseen, node);
+                        Target bail = Bail(DeoptReason.Unseen, node);
                         _low.ValueBitsOf(Held(node.Inputs[0]));
                         _il.Emit(OpCodes.Ldc_I8, unchecked((long)JsValue.TdzBits));
                         _il.Emit(OpCodes.Beq, bail);
@@ -761,7 +812,7 @@ internal sealed class Backend : IBackend
                     break;
                 case IrOp.GuardHolder:
                     {
-                        Label bail = Bail(DeoptReason.Holder, node);
+                        Target bail = Bail(DeoptReason.Holder, node);
                         Constant(node.Value.Ref!, typeof(JsObject));
                         _il.Emit(OpCodes.Ldfld, ObjectShape);
                         Constant(node.Shapes![0], typeof(object));
@@ -771,8 +822,8 @@ internal sealed class Backend : IBackend
 
                 case IrOp.GuardCallee:
                     {
-                        Label bail = Bail(DeoptReason.Callee, node);
-                        LocalBuilder function = _il.DeclareLocal(typeof(ScriptFunction));
+                        Target bail = Bail(DeoptReason.Callee, node);
+                        Var function = _il.DeclareLocal(typeof(ScriptFunction));
                         _low.ObjectOf(Held(node.Inputs[0]), function, bail);
                         _il.Emit(OpCodes.Ldloc, function);
                         _il.Emit(OpCodes.Ldfld, FunctionCodeOf);
@@ -790,7 +841,7 @@ internal sealed class Backend : IBackend
 
                 case IrOp.GuardBuiltin:
                     {
-                        Label bail = Bail(DeoptReason.Builtin, node);
+                        Target bail = Bail(DeoptReason.Builtin, node);
                         _low.Reference(Held(node.Inputs[0]));
                         Constant(node.Value.Ref!, typeof(object));
                         _il.Emit(OpCodes.Bne_Un, bail);
@@ -800,7 +851,7 @@ internal sealed class Backend : IBackend
 
                 case IrOp.GuardStress:
                     {
-                        Label bail = Bail(DeoptReason.Stress, node);
+                        Target bail = Bail(DeoptReason.Stress, node);
                         _il.Emit(OpCodes.Ldarg_1);
                         Call(nameof(Vm.Jit.StressFails));
                         _il.Emit(OpCodes.Brtrue, bail);
@@ -809,8 +860,8 @@ internal sealed class Backend : IBackend
 
                 case IrOp.LoadField:
                     {
-                        LocalBuilder obj = ObjectIn(node.Inputs[0]);
-                        LocalBuilder to = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+                        Var obj = ObjectIn(node.Inputs[0]);
+                        Var to = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
                         _low.LoadSlot(obj, node.Imm, to);
                         if (node.Rep != Rep.Tagged)
                         {
@@ -823,7 +874,7 @@ internal sealed class Backend : IBackend
 
                 case IrOp.StoreField:
                     {
-                        LocalBuilder obj = ObjectIn(node.Inputs[0]);
+                        Var obj = ObjectIn(node.Inputs[0]);
                         _low.SlotReference(obj, node.Imm);
                         Push(node.Inputs[1], Rep.Tagged);
                         _il.Emit(OpCodes.Call, CopyValue);
@@ -908,7 +959,7 @@ internal sealed class Backend : IBackend
                     break;
                 case IrOp.Branch:
                     {
-                        Label no = _il.DefineLabel();
+                        Target no = _il.DefineLabel();
                         Push(node.Inputs[0], Rep.Bit);
                         _il.Emit(OpCodes.Brfalse, no);
                         Edge(_block.Successors[0], 0, null);
@@ -1135,11 +1186,11 @@ internal sealed class Backend : IBackend
         /// <summary>Stores what a call returned, first leaving the method when the callee left (the frame state is the one at the call).</summary>
         private void Result(Node node, bool required)
         {
-            LocalBuilder result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+            Var result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
             _il.Emit(OpCodes.Stloc, result);
             if (required || node.State is not null)
             {
-                Label exit = Bail(DeoptReason.Callee, node.State, atCall: true);
+                Target exit = Bail(DeoptReason.Callee, node.State, atCall: true);
                 _il.Emit(OpCodes.Ldloc, result);
                 Call(nameof(Vm.Jit.IsExit));
                 _il.Emit(OpCodes.Brtrue, exit);
@@ -1170,12 +1221,12 @@ internal sealed class Backend : IBackend
                 return;
             }
 
-            Label cold = _il.DefineLabel();
-            Label done = _il.DefineLabel();
-            LocalBuilder result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+            Target cold = _il.DefineLabel();
+            Target done = _il.DefineLabel();
+            Var result = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
             if (known == KnownBuiltin.CharCodeAt)
             {
-                LocalBuilder unit = _il.DeclareLocal(typeof(int));
+                Var unit = _il.DeclareLocal(typeof(int));
                 _il.Emit(OpCodes.Ldarg_1);
                 Push(node.Inputs[1], Rep.Tagged);
                 Push(node.Inputs[2], Rep.Tagged);
@@ -1250,8 +1301,8 @@ internal sealed class Backend : IBackend
                 return;
             }
 
-            Label bail = Bail(DeoptReason.Type, node);
-            LocalBuilder held = Held(input);
+            Target bail = Bail(DeoptReason.Type, node);
+            Var held = Held(input);
             if ((TypeSet)node.Imm == TypeSet.Number)
             {
                 _low.ValueBitsOf(held);
@@ -1270,8 +1321,8 @@ internal sealed class Backend : IBackend
 
         private void GuardShape(Node node)
         {
-            Label bail = Bail(DeoptReason.Shape, node);
-            LocalBuilder obj = _il.DeclareLocal(typeof(JsObject));
+            Target bail = Bail(DeoptReason.Shape, node);
+            Var obj = _il.DeclareLocal(typeof(JsObject));
             _low.ObjectOf(Held(node.Inputs[0]), obj, bail);
             // The test of the interpreter's cache hit: the object's shape is one of those seen.
             _il.Emit(OpCodes.Ldloc, obj);
@@ -1283,9 +1334,9 @@ internal sealed class Backend : IBackend
             }
             else
             {
-                LocalBuilder shape = _il.DeclareLocal(typeof(Shape));
+                Var shape = _il.DeclareLocal(typeof(Shape));
                 _il.Emit(OpCodes.Stloc, shape);
-                Label found = _il.DefineLabel();
+                Target found = _il.DefineLabel();
                 foreach (Shape seen in node.Shapes)
                 {
                     _il.Emit(OpCodes.Ldloc, shape);
@@ -1313,7 +1364,7 @@ internal sealed class Backend : IBackend
         {
             InlineContext context = node.Context;
             FunctionCode code = context.Code;
-            LocalBuilder function = _il.DeclareLocal(typeof(ScriptFunction));
+            Var function = _il.DeclareLocal(typeof(ScriptFunction));
             _low.Reference(Held(node.Inputs[0]));
             _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
             _il.Emit(OpCodes.Stloc, function);
@@ -1327,7 +1378,7 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ldarg_1);
             _il.Emit(OpCodes.Ldloc, function);
             Call(nameof(Vm.Jit.FreeCharge));
-            LocalBuilder self = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
+            Var self = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : _il.DeclareLocal(typeof(JsValue));
             if (!code.Strict && code.Kind != FunctionKind.Arrow)
             {
                 _il.Emit(OpCodes.Ldloc, function);
@@ -1344,7 +1395,7 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ldloc, function);
             _il.Emit(OpCodes.Ldloc, self);
             Call(nameof(Vm.Jit.FreeRecord));
-            if (!_acts.TryGetValue(context, out LocalBuilder? act))
+            if (!_acts.TryGetValue(context, out Var? act))
             {
                 _acts[context] = act = _il.DeclareLocal(typeof(Act));
             }

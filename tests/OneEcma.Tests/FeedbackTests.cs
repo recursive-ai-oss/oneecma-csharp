@@ -188,6 +188,34 @@ public class FeedbackTests
         Assert.Equal(2, graph.Blocks.SelectMany(b => b.Nodes).Count(n => n.Op == IrOp.EnterInline));
     }
 
+    // Code compiled before the interpreter has run it at all, as code taken over from another realm is, and calls that go
+    // from one frameless function straight to another.
+    [Fact]
+    public void CompiledCallSitesNoteTheirCalleesWithoutTheInterpreter()
+    {
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        ScriptEngine engine;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1, HotThreshold = 1 });
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        Run(engine,
+            "function g(x) { return x + 1; } function h(x) { return x + 2; } function f(c, i) { return c(i) + Math.abs(i); }" +
+            "var t = 0; for (let i = 0; i < 100; i++) t += f(g, i); for (let i = 0; i < 100; i++) t += f(h, i);");
+
+        FunctionCode f = Code(engine, "f");
+        Assert.NotNull(f.Free);
+        List<SiteFeedback> calls = Sites(f, Op.Call);
+        Assert.Equal([Code(engine, "g"), Code(engine, "h")], calls[0].Targets!.Select(t => t.Code!).OrderBy(c => c.Name));
+        Assert.All(calls[0].Targets!, t => Assert.InRange(t.Count, 90, 100));
+        Assert.NotNull(Assert.Single(calls[1].Targets!).Builtin);
+    }
+
     private const string Mixed =
         "function P(x) { this.x = x; } P.prototype.get = function () { return this.x; };" +
         "function f(p, i) { var o = { k: i }; return p.get() + o['k'] + ('s' + i < 's5' ? 1 : 0) + [i][0]; }" +

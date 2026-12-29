@@ -10,7 +10,7 @@ namespace RecursiveAI.OneEcma;
 //
 // - Operators and element accesses record only what leaves their fast path, so the fast path costs nothing: a site with
 //   nothing recorded has seen numbers (a dense array and a number key), or has not run.
-// - Calls record the callee. Calls between two frameless functions do not pass a place that records.
+// - Calls record the callee: in the interpreter, and at every compiled call site until the tier gives the function up.
 // - Named properties record the shapes that the inline cache is filled with, and nothing it would not hold.
 
 /// <summary>The functions a call or <c>new</c> site has gone to.</summary>
@@ -93,6 +93,9 @@ internal sealed partial class FunctionCode
     private uint[]? _types;
     private CallSite?[]? _calls;
 
+    /// <summary>The optimizing tier has looked at this code and left it as it is: its compiled calls need not be noted any more.</summary>
+    internal bool CallsSettled;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawTypes(int pc, in JsValue left, in JsValue right) =>
         (_types ??= new uint[Ops.Length])[pc] |= (uint)TypeOf(left) | ((uint)TypeOf(right) << 16);
@@ -105,6 +108,7 @@ internal sealed partial class FunctionCode
     {
         _types = null;
         _calls = null;
+        CallsSettled = false;
     }
 
     internal TypeSet LeftTypes(int pc) => _types is { } t ? (TypeSet)(ushort)t[pc] : TypeSet.None;
