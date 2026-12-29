@@ -155,6 +155,17 @@ namespace RecursiveAI.OneEcma
                         f.Env = (Env)values[next++].Ref!;
                     }
 
+                    foreach (DeoptHandler h in d.Handlers ?? [])
+                    {
+                        Env scope = f.Env!;
+                        for (int hop = 0; hop < h.Hops; hop++)
+                        {
+                            scope = scope.Parent!;
+                        }
+
+                        (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = h.Pc, Sp = h.Sp, Env = scope });
+                    }
+
                     if (inner is null)
                     {
                         outer = f;
@@ -170,11 +181,46 @@ namespace RecursiveAI.OneEcma
                 return (outer!, inner!);
             }
 
+            /// <summary>Which point to leave from for something thrown in the root's activation; thrown on when no handler of the root covers it.</summary>
+            internal static int CatchPointOf(JsException e, OptData data, Act act) => data.CatchPoints.TryGetValue(act.Pc, out int point) ? point : throw e;
+
+            /// <summary>
+            /// Something was thrown where a handler of an optimized function covers it, and <see cref="FreeCatch"/> has taken it: the function gets
+            /// its frame, at the handler and with the thrown value, and the interpreter carries on with it as after <see cref="Deoptimize"/>.
+            /// </summary>
+            internal static void CatchInInterpreter(Agent ag, OptData data, int point, JsValue[] values, JsValue thrown)
+            {
+                DeoptPoint at = data.Points[point];
+                (Frame outer, Frame inner) = MakeFrames(ag, at, values, ag.CallDepth);
+                Handler h = inner.Handlers![^1];
+                inner.Handlers.RemoveAt(inner.Handlers.Count - 1);
+                inner.Env = h.Env;
+                inner.Stack[h.Sp] = thrown;
+                inner.Sp = h.Sp + 1;
+                inner.Pc = h.Pc;
+                ag.Frame = inner;
+                ag.Orphan = outer;
+                ag.Short = true;
+                Profiling.FreeFramed(outer);
+                Failed(ag, data, at);
+            }
+
             // Counts a way out that was taken for a reason, and discards a method that keeps taking them.
             private static void Failed(Agent ag, OptData data, DeoptPoint point)
             {
                 DeoptFrame where = point.Frames[^1];
                 ag.Opt?.Log?.Add("deopt " + point.Reason + " " + where.Code.Name + "@" + where.Pc + " " + where.Code.Ops[where.Pc].Op);
+                if (point.Reason == DeoptReason.Catch)
+                {
+                    // Not a guess either. A function that goes on throwing to itself is left to the frameless form, which catches in place.
+                    if (++point.Count > MaxFreeThrows)
+                    {
+                        Discard(data, 0);
+                    }
+
+                    return;
+                }
+
                 if (where.Code.Ops[where.Pc].Op is Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal)
                 {
                     // Not a guess: a method made again would leave here too. A few throws cost less than losing the method; one that
