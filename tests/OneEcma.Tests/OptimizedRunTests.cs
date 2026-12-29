@@ -18,6 +18,12 @@ public class OptimizedRunTests
         "function thr(i) { if (i > 30) { throw new Error('at ' + i) } return i } function f(i) { return thr(i) + 1 } var t = []; for (var i = 0; i < 60; i++) { try { t.push(f(i)) } catch (e) { t.push(e.stack) } } t.join()",
         "function f(a, i) { a[i] = (a[i] || 0) + i; return a[i] } var a = [], o = {}, t = []; for (var i = 0; i < 60; i++) t.push(f(a, i % 7), f(o, 'k' + i % 3)); t.join()",
         "function f(n) { return f2(n) } function f2(n) { return n > 0 ? f(n - 1) + 1 : 0 } var t = []; for (var i = 0; i < 40; i++) t.push(f(20)); try { f(1e6) } catch (e) { t.push(e.constructor.name) } t.join()",
+        // An object in dictionary mode keeps its shape object while keys are added and its prototype changes; removing a key or
+        // changing what a property is must still be seen by the guard of code made before.
+        "function f(o, i) { o.x = i; return o.x } function dict() { var o = { x: 0 }; for (var k = 0; k < 40; k++) o['k' + k] = k; delete o.k0; return o } var t = []; var changes = [o => { delete o.k1 }, o => { o.added = 1 }, o => Object.setPrototypeOf(o, { y: 1 }), o => Object.defineProperty(o, 'x', { writable: false }), o => Object.defineProperty(o, 'x', { get() { return 'got' }, set(v) { t.push('set ' + v) }, configurable: true }), o => { delete o.x }, o => Object.freeze(o)]; for (var c of changes) { var o = dict(); for (var i = 0; i < 20; i++) f(o, i); c(o); t.push(f(o, 99), o.x, Object.keys(o).length) } t.join()",
+
+        // A guard passed for a read says nothing about a write, nor about anything after a call.
+        "function f(o, g) { var v = o.x; g(o); o.x = v + 1; var w = o.x; o.x = w + 1; return o.x } function no() { } var t = []; var changes = [o => Object.freeze(o), o => Object.defineProperty(o, 'x', { writable: false }), o => { delete o.x }, o => Object.defineProperty(o, 'x', { set(v) { t.push('set ' + v) } }), o => { o.z = 1 }]; for (var c of changes) { var o = { x: 1 }; for (var i = 0; i < 20; i++) f(o, no); t.push(f(o, c), o.x, Object.keys(o).join('')) } t.join()",
     ];
 
     [Theory]
