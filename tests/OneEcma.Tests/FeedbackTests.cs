@@ -153,6 +153,41 @@ public class FeedbackTests
         Assert.Equal((TypeSet.Array, TypeSet.Number), (array.Left, array.Right));
     }
 
+    // With the tiers taking over as they do by themselves: the sites of a function that ends up frameless were seen on the way
+    // there, and that is enough to inline what they call.
+    [Theory]
+    [InlineData(100, 200)]
+    [InlineData(1, 50)]
+    [InlineData(1000, 3)]
+    public void TheBuilderInlinesWhatAFunctionCalledOnItsWayToCompiledCode(int compile, int hot)
+    {
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        ScriptEngine engine;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = compile, HotThreshold = hot });
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        Run(engine,
+            "function double(x) { return x * 2; } var o = { bump: function (x) { return x + 1; } };" +
+            "function f(i) { return double(i) + o.bump(i) + Math.abs(-i); }" +
+            "var t = 0; for (let i = 0; i < 20000; i++) t += f(i);");
+
+        FunctionCode f = Code(engine, "f");
+        List<SiteFeedback> calls = Sites(f, Op.Call);
+        Assert.Equal(3, calls.Count);
+        Assert.Same(Code(engine, "double"), Assert.Single(calls[0].Targets!).Code);
+        Assert.Same(Code(engine, "o.bump"), Assert.Single(calls[1].Targets!).Code);
+        Assert.NotNull(Assert.Single(calls[2].Targets!).Builtin);
+
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f, RecordedFeedback.Instance));
+        Assert.Equal(2, graph.Blocks.SelectMany(b => b.Nodes).Count(n => n.Op == IrOp.EnterInline));
+    }
+
     private const string Mixed =
         "function P(x) { this.x = x; } P.prototype.get = function () { return this.x; };" +
         "function f(p, i) { var o = { k: i }; return p.get() + o['k'] + ('s' + i < 's5' ? 1 : 0) + [i][0]; }" +
