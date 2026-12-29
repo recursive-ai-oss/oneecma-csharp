@@ -60,9 +60,14 @@ internal static class Optimizer
     /// </summary>
     internal static void Consider(Agent ag, ScriptFunction fn)
     {
-        if (ag.Opt is not { Backend: { } backend } opt || fn.Code.Free is not { } baseline || !RuntimeFeature.IsDynamicCodeSupported
-            || Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
+        if (ag.Opt is not { Backend: { } backend } opt || fn.Code.Free is not { } baseline || !RuntimeFeature.IsDynamicCodeSupported)
         {
+            return;
+        }
+
+        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
+        {
+            fn.Code.CallsSettled = true;
             return;
         }
 
@@ -71,6 +76,10 @@ internal static class Optimizer
         if (backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType())
         {
             fn.Code.Free = free;
+        }
+        else
+        {
+            fn.Code.CallsSettled = true;
         }
     }
 }
