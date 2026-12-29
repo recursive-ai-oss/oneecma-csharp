@@ -1,8 +1,8 @@
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>
-/// <c>Object.assign</c> from a dictionary-like source, <c>concat</c> of dense arrays and <c>RegExp.prototype.test</c> read the
-/// objects directly. Each case is one the direct read must answer as the specification's steps do, or must leave to them.
+/// <c>Object.assign</c> from a dictionary-like source and <c>concat</c> of dense arrays read the objects directly, and
+/// <c>lastIndex</c> is read and written around <c>RegExp.prototype.test</c>. Each case must answer as the specification's steps do.
 /// </summary>
 public class BuiltinShortcutTests
 {

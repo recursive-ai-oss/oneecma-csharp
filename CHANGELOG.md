@@ -50,7 +50,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- Faster: `Object.assign` from an object that keeps its keys in a dictionary, `concat` of dense arrays, and `RegExp.prototype.test`.
+- Faster: `Object.assign` from an object that keeps its keys in a dictionary and `concat` of dense arrays.
 - **Large objects take less memory.** An object with many properties, such as a global object or a prototype with hundreds of host members, now keeps its keys and their index in about a third of the room in every realm. Behaviour, billed memory and recordings are unchanged.
 - **A host's interfaces cost less memory per realm.** The members of interface prototypes, and the constants of interface objects, take
   about an eighth of the property storage until a realm uses them, and a regular operation that is never called about a third less

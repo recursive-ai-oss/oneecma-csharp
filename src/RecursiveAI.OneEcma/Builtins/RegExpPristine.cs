@@ -44,9 +44,7 @@ internal static partial class RegExpBuiltins
     /// <summary>RegExpBuiltinExec (22.2.7.2) up to the result object: reads and writes lastIndex and fills the positions.</summary>
     private static bool ExecPositions(JsRegExp r, Agent ag, string s, Span<int> caps)
     {
-        // lastIndex is the non-configurable data property every RegExp object is made with (22.2.3.1), so it stays in slot 0.
-        JsValue stored = r.Slots[0];
-        long lastIndex = Ops.ToLength(stored);
+        long lastIndex = Ops.ToLength(r.Get("lastIndex"));
         bool moves = r.Global || r.Sticky;
         if (!moves)
         {
@@ -73,11 +71,11 @@ internal static partial class RegExpBuiltins
     }
 
     // 22.2.6.16 RegExp.prototype.test
-    private static bool TestPristine(JsRegExp rx, Agent ag, string s)
+    private static bool TestPristine(JsRegExp rx, string s)
     {
         int n = rx.Program.CaptureGroupCount;
         Span<int> caps = n < InlineGroups ? stackalloc int[2 * (n + 1)] : new int[2 * (n + 1)];
-        return ExecPositions(rx, ag, s, caps);
+        return ExecPositions(rx, Agent.Current, s, caps);
     }
 
     // 22.2.6.12 @@search: lastIndex ends as it began, and the search starts at 0 whatever it held.
