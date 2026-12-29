@@ -173,6 +173,15 @@ public interface IJsHost
     /// <returns>Null to allow, or the policy text that refuses.</returns>
     string? EnsureCanCompileStrings(CompileStringsRequest request) => null;
 
+    /// <summary>
+    /// HostGetCodeForEval (ECMA-262 19.2.1.1): asked when <c>eval</c> is given an object. A host with code-like objects (a web page's
+    /// <c>TrustedScript</c>) returns the code to compile, and <see cref="EnsureCanCompileStrings"/> is then asked about it with the object as
+    /// its argument; null leaves <c>eval</c> to return the object, as for any value that is not a string.
+    /// </summary>
+    /// <param name="argument">The object given to <c>eval</c>.</param>
+    /// <returns>The code, or null.</returns>
+    string? GetCodeForEval(JsValue argument) => null;
+
     /// <summary>Receives text printed by the host-provided <c>print</c> function.</summary>
     void Print(string text);
 

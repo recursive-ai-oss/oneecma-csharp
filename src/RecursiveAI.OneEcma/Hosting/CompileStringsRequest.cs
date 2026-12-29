@@ -25,8 +25,11 @@ public enum CompileStringsKind
 /// <summary>What <see cref="IJsHost.EnsureCanCompileStrings"/> is asked about: the arguments of HostEnsureCanCompileStrings (ECMA-262 19.2.1.2).</summary>
 public sealed class CompileStringsRequest
 {
-    internal CompileStringsRequest(CompileStringsKind kind, IReadOnlyList<string> parameters, string body, string code, IReadOnlyList<JsValue> arguments, string callerName)
+    private readonly Realm _realm;
+
+    internal CompileStringsRequest(Realm realm, CompileStringsKind kind, IReadOnlyList<string> parameters, string body, string code, IReadOnlyList<JsValue> arguments, string callerName)
     {
+        _realm = realm;
         Kind = kind;
         Parameters = parameters;
         Body = body;
@@ -34,6 +37,12 @@ public sealed class CompileStringsRequest
         Arguments = arguments;
         CallerName = callerName;
     }
+
+    /// <summary>
+    /// The realm whose function is asked to compile (the <c>calleeRealm</c> of HostEnsureCanCompileStrings): the one of the <c>eval</c> or
+    /// <c>Function</c> that was called, which need not be the caller's. Read it on the engine's thread.
+    /// </summary>
+    public JsRealm Realm => _realm.Agent.Engine.HostRealmFor(_realm);
 
     /// <summary>The operation.</summary>
     public CompileStringsKind Kind { get; }

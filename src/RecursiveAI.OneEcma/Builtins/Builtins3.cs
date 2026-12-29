@@ -236,20 +236,21 @@ internal static partial class Builtins
         JsObject g = r.Global;
         r.EvalFunction = r.MethodNow(g, "eval", 1, (t, a, nt) =>
         {
-            if (!A(a, 0).IsString)
+            JsValue x = A(a, 0);
+            if (x.IsString)
             {
-                return A(a, 0);
+                return PerformEval(r, x.AsString, x);
             }
 
-            return PerformEval(r, A(a, 0).AsString);
+            return CodeForEval(r, x) is { } code ? PerformEval(r, code, x) : x;
         });
         r.Intrinsics["%eval%"] = r.EvalFunction;
     }
 
     /// <summary>PerformEval for indirect eval (19.2.1.1): global scope, sloppy unless the code says otherwise.</summary>
-    internal static JsValue PerformEval(Realm r, string src)
+    internal static JsValue PerformEval(Realm r, string src, JsValue argument)
     {
-        EnsureCanCompile(r, CompileStringsKind.IndirectEval, [], src, src, [JsValue.FromString(src)]);
+        EnsureCanCompile(r, CompileStringsKind.IndirectEval, [], src, src, [argument]);
         Syntax.ParseResult pr = Syntax.JsParser.Parse(src, new Syntax.ParseOptions { Goal = Syntax.ParseGoal.Eval, FileName = r.Agent.EvalOrigin() ?? "<eval>" });
         if (pr.HasErrors)
         {
@@ -262,6 +263,9 @@ internal static partial class Builtins
     }
 
 
+    /// <summary>HostGetCodeForEval (19.2.1.1): the code of an object the host calls code-like; null for any other argument.</summary>
+    internal static string? CodeForEval(Realm r, JsValue argument) => argument.IsObject ? r.Agent.Host.GetCodeForEval(argument) : null;
+
     /// <summary>
     /// HostEnsureCanCompileStrings (19.2.1.2): asks the host whether this string may be compiled. A refusal is the EvalError V8 throws, with a
     /// report that names the policy; the host may also throw its own error.
@@ -269,7 +273,7 @@ internal static partial class Builtins
     internal static void EnsureCanCompile(Realm r, CompileStringsKind kind, IReadOnlyList<string> parameters, string body, string code, IReadOnlyList<JsValue> arguments)
     {
         string caller = kind switch { CompileStringsKind.IndirectEval or CompileStringsKind.DirectEval => "eval", _ => "Function" };
-        string? policy = r.Agent.Host.EnsureCanCompileStrings(new CompileStringsRequest(kind, parameters, body, code, arguments, caller));
+        string? policy = r.Agent.Host.EnsureCanCompileStrings(new CompileStringsRequest(r, kind, parameters, body, code, arguments, caller));
         if (policy is null)
         {
             return;

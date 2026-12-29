@@ -159,6 +159,18 @@ internal sealed class MarkingHost(IJsHost host) : IJsHost
         }
     }
 
+    public string? GetCodeForEval(JsValue argument)
+    {
+        try
+        {
+            return host.GetCodeForEval(argument);
+        }
+        catch (Exception e) when (Faults.NoteHost(e, nameof(IJsHost.GetCodeForEval)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
+
     public void Print(string text)
     {
         try

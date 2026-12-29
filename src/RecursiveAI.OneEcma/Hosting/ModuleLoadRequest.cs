@@ -47,6 +47,9 @@ public sealed class ModuleLoadRequest
 
     internal Realm Realm { get; }
 
+    /// <summary>The realm the module is loaded into, whose module map takes it. Read it on the engine's thread.</summary>
+    public JsRealm TargetRealm => Realm.Agent.Engine.HostRealmFor(Realm);
+
     internal Recorder? Rec { get; }
 
     internal long Id { get; set; } = -1;

@@ -1362,6 +1362,23 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         return props;
     }
 
+    // A code-like object is the host's own: a log cannot hold it, and what it says cannot be asked again.
+    public string? GetCodeForEval(JsValue argument)
+    {
+        if (rec.Replaying)
+        {
+            return null;
+        }
+
+        string? code = inner.GetCodeForEval(argument);
+        if (code is not null)
+        {
+            rec.Log.MarkNotReplayable("eval was given a code-like object of the host");
+        }
+
+        return code;
+    }
+
     public string? EnsureCanCompileStrings(CompileStringsRequest request)
     {
         if (rec.Replaying)

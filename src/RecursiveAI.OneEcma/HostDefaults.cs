@@ -68,6 +68,9 @@ public class DefaultHost : IJsHost
     public virtual string? EnsureCanCompileStrings(CompileStringsRequest request) => null;
 
     /// <inheritdoc/>
+    public virtual string? GetCodeForEval(JsValue argument) => null;
+
+    /// <inheritdoc/>
     public virtual void Print(string text)
     {
     }

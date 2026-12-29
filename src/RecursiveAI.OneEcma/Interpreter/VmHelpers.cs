@@ -2287,9 +2287,9 @@ internal static partial class Vm
 
     private static int EvalFlagsFor(Frame f) => f.Code.Strict ? 1 : 0;
 
-    private static Frame PrepareDirectEval(Agent ag, Frame f, string src, int flags)
+    private static Frame PrepareDirectEval(Agent ag, Frame f, string src, JsValue argument, int flags)
     {
-        Builtins.EnsureCanCompile(f.Realm, CompileStringsKind.DirectEval, [], src, src, [JsValue.FromString(src)]);
+        Builtins.EnsureCanCompile(f.Realm, CompileStringsKind.DirectEval, [], src, src, [argument]);
         var names = new List<string>();
         int links = 0;
         for (Env? e = f.Env; e is not null; e = e.Parent)

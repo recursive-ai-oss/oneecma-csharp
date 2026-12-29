@@ -2334,7 +2334,8 @@ internal static partial class Vm
                                 {
                                     sp = bs;
                                     f.Sp = sp;
-                                    if (args.Length == 0 || !args[0].IsString)
+                                    string? evalCode = args.Length == 0 ? null : args[0].IsString ? args[0].AsString : Builtins.CodeForEval(f.Realm, args[0]);
+                                    if (evalCode is null)
                                     {
                                         st[sp++] = args.Length == 0 ? default : args[0];
                                         break;
@@ -2342,7 +2343,7 @@ internal static partial class Vm
 
                                     // A direct eval is a built-in call that does not pass through the function object.
                                     ag.EnterNative();
-                                    Frame ef = PrepareDirectEval(ag, f, args[0].AsString, ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
+                                    Frame ef = PrepareDirectEval(ag, f, evalCode, args[0], ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
                                     ef.Caller = f;
                                     f = ef;
                                     f.Depth = ++ag.CallDepth;

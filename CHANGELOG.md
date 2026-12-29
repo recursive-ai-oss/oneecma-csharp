@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host has its say over `eval` of an object** (`IJsHost.GetCodeForEval`, ECMA-262 HostGetCodeForEval), so that a web page's
+  `TrustedScript` is evaluated as its code.
+- `CompileStringsRequest.Realm` names the realm of the `eval` or `Function` that was called, and `ModuleLoadRequest.TargetRealm` the realm
+  a module is loaded into.
 - **A host can give an object an immutable prototype** (`JsRealm.SetImmutablePrototype`), as Web IDL asks of the prototypes of a
   `[Global]` interface and of the global object itself.
 - **A platform error is an error to `Error.isError`:** an instance of an interface with `JsInterfaceDefinition.HasErrorData`
