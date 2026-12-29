@@ -155,4 +155,12 @@ public class OptimizerGraphTests
 
         Assert.Null(Builder.Build(f.Code, CacheFeedback.Instance));
     }
+
+    [Fact]
+    public void AStringIsNotGuessedToBeANumberBesideOne()
+    {
+        Graph graph = Build("function f(a) { return 'x' + a; } f(1); [f]", numbers: true);
+
+        Assert.Equal(0, Count(graph, IrOp.GuardType));
+    }
 }

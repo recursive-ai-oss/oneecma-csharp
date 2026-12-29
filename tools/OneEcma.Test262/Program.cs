@@ -15,6 +15,7 @@ internal static class Program
           --suite <dir>           test262 checkout (default: $ONEECMA_TEST262, else $HOME/oneecma/test262/<pinned sha>)
           --mode fast|friendly    execution mode of the engine backend (default fast)
           --compile-after <n>     engine backend: compile a function after n calls and loop turns (1 = everything at once)
+          --deopt-every <n>       with --compile-after: compiled code leaves for the interpreter about every n instructions
           --parse-only            only parse: negative parse-phase tests and positive parses
           --via-factory           engine backend: parse each script and module, rebuild its tree through SyntaxFactory, and run the built tree
           --prepared              engine backend: prepare each script and module once and run each test twice, in two engines, reporting the second
@@ -67,6 +68,7 @@ internal static class Program
                         // Every compiled method is checked for what it carries in and out (Jit/CutCheck.cs).
                         Jit.CutCheck.Enabled = true;
                         break;
+                    case "--deopt-every": ScriptEngine.DefaultDeoptEvery = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--parse-only": parseOnly = true; break;
                     case "--via-factory": viaFactory = true; break;
                     case "--prepared": prepared = true; break;

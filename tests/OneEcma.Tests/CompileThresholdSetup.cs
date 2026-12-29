@@ -17,5 +17,11 @@ internal static class CompileThresholdSetup
             ScriptEngine.DefaultCompileThreshold = threshold;
             ScriptEngine.DefaultCompileInBackground = false;
         }
+
+        // With ONEECMA_DEOPT_EVERY=n compiled code leaves for the interpreter about every n instructions.
+        if (int.TryParse(Environment.GetEnvironmentVariable("ONEECMA_DEOPT_EVERY"), out int every) && every > 0)
+        {
+            ScriptEngine.DefaultDeoptEvery = every;
+        }
     }
 }

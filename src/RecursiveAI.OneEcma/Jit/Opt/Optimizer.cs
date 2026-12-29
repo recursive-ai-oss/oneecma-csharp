@@ -44,6 +44,18 @@ internal sealed class OptSettings
 internal static class Optimizer
 {
     /// <summary>
+    /// Puts the frameless form back where an optimized method stands: what that method guesses at belongs to a realm being released.
+    /// </summary>
+    internal static void Discard(FunctionCode code)
+    {
+        if (code.Free?.Target is OptData data)
+        {
+            code.Free = data.Baseline;
+            code.OptCountdown = 0;
+        }
+    }
+
+    /// <summary>
     /// Called on the engine's thread from the prologue of a frameless call whose countdown ran out. Runs no script and bills nothing.
     /// </summary>
     internal static void Consider(Agent ag, ScriptFunction fn)
