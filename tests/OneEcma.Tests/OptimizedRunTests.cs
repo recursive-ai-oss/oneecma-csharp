@@ -37,6 +37,16 @@ public class OptimizedRunTests
         "function thr(x) { throw new Error('out ' + x) } function f(i) { try { if (i < 30) return i } finally { i++ } return thr(i) } function g(i) { try { return f(i) } catch (e) { throw new RangeError(e.message) } } var t = []; for (var i = 0; i < 60; i++) { try { t.push(g(i)) } catch (e) { t.push(e.stack) } } t.join()",
         "function f(n) { try { return f(n + 1) } catch (e) { return n > 0 ? n + e.constructor.name : 'x' } } var t = []; for (var i = 0; i < 3; i++) t.push(typeof f(0)); t.join()",
 
+        // for-in: over plain objects, arrays, prototypes and proxies; keys removed and added inside the loop, leaving it early, an inlined
+        // one, a call that changes shapes and a throw from inside.
+        "function keys(o) { var s = ''; for (var k in o) s += k; return s } function f(o) { var s = keys(o) + '|'; for (var k in o) { if (k == 'b') continue; if (k == 'd') break; s += k + o[k] } return s } var p = Object.create({ z: 1 }); p.a = 2; var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 2, c: 3, d: 4 }), f([i, i]), f(p), f('xy'), f(null), f(undefined), f({})); t.join()",
+        "var log = []; function f(o, g) { var s = ''; for (var k in o) { g(o, k); s += k + ';' } return s } function g(o, k) { if (k == 'a') { delete o.b; o.later = 1 } } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: 1, b: 2, c: 3 }, g)); t.push(f(new Proxy({ a: 1, b: 2 }, { ownKeys(x) { log.push('keys'); return Reflect.ownKeys(x) } }), g)); t.join() + log.join()",
+        "function f(o) { var n = 0; try { for (var k in o) { n++; if (o[k].x > 30) n += o.none.x } } catch (e) { return e.stack + n } return n } var t = []; for (var i = 0; i < 60; i++) t.push(f({ q: { x: 1 }, r: { x: i } })); t.join()",
+
+        // Arrows read their maker's receiver: inlined and not, and before a derived constructor has one.
+        "var o = { n: 3, run(k) { var g = x => this.n + x; var s = 0; for (var i = 0; i < k; i++) s += g(i); return [s, g] } }; var t = []; for (var i = 0; i < 40; i++) { var [s, g] = o.run(5); t.push(s, g(i)) } t.join()",
+        "class A {} class B extends A { constructor(early) { var g = () => this; if (early) g(); super(); this.me = g() === this } } var t = []; for (var i = 0; i < 40; i++) t.push(new B(false).me); try { new B(true) } catch (e) { t.push(e.message, e.stack) } t.join()",
+
         // Destructuring of nothing is the interpreter's to report.
         "function f(o) { var { a, b } = o; return a + b } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 1 })); for (var v of [null, undefined]) { try { f(v) } catch (e) { t.push(e.message, e.stack) } } t.join()",
     ];

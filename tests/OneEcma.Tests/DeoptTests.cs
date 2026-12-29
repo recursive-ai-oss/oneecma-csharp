@@ -221,6 +221,9 @@ public sealed class DeoptTests
         Assert.Equal(Vm.Jit.DeoptsPerPoint, data.Deopts);
         Assert.Same(baseline, code.Free);
         Assert.Equal(1, code.OptDiscards);
+
+        // What was still compiling for the code is not installed after this.
+        Assert.Equal(1, code.OptEpoch);
         Assert.Contains(0, code.FailedGuesses!);
     }
 
@@ -247,6 +250,7 @@ public sealed class DeoptTests
         Assert.Equal("6", Sum(4));
         Assert.Same(baseline, code.Free);
         Assert.Equal(0, code.OptCountdown);
+        Assert.True(code.CallsSettled);
         Assert.Null(code.FailedGuesses);
         Assert.Equal(0, data.Deopts);
     }
