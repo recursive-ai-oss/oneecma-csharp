@@ -888,7 +888,7 @@ internal static partial class Vm
             // Not hot yet, only old enough to look for what is compiled already.
             if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             {
-                RecursiveAI.OneEcma.Jit.CodeCache.Adopt(code, ag.CompileThreshold);
+                RecursiveAI.OneEcma.Jit.CodeCache.Adopt(code);
             }
 
             return code.Compiled;
