@@ -54,16 +54,13 @@ internal enum IrOp : byte
     /// <summary>The constant in <see cref="Node.Value"/>.</summary>
     Constant,
 
-    /// <summary>A constant of an inlined or the root function's table: <see cref="Node.Imm"/> in <see cref="Node.Context"/>'s code (strings).</summary>
-    LoadConst,
-
     /// <summary>Parameter <see cref="Node.Imm"/> of the root function.</summary>
     Param,
 
     /// <summary>The root function object.</summary>
     Callee,
 
-    /// <summary>The root's receiver, as bound at entry.</summary>
+    /// <summary>The root's receiver, as bound at entry (an inlined function's is the value of its <see cref="EnterInline"/>).</summary>
     Receiver,
 
     Phi,
@@ -88,7 +85,7 @@ internal enum IrOp : byte
     /// <summary>An operator on tagged inputs (Add, Lt, StrictEq, Typeof, Neg, ...). May call script unless its input types rule it out.</summary>
     Operator,
 
-    /// <summary>ToBoolean of input 0, as a <see cref="Rep.Bit"/>.</summary>
+    /// <summary>A test of input 0 as a <see cref="Rep.Bit"/>; <see cref="Node.Imm"/> says which: 0 ToBoolean, 1 is nullish, 2 is undefined.</summary>
     ToBoolean,
 
     /// <summary>GetProp/GetMethod of input 0, with the site's cache (<see cref="Node.Imm"/> name, <see cref="Node.Imm2"/> cache). The method form's receiver is input 0 itself.</summary>
@@ -118,10 +115,11 @@ internal enum IrOp : byte
     CallBuiltin,
 
     // ---- speculation: each deoptimizes to <see cref="Node.State"/> when its test fails, before anything of its instruction was done ----
-    /// <summary>Input 0 is one of <see cref="Node.Type"/>. The result is the value, known to be that.</summary>
+    /// <summary>Input 0 is one of the types <see cref="Node.Imm"/> (a <see cref="TypeSet"/>). The result is the value, known to be that.</summary>
     GuardType,
 
-    /// <summary>Input 0 is an object whose shape is one of <see cref="Node.Shapes"/>: the test of the interpreter's cache hit.</summary>
+    /// <summary>Input 0 is an object whose shape is one of <see cref="Node.Shapes"/>: the test of the interpreter's cache hit. With
+    /// <see cref="Node.Imm"/> 1 the object is to be written: it must also not be one whose writes are asked about (SlowWrite).</summary>
     GuardShape,
 
     /// <summary>The object in <see cref="Node.Value"/> still has the shape <see cref="Node.Shapes"/>[0] (a prototype that holds a property).</summary>
@@ -175,6 +173,7 @@ internal enum IrOp : byte
     /// <summary>
     /// Enters the inlined call <see cref="Node.Context"/> (inputs: function, receiver): the step, the depth test, the activation record
     /// and the frame bill of a frameless call (Frameless.cs, FreeCharge and FreeRecord). <see cref="Node.State"/> is the caller at the call.
+    /// The value is the receiver as bound.
     /// </summary>
     EnterInline,
 
@@ -294,4 +293,20 @@ internal sealed class Graph(FunctionCode code)
     internal Node NewNode(IrOp op, Rep rep, params Node[] inputs) => new(_nodes++, op, rep, inputs);
 
     internal Block NewBlock() => new(_blocks++);
+
+    /// <summary>For tests and debugging: a line per node, inlined nodes indented by their level.</summary>
+    public override string ToString()
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (Block b in Blocks)
+        {
+            text.Append('b').Append(b.Id).Append(b.IsLoopHeader ? " loop" : "").Append(" <- ").AppendJoin(' ', b.Predecessors.Select(p => p.Id)).Append('\n');
+            foreach (Node n in b.Phis.Concat(b.Nodes))
+            {
+                text.Append(' ', 2 + (2 * n.Context.Depth)).Append(n).Append(" (").AppendJoin(' ', n.Inputs.Select(i => i.Id)).Append(")\n");
+            }
+        }
+
+        return text.ToString();
+    }
 }

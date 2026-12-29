@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace RecursiveAI.OneEcma.Jit.Opt;
 
@@ -47,8 +48,17 @@ internal static class Optimizer
     /// </summary>
     internal static void Consider(Agent ag, ScriptFunction fn)
     {
-        // The graph builder comes next; until then nothing is replaced.
-        _ = ag;
-        _ = fn;
+        if (ag.Opt is not { Backend: { } backend } opt || fn.Code.Free is not { } baseline || !RuntimeFeature.IsDynamicCodeSupported
+            || Builder.Build(fn.Code, opt.Feedback ?? CacheFeedback.Instance, opt.StressEvery) is not { } graph)
+        {
+            return;
+        }
+
+        Passes.Run(graph);
+        var data = new OptData(fn.Code, baseline);
+        if (backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType())
+        {
+            fn.Code.Free = free;
+        }
     }
 }
