@@ -323,7 +323,18 @@ internal static partial class Vm
         }
 
         [MethodImpl(Inline)]
-        internal static JsValue UShr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
+        internal static JsValue UShr(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : UShrSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue UShrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
+            return Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
+        }
 
         [MethodImpl(Inline)]
         internal static bool Eq(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) == JsValue.NumberOf(b)

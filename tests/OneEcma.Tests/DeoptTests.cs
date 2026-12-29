@@ -21,6 +21,7 @@ public sealed class DeoptTests
         "function P(x) { this.x = x; } P.prototype.get = function () { return this.x; }; function sum(list) { return list.map(function (p) { return p.get(); }).reduce(function (a, b) { return a + b; }, 0); } var r = []; for (var i = 0; i < 20; i++) r.push(sum([new P(i), new P(2)])); r.join()",
         "function deep(n) { return n == 0 ? new Error('bottom').stack : deep(n - 1); } var r; for (var i = 0; i < 5; i++) r = deep(20); r",
         "function boom(o) { var total = 0; for (var i = 0; i < o.items.length; i++) total += o.items[i].price; return total; } for (var i = 0; i < 20; i++) boom({ items: [{ price: i }] }); boom({ lineItems: [] })",
+        "function ops(a, b) { return [a + b, a - b, a * b, a / b, a % b, a & b, a | b, a ^ b, a << b, a >> b, a >>> b, a < b, a > b, a <= b, a >= b].join(); } var r = []; for (var i = 0; i < 40; i++) r.push(ops(i, 3), ops('' + i, '2'), ops({ valueOf: function () { return i; } }, null)); r.join()",
         "function names(o) { var s = ''; for (var k in o) { s += k; } for (let j in o) s += j; return s; } var r = []; for (var i = 0; i < 60; i++) r.push(names({ a: 1, b: 2 }), names({}), names(null)); r.join()",
         "function forever(n) { return forever(n + 1) + 1; } try { forever(0) } catch (e) { e.stack }",
     };
