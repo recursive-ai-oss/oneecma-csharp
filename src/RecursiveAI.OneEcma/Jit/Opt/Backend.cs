@@ -28,6 +28,16 @@ internal sealed class Backend : IBackend
     /// <summary>Whether a method not compiled yet is compiled on a pool thread; null: as the engine compiles.</summary>
     internal bool? Background;
 
+    // A method that fails on a pool thread has nobody to throw to, and the code goes on as it was: without these, invalid IL would
+    // never be seen.
+    private int _failures;
+
+    /// <summary>Methods of this backend that failed to compile on a pool thread.</summary>
+    internal int BackgroundFailures => Volatile.Read(ref _failures);
+
+    /// <summary>The last of those failures.</summary>
+    internal Exception? BackgroundFailure { get; private set; }
+
     [RequiresDynamicCode("Emits IL.")]
     public Delegate? Compile(Graph graph, OptData data)
     {
@@ -78,6 +88,8 @@ internal sealed class Backend : IBackend
             // As for the compiled tier (CodeCache.Request): the code keeps what it has.
             catch (Exception e) when (e is not OutOfMemoryException)
             {
+                BackgroundFailure = e;
+                Interlocked.Increment(ref _failures);
             }
         });
         return null;
