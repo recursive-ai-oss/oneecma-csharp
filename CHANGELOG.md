@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `ScriptEngine.IsScriptRunning`: whether script is on the stack, read without capturing a stack or entering the engine.
 - **A host has its say over `eval` of an object** (`IJsHost.GetCodeForEval`, ECMA-262 HostGetCodeForEval), so that a web page's
   `TrustedScript` is evaluated as its code.
 - `CompileStringsRequest.Realm` names the realm of the `eval` or `Function` that was called, and `ModuleLoadRequest.TargetRealm` the realm
@@ -50,6 +51,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- `JSON.stringify`, wrapping a .NET object, `JsRealm.RealmOf` and `CaptureStack` allocate less.
 - **Large objects take less memory.** An object with many properties, such as a global object or a prototype with hundreds of host members, now keeps its keys and their index in about a third of the room in every realm. Behaviour, billed memory and recordings are unchanged.
 - **A host's interfaces cost less memory per realm.** The members of interface prototypes, and the constants of interface objects, take
   about an eighth of the property storage until a realm uses them, and a regular operation that is never called about a third less

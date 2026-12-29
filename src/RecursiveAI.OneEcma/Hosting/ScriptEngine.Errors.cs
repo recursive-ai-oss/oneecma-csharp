@@ -5,6 +5,28 @@ namespace RecursiveAI.OneEcma;
 public sealed partial class ScriptEngine
 {
     /// <summary>
+    /// Whether script of this engine is on the stack now: a script, module, eval or function body, also while it is in a host function or
+    /// built-in it called, in a job, and in the entry calls such a host function makes. False between calls, and in host code that no script
+    /// led to (a getter of a host object the host reads itself, a host function the host calls directly). Frames that a stack trace only
+    /// shows as history (<c>at async</c>) do not count.
+    /// </summary>
+    /// <remarks>
+    /// A plain read for a host that asks often, such as at every microtask checkpoint: it allocates nothing and, unlike
+    /// <see cref="CaptureStack"/>, is no entry into the engine, so it records nothing and takes no pending interrupt or termination.
+    /// An idle engine answers false to any thread.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Another thread is inside the engine.</exception>
+    public bool IsScriptRunning
+    {
+        get
+        {
+            CheckThread();
+            // Outside a call the frame may be a left-over, so the count of calls is asked first.
+            return _active > 0 && _agent.Frame is not null;
+        }
+    }
+
+    /// <summary>
     /// Captures the script stack that is running now, as <c>Error.captureStackTrace</c> and <c>new Error().stack</c> would: innermost frame
     /// first, async frames stitched across awaits and host tasks. Call it from a host function to know which script called it; the host function's own
     /// frame is left out. Outside any script call the result is empty (plus the frames of the current <see cref="AsyncStackContext"/>, if any).
