@@ -756,6 +756,11 @@ internal static partial class Vm
                         // Where GetElem is, for what it may throw or call.
                         pc += 2;
                         f.Pc = pc - 1;
+                        if (ag.Opt is not null && (st[ins.A].Ref is not JsArray || !st[ins.C].IsNumber))
+                        {
+                            fc.SawTypes(pc - 1, st[ins.A], st[ins.C]);
+                        }
+
                         st[sp] = GetElem(st[ins.A], st[ins.C]);
                         sp++;
                         break;
@@ -763,6 +768,11 @@ internal static partial class Vm
                         // Where GetElem is, for what it may throw or call.
                         f.Pc = pc;
                         pc++;
+                        if (ag.Opt is not null && (st[sp - 1].Ref is not JsArray || !(ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]).IsNumber))
+                        {
+                            fc.SawTypes(pc - 1, st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
+                        }
+
                         st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
                         break;
                     case Op.FMove:
@@ -1730,6 +1740,11 @@ internal static partial class Vm
                         {
                             JsValue k = st[--sp];
                             JsValue o = st[sp - 1];
+                            if (ag.Opt is not null && (o.Ref is not JsArray || !k.IsNumber))
+                            {
+                                fc.SawTypes(pc - 1, o, k);
+                            }
+
                             st[sp - 1] = GetElem(o, k);
                             break;
                         }
@@ -1740,6 +1755,11 @@ internal static partial class Vm
                             JsValue v = st[--sp];
                             JsValue k = st[--sp];
                             JsValue o = st[sp - 1];
+                            if (ag.Opt is not null && (o.Ref is not JsArray || !k.IsNumber))
+                            {
+                                fc.SawTypes(pc - 1, o, k);
+                            }
+
                             SetElem(o, k, v, fc.Strict);
                             JsValue.Copy(ref st[sp - 1], v);
                             break;
@@ -1776,6 +1796,11 @@ internal static partial class Vm
                             }
                             else
                             {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
                                 if (!AddTexts(ag, ref a, ref b))
                                 {
                                     a = Ops.Add(a, b);
@@ -1796,6 +1821,11 @@ internal static partial class Vm
                             }
                             else
                             {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
                                 a = Ops.Arith(BinaryOp.Subtract, a, b);
                             }
 
@@ -1813,6 +1843,11 @@ internal static partial class Vm
                             }
                             else
                             {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
                                 a = Ops.Arith(BinaryOp.Multiply, a, b);
                             }
 
@@ -1830,6 +1865,11 @@ internal static partial class Vm
                             }
                             else
                             {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
                                 a = Ops.Arith(BinaryOp.BitwiseAnd, a, b);
                             }
 
@@ -1847,6 +1887,11 @@ internal static partial class Vm
                             }
                             else
                             {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
                                 a = Ops.Arith(BinaryOp.BitwiseOr, a, b);
                             }
 
@@ -1864,6 +1909,11 @@ internal static partial class Vm
                         sp--;
                         if (!RareArith(ins.Op, ref st[sp - 1], ref st[sp]))
                         {
+                            if (ag.Opt is not null)
+                            {
+                                fc.SawTypes(pc - 1, st[sp - 1], st[sp]);
+                            }
+
                             st[sp - 1] = Ops.Arith(RareOperator(ins.Op), st[sp - 1], st[sp]);
                         }
 
@@ -1880,6 +1930,11 @@ internal static partial class Vm
                         f.Pc = pc - 1;
                         {
                             JsValue o = st[sp - 2];
+                            if (ag.Opt is not null && (o.Ref is not JsArray || !st[sp - 1].IsNumber))
+                            {
+                                fc.SawTypes(pc - 1, o, st[sp - 1]);
+                            }
+
                             st[sp - 2] = GetElem(o, st[sp - 1]);
                             st[sp - 1] = o;
                             break;
@@ -1914,7 +1969,20 @@ internal static partial class Vm
                         {
                             ref JsValue b = ref st[--sp];
                             ref JsValue a = ref st[sp - 1];
-                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num < b.Num : Ops.LessThan(a, b, true) == 1;
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                same = a.Num < b.Num;
+                            }
+                            else
+                            {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
+                                same = Ops.LessThan(a, b, true) == 1;
+                            }
+
                             goto outcome;
                         }
 
@@ -1923,7 +1991,20 @@ internal static partial class Vm
                         {
                             ref JsValue b = ref st[--sp];
                             ref JsValue a = ref st[sp - 1];
-                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num > b.Num : Ops.LessThan(b, a, false) == 1;
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                same = a.Num > b.Num;
+                            }
+                            else
+                            {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
+                                same = Ops.LessThan(b, a, false) == 1;
+                            }
+
                             goto outcome;
                         }
 
@@ -1932,7 +2013,20 @@ internal static partial class Vm
                         {
                             ref JsValue b = ref st[--sp];
                             ref JsValue a = ref st[sp - 1];
-                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num <= b.Num : Ops.LessThan(b, a, false) == 0;
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                same = a.Num <= b.Num;
+                            }
+                            else
+                            {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
+                                same = Ops.LessThan(b, a, false) == 0;
+                            }
+
                             goto outcome;
                         }
 
@@ -1941,7 +2035,20 @@ internal static partial class Vm
                         {
                             ref JsValue b = ref st[--sp];
                             ref JsValue a = ref st[sp - 1];
-                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num >= b.Num : Ops.LessThan(a, b, true) == 0;
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                same = a.Num >= b.Num;
+                            }
+                            else
+                            {
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawTypes(pc - 1, a, b);
+                                }
+
+                                same = Ops.LessThan(a, b, true) == 0;
+                            }
+
                             goto outcome;
                         }
 
@@ -2184,6 +2291,11 @@ internal static partial class Vm
                                     throw Errors.Range("Maximum call stack size exceeded");
                                 }
 
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawCall(f.Pc, sf.Code);
+                                }
+
                                 Frame nf = PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null);
                                 f.Sp = bs;
                                 nf.Caller = f;
@@ -2217,6 +2329,11 @@ internal static partial class Vm
                                 if (nfn.Known != KnownBuiltin.None && Warm(ag, fc))
                                 {
                                     fc.SawBuiltin(f.Pc, nfn, cv.Ref);
+                                }
+
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawCall(f.Pc, nfn);
                                 }
 
                                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
@@ -2313,6 +2430,11 @@ internal static partial class Vm
                                 if (ag.CallDepth >= ag.Limits.MaxCallDepth)
                                 {
                                     throw Errors.Range("Maximum call stack size exceeded");
+                                }
+
+                                if (ag.Opt is not null)
+                                {
+                                    fc.SawCall(f.Pc, sf.Code);
                                 }
 
                                 Frame nf = PrepareFrame(ag, sf, default, st, bs + 1, argc, sf);
