@@ -35,6 +35,23 @@ public sealed class PlatformObjectTests
         return e;
     }
 
+    [Theory]
+    [InlineData("d.mark = 2")]
+    [InlineData("HTMLDivElement.prototype.mark = 2")]
+    [InlineData("Node.prototype.mark = 2")]
+    [InlineData("Object.prototype.mark = 2")]
+    [InlineData("Object.defineProperty(Element.prototype, 'mark', { get: () => 2 })")]
+    [InlineData("Object.setPrototypeOf(HTMLElement.prototype, { __proto__: Element.prototype, mark: 2 })")]
+    public void ANameFoundNowhereIsSeenOnceSomethingGetsIt(string add)
+    {
+        Js("var d = document.createElement('div'), k = 'mark'; function read() { return d[k]; }");
+        Assert.Equal("undefined,undefined,undefined", Js("[read(), read(), read()].join(',').replace(/^,,$/, 'undefined,undefined,undefined')"));
+        var element = (JsHostObject)_engine.Evaluate("d", "t.js", Ct).Ref!;
+        Assert.True(element.Interface!.Members.IsAbsent(element, "mark"));
+        Js(add);
+        Assert.Equal("2", Js("String(read())"));
+    }
+
     // ---- 1. brand checks -----------------------------------------------------------------------------------------
 
     [Fact]

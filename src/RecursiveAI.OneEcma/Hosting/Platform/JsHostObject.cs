@@ -91,13 +91,21 @@ public class JsHostObject : JsObject
                 return Read(hit, receiver);
             }
 
+            // A name nothing has (a library's own mark looked for on every element) would otherwise be looked up on every
+            // prototype, twice. A subclass may have properties its shape does not list, so only a plain platform object asks.
+            bool plain = GetType() == typeof(JsHostObject);
+            if (plain && cache.IsAbsent(this, name))
+            {
+                return default;
+            }
+
             // The receiver's own property (a Window's global, an expando on a node) is one lookup away and never in the cache.
             if (TryGetOwn(key, receiver, out JsValue own))
             {
                 return own;
             }
 
-            if (cache.TryFill(this, iface, name, key) is { } filled)
+            if (cache.TryFill(this, iface, name, key, rememberAbsent: plain) is { } filled)
             {
                 return Read(filled, receiver);
             }
@@ -146,8 +154,30 @@ internal sealed class MemberCache
         return null;
     }
 
+    /// <summary>
+    /// Names that <see cref="TryFill"/> found on no object of a chain: <see cref="Entry.Holder"/> is null and the chain ends
+    /// at the last prototype. Kept apart, so that they never push out a member.
+    /// </summary>
+    private readonly Entry?[] _absent = new Entry?[2];
+    private int _nextAbsent;
+
+    internal bool IsAbsent(JsObject receiver, string name)
+    {
+        foreach (Entry? e in _absent)
+        {
+            if (e is not null && string.Equals(e.Name, name, StringComparison.Ordinal) && e.Matches(receiver))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal void Clear()
     {
+        Array.Clear(_absent);
+        _nextAbsent = 0;
         Array.Clear(Entries);
         Count = 0;
         _next = 0;
@@ -186,7 +216,12 @@ internal sealed class MemberCache
     /// plain objects, or deferred ones whose lookups settle, between, remembers where. Returns null when the name is not cacheable (an
     /// index, found elsewhere, or another kind of object or other deferred object on the way), and allocates nothing then: a name that cannot be cached is asked for again on every read.
     /// </summary>
-    internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key)
+    /// <remarks>
+    /// <paramref name="rememberAbsent"/>: the caller's answer for a name nowhere on the chain is undefined, and it asks
+    /// <see cref="IsAbsent"/> first. A receiver with named properties may not ask for this: one can appear without its shape
+    /// changing.
+    /// </remarks>
+    internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key, bool rememberAbsent = false)
     {
         // An index can be a property that no shape lists (an element of an array, a character of a String object, a platform object's
         // indexed property).
@@ -196,6 +231,7 @@ internal sealed class MemberCache
         }
 
         JsObject? o = receiver;
+        bool deferred = false;
         for (int depth = 1; o is not null && depth <= MaxDepth; depth++)
         {
             // A receiver with named properties may be asked: its caller has already found that it does not have the name itself.
@@ -203,30 +239,35 @@ internal sealed class MemberCache
             // have a property its shape does not list, such as an array's length.
             // A dictionary grows in place, so the entry notes versions too. Of the deferred objects only those whose lookups settle what
             // they find will do (functions made on first use).
-            if ((depth > 1 && o.GetType() != typeof(JsObject)) || (o.Lazy && o.Shape.Pending is not MethodTable))
+            if (depth > 1 && o.GetType() != typeof(JsObject) && o is not ObjectPrototypeObject)
             {
                 return null;
+            }
+
+            // A deferred object lists all its keys, or takes a new shape when it creates them, so a miss on it can be
+            // remembered; a member found behind one that does not settle cannot.
+            if (o.Lazy && o.Shape.Pending is not MethodTable)
+            {
+                if (!rememberAbsent)
+                {
+                    return null;
+                }
+
+                deferred = true;
             }
 
             int slot = o.Shape.Lookup(key, out PropFlags flags);
             if (slot >= 0)
             {
-                if (ReferenceEquals(o, receiver) || !IsInterfacePrototype(iface, o))
+                if (deferred || ReferenceEquals(o, receiver) || !IsInterfacePrototype(iface, o))
                 {
                     return null;
                 }
 
-                var chain = new Shape[depth];
-                var versions = new int[depth];
-                JsObject? link = receiver;
-                for (int i = 0; i < depth; i++)
-                {
-                    chain[i] = link!.Shape;
-                    versions[i] = link.Shape.Version;
-                    link = link.Shape.Proto;
-                }
-
-                var e = new Entry { Name = name, Chain = chain, Versions = versions, Holder = o, Slot = slot, IsAccessor = (flags & PropFlags.Accessor) != 0 };
+                Entry e = Snapshot(receiver, name, depth);
+                e.Holder = o;
+                e.Slot = slot;
+                e.IsAccessor = (flags & PropFlags.Accessor) != 0;
                 Entries[_next] = e;
                 _next = (_next + 1) % Capacity;
                 Count = Math.Min(Count + 1, Capacity);
@@ -234,9 +275,30 @@ internal sealed class MemberCache
             }
 
             o = o.Shape.Proto;
+            if (o is null && rememberAbsent)
+            {
+                _absent[_nextAbsent] = Snapshot(receiver, name, depth);
+                _nextAbsent = (_nextAbsent + 1) % _absent.Length;
+            }
         }
 
         return null;
+    }
+
+    /// <summary>An entry with the shapes of the first <paramref name="depth"/> objects of the chain as they are now.</summary>
+    private static Entry Snapshot(JsObject receiver, string name, int depth)
+    {
+        var chain = new Shape[depth];
+        var versions = new int[depth];
+        JsObject? link = receiver;
+        for (int i = 0; i < depth; i++)
+        {
+            chain[i] = link!.Shape;
+            versions[i] = link.Shape.Version;
+            link = link.Shape.Proto;
+        }
+
+        return new Entry { Name = name, Chain = chain, Versions = versions };
     }
 
     private static bool IsInterfacePrototype(JsInterface iface, JsObject o)
