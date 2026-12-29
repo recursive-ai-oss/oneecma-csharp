@@ -55,15 +55,153 @@ public class OptimizedRunTests
         }
     }
 
+    private static T Optimized<T>(Counting backend, Func<ScriptEngine, T> run, int stress = 0)
+    {
+        var settings = OptSettings.Forced(backend);
+        settings.StressEvery = stress;
+        OptSettings.ForThisThread = settings;
+        try
+        {
+            return run(new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1, HotThreshold = 1 }));
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+    }
+
+    /// <summary>One script for each kind of node the graph scripts above do not surely make, with the node it is there for.</summary>
+    public static TheoryData<string, int> Nodes => new()
+    {
+        { "function f(n) { let fs = []; for (let i = 0; i < n; i++) { fs.push(() => i) } return fs.map(g => g()).join() } var t; for (var i = 0; i < 40; i++) t = f(5); t", (int)IrOp.CopyScope },
+        { "function f(n) { var t = 0; { let a = n; t += (() => a + n)() } return t } var t = 0; for (var i = 0; i < 40; i++) t += f(i); t", (int)IrOp.PushScope },
+        { "function f(a) { let b = a; return function () { return b } } var t = 0; for (var i = 0; i < 40; i++) t += f(i)(); t", (int)IrOp.MakeClosure },
+        { "var g = 0; function f(i) { g = g + i; return g } for (var i = 0; i < 40; i++) f(i); g", (int)IrOp.StoreGlobal },
+        { "function h(late) { if (late) x; let x = 2; return x } var t = []; for (var i = 0; i < 40; i++) t.push(h(false)); try { h(true) } catch (e) { t.push(e.message, e.stack) } t.join()", (int)IrOp.GuardInitialized },
+        { "function f(i) { if (i > 30) throw new RangeError('at ' + i); return i } var t = []; for (var i = 0; i < 45; i++) { try { t.push(f(i)) } catch (e) { t.push(e.stack) } } t.join()", (int)IrOp.Deopt },
+        { "var o = { k: 'v', m() { return this.k } }; function f(n) { return o[n]() } var t; for (var i = 0; i < 40; i++) t = f('m'); t", (int)IrOp.GetElem },
+        // A scope of an inlined callee, and a way out from inside one: its environment goes with its frame.
+        { "function g(a) { let b = a.v; var h = () => b; return h() + a.w } function f(a) { return g(a) + 1 } var t = []; for (var i = 0; i < 40; i++) t.push(f({ v: i, w: 1 })); t.push(f({ w: 'x', v: 'y' })); t.join()", (int)IrOp.EnterInline },
+    };
+
+    [Theory]
+    [MemberData(nameof(Nodes))]
+    public void ANodeDoesWhatItsInstructionDoes(string script, int op)
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string expected = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false }).Evaluate(script, cancellationToken: cancel).ToString();
+        var backend = new Counting();
+        foreach (int stress in new[] { 0, 3 })
+        {
+            Assert.Equal(expected, Optimized(backend, e => e.Evaluate(script, cancellationToken: cancel).ToString(), stress));
+        }
+
+        Assert.Contains((IrOp)op, backend.Ops);
+    }
+
+    // The same code of two programs' worth of objects: their own prototypes, globals and built-ins.
+    private const string PerRealm = """
+        function V(x) { this.x = x }
+        V.prototype.tag = TAG;
+        function g(v) { return v.tag + v.x + Math.abs(-v.x) + suffix }
+        function f(v) { return g(v) }
+        var suffix = TAG, t;
+        for (var i = 0; i < 40; i++) t = f(new V(i));
+        t
+        """;
+
+    [Fact]
+    public void AnotherEngineBindsTheMethodWithItsOwnObjects()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string Run(Counting backend, string tag) => Optimized(backend, e => e.Evaluate(PerRealm.Replace("TAG", "'" + tag + "'", StringComparison.Ordinal), cancellationToken: cancel).ToString());
+        Counting a = new(), b = new();
+        Assert.Equal("a3939a", Run(a, "a"));
+        int assembled = Backend.Assembled;
+        Assert.Equal("b3939b", Run(b, "b"));
+
+        // Other tests compile at the same time, so the count is compared through what was bound.
+        Assert.Equal(a.Data.Count, b.Data.Count);
+        Assert.All(a.Data.Zip(b.Data), pair =>
+        {
+            Assert.Same(pair.First, pair.First.Code.Free!.Target);
+            Assert.Same(pair.Second, pair.Second.Code.Free!.Target);
+            Assert.Equal(pair.First.Code.Free!.Method, pair.Second.Code.Free!.Method);
+        });
+        Assert.Superset(new HashSet<IrOp> { IrOp.GuardHolder, IrOp.GuardShape, IrOp.EnterInline }, b.Ops);
+        Assert.True(Backend.Assembled >= assembled);
+        AssertNothingShared(a, b);
+    }
+
+    [Fact]
+    public void AnotherRealmBindsItsOwnObjects()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        var backend = new Counting();
+        (string first, string second, int split) = Optimized(backend, e =>
+        {
+            string Run(string tag) => e.CreateRealm().Evaluate(PerRealm.Replace("TAG", "'" + tag + "'", StringComparison.Ordinal), cancellationToken: cancel).ToString();
+            string a = Run("a");
+            int made = backend.Data.Count;
+            return (a, Run("b"), made);
+        });
+
+        Assert.Equal(("a3939a", "b3939b"), (first, second));
+        var one = new Counting();
+        var other = new Counting();
+        one.Data.AddRange(backend.Data.Take(split));
+        other.Data.AddRange(backend.Data.Skip(split));
+        Assert.NotEmpty(other.Data);
+        AssertNothingShared(one, other);
+    }
+
+    private static void AssertNothingShared(Counting a, Counting b)
+    {
+        static IEnumerable<object> Own(Counting c) => c.Data.SelectMany(d => d.Constants).Where(o => o is not (string or JsValue { IsObject: false }))
+            .Select(o => o is JsValue v ? v.Ref! : o);
+        var first = new HashSet<object>(Own(a), ReferenceEqualityComparer.Instance);
+        Assert.NotEmpty(first);
+        Assert.DoesNotContain(Own(b), first.Contains);
+    }
+
+    [Fact]
+    public void AMethodCompiledInTheBackgroundIsInstalled()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        var backend = new Counting();
+        backend.Backend.Background = true;
+
+        // Source of its own, so that no other test has compiled its method.
+        const string source = "function f(a) { return a * 31337 + 7 } var t; for (var i = 0; i < 40; i++) t = f(i); t";
+        ScriptEngine engine = Optimized(backend, e =>
+        {
+            Assert.Equal((39 * 31337) + 7, e.Evaluate(source, cancellationToken: cancel).AsNumber);
+            return e;
+        });
+
+        var f = (ScriptFunction)engine.Evaluate("f", cancellationToken: cancel).Ref!;
+        Assert.True(SpinWait.SpinUntil(() => f.Code.Free?.Target is OptData, TimeSpan.FromSeconds(30)));
+        Assert.Equal(62681, engine.Evaluate("Reflect.apply(f, null, [2])", cancellationToken: cancel).AsNumber);
+    }
+
     private sealed class Counting : IBackend
     {
         internal int Made;
         internal int Refused;
+        internal readonly List<OptData> Data = [];
+        internal readonly HashSet<IrOp> Ops = [];
+        internal readonly Backend Backend = new() { Background = false };
 
         [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Emits IL.")]
         public Delegate? Compile(Graph graph, OptData data)
         {
-            Delegate? method = new Backend().Compile(graph, data);
+            Delegate? method = Backend.Compile(graph, data);
+            if (method is not null)
+            {
+                Data.Add(data);
+                Ops.UnionWith(graph.Blocks.SelectMany(b => b.Phis.Concat(b.Nodes)).Select(n => n.Op));
+            }
+
             _ = method is null ? Refused++ : Made++;
             return method;
         }

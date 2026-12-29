@@ -491,6 +491,9 @@ internal sealed partial class FunctionCode
     /// </summary>
     internal Delegate? Free;
 
+    /// <summary>Counts the discards of optimized code, so that a method still being compiled is not installed after one.</summary>
+    internal int OptEpoch;
+
     /// <summary>
     /// Calls with a frame since this code was compiled, counted from 1 until its frameless form is asked for (Vm.WantFree); 0 when
     /// they are not counted: it is not compiled, cannot run without a frame, or has been asked for.
