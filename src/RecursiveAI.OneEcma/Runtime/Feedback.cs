@@ -25,6 +25,28 @@ internal sealed class CallSite
     /// <summary>More than <see cref="MaxTargets"/> callees were seen; none is kept.</summary>
     internal bool Megamorphic;
 
+    /// <summary>
+    /// What <c>call</c> or <c>apply</c> at this site ran, so long as it was one function only: its <see cref="FunctionCode"/> or the
+    /// built-in; <see cref="Several"/> once there was more than one.
+    /// </summary>
+    internal object? Forwarded;
+    internal int ForwardedCount;
+
+    internal static readonly object Several = new();
+
+    internal void SawForwarded(object callee)
+    {
+        if (Forwarded is null || ReferenceEquals(Forwarded, callee))
+        {
+            Forwarded = callee;
+            ForwardedCount++;
+        }
+        else
+        {
+            Forwarded = Several;
+        }
+    }
+
     internal void Saw(object callee)
     {
         if (Megamorphic)
@@ -105,6 +127,19 @@ internal sealed partial class FunctionCode
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawCall(int pc, object callee) => ((_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite()).Saw(callee);
+
+    /// <summary>A call of a built-in, with its receiver: for <c>call</c> and <c>apply</c> that is the function about to run.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void SawCall(int pc, NativeFunction callee, object? receiver)
+    {
+        CallSite site = (_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite();
+        site.Saw(callee);
+        if (callee.Known == KnownBuiltin.FunctionCall || ReferenceEquals(callee.Fn, Builtins.FunctionApply))
+        {
+            // A receiver that is no script or built-in function (a bound function, a proxy) counts as one more kind of target.
+            site.SawForwarded(receiver is ScriptFunction script ? script.Code : receiver as NativeFunction ?? CallSite.Several);
+        }
+    }
 
     /// <summary>Drops what was recorded: callees may belong to a realm that is being released.</summary>
     internal void ForgetFeedback()

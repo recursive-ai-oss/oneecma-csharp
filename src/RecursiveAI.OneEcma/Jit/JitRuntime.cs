@@ -852,7 +852,7 @@ internal static partial class Vm
 
         /// <summary>A compiled call site's note of its callee, for the optimizing tier (<see cref="FunctionCode.NotesCalls"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void NoteCall(FunctionCode fc, int pc, object? callee)
+        internal static void NoteCall(FunctionCode fc, int pc, object? callee, object? receiver)
         {
             if (fc.CallsSettled)
             {
@@ -865,7 +865,7 @@ internal static partial class Vm
             }
             else if (callee is NativeFunction native)
             {
-                fc.SawCall(pc, native);
+                fc.SawCall(pc, native, receiver);
             }
         }
 
@@ -1092,7 +1092,7 @@ internal static partial class Vm
                 // Code taken over this early is still to be optimized.
                 if (code.Compiled is not null && ag.Opt is { } early)
                 {
-                    code.OptCountdown = early.Threshold;
+                    ag.ArmOptimizer(early, code);
                 }
             }
 
@@ -1103,7 +1103,7 @@ internal static partial class Vm
         code.Heat = int.MaxValue;
         if (ag.Opt is { } opt)
         {
-            code.OptCountdown = opt.Threshold;
+            ag.ArmOptimizer(opt, code);
         }
 
         if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)

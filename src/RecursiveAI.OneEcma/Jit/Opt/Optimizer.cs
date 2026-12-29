@@ -22,6 +22,12 @@ internal sealed class OptSettings
     /// <summary>Calls, counted from the request to compile the code, after which a function is optimized.</summary>
     internal int Threshold = 30_000;
 
+    /// <summary>
+    /// Calls that code makes before it is optimized when other code with its bytecode has already made <see cref="Threshold"/> calls:
+    /// long enough for its own sites to have been seen. Never more than <see cref="Threshold"/>.
+    /// </summary>
+    internal int KnownThreshold = 200;
+
     /// <summary>Testing: every guard of this many fails, and a failing one is added before each observable node; 0 for never.</summary>
     internal int StressEvery;
 
@@ -64,6 +70,16 @@ internal static class Optimizer
         }
     }
 
+    /// <summary>Nothing is to be made of this bytecode: its call sites need not note what they call, here or in code made later.</summary>
+    internal static void GiveUp(FunctionCode code)
+    {
+        code.CallsSettled = true;
+        if (code.Share is { } share)
+        {
+            share.GivenUp = true;
+        }
+    }
+
     /// <summary>
     /// Called on the engine's thread from the prologue of a frameless call whose countdown ran out. Runs no script and bills nothing.
     /// </summary>
@@ -74,10 +90,15 @@ internal static class Optimizer
             return;
         }
 
-        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
+        if (!ag.CountForOptimizer(opt, fn.Code))
+        {
+            return;
+        }
+
+        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery, ag) is not { } graph)
         {
             opt.Log?.Add("refused " + fn.Code.Name + ": " + Builder.Refusal(fn.Code));
-            fn.Code.CallsSettled = true;
+            GiveUp(fn.Code);
             return;
         }
 
@@ -86,7 +107,7 @@ internal static class Optimizer
         bool made = backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType() && (fn.Code.Free = free) is not null;
         if (!made && !data.Pending)
         {
-            fn.Code.CallsSettled = true;
+            GiveUp(fn.Code);
         }
 
         opt.Log?.Add((made ? "made " : data.Pending ? "queued " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth);

@@ -3154,6 +3154,15 @@ internal sealed partial class Translator
         _il.Emit(OpCodes.Ldloc, _fc);
         Int(pc);
         Reference(callee);
+        if (ins.Op == Op.Call && s[callee + 1] != Kind.Number)
+        {
+            Reference(callee + 1);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldnull);
+        }
+
         Call(nameof(Vm.Jit.NoteCall));
     }
 

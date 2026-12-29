@@ -428,11 +428,50 @@ internal sealed partial class FunctionCode
     /// <summary>Frameless calls left until the optimizing tier looks at this code; 0 (the start) never gets there.</summary>
     internal int OptCountdown;
 
-    /// <summary>Instructions at which a guess of optimized code has failed.</summary>
-    internal HashSet<int>? FailedGuesses;
+    /// <summary>What <see cref="OptCountdown"/> was set to, and the calls of earlier countdowns added up.</summary>
+    internal int OptChunk;
+    internal int OptCounted;
 
-    /// <summary>How many optimized methods of this code were discarded.</summary>
-    internal int OptDiscards;
+    /// <summary>What the engine knows about all code with this bytecode, for its optimizing tier; null before it is asked for.</summary>
+    internal Jit.Opt.OptShare? Share;
+
+    /// <summary>Instructions at which a guess of optimized code has failed, in this code or any other with the same bytecode.</summary>
+    internal HashSet<int>? FailedGuesses
+    {
+        get => Share is null ? _failedGuesses : Share.FailedGuesses;
+        set
+        {
+            if (Share is null)
+            {
+                _failedGuesses = value;
+            }
+            else
+            {
+                Share.FailedGuesses = value;
+            }
+        }
+    }
+
+    private HashSet<int>? _failedGuesses;
+
+    /// <summary>How many optimized methods of this bytecode were discarded.</summary>
+    internal int OptDiscards
+    {
+        get => Share is null ? _optDiscards : Share.Discards;
+        set
+        {
+            if (Share is null)
+            {
+                _optDiscards = value;
+            }
+            else
+            {
+                Share.Discards = value;
+            }
+        }
+    }
+
+    private int _optDiscards;
 
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
