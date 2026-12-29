@@ -28,6 +28,9 @@ internal sealed class OptSettings
     /// </summary>
     internal int KnownThreshold = 200;
 
+    /// <summary>Calls and loop turns of a function before the interpreter records what it sees there.</summary>
+    internal int RecordAfter = CodeCache.AdoptAt;
+
     /// <summary>Testing: every guard of this many fails, and a failing one is added before each observable node; 0 for never.</summary>
     internal int StressEvery;
 
@@ -47,7 +50,7 @@ internal sealed class OptSettings
     internal static OptSettings? ForThisThread;
 
     /// <summary>A forced run: every function that can be is optimized as early as it can be.</summary>
-    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, Backend = backend };
+    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, Backend = backend };
 }
 
 /// <summary>Where the decision to optimize is taken and the result installed.</summary>
@@ -61,7 +64,7 @@ internal static class Optimizer
         lock (code)
         {
             code.OptEpoch++;
-            code.NoteCallsAgain();
+            code.NoteAgain();
             if (code.Free?.Target is OptData data)
             {
                 code.Free = data.Baseline;
@@ -73,7 +76,7 @@ internal static class Optimizer
     /// <summary>Nothing is to be made of this bytecode: its call sites need not note what they call, here or in code made later.</summary>
     internal static void GiveUp(FunctionCode code)
     {
-        code.CallsSettled = true;
+        code.StopNoting();
         if (code.Share is { } share)
         {
             share.GivenUp = true;

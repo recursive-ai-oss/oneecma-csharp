@@ -33,6 +33,12 @@ internal struct SiteFeedback
     /// </summary>
     internal SeenTarget? Forwarded;
 
+    /// <summary>
+    /// Call sites that went to bound functions: the one function those led to, under the same conditions as <see cref="Forwarded"/>.
+    /// Bound functions are not among <see cref="Targets"/>.
+    /// </summary>
+    internal SeenTarget? Bound;
+
     /// <summary>More shapes or targets were seen than are kept.</summary>
     internal bool Megamorphic;
 }
