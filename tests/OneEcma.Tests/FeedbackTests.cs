@@ -10,7 +10,7 @@ public class FeedbackTests
 
     private static ScriptEngine Engine(int tier, bool on = true)
     {
-        OptSettings.ForThisThread = on ? new OptSettings { Threshold = int.MaxValue, Feedback = RecordedFeedback.Instance } : null;
+        OptSettings.ForThisThread = on ? new OptSettings { Threshold = int.MaxValue, RecordAfter = 0, Feedback = RecordedFeedback.Instance } : null;
         try
         {
             return new ScriptEngine(new ScriptEngineOptions
@@ -311,5 +311,74 @@ public class FeedbackTests
         SeenTarget target = Assert.Single(Site(code, Op.Call).Targets!);
         Assert.Same(Code(engine, "a"), target.Code);
         Assert.InRange(target.Count, 1, 600);
+    }
+
+    // Code run a handful of times costs no notes: it says little, and most code is like that.
+    [Fact]
+    public void TheInterpreterRecordsNothingForAFunctionsFirstCalls()
+    {
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        ScriptEngine engine;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = int.MaxValue });
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        Run(engine, "function a() {} function few(f, s) { f(); return s + 1; } function often(f, s) { f(); return s + 1; }" +
+            "for (let i = 0; i < 5; i++) few(a, 'x'); for (let i = 0; i < 50; i++) often(a, 'x');");
+
+        Assert.False(Site(Code(engine, "few"), Op.Call).Ran);
+        Assert.Equal(TypeSet.Number, Site(Code(engine, "few"), Op.Add).Left);
+        Assert.Same(Code(engine, "a"), Assert.Single(Site(Code(engine, "often"), Op.Call).Targets!).Code);
+        Assert.Equal(TypeSet.String, Site(Code(engine, "often"), Op.Add).Left);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void TypeNotesStopWhenTheyTellNothingNew(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, "function add(a) { return a + 1; } for (let i = 0; i < 3000; i++) add('s'); add(null);");
+
+        // What came after the allowance was spent is not noted: a guard made without it fails once.
+        Assert.Equal(TypeSet.String, Site(Code(engine, "add"), Op.Add).Left);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void BoundFunctionsNameWhatTheyLeadTo(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine,
+            "function a(x) { return x; } function b() {}" +
+            "function one(f) { return f(1); } function two(f) { return f(1); } function mixed(f) { return f(1); }" +
+            "var bound = a.bind(null).bind(null); one(bound); one(a.bind(2)); two(Math.abs.bind(null)); mixed(a.bind(null)); mixed(b.bind(null));");
+
+        SiteFeedback one = Site(Code(engine, "one"), Op.Call);
+        Assert.True(one.Ran);
+        Assert.Empty(one.Targets!);
+        Assert.Equal((Code(engine, "a"), 2), (one.Bound!.Value.Code, one.Bound.Value.Count));
+        Assert.NotNull(Site(Code(engine, "two"), Op.Call).Bound!.Value.Builtin);
+        Assert.Null(Site(Code(engine, "mixed"), Op.Call).Bound);
+    }
+
+    // A site that has had one shape keeps no list beside its cache; one that gets a second starts one with both.
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void AListOfShapesStartsAtTheSecondShape(int tier)
+    {
+        ScriptEngine engine = Engine(tier);
+        Run(engine, "function read(o) { return o.x; } var one = { x: 1 }; for (let i = 0; i < 3; i++) read(one);");
+        FunctionCode read = Code(engine, "read");
+        Assert.All(read.Caches, c => Assert.Null(c?.Seen));
+        Shape first = Assert.Single(Site(read, Op.GetProp).Properties!).Receiver;
+
+        Run(engine, "read({ y: 0, x: 1 });");
+        Assert.Contains(Site(read, Op.GetProp).Properties!, p => ReferenceEquals(p.Receiver, first));
+        Assert.Equal(2, Site(read, Op.GetProp).Properties!.Length);
     }
 }

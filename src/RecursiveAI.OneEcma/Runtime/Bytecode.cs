@@ -700,7 +700,10 @@ internal sealed class PropCache
     /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
     internal int Oldest;
 
-    /// <summary>For the optimizing tier: the hits this cache has held. Null while the tier is off.</summary>
+    /// <summary>
+    /// For the optimizing tier: the hits this cache has held, once it has held more than one shape. Null before that, when the
+    /// cache itself says what was seen, and while the tier is off.
+    /// </summary>
     internal SeenProperties? Seen;
 
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
@@ -738,8 +741,20 @@ internal sealed class PropCache
     /// </summary>
     internal void Fill(Shape shape, int slot, JsObject? holder, Shape? holderShape)
     {
+        if (Seen is { Megamorphic: false } list)
+        {
+            list.Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
+        }
+
         if (Shape is { } old && !ReferenceEquals(old, shape))
         {
+            if (Seen is null && Agent.CurrentOrNull?.Opt is not null)
+            {
+                Seen = new SeenProperties();
+                Seen.Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(old, Slot, Holder, HolderShape));
+                Seen.Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
+            }
+
             var displaced = new PropHit { ShapeId = old.Id, Slot = Slot, HolderShapeId = Holder is null ? 0 : HolderShape!.Id };
             PropHit[] others = Others ??= new PropHit[OtherHits];
             others[Oldest] = displaced;
@@ -750,10 +765,6 @@ internal sealed class PropCache
         Slot = slot;
         Holder = holder;
         HolderShape = holderShape;
-        if (Agent.CurrentOrNull?.Opt is not null)
-        {
-            (Seen ??= new SeenProperties()).Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
-        }
     }
 }
 

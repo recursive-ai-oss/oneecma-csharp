@@ -18,9 +18,45 @@ internal sealed class CallSite
 {
     internal const int MaxTargets = 4;
 
+    // In the object itself: a call site is one allocation, however little is ever seen there.
+    private Targets _targets;
+
+    [InlineArray(MaxTargets)]
+    private struct Targets
+    {
+        private Target _first;
+    }
+
+    private struct Target
+    {
+        internal object? Callee;
+        internal int Count;
+    }
+
     /// <summary>A script function by its <see cref="FunctionCode"/>, a built-in or host function as itself; filled from the start.</summary>
-    internal readonly object?[] Callees = new object?[MaxTargets];
-    internal readonly int[] Counts = new int[MaxTargets];
+    internal object? Callee(int i) => _targets[i].Callee;
+
+    internal int Count(int i) => _targets[i].Count;
+
+    /// <summary>
+    /// What the bound functions called at this site lead to (10.4.1), so long as that was one function only, as for
+    /// <see cref="Forwarded"/>. Bound functions are not among the callees: a guard on one of those does not cover them.
+    /// </summary>
+    internal object? Bound;
+    internal int BoundCount;
+
+    internal void SawBound(object underlying)
+    {
+        if (Bound is null || ReferenceEquals(Bound, underlying))
+        {
+            Bound = underlying;
+            BoundCount++;
+        }
+        else
+        {
+            Bound = Several;
+        }
+    }
 
     /// <summary>More than <see cref="MaxTargets"/> callees were seen; none is kept.</summary>
     internal bool Megamorphic;
@@ -56,22 +92,23 @@ internal sealed class CallSite
 
         for (int i = 0; i < MaxTargets; i++)
         {
-            if (ReferenceEquals(Callees[i], callee))
+            ref Target target = ref _targets[i];
+            if (ReferenceEquals(target.Callee, callee))
             {
-                Counts[i]++;
+                target.Count++;
                 return;
             }
 
-            if (Callees[i] is null)
+            if (target.Callee is null)
             {
-                Callees[i] = callee;
-                Counts[i] = 1;
+                target.Callee = callee;
+                target.Count = 1;
                 return;
             }
         }
 
         Megamorphic = true;
-        Array.Clear(Callees);
+        _targets = default;
     }
 }
 
@@ -121,20 +158,34 @@ internal sealed partial class FunctionCode
     /// </summary>
     internal bool CallsSettled;
 
-    // Notes from compiled code, over all sites of the function, after which it stops making them: the callees are known by then, and
-    // one that shows up later only fails a guard, once. Without a bound every call in a function never optimized pays for its note.
+    // Notes of calls, over all sites of the function, after which it makes no more: the callees are known by then, and one that shows up
+    // later only fails a guard, once. Without a bound every call in a function never optimized pays for its note.
     private const int CallNotes = 512;
 
-    internal int CallNotesLeft = CallNotes;
+    private int _callNotesLeft = CallNotes;
 
-    /// <summary>Has compiled code note callees again, from a full allowance.</summary>
-    internal void NoteCallsAgain()
+    // Notes of operand types that told nothing new, after which no more are made, for the same reason. A note that adds a type is free,
+    // so a site that keeps changing is still followed.
+    private const int StaleTypeNotes = 1024;
+
+    private int _staleTypeNotesLeft = StaleTypeNotes;
+
+    /// <summary>Records anew, with full allowances: what was guessed from what was seen did not hold.</summary>
+    internal void NoteAgain()
     {
-        CallNotesLeft = CallNotes;
+        _callNotesLeft = CallNotes;
+        _staleTypeNotesLeft = StaleTypeNotes;
         CallsSettled = false;
     }
 
-    /// <summary>Its engine has the optimizing tier on, so its compiled forms have call sites that note their callees.</summary>
+    /// <summary>Nothing more is to be made of this code, so there is nothing to record for.</summary>
+    internal void StopNoting()
+    {
+        _staleTypeNotesLeft = 0;
+        CallsSettled = true;
+    }
+
+    /// <summary>Its engine has the optimizing tier on, so it is recorded for, and its compiled call sites note their callees.</summary>
     internal bool NotesCalls;
 
     /// <summary>
@@ -143,18 +194,52 @@ internal sealed partial class FunctionCode
     /// </summary>
     internal bool DeoptChecks;
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void SawTypes(int pc, in JsValue left, in JsValue right) =>
-        (_types ??= new uint[Ops.Length])[pc] |= (uint)TypeOf(left) | ((uint)TypeOf(right) << 16);
+    /// <summary>
+    /// Whether the interpreter is to record for this code. Not for its first calls: most code is never run often, and what has been
+    /// called a handful of times says little about what it will see.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool Records(Agent ag) => ag.Opt is { } opt && Heat >= opt.RecordAfter;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void SawCall(int pc, object callee) => ((_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite()).Saw(callee);
+    internal void SawTypes(int pc, in JsValue left, in JsValue right)
+    {
+        if (_staleTypeNotesLeft <= 0)
+        {
+            return;
+        }
+
+        ref uint seen = ref (_types ??= new uint[Ops.Length])[pc];
+        uint now = seen | (uint)TypeOf(left) | ((uint)TypeOf(right) << 16);
+        if (now == seen)
+        {
+            _staleTypeNotesLeft--;
+        }
+        else
+        {
+            seen = now;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void SawCall(int pc, object callee)
+    {
+        if (!CallsSettled)
+        {
+            SiteOfCall(pc).Saw(callee);
+        }
+    }
 
     /// <summary>A call of a built-in, with its receiver: for <c>call</c> and <c>apply</c> that is the function about to run.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawCall(int pc, NativeFunction callee, object? receiver)
     {
-        CallSite site = (_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite();
+        if (CallsSettled)
+        {
+            return;
+        }
+
+        CallSite site = SiteOfCall(pc);
         site.Saw(callee);
         if (callee.Known == KnownBuiltin.FunctionCall || ReferenceEquals(callee.Fn, Builtins.FunctionApply))
         {
@@ -163,12 +248,33 @@ internal sealed partial class FunctionCode
         }
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void SawBoundCall(int pc, BoundFunction callee)
+    {
+        if (!CallsSettled)
+        {
+            JsObject underlying = callee.Underlying;
+            SiteOfCall(pc).SawBound(underlying is ScriptFunction script ? script.Code : underlying as NativeFunction ?? CallSite.Several);
+        }
+    }
+
+    // Takes one note from the allowance.
+    private CallSite SiteOfCall(int pc)
+    {
+        if (--_callNotesLeft <= 0)
+        {
+            CallsSettled = true;
+        }
+
+        return (_calls ??= new CallSite?[Ops.Length])[pc] ??= new CallSite();
+    }
+
     /// <summary>Drops what was recorded: callees may belong to a realm that is being released.</summary>
     internal void ForgetFeedback()
     {
         _types = null;
         _calls = null;
-        NoteCallsAgain();
+        NoteAgain();
     }
 
     internal TypeSet LeftTypes(int pc) => _types is { } t ? (TypeSet)(ushort)t[pc] : TypeSet.None;

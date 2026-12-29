@@ -57,6 +57,11 @@ internal sealed class RecordedFeedback : IFeedback
             site.Properties = seen.Entries[..seen.Count];
             site.Megamorphic = seen.Megamorphic;
         }
+        else if (cache.Shape is { } shape)
+        {
+            // A site that has had one shape of receiver keeps no list: the cache says it all.
+            site.Properties = [new SeenProperty(shape, cache.Slot, cache.Holder, cache.HolderShape)];
+        }
 
         // A read found along the prototype chain is not among the shapes kept: a guard on those would fail on it again and again.
         site.Megamorphic |= cache.Chain is not null;
@@ -72,15 +77,22 @@ internal sealed class RecordedFeedback : IFeedback
         }
 
         var targets = new List<SeenTarget>(CallSite.MaxTargets);
-        for (int i = 0; i < CallSite.MaxTargets && calls.Callees[i] is { } callee; i++)
+        for (int i = 0; i < CallSite.MaxTargets && calls.Callee(i) is { } callee; i++)
         {
-            targets.Add(new SeenTarget(callee as FunctionCode, callee as NativeFunction, calls.Counts[i]));
+            targets.Add(new SeenTarget(callee as FunctionCode, callee as NativeFunction, calls.Count(i)));
         }
 
         targets.Sort(static (a, b) => b.Count.CompareTo(a.Count));
-        SeenTarget? forwarded = calls.Forwarded is FunctionCode or NativeFunction
-            ? new SeenTarget(calls.Forwarded as FunctionCode, calls.Forwarded as NativeFunction, calls.ForwardedCount)
-            : null;
-        return new SiteFeedback { Ran = true, Targets = [.. targets], Forwarded = forwarded, Megamorphic = calls.Megamorphic };
+        return new SiteFeedback
+        {
+            Ran = true,
+            Targets = [.. targets],
+            Forwarded = One(calls.Forwarded, calls.ForwardedCount),
+            Bound = One(calls.Bound, calls.BoundCount),
+            Megamorphic = calls.Megamorphic,
+        };
     }
+
+    private static SeenTarget? One(object? callee, int count) =>
+        callee is FunctionCode or NativeFunction ? new SeenTarget(callee as FunctionCode, callee as NativeFunction, count) : null;
 }

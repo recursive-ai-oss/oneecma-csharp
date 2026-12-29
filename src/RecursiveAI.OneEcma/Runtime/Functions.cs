@@ -479,6 +479,10 @@ internal sealed class BoundFunction : JsFunction
     // not copied from link to link, which would take memory with the square of the chain's length; instead the links that have
     // any are chained to each other.
     private readonly BoundFunction _innermost;
+
+    /// <summary>What a call of this function ends up running: the target under every link of the chain.</summary>
+    internal JsObject Underlying => _innermost.Target;
+
     private readonly BoundFunction? _withArgs;
     private readonly int _linksBelow;
     private readonly int _boundCount;
