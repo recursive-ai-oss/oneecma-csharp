@@ -34,6 +34,9 @@ internal sealed class FrameState(InlineContext context, int pc, Node?[] locals, 
 
     internal readonly FrameState? Caller = caller;
 
+    /// <summary>The handlers in place at <see cref="Pc"/> in the root, the outermost first; null where there are none.</summary>
+    internal DeoptHandler[]? Handlers { get; init; }
+
     /// <summary>The values to store, outermost function first: of each its locals, then its stack, then its arguments, then its environment if it has one
     /// of its own (a <see cref="Rep.Env"/> node: stored with <c>Vm.Jit.EnvValue</c>).</summary>
     internal IEnumerable<Node?> Values()
@@ -79,11 +82,18 @@ internal enum DeoptReason : byte
     /// <summary>A path the code was made without.</summary>
     Unseen,
 
+    /// <summary>Something thrown where a handler of the function covers it: the interpreter runs the handler.</summary>
+    Catch,
+
     Stress,
 }
 
+/// <summary>A handler in place in a frame: where it starts, the stack slot it finds the thrown value in, and how many scopes have been
+/// entered since it was set up.</summary>
+internal readonly record struct DeoptHandler(int Pc, int Sp, int Hops);
+
 /// <summary>The layout of one function's share of a deoptimization's values.</summary>
-internal readonly record struct DeoptFrame(FunctionCode Code, int Pc, int Locals, int Stack, int Args, bool Env = false);
+internal readonly record struct DeoptFrame(FunctionCode Code, int Pc, int Locals, int Stack, int Args, bool Env = false, DeoptHandler[]? Handlers = null);
 
 /// <summary>One place optimized code can leave from.</summary>
 internal sealed class DeoptPoint(DeoptReason reason, DeoptFrame[] frames)
@@ -101,7 +111,7 @@ internal sealed class DeoptPoint(DeoptReason reason, DeoptFrame[] frames)
         var frames = new List<DeoptFrame>();
         for (FrameState? s = state; s is not null; s = s.Caller)
         {
-            frames.Add(new DeoptFrame(s.Context.Code, s.Pc, s.Locals.Length, s.Stack.Length, s.Args.Length, s.Env is not null));
+            frames.Add(new DeoptFrame(s.Context.Code, s.Pc, s.Locals.Length, s.Stack.Length, s.Args.Length, s.Env is not null, s.Handlers));
         }
 
         frames.Reverse();
@@ -124,6 +134,9 @@ internal sealed class OptData(FunctionCode code, Delegate baseline)
     internal object[] Constants = [];
 
     internal DeoptPoint[] Points = [];
+
+    /// <summary>For each instruction of the root that a handler covers, the point to leave from when it throws.</summary>
+    internal readonly Dictionary<int, int> CatchPoints = [];
 
     /// <summary>Deoptimizations so far.</summary>
     internal int Deopts;

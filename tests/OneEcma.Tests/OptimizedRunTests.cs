@@ -27,6 +27,22 @@ public class OptimizedRunTests
         // A guard passed for a read says nothing about a write, nor about anything after a call.
         "function f(o, g) { var v = o.x; g(o); o.x = v + 1; var w = o.x; o.x = w + 1; return o.x } function no() { } var t = []; var changes = [o => Object.freeze(o), o => Object.defineProperty(o, 'x', { writable: false }), o => { delete o.x }, o => Object.defineProperty(o, 'x', { set(v) { t.push('set ' + v) } }), o => { o.z = 1 }]; for (var c of changes) { var o = { x: 1 }; for (var i = 0; i < 20; i++) f(o, no); t.push(f(o, c), o.x, Object.keys(o).join('')) } t.join()",
 
+        // Handlers: thrown by the function, by a callee, by an inlined callee and by the engine; nested, with a finally, with scopes entered
+        // inside the block, and a return out of it.
+        "function thr(x) { if (x % 7 == 0) throw new Error('no ' + x); return x } function f(i) { var a = i * 2, b = 'b'; try { a += thr(i); b += a } catch (e) { return [e.message, e.stack, a, b, i].join() } return a + b } var t = []; for (var i = 1; i < 60; i++) t.push(f(i)); t.join()",
+        "function g(o) { return o.a.b } function f(o, n) { let r = n; try { r = g(o) + n } catch (e) { r = e.message + '|' + e.stack + '|' + n } return r } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: { b: i } }, i)); t.push(f({}, 1), f({ a: null }, 2), f(null, 3), f({ a: { b: 4 } }, 4)); t.join()",
+        "var log = []; function thr(x) { if (x > 30 && x % 3 == 0) throw x; return x } function f(i) { var k = 'k' + i; try { try { thr(i) } finally { log.push(k) } return 'ok' + i } catch (e) { return 'caught ' + e + k } } var t = []; for (var i = 0; i < 60; i++) t.push(f(i)); t.join() + log.join()",
+        "function thr(x) { if (x > 30) throw x; return x } function f(i) { let outer = i + 1; let fs = []; try { let inner = i + 2; { let deeper = i + 3; fs.push(() => outer + inner + deeper); thr(i) } } catch (e) { let mine = e; fs.push(() => mine + outer) } return fs.map(g => g()).join('/') + outer } var t = []; for (var i = 0; i < 60; i++) t.push(f(i)); t.join()",
+        "function thr(x) { if (x % 2) throw new TypeError('t' + x); return x } function f(n) { var s = ''; for (let i = 0; i < n; i++) { try { s += thr(i) } catch { s += '!' } finally { s += ';' } if (i == 7) break } return s } var t = []; for (var i = 0; i < 40; i++) t.push(f(i % 12)); t.join()",
+        "function thr(x) { throw new Error('out ' + x) } function f(i) { try { if (i < 30) return i } finally { i++ } return thr(i) } function g(i) { try { return f(i) } catch (e) { throw new RangeError(e.message) } } var t = []; for (var i = 0; i < 60; i++) { try { t.push(g(i)) } catch (e) { t.push(e.stack) } } t.join()",
+        "function f(n) { try { return f(n + 1) } catch (e) { return n > 0 ? n + e.constructor.name : 'x' } } var t = []; for (var i = 0; i < 3; i++) t.push(typeof f(0)); t.join()",
+
+        // for-in: over plain objects, arrays, prototypes and proxies; keys removed and added inside the loop, leaving it early, an inlined
+        // one, a call that changes shapes and a throw from inside.
+        "function keys(o) { var s = ''; for (var k in o) s += k; return s } function f(o) { var s = keys(o) + '|'; for (var k in o) { if (k == 'b') continue; if (k == 'd') break; s += k + o[k] } return s } var p = Object.create({ z: 1 }); p.a = 2; var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 2, c: 3, d: 4 }), f([i, i]), f(p), f('xy'), f(null), f(undefined), f({})); t.join()",
+        "var log = []; function f(o, g) { var s = ''; for (var k in o) { g(o, k); s += k + ';' } return s } function g(o, k) { if (k == 'a') { delete o.b; o.later = 1 } } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: 1, b: 2, c: 3 }, g)); t.push(f(new Proxy({ a: 1, b: 2 }, { ownKeys(x) { log.push('keys'); return Reflect.ownKeys(x) } }), g)); t.join() + log.join()",
+        "function f(o) { var n = 0; try { for (var k in o) { n++; if (o[k].x > 30) n += o.none.x } } catch (e) { return e.stack + n } return n } var t = []; for (var i = 0; i < 60; i++) t.push(f({ q: { x: 1 }, r: { x: i } })); t.join()",
+
         // Destructuring of nothing is the interpreter's to report.
         "function f(o) { var { a, b } = o; return a + b } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 1 })); for (var v of [null, undefined]) { try { f(v) } catch (e) { t.push(e.message, e.stack) } } t.join()",
     ];
@@ -188,6 +204,21 @@ public class OptimizedRunTests
         }
 
         Assert.True(backend.Made > 0, "nothing was optimized");
+    }
+
+    [Theory]
+    // Thrown by a built-in: in the function, in an inlined callee, twice over, and outside every handler.
+    [InlineData("function f(s, i) { var a = i; try { a += JSON.parse(s).v } catch (e) { return e.message + e.stack + a } return a } var t = []; for (var i = 0; i < 60; i++) t.push(f(i % 5 ? '{\"v\":1}' : '{', i)); t.join()", true)]
+    [InlineData("function g(s) { return JSON.parse(s).v } function f(s, i) { let a = 'a' + i; try { a += g(s); try { a += g(s + ' ') } finally { a += '.' } } catch (e) { return e.stack + a } return a } var t = []; for (var i = 0; i < 60; i++) t.push(f(i % 5 ? '{\"v\":1}' : '{', i)); t.join()", true)]
+    [InlineData("function f(s, n) { var v = JSON.parse(s); try { n++ } catch (e) { } return n > 300 ? v : f(n == 300 ? '{' : s, n) } var t = []; for (var i = 0; i < 4; i++) { try { f('1', 0) } catch (e) { t.push(e.message, e.stack) } } t.join()", false)]
+    public void AThrowInOptimizedCodeReachesItsHandler(string script, bool caught)
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        string expected = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false }).Evaluate(script, cancellationToken: cancel).ToString();
+        var backend = new Counting();
+        Assert.Equal(expected, Optimized(backend, e => e.Evaluate(script, cancellationToken: cancel).ToString()));
+        Assert.Contains(backend.Data, d => d.CatchPoints.Count > 0);
+        Assert.Equal(caught, backend.Data.SelectMany(d => d.Points).Any(p => p.Reason == DeoptReason.Catch && p.Count > 0));
     }
 
     [Fact]

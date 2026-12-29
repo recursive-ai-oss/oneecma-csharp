@@ -31,6 +31,9 @@ internal sealed class IlCode : IEquatable<IlCode>
         Field,
         Method,
         Mark,
+        Try,
+        Catch,
+        EndTry,
     }
 
     private readonly record struct Line(OpCode Op, Operand Operand, long Number, object? Member);
@@ -64,7 +67,34 @@ internal sealed class IlCode : IEquatable<IlCode>
 
     internal void MarkLabel(Target target) => Add(OpCodes.Nop, Operand.Mark, target.Index);
 
-    internal void Emit(OpCode op) => Add(op, Operand.None);
+    // Set while inside a try block, which only a jump can leave: a return there stores its value and leaves for the return after the block.
+    private (Var Value, Target Return)? _guarded;
+
+    internal void BeginTry(Var result, Target ret)
+    {
+        Add(OpCodes.Nop, Operand.Try);
+        _guarded = (result, ret);
+    }
+
+    internal void BeginCatch(Type type) => Add(OpCodes.Nop, Operand.Catch, 0, type);
+
+    internal void EndTry()
+    {
+        Add(OpCodes.Nop, Operand.EndTry);
+        _guarded = null;
+    }
+
+    internal void Emit(OpCode op)
+    {
+        if (op == OpCodes.Ret && _guarded is { } g)
+        {
+            Emit(OpCodes.Stloc, g.Value);
+            Emit(OpCodes.Leave, g.Return);
+            return;
+        }
+
+        Add(op, Operand.None);
+    }
 
     internal void Emit(OpCode op, int v) => Add(op, Operand.Int, v);
 
@@ -140,6 +170,15 @@ internal sealed class IlCode : IEquatable<IlCode>
                     break;
                 case Operand.Method:
                     il.Emit(line.Op, (MethodInfo)line.Member!);
+                    break;
+                case Operand.Try:
+                    il.BeginExceptionBlock();
+                    break;
+                case Operand.Catch:
+                    il.BeginCatchBlock((Type)line.Member!);
+                    break;
+                case Operand.EndTry:
+                    il.EndExceptionBlock();
                     break;
                 default:
                     il.MarkLabel(targets[line.Number]);
