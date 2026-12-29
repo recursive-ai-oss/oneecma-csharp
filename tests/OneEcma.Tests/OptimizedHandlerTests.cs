@@ -67,11 +67,11 @@ public sealed class OptimizedHandlerTests
 
     private static readonly List<string> s_log = [];
 
-    private static string Optimized(string source, EngineLimits limits, int failEvery, out List<OptData> made)
+    internal static string Optimized(string source, EngineLimits limits, int failEvery, out List<OptData> made, List<string>? log = null)
     {
         var backend = new Recording();
         made = backend.Data;
-        OptSettings.ForThisThread = new OptSettings { Threshold = 8, StressEvery = failEvery, Backend = backend, Log = s_log };
+        OptSettings.ForThisThread = new OptSettings { Threshold = 8, StressEvery = failEvery, Backend = backend, Log = log ?? s_log };
         try
         {
             return DeoptTests.Run(source, limits, deoptEvery: 0, out _);
