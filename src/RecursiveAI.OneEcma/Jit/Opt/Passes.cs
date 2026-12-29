@@ -463,7 +463,7 @@ internal static class Passes
         {
             foreach (Node n in block.Nodes)
             {
-                if (n == block.Terminator || IsGuard(n.Op) || n.Op == IrOp.LeaveInline || (n.Effects & (Effects.CanThrow | Effects.CallsOut | Effects.WritesMemory)) != 0)
+                if (n == block.Terminator || IsGuard(n.Op) || n.Op is IrOp.LeaveInline or IrOp.CatchPoint || (n.Effects & (Effects.CanThrow | Effects.CallsOut | Effects.WritesMemory)) != 0)
                 {
                     Keep(n);
                 }

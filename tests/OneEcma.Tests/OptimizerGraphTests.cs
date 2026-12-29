@@ -149,12 +149,14 @@ public class OptimizerGraphTests
     }
 
     [Fact]
-    public void AFunctionWithATryIsLeftAlone()
+    public void ATryIsBuiltWithoutItsHandler()
     {
         var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
-        var f = Assert.IsType<ScriptFunction>(engine.Evaluate("function f() { try { return 1; } catch (e) { return 2; } } f(); f", cancellationToken: TestContext.Current.CancellationToken).Ref);
+        var f = Assert.IsType<ScriptFunction>(engine.Evaluate("function f(a) { try { return a.x; } catch (e) { return 2; } } f({}); f", cancellationToken: TestContext.Current.CancellationToken).Ref);
 
-        Assert.Null(Builder.Build(f.Code, CacheFeedback.Instance));
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f.Code, CacheFeedback.Instance));
+        Assert.Equal(1, Count(graph, IrOp.CatchPoint));
+        Assert.Equal(1, Count(graph, IrOp.Return));
     }
 
     [Fact]

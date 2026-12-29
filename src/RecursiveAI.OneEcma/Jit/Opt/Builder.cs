@@ -75,6 +75,9 @@ internal sealed class Builder
         /// <summary>The function enters scopes of its own, so its environment is not the one it was made in.</summary>
         internal bool Scopes;
 
+        /// <summary>How many scopes are entered at each instruction reached without a throw; -1 elsewhere.</summary>
+        internal readonly int[] ScopeDepths = Depths(analysis);
+
         /// <summary>Where an inlined function returns from, and what.</summary>
         internal readonly List<(Block Block, Node Value, Node? Env)> Returns = [];
     }
@@ -136,9 +139,11 @@ internal sealed class Builder
             return null;
         }
 
+        int[] depths = Depths(a);
         for (int pc = 0; pc < a.Ops.Length; pc++)
         {
-            if (a.Stack[pc] is not null && !Supports(code, a, pc))
+            // Handlers are the interpreter's: only what runs without a throw is built. A callee with handlers is not inlined.
+            if (depths[pc] >= 0 && (!Supports(code, a, pc) || (!root && a.Ops[pc].Op == Op.TryEnter)))
             {
                 return null;
             }
@@ -167,7 +172,7 @@ internal sealed class Builder
 
         for (int pc = 0; pc < a.Ops.Length; pc++)
         {
-            if (a.Stack[pc] is not null && !Supports(code, a, pc))
+            if (a.Stack[pc] is not null && Depths(a)[pc] >= 0 && !Supports(code, a, pc))
             {
                 return "instruction " + a.Ops[pc].Op;
             }
@@ -175,6 +180,42 @@ internal sealed class Builder
 
         return "?";
     }
+
+    /// <summary>The scopes entered at each instruction that is reached without a throw, and -1 at the others.</summary>
+    private static int[] Depths(Analysis a)
+    {
+        var depths = new int[a.Ops.Length];
+        Array.Fill(depths, -1);
+        depths[0] = 0;
+        var work = new Stack<int>();
+        work.Push(0);
+        while (work.Count > 0)
+        {
+            int pc = work.Pop();
+            a.Next(pc, out int jump, out bool falls);
+            int depth = depths[pc] + (a.Ops[pc].Op == Op.PushScope ? 1 : a.Ops[pc].Op == Op.PopScope ? -1 : 0);
+            To(jump);
+            To(falls ? pc + 1 : -1);
+
+            void To(int next)
+            {
+                if (next >= 0 && depths[next] < 0)
+                {
+                    depths[next] = depth;
+                    work.Push(next);
+                }
+            }
+        }
+
+        return depths;
+    }
+
+    /// <summary>Instructions that cannot throw: no handler has to know where they are.</summary>
+    private static bool Harmless(Op op) => op is Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst
+        or Op.Pop or Op.Dup or Op.Dup2 or Op.DupUnder or Op.Swap or Op.Rot3 or Op.Rot4 or Op.LoadLocal or Op.StoreLocal or Op.SetLocal or Op.LoadArg
+        or Op.LoadThis or Op.InitLocalTdz or Op.Jmp or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep
+        or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.TryEnter
+        or Op.TryLeave or Op.Not or Op.Typeof or Op.Return or Op.ReturnUndef;
 
     private static bool Supports(FunctionCode code, Analysis a, int pc) => a.Ops[pc].Op switch
     {
@@ -189,7 +230,7 @@ internal sealed class Builder
             or Op.Neg or Op.Plus or Op.Not or Op.BitNot or Op.Typeof or Op.ToNumeric or Op.Inc or Op.Dec
             or Op.Jmp or Op.JmpBack or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep
             or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq
-            or Op.Return or Op.ReturnUndef or Op.Call or Op.New => true,
+            or Op.Return or Op.ReturnUndef or Op.Call or Op.New or Op.TryEnter or Op.TryLeave => true,
 
         Op.StoreGlobal or Op.LoadLocalChecked or Op.StoreLocalChecked or Op.StoreSlotChecked or Op.PushScope or Op.PopScope or Op.CopyScope
             or Op.CheckObjectCoercibleDestructure or Op.GetElemMethod or Op.In or Op.DeleteProp or Op.DeleteElem
@@ -441,6 +482,21 @@ internal sealed class Builder
             live[l] = f.A.LiveIn(pc, l) ? s.Locals[l] : null;
         }
 
+        // What a handler reads is read too, wherever in its reach the frame is made.
+        List<DeoptHandler>? handlers = null;
+        for (int t = f.Caller is null ? f.A.Region[pc] : -1; t >= 0; t = f.A.Region[t])
+        {
+            Instr set = f.A.Ops[t];
+            (handlers ??= []).Insert(0, new DeoptHandler(set.A, f.Context.Code.NumLocals + f.A.Stack[t]!.Length - set.B, f.ScopeDepths[pc] - f.ScopeDepths[t]));
+            for (int l = 0; l < live.Length; l++)
+            {
+                if (f.A.LiveIn(set.A, l))
+                {
+                    live[l] = s.Locals[l];
+                }
+            }
+        }
+
         Node[] args = [];
         for (int i = 0; i < f.A.Ops.Length; i++)
         {
@@ -451,7 +507,7 @@ internal sealed class Builder
             }
         }
 
-        return new FrameState(f.Context, pc, live, [.. s.Stack.Take(stackDepth)], args, f.Caller, f.Scopes ? s.Env : null);
+        return new FrameState(f.Context, pc, live, [.. s.Stack.Take(stackDepth)], args, f.Caller, f.Scopes ? s.Env : null) { Handlers = handlers?.ToArray() };
     }
 
     /// <summary>A guard before anything of the instruction at <paramref name="pc"/> was done; <paramref name="before"/> is the state there.</summary>
@@ -486,9 +542,16 @@ internal sealed class Builder
                 Guard(block, f, pc, StateAt(f, pc, s, s.Stack.Count), IrOp.GuardStress);
             }
 
+            if (f.Caller is null && f.A.Region[pc] >= 0 && !Harmless(ins.Op))
+            {
+                Add(block, f, pc, IrOp.CatchPoint, Rep.None).State = StateAt(f, pc, s, s.Stack.Count);
+            }
+
             switch (ins.Op)
             {
                 case Op.Nop:
+                case Op.TryEnter:
+                case Op.TryLeave:
                     break;
                 case Op.PushUndef:
                     s.Stack.Add(Constant(block, f, pc, default, TypeSet.Undefined));

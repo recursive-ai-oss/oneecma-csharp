@@ -2740,6 +2740,7 @@ internal sealed partial class Translator
                 SiteOf(pc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
+                _il.Emit(OpCodes.Ldarg_1);
                 Call(nameof(Vm.Jit.GetElem));
                 StoreValue(d - 2);
                 break;
@@ -2749,6 +2750,7 @@ internal sealed partial class Translator
                 SiteOf(pc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
+                _il.Emit(OpCodes.Ldarg_1);
                 Call(nameof(Vm.Jit.GetElem));
                 Move(d - 2, s[d - 2], d - 1);
                 StoreValue(d - 2);
