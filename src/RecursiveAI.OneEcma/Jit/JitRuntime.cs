@@ -730,6 +730,27 @@ internal static partial class Vm
             }
         }
 
+        /// <summary><see cref="GetElem"/> with the element of a dense array read in the calling method, for optimized code.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue ElementInPlace(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
+        {
+            if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
+            {
+                double d = k.Num;
+                uint i = (uint)d;
+                if (i == d && i < (uint)arr.Count)
+                {
+                    JsValue v = dense[i];
+                    if (!v.IsHole)
+                    {
+                        return v;
+                    }
+                }
+            }
+
+            return GetElem(fc, pc, o, k, ag);
+        }
+
         internal static JsValue GetElem(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
         {
             if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)

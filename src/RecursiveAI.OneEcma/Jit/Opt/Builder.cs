@@ -1082,8 +1082,7 @@ internal sealed class Builder
         SiteFeedback seen = At(f.Context.Code, pc);
         if (seen.Ran && !seen.Megamorphic && seen.Targets is [var target])
         {
-            // charCodeAt has no short form: its call bills differently and stays a general call.
-            if (target.Builtin is { } builtin && builtin.Known != KnownBuiltin.CharCodeAt && Builtins.ShortForms.Takes(builtin.Known, argc))
+            if (target.Builtin is { } builtin && Builtins.ShortForms.Takes(builtin.Known, argc))
             {
                 Node g = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[0]);
                 g.Value = JsValue.FromObject(builtin);

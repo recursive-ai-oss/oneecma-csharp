@@ -47,6 +47,10 @@ public class OptimizedRunTests
         "var o = { n: 3, run(k) { var g = x => this.n + x; var s = 0; for (var i = 0; i < k; i++) s += g(i); return [s, g] } }; var t = []; for (var i = 0; i < 40; i++) { var [s, g] = o.run(5); t.push(s, g(i)) } t.join()",
         "class A {} class B extends A { constructor(early) { var g = () => this; if (early) g(); super(); this.me = g() === this } } var t = []; for (var i = 0; i < 40; i++) t.push(new B(false).me); try { new B(true) } catch (e) { t.push(e.message, e.stack) } t.join()",
 
+        // charCodeAt and element reads answered in place, and everything that is not their case.
+        "function f(s, i) { return s.charCodeAt(i) } var t = []; for (var i = 0; i < 40; i++) t.push(f('abc', i % 3)); var r = 'ab'; r += 'c'.repeat(100); t.push(f(r, 50), f('abc', 9), f('abc', -1), f('abc', 1.5), f('abc', '1'), f(new String('xyz'), 1), f({ charCodeAt: ''.charCodeAt, toString() { return 'q' } }, 0), f({ charCodeAt(i) { return 'own' + i } }, 2)); try { f({ charCodeAt: ''.charCodeAt, toString() { throw new Error('ts') } }, 0) } catch (e) { t.push(e.message, e.stack) } t.join()",
+        "function f(a, i) { return a[i] } var t = []; for (var i = 0; i < 40; i++) t.push(f([1, 2, 3], i % 3)); Array.prototype[1] = 'proto'; t.push(f([0, , 2], 1), f([1], 5), f([1], -1), f([1], 0.5), f([1], '0'), f(new Int8Array([7]), 0), f('str', 1), f({ 0: 'o' }, 0)); delete Array.prototype[1]; try { f(null, 0) } catch (e) { t.push(e.message, e.stack) } t.join()",
+
         // Destructuring of nothing is the interpreter's to report.
         "function f(o) { var { a, b } = o; return a + b } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 1 })); for (var v of [null, undefined]) { try { f(v) } catch (e) { t.push(e.message, e.stack) } } t.join()",
     ];
