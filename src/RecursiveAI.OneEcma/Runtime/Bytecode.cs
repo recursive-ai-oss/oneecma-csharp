@@ -652,8 +652,8 @@ internal sealed class PropCache
     /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
     internal int Oldest;
 
-    /// <summary>A shape has been forgotten to make room, so the site sees more of them than it remembers.</summary>
-    internal bool Megamorphic;
+    /// <summary>For the optimizing tier: the hits this cache has held. Null while the tier is off.</summary>
+    internal SeenProperties? Seen;
 
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
     internal JsObject? GlobalObject;
@@ -677,7 +677,7 @@ internal sealed class PropCache
         Cell = null;
         Chain = null;
         Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
-        Megamorphic = false;
+        Seen = null;
         if (Others is { } others)
         {
             Array.Clear(others);
@@ -694,7 +694,6 @@ internal sealed class PropCache
         {
             var displaced = new PropHit { ShapeId = old.Id, Slot = Slot, HolderShapeId = Holder is null ? 0 : HolderShape!.Id };
             PropHit[] others = Others ??= new PropHit[OtherHits];
-            Megamorphic |= others[Oldest].ShapeId != 0;
             others[Oldest] = displaced;
             Oldest = (Oldest + 1) % OtherHits;
         }
@@ -703,6 +702,10 @@ internal sealed class PropCache
         Slot = slot;
         Holder = holder;
         HolderShape = holderShape;
+        if (Agent.CurrentOrNull?.Opt is not null)
+        {
+            (Seen ??= new SeenProperties()).Saw(new RecursiveAI.OneEcma.Jit.Opt.SeenProperty(shape, slot, holder, holderShape));
+        }
     }
 }
 

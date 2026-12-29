@@ -175,7 +175,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static JsValue AddSeen(FunctionCode fc, int pc, Agent ag, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return AddSlow(ag, a, b);
         }
 
@@ -195,7 +199,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue SubSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.Subtract, a, b);
         }
 
@@ -205,7 +213,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue MulSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.Multiply, a, b);
         }
 
@@ -215,7 +227,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue DivSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.Divide, a, b);
         }
 
@@ -225,7 +241,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue ModSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.Remainder, a, b);
         }
 
@@ -238,7 +258,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue BitAndSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.BitwiseAnd, a, b);
         }
 
@@ -248,7 +272,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue BitOrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.BitwiseOr, a, b);
         }
 
@@ -258,7 +286,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue BitXorSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.BitwiseXor, a, b);
         }
 
@@ -268,7 +300,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue ShlSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.ShiftLeft, a, b);
         }
 
@@ -278,7 +314,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue ShrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.Arith(BinaryOp.ShiftRight, a, b);
         }
 
@@ -418,7 +458,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool LtSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.LessThan(a, b, true) == 1;
         }
 
@@ -428,7 +472,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool GtSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.LessThan(b, a, false) == 1;
         }
 
@@ -438,7 +486,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool LeSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.LessThan(b, a, false) == 0;
         }
 
@@ -448,7 +500,11 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool GeSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            fc.SawTypes(pc, a, b);
+            if (Agent.Current.Opt is not null)
+            {
+                fc.SawTypes(pc, a, b);
+            }
+
             return Ops.LessThan(a, b, true) == 0;
         }
 
@@ -680,13 +736,12 @@ internal static partial class Vm
             }
             else if (o.Ref is JsTypedArray ta && k.IsNumber)
             {
-                fc.SawElement(pc, o, k);
                 return ta.GetByNumber(k.Num);
             }
 
-            if (o.Ref is not JsArray || !k.IsNumber)
+            if ((o.Ref is not JsArray || !k.IsNumber) && Agent.Current.Opt is not null)
             {
-                fc.SawElement(pc, o, k);
+                fc.SawTypes(pc, o, k);
             }
 
             return Vm.GetElem(o, k);
@@ -694,9 +749,9 @@ internal static partial class Vm
 
         internal static void SetElem(FunctionCode fc, int pc, JsValue o, JsValue k, JsValue v)
         {
-            if (o.Ref is not JsArray || !k.IsNumber)
+            if ((o.Ref is not JsArray || !k.IsNumber) && Agent.Current.Opt is not null)
             {
-                fc.SawElement(pc, o, k);
+                fc.SawTypes(pc, o, k);
             }
 
             Vm.SetElem(o, k, v, fc.Strict);
@@ -807,13 +862,21 @@ internal static partial class Vm
                     throw Errors.Range("Maximum call stack size exceeded");
                 }
 
-                f.Code.SawCall(f.Pc, sf.Code);
+                if (ag.Opt is not null)
+                {
+                    f.Code.SawCall(f.Pc, sf.Code);
+                }
+
                 return Invoke(ag, f, PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null), bs);
             }
 
             if (fv.Ref is NativeFunction nfn)
             {
-                f.Code.SawNativeCall(f.Pc);
+                if (ag.Opt is not null)
+                {
+                    f.Code.SawCall(f.Pc, nfn);
+                }
+
                 Fuel(ag);
                 JsValue cv = st[bs + 1];
                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
@@ -869,7 +932,11 @@ internal static partial class Vm
                     throw Errors.Range("Maximum call stack size exceeded");
                 }
 
-                f.Code.SawCall(f.Pc, sf.Code);
+                if (ag.Opt is not null)
+                {
+                    f.Code.SawCall(f.Pc, sf.Code);
+                }
+
                 return Invoke(ag, f, PrepareFrame(ag, sf, default, st, bs + 1, argc, sf), bs);
             }
 

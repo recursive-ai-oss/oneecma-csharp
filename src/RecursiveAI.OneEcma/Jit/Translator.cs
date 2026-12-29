@@ -1847,7 +1847,7 @@ internal sealed partial class Translator
     }
 
     /// <summary>Leaves a comparison of the two top operands on the IL stack as a bool.</summary>
-    private void Compare(Op op, Kind[] s)
+    private void Compare(int pc, Op op, Kind[] s)
     {
         int b = s.Length - 1;
         int a = b - 1;
@@ -1876,9 +1876,21 @@ internal sealed partial class Translator
         }
 
         Ready(s, 2);
+        if (!IsEquality(op))
+        {
+            SiteOf(pc);
+        }
+
         LoadAny(a, s[a]);
         LoadAny(b, s[b]);
         Call(op.ToString());
+    }
+
+    // The first arguments of a helper that records what it is given (FunctionCode.SawTypes).
+    private void SiteOf(int pc)
+    {
+        _il.Emit(OpCodes.Ldloc, _fc);
+        Int(pc);
     }
 
     private static bool IsEquality(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe;
@@ -2708,6 +2720,7 @@ internal sealed partial class Translator
             case Op.GetElem:
                 Position(pc);
                 Ready(s, 2);
+                SiteOf(pc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.GetElem));
@@ -2716,6 +2729,7 @@ internal sealed partial class Translator
             case Op.GetElemMethod:
                 Position(pc);
                 Ready(s, 2);
+                SiteOf(pc);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 Call(nameof(Vm.Jit.GetElem));
@@ -2725,7 +2739,7 @@ internal sealed partial class Translator
             case Op.SetElem:
                 Position(pc);
                 Ready(s, 3);
-                _il.Emit(OpCodes.Ldloc, _fc);
+                SiteOf(pc);
                 LoadValue(d - 3, s[d - 3]);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
@@ -2815,7 +2829,7 @@ internal sealed partial class Translator
                     Position(pc);
                 }
 
-                Compare(op, s);
+                Compare(pc, op, s);
 
                 // A comparison feeding a conditional jump branches on it directly.
                 if (IsEquality(op) && Joins(pc + 1) && _a.Ops[pc + 1].Op is Op.JmpIfFalseKeep or Op.JmpIfTrueKeep or Op.JmpIfTrue)
@@ -2926,7 +2940,7 @@ internal sealed partial class Translator
                 }
 
                 Position(pc);
-                Compare(Op.StrictEq, s);
+                Compare(pc, Op.StrictEq, s);
                 Branch(true, s[..(d - 2)], ins.A);
                 break;
             case Op.TryEnter:
@@ -3078,6 +3092,7 @@ internal sealed partial class Translator
         }
 
         Ready(s, 2);
+        SiteOf(pc);
         if (op == Op.Add)
         {
             _il.Emit(OpCodes.Ldarg_1);
