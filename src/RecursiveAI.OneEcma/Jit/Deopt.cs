@@ -89,6 +89,12 @@ namespace RecursiveAI.OneEcma
             internal const int DeoptsPerMethod = 100;
 
             /// <summary>
+            /// Methods of one function made with a countdown before it is left alone. Each made again guesses at fewer places, so a function
+            /// with several sites that do not hold to what was seen settles after as many rounds.
+            /// </summary>
+            internal const int MethodsPerFunction = 8;
+
+            /// <summary>
             /// A test in optimized code has failed before an instruction: makes the frames of the method's activation and of the calls
             /// compiled into it from their records and <paramref name="values"/> (<c>Jit.Opt.FrameState.Values</c>). The innermost becomes
             /// the running frame, the outermost is left for the .NET caller to link; the method then returns <see cref="Exit"/>.
@@ -168,6 +174,7 @@ namespace RecursiveAI.OneEcma
             private static void Failed(Agent ag, OptData data, DeoptPoint point)
             {
                 DeoptFrame where = point.Frames[^1];
+                ag.Opt?.Log?.Add("deopt " + point.Reason + " " + where.Code.Name + "@" + where.Pc + " " + where.Code.Ops[where.Pc].Op);
                 if (where.Code.Ops[where.Pc].Op is Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal)
                 {
                     // Not a guess: a method made again would leave here too. A few throws cost less than losing the method; one that
@@ -180,11 +187,11 @@ namespace RecursiveAI.OneEcma
                     return;
                 }
 
-                // The next graph does not guess here; the method is made once more, then the function keeps its frameless form.
+                // The next graph does not guess here; after some rounds the function keeps its frameless form.
                 (where.Code.FailedGuesses ??= []).Add(where.Pc);
                 if (++data.Deopts >= DeoptsPerMethod || ++point.Count >= DeoptsPerPoint)
                 {
-                    Discard(data, data.Code.OptDiscards == 0 ? ag.Opt?.Threshold ?? 0 : 0);
+                    Discard(data, data.Code.OptDiscards < MethodsPerFunction - 1 ? ag.Opt?.Threshold ?? 0 : 0);
                 }
             }
 

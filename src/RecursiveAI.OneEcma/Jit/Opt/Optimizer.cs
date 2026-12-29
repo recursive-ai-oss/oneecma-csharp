@@ -29,6 +29,9 @@ internal sealed class OptSettings
 
     internal IBackend? Backend;
 
+    /// <summary>When set, a line for every function considered and every guess that failed, for tests and measuring tools.</summary>
+    internal List<string>? Log;
+
     /// <summary>Null: <see cref="RecordedFeedback"/>.</summary>
     internal IFeedback? Feedback;
 
@@ -60,17 +63,20 @@ internal static class Optimizer
     /// </summary>
     internal static void Consider(Agent ag, ScriptFunction fn)
     {
-        if (ag.Opt is not { Backend: { } backend } opt || fn.Code.Free is not { } baseline || !RuntimeFeature.IsDynamicCodeSupported
-            || Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
+        if (ag.Opt is not { Backend: { } backend } opt || fn.Code.Free is not { } baseline || !RuntimeFeature.IsDynamicCodeSupported)
         {
+            return;
+        }
+
+        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery) is not { } graph)
+        {
+            opt.Log?.Add("refused " + fn.Code.Name + ": " + Builder.Refusal(fn.Code));
             return;
         }
 
         Passes.Run(graph);
         var data = new OptData(fn.Code, baseline);
-        if (backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType())
-        {
-            fn.Code.Free = free;
-        }
+        bool made = backend.Compile(graph, data) is { } free && free.GetType() == baseline.GetType() && (fn.Code.Free = free) is not null;
+        opt.Log?.Add((made ? "made " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth);
     }
 }

@@ -24,6 +24,9 @@ public class OptimizedRunTests
 
         // A guard passed for a read says nothing about a write, nor about anything after a call.
         "function f(o, g) { var v = o.x; g(o); o.x = v + 1; var w = o.x; o.x = w + 1; return o.x } function no() { } var t = []; var changes = [o => Object.freeze(o), o => Object.defineProperty(o, 'x', { writable: false }), o => { delete o.x }, o => Object.defineProperty(o, 'x', { set(v) { t.push('set ' + v) } }), o => { o.z = 1 }]; for (var c of changes) { var o = { x: 1 }; for (var i = 0; i < 20; i++) f(o, no); t.push(f(o, c), o.x, Object.keys(o).join('')) } t.join()",
+
+        // Destructuring of nothing is the interpreter's to report.
+        "function f(o) { var { a, b } = o; return a + b } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 1 })); for (var v of [null, undefined]) { try { f(v) } catch (e) { t.push(e.message, e.stack) } } t.join()",
     ];
 
     [Theory]

@@ -147,6 +147,35 @@ internal sealed class Builder
         return a;
     }
 
+    /// <summary>Why <see cref="Build"/> gives nothing for a function.</summary>
+    internal static string Refusal(FunctionCode code)
+    {
+        if (code.Ops.Length > MaxRootOps)
+        {
+            return "size";
+        }
+
+        if (Analysis.Of(code) is not { } a)
+        {
+            return "not compiled";
+        }
+
+        if (a.FreeArity() is < 0 or Analysis.SpanArity)
+        {
+            return "no frameless form of fixed arity";
+        }
+
+        for (int pc = 0; pc < a.Ops.Length; pc++)
+        {
+            if (a.Stack[pc] is not null && !Supports(code, a, pc))
+            {
+                return "instruction " + a.Ops[pc].Op;
+            }
+        }
+
+        return "?";
+    }
+
     private static bool Supports(FunctionCode code, Analysis a, int pc) => a.Ops[pc].Op switch
     {
         Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst or Op.Pop or Op.Dup
@@ -163,7 +192,7 @@ internal sealed class Builder
             or Op.Return or Op.ReturnUndef or Op.Call or Op.New => true,
 
         Op.StoreGlobal or Op.LoadLocalChecked or Op.StoreLocalChecked or Op.StoreSlotChecked or Op.PushScope or Op.PopScope or Op.CopyScope
-            or Op.GetElemMethod or Op.In or Op.DeleteProp or Op.DeleteElem
+            or Op.CheckObjectCoercibleDestructure or Op.GetElemMethod or Op.In or Op.DeleteProp or Op.DeleteElem
             or Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal => true,
 
         // Such a closure holds its maker's `this`, which the activation record does not keep for it.
@@ -549,6 +578,15 @@ internal sealed class Builder
                         Node n = Add(block, f, pc, ins.Op == Op.PushScope ? IrOp.PushScope : IrOp.CopyScope, Rep.Env, s.Env!);
                         n.Imm = ins.A;
                         s.Env = n;
+                        break;
+                    }
+
+                case Op.CheckObjectCoercibleDestructure:
+                    {
+                        // The interpreter throws the error, with the names it takes from the instruction.
+                        Node g = Guard(block, f, pc, StateAt(f, pc, s, s.Stack.Count), IrOp.GuardType, s.Stack[^1]);
+                        g.Imm = (int)(TypeSet.Any & ~(TypeSet.Undefined | TypeSet.Null));
+                        s.Replace(s.Stack[^1], g);
                         break;
                     }
 
