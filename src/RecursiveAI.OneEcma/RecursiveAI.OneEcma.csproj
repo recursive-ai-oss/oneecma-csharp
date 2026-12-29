@@ -29,7 +29,7 @@
       <_From>$(_Vm.IndexOf('// &lt;interpreter-loop&gt;'))</_From>
       <_To>$(_Vm.IndexOf('// &lt;/interpreter-loop&gt;'))</_To>
       <_Loop>$(_Vm.Substring($(_From), $([MSBuild]::Subtract($(_To), $(_From)))))</_Loop>
-      <_Loop>$(_Loop.Replace('[MethodImpl(MethodImplOptions.AggressiveOptimization)]', '').Replace('internal static JsValue Run&lt;TTrace&gt;', 'private static JsValue RunPrecompiled&lt;TTrace&gt;'))</_Loop>
+      <_Loop>$(_Loop.Replace('[MethodImpl(MethodImplOptions.AggressiveOptimization)]', '').Replace('internal static JsValue Run&lt;TTrace&gt;', 'private static JsValue RunPrecompiled&lt;TTrace&gt;').Replace('Loop&lt;TTrace&gt;', 'LoopPrecompiled&lt;TTrace&gt;'))</_Loop>
       <_Copy>#nullable enable
 $(_Usings)namespace $(RootNamespace)%3B
 

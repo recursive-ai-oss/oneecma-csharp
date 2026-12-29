@@ -401,7 +401,6 @@ internal static partial class Vm
     internal static JsValue Run<TTrace>(Agent ag, Frame entry)
         where TTrace : struct, ITracer
     {
-        TTrace tracer = default;
         Frame f = entry;
         ag.Frame = f;
         ag.Realm = f.Realm;
@@ -508,8 +507,6 @@ internal static partial class Vm
                         st = f.Stack;
                         sp = f.Sp;
                         pc = f.Pc + 1;
-                        code = f.Code.Ops;
-                        fc = f.Code;
                         st[sp++] = JsValue.FromObject(asyncPromise);
                         break;
                     }
@@ -526,405 +523,529 @@ internal static partial class Vm
                     st = f.Stack;
                     sp = f.Sp;
                     pc = f.Pc;
-                    code = f.Code.Ops;
-                    fc = f.Code;
                 }
             }
 
             try
             {
-                if (!enterCompiled)
+                JsValue result = Loop<TTrace>(ag, entry, sp, pc, hot, enterCompiled, out bool threw);
+                if (!threw)
                 {
-                    goto dispatch;
+                    return result;
                 }
 
-                enterCompiled = false;
-            compiled:
-                f.Pc = pc;
-                f.Sp = sp;
-                Frame? resume = RunCompiled(ag, f, fc.Compiled!, hot, out JsValue completion, out bool returned);
-                if (resume is null)
-                {
-                    return completion;
-                }
-
-                if (ag.Short)
-                {
-                    // For want of host stack. A loop that frameless code started (Jit.FreeToFramed) gives its own back too; its caller goes on.
-                    if (entry.Nested)
-                    {
-                        return Jit.Exit();
-                    }
-
-                    ag.Short = false;
-                }
-
-                f = resume;
+                // A throw statement: the frame that threw is the running one.
+                thrown = result;
+                f = ag.Frame!;
                 st = f.Stack;
-                sp = f.Sp;
-                pc = f.Pc;
-                code = f.Code.Ops;
-                fc = f.Code;
-                if (returned && fc.Compiled is not null)
+                hasThrown = true;
+            }
+            catch (JsException ex)
+            {
+                // Compiled code may have thrown from a frame it entered itself: unwinding starts there, below any frameless calls.
+                Settle(ag, ex);
+                f = ag.Frame!;
+                ag.CurrentNative = null;
+                thrown = ex.Value;
+                // An exception raised in this frame, by an operation or a built-in, was thrown where the frame is.
+                ag.Unwinding = ex.Site.IsNone ? ThrowPoint.At(f) : ex.Site;
+                hasThrown = true;
+                st = f.Stack;
+            }
+            catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
+            {
+                throw Faults.FromInterpreter(e, Where(ag.Frame!));
+            }
+
+            // The unwinding takes the stack pointer and the position from the handler it finds, or from a caller.
+            sp = 0;
+            pc = 0;
+            enterCompiled = false;
+        }
+    }
+
+    /// <summary>
+    /// Runs the running frame, and the frames it calls, until the entry frame returns, or a throw statement needs a handler
+    /// (<paramref name="threw"/>). It has no exception handler of its own, on purpose: a local that a handler can see is one the
+    /// compiler keeps in memory, and the position and the instructions are read at every instruction.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static JsValue Loop<TTrace>(Agent ag, Frame entry, int sp, int pc, int hot, bool enterCompiled, out bool threw)
+        where TTrace : struct, ITracer
+    {
+        TTrace tracer = default;
+        Frame f = ag.Frame!;
+        JsValue[] st = f.Stack;
+        Instr[] code = f.Code.Ops;
+        FunctionCode fc = f.Code;
+        JsValue thrown;
+        threw = false;
+
+            if (!enterCompiled)
+            {
+                goto dispatch;
+            }
+
+            enterCompiled = false;
+        compiled:
+            f.Pc = pc;
+            f.Sp = sp;
+            Frame? resume = RunCompiled(ag, f, fc.Compiled!, hot, out JsValue completion, out bool returned);
+            if (resume is null)
+            {
+                return completion;
+            }
+
+            if (ag.Short)
+            {
+                // For want of host stack. A loop that frameless code started (Jit.FreeToFramed) gives its own back too; its caller goes on.
+                if (entry.Nested)
                 {
-                    // The caller has compiled code too: carry on there rather than here.
-                    hot = pc;
-                    goto compiled;
+                    return Jit.Exit();
                 }
 
-            dispatch:
-                // What the fused forms hand to the code they share: a receiver with its cache and where the value goes; the outcome of a
-                // comparison with the bits of its jump (Compiler.JumpBits).
-                object? on;
-                int cache;
-                int into;
-                bool same;
-                int jump;
-                while (true)
-                {
-                    int at = pc;
-                    ref Instr ins = ref code[at];
-                    pc = at + 1;
-                    if (typeof(TTrace) != typeof(NoTrace))
-                    {
-                        f.Pc = at;
-                    }
+                ag.Short = false;
+            }
 
-                    // Otherwise the frame is told where it is only by the operations that may throw, call, charge or be asked for their place (each
-                    // writes f.Pc first; pc is one past the operation at every case label). The rest cannot be seen from outside.
-                    tracer.OnOp(f, ins, at, st, sp);
-                    // A traced replay goes instruction by instruction, so that each is observed.
-                    Op op = typeof(TTrace) == typeof(NoTrace) ? ins.Fast : ins.Op;
-                    goto run;
-                plain:
-                    // A form of Instr.Fast met what it does not do itself, before it did anything: the instruction alone, then the next.
-                    op = ins.Op;
-                run:
-                    switch (op)
-                    {
-                        // ---- the interpreter's own forms (Instr.Fast; Compiler.Mark). pc is past the first instruction of the sequence. ----
-                        case Op.FGetLocal:
-                            on = st[ins.A].Ref;
+            f = resume;
+            st = f.Stack;
+            sp = f.Sp;
+            pc = f.Pc;
+            code = f.Code.Ops;
+            fc = f.Code;
+            if (returned && fc.Compiled is not null)
+            {
+                // The caller has compiled code too: carry on there rather than here.
+                hot = pc;
+                goto compiled;
+            }
+
+        dispatch:
+            // What the fused forms hand to the code they share: a receiver with its cache and where the value goes; the outcome of a
+            // comparison with the bits of its jump (Compiler.JumpBits).
+            object? on;
+            int cache;
+            int into;
+            bool same;
+            int jump;
+            while (true)
+            {
+                int at = pc;
+                ref Instr ins = ref code[at];
+                pc = at + 1;
+                if (typeof(TTrace) != typeof(NoTrace))
+                {
+                    f.Pc = at;
+                }
+
+                // Otherwise the frame is told where it is only by the operations that may throw, call, charge or be asked for their place (each
+                // writes f.Pc first; pc is one past the operation at every case label). The rest cannot be seen from outside.
+                tracer.OnOp(f, ins, at, st, sp);
+                // A traced replay goes instruction by instruction, so that each is observed.
+                Op op = typeof(TTrace) == typeof(NoTrace) ? ins.Fast : ins.Op;
+                goto run;
+            plain:
+                // A form of Instr.Fast met what it does not do itself, before it did anything: the instruction alone, then the next.
+                op = ins.Op;
+            run:
+                switch (op)
+                {
+                    // ---- the interpreter's own forms (Instr.Fast; Compiler.Mark). pc is past the first instruction of the sequence. ----
+                    case Op.FGetLocal:
+                        on = st[ins.A].Ref;
+                        cache = ins.C;
+                        into = 0;
+                        goto read;
+                    case Op.FGetLocalTo:
+                        on = st[ins.A].Ref;
+                        cache = ins.C;
+                        into = 1;
+                        goto read;
+                    case Op.FGetDup:
+                        on = st[sp - 1].Ref;
+                        cache = ins.C >> 2;
+                        into = ins.C & 3;
+                        goto read;
+                    case Op.FGetThis:
+                        on = f.Context.This.Ref;
+                        cache = ins.C >> 2;
+                        into = ins.C & 3;
+                        goto read;
+                    case Op.FGetSlot:
+                        {
+                            Env e = f.Env!;
+                            for (int h = ins.A; h > 0; h--)
+                            {
+                                e = e.Parent!;
+                            }
+
+                            on = e.Slots[ins.B].Ref;
                             cache = ins.C;
                             into = 0;
-                            goto read;
-                        case Op.FGetLocalTo:
-                            on = st[ins.A].Ref;
-                            cache = ins.C;
-                            into = 1;
-                            goto read;
-                        case Op.FGetDup:
-                            on = st[sp - 1].Ref;
-                            cache = ins.C >> 2;
-                            into = ins.C & 3;
-                            goto read;
-                        case Op.FGetThis:
-                            on = f.Context.This.Ref;
-                            cache = ins.C >> 2;
-                            into = ins.C & 3;
-                            goto read;
-                        case Op.FGetSlot:
+                        }
+
+                    read:
+                        {
+                            if (on is JsObject obj && fc.Caches[cache] is { } c && ReferenceEquals(obj.Shape, c.Shape))
                             {
-                                Env e = f.Env!;
-                                for (int h = ins.A; h > 0; h--)
+                                if (c.Holder is { } holder)
                                 {
-                                    e = e.Parent!;
-                                }
-
-                                on = e.Slots[ins.B].Ref;
-                                cache = ins.C;
-                                into = 0;
-                            }
-
-                        read:
-                            {
-                                if (on is JsObject obj && fc.Caches[cache] is { } c && ReferenceEquals(obj.Shape, c.Shape))
-                                {
-                                    if (c.Holder is { } holder)
-                                    {
-                                        if (!ReferenceEquals(holder.Shape, c.HolderShape))
-                                        {
-                                            goto plain;
-                                        }
-
-                                        obj = holder;
-                                    }
-
-                                    ref JsValue got = ref obj.Slots[c.Slot];
-                                    ref JsValue to = ref st[into == 0 ? sp : code[pc + 1].A];
-                                    if (into == 2)
-                                    {
-                                        to = ref f.Env!.Slots[code[pc + 1].B];
-                                    }
-
-                                    if (got.Ref is null)
-                                    {
-                                        to.Ref = null;
-                                        to._bits = got._bits;
-                                    }
-                                    else
-                                    {
-                                        to = got;
-                                    }
-
-                                    if (into == 0)
-                                    {
-                                        sp++;
-                                        pc++;
-                                    }
-                                    else
-                                    {
-                                        pc += 2;
-                                    }
-
-                                    break;
-                                }
-
-                                goto plain;
-                            }
-
-                        case Op.FPush2:
-                            {
-                                int v = (short)ins.C;
-                                int w = ins.C >> 16;
-                                JsValue.CopyFields(ref st[sp], ref (v >= 0 ? ref st[v] : ref fc.Consts[~v]));
-                                JsValue.CopyFields(ref st[sp + 1], ref (w >= 0 ? ref st[w] : ref fc.Consts[~w]));
-                                sp += 2;
-                                pc++;
-                                break;
-                            }
-
-                        case Op.FGetElem2:
-                            // Where GetElem is, for what it may throw or call.
-                            pc += 2;
-                            f.Pc = pc - 1;
-                            st[sp] = GetElem(st[ins.A], st[ins.C]);
-                            sp++;
-                            break;
-                        case Op.FGetElemV:
-                            // Where GetElem is, for what it may throw or call.
-                            f.Pc = pc;
-                            pc++;
-                            st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
-                            break;
-                        case Op.FMove:
-                            {
-                                ref JsValue top = ref st[sp - 1];
-                                JsValue.CopyFields(ref st[ins.A], ref top);
-                                if (ins.C != ins.A)
-                                {
-                                    JsValue.CopyFields(ref top, ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]));
-                                }
-
-                                pc++;
-                                break;
-                            }
-
-                        case Op.FCallV:
-                            JsValue.CopyFields(ref st[sp], ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]));
-                            sp++;
-                            ins = ref code[pc];
-                            pc++;
-                            goto case Op.Call;
-                        case Op.FSlotUndef:
-                        case Op.FSlotCallV:
-                        case Op.FSlots2:
-                            {
-                                ref JsValue v = ref SlotRef(f.Env!, ins.A, ins.B);
-                                if (v._bits == JsValue.TdzBits)
-                                {
-                                    goto plain;
-                                }
-
-                                if (op != Op.FSlots2)
-                                {
-                                    st[sp + 1] = default;
-                                    if (op == Op.FSlotCallV)
-                                    {
-                                        JsValue.CopyFields(ref st[sp], ref v);
-                                        JsValue.CopyFields(ref st[sp + 2], ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]));
-                                        sp += 3;
-                                        pc += 2;
-                                        ins = ref code[pc];
-                                        pc++;
-                                        goto case Op.Call;
-                                    }
-                                }
-                                else
-                                {
-                                    ref Instr second = ref code[pc];
-                                    ref JsValue w = ref SlotRef(f.Env!, second.A, second.B);
-                                    if (w._bits == JsValue.TdzBits)
+                                    if (!ReferenceEquals(holder.Shape, c.HolderShape))
                                     {
                                         goto plain;
                                     }
 
-                                    JsValue.CopyFields(ref st[sp + 1], ref w);
+                                    obj = holder;
                                 }
 
-                                JsValue.CopyFields(ref st[sp], ref v);
-                                sp += 2;
-                                pc++;
-                                break;
-                            }
-
-                        case Op.FArgs:
-                        case Op.FArgSlots:
-                            {
-                                JsValue[] into2 = op == Op.FArgs ? st : f.Env!.Slots;
-                                int left = ins.C;
-                                while (true)
+                                ref JsValue got = ref obj.Slots[c.Slot];
+                                ref JsValue to = ref st[into == 0 ? sp : code[pc + 1].A];
+                                if (into == 2)
                                 {
-                                    ref Instr store = ref code[pc];
-                                    ref JsValue to = ref into2[op == Op.FArgs ? store.A : store.B];
-                                    if (ins.A < f.ArgCount)
-                                    {
-                                        JsValue.CopyFields(ref to, ref f.ArgArr![f.ArgOff + ins.A]);
-                                    }
-                                    else
-                                    {
-                                        to = default;
-                                    }
-
-                                    pc++;
-                                    if (--left == 0)
-                                    {
-                                        break;
-                                    }
-
-                                    ins = ref code[pc];
-                                    pc++;
+                                    to = ref f.Env!.Slots[code[pc + 1].B];
                                 }
 
-                                break;
-                            }
-
-                        case Op.FVoid:
-                            st[sp] = default;
-                            sp++;
-                            pc += 2;
-                            break;
-                        case Op.FPushOther:
-                            JsValue.CopyFields(ref st[sp], ref fc.Consts[ins.C]);
-                            sp++;
-                            pc++;
-                            break;
-                        case Op.FSetPop:
-                        case Op.FSetPopV:
-                        case Op.FThisSet:
-                        case Op.FLocalSet:
-                            {
-                                // The object and its value are on the stack; or the value is a V; or the object is not on the stack either.
-                                int below = op == Op.FSetPop ? sp - 2 : op == Op.FSetPopV ? sp - 1 : sp;
-                                int then = op == Op.FSetPop ? pc + 1 : op == Op.FSetPopV ? pc + 2 : pc + 3;
-                                on = op == Op.FThisSet ? f.Context.This.Ref : st[op == Op.FLocalSet ? ins.A : below].Ref;
-                                if (on is JsObject obj && !obj.SlowWrite)
+                                if (got.Ref is null)
                                 {
-                                    ref JsValue v = ref st[0];
-                                    if (op == Op.FSetPop)
-                                    {
-                                        v = ref st[sp - 1];
-                                    }
-                                    else
-                                    {
-                                        v = ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]);
-                                    }
-
-                                    ref Instr set = ref code[then - 2];
-                                    PropCache c = fc.Cache(set.B);
-                                    if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
-                                    {
-                                        JsValue.CopyFields(ref obj.Slots[c.Slot], ref v);
-                                    }
-                                    else
-                                    {
-                                        // Where SetProp is, for what it may throw or call.
-                                        f.Pc = then - 2;
-                                        SetPropSlow(obj, fc.Names[set.A], v, c, fc.Strict);
-                                    }
-
-                                    sp = below;
-                                    pc = then;
-                                    break;
-                                }
-
-                                goto plain;
-                            }
-
-                        case Op.FDefineV:
-                            {
-                                ref Instr define = ref code[pc];
-                                f.Pc = pc;
-                                pc++;
-                                DefineField((JsObject)st[sp - 1].Ref!, fc.Names[define.A], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C], fc.Cache(define.B));
-                                break;
-                            }
-
-                        case Op.DefineField:
-                            f.Pc = pc - 1;
-                            sp--;
-                            DefineField((JsObject)st[sp - 1].Ref!, fc.Names[ins.A], st[sp], fc.Cache(ins.B));
-                            break;
-                        case Op.FStrictV:
-                        case Op.FLocalStrictV:
-                            {
-                                ref JsValue a = ref st[op == Op.FStrictV ? sp - 1 : ins.A];
-                                jump = ins.C;
-                                int v = jump >> 4;
-                                ref JsValue b = ref (v >= 0 ? ref st[v] : ref fc.Consts[~v]);
-                                if (op == Op.FStrictV)
-                                {
-                                    sp--;
+                                    to.Ref = null;
+                                    to._bits = got._bits;
                                 }
                                 else
                                 {
-                                    pc++;
+                                    to = got;
                                 }
 
-                                // Where the comparison is: two long texts are charged for.
-                                f.Pc = pc;
-                                pc++;
-                                same = a.Ref is null || b.Ref is null
-                                    ? (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0
-                                        ? a.Num == b.Num
-                                        : a.Ref == b.Ref && (a._bits == b._bits || ((a._bits | b._bits) >> 32) == 0)
-                                    : (a.Ref == b.Ref && a.Ref is not Rope) || SameRefs(ref a, ref b);
-                                goto jump;
+                                if (into == 0)
+                                {
+                                    sp++;
+                                    pc++;
+                                }
+                                else
+                                {
+                                    pc += 2;
+                                }
+
+                                break;
                             }
 
-                        case Op.FLooseJ:
-                            f.Pc = pc - 1;
+                            goto plain;
+                        }
+
+                    case Op.FPush2:
+                        {
+                            int v = (short)ins.C;
+                            int w = ins.C >> 16;
+                            JsValue.CopyFields(ref st[sp], ref (v >= 0 ? ref st[v] : ref fc.Consts[~v]));
+                            JsValue.CopyFields(ref st[sp + 1], ref (w >= 0 ? ref st[w] : ref fc.Consts[~w]));
+                            sp += 2;
+                            pc++;
+                            break;
+                        }
+
+                    case Op.FGetElem2:
+                        // Where GetElem is, for what it may throw or call.
+                        pc += 2;
+                        f.Pc = pc - 1;
+                        st[sp] = GetElem(st[ins.A], st[ins.C]);
+                        sp++;
+                        break;
+                    case Op.FGetElemV:
+                        // Where GetElem is, for what it may throw or call.
+                        f.Pc = pc;
+                        pc++;
+                        st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
+                        break;
+                    case Op.FMove:
+                        {
+                            ref JsValue top = ref st[sp - 1];
+                            JsValue.CopyFields(ref st[ins.A], ref top);
+                            if (ins.C != ins.A)
+                            {
+                                JsValue.CopyFields(ref top, ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]));
+                            }
+
+                            pc++;
+                            break;
+                        }
+
+                    case Op.FCallV:
+                        JsValue.CopyFields(ref st[sp], ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]));
+                        sp++;
+                        ins = ref code[pc];
+                        pc++;
+                        goto case Op.Call;
+                    case Op.FSlotUndef:
+                    case Op.FSlotCallV:
+                    case Op.FSlots2:
+                        {
+                            ref JsValue v = ref SlotRef(f.Env!, ins.A, ins.B);
+                            if (v._bits == JsValue.TdzBits)
+                            {
+                                goto plain;
+                            }
+
+                            if (op != Op.FSlots2)
+                            {
+                                st[sp + 1] = default;
+                                if (op == Op.FSlotCallV)
+                                {
+                                    JsValue.CopyFields(ref st[sp], ref v);
+                                    JsValue.CopyFields(ref st[sp + 2], ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]));
+                                    sp += 3;
+                                    pc += 2;
+                                    ins = ref code[pc];
+                                    pc++;
+                                    goto case Op.Call;
+                                }
+                            }
+                            else
+                            {
+                                ref Instr second = ref code[pc];
+                                ref JsValue w = ref SlotRef(f.Env!, second.A, second.B);
+                                if (w._bits == JsValue.TdzBits)
+                                {
+                                    goto plain;
+                                }
+
+                                JsValue.CopyFields(ref st[sp + 1], ref w);
+                            }
+
+                            JsValue.CopyFields(ref st[sp], ref v);
+                            sp += 2;
+                            pc++;
+                            break;
+                        }
+
+                    case Op.FArgs:
+                    case Op.FArgSlots:
+                        {
+                            JsValue[] into2 = op == Op.FArgs ? st : f.Env!.Slots;
+                            int left = ins.C;
+                            while (true)
+                            {
+                                ref Instr store = ref code[pc];
+                                ref JsValue to = ref into2[op == Op.FArgs ? store.A : store.B];
+                                if (ins.A < f.ArgCount)
+                                {
+                                    JsValue.CopyFields(ref to, ref f.ArgArr![f.ArgOff + ins.A]);
+                                }
+                                else
+                                {
+                                    to = default;
+                                }
+
+                                pc++;
+                                if (--left == 0)
+                                {
+                                    break;
+                                }
+
+                                ins = ref code[pc];
+                                pc++;
+                            }
+
+                            break;
+                        }
+
+                    case Op.FVoid:
+                        st[sp] = default;
+                        sp++;
+                        pc += 2;
+                        break;
+                    case Op.FPushOther:
+                        JsValue.CopyFields(ref st[sp], ref fc.Consts[ins.C]);
+                        sp++;
+                        pc++;
+                        break;
+                    case Op.FSetPop:
+                    case Op.FSetPopV:
+                    case Op.FThisSet:
+                    case Op.FLocalSet:
+                        {
+                            // The object and its value are on the stack; or the value is a V; or the object is not on the stack either.
+                            int below = op == Op.FSetPop ? sp - 2 : op == Op.FSetPopV ? sp - 1 : sp;
+                            int then = op == Op.FSetPop ? pc + 1 : op == Op.FSetPopV ? pc + 2 : pc + 3;
+                            on = op == Op.FThisSet ? f.Context.This.Ref : st[op == Op.FLocalSet ? ins.A : below].Ref;
+                            if (on is JsObject obj && !obj.SlowWrite)
+                            {
+                                ref JsValue v = ref st[0];
+                                if (op == Op.FSetPop)
+                                {
+                                    v = ref st[sp - 1];
+                                }
+                                else
+                                {
+                                    v = ref (ins.C >= 0 ? ref st[ins.C] : ref fc.Consts[~ins.C]);
+                                }
+
+                                ref Instr set = ref code[then - 2];
+                                PropCache c = fc.Cache(set.B);
+                                if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
+                                {
+                                    JsValue.CopyFields(ref obj.Slots[c.Slot], ref v);
+                                }
+                                else
+                                {
+                                    // Where SetProp is, for what it may throw or call.
+                                    f.Pc = then - 2;
+                                    SetPropSlow(obj, fc.Names[set.A], v, c, fc.Strict);
+                                }
+
+                                sp = below;
+                                pc = then;
+                                break;
+                            }
+
+                            goto plain;
+                        }
+
+                    case Op.FDefineV:
+                        {
+                            ref Instr define = ref code[pc];
+                            f.Pc = pc;
+                            pc++;
+                            DefineField((JsObject)st[sp - 1].Ref!, fc.Names[define.A], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C], fc.Cache(define.B));
+                            break;
+                        }
+
+                    case Op.DefineField:
+                        f.Pc = pc - 1;
+                        sp--;
+                        DefineField((JsObject)st[sp - 1].Ref!, fc.Names[ins.A], st[sp], fc.Cache(ins.B));
+                        break;
+                    case Op.FStrictV:
+                    case Op.FLocalStrictV:
+                        {
+                            ref JsValue a = ref st[op == Op.FStrictV ? sp - 1 : ins.A];
+                            jump = ins.C;
+                            int v = jump >> 4;
+                            ref JsValue b = ref (v >= 0 ? ref st[v] : ref fc.Consts[~v]);
+                            if (op == Op.FStrictV)
+                            {
+                                sp--;
+                            }
+                            else
+                            {
+                                pc++;
+                            }
+
+                            // Where the comparison is: two long texts are charged for.
+                            f.Pc = pc;
+                            pc++;
+                            same = a.Ref is null || b.Ref is null
+                                ? (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0
+                                    ? a.Num == b.Num
+                                    : a.Ref == b.Ref && (a._bits == b._bits || ((a._bits | b._bits) >> 32) == 0)
+                                : (a.Ref == b.Ref && a.Ref is not Rope) || SameRefs(ref a, ref b);
+                            goto jump;
+                        }
+
+                    case Op.FLooseJ:
+                        f.Pc = pc - 1;
+                        sp -= 2;
+                        jump = ins.C;
+                        same = Ops.LooseEquals(st[sp], st[sp + 1]);
+                        goto jump;
+                    case Op.FStrictJ:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[sp - 1];
+                            ref JsValue a = ref st[sp - 2];
                             sp -= 2;
                             jump = ins.C;
-                            same = Ops.LooseEquals(st[sp], st[sp + 1]);
+                            same = a.Ref is null || b.Ref is null
+                                ? (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0
+                                    ? a.Num == b.Num
+                                    : a.Ref == b.Ref && (a._bits == b._bits || ((a._bits | b._bits) >> 32) == 0)
+                                : (a.Ref == b.Ref && a.Ref is not Rope) || SameRefs(ref a, ref b);
                             goto jump;
-                        case Op.FStrictJ:
-                            f.Pc = pc - 1;
+                        }
+
+                    case Op.FNotJ:
+                        {
+                            ref JsValue c = ref st[--sp];
+                            jump = ins.C;
+                            same = c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c);
+                            goto jump;
+                        }
+
+                    case Op.FLocalJ:
+                        {
+                            // The jumps that keep their value keep the local's, so nothing here goes through the code the comparisons share.
+                            ref JsValue c = ref st[ins.A];
+                            if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c))
+                                == ((ins.C & 1) != 0))
                             {
-                                ref JsValue b = ref st[sp - 1];
-                                ref JsValue a = ref st[sp - 2];
-                                sp -= 2;
-                                jump = ins.C;
-                                same = a.Ref is null || b.Ref is null
-                                    ? (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0
-                                        ? a.Num == b.Num
-                                        : a.Ref == b.Ref && (a._bits == b._bits || ((a._bits | b._bits) >> 32) == 0)
-                                    : (a.Ref == b.Ref && a.Ref is not Rope) || SameRefs(ref a, ref b);
-                                goto jump;
+                                if ((ins.C & 2) != 0)
+                                {
+                                    JsValue.CopyFields(ref st[sp], ref c);
+                                    sp++;
+                                }
+
+                                pc = code[pc].A;
+                            }
+                            else
+                            {
+                                pc++;
                             }
 
-                        case Op.FNotJ:
+                            break;
+                        }
+
+                    case Op.FDupStore:
+                        // The value stays where it is.
+                        JsValue.CopyFields(ref st[ins.C], ref st[sp - 1]);
+                        pc++;
+                        break;
+                    case Op.FDupStoreJ:
+                        {
+                            ref JsValue c = ref st[sp - 1];
+                            JsValue.CopyFields(ref st[ins.C >> 4], ref c);
+                            pc++;
+                            if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c))
+                                == ((ins.C & 1) != 0))
                             {
-                                ref JsValue c = ref st[--sp];
-                                jump = ins.C;
-                                same = c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c);
-                                goto jump;
+                                if ((ins.C & 2) == 0)
+                                {
+                                    sp--;
+                                }
+
+                                pc = code[pc].A;
+                            }
+                            else
+                            {
+                                sp--;
+                                pc++;
                             }
 
-                        case Op.FLocalJ:
+                            break;
+                        }
+
+                    case Op.FGetJ:
+                    case Op.FGetMethodLocal:
+                        {
+                            if (st[ins.A].Ref is JsObject obj && fc.Caches[op == Op.FGetJ ? ins.C >> 4 : ins.C] is { } cached && ReferenceEquals(obj.Shape, cached.Shape))
                             {
-                                // The jumps that keep their value keep the local's, so nothing here goes through the code the comparisons share.
-                                ref JsValue c = ref st[ins.A];
+                                if (cached.Holder is { } holder)
+                                {
+                                    if (!ReferenceEquals(holder.Shape, cached.HolderShape))
+                                    {
+                                        goto plain;
+                                    }
+
+                                    obj = holder;
+                                }
+
+                                ref JsValue c = ref obj.Slots[cached.Slot];
+                                pc++;
+                                if (op == Op.FGetMethodLocal)
+                                {
+                                    JsValue.CopyFields(ref st[sp], ref c);
+                                    JsValue.CopyFields(ref st[sp + 1], ref st[ins.A]);
+                                    sp += 2;
+                                    break;
+                                }
+
                                 if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c))
                                     == ((ins.C & 1) != 0))
                                 {
@@ -944,1608 +1065,1509 @@ internal static partial class Vm
                                 break;
                             }
 
-                        case Op.FDupStore:
-                            // The value stays where it is.
-                            JsValue.CopyFields(ref st[ins.C], ref st[sp - 1]);
-                            pc++;
-                            break;
-                        case Op.FDupStoreJ:
+                            goto plain;
+                        }
+
+                    case Op.FGetLengthLocal:
+                    case Op.FLessLength:
+                        {
+                            // The length of what holds it itself; a property named length of anything else is the plain way.
+                            on = st[op == Op.FLessLength ? ins.C : ins.A].Ref;
+                            double length;
+                            if (on is JsArray array)
                             {
-                                ref JsValue c = ref st[sp - 1];
-                                JsValue.CopyFields(ref st[ins.C >> 4], ref c);
-                                pc++;
-                                if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c))
-                                    == ((ins.C & 1) != 0))
-                                {
-                                    if ((ins.C & 2) == 0)
-                                    {
-                                        sp--;
-                                    }
-
-                                    pc = code[pc].A;
-                                }
-                                else
-                                {
-                                    sp--;
-                                    pc++;
-                                }
-
-                                break;
+                                length = array.Length;
                             }
-
-                        case Op.FGetJ:
-                        case Op.FGetMethodLocal:
+                            else if (on is string text)
                             {
-                                if (st[ins.A].Ref is JsObject obj && fc.Caches[op == Op.FGetJ ? ins.C >> 4 : ins.C] is { } cached && ReferenceEquals(obj.Shape, cached.Shape))
-                                {
-                                    if (cached.Holder is { } holder)
-                                    {
-                                        if (!ReferenceEquals(holder.Shape, cached.HolderShape))
-                                        {
-                                            goto plain;
-                                        }
-
-                                        obj = holder;
-                                    }
-
-                                    ref JsValue c = ref obj.Slots[cached.Slot];
-                                    pc++;
-                                    if (op == Op.FGetMethodLocal)
-                                    {
-                                        JsValue.CopyFields(ref st[sp], ref c);
-                                        JsValue.CopyFields(ref st[sp + 1], ref st[ins.A]);
-                                        sp += 2;
-                                        break;
-                                    }
-
-                                    if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c))
-                                        == ((ins.C & 1) != 0))
-                                    {
-                                        if ((ins.C & 2) != 0)
-                                        {
-                                            JsValue.CopyFields(ref st[sp], ref c);
-                                            sp++;
-                                        }
-
-                                        pc = code[pc].A;
-                                    }
-                                    else
-                                    {
-                                        pc++;
-                                    }
-
-                                    break;
-                                }
-
-                                goto plain;
-                            }
-
-                        case Op.FGetLengthLocal:
-                        case Op.FLessLength:
-                            {
-                                // The length of what holds it itself; a property named length of anything else is the plain way.
-                                on = st[op == Op.FLessLength ? ins.C : ins.A].Ref;
-                                double length;
-                                if (on is JsArray array)
-                                {
-                                    length = array.Length;
-                                }
-                                else if (on is string text)
-                                {
-                                    length = text.Length;
-                                }
-                                else
-                                {
-                                    goto plain;
-                                }
-
-                                if (op == Op.FGetLengthLocal)
-                                {
-                                    st[sp].Ref = null;
-                                    st[sp]._bits = JsValue.NumberBits(length);
-                                    sp++;
-                                    pc++;
-                                    break;
-                                }
-
-                                ref JsValue i = ref st[ins.A];
-                                if ((i._bits >> JsValue.NumberShift) == 0)
-                                {
-                                    goto plain;
-                                }
-
-                                pc = i.Num < length ? pc + 4 : code[pc + 3].A;
-                                break;
-                            }
-
-                        case Op.FIncLocalBack:
-                            {
-                                ref JsValue i = ref st[ins.A];
-                                if ((i._bits >> JsValue.NumberShift) == 0)
-                                {
-                                    goto plain;
-                                }
-
-                                i._bits = JsValue.NumberBits(i.Num + 1);
-                                pc += 3;
-                                ins = ref code[pc];
-                                pc++;
-                                goto case Op.JmpBack;
-                            }
-
-                        case Op.FConstLocalJ:
-                            {
-                                ref JsValue v = ref st[ins.C >> 4];
-                                ref JsValue k = ref fc.Consts[ins.A];
-                                jump = ins.C;
-                                pc += 2;
-                                if (v.Ref is null || k.Ref is null)
-                                {
-                                    same = (v._bits >> JsValue.NumberShift) != 0 && (k._bits >> JsValue.NumberShift) != 0 && v.Num == k.Num;
-                                }
-                                else
-                                {
-                                    // Where the comparison is: two long texts are charged for.
-                                    f.Pc = pc - 1;
-                                    same = v.Ref == k.Ref || SameRefs(ref k, ref v);
-                                }
-
-                                goto jump;
-                            }
-
-                        case Op.FIntLocalJ:
-                            {
-                                ref JsValue v = ref st[ins.C >> 4];
-                                jump = ins.C;
-                                pc += 2;
-                                same = (v._bits >> JsValue.NumberShift) != 0 && v.Num == ins.A;
-                                goto jump;
-                            }
-
-                        case Op.FNullLocalJ:
-                            jump = ins.C;
-                            pc += 2;
-                            same = st[jump >> 4]._bits == JsValue.NullBits;
-                            goto jump;
-                        case Op.FIntGetJ:
-                        case Op.FNullGetJ:
-                        case Op.FIntGetAnd:
-                        case Op.FGetAnd:
-                            {
-                                bool first = op == Op.FGetAnd;
-                                jump = ins.C;
-                                if (st[first ? ins.A : (jump >> 4) & 0xFFF].Ref is JsObject obj && fc.Caches[jump >>> 16] is { } c && ReferenceEquals(obj.Shape, c.Shape))
-                                {
-                                    if (c.Holder is { } holder)
-                                    {
-                                        if (!ReferenceEquals(holder.Shape, c.HolderShape))
-                                        {
-                                            goto plain;
-                                        }
-
-                                        obj = holder;
-                                    }
-
-                                    ref JsValue got = ref obj.Slots[c.Slot];
-                                    if (op == Op.FNullGetJ)
-                                    {
-                                        same = got._bits == JsValue.NullBits;
-                                    }
-                                    else if (op == Op.FIntGetJ)
-                                    {
-                                        same = (got._bits >> JsValue.NumberShift) != 0 && got.Num == ins.A;
-                                    }
-                                    else
-                                    {
-                                        if ((got._bits >> JsValue.NumberShift) == 0)
-                                        {
-                                            goto plain;
-                                        }
-
-                                        int bits = Ops.ToInt32(got.Num) & (first ? code[pc + 1].A : ins.A);
-                                        if ((jump & 8) != 0)
-                                        {
-                                            st[sp] = JsValue.FromNumber(bits);
-                                            sp++;
-                                            pc += 3;
-                                            break;
-                                        }
-
-                                        same = bits != 0;
-                                    }
-
-                                    pc += 3;
-                                    goto jump;
-                                }
-
-                                goto plain;
-                            }
-
-                        case Op.FTypeofJ:
-                            jump = ins.C;
-                            pc += 3;
-                            same = (string)fc.Consts[ins.A].Ref! == st[jump >> 4].TypeOf;
-                            goto jump;
-                        jump:
-                            // pc is at the jump, or past the comparison when it has none (8). 1: jump when they are the same (without a jump: the
-                            // comparison is negated); 2: a jump leaves its boolean on the stack, which is (4).
-                            if ((jump & 8) != 0)
-                            {
-                                st[sp] = JsValue.FromBoolean(same != ((jump & 1) != 0));
-                                sp++;
-                                break;
-                            }
-
-                            if (same == ((jump & 1) != 0))
-                            {
-                                if ((jump & 2) != 0)
-                                {
-                                    st[sp] = JsValue.FromBoolean((jump & 4) != 0);
-                                    sp++;
-                                }
-
-                                pc = code[pc].A;
+                                length = text.Length;
                             }
                             else
                             {
+                                goto plain;
+                            }
+
+                            if (op == Op.FGetLengthLocal)
+                            {
+                                st[sp].Ref = null;
+                                st[sp]._bits = JsValue.NumberBits(length);
+                                sp++;
+                                pc++;
+                                break;
+                            }
+
+                            ref JsValue i = ref st[ins.A];
+                            if ((i._bits >> JsValue.NumberShift) == 0)
+                            {
+                                goto plain;
+                            }
+
+                            pc = i.Num < length ? pc + 4 : code[pc + 3].A;
+                            break;
+                        }
+
+                    case Op.FIncLocalBack:
+                        {
+                            ref JsValue i = ref st[ins.A];
+                            if ((i._bits >> JsValue.NumberShift) == 0)
+                            {
+                                goto plain;
+                            }
+
+                            i._bits = JsValue.NumberBits(i.Num + 1);
+                            pc += 3;
+                            ins = ref code[pc];
+                            pc++;
+                            goto case Op.JmpBack;
+                        }
+
+                    case Op.FConstLocalJ:
+                        {
+                            ref JsValue v = ref st[ins.C >> 4];
+                            ref JsValue k = ref fc.Consts[ins.A];
+                            jump = ins.C;
+                            pc += 2;
+                            if (v.Ref is null || k.Ref is null)
+                            {
+                                same = (v._bits >> JsValue.NumberShift) != 0 && (k._bits >> JsValue.NumberShift) != 0 && v.Num == k.Num;
+                            }
+                            else
+                            {
+                                // Where the comparison is: two long texts are charged for.
+                                f.Pc = pc - 1;
+                                same = v.Ref == k.Ref || SameRefs(ref k, ref v);
+                            }
+
+                            goto jump;
+                        }
+
+                    case Op.FIntLocalJ:
+                        {
+                            ref JsValue v = ref st[ins.C >> 4];
+                            jump = ins.C;
+                            pc += 2;
+                            same = (v._bits >> JsValue.NumberShift) != 0 && v.Num == ins.A;
+                            goto jump;
+                        }
+
+                    case Op.FNullLocalJ:
+                        jump = ins.C;
+                        pc += 2;
+                        same = st[jump >> 4]._bits == JsValue.NullBits;
+                        goto jump;
+                    case Op.FIntGetJ:
+                    case Op.FNullGetJ:
+                    case Op.FIntGetAnd:
+                    case Op.FGetAnd:
+                        {
+                            bool first = op == Op.FGetAnd;
+                            jump = ins.C;
+                            if (st[first ? ins.A : (jump >> 4) & 0xFFF].Ref is JsObject obj && fc.Caches[jump >>> 16] is { } c && ReferenceEquals(obj.Shape, c.Shape))
+                            {
+                                if (c.Holder is { } holder)
+                                {
+                                    if (!ReferenceEquals(holder.Shape, c.HolderShape))
+                                    {
+                                        goto plain;
+                                    }
+
+                                    obj = holder;
+                                }
+
+                                ref JsValue got = ref obj.Slots[c.Slot];
+                                if (op == Op.FNullGetJ)
+                                {
+                                    same = got._bits == JsValue.NullBits;
+                                }
+                                else if (op == Op.FIntGetJ)
+                                {
+                                    same = (got._bits >> JsValue.NumberShift) != 0 && got.Num == ins.A;
+                                }
+                                else
+                                {
+                                    if ((got._bits >> JsValue.NumberShift) == 0)
+                                    {
+                                        goto plain;
+                                    }
+
+                                    int bits = Ops.ToInt32(got.Num) & (first ? code[pc + 1].A : ins.A);
+                                    if ((jump & 8) != 0)
+                                    {
+                                        st[sp] = JsValue.FromNumber(bits);
+                                        sp++;
+                                        pc += 3;
+                                        break;
+                                    }
+
+                                    same = bits != 0;
+                                }
+
+                                pc += 3;
+                                goto jump;
+                            }
+
+                            goto plain;
+                        }
+
+                    case Op.FTypeofJ:
+                        jump = ins.C;
+                        pc += 3;
+                        same = (string)fc.Consts[ins.A].Ref! == st[jump >> 4].TypeOf;
+                        goto jump;
+                    jump:
+                        // pc is at the jump, or past the comparison when it has none (8). 1: jump when they are the same (without a jump: the
+                        // comparison is negated); 2: a jump leaves its boolean on the stack, which is (4).
+                        if ((jump & 8) != 0)
+                        {
+                            st[sp] = JsValue.FromBoolean(same != ((jump & 1) != 0));
+                            sp++;
+                            break;
+                        }
+
+                        if (same == ((jump & 1) != 0))
+                        {
+                            if ((jump & 2) != 0)
+                            {
+                                st[sp] = JsValue.FromBoolean((jump & 4) != 0);
+                                sp++;
+                            }
+
+                            pc = code[pc].A;
+                        }
+                        else
+                        {
+                            pc++;
+                        }
+
+                        break;
+                    case Op.FCases:
+                        {
+                            // The cases of a switch on a local, one after the other, until one is the same or something else follows.
+                            ref JsValue v = ref st[ins.A];
+                            while (true)
+                            {
+                                ref Instr label = ref code[pc];
+                                if (label.Op == Op.PushInt)
+                                {
+                                    same = (v._bits >> JsValue.NumberShift) != 0 && v.Num == label.A;
+                                }
+                                else
+                                {
+                                    ref JsValue k = ref fc.Consts[label.A];
+                                    if (v.Ref is null || k.Ref is null)
+                                    {
+                                        same = (v._bits >> JsValue.NumberShift) != 0 && (k._bits >> JsValue.NumberShift) != 0 && v.Num == k.Num;
+                                    }
+                                    else if (v.Ref is string s && k.Ref is string t && s.Length != t.Length)
+                                    {
+                                        same = false;
+                                    }
+                                    else
+                                    {
+                                        f.Pc = pc + 1;
+                                        same = v.Ref == k.Ref || SameRefs(ref v, ref k);
+                                    }
+                                }
+
+                                if (same)
+                                {
+                                    pc = code[pc + 1].A;
+                                    break;
+                                }
+
+                                pc += 2;
+                                ref Instr next = ref code[pc];
+                                if (next.Fast != Op.FCases || next.A != ins.A)
+                                {
+                                    break;
+                                }
+
                                 pc++;
                             }
 
                             break;
-                        case Op.FCases:
+                        }
+
+                    case Op.Nop:
+                        break;
+                    case Op.PushUndef:
+                        st[sp++] = default;
+                        break;
+                    case Op.PushNull:
+                        st[sp++] = JsValue.Null;
+                        break;
+                    case Op.PushTrue:
+                        st[sp++] = JsValue.True;
+                        break;
+                    case Op.PushFalse:
+                        st[sp++] = JsValue.False;
+                        break;
+                    case Op.PushInt:
+                        st[sp++] = JsValue.FromNumber(ins.A);
+                        break;
+                    case Op.PushConst:
+                        JsValue.CopyFields(ref st[sp], ref fc.Consts[ins.A]);
+                        sp++;
+                        break;
+                    case Op.Pop:
+                        sp--;
+                        break;
+                    case Op.Dup:
+                        JsValue.CopyFields(ref st[sp], ref st[sp - 1]);
+                        sp++;
+                        break;
+                    case Op.LoadLocal:
+                        JsValue.CopyFields(ref st[sp], ref st[ins.A]);
+                        sp++;
+                        break;
+                    case Op.StoreLocal:
+                        sp--;
+                        JsValue.CopyFields(ref st[ins.A], ref st[sp]);
+                        break;
+                    case Op.SetLocal:
+                        JsValue.CopyFields(ref st[ins.A], ref st[sp - 1]);
+                        break;
+                    case Op.FCmpLocalInt:
+                    case Op.FCmpSlotInt:
+                        {
+                            ref JsValue fv = ref (ins.Op == Op.FCmpLocalInt ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
+                            if ((fv._bits >> JsValue.NumberShift) != 0)
                             {
-                                // The cases of a switch on a local, one after the other, until one is the same or something else follows.
-                                ref JsValue v = ref st[ins.A];
-                                while (true)
+                                double x = fv.Num;
+                                double y = code[pc].A;
+                                bool r = code[pc + 1].Op switch
                                 {
-                                    ref Instr label = ref code[pc];
-                                    if (label.Op == Op.PushInt)
-                                    {
-                                        same = (v._bits >> JsValue.NumberShift) != 0 && v.Num == label.A;
-                                    }
-                                    else
-                                    {
-                                        ref JsValue k = ref fc.Consts[label.A];
-                                        if (v.Ref is null || k.Ref is null)
-                                        {
-                                            same = (v._bits >> JsValue.NumberShift) != 0 && (k._bits >> JsValue.NumberShift) != 0 && v.Num == k.Num;
-                                        }
-                                        else if (v.Ref is string s && k.Ref is string t && s.Length != t.Length)
-                                        {
-                                            same = false;
-                                        }
-                                        else
-                                        {
-                                            f.Pc = pc + 1;
-                                            same = v.Ref == k.Ref || SameRefs(ref v, ref k);
-                                        }
-                                    }
-
-                                    if (same)
-                                    {
-                                        pc = code[pc + 1].A;
-                                        break;
-                                    }
-
-                                    pc += 2;
-                                    ref Instr next = ref code[pc];
-                                    if (next.Fast != Op.FCases || next.A != ins.A)
-                                    {
-                                        break;
-                                    }
-
-                                    pc++;
-                                }
-
+                                    Op.Lt or Op.FLtJf => x < y,
+                                    Op.Le or Op.FLeJf => x <= y,
+                                    Op.Gt or Op.FGtJf => x > y,
+                                    _ => x >= y,
+                                };
+                                pc = r ? pc + 3 : code[pc + 2].A;
                                 break;
                             }
 
-                        case Op.Nop:
-                            break;
-                        case Op.PushUndef:
-                            st[sp++] = default;
-                            break;
-                        case Op.PushNull:
-                            st[sp++] = JsValue.Null;
-                            break;
-                        case Op.PushTrue:
-                            st[sp++] = JsValue.True;
-                            break;
-                        case Op.PushFalse:
-                            st[sp++] = JsValue.False;
-                            break;
-                        case Op.PushInt:
-                            st[sp++] = JsValue.FromNumber(ins.A);
-                            break;
-                        case Op.PushConst:
-                            JsValue.CopyFields(ref st[sp], ref fc.Consts[ins.A]);
-                            sp++;
-                            break;
-                        case Op.Pop:
-                            sp--;
-                            break;
-                        case Op.Dup:
-                            JsValue.CopyFields(ref st[sp], ref st[sp - 1]);
-                            sp++;
-                            break;
-                        case Op.LoadLocal:
-                            JsValue.CopyFields(ref st[sp], ref st[ins.A]);
-                            sp++;
-                            break;
-                        case Op.StoreLocal:
-                            sp--;
-                            JsValue.CopyFields(ref st[ins.A], ref st[sp]);
-                            break;
-                        case Op.SetLocal:
-                            JsValue.CopyFields(ref st[ins.A], ref st[sp - 1]);
-                            break;
-                        case Op.FCmpLocalInt:
-                        case Op.FCmpSlotInt:
+                            if (ins.Op == Op.FCmpLocalInt)
                             {
-                                ref JsValue fv = ref (ins.Op == Op.FCmpLocalInt ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
-                                if ((fv._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    double x = fv.Num;
-                                    double y = code[pc].A;
-                                    bool r = code[pc + 1].Op switch
-                                    {
-                                        Op.Lt or Op.FLtJf => x < y,
-                                        Op.Le or Op.FLeJf => x <= y,
-                                        Op.Gt or Op.FGtJf => x > y,
-                                        _ => x >= y,
-                                    };
-                                    pc = r ? pc + 3 : code[pc + 2].A;
-                                    break;
-                                }
-
-                                if (ins.Op == Op.FCmpLocalInt)
-                                {
-                                    goto case Op.LoadLocal;
-                                }
-
-                                goto case Op.LoadSlot;
-                            }
-
-                        case Op.FAddLocal:
-                        case Op.FAddConst:
-                            JsValue.Copy(ref st[sp++], ins.Op == Op.FAddLocal ? st[ins.A] : fc.Consts[ins.A]);
-                            // The Add that follows runs here, so an error it raises is positioned at it.
-                            pc++;
-                            goto case Op.Add;
-
-                        case Op.FStore2:
-                            {
-                                ref JsValue sv = ref st[--sp];
-                                JsValue.CopyFields(ref st[ins.A], ref sv);
-                                JsValue.CopyFields(ref st[ins.B], ref sv);
-                                pc += 2;
-                                break;
-                            }
-
-                        case Op.FAddIntLocalC:
-                            {
-                                ref JsValue fv = ref st[ins.A];
-                                if ((fv._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    fv._bits = JsValue.NumberBits(fv.Num + code[pc].A);
-                                    st[ins.B] = fv;
-                                    pc += 5;
-                                    break;
-                                }
-
                                 goto case Op.LoadLocal;
                             }
 
-                        case Op.FIncLocal:
-                        case Op.FIncSlot:
-                        case Op.FIncSlotChecked:
+                            goto case Op.LoadSlot;
+                        }
+
+                    case Op.FAddLocal:
+                    case Op.FAddConst:
+                        JsValue.Copy(ref st[sp++], ins.Op == Op.FAddLocal ? st[ins.A] : fc.Consts[ins.A]);
+                        // The Add that follows runs here, so an error it raises is positioned at it.
+                        pc++;
+                        goto case Op.Add;
+
+                    case Op.FStore2:
+                        {
+                            ref JsValue sv = ref st[--sp];
+                            JsValue.CopyFields(ref st[ins.A], ref sv);
+                            JsValue.CopyFields(ref st[ins.B], ref sv);
+                            pc += 2;
+                            break;
+                        }
+
+                    case Op.FAddIntLocalC:
+                        {
+                            ref JsValue fv = ref st[ins.A];
+                            if ((fv._bits >> JsValue.NumberShift) != 0)
                             {
-                                ref JsValue fv = ref (ins.Op == Op.FIncLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
-                                if ((fv._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    fv._bits = JsValue.NumberBits(fv.Num + 1);
-                                    pc += 3;
-                                    break;
-                                }
-
-                                if (op == Op.FIncSlotChecked)
-                                {
-                                    goto plain;
-                                }
-
-                                if (ins.Op == Op.FIncLocal)
-                                {
-                                    goto case Op.LoadLocal;
-                                }
-
-                                goto case Op.LoadSlot;
-                            }
-
-                        case Op.FAddIntLocal:
-                        case Op.FAddIntSlot:
-                            {
-                                ref JsValue fv = ref (ins.Op == Op.FAddIntLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
-                                if ((fv._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    fv._bits = JsValue.NumberBits(fv.Num + code[pc].A);
-                                    pc += 3;
-                                    break;
-                                }
-
-                                if (ins.Op == Op.FAddIntLocal)
-                                {
-                                    goto case Op.LoadLocal;
-                                }
-
-                                goto case Op.LoadSlot;
-                            }
-
-                        case Op.FLtJf:
-                            {
-                                ref JsValue b = ref st[sp - 1];
-                                ref JsValue a = ref st[sp - 2];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    sp -= 2;
-                                    pc = a.Num < b.Num ? pc + 1 : code[pc].A;
-                                    break;
-                                }
-
-                                goto case Op.Lt;
-                            }
-
-                        case Op.FLeJf:
-                        case Op.FGtJf:
-                        case Op.FGeJf:
-                        case Op.FStrictEqJf:
-                        case Op.FStrictNeJf:
-                            {
-                                ref JsValue b = ref st[sp - 1];
-                                ref JsValue a = ref st[sp - 2];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    double x = a.Num;
-                                    double y = b.Num;
-                                    same = op == Op.FGtJf ? x > y : op == Op.FLeJf ? x <= y : op == Op.FGeJf ? x >= y : op == Op.FStrictEqJf ? x == y : x != y;
-                                    sp -= 2;
-                                    pc = same ? pc + 1 : code[pc].A;
-                                    break;
-                                }
-
-                                op = Unfused(op);
-                                goto run;
-                            }
-
-                        case Op.LoadLocalChecked:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue v = ref st[ins.A];
-                                if (v._bits == JsValue.TdzBits)
-                                {
-                                    throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
-                                }
-
-                                JsValue.CopyFields(ref st[sp], ref v);
-                                sp++;
+                                fv._bits = JsValue.NumberBits(fv.Num + code[pc].A);
+                                st[ins.B] = fv;
+                                pc += 5;
                                 break;
                             }
 
-                        case Op.StoreLocalChecked:
-                            f.Pc = pc - 1;
-                            if (st[ins.A]._bits == JsValue.TdzBits)
+                            goto case Op.LoadLocal;
+                        }
+
+                    case Op.FIncLocal:
+                    case Op.FIncSlot:
+                    case Op.FIncSlotChecked:
+                        {
+                            ref JsValue fv = ref (ins.Op == Op.FIncLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
+                            if ((fv._bits >> JsValue.NumberShift) != 0)
+                            {
+                                fv._bits = JsValue.NumberBits(fv.Num + 1);
+                                pc += 3;
+                                break;
+                            }
+
+                            if (op == Op.FIncSlotChecked)
+                            {
+                                goto plain;
+                            }
+
+                            if (ins.Op == Op.FIncLocal)
+                            {
+                                goto case Op.LoadLocal;
+                            }
+
+                            goto case Op.LoadSlot;
+                        }
+
+                    case Op.FAddIntLocal:
+                    case Op.FAddIntSlot:
+                        {
+                            ref JsValue fv = ref (ins.Op == Op.FAddIntLocal ? ref st[ins.A] : ref SlotRef(f.Env!, ins.A, ins.B));
+                            if ((fv._bits >> JsValue.NumberShift) != 0)
+                            {
+                                fv._bits = JsValue.NumberBits(fv.Num + code[pc].A);
+                                pc += 3;
+                                break;
+                            }
+
+                            if (ins.Op == Op.FAddIntLocal)
+                            {
+                                goto case Op.LoadLocal;
+                            }
+
+                            goto case Op.LoadSlot;
+                        }
+
+                    case Op.FLtJf:
+                        {
+                            ref JsValue b = ref st[sp - 1];
+                            ref JsValue a = ref st[sp - 2];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                sp -= 2;
+                                pc = a.Num < b.Num ? pc + 1 : code[pc].A;
+                                break;
+                            }
+
+                            goto case Op.Lt;
+                        }
+
+                    case Op.FLeJf:
+                    case Op.FGtJf:
+                    case Op.FGeJf:
+                    case Op.FStrictEqJf:
+                    case Op.FStrictNeJf:
+                        {
+                            ref JsValue b = ref st[sp - 1];
+                            ref JsValue a = ref st[sp - 2];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                double x = a.Num;
+                                double y = b.Num;
+                                same = op == Op.FGtJf ? x > y : op == Op.FLeJf ? x <= y : op == Op.FGeJf ? x >= y : op == Op.FStrictEqJf ? x == y : x != y;
+                                sp -= 2;
+                                pc = same ? pc + 1 : code[pc].A;
+                                break;
+                            }
+
+                            op = Unfused(op);
+                            goto run;
+                        }
+
+                    case Op.LoadLocalChecked:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue v = ref st[ins.A];
+                            if (v._bits == JsValue.TdzBits)
                             {
                                 throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
                             }
 
-                            JsValue.Copy(ref st[ins.A], st[--sp]);
+                            JsValue.CopyFields(ref st[sp], ref v);
+                            sp++;
                             break;
-                        // ---- bindings ----
-                        case Op.LoadSlot:
-                            {
-                                Env e = f.Env!;
-                                for (int h = ins.A; h > 0; h--)
-                                {
-                                    e = e.Parent!;
-                                }
+                        }
 
-                                JsValue.CopyFields(ref st[sp], ref e.Slots[ins.B]);
-                                sp++;
+                    case Op.StoreLocalChecked:
+                        f.Pc = pc - 1;
+                        if (st[ins.A]._bits == JsValue.TdzBits)
+                        {
+                            throw Errors.Reference("Cannot access '" + fc.Names[ins.B] + "' before initialization");
+                        }
+
+                        JsValue.Copy(ref st[ins.A], st[--sp]);
+                        break;
+                    // ---- bindings ----
+                    case Op.LoadSlot:
+                        {
+                            Env e = f.Env!;
+                            for (int h = ins.A; h > 0; h--)
+                            {
+                                e = e.Parent!;
+                            }
+
+                            JsValue.CopyFields(ref st[sp], ref e.Slots[ins.B]);
+                            sp++;
+                            break;
+                        }
+
+                    case Op.LoadSlotChecked:
+                        f.Pc = pc - 1;
+                        {
+                            Env e = f.Env!;
+                            for (int h = ins.A; h > 0; h--)
+                            {
+                                e = e.Parent!;
+                            }
+
+                            ref JsValue v = ref e.Slots[ins.B];
+                            if (v._bits == JsValue.TdzBits)
+                            {
+                                throw Errors.Reference("Cannot access '" + e.Info!.Names[ins.B] + "' before initialization");
+                            }
+
+                            JsValue.CopyFields(ref st[sp], ref v);
+                            sp++;
+                            break;
+                        }
+
+                    case Op.StoreSlot:
+                        {
+                            Env e = f.Env!;
+                            for (int h = ins.A; h > 0; h--)
+                            {
+                                e = e.Parent!;
+                            }
+
+                            sp--;
+                            JsValue.CopyFields(ref e.Slots[ins.B], ref st[sp]);
+                            break;
+                        }
+
+                    case Op.StoreSlotChecked:
+                        f.Pc = pc - 1;
+                        {
+                            Env e = f.Env!;
+                            for (int h = ins.A; h > 0; h--)
+                            {
+                                e = e.Parent!;
+                            }
+
+                            if (e.Slots[ins.B]._bits == JsValue.TdzBits)
+                            {
+                                throw Errors.Reference("Cannot access '" + e.Info!.Names[ins.B] + "' before initialization");
+                            }
+
+                            sp--;
+                            JsValue.CopyFields(ref e.Slots[ins.B], ref st[sp]);
+                            break;
+                        }
+
+                    case Op.InitSlot:
+                        {
+                            Env e = f.Env!;
+                            for (int h = ins.A; h > 0; h--)
+                            {
+                                e = e.Parent!;
+                            }
+
+                            sp--;
+                            JsValue.CopyFields(ref e.Slots[ins.B], ref st[sp]);
+                            break;
+                        }
+
+                    case Op.LoadGlobal:
+                        f.Pc = pc - 1;
+                        st[sp++] = LoadGlobal(f.Realm, fc.Names[ins.A], fc.Cache(ins.B));
+                        break;
+                    case Op.StoreGlobal:
+                        f.Pc = pc - 1;
+                        StoreGlobal(f.Realm, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
+                        break;
+                    case Op.PushScope:
+                        f.Pc = pc - 1;
+                        f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
+                        break;
+                    case Op.PopScope:
+                        f.Env = typeof(TTrace) == typeof(NoTrace) ? Env.Leave(f.Env!) : f.Env!.Parent;
+                        break;
+                    case Op.LoadArg:
+                        JsValue.Copy(ref st[sp++], ins.A < f.ArgCount ? f.ArgArr![f.ArgOff + ins.A] : default);
+                        break;
+                    case Op.LoadThis:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue t = ref f.Context.This;
+                            if (t._bits == JsValue.TdzBits)
+                            {
+                                throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+                            }
+
+                            st[sp++] = t;
+                            break;
+                        }
+
+                    case Op.FGetLength:
+                        {
+                            object? lo = st[sp - 1].Ref;
+                            if (lo is string ls)
+                            {
+                                st[sp - 1] = JsValue.FromNumber(ls.Length);
                                 break;
                             }
 
-                        case Op.LoadSlotChecked:
-                            f.Pc = pc - 1;
+                            if (lo is Rope lr)
                             {
-                                Env e = f.Env!;
-                                for (int h = ins.A; h > 0; h--)
-                                {
-                                    e = e.Parent!;
-                                }
-
-                                ref JsValue v = ref e.Slots[ins.B];
-                                if (v._bits == JsValue.TdzBits)
-                                {
-                                    throw Errors.Reference("Cannot access '" + e.Info!.Names[ins.B] + "' before initialization");
-                                }
-
-                                JsValue.CopyFields(ref st[sp], ref v);
-                                sp++;
+                                st[sp - 1] = JsValue.FromNumber(lr.Length);
                                 break;
                             }
 
-                        case Op.StoreSlot:
+                            if (lo is JsArray la)
                             {
-                                Env e = f.Env!;
-                                for (int h = ins.A; h > 0; h--)
-                                {
-                                    e = e.Parent!;
-                                }
-
-                                sp--;
-                                JsValue.CopyFields(ref e.Slots[ins.B], ref st[sp]);
+                                // As GetPropMiss does, which no cache ever answers for.
+                                st[sp - 1] = JsValue.FromNumber(la.Length);
                                 break;
                             }
 
-                        case Op.StoreSlotChecked:
-                            f.Pc = pc - 1;
+                            goto case Op.GetProp;
+                        }
+
+                    case Op.GetProp:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue o = ref st[sp - 1];
+                            if (o.Ref is JsObject obj)
                             {
-                                Env e = f.Env!;
-                                for (int h = ins.A; h > 0; h--)
+                                PropCache c = fc.Cache(ins.B);
+                                if (ReferenceEquals(obj.Shape, c.Shape))
                                 {
-                                    e = e.Parent!;
-                                }
-
-                                if (e.Slots[ins.B]._bits == JsValue.TdzBits)
-                                {
-                                    throw Errors.Reference("Cannot access '" + e.Info!.Names[ins.B] + "' before initialization");
-                                }
-
-                                sp--;
-                                JsValue.CopyFields(ref e.Slots[ins.B], ref st[sp]);
-                                break;
-                            }
-
-                        case Op.InitSlot:
-                            {
-                                Env e = f.Env!;
-                                for (int h = ins.A; h > 0; h--)
-                                {
-                                    e = e.Parent!;
-                                }
-
-                                sp--;
-                                JsValue.CopyFields(ref e.Slots[ins.B], ref st[sp]);
-                                break;
-                            }
-
-                        case Op.LoadGlobal:
-                            f.Pc = pc - 1;
-                            st[sp++] = LoadGlobal(f.Realm, fc.Names[ins.A], fc.Cache(ins.B));
-                            break;
-                        case Op.StoreGlobal:
-                            f.Pc = pc - 1;
-                            StoreGlobal(f.Realm, fc.Names[ins.A], st[--sp], fc.Cache(ins.B >> 1), (ins.B & 1) != 0);
-                            break;
-                        case Op.PushScope:
-                            f.Pc = pc - 1;
-                            f.Env = Env.Obtain(f.Env, fc.Scopes[ins.A]);
-                            break;
-                        case Op.PopScope:
-                            f.Env = typeof(TTrace) == typeof(NoTrace) ? Env.Leave(f.Env!) : f.Env!.Parent;
-                            break;
-                        case Op.LoadArg:
-                            JsValue.Copy(ref st[sp++], ins.A < f.ArgCount ? f.ArgArr![f.ArgOff + ins.A] : default);
-                            break;
-                        case Op.LoadThis:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue t = ref f.Context.This;
-                                if (t._bits == JsValue.TdzBits)
-                                {
-                                    throw Errors.Reference("Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
-                                }
-
-                                st[sp++] = t;
-                                break;
-                            }
-
-                        case Op.FGetLength:
-                            {
-                                object? lo = st[sp - 1].Ref;
-                                if (lo is string ls)
-                                {
-                                    st[sp - 1] = JsValue.FromNumber(ls.Length);
-                                    break;
-                                }
-
-                                if (lo is Rope lr)
-                                {
-                                    st[sp - 1] = JsValue.FromNumber(lr.Length);
-                                    break;
-                                }
-
-                                if (lo is JsArray la)
-                                {
-                                    // As GetPropMiss does, which no cache ever answers for.
-                                    st[sp - 1] = JsValue.FromNumber(la.Length);
-                                    break;
-                                }
-
-                                goto case Op.GetProp;
-                            }
-
-                        case Op.GetProp:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue o = ref st[sp - 1];
-                                if (o.Ref is JsObject obj)
-                                {
-                                    PropCache c = fc.Cache(ins.B);
-                                    if (ReferenceEquals(obj.Shape, c.Shape))
+                                    if (c.Holder is null)
                                     {
-                                        if (c.Holder is null)
-                                        {
-                                            JsValue.CopyFields(ref o, ref obj.Slots[c.Slot]);
-                                            break;
-                                        }
-
-                                        if (ReferenceEquals(c.Holder.Shape, c.HolderShape))
-                                        {
-                                            JsValue.CopyFields(ref o, ref c.Holder.Slots[c.Slot]);
-                                            break;
-                                        }
-                                    }
-
-                                    st[sp - 1] = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
-                                }
-                                else if (o.Ref is string or Rope)
-                                {
-                                    st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
-                                }
-                                else
-                                {
-                                    st[sp - 1] = Ops.GetV(o, new PropertyKey(fc.Names[ins.A]));
-                                }
-
-                                break;
-                            }
-
-                        case Op.GetMethod:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue o = st[sp - 1];
-                                JsValue fnv;
-                                if (o.Ref is JsObject obj)
-                                {
-                                    PropCache c = fc.Cache(ins.B);
-                                    if (ReferenceEquals(obj.Shape, c.Shape) && (c.Holder is null ? true : ReferenceEquals(c.Holder.Shape, c.HolderShape)))
-                                    {
-                                        fnv = c.Holder is null ? obj.Slots[c.Slot] : c.Holder.Slots[c.Slot];
-                                    }
-                                    else
-                                    {
-                                        fnv = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
-                                    }
-                                }
-                                else if (o.Ref is string or Rope)
-                                {
-                                    fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
-                                }
-                                else
-                                {
-                                    fnv = Ops.GetV(o, new PropertyKey(fc.Names[ins.A]));
-                                }
-
-                                st[sp - 1] = fnv;
-                                st[sp++] = o;
-                                break;
-                            }
-
-                        case Op.SetProp:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue v = st[--sp];
-                                JsValue o = st[sp - 1];
-                                if (o.Ref is JsObject obj && !obj.SlowWrite)
-                                {
-                                    PropCache c = fc.Cache(ins.B);
-                                    if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
-                                    {
-                                        JsValue.Copy(ref obj.Slots[c.Slot], v);
-                                        JsValue.Copy(ref st[sp - 1], v);
+                                        JsValue.CopyFields(ref o, ref obj.Slots[c.Slot]);
                                         break;
                                     }
 
-                                    SetPropSlow(obj, fc.Names[ins.A], v, c, fc.Strict);
-                                }
-                                else
-                                {
-                                    Ops.SetV(o, new PropertyKey(fc.Names[ins.A]), v, fc.Strict);
-                                }
-
-                                JsValue.Copy(ref st[sp - 1], v);
-                                break;
-                            }
-
-                        case Op.GetElem:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue k = st[--sp];
-                                JsValue o = st[sp - 1];
-                                st[sp - 1] = GetElem(o, k);
-                                break;
-                            }
-
-                        case Op.SetElem:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue v = st[--sp];
-                                JsValue k = st[--sp];
-                                JsValue o = st[sp - 1];
-                                SetElem(o, k, v, fc.Strict);
-                                JsValue.Copy(ref st[sp - 1], v);
-                                break;
-                            }
-
-                        case Op.NewObject:
-                            f.Pc = pc - 1;
-                            ag.Alloc(64);
-                            st[sp++] = JsValue.FromObject(NewLiteral(f.Realm, ins.A));
-                            break;
-                        case Op.NewArray:
-                            f.Pc = pc - 1;
-                            ag.Alloc(48);
-                            // A is the element count of a literal without spread, else 0.
-                            st[sp++] = JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, ins.A));
-                            break;
-                        case Op.ArrayPush:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue v = st[--sp];
-                                ((JsArray)st[sp - 1].Ref!).Push(v);
-                                break;
-                            }
-
-                        case Op.Add:
-                            f.Pc = pc - 1;
-                            {
-                                // Two numbers: only the payload changes, as neither has a reference.
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    a._bits = JsValue.NumberBits(a.Num + b.Num);
-                                }
-                                else
-                                {
-                                    if (!AddTexts(ag, ref a, ref b))
+                                    if (ReferenceEquals(c.Holder.Shape, c.HolderShape))
                                     {
-                                        a = Ops.Add(a, b);
+                                        JsValue.CopyFields(ref o, ref c.Holder.Slots[c.Slot]);
+                                        break;
                                     }
                                 }
 
-                                break;
+                                st[sp - 1] = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
                             }
-
-                        case Op.Sub:
-                            f.Pc = pc - 1;
+                            else if (o.Ref is string or Rope)
                             {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    a._bits = JsValue.NumberBits(a.Num - b.Num);
-                                }
-                                else
-                                {
-                                    a = Ops.Arith(BinaryOp.Subtract, a, b);
-                                }
-
-                                break;
+                                st[sp - 1] = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
                             }
-
-                        case Op.Mul:
-                            f.Pc = pc - 1;
+                            else
                             {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    a._bits = JsValue.NumberBits(a.Num * b.Num);
-                                }
-                                else
-                                {
-                                    a = Ops.Arith(BinaryOp.Multiply, a, b);
-                                }
-
-                                break;
-                            }
-
-                        case Op.BitAnd:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    a._bits = JsValue.NumberBits(Ops.ToInt32(a.Num) & Ops.ToInt32(b.Num));
-                                }
-                                else
-                                {
-                                    a = Ops.Arith(BinaryOp.BitwiseAnd, a, b);
-                                }
-
-                                break;
-                            }
-
-                        case Op.BitOr:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    a._bits = JsValue.NumberBits(Ops.ToInt32(a.Num) | Ops.ToInt32(b.Num));
-                                }
-                                else
-                                {
-                                    a = Ops.Arith(BinaryOp.BitwiseOr, a, b);
-                                }
-
-                                break;
-                            }
-
-                        // What follows can call script, and so recurse: only the part that can't is a method of its own (see RunCold).
-                        case Op.Div:
-                        case Op.Mod:
-                        case Op.BitXor:
-                        case Op.Shl:
-                        case Op.Shr:
-                        case Op.UShr:
-                            f.Pc = pc - 1;
-                            sp--;
-                            if (!RareArith(ins.Op, ref st[sp - 1], ref st[sp]))
-                            {
-                                st[sp - 1] = Ops.Arith(RareOperator(ins.Op), st[sp - 1], st[sp]);
+                                st[sp - 1] = Ops.GetV(o, new PropertyKey(fc.Names[ins.A]));
                             }
 
                             break;
-                        case Op.Plus:
-                            f.Pc = pc - 1;
-                            if ((st[sp - 1]._bits >> JsValue.NumberShift) == 0)
+                        }
+
+                    case Op.GetMethod:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue o = st[sp - 1];
+                            JsValue fnv;
+                            if (o.Ref is JsObject obj)
                             {
-                                st[sp - 1] = JsValue.FromNumber(Ops.ToNumber(st[sp - 1]));
-                            }
-
-                            break;
-                        case Op.GetElemMethod:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue o = st[sp - 2];
-                                st[sp - 2] = GetElem(o, st[sp - 1]);
-                                st[sp - 1] = o;
-                                break;
-                            }
-
-                        case Op.Eq:
-                            f.Pc = pc - 1;
-                            sp--;
-                            same = Ops.LooseEquals(st[sp - 1], st[sp]);
-                            goto outcome;
-
-                        case Op.Ne:
-                            f.Pc = pc - 1;
-                            sp--;
-                            same = !Ops.LooseEquals(st[sp - 1], st[sp]);
-                            goto outcome;
-
-                        case Op.StrictEq:
-                            f.Pc = pc - 1;
-                            sp--;
-                            same = Ops.StrictEquals(st[sp - 1], st[sp]);
-                            goto outcome;
-
-                        case Op.StrictNe:
-                            f.Pc = pc - 1;
-                            sp--;
-                            same = !Ops.StrictEquals(st[sp - 1], st[sp]);
-                            goto outcome;
-
-                        case Op.Lt:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num < b.Num : Ops.LessThan(a, b, true) == 1;
-                                goto outcome;
-                            }
-
-                        case Op.Gt:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num > b.Num : Ops.LessThan(b, a, false) == 1;
-                                goto outcome;
-                            }
-
-                        case Op.Le:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num <= b.Num : Ops.LessThan(b, a, false) == 0;
-                                goto outcome;
-                            }
-
-                        case Op.Ge:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue b = ref st[--sp];
-                                ref JsValue a = ref st[sp - 1];
-                                same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num >= b.Num : Ops.LessThan(a, b, true) == 0;
-                                goto outcome;
-                            }
-
-                        case Op.Not:
-                            f.Pc = pc - 1;
-                            same = !Ops.ToBoolean(st[sp - 1]);
-                            goto outcome;
-                        outcome:
-                            st[sp - 1] = JsValue.FromBoolean(same);
-                            break;
-
-                        case Op.ToNumeric:
-                            f.Pc = pc - 1;
-                            if ((st[sp - 1]._bits >> JsValue.NumberShift) == 0)
-                            {
-                                st[sp - 1] = Ops.ToNumeric(st[sp - 1]);
-                            }
-
-                            break;
-                        case Op.Inc:
-                            f.Pc = pc - 1;
-                            {
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0)
+                                PropCache c = fc.Cache(ins.B);
+                                if (ReferenceEquals(obj.Shape, c.Shape) && (c.Holder is null ? true : ReferenceEquals(c.Holder.Shape, c.HolderShape)))
                                 {
-                                    a._bits = JsValue.NumberBits(a.Num + 1);
+                                    fnv = c.Holder is null ? obj.Slots[c.Slot] : c.Holder.Slots[c.Slot];
                                 }
                                 else
                                 {
-                                    a = JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, 1));
+                                    fnv = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
                                 }
-
-                                break;
                             }
-
-                        case Op.Dec:
-                            f.Pc = pc - 1;
+                            else if (o.Ref is string or Rope)
                             {
-                                ref JsValue a = ref st[sp - 1];
-                                if ((a._bits >> JsValue.NumberShift) != 0)
-                                {
-                                    a._bits = JsValue.NumberBits(a.Num - 1);
-                                }
-                                else
-                                {
-                                    a = JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
-                                }
-
-                                break;
+                                fnv = GetStringProp(ag.Realm, o, fc.Names[ins.A], fc.Cache(ins.B));
+                            }
+                            else
+                            {
+                                fnv = Ops.GetV(o, new PropertyKey(fc.Names[ins.A]));
                             }
 
-                        case Op.Jmp:
+                            st[sp - 1] = fnv;
+                            st[sp++] = o;
+                            break;
+                        }
+
+                    case Op.SetProp:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue v = st[--sp];
+                            JsValue o = st[sp - 1];
+                            if (o.Ref is JsObject obj && !obj.SlowWrite)
+                            {
+                                PropCache c = fc.Cache(ins.B);
+                                if (ReferenceEquals(obj.Shape, c.Shape) && c.Holder is null)
+                                {
+                                    JsValue.Copy(ref obj.Slots[c.Slot], v);
+                                    JsValue.Copy(ref st[sp - 1], v);
+                                    break;
+                                }
+
+                                SetPropSlow(obj, fc.Names[ins.A], v, c, fc.Strict);
+                            }
+                            else
+                            {
+                                Ops.SetV(o, new PropertyKey(fc.Names[ins.A]), v, fc.Strict);
+                            }
+
+                            JsValue.Copy(ref st[sp - 1], v);
+                            break;
+                        }
+
+                    case Op.GetElem:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue k = st[--sp];
+                            JsValue o = st[sp - 1];
+                            st[sp - 1] = GetElem(o, k);
+                            break;
+                        }
+
+                    case Op.SetElem:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue v = st[--sp];
+                            JsValue k = st[--sp];
+                            JsValue o = st[sp - 1];
+                            SetElem(o, k, v, fc.Strict);
+                            JsValue.Copy(ref st[sp - 1], v);
+                            break;
+                        }
+
+                    case Op.NewObject:
+                        f.Pc = pc - 1;
+                        ag.Alloc(64);
+                        st[sp++] = JsValue.FromObject(NewLiteral(f.Realm, ins.A));
+                        break;
+                    case Op.NewArray:
+                        f.Pc = pc - 1;
+                        ag.Alloc(48);
+                        // A is the element count of a literal without spread, else 0.
+                        st[sp++] = JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, ins.A));
+                        break;
+                    case Op.ArrayPush:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue v = st[--sp];
+                            ((JsArray)st[sp - 1].Ref!).Push(v);
+                            break;
+                        }
+
+                    case Op.Add:
+                        f.Pc = pc - 1;
+                        {
+                            // Two numbers: only the payload changes, as neither has a reference.
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(a.Num + b.Num);
+                            }
+                            else
+                            {
+                                if (!AddTexts(ag, ref a, ref b))
+                                {
+                                    a = Ops.Add(a, b);
+                                }
+                            }
+
+                            break;
+                        }
+
+                    case Op.Sub:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(a.Num - b.Num);
+                            }
+                            else
+                            {
+                                a = Ops.Arith(BinaryOp.Subtract, a, b);
+                            }
+
+                            break;
+                        }
+
+                    case Op.Mul:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(a.Num * b.Num);
+                            }
+                            else
+                            {
+                                a = Ops.Arith(BinaryOp.Multiply, a, b);
+                            }
+
+                            break;
+                        }
+
+                    case Op.BitAnd:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(Ops.ToInt32(a.Num) & Ops.ToInt32(b.Num));
+                            }
+                            else
+                            {
+                                a = Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+                            }
+
+                            break;
+                        }
+
+                    case Op.BitOr:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(Ops.ToInt32(a.Num) | Ops.ToInt32(b.Num));
+                            }
+                            else
+                            {
+                                a = Ops.Arith(BinaryOp.BitwiseOr, a, b);
+                            }
+
+                            break;
+                        }
+
+                    // What follows can call script, and so recurse: only the part that can't is a method of its own (see RunCold).
+                    case Op.Div:
+                    case Op.Mod:
+                    case Op.BitXor:
+                    case Op.Shl:
+                    case Op.Shr:
+                    case Op.UShr:
+                        f.Pc = pc - 1;
+                        sp--;
+                        if (!RareArith(ins.Op, ref st[sp - 1], ref st[sp]))
+                        {
+                            st[sp - 1] = Ops.Arith(RareOperator(ins.Op), st[sp - 1], st[sp]);
+                        }
+
+                        break;
+                    case Op.Plus:
+                        f.Pc = pc - 1;
+                        if ((st[sp - 1]._bits >> JsValue.NumberShift) == 0)
+                        {
+                            st[sp - 1] = JsValue.FromNumber(Ops.ToNumber(st[sp - 1]));
+                        }
+
+                        break;
+                    case Op.GetElemMethod:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue o = st[sp - 2];
+                            st[sp - 2] = GetElem(o, st[sp - 1]);
+                            st[sp - 1] = o;
+                            break;
+                        }
+
+                    case Op.Eq:
+                        f.Pc = pc - 1;
+                        sp--;
+                        same = Ops.LooseEquals(st[sp - 1], st[sp]);
+                        goto outcome;
+
+                    case Op.Ne:
+                        f.Pc = pc - 1;
+                        sp--;
+                        same = !Ops.LooseEquals(st[sp - 1], st[sp]);
+                        goto outcome;
+
+                    case Op.StrictEq:
+                        f.Pc = pc - 1;
+                        sp--;
+                        same = Ops.StrictEquals(st[sp - 1], st[sp]);
+                        goto outcome;
+
+                    case Op.StrictNe:
+                        f.Pc = pc - 1;
+                        sp--;
+                        same = !Ops.StrictEquals(st[sp - 1], st[sp]);
+                        goto outcome;
+
+                    case Op.Lt:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num < b.Num : Ops.LessThan(a, b, true) == 1;
+                            goto outcome;
+                        }
+
+                    case Op.Gt:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num > b.Num : Ops.LessThan(b, a, false) == 1;
+                            goto outcome;
+                        }
+
+                    case Op.Le:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num <= b.Num : Ops.LessThan(b, a, false) == 0;
+                            goto outcome;
+                        }
+
+                    case Op.Ge:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue b = ref st[--sp];
+                            ref JsValue a = ref st[sp - 1];
+                            same = (a._bits >> JsValue.NumberShift) != 0 && (b._bits >> JsValue.NumberShift) != 0 ? a.Num >= b.Num : Ops.LessThan(a, b, true) == 0;
+                            goto outcome;
+                        }
+
+                    case Op.Not:
+                        f.Pc = pc - 1;
+                        same = !Ops.ToBoolean(st[sp - 1]);
+                        goto outcome;
+                    outcome:
+                        st[sp - 1] = JsValue.FromBoolean(same);
+                        break;
+
+                    case Op.ToNumeric:
+                        f.Pc = pc - 1;
+                        if ((st[sp - 1]._bits >> JsValue.NumberShift) == 0)
+                        {
+                            st[sp - 1] = Ops.ToNumeric(st[sp - 1]);
+                        }
+
+                        break;
+                    case Op.Inc:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(a.Num + 1);
+                            }
+                            else
+                            {
+                                a = JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, 1));
+                            }
+
+                            break;
+                        }
+
+                    case Op.Dec:
+                        f.Pc = pc - 1;
+                        {
+                            ref JsValue a = ref st[sp - 1];
+                            if ((a._bits >> JsValue.NumberShift) != 0)
+                            {
+                                a._bits = JsValue.NumberBits(a.Num - 1);
+                            }
+                            else
+                            {
+                                a = JsValue.FromBigInt(BigMath.Step((BigInteger)a.Ref!, -1));
+                            }
+
+                            break;
+                        }
+
+                    case Op.Jmp:
+                        pc = ins.A;
+                        break;
+                    case Op.JmpBack:
+                        f.Pc = pc - 1;
+                        if (--ag.Fuel < 0)
+                        {
+                            ag.Tick();
+                        }
+
+                        pc = ins.A;
+                        if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
+                        {
+                            hot = pc;
+                            goto compiled;
+                        }
+
+                        break;
+                    case Op.JmpIfFalse:
+                        {
+                            ref JsValue c = ref st[--sp];
+                            if (!(c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c)))
+                            {
+                                pc = ins.A;
+                            }
+
+                            break;
+                        }
+
+                    case Op.JmpIfTrue:
+                        if (Ops.ToBoolean(st[--sp]))
+                        {
                             pc = ins.A;
-                            break;
-                        case Op.JmpBack:
-                            f.Pc = pc - 1;
-                            if (--ag.Fuel < 0)
+                        }
+
+                        break;
+                    case Op.JmpIfFalseKeep:
+                        {
+                            ref JsValue c = ref st[sp - 1];
+                            if (!(c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c)))
                             {
-                                ag.Tick();
+                                pc = ins.A;
+                            }
+                            else
+                            {
+                                sp--;
                             }
 
+                            break;
+                        }
+
+                    case Op.JmpIfTrueKeep:
+                        {
+                            ref JsValue c = ref st[sp - 1];
+                            if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c)))
+                            {
+                                pc = ins.A;
+                            }
+                            else
+                            {
+                                sp--;
+                            }
+
+                            break;
+                        }
+
+                    case Op.JmpIfNotNullishKeep:
+                        if (st[sp - 1].Ref is not null || st[sp - 1]._bits > JsValue.NullBits)
+                        {
                             pc = ins.A;
-                            if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
+                        }
+                        else
+                        {
+                            sp--;
+                        }
+
+                        break;
+                    case Op.JmpIfNotUndefKeep:
+                        if (st[sp - 1].Ref is not null || (st[sp - 1]._bits >> 32) != 0)
+                        {
+                            pc = ins.A;
+                        }
+                        else
+                        {
+                            sp--;
+                        }
+
+                        break;
+                    case Op.JmpIfStrictEq:
+                        f.Pc = pc - 1;
+                        {
+                            sp -= 2;
+                            if (Ops.StrictEquals(st[sp], st[sp + 1]))
+                            {
+                                pc = ins.A;
+                            }
+
+                            break;
+                        }
+
+                    case Op.Throw:
+                        // A host told of a rejection reads the place from the frame.
+                        f.Pc = pc - 1;
+                        thrown = st[--sp];
+                        ag.Unwinding = new ThrowPoint(fc, pc - 1);
+                        goto handle;
+                    case Op.Rethrow:
+                        f.Pc = pc - 1;
+                        {
+                            var pending = (PendingThrow)st[--sp].Ref!;
+                            thrown = pending.Value;
+                            ag.Unwinding = pending.At;
+                            goto handle;
+                        }
+                    case Op.ReturnUndef:
+                        st[sp++] = default;
+                        goto case Op.Return;
+                    case Op.Return:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue rv = st[--sp];
+                            if (f.IsConstruct)
+                            {
+                                // 10.2.2 [[Construct]] steps 10-13 run after the body has finished, so a try block around the
+                                // return statement cannot catch the TypeError or ReferenceError raised here.
+                                f.Handlers?.Clear();
+                                rv = ConstructResult(f, rv);
+                            }
+
+                            ag.CallDepth--;
+                            f.State = FrameState.Completed;
+                            if (f.Code.IsAsync && f.Owner is PromiseObject ap && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module)
+                            {
+                                Promises.ResolveWith(ap, rv);
+                                rv = JsValue.FromObject(ap);
+                            }
+
+                            if (f.IsEntry)
+                            {
+                                ag.Frame = f.Caller;
+                                f.Sp = sp;
+                                return rv;
+                            }
+
+                            Frame done = f;
+                            f = f.Caller!;
+                            ag.Frame = f;
+                            SetRealm(ag, f.Realm);
+                            st = f.Stack;
+                            sp = f.Sp;
+                            pc = f.Pc + 1;
+                            code = f.Code.Ops;
+                            fc = f.Code;
+                            st[sp++] = rv;
+                            if (typeof(TTrace) == typeof(NoTrace))
+                            {
+                                Frame.Recycle(done);
+                            }
+                            else
+                            {
+                                Frame.NoteRecycled(done);
+                            }
+
+                            if (typeof(TTrace) == typeof(NoTrace) && fc.Compiled is not null)
                             {
                                 hot = pc;
                                 goto compiled;
                             }
 
                             break;
-                        case Op.JmpIfFalse:
+                        }
+
+                    // ---- calls ----
+                    case Op.Call:
+                        f.Pc = pc - 1;
+                        {
+                            int argc = ins.A;
+                            int bs = sp - argc - 2;
+                            JsValue fv = st[bs];
+                            if (fv.Ref is ScriptFunction sf)
                             {
-                                ref JsValue c = ref st[--sp];
-                                if (!(c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c)))
+                                if (--ag.Fuel < 0)
                                 {
-                                    pc = ins.A;
+                                    ag.Tick();
                                 }
 
-                                break;
-                            }
-
-                        case Op.JmpIfTrue:
-                            if (Ops.ToBoolean(st[--sp]))
-                            {
-                                pc = ins.A;
-                            }
-
-                            break;
-                        case Op.JmpIfFalseKeep:
-                            {
-                                ref JsValue c = ref st[sp - 1];
-                                if (!(c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c)))
+                                if (ag.CallDepth >= ag.Limits.MaxCallDepth)
                                 {
-                                    pc = ins.A;
-                                }
-                                else
-                                {
-                                    sp--;
+                                    throw Errors.Range("Maximum call stack size exceeded");
                                 }
 
-                                break;
-                            }
-
-                        case Op.JmpIfTrueKeep:
-                            {
-                                ref JsValue c = ref st[sp - 1];
-                                if ((c.Ref is null ? (c._bits >> JsValue.NumberShift) != 0 ? c.Num is > 0 or < 0 : c._bits == JsValue.TrueBits : Ops.ToBoolean(c)))
-                                {
-                                    pc = ins.A;
-                                }
-                                else
-                                {
-                                    sp--;
-                                }
-
-                                break;
-                            }
-
-                        case Op.JmpIfNotNullishKeep:
-                            if (st[sp - 1].Ref is not null || st[sp - 1]._bits > JsValue.NullBits)
-                            {
-                                pc = ins.A;
-                            }
-                            else
-                            {
-                                sp--;
-                            }
-
-                            break;
-                        case Op.JmpIfNotUndefKeep:
-                            if (st[sp - 1].Ref is not null || (st[sp - 1]._bits >> 32) != 0)
-                            {
-                                pc = ins.A;
-                            }
-                            else
-                            {
-                                sp--;
-                            }
-
-                            break;
-                        case Op.JmpIfStrictEq:
-                            f.Pc = pc - 1;
-                            {
-                                sp -= 2;
-                                if (Ops.StrictEquals(st[sp], st[sp + 1]))
-                                {
-                                    pc = ins.A;
-                                }
-
-                                break;
-                            }
-
-                        case Op.Throw:
-                            // A host told of a rejection reads the place from the frame.
-                            f.Pc = pc - 1;
-                            thrown = st[--sp];
-                            ag.Unwinding = new ThrowPoint(fc, pc - 1);
-                            hasThrown = true;
-                            goto handle;
-                        case Op.Rethrow:
-                            f.Pc = pc - 1;
-                            {
-                                var pending = (PendingThrow)st[--sp].Ref!;
-                                thrown = pending.Value;
-                                ag.Unwinding = pending.At;
-                                hasThrown = true;
-                                goto handle;
-                            }
-                        case Op.ReturnUndef:
-                            st[sp++] = default;
-                            goto case Op.Return;
-                        case Op.Return:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue rv = st[--sp];
-                                if (f.IsConstruct)
-                                {
-                                    // 10.2.2 [[Construct]] steps 10-13 run after the body has finished, so a try block around the
-                                    // return statement cannot catch the TypeError or ReferenceError raised here.
-                                    f.Handlers?.Clear();
-                                    rv = ConstructResult(f, rv);
-                                }
-
-                                ag.CallDepth--;
-                                f.State = FrameState.Completed;
-                                if (f.Code.IsAsync && f.Owner is PromiseObject ap && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module)
-                                {
-                                    Promises.ResolveWith(ap, rv);
-                                    rv = JsValue.FromObject(ap);
-                                }
-
-                                if (f.IsEntry)
-                                {
-                                    ag.Frame = f.Caller;
-                                    f.Sp = sp;
-                                    return rv;
-                                }
-
-                                Frame done = f;
-                                f = f.Caller!;
+                                Frame nf = PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null);
+                                f.Sp = bs;
+                                nf.Caller = f;
+                                f = nf;
+                                f.Depth = ++ag.CallDepth;
                                 ag.Frame = f;
                                 SetRealm(ag, f.Realm);
                                 st = f.Stack;
                                 sp = f.Sp;
-                                pc = f.Pc + 1;
+                                pc = 0;
                                 code = f.Code.Ops;
                                 fc = f.Code;
-                                st[sp++] = rv;
-                                if (typeof(TTrace) == typeof(NoTrace))
+                                if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
                                 {
-                                    Frame.Recycle(done);
-                                }
-                                else
-                                {
-                                    Frame.NoteRecycled(done);
-                                }
-
-                                if (typeof(TTrace) == typeof(NoTrace) && fc.Compiled is not null)
-                                {
-                                    hot = pc;
+                                    hot = 0;
                                     goto compiled;
                                 }
 
                                 break;
                             }
 
-                        // ---- calls ----
-                        case Op.Call:
-                            f.Pc = pc - 1;
+                            if (fv.Ref is NativeFunction nfn)
                             {
-                                int argc = ins.A;
-                                int bs = sp - argc - 2;
-                                JsValue fv = st[bs];
-                                if (fv.Ref is ScriptFunction sf)
+                                if (--ag.Fuel < 0)
                                 {
-                                    if (--ag.Fuel < 0)
-                                    {
-                                        ag.Tick();
-                                    }
-
-                                    if (ag.CallDepth >= ag.Limits.MaxCallDepth)
-                                    {
-                                        throw Errors.Range("Maximum call stack size exceeded");
-                                    }
-
-                                    Frame nf = PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null);
-                                    f.Sp = bs;
-                                    nf.Caller = f;
-                                    f = nf;
-                                    f.Depth = ++ag.CallDepth;
-                                    ag.Frame = f;
-                                    SetRealm(ag, f.Realm);
-                                    st = f.Stack;
-                                    sp = f.Sp;
-                                    pc = 0;
-                                    code = f.Code.Ops;
-                                    fc = f.Code;
-                                    if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
-                                    {
-                                        hot = 0;
-                                        goto compiled;
-                                    }
-
-                                    break;
+                                    ag.Tick();
                                 }
 
-                                if (fv.Ref is NativeFunction nfn)
+                                JsValue r;
+                                JsValue cv = st[bs + 1];
+                                if (nfn.Known != KnownBuiltin.None && Warm(ag, fc))
                                 {
-                                    if (--ag.Fuel < 0)
-                                    {
-                                        ag.Tick();
-                                    }
-
-                                    JsValue r;
-                                    JsValue cv = st[bs + 1];
-                                    if (nfn.Known != KnownBuiltin.None && Warm(ag, fc))
-                                    {
-                                        fc.SawBuiltin(f.Pc, nfn, cv.Ref);
-                                    }
-
-                                    JsValue c0 = argc == 1 ? st[bs + 2] : default;
-                                    if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && TryCharCode(cv.Ref, c0.Num, out char unit))
-                                    {
-                                        // A string receiver and an index in range: the answer needs no conversion and cannot throw, so the
-                                        // native-call bookkeeping (which only matters to errors raised inside the function) is skipped.
-                                        r = JsValue.FromNumber(unit);
-                                    }
-                                    else
-                                    {
-                                        r = nfn.Call(ag, cv, new ReadOnlySpan<JsValue>(st, bs + 2, argc));
-                                    }
-
-                                    sp = bs;
-                                    st[sp++] = r;
-                                    break;
+                                    fc.SawBuiltin(f.Pc, nfn, cv.Ref);
                                 }
 
-                                if (fv.Ref is JsObject fo && fo.IsCallable)
+                                JsValue c0 = argc == 1 ? st[bs + 2] : default;
+                                if (ReferenceEquals(nfn.Fn, Builtins.CharCodeAt) && argc == 1 && c0.IsNumber && TryCharCode(cv.Ref, c0.Num, out char unit))
                                 {
-                                    if (--ag.Fuel < 0)
-                                    {
-                                        ag.Tick();
-                                    }
-
-                                    JsValue r2 = fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
-                                    sp = bs;
-                                    st[sp++] = r2;
-                                    break;
-                                }
-
-                                throw Errors.NotAFunction(fc.NameAt(ins.B));
-                            }
-
-                        case Op.TailCall:
-                        case Op.TailCallEval:
-                            f.Pc = pc - 1;
-                            {
-                                int argc = ins.A;
-                                int bs = sp - argc - 2;
-                                if (st[bs].Ref is ScriptFunction sf && !f.IsConstruct)
-                                {
-                                    // ECMA-262 PrepareForTailCall (7.3.?): the callee takes this frame's place, so depth does not grow.
-                                    if (--ag.Fuel < 0)
-                                    {
-                                        ag.Tick();
-                                    }
-
-                                    Frame nf = PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null);
-                                    f.Sp = bs;
-                                    f.State = FrameState.Completed;
-                                    nf.Caller = f.Caller;
-                                    nf.Depth = f.Depth;
-                                    nf.IsEntry = f.IsEntry;
-                                    if (f.IsEntry && entry.Nested)
-                                    {
-                                        // Frameless code made the entry frame: it finishes with the frame that returns to it (Jit.FreeToFramed).
-                                        entry.Replacement = nf;
-                                    }
-
-                                    f = nf;
-                                    ag.Frame = f;
-                                    SetRealm(ag, f.Realm);
-                                    st = f.Stack;
-                                    sp = f.Sp;
-                                    pc = 0;
-                                    code = f.Code.Ops;
-                                    fc = f.Code;
-                                    break;
-                                }
-
-                                if (ins.Op == Op.TailCallEval)
-                                {
-                                    goto case Op.CallEval;
-                                }
-
-                                goto case Op.Call;
-                            }
-
-                        case Op.New:
-                            f.Pc = pc - 1;
-                            {
-                                int argc = ins.A;
-                                int bs = sp - argc - 1;
-                                JsValue cv = st[bs];
-                                if (cv.Ref is ScriptFunction sf && sf.IsConstructor)
-                                {
-                                    if (--ag.Fuel < 0)
-                                    {
-                                        ag.Tick();
-                                    }
-
-                                    if (ag.CallDepth >= ag.Limits.MaxCallDepth)
-                                    {
-                                        throw Errors.Range("Maximum call stack size exceeded");
-                                    }
-
-                                    Frame nf = PrepareFrame(ag, sf, default, st, bs + 1, argc, sf);
-                                    f.Sp = bs;
-                                    nf.Caller = f;
-                                    f = nf;
-                                    f.Depth = ++ag.CallDepth;
-                                    ag.Frame = f;
-                                    SetRealm(ag, f.Realm);
-                                    st = f.Stack;
-                                    sp = f.Sp;
-                                    pc = 0;
-                                    code = f.Code.Ops;
-                                    fc = f.Code;
-                                    if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
-                                    {
-                                        hot = 0;
-                                        goto compiled;
-                                    }
-
-                                    break;
-                                }
-
-                                if (cv.Ref is JsObject co && co.IsConstructor)
-                                {
-                                    JsValue r = co.Construct(new ReadOnlySpan<JsValue>(st, bs + 1, argc), co);
-                                    sp = bs;
-                                    st[sp++] = r;
-                                    break;
-                                }
-
-                                throw Errors.Type(fc.NameAt(ins.B) + " is not a constructor");
-                            }
-
-                        // Both are in the loop, not in RunCold: every derived constructor whose arguments can run code goes through them.
-                        case Op.SuperConstructor:
-                            f.Pc = pc - 1;
-                            st[sp++] = SuperConstructorOf(f);
-                            break;
-                        case Op.SuperCallOn:
-                            f.Pc = pc - 1;
-                            sp = SuperCallOn(f, st, sp, ins.A);
-                            break;
-
-                        case Op.SuperCall:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue[] args = SuperArguments(f, st, sp, ins.A);
-                                sp -= Math.Max(ins.A, 0);
-                                st[sp] = SuperCall(f, args);
-                                sp++;
-                                break;
-                            }
-
-                        case Op.CallEval:
-                        case Op.CallEvalSpread:
-                            f.Pc = pc - 1;
-                            {
-                                JsValue[] args;
-                                int bs;
-                                if (ins.Op != Op.CallEvalSpread)
-                                {
-                                    args = new JsValue[ins.A];
-                                    Array.Copy(st, sp - ins.A, args, 0, ins.A);
-                                    bs = sp - ins.A - 2;
+                                    // A string receiver and an index in range: the answer needs no conversion and cannot throw, so the
+                                    // native-call bookkeeping (which only matters to errors raised inside the function) is skipped.
+                                    r = JsValue.FromNumber(unit);
                                 }
                                 else
                                 {
-                                    args = ArgsFromArray(st[--sp]);
-                                    bs = sp - 2;
+                                    r = nfn.Call(ag, cv, new ReadOnlySpan<JsValue>(st, bs + 2, argc));
                                 }
 
-                                JsValue fv = st[bs];
-                                if (fv.Ref is JsObject eo && ReferenceEquals(eo, f.Realm.EvalFunction))
-                                {
-                                    sp = bs;
-                                    f.Sp = sp;
-                                    string? evalCode = args.Length == 0 ? null : args[0].IsString ? args[0].AsString : Builtins.CodeForEval(f.Realm, args[0]);
-                                    if (evalCode is null)
-                                    {
-                                        st[sp++] = args.Length == 0 ? default : args[0];
-                                        break;
-                                    }
-
-                                    // A direct eval is a built-in call that does not pass through the function object.
-                                    ag.EnterNative();
-                                    Frame ef = PrepareDirectEval(ag, f, evalCode, args[0], ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
-                                    ef.Caller = f;
-                                    f = ef;
-                                    f.Depth = ++ag.CallDepth;
-                                    ag.Frame = f;
-                                    st = f.Stack;
-                                    sp = f.Sp;
-                                    pc = 0;
-                                    code = f.Code.Ops;
-                                    fc = f.Code;
-                                    break;
-                                }
-
-                                JsValue r = CallValue(fv, st[bs + 1], args, ins.Op != Op.CallEvalSpread ? "eval" : fc.NameAt(ins.B));
                                 sp = bs;
                                 st[sp++] = r;
                                 break;
                             }
 
-                        case Op.MakeClosure:
-                            f.Pc = pc - 1;
-                            st[sp++] = JsValue.FromObject(MakeClosure(f, fc.Functions[ins.A]));
-                            break;
-
-                        // ---- iteration ----
-                        case Op.AsyncIterCloseStart:
-                            f.Pc = pc - 1;
+                            if (fv.Ref is JsObject fo && fo.IsCallable)
                             {
-                                JsValue ret = Ops.GetMethod(st[sp - 2 - ins.B], "return");
-                                if (ret.IsUndefined)
+                                if (--ag.Fuel < 0)
                                 {
-                                    pc = ins.A;
-                                }
-                                else
-                                {
-                                    st[sp] = ((JsObject)ret.Ref!).Call(st[sp - 2 - ins.B], default);
-                                    sp++;
+                                    ag.Tick();
                                 }
 
+                                JsValue r2 = fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
+                                sp = bs;
+                                st[sp++] = r2;
                                 break;
                             }
 
-                        case Op.GenStart:
-                            f.Pc = pc;
-                            f.Sp = sp;
-                            f.ArgArr = null;
-                            if (f.Code.Kind == FunctionKind.Module)
+                            throw Errors.NotAFunction(fc.NameAt(ins.B));
+                        }
+
+                    case Op.TailCall:
+                    case Op.TailCallEval:
+                        f.Pc = pc - 1;
+                        {
+                            int argc = ins.A;
+                            int bs = sp - argc - 2;
+                            if (st[bs].Ref is ScriptFunction sf && !f.IsConstruct)
                             {
-                                f.State = FrameState.SuspendedStart;
-                                ag.CallDepth--;
-                                ag.Frame = f.Caller;
-                                return default;
-                            }
-                            else
-                            {
-                                JsValue gen = Generators.Create(f);
-                                ag.CallDepth--;
-                                f.State = FrameState.SuspendedStart;
-                                f.Handlers = null;
-                                if (f.IsEntry)
+                                // ECMA-262 PrepareForTailCall (7.3.?): the callee takes this frame's place, so depth does not grow.
+                                if (--ag.Fuel < 0)
                                 {
-                                    ag.Frame = f.Caller;
-                                    return gen;
+                                    ag.Tick();
                                 }
 
-                                f = f.Caller!;
+                                Frame nf = PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null);
+                                f.Sp = bs;
+                                f.State = FrameState.Completed;
+                                nf.Caller = f.Caller;
+                                nf.Depth = f.Depth;
+                                nf.IsEntry = f.IsEntry;
+                                if (f.IsEntry && entry.Nested)
+                                {
+                                    // Frameless code made the entry frame: it finishes with the frame that returns to it (Jit.FreeToFramed).
+                                    entry.Replacement = nf;
+                                }
+
+                                f = nf;
                                 ag.Frame = f;
                                 SetRealm(ag, f.Realm);
                                 st = f.Stack;
                                 sp = f.Sp;
-                                pc = f.Pc + 1;
+                                pc = 0;
                                 code = f.Code.Ops;
                                 fc = f.Code;
-                                st[sp++] = gen;
                                 break;
                             }
 
-                        case Op.Yield:
+                            if (ins.Op == Op.TailCallEval)
                             {
-                                JsValue v = st[--sp];
+                                goto case Op.CallEval;
+                            }
+
+                            goto case Op.Call;
+                        }
+
+                    case Op.New:
+                        f.Pc = pc - 1;
+                        {
+                            int argc = ins.A;
+                            int bs = sp - argc - 1;
+                            JsValue cv = st[bs];
+                            if (cv.Ref is ScriptFunction sf && sf.IsConstructor)
+                            {
+                                if (--ag.Fuel < 0)
+                                {
+                                    ag.Tick();
+                                }
+
+                                if (ag.CallDepth >= ag.Limits.MaxCallDepth)
+                                {
+                                    throw Errors.Range("Maximum call stack size exceeded");
+                                }
+
+                                Frame nf = PrepareFrame(ag, sf, default, st, bs + 1, argc, sf);
+                                f.Sp = bs;
+                                nf.Caller = f;
+                                f = nf;
+                                f.Depth = ++ag.CallDepth;
+                                ag.Frame = f;
+                                SetRealm(ag, f.Realm);
+                                st = f.Stack;
+                                sp = f.Sp;
+                                pc = 0;
+                                code = f.Code.Ops;
+                                fc = f.Code;
+                                if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
+                                {
+                                    hot = 0;
+                                    goto compiled;
+                                }
+
+                                break;
+                            }
+
+                            if (cv.Ref is JsObject co && co.IsConstructor)
+                            {
+                                JsValue r = co.Construct(new ReadOnlySpan<JsValue>(st, bs + 1, argc), co);
+                                sp = bs;
+                                st[sp++] = r;
+                                break;
+                            }
+
+                            throw Errors.Type(fc.NameAt(ins.B) + " is not a constructor");
+                        }
+
+                    // Both are in the loop, not in RunCold: every derived constructor whose arguments can run code goes through them.
+                    case Op.SuperConstructor:
+                        f.Pc = pc - 1;
+                        st[sp++] = SuperConstructorOf(f);
+                        break;
+                    case Op.SuperCallOn:
+                        f.Pc = pc - 1;
+                        sp = SuperCallOn(f, st, sp, ins.A);
+                        break;
+
+                    case Op.SuperCall:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue[] args = SuperArguments(f, st, sp, ins.A);
+                            sp -= Math.Max(ins.A, 0);
+                            st[sp] = SuperCall(f, args);
+                            sp++;
+                            break;
+                        }
+
+                    case Op.CallEval:
+                    case Op.CallEvalSpread:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue[] args;
+                            int bs;
+                            if (ins.Op != Op.CallEvalSpread)
+                            {
+                                args = new JsValue[ins.A];
+                                Array.Copy(st, sp - ins.A, args, 0, ins.A);
+                                bs = sp - ins.A - 2;
+                            }
+                            else
+                            {
+                                args = ArgsFromArray(st[--sp]);
+                                bs = sp - 2;
+                            }
+
+                            JsValue fv = st[bs];
+                            if (fv.Ref is JsObject eo && ReferenceEquals(eo, f.Realm.EvalFunction))
+                            {
+                                sp = bs;
+                                f.Sp = sp;
+                                string? evalCode = args.Length == 0 ? null : args[0].IsString ? args[0].AsString : Builtins.CodeForEval(f.Realm, args[0]);
+                                if (evalCode is null)
+                                {
+                                    st[sp++] = args.Length == 0 ? default : args[0];
+                                    break;
+                                }
+
+                                // A direct eval is a built-in call that does not pass through the function object.
+                                ag.EnterNative();
+                                Frame ef = PrepareDirectEval(ag, f, evalCode, args[0], ins.Op != Op.CallEvalSpread ? ins.B : EvalFlagsFor(f) | ins.A);
+                                ef.Caller = f;
+                                f = ef;
+                                f.Depth = ++ag.CallDepth;
+                                ag.Frame = f;
+                                st = f.Stack;
+                                sp = f.Sp;
+                                pc = 0;
+                                code = f.Code.Ops;
+                                fc = f.Code;
+                                break;
+                            }
+
+                            JsValue r = CallValue(fv, st[bs + 1], args, ins.Op != Op.CallEvalSpread ? "eval" : fc.NameAt(ins.B));
+                            sp = bs;
+                            st[sp++] = r;
+                            break;
+                        }
+
+                    case Op.MakeClosure:
+                        f.Pc = pc - 1;
+                        st[sp++] = JsValue.FromObject(MakeClosure(f, fc.Functions[ins.A]));
+                        break;
+
+                    // ---- iteration ----
+                    case Op.AsyncIterCloseStart:
+                        f.Pc = pc - 1;
+                        {
+                            JsValue ret = Ops.GetMethod(st[sp - 2 - ins.B], "return");
+                            if (ret.IsUndefined)
+                            {
+                                pc = ins.A;
+                            }
+                            else
+                            {
+                                st[sp] = ((JsObject)ret.Ref!).Call(st[sp - 2 - ins.B], default);
+                                sp++;
+                            }
+
+                            break;
+                        }
+
+                    case Op.GenStart:
+                        f.Pc = pc;
+                        f.Sp = sp;
+                        f.ArgArr = null;
+                        if (f.Code.Kind == FunctionKind.Module)
+                        {
+                            f.State = FrameState.SuspendedStart;
+                            ag.CallDepth--;
+                            ag.Frame = f.Caller;
+                            return default;
+                        }
+                        else
+                        {
+                            JsValue gen = Generators.Create(f);
+                            ag.CallDepth--;
+                            f.State = FrameState.SuspendedStart;
+                            f.Handlers = null;
+                            if (f.IsEntry)
+                            {
+                                ag.Frame = f.Caller;
+                                return gen;
+                            }
+
+                            f = f.Caller!;
+                            ag.Frame = f;
+                            SetRealm(ag, f.Realm);
+                            st = f.Stack;
+                            sp = f.Sp;
+                            pc = f.Pc + 1;
+                            code = f.Code.Ops;
+                            fc = f.Code;
+                            st[sp++] = gen;
+                            break;
+                        }
+
+                    case Op.Yield:
+                        {
+                            JsValue v = st[--sp];
+                            f.Sp = sp;
+                            f.Pc = pc;
+                            f.State = FrameState.SuspendedYield;
+                            ag.CallDepth--;
+                            ag.Frame = f.Caller;
+                            return v;
+                        }
+
+                    case Op.YieldStar:
+                        f.Pc = pc - 1;
+                        {
+                            // [iterator, next, received] -> either suspends (re-executed on resume) or leaves [result].
+                            int starSp = sp;
+                            YieldStarResult yr = Generators.YieldStarStep(f, st, ref starSp, ins.B == 1);
+                            sp = starSp;
+                            if (yr.Kind == YieldStarKind.Yield)
+                            {
                                 f.Sp = sp;
                                 f.Pc = pc;
                                 f.State = FrameState.SuspendedYield;
                                 ag.CallDepth--;
                                 ag.Frame = f.Caller;
-                                return v;
+                                return yr.Value;
                             }
 
-                        case Op.YieldStar:
-                            f.Pc = pc - 1;
+                            if (yr.Kind == YieldStarKind.Await)
                             {
-                                // [iterator, next, received] -> either suspends (re-executed on resume) or leaves [result].
-                                int starSp = sp;
-                                YieldStarResult yr = Generators.YieldStarStep(f, st, ref starSp, ins.B == 1);
-                                sp = starSp;
-                                if (yr.Kind == YieldStarKind.Yield)
-                                {
-                                    f.Sp = sp;
-                                    f.Pc = pc;
-                                    f.State = FrameState.SuspendedYield;
-                                    ag.CallDepth--;
-                                    ag.Frame = f.Caller;
-                                    return yr.Value;
-                                }
-
-                                if (yr.Kind == YieldStarKind.Await)
-                                {
-                                    f.Sp = sp;
-                                    f.Pc = pc;
-                                    f.State = FrameState.Awaiting;
-                                    ag.CallDepth--;
-                                    if (!Generators.AwaitInFrame(f, yr.Value, f.StarUnwrap ? st : null, sp))
-                                    {
-                                        pc--;
-                                        break;
-                                    }
-
-                                    ag.Frame = f.Caller;
-                                    return default;
-                                }
-
-                                if (yr.Kind == YieldStarKind.Return)
-                                {
-                                    pc = ins.A;
-                                }
-                                else if (yr.Kind == YieldStarKind.ReturnNow)
-                                {
-                                    pc = ins.A + 1; // past the Await the return path of an async generator starts with
-                                }
-
-                                break;
-                            }
-
-                        case Op.Await:
-                            {
-                                JsValue v = st[--sp];
                                 f.Sp = sp;
                                 f.Pc = pc;
                                 f.State = FrameState.Awaiting;
                                 ag.CallDepth--;
-                                Generators.AwaitInFrame(f, v);
-                                if (f.IsEntry)
+                                if (!Generators.AwaitInFrame(f, yr.Value, f.StarUnwrap ? st : null, sp))
                                 {
-                                    ag.Frame = f.Caller;
-
-                                    // Native code that called an async function (Array.prototype.map, a host call, ScriptEngine) gets its promise at the
-                                    // first suspension, as a call from script does. When the job queue resumes the frame the value is ignored.
-                                    return f.Owner is PromiseObject own && f.Code.IsAsync && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module
-                                        ? JsValue.FromObject(own)
-                                        : default;
+                                    pc--;
+                                    break;
                                 }
 
-                                // First suspension of an async function called from script: hand the promise to the caller.
-                                f.IsEntry = true;
-                                Frame callee = f;
-                                f = f.Caller!;
-                                callee.Caller = null;
-                                ag.Frame = f;
-                                SetRealm(ag, f.Realm);
-                                st = f.Stack;
-                                sp = f.Sp;
-                                pc = f.Pc + 1;
-                                code = f.Code.Ops;
-                                fc = f.Code;
-                                st[sp++] = JsValue.FromObject((JsObject)callee.Owner!);
-                                break;
+                                ag.Frame = f.Caller;
+                                return default;
                             }
 
-                        default:
-                            f.Pc = pc - 1;
-                            (sp, pc) = RunCold(ag, f, st, fc, ins, sp, pc);
-                            break;
-                    }
+                            if (yr.Kind == YieldStarKind.Return)
+                            {
+                                pc = ins.A;
+                            }
+                            else if (yr.Kind == YieldStarKind.ReturnNow)
+                            {
+                                pc = ins.A + 1; // past the Await the return path of an async generator starts with
+                            }
 
-                    continue;
-                handle:
-                    break;
+                            break;
+                        }
+
+                    case Op.Await:
+                        {
+                            JsValue v = st[--sp];
+                            f.Sp = sp;
+                            f.Pc = pc;
+                            f.State = FrameState.Awaiting;
+                            ag.CallDepth--;
+                            Generators.AwaitInFrame(f, v);
+                            if (f.IsEntry)
+                            {
+                                ag.Frame = f.Caller;
+
+                                // Native code that called an async function (Array.prototype.map, a host call, ScriptEngine) gets its promise at the
+                                // first suspension, as a call from script does. When the job queue resumes the frame the value is ignored.
+                                return f.Owner is PromiseObject own && f.Code.IsAsync && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module
+                                    ? JsValue.FromObject(own)
+                                    : default;
+                            }
+
+                            // First suspension of an async function called from script: hand the promise to the caller.
+                            f.IsEntry = true;
+                            Frame callee = f;
+                            f = f.Caller!;
+                            callee.Caller = null;
+                            ag.Frame = f;
+                            SetRealm(ag, f.Realm);
+                            st = f.Stack;
+                            sp = f.Sp;
+                            pc = f.Pc + 1;
+                            code = f.Code.Ops;
+                            fc = f.Code;
+                            st[sp++] = JsValue.FromObject((JsObject)callee.Owner!);
+                            break;
+                        }
+
+                    default:
+                        f.Pc = pc - 1;
+                        (sp, pc) = RunCold(ag, f, st, fc, ins, sp, pc);
+                        break;
                 }
+
+                continue;
+            handle:
+                threw = true;
+                return thrown;
             }
-            catch (JsException ex)
-            {
-                // Compiled code may have thrown from a frame it entered itself: unwinding starts there, below any frameless calls.
-                Settle(ag, ex);
-                f = ag.Frame!;
-                ag.CurrentNative = null;
-                thrown = ex.Value;
-                // An exception raised in this frame, by an operation or a built-in, was thrown where the frame is.
-                ag.Unwinding = ex.Site.IsNone ? ThrowPoint.At(f) : ex.Site;
-                hasThrown = true;
-                // The unwinding above sets the stack pointer and the program counter from the handler it finds. Defining the registers of the
-                // dispatch loop here, before anything reads them, keeps them out of the set of variables the handler needs, so the compiler
-                // can hold them in machine registers instead of writing every update through to the stack.
-                sp = 0;
-                pc = 0;
-                st = f.Stack;
-                code = f.Code.Ops;
-                fc = f.Code;
-            }
-            catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
-            {
-                throw Faults.FromInterpreter(e, Where(f));
-            }
-        }
     }
     // </interpreter-loop>
 }
