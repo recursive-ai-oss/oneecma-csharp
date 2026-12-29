@@ -1000,6 +1000,11 @@ internal static partial class Vm
     {
         // Asked for once: a background compilation fills code.Compiled in when it is done.
         code.Heat = int.MaxValue;
+        if (ag.Opt is { } opt)
+        {
+            code.OptCountdown = opt.Threshold;
+        }
+
         if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
         {
             RecursiveAI.OneEcma.Jit.CodeCache.Request(code, ag.CompileInBackground);

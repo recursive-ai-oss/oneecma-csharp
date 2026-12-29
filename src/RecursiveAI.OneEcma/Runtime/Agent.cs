@@ -421,6 +421,9 @@ internal sealed partial class Agent
     /// <summary>Whether compilation runs on a pool thread while the interpreter carries on; tests turn it off so compiled code surely runs.</summary>
     internal bool CompileInBackground;
 
+    /// <summary>The optimizing tier, when it is on for this engine.</summary>
+    internal RecursiveAI.OneEcma.Jit.Opt.OptSettings? Opt;
+
     /// <summary>The traced-replay state, or null for a normal run.</summary>
     internal TraceState? Trace;
 
