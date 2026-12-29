@@ -172,7 +172,7 @@ internal static partial class Vm
         }
         catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
         {
-            throw Faults.FromInterpreter(e, Where(ag.Frame!));
+            throw Faults.FromInterpreter(e, Where(ag.Frame));
         }
 
         Profiling.Tier(f, compiled: false);
@@ -186,7 +186,17 @@ internal static partial class Vm
     }
 
     /// <summary>Which code and instruction an internal fault was met in, for its message.</summary>
-    private static string Where(Frame at) => " (in " + at.Code.Name + " at op " + at.Code.Ops[Math.Max(0, at.Pc)].Op + ")";
+    // Runs while another exception is being handled, so it must not fail itself, whatever state the fault left behind.
+    private static string Where(Frame? at)
+    {
+        if (at?.Code?.Ops is not { } ops)
+        {
+            return "";
+        }
+
+        int pc = Math.Max(0, at.Pc);
+        return pc < ops.Length ? " (in " + at.Code.Name + " at op " + ops[pc].Op + ")" : " (in " + at.Code.Name + ")";
+    }
 
     /// <summary>Runs a prepared frame (script, module, eval) to completion from native code.</summary>
     internal static JsValue RunEntry(Agent ag, Frame f)
@@ -554,7 +564,7 @@ internal static partial class Vm
             }
             catch (Exception e) when (e is InvalidCastException or IndexOutOfRangeException or NullReferenceException)
             {
-                throw Faults.FromInterpreter(e, Where(ag.Frame!));
+                throw Faults.FromInterpreter(e, Where(ag.Frame));
             }
 
             // The unwinding takes the stack pointer and the position from the handler it finds, or from a caller.

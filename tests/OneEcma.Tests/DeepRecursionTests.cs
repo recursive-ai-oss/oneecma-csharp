@@ -93,7 +93,8 @@ public sealed class DeepRecursionTests
     private static void RunTable(string log)
     {
         void Write(string line) => File.AppendAllText(log, line + "\n");
-        int[] sizes = [256, 1024, 16384];
+        // 0 is the size the system gives a new thread
+        int[] sizes = [256, 1024, 0, 16384];
         foreach (bool compiled in (bool[])[false, true])
         {
             foreach (int stackKb in sizes)
@@ -121,7 +122,7 @@ public sealed class DeepRecursionTests
         });
         write($"depth {id} {outcome} {clock.ElapsedMilliseconds}ms");
         string[] parts = outcome.Split('|');
-        bool small = stackKb < 1024;
+        bool small = stackKb is > 0 and < 1024;
         if (parts.Length != 2 || parts[0] != "RangeError: Maximum call stack size exceeded")
         {
             write($"wrong {id}: {outcome}");
@@ -193,6 +194,7 @@ public sealed class DeepRecursionTests
     [Theory]
     [InlineData(256)]
     [InlineData(1024)]
+    [InlineData(0)]
     [InlineData(16384)]
     public void AHostFunctionThatRecursesGetsARangeErrorAndTheEngineGoesOn(int stackKb)
     {
