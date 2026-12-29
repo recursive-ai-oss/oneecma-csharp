@@ -7,27 +7,35 @@ The first arm is the base; a second copy of it runs as "<base>-again", so the no
 engine; each distinct one is built once. NOISE.md is written into DIR before the first timed run, then results.jsonl (one line
 per process) and report.md. `arms.py --out DIR --report-only` reads results.jsonl again (several files may be appended).
 """
-import argparse, json, os, random, statistics, subprocess, sys, tempfile, time
+import argparse, json, os, platform, random, statistics, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-METRICS = [('warm', 'instructions'), ('warm', 'cycles'), ('warm', 'ms'), ('first', 'instructions'), ('first', 'cycles'), ('first', 'ms')]
+METRICS = [('warm', 'instructions'), ('warm', 'cycles'), ('warm', 'cpu'), ('warm', 'ms'),
+           ('first', 'instructions'), ('first', 'cycles'), ('first', 'cpu'), ('first', 'ms')]
 
 def load():
-    try:
-        return open('/proc/loadavg').read().split()[:3]
-    except OSError:
-        return []
+    # Windows has no load average.
+    return ['%.2f' % n for n in os.getloadavg()] if hasattr(os, 'getloadavg') else []
 
 def machine():
-    model = next((l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name')), '?')
+    if os.path.exists('/proc/cpuinfo'):
+        model = next((l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name')), '?')
+    elif sys.platform == 'darwin':
+        model = subprocess.run(['sysctl', '-n', 'machdep.cpu.brand_string'], capture_output=True, text=True).stdout.strip()
+    else:
+        model = platform.processor()
     sdk = subprocess.run(['dotnet', '--version'], capture_output=True, text=True).stdout.strip()
     return f'{model}, {os.cpu_count()} threads, .NET SDK {sdk}'
+
+def rid():
+    system = {'linux': 'linux', 'darwin': 'osx', 'win32': 'win'}[sys.platform]
+    return system + ('-arm64' if platform.machine().lower() in ('arm64', 'aarch64') else '-x64')
 
 def build(tree, out):
     env = dict(os.environ, ONEECMA_ARTIFACTS=out + '/artifacts')
     log = out + '.log'
     with open(log, 'w') as f:
-        r = subprocess.run(['dotnet', 'publish', os.path.join(HERE, 'OneEcma.Arms.csproj'), '-c', 'Release', '-r', 'linux-x64', '--self-contained', 'false',
+        r = subprocess.run(['dotnet', 'publish', os.path.join(HERE, 'OneEcma.Arms.csproj'), '-c', 'Release', '-r', rid(), '--self-contained', 'false',
                             '-p:PublishReadyToRun=true', f'-p:EngineTree={os.path.abspath(tree)}', '-o', out], env=env, stdout=f, stderr=f)
     if r.returncode:
         sys.exit(f'build of {tree} failed, see {log}')
@@ -36,7 +44,7 @@ def build(tree, out):
 def one(dll, arm, program, mode, a, scratch):
     ctl, ack, counts = scratch + '/ctl', scratch + '/ack', scratch + '/counts'
     for p in (ctl, ack):
-        if not os.path.exists(p):
+        if not a.no_perf and not os.path.exists(p):
             os.mkfifo(p)
     cmd = ['dotnet', dll, program, mode, '--warmup', str(a.warmup), '--iterations', str(a.iterations)] + arm['args']
     if not a.no_perf:

@@ -12,4 +12,6 @@ allows both nothing and a gain that counts (`--gain`, percent). `NOISE.md`, writ
 An arm can switch things in the engine of its checkout: `name=TREE;--set Namespace.Type.StaticField=value`,
 `name=TREE;--opt Backend=Namespace.Type,Threshold=1000` (the optimizing tier), `name=TREE;DOTNET_TieredPGO=0`.
 
-Needs Linux, `perf` with `kernel.perf_event_paranoid` at 2 or lower (`--no-perf` measures time alone) and the .NET SDK.
+Needs the .NET SDK and Python 3. On Linux it counts with `perf stat` (`kernel.perf_event_paranoid` at 2 or lower). Without it
+(`--no-perf`, and on Windows and macOS) each process reads its own counters over the same part: processor time everywhere,
+cycles on Windows and macOS, instructions on macOS.

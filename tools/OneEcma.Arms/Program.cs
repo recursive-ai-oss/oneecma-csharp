@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using RecursiveAI.OneEcma;
@@ -10,7 +11,9 @@ using RecursiveAI.OneEcma;
 //                [--set Type.Member=value]... [--opt Field=value,...]
 // The program defines __run(), which does one iteration and returns a string (or "async", leaving the string in __out).
 // "first" counts loading the program and its first iteration; "warm" counts the iterations after the warm-up. --control
-// names the two pipes of `perf stat --control`, so that its counters run over the counted part only.
+// names the two pipes of `perf stat --control`, so that its counters run over the counted part only. Without perf the process
+// reads its own counters over the same part, for all its threads: processor time everywhere, cycles on Windows and macOS,
+// instructions on macOS.
 
 const BindingFlags Statics = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
 const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -57,8 +60,19 @@ for (int i = 2; i < args.Length; i++)
 
 Type Find(string name) => engineAssembly.GetType(name, throwOnError: true)!;
 
+var counters = new Counters();
+
 void Counting(bool on)
 {
+    if (on)
+    {
+        counters.Start();
+    }
+    else
+    {
+        counters.Stop();
+    }
+
     if (control is not null)
     {
         control.Write(on ? "enable\n" : "disable\n");
@@ -121,7 +135,59 @@ engine.Evaluate("typeof __check === 'function' && __check()");
 times.Sort();
 double ms = first ? firstMs : times[times.Count / 2];
 string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(result)))[..16];
-Console.WriteLine("{\"ms\":" + ms.ToString("R", CultureInfo.InvariantCulture) + ",\"result\":\"" + hash + "\"}");
+Console.WriteLine("{\"ms\":" + ms.ToString("R", CultureInfo.InvariantCulture) + counters + ",\"result\":\"" + hash + "\"}");
+
+/// <summary>What the process used between <see cref="Start"/> and <see cref="Stop"/>, as members of a JSON object.</summary>
+internal sealed class Counters
+{
+    private readonly Process _process = Process.GetCurrentProcess();
+    private (double Cpu, ulong Instructions, ulong Cycles) _start;
+    private string _used = "";
+
+    public void Start() => _start = Read();
+
+    public void Stop()
+    {
+        var end = Read();
+        _used = ",\"cpu\":" + (end.Cpu - _start.Cpu).ToString("R", CultureInfo.InvariantCulture)
+            + (end.Instructions == 0 ? "" : ",\"instructions\":" + (end.Instructions - _start.Instructions).ToString(CultureInfo.InvariantCulture))
+            + (end.Cycles == 0 ? "" : ",\"cycles\":" + (end.Cycles - _start.Cycles).ToString(CultureInfo.InvariantCulture));
+    }
+
+    public override string ToString() => _used;
+
+    private (double Cpu, ulong Instructions, ulong Cycles) Read()
+    {
+        _process.Refresh();
+        double cpu = _process.TotalProcessorTime.TotalMilliseconds;
+        if (OperatingSystem.IsWindows())
+        {
+            return (cpu, 0, QueryProcessCycleTime(_process.Handle, out ulong cycles) ? cycles : 0);
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            // struct rusage_info_v4 of <sys/resource.h>: a 16-byte id, then 64-bit fields; ri_instructions is the 30th and
+            // ri_cycles the 31st.
+            byte[] usage = new byte[512];
+            if (ProcPidRusage(_process.Id, 4, usage) == 0)
+            {
+                return (cpu, BitConverter.ToUInt64(usage, 16 + (29 * 8)), BitConverter.ToUInt64(usage, 16 + (30 * 8)));
+            }
+        }
+
+        return (cpu, 0, 0);
+    }
+
+    [DllImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
+
+    [DllImport("libSystem.dylib", EntryPoint = "proc_pid_rusage")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int ProcPidRusage(int pid, int flavor, byte[] buffer);
+}
 
 /// <summary>A clock and randomness that are the same in every run, so that every arm does the same work.</summary>
 internal sealed class FixedHost : DefaultHost
