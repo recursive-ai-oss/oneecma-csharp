@@ -83,7 +83,9 @@ public class OptimizedCodeTests
         {
             Node node = Node(op, Rep.Tagged, inputs);
             (node.Type, node.Imm) = (type, (int)type);
-            node.State = State(stack: inputs);
+            // Leaving runs the function from its start, with an empty operand stack: compiled code takes the depth at a position
+            // as fixed, so a value left over there would be read as something else.
+            node.State = State();
             return node;
         }
 

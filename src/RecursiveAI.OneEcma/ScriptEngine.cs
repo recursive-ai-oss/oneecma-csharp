@@ -249,10 +249,6 @@ public sealed partial class ScriptEngine
                     : DefaultHotThreshold > 0 ? DefaultHotThreshold
                     : (int)Math.Min(int.MaxValue, (long)HotFactor * _agent.CompileThreshold);
                 _agent.DeoptEvery = options?.DeoptEvery is > 0 and int every ? every : DefaultDeoptEvery;
-                if (_agent.DeoptEvery > 0)
-                {
-                    Agent.DeoptChecks = true;
-                }
             }
         }
 

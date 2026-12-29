@@ -18,19 +18,13 @@ using RecursiveAI.OneEcma.Jit.Opt;
 //
 // No frame made here is billed: the call that made the activation was.
 //
-// DeoptChecks makes every translated instruction a way out that is taken now and then, for tests: a run that does so must be
+// FunctionCode.DeoptChecks makes every translated instruction a way out that is taken now and then, for tests: a run that does so must be
 // indistinguishable from one that is only interpreted.
 
 namespace RecursiveAI.OneEcma
 {
     internal sealed partial class Agent
     {
-        /// <summary>
-        /// Translate every instruction with a forced way out before it (<see cref="TakeDeopt"/>). Set by the first engine that asks for
-        /// forced ways out, before it compiles anything, and never cleared: an engine with <see cref="DeoptEvery"/> at 0 asks and goes on.
-        /// </summary>
-        internal static volatile bool DeoptChecks;
-
         /// <summary>About how many instructions of compiled code run between two forced ways out (1: every one); 0: none are forced.</summary>
         internal int DeoptEvery;
 
