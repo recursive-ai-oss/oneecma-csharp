@@ -86,7 +86,7 @@ internal static class OptFuzz
             threw += observation.StartsWith("error", StringComparison.Ordinal) || observation.StartsWith("limit", StringComparison.Ordinal) ? 1 : 0;
         }
 
-        Console.WriteLine($"opt: programs={executions} tightLimits={limited} findings={findings} compiled={Jit.CutCheck.Checked - before} endedInError={threw}/100 seed={seed} seconds={clock.Elapsed.TotalSeconds:F0}");
+        Console.WriteLine($"opt: programs={executions} tightLimits={limited} findings={findings} compiled={Jit.CutCheck.Checked - before} optimized={Tier.Optimized} endedInError={threw}/100 seed={seed} seconds={clock.Elapsed.TotalSeconds:F0}");
         return findings == 0 ? 0 : 1;
     }
 
@@ -126,11 +126,15 @@ internal static class OptFuzz
     internal sealed class Generator(Random rng)
     {
         private bool _dom;
+        private bool _fancy;
         private int _leaves;
 
         internal string Program()
         {
             _dom = rng.Next(5) == 0;
+
+            // Closures and handlers keep a function out of an optimizing tier, so most programs do without them.
+            _fancy = rng.Next(4) == 0;
             _leaves = 2 + rng.Next(3);
             var s = new StringBuilder();
             void Line(string text) => s.Append(text).Append('\n');
@@ -178,7 +182,7 @@ internal static class OptFuzz
 
             for (int n = 1 + rng.Next(3); n > 0; n--)
             {
-                Line(rng.Next(3) == 0
+                Line(_fancy && rng.Next(2) == 0
                     ? "try { acc.push(leaf" + rng.Next(_leaves) + "(o, j + k)); } catch (e) { acc.push('!' + e.message + e.stack); }"
                     : "acc.push(leaf" + rng.Next(_leaves) + "(" + One("o", "o", "objs[j % objs.length]", "o.o") + ", " + One("j", "k", "t", "o.x", "1.5") + "));");
             }
@@ -258,7 +262,7 @@ internal static class OptFuzz
                 2 => "Math." + One("floor", "abs", "sqrt", "imul", "max", "min") + "(" + Expr(depth - 1, leaf) + ", " + Atom(leaf) + ")",
                 3 => "({ p: " + Expr(depth - 1, leaf) + ", q: " + Atom(leaf) + " })." + One("p", "q"),
                 4 => "[" + Atom(leaf) + ", " + Expr(depth - 1, leaf) + "][" + One("0", "1", "k % 3") + "]",
-                5 => "((v) => v + " + Atom(leaf) + ")(" + Expr(depth - 1, leaf) + ")",
+                5 when _fancy => "((v) => v + " + Atom(leaf) + ")(" + Expr(depth - 1, leaf) + ")",
                 _ => "(" + Expr(depth - 1, leaf) + " " + One("+", "+", "-", "*", "/", "%", "<", "<=", ">", "===", "!==", "==", "&", "|", "^", "<<", ">>", ">>>", "&&", "||", "??", "**") + " " + Expr(depth - 1, leaf) + ")",
             };
         }
@@ -268,7 +272,7 @@ internal static class OptFuzz
             0 => "o." + Key() + " " + One("=", "+=", "-=", "*=", "|=", "??=") + " " + Expr(1, leaf) + ";",
             1 => "o." + Key() + One("++", "--") + ";",
             2 => "for (var i = 0; i < " + rng.Next(2, 20) + "; i++) t += " + Atom(leaf) + ";",
-            3 => "try { t += o.o.missing.deeper; } catch (e) { t = e.message + e.stack; }",
+            3 when _fancy => "try { t += o.o.missing.deeper; } catch (e) { t = e.message + e.stack; }",
             4 => "t = " + One("o instanceof P", "'" + Key() + "' in o", "Object.keys(o).join()", "Array.isArray(o.a)", "Object.getPrototypeOf(o) === P.prototype") + ";",
             5 => "{ let u = [" + Atom(leaf) + ", t]; for (var w of u) t = w; }",
             6 => "{ let p = { x: t }; p.y = " + Atom(leaf) + "; t = p.x + p.y; " + One("", "delete p.x; t += p.x;", "log.push(show(p));", "objs.push(p); objs.pop();") + " }",

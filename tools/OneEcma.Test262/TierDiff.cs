@@ -17,7 +17,7 @@ internal static class TierDiff
         var mismatches = new List<(string Key, Tier Tier, string Difference)>();
         foreach (Tier tier in tiers.Skip(1))
         {
-            long before = Jit.CutCheck.Checked;
+            long before = Jit.CutCheck.Checked, optimized = Tier.Optimized;
             var seen = await ObserveAsync(options, tier, cancellationToken).ConfigureAwait(false);
             int found = mismatches.Count;
             foreach ((string key, string observation) in reference.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -30,7 +30,7 @@ internal static class TierDiff
             }
 
             // Compiled code is shared between engines, so a later tier may compile nothing new.
-            Console.WriteLine($"{tier.Name}: {reference.Count} runs compared with {tiers[0].Name}, {mismatches.Count - found} differ, {Jit.CutCheck.Checked - before} methods compiled");
+            Console.WriteLine($"{tier.Name}: {reference.Count} runs compared with {tiers[0].Name}, {mismatches.Count - found} differ, {Jit.CutCheck.Checked - before} methods compiled, {Tier.Optimized - optimized} optimized");
         }
 
         // A test whose outcome depends on timing or other threads differs from itself too.
@@ -102,7 +102,7 @@ internal static class TierDiff
             Console.WriteLine($"  {tiers[0].Name}: {(summary.Length > 200 ? summary[..60] + " ... " + summary[^120..] : summary)}");
         }
 
-        Console.WriteLine($"differences: {differences}; compiled methods: {Jit.CutCheck.Checked}, failed their check: {Jit.CutCheck.Faults.Count}");
+        Console.WriteLine($"differences: {differences}; compiled methods: {Jit.CutCheck.Checked}, optimized: {Tier.Optimized}, failed their check: {Jit.CutCheck.Faults.Count}");
         return differences == 0 && Jit.CutCheck.Faults.IsEmpty ? 0 : 1;
     }
 

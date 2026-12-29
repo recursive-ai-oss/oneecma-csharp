@@ -1,19 +1,25 @@
 using System.Security.Cryptography;
 using System.Text;
+using RecursiveAI.OneEcma.Jit.Opt;
 
 namespace RecursiveAI.OneEcma.Test262;
 
 /// <summary>
-/// One way of executing script: interpreted, or compiled at given thresholds. Everything a run can show must be the same in
-/// every tier, so tests compare each with the interpreter. A new tier is a row in <see cref="All"/>, plus whatever it takes to
-/// switch it on in <see cref="Apply"/> or <see cref="Select"/>.
+/// One way of executing script: interpreted, compiled at given thresholds, or optimized on top of that. Everything a run can
+/// show must be the same in every tier, so tests compare each with the interpreter.
 /// </summary>
 /// <param name="Name">What the command line calls it.</param>
 /// <param name="CompileAfter">Calls and loop turns before a function is compiled; 0 never compiles.</param>
 /// <param name="HotAfter">Further calls of compiled code before it gets its further forms.</param>
 /// <param name="GuessWrong">Compiled code finds every guess it makes to be wrong, so it takes the way out each time.</param>
-public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool GuessWrong = false)
+/// <param name="OptimizeAfter">Calls of compiled code before a function is optimized; 0 never optimizes.</param>
+/// <param name="FailEvery">Optimized code checks a failing guard before each observable operation and leaves every this many times; 0 never.</param>
+public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool GuessWrong = false, int OptimizeAfter = 0, int FailEvery = 0)
 {
+    private static long s_optimized;
+
+    /// <summary>The code generator of the optimizing tier; null in a build that has none, which leaves its tiers out.</summary>
+    private static IBackend? NewBackend() => null;
     /// <summary>The reference every other tier is compared with.</summary>
     public static Tier Interpreter { get; } = new("interp", 0);
 
@@ -27,7 +33,18 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
         new("jit1", 1, 1),
         new("jit", 3, 4),
         new("jit-wrong", 3, 4, GuessWrong: true),
+        .. NewBackend() is null ? Array.Empty<Tier>() :
+        [
+            // As early as can be, so nearly nothing has been seen; then with something to go on; then leaving all the time.
+            new("opt", 1, 1, OptimizeAfter: 2),
+            new("opt-warm", 3, 4, OptimizeAfter: 8),
+            new("opt-leave", 3, 4, OptimizeAfter: 8, FailEvery: 1),
+            new("opt-leave-some", 3, 4, OptimizeAfter: 8, FailEvery: 13),
+        ],
     ];
+
+    /// <summary>How many methods the optimizing tier has made.</summary>
+    public static long Optimized => Interlocked.Read(ref s_optimized);
 
     public static Tier Named(string name) =>
         All.FirstOrDefault(t => t.Name == name) ?? throw new ArgumentException("unknown tier " + name + " (there are: " + string.Join(", ", All.Select(t => t.Name)) + ")");
@@ -39,6 +56,10 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
         options.CompileHotCode = CompileAfter > 0;
         options.CompileThreshold = CompileAfter;
         options.HotThreshold = HotAfter;
+
+        // The engine reads this from the thread that creates it.
+        OptSettings.ForThisThread = OptimizeAfter == 0 ? null
+            : new OptSettings { Threshold = OptimizeAfter, StressEvery = FailEvery, Backend = new Counting(NewBackend()!) };
     }
 
     /// <summary>
@@ -49,6 +70,21 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
     {
         Jit.GuessPlan.GuessWrong = GuessWrong;
         Jit.CutCheck.Enabled = true;
+    }
+
+    private sealed class Counting(IBackend backend) : IBackend
+    {
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Emits IL.")]
+        public Delegate? Compile(Graph graph, OptData data)
+        {
+            Delegate? method = backend.Compile(graph, data);
+            if (method is not null)
+            {
+                Interlocked.Increment(ref s_optimized);
+            }
+
+            return method;
+        }
     }
 }
 
@@ -105,6 +141,12 @@ public static class TierRun
         try
         {
             engine = new ScriptEngine(options);
+            ScriptEngine e1 = engine;
+            engine.DefineGlobalFunction("print", 1, (_, a) =>
+            {
+                host.Print(a.Length > 0 ? e1.ToDisplayString(a[0]) : "");
+                return JsValue.Undefined;
+            });
             Show(engine, engine.Evaluate(source, "main.js"), seen);
             for (int i = 0; i < iterations; i++)
             {

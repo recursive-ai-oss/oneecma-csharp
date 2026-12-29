@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>$(PackagePrefix).OneEcma.Arms</RootNamespace>
+    <AssemblyName>oneecma-arms</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <!-- The checkout whose engine this build measures; arms.py builds one per arm. -->
+    <EngineTree Condition="'$(EngineTree)' == ''">$(MSBuildThisFileDirectory)../..</EngineTree>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only public API is compiled against, so an older engine builds too; an arm's switches are set by reflection. -->
+    <ProjectReference Include="$(EngineTree)/src/$(PackagePrefix).OneEcma/$(PackagePrefix).OneEcma.csproj" />
+  </ItemGroup>
+</Project>

@@ -43,6 +43,7 @@ public class TierDifferentialTests
         finally
         {
             (Jit.CutCheck.Enabled, Jit.GuessPlan.GuessWrong) = (enabled, guessWrong);
+            Jit.Opt.OptSettings.ForThisThread = null;
         }
     }
 
