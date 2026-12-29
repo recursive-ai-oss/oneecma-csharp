@@ -259,9 +259,10 @@ internal static partial class RegExpBuiltins
         {
             JsObject rx = ThisObject(t, "test");
             string s = Ops.ToStr(Ops.Arg(a, 0));
-            if (rx is JsRegExp jr && IsPristine(jr, Agent.Current.Realm.RegExpData))
+            Agent ag = Agent.Current;
+            if (rx is JsRegExp jr && IsPristine(jr, ag.Realm.RegExpData))
             {
-                return Ops.Bool(TestPristine(jr, s));
+                return Ops.Bool(TestPristine(jr, ag, s));
             }
 
             return Ops.Bool(!RegExpExec(rx, s).IsNull);

@@ -160,6 +160,38 @@ internal static class ArrayAlgo
         }
     }
 
+    /// <summary>
+    /// Appends the first <paramref name="count"/> elements of <paramref name="from"/> as one copy, when both are dense with
+    /// room made and no hole among them: what HasProperty, Get and CreateDataPropertyOrThrow would do element by element
+    /// (23.1.3.2 step 5.b), with the same steps charged.
+    /// </summary>
+    internal static bool TryAppendDense(JsArray to, JsArray from, int count)
+    {
+        if (to.Dense is not { } target || from.Dense is not { } source || !to.Extensible || !to.LengthWritable || to.Guarded
+            || target.Length - to.Count < count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (source[i].IsHole)
+            {
+                return false;
+            }
+        }
+
+        Agent.Current.Ticks(3L * count);
+        Array.Copy(source, 0, target, to.Count, count);
+        to.Count += count;
+        if (to.Count > to.Length)
+        {
+            to.Length = (uint)to.Count;
+        }
+
+        return true;
+    }
+
     private static bool TryCreateDense(JsArray ja, long i, JsValue v)
     {
         if (ja.Dense is null || !ja.Extensible || !ja.LengthWritable || ja.Guarded)

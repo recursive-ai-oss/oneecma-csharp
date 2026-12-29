@@ -342,17 +342,7 @@ internal static partial class Builtins
                     continue;
                 }
 
-                List<PropertyKey> keys = KeyLists.Rent();
-                from.OwnKeys(keys);
-                foreach (PropertyKey k in keys)
-                {
-                    if (from.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
-                    {
-                        to.SetOrThrow(k, from.Get(k));
-                    }
-                }
-
-                KeyLists.Return(keys);
+                AssignKeys(to, from);
             }
 
             return JsValue.FromObject(to);
@@ -653,6 +643,50 @@ internal static partial class Builtins
                 to.SetOrThrow(key, value);
             }
         }
+    }
+
+    // 20.1.2.1 step 3.a.iii for any other source. An ordinary object with nothing left to make keeps each own data property in
+    // its shape and slots, so one lookup says whether it is there, whether it is enumerable and what [[Get]] returns.
+    private static void AssignKeys(JsObject to, JsObject from)
+    {
+        List<PropertyKey> keys = KeyLists.Rent();
+        from.OwnKeys(keys);
+        bool ordinary = from.GetType() == typeof(JsObject) && !from.Lazy && !from.OverridesGet;
+        foreach (PropertyKey k in keys)
+        {
+            JsValue value;
+            int slot = -1;
+            PropFlags flags = 0;
+            if (ordinary)
+            {
+                slot = from.Shape.Lookup(k, out flags);
+            }
+
+            if (slot >= 0 && (flags & PropFlags.Accessor) == 0)
+            {
+                if ((flags & PropFlags.Enumerable) == 0)
+                {
+                    continue;
+                }
+
+                value = from.Slots[slot];
+            }
+            else if (from.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+            {
+                value = from.Get(k);
+            }
+            else
+            {
+                continue;
+            }
+
+            if (!Vm.TrySetOrdinary(to, k, value))
+            {
+                to.SetOrThrow(k, value);
+            }
+        }
+
+        KeyLists.Return(keys);
     }
 
     private static JsValue SetIntegrity(JsValue v, bool frozen)

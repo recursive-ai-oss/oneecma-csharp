@@ -1141,6 +1141,11 @@ internal static class ArrayProto
                 if (res is JsArray into && into.Count == n && eo is JsArray part && part.Dense is not null && part.Count == len)
                 {
                     Alg.Reserve(into, n + len);
+                    if (Alg.TryAppendDense(into, part, (int)len))
+                    {
+                        n += len;
+                        continue;
+                    }
                 }
 
                 for (long k = 0; k < len; k++, n++)
