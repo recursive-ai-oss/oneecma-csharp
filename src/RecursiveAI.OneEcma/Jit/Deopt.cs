@@ -233,6 +233,14 @@ namespace RecursiveAI.OneEcma
                     return;
                 }
 
+                if (point.Reason == DeoptReason.Holder)
+                {
+                    // The prototype has changed, so this fails for every receiver: the method goes at once. The next one guesses here
+                    // again, from what the interpreter has seen since (the graph leaves out hits on a prototype as it was).
+                    Discard(data, data.Code.OptDiscards < MethodsPerFunction - 1 ? ag.Opt?.Threshold ?? 0 : 0);
+                    return;
+                }
+
                 // The next graph does not guess here; after some rounds the function keeps its frameless form.
                 (where.Code.FailedGuesses ??= []).Add(where.Pc);
                 if (++data.Deopts >= DeoptsPerMethod || ++point.Count >= DeoptsPerPoint)

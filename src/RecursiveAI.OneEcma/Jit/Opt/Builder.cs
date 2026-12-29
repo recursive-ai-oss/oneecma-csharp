@@ -986,7 +986,15 @@ internal sealed class Builder
     private static SeenProperty? Same(in SiteFeedback seen, out Shape[] shapes)
     {
         shapes = [];
-        if (!seen.Ran || seen.Megamorphic || seen.Properties is not { Length: > 0 } list)
+        if (!seen.Ran || seen.Megamorphic || seen.Properties is not { Length: > 0 } all)
+        {
+            return null;
+        }
+
+        // A hit on a prototype that has changed since says nothing any more: a guard made from it would fail at once. The cache
+        // refills only for the receivers that come again, so such hits stay beside good ones.
+        SeenProperty[] list = [.. all.Where(p => p.Holder is null || ReferenceEquals(p.Holder.Shape, p.HolderShape))];
+        if (list.Length == 0)
         {
             return null;
         }
