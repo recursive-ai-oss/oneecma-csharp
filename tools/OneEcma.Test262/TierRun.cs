@@ -54,7 +54,7 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
 
         // The engine reads this from the thread that creates it.
         OptSettings.ForThisThread = OptimizeAfter == 0 ? null
-            : new OptSettings { Threshold = OptimizeAfter, StressEvery = FailEvery, Backend = new Counting(new Backend()) };
+            : new OptSettings { Threshold = OptimizeAfter, StressEvery = FailEvery, Backend = new Counting(new Backend { Background = false }) };
     }
 
     /// <summary>
