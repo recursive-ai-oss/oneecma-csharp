@@ -41,6 +41,23 @@ public sealed class CachedPrototypeTests
         Assert.False(first.IsAlive);
     }
 
+    // The same with the optimizing tier on: what only records what sites met, and what has made optimized methods from it.
+    [Theory(Skip = "fails: what the optimizing tier records at a site keeps a dropped prototype alive")]
+    [InlineData(int.MaxValue)]
+    [InlineData(2)]
+    public void TheOptimizingTierDoesNotKeepADroppedPrototype(int optimizeAfter)
+    {
+        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { Threshold = optimizeAfter, Backend = new Jit.Opt.Backend { Background = false } };
+        try
+        {
+            ADroppedPrototypeIsNotKept(ExecutionMode.Fast, 1);
+        }
+        finally
+        {
+            Jit.Opt.OptSettings.ForThisThread = null;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference Make(ScriptEngine engine) => new(engine.Evaluate("make()", cancellationToken: TestContext.Current.CancellationToken).AsObject);
 
