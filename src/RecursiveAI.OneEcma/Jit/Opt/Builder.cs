@@ -72,8 +72,11 @@ internal sealed class Builder
         internal Node This = null!;
         internal Node? Env;
 
+        /// <summary>The function enters scopes of its own, so its environment is not the one it was made in.</summary>
+        internal bool Scopes;
+
         /// <summary>Where an inlined function returns from, and what.</summary>
-        internal readonly List<(Block Block, Node Value)> Returns = [];
+        internal readonly List<(Block Block, Node Value, Node? Env)> Returns = [];
     }
 
     /// <summary>The values of locals and operands at one point.</summary>
@@ -82,7 +85,10 @@ internal sealed class Builder
         internal required Node[] Locals;
         internal required List<Node> Stack;
 
-        internal State Copy() => new() { Locals = [.. Locals], Stack = [.. Stack] };
+        /// <summary>The current environment; null in a function that uses none.</summary>
+        internal Node? Env;
+
+        internal State Copy() => new() { Locals = [.. Locals], Stack = [.. Stack], Env = Env };
 
         internal Node Pop()
         {
@@ -155,6 +161,13 @@ internal sealed class Builder
             or Op.Jmp or Op.JmpBack or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep
             or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq
             or Op.Return or Op.ReturnUndef or Op.Call or Op.New => true,
+
+        Op.StoreGlobal or Op.LoadLocalChecked or Op.StoreLocalChecked or Op.StoreSlotChecked or Op.PushScope or Op.PopScope or Op.CopyScope
+            or Op.GetElemMethod or Op.In or Op.DeleteProp or Op.DeleteElem
+            or Op.Throw or Op.Rethrow or Op.ThrowError or Op.ThrowConstAssign or Op.ThrowConstAssignLocal => true,
+
+        // Such a closure holds its maker's `this`, which the activation record does not keep for it.
+        Op.MakeClosure => !code.Functions[a.Ops[pc].A].UsesOuterThis,
 
         // An arrow's receiver is its maker's, which the activation record does not hold.
         Op.LoadThis => code.Kind != FunctionKind.Arrow,
@@ -266,10 +279,13 @@ internal sealed class Builder
     private void BuildBody(Function f, Block entry)
     {
         Analysis a = f.A;
-        if (f.Env is null && UsesEnv(a))
+        if (f.Env is null && Has(a, static op => op is Op.LoadSlot or Op.LoadSlotChecked or Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot
+            or Op.PushScope or Op.PopScope or Op.CopyScope or Op.MakeClosure))
         {
             f.Env = Add(entry, f, 0, IrOp.FunctionEnv, Rep.Env, f.Context.Function!);
         }
+
+        f.Scopes = Has(a, static op => op is Op.PushScope or Op.CopyScope);
 
         Node undefined = Constant(entry, f, 0, default, TypeSet.Undefined);
         var locals = new Node[f.Context.Code.NumLocals];
@@ -306,10 +322,18 @@ internal sealed class Builder
                 }
             }
 
+            if (f.Env is not null)
+            {
+                Node phi = _graph.NewNode(IrOp.Phi, Rep.Env);
+                (phi.Context, phi.Pc) = (f.Context, start);
+                block.Phis.Add(phi);
+                state.Env = phi;
+            }
+
             states[start] = state;
         }
 
-        Edge(entry, new State { Locals = locals, Stack = [] }, blocks[0], exits);
+        Edge(entry, new State { Locals = locals, Stack = [], Env = f.Env }, blocks[0], exits);
         Add(entry, f, 0, IrOp.Jump, Rep.None);
 
         foreach (int start in order)
@@ -332,7 +356,8 @@ internal sealed class Builder
                 State state = exits[from].Where((_, i) => from.Successors[i] == block).ElementAt(nth);
                 for (int i = 0; i < block.Phis.Count; i++)
                 {
-                    block.Phis[i].Inputs.Add(i < state.Locals.Length ? state.Locals[i] : state.Stack[i - state.Locals.Length]);
+                    int operand = i - state.Locals.Length;
+                    block.Phis[i].Inputs.Add(operand < 0 ? state.Locals[i] : operand < state.Stack.Count ? state.Stack[operand] : state.Env!);
                 }
             }
         }
@@ -346,11 +371,11 @@ internal sealed class Builder
         Connect(from, to);
     }
 
-    private static bool UsesEnv(Analysis a)
+    private static bool Has(Analysis a, Func<Op, bool> wanted)
     {
         for (int pc = 0; pc < a.Ops.Length; pc++)
         {
-            if (a.Stack[pc] is not null && a.Ops[pc].Op is Op.LoadSlot or Op.LoadSlotChecked or Op.StoreSlot or Op.InitSlot)
+            if (a.Stack[pc] is not null && wanted(a.Ops[pc].Op))
             {
                 return true;
             }
@@ -397,7 +422,7 @@ internal sealed class Builder
             }
         }
 
-        return new FrameState(f.Context, pc, live, [.. s.Stack.Take(stackDepth)], args, f.Caller);
+        return new FrameState(f.Context, pc, live, [.. s.Stack.Take(stackDepth)], args, f.Caller, f.Scopes ? s.Env : null);
     }
 
     /// <summary>A guard before anything of the instruction at <paramref name="pc"/> was done; <paramref name="before"/> is the state there.</summary>
@@ -500,10 +525,72 @@ internal sealed class Builder
                     s.Stack.Add(f.This);
                     break;
 
+                case Op.LoadLocalChecked:
+                    Initialized(block, f, pc, s, s.Locals[ins.A]);
+                    s.Stack.Add(s.Locals[ins.A]);
+                    break;
+                case Op.StoreLocalChecked:
+                    Initialized(block, f, pc, s, s.Locals[ins.A]);
+                    s.Locals[ins.A] = s.Pop();
+                    break;
+                case Op.StoreSlotChecked:
+                    {
+                        Node env = Scope(block, f, s, pc, ins.A);
+                        Node old = Add(block, f, pc, IrOp.LoadSlot, Rep.Tagged, env);
+                        old.Imm = ins.B;
+                        Guard(block, f, pc, StateAt(f, pc, s, s.Stack.Count), IrOp.GuardInitialized, old);
+                        Add(block, f, pc, IrOp.StoreSlot, Rep.None, env, s.Pop()).Imm = ins.B;
+                        break;
+                    }
+
+                case Op.PushScope:
+                case Op.CopyScope:
+                    {
+                        Node n = Add(block, f, pc, ins.Op == Op.PushScope ? IrOp.PushScope : IrOp.CopyScope, Rep.Env, s.Env!);
+                        n.Imm = ins.A;
+                        s.Env = n;
+                        break;
+                    }
+
+                case Op.PopScope:
+                    s.Env = Scope(block, f, s, pc, 1);
+                    break;
+                case Op.MakeClosure:
+                    s.Stack.Add(Generic(block, f, pc, IrOp.MakeClosure, s.Env!, f.Context.Function!));
+                    break;
+                case Op.StoreGlobal:
+                    Generic(block, f, pc, IrOp.StoreGlobal, s.Pop()).Rep = Rep.None;
+                    break;
+                case Op.GetElemMethod:
+                    {
+                        Node key = s.Pop();
+                        Node target = s.Pop();
+                        s.Stack.Add(Generic(block, f, pc, IrOp.GetElem, target, key));
+                        s.Stack.Add(target);
+                        break;
+                    }
+
+                case Op.In:
+                case Op.DeleteElem:
+                    {
+                        Node y = s.Pop();
+                        s.Stack.Add(Generic(block, f, pc, IrOp.Operator, s.Pop(), y));
+                        break;
+                    }
+
+                case Op.Throw:
+                case Op.Rethrow:
+                case Op.ThrowError:
+                case Op.ThrowConstAssign:
+                case Op.ThrowConstAssignLocal:
+                    // Throwing is the interpreter's: it has the site, the stack and the handlers of the frames made on the way out.
+                    Add(block, f, pc, IrOp.Deopt, Rep.None).State = StateAt(f, pc, s, s.Stack.Count);
+                    return;
+
                 case Op.LoadSlot:
                 case Op.LoadSlotChecked:
                     {
-                        Node n = Add(block, f, pc, ins.Op == Op.LoadSlot ? IrOp.LoadSlot : IrOp.LoadSlotChecked, Rep.Tagged, Scope(block, f, pc, ins.A));
+                        Node n = Add(block, f, pc, ins.Op == Op.LoadSlot ? IrOp.LoadSlot : IrOp.LoadSlotChecked, Rep.Tagged, Scope(block, f, s, pc, ins.A));
                         n.Imm = ins.B;
                         s.Stack.Add(n);
                         break;
@@ -512,7 +599,7 @@ internal sealed class Builder
                 case Op.StoreSlot:
                 case Op.InitSlot:
                     {
-                        Node env = Scope(block, f, pc, ins.A);
+                        Node env = Scope(block, f, s, pc, ins.A);
                         Add(block, f, pc, IrOp.StoreSlot, Rep.None, env, s.Pop()).Imm = ins.B;
                         break;
                     }
@@ -598,6 +685,7 @@ internal sealed class Builder
                 case Op.Not:
                 case Op.BitNot:
                 case Op.Typeof:
+                case Op.DeleteProp:
                 case Op.ToNumeric:
                 case Op.Inc:
                 case Op.Dec:
@@ -644,11 +732,15 @@ internal sealed class Builder
                         Node value = ins.Op == Op.Return ? s.Pop() : Constant(block, f, pc, default, TypeSet.Undefined);
                         if (f.Caller is null)
                         {
-                            Add(block, f, pc, IrOp.Return, Rep.None, value);
+                            Node done = Add(block, f, pc, IrOp.Return, Rep.None, value);
+                            if (f.Scopes)
+                            {
+                                done.Inputs.Add(s.Env!);
+                            }
                         }
                         else
                         {
-                            f.Returns.Add((block, value));
+                            f.Returns.Add((block, value, f.Scopes ? s.Env : null));
                         }
 
                         return;
@@ -718,14 +810,18 @@ internal sealed class Builder
         Edge(block, jumpOnOne ? fell : jumped, jumpOnOne ? fall : jump, exits);
     }
 
-    private Node Scope(Block block, Function f, int pc, int hops)
+    /// <summary>A test that a checked local holds a value; where it cannot be uninitialized the test is removed (Passes).</summary>
+    private void Initialized(Block block, Function f, int pc, State s, Node value) =>
+        s.Replace(value, Guard(block, f, pc, StateAt(f, pc, s, s.Stack.Count), IrOp.GuardInitialized, value));
+
+    private Node Scope(Block block, Function f, State s, int pc, int hops)
     {
         if (hops == 0)
         {
-            return f.Env!;
+            return s.Env!;
         }
 
-        Node n = Add(block, f, pc, IrOp.ParentEnv, Rep.Env, f.Env!);
+        Node n = Add(block, f, pc, IrOp.ParentEnv, Rep.Env, s.Env!);
         n.Imm = hops;
         return n;
     }
@@ -947,9 +1043,14 @@ internal sealed class Builder
         var phi = _graph.NewNode(IrOp.Phi, Rep.Tagged);
         (phi.Context, phi.Pc, phi.Type) = (f.Context, pc, TypeSet.None);
         after.Phis.Add(phi);
-        foreach ((Block from, Node value) in inner.Returns)
+        foreach ((Block from, Node value, Node? env) in inner.Returns)
         {
-            Add(from, inner, value.Pc, IrOp.LeaveInline, Rep.None);
+            Node leave = Add(from, inner, value.Pc, IrOp.LeaveInline, Rep.None);
+            if (env is not null)
+            {
+                leave.Inputs.Add(env);
+            }
+
             Add(from, inner, value.Pc, IrOp.Jump, Rep.None);
             Connect(from, after);
             phi.Inputs.Add(value);

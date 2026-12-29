@@ -222,6 +222,109 @@ public sealed class DeoptTests
         Assert.Contains(0, code.FailedGuesses!);
     }
 
+    [Fact]
+    public void ThrowsAreCountedApartAndTheMethodIsNotMadeAgain()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = int.MaxValue });
+        engine.Evaluate("function refuse(x) { throw x; }", "case.js", ct);
+        FunctionCode code = ((ScriptFunction)engine.Evaluate("refuse", cancellationToken: ct).Ref!).Code;
+        Compiler.CompilePending(code);
+        int at = Array.FindIndex(code.Ops, i => i.Op == Op.Throw);
+        var points = new DeoptPoint[] { new(DeoptReason.Unseen, [new DeoptFrame(code, at, code.NumLocals, 1, 1)]) };
+        var before = new OptData(code, new FreeCode1((_, _, _, _) => default)) { Points = [new(DeoptReason.Stress, points[0].Frames)] };
+        FreeCode1 baseline = before.LeaveAtOnce;
+        var data = new OptData(code, baseline) { Points = points };
+        FreeCode1 method = data.LeaveAtOnce;
+        code.Free = method;
+        string Sum(int calls) => engine.ToDisplayString(engine.Evaluate(
+            "var t = 0; [...Array(" + calls.ToString(CultureInfo.InvariantCulture) + ").keys()].forEach(i => { try { [i].forEach(refuse); } catch (e) { t += e; } }); t", "case.js", ct));
+
+        Assert.Equal("19900", Sum(Vm.MaxFreeThrows));
+        Assert.Same(method, code.Free);
+        Assert.Equal("6", Sum(4));
+        Assert.Same(baseline, code.Free);
+        Assert.Equal(0, code.OptCountdown);
+        Assert.Null(code.FailedGuesses);
+        Assert.Equal(0, data.Deopts);
+    }
+
+    // A function with a scope of its own has made an environment when it leaves: the frame gets that one, not the function's.
+    private const string Scoped = "function f(x) { var r; { let a = x + 1; r = function () { return a; }; a++; } return r() * 100 + x; }";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheEnvironmentOfAScopeGoesWithTheFrame(bool inlined)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var limits = new EngineLimits();
+        string Run(bool byHand)
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { Limits = limits, CompileThreshold = int.MaxValue });
+            engine.Evaluate(Scoped + " function g(x) { return f(x) + 1; }", "case.js", ct);
+            ScriptFunction Function(string name) => (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
+            ScriptFunction f = Function("f"), g = Function("g");
+            Compiler.CompilePending(f.Code);
+            Compiler.CompilePending(g.Code);
+            if (byHand)
+            {
+                int push = Array.FindIndex(f.Code.Ops, i => i.Op == Op.PushScope);
+                Assert.True(push >= 0);
+                OptData data = null!;
+
+                // f up to having entered its block, or g with that compiled into it.
+                JsValue[] Enter(Agent ag, JsValue x)
+                {
+                    Vm.Jit.FreeRecord(ag, f, Vm.Jit.FreeSloppyThis(f, default));
+                    Env scope = Vm.Jit.FreePushScope(f.Env!, f.Code, f.Code.Ops[push].A);
+                    var values = new JsValue[f.Code.NumLocals + 2];
+                    for (int pc = 0; pc < push; pc++)
+                    {
+                        if (f.Code.Ops[pc].Op == Op.LoadArg && f.Code.Ops[pc + 1].Op is Op.StoreLocal or Op.StoreLocalChecked)
+                        {
+                            values[f.Code.Ops[pc + 1].A] = x;
+                        }
+                    }
+
+                    values[^2] = x;
+                    values[^1] = Vm.Jit.EnvValue(scope);
+                    return values;
+                }
+
+                var inF = new DeoptFrame(f.Code, push + 1, f.Code.NumLocals, 0, 1, Env: true);
+                FreeCode1 alone = (ag, fn, self, x) =>
+                {
+                    Vm.Jit.FreeCharge(ag, fn);
+                    JsValue[] values = Enter(ag, x);
+                    Vm.Jit.Deoptimize(ag, data, 0, values);
+                    return Vm.Jit.Exit();
+                };
+                FreeCode1 around = (ag, fn, self, x) =>
+                {
+                    Vm.Jit.FreeCharge(ag, fn);
+                    Act act = Vm.Jit.FreeRecord(ag, fn, Vm.Jit.FreeSloppyThis(fn, self));
+                    act.Pc = Array.FindIndex(fn.Code.Ops, i => i.Op == Op.Call);
+                    Vm.Jit.FreeCharge(ag, f);
+                    var its = new JsValue[fn.Code.NumLocals + 1];
+                    Array.Fill(its, x);
+                    Vm.Jit.Deoptimize(ag, data, 0, [.. its, .. Enter(ag, x)]);
+                    return Vm.Jit.Exit();
+                };
+                FreeCode1 method = inlined ? around : alone;
+                var inG = new DeoptFrame(g.Code, Array.FindIndex(g.Code.Ops, i => i.Op == Op.Call), g.Code.NumLocals, 0, 1);
+                data = new OptData(inlined ? g.Code : f.Code, method) { Points = [new(DeoptReason.Stress, inlined ? [inG, inF] : [inF])] };
+                (inlined ? g : f).Code.Free = method;
+            }
+
+            return Outcome(engine, "[1, 2, 3].map(" + (inlined ? "g" : "f") + ").join()", ct) + Billed(engine, limits);
+        }
+
+        string interpreted = Run(byHand: false);
+        Assert.StartsWith(inlined ? "value 302," : "value 301,", interpreted, StringComparison.Ordinal);
+        Assert.Equal(interpreted, Run(byHand: true));
+    }
+
     private static string Outcome(ScriptEngine engine, string source, CancellationToken ct)
     {
         try
@@ -283,8 +386,9 @@ internal static class LeavingByHand
     {
         Vm.Jit.FreeCharge(ag, fn);
         Vm.Jit.FreeRecord(ag, fn, Vm.Jit.FreeSloppyThis(fn, self));
-        var values = new JsValue[fn.Code.NumLocals + 1];
-        values[^1] = x;
+        // Every local, operand and argument the point has is the one argument.
+        var values = new JsValue[fn.Code.NumLocals + data.Points[0].Frames[0].Stack + 1];
+        Array.Fill(values, x);
         Vm.Jit.Deoptimize(ag, data, 0, values);
         return Vm.Jit.Exit();
     }

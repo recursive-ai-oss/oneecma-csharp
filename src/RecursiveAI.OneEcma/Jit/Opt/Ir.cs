@@ -66,6 +66,16 @@ internal enum IrOp : byte
     Phi,
 
     // ---- environments ----
+    /// <summary>A new scope inside input 0: scope <see cref="Node.Imm"/> of <see cref="Node.Context"/>'s code (PushScope, which may bill).</summary>
+    PushScope,
+
+    /// <summary>The next iteration's copy of input 0 (CopyScope).</summary>
+    CopyScope,
+
+    /// <summary>A closure of function <see cref="Node.Imm"/> of the context's code over input 0, made by the function object input 1; none
+    /// that uses its maker's <c>this</c>.</summary>
+    MakeClosure,
+
     /// <summary>The environment a function was made in: input is the function.</summary>
     FunctionEnv,
 
@@ -97,6 +107,9 @@ internal enum IrOp : byte
     GetElem,
     SetElem,
     LoadGlobal,
+
+    /// <summary>StoreGlobal of input 0.</summary>
+    StoreGlobal,
     NewObject,
     NewArray,
     ArrayPush,
@@ -117,6 +130,9 @@ internal enum IrOp : byte
     // ---- speculation: each deoptimizes to <see cref="Node.State"/> when its test fails, before anything of its instruction was done ----
     /// <summary>Input 0 is one of the types <see cref="Node.Imm"/> (a <see cref="TypeSet"/>). The result is the value, known to be that.</summary>
     GuardType,
+
+    /// <summary>Input 0 is not the mark of an uninitialized binding; the interpreter throws the error when it is.</summary>
+    GuardInitialized,
 
     /// <summary>Input 0 is an object whose shape is one of <see cref="Node.Shapes"/>: the test of the interpreter's cache hit. With
     /// <see cref="Node.Imm"/> 1 the object is to be written: it must also not be one whose writes are asked about (SlowWrite).</summary>
@@ -177,7 +193,7 @@ internal enum IrOp : byte
     /// </summary>
     EnterInline,
 
-    /// <summary>Leaves it (FreeLeave).</summary>
+    /// <summary>Leaves it (FreeLeave; with the function's environment as input 0, when it makes scopes, FreeLeaveScopes).</summary>
     LeaveInline,
 
     // ---- terminators ----
@@ -186,6 +202,7 @@ internal enum IrOp : byte
     /// <summary>To successor 0 when input 0 (a <see cref="Rep.Bit"/>) is 1, else successor 1.</summary>
     Branch,
 
+    /// <summary>Returns input 0 from the root; input 1, when there, is its environment (FreeLeaveScopes).</summary>
     Return,
 
     /// <summary>Leaves to the interpreter at <see cref="Node.State"/>, unconditionally.</summary>

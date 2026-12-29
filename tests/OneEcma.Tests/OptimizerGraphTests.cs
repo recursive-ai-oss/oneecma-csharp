@@ -93,7 +93,8 @@ public class OptimizerGraphTests
     {
         Graph graph = Build("function f(o) { var x = o.a; o.a = x; return x; } f({ a: 1 }); f({ a: 2 }); [f]");
 
-        Assert.Contains(graph.Blocks.SelectMany(b => b.Nodes), n => n.Op == IrOp.GuardShape && n.Imm == 1);
+        // The read's guard does not stand in for the write's, which also asks whether the object takes writes directly.
+        Assert.Equal([0, 1], graph.Blocks.SelectMany(b => b.Nodes).Where(n => n.Op == IrOp.GuardShape).Select(n => n.Imm).Order());
         Assert.Equal(1, Count(graph, IrOp.StoreField));
     }
 
@@ -216,5 +217,38 @@ public class OptimizerGraphTests
 
         Assert.Equal(0, Count(graph, IrOp.GuardShape));
         Assert.Equal(1, Count(graph, IrOp.GetProp));
+    }
+
+    private const string Counter = "function f(n) { const k = 2; let t = 0; for (let i = 0; i < n; i++) { t += [1].map(() => i * k)[0]; } return t; } f(3); [f]";
+
+    [Fact]
+    public void ScopesAndClosuresAreModelledAndNeedNoInitializationTest()
+    {
+        Graph graph = Build(Counter);
+
+        Assert.Equal(1, Count(graph, IrOp.MakeClosure));
+        Assert.True(Count(graph, IrOp.PushScope) >= 1);
+        Assert.True(Count(graph, IrOp.CopyScope) >= 1);
+
+        // Only the stores into captured bindings test what the slot holds.
+        Assert.All(graph.Blocks.SelectMany(b => b.Nodes).Where(n => n.Op == IrOp.GuardInitialized), n => Assert.Equal(IrOp.LoadSlot, n.Inputs[0].Op));
+        Assert.All(graph.Blocks.SelectMany(b => b.Nodes).Where(n => n.Op == IrOp.Return), n => Assert.Equal(2, n.Inputs.Count));
+    }
+
+    [Fact]
+    public void AThrowLeavesForTheInterpreter()
+    {
+        Graph graph = Build("function f(a) { if (a) throw new Error(a); return 1; } f(0); [f]");
+
+        Assert.Equal(1, Count(graph, IrOp.Deopt));
+        Assert.Equal(1, Count(graph, IrOp.Return));
+    }
+
+    [Fact]
+    public void ABindingReadBeforeItsDeclarationKeepsItsTest()
+    {
+        Graph graph = Build("function f(a) { if (a) { x = 1; } let x = 2; return x; } f(0); [f]");
+
+        Assert.Equal(1, Count(graph, IrOp.GuardInitialized));
     }
 }
