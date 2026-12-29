@@ -208,6 +208,7 @@ public class OptimizedRunTests
         var f = (ScriptFunction)engine.Evaluate("f", cancellationToken: cancel).Ref!;
         Assert.True(SpinWait.SpinUntil(() => f.Code.Free?.Target is OptData, TimeSpan.FromSeconds(30)));
         Assert.Equal(62681, engine.Evaluate("Reflect.apply(f, null, [2])", cancellationToken: cancel).AsNumber);
+        Assert.Equal(0, backend.Backend.BackgroundFailures);
     }
 
     private sealed class Counting : IBackend
