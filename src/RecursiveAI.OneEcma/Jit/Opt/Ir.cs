@@ -205,6 +205,12 @@ internal enum IrOp : byte
     /// <summary>Returns input 0 from the root; input 1, when there, is its environment (FreeLeaveScopes).</summary>
     Return,
 
+    /// <summary>The walk a <c>for-in</c> over input 0 goes on with: the interpreter's own, so a way out inside the loop has nothing to make.</summary>
+    ForInStart,
+
+    /// <summary>The step of a turn and the next key of walk input 0, or the mark of <c>Vm.Jit.Exit</c> at the end.</summary>
+    ForInNext,
+
     /// <summary>Before an instruction of the root that a handler covers: what the handler would find, in <see cref="Node.State"/>, should the
     /// instruction, or a call inlined at it, throw. Does nothing but say in the root's record which instruction that is.</summary>
     CatchPoint,
