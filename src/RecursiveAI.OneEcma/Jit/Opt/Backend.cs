@@ -46,8 +46,9 @@ internal sealed class Backend : IBackend
         {
             written = new Emission(graph, data).Write();
         }
-        catch (Unsupported)
+        catch (Unsupported e)
         {
+            Agent.CurrentOrNull?.Opt?.Log?.Add("unsupported " + graph.Root.Code.Name + ": " + e.Message);
             return null;
         }
 
@@ -104,7 +105,7 @@ internal sealed class Backend : IBackend
     }
 
     /// <summary>The graph holds something there is no IL for yet.</summary>
-    private sealed class Unsupported : Exception;
+    private sealed class Unsupported(string what) : Exception(what);
 
     [RequiresDynamicCode("Emits IL.")]
     private sealed class Emission
@@ -157,7 +158,7 @@ internal sealed class Backend : IBackend
             _arity = Array.IndexOf(Vm.Jit.FreeTypes, data.Baseline.GetType());
             if (_arity < 0 || _arity > Analysis.MaxFreeArity)
             {
-                throw new Unsupported();
+                throw new Unsupported("arity");
             }
 
             _il = new IlCode(_arity);
@@ -295,7 +296,7 @@ internal sealed class Backend : IBackend
         {
             if (state is null)
             {
-                throw new Unsupported();
+                throw new Unsupported("a state is missing");
             }
 
             Target label = _il.DefineLabel();
@@ -353,7 +354,7 @@ internal sealed class Backend : IBackend
             Rep.Float64 => typeof(double),
             Rep.Bit => typeof(int),
             Rep.Env => typeof(Env),
-            _ => throw new Unsupported(),
+            _ => throw new Unsupported("a representation"),
         };
 
         /// <summary>Puts the value of <paramref name="node"/> on the IL stack as <paramref name="rep"/>.</summary>
@@ -419,7 +420,7 @@ internal sealed class Backend : IBackend
                 (Rep.Bit, Rep.Tagged) => nameof(Vm.Jit.BooleanOfBit),
                 (Rep.Tagged, Rep.Bit) => nameof(Vm.Jit.Truthy),
                 (Rep.Float64, Rep.Bit) => nameof(Vm.Jit.TruthyNumber),
-                _ => throw new Unsupported(),
+                _ => throw new Unsupported("a conversion"),
             });
         }
 
@@ -624,7 +625,7 @@ internal sealed class Backend : IBackend
                 return;
             }
 
-            _low.Reference(Held(node.Context.Function ?? throw new Unsupported()));
+            _low.Reference(Held(node.Context.Function ?? throw new Unsupported("an inlined context without a function")));
             _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
         }
 
@@ -993,7 +994,7 @@ internal sealed class Backend : IBackend
                     _il.Emit(OpCodes.Throw);
                     break;
                 default:
-                    throw new Unsupported();
+                    throw new Unsupported($"op {node.Op}");
             }
         }
 
@@ -1121,7 +1122,7 @@ internal sealed class Backend : IBackend
                     made = Rep.Float64;
                     break;
                 default:
-                    throw new Unsupported();
+                    throw new Unsupported($"number operator {node.BytecodeOp}");
             }
 
             Set(node, made);
@@ -1148,7 +1149,7 @@ internal sealed class Backend : IBackend
                 global::RecursiveAI.OneEcma.Op.Ge => (OpCodes.Clt_Un, true),
                 global::RecursiveAI.OneEcma.Op.Eq or global::RecursiveAI.OneEcma.Op.StrictEq or global::RecursiveAI.OneEcma.Op.JmpIfStrictEq => (OpCodes.Ceq, false),
                 global::RecursiveAI.OneEcma.Op.Ne or global::RecursiveAI.OneEcma.Op.StrictNe => (OpCodes.Ceq, true),
-                _ => throw new Unsupported(),
+                _ => throw new Unsupported("a comparison"),
             };
             _il.Emit(op);
             if (negate)
@@ -1221,7 +1222,7 @@ internal sealed class Backend : IBackend
         /// </summary>
         private void CallBuiltin(Node node)
         {
-            var function = node.Value.Ref as NativeFunction ?? throw new Unsupported();
+            var function = node.Value.Ref as NativeFunction ?? throw new Unsupported("a built-in that is not one");
             KnownBuiltin known = function.Known;
             int argc = node.Inputs.Count - 2;
             if (!Builtins.ShortForms.Takes(known, argc) || argc > Analysis.MaxFreeArity)
