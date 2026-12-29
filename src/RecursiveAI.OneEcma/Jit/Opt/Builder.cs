@@ -230,7 +230,7 @@ internal sealed class Builder
             or Op.Neg or Op.Plus or Op.Not or Op.BitNot or Op.Typeof or Op.ToNumeric or Op.Inc or Op.Dec
             or Op.Jmp or Op.JmpBack or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep
             or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq
-            or Op.Return or Op.ReturnUndef or Op.Call or Op.New or Op.TryEnter or Op.TryLeave or Op.ForInStart or Op.ForInNext => true,
+            or Op.Return or Op.ReturnUndef or Op.Call or Op.New or Op.TryEnter or Op.TryLeave or Op.ForInStart or Op.ForInNext or Op.LoadThis => true,
 
         Op.StoreGlobal or Op.LoadLocalChecked or Op.StoreLocalChecked or Op.StoreSlotChecked or Op.PushScope or Op.PopScope or Op.CopyScope
             or Op.CheckObjectCoercibleDestructure or Op.GetElemMethod or Op.In or Op.DeleteProp or Op.DeleteElem
@@ -239,8 +239,6 @@ internal sealed class Builder
         // Such a closure holds its maker's `this`, which the activation record does not keep for it.
         Op.MakeClosure => !code.Functions[a.Ops[pc].A].UsesOuterThis,
 
-        // An arrow's receiver is its maker's, which the activation record does not hold.
-        Op.LoadThis => code.Kind != FunctionKind.Arrow,
         _ => false,
     };
 
@@ -614,7 +612,8 @@ internal sealed class Builder
                     s.Stack.Add(ins.A < f.Arguments.Length ? f.Arguments[ins.A] : Constant(block, f, pc, default, TypeSet.Undefined));
                     break;
                 case Op.LoadThis:
-                    s.Stack.Add(f.This);
+                    // An arrow's receiver is its maker's, and it may not be there yet.
+                    s.Stack.Add(code.Kind == FunctionKind.Arrow ? Add(block, f, pc, IrOp.OuterThis, Rep.Tagged, f.Context.Function!) : f.This);
                     break;
 
                 case Op.LoadLocalChecked:
@@ -1083,8 +1082,7 @@ internal sealed class Builder
         SiteFeedback seen = At(f.Context.Code, pc);
         if (seen.Ran && !seen.Megamorphic && seen.Targets is [var target])
         {
-            // charCodeAt has no short form: its call bills differently and stays a general call.
-            if (target.Builtin is { } builtin && builtin.Known != KnownBuiltin.CharCodeAt && Builtins.ShortForms.Takes(builtin.Known, argc))
+            if (target.Builtin is { } builtin && Builtins.ShortForms.Takes(builtin.Known, argc))
             {
                 Node g = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[0]);
                 g.Value = JsValue.FromObject(builtin);

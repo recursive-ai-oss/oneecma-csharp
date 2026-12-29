@@ -730,6 +730,27 @@ internal static partial class Vm
             }
         }
 
+        /// <summary><see cref="GetElem"/> with the element of a dense array read in the calling method, for optimized code.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue ElementInPlace(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
+        {
+            if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
+            {
+                double d = k.Num;
+                uint i = (uint)d;
+                if (i == d && i < (uint)arr.Count)
+                {
+                    JsValue v = dense[i];
+                    if (!v.IsHole)
+                    {
+                        return v;
+                    }
+                }
+            }
+
+            return GetElem(fc, pc, o, k, ag);
+        }
+
         internal static JsValue GetElem(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
         {
             if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
@@ -850,18 +871,9 @@ internal static partial class Vm
 
         // ---- calls ----
 
-        /// <summary>A compiled call site's note of its callee, for the optimizing tier.</summary>
-        [MethodImpl(Inline)]
-        internal static void NoteCall(Agent ag, FunctionCode fc, int pc, object? callee)
-        {
-            if (ag.Opt is not null)
-            {
-                Noted(fc, pc, callee);
-            }
-        }
-
+        /// <summary>A compiled call site's note of its callee, for the optimizing tier (<see cref="FunctionCode.NotesCalls"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Noted(FunctionCode fc, int pc, object? callee)
+        internal static void NoteCall(FunctionCode fc, int pc, object? callee)
         {
             if (fc.CallsSettled)
             {
@@ -1089,6 +1101,8 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
+        // Before any compiled form is looked for: an engine with the optimizing tier on needs forms that note their callees.
+        code.NotesCalls = ag.Opt is not null;
         if (code.Heat < ag.CompileThreshold)
         {
             // Not hot yet, only old enough to look for what is compiled already.

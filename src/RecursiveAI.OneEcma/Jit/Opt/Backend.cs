@@ -840,7 +840,7 @@ internal sealed class Backend : IBackend
                     Site(node);
                     PushAll(node);
                     _il.Emit(OpCodes.Ldarg_1);
-                    Call(nameof(Vm.Jit.GetElem));
+                    Call(nameof(Vm.Jit.ElementInPlace));
                     Set(node, Rep.Tagged);
                     break;
                 case IrOp.SetElem:
@@ -1057,6 +1057,13 @@ internal sealed class Backend : IBackend
                     Leave(node, node.Inputs.Count > 1 ? node.Inputs[1] : null);
                     Push(node.Inputs[0], Rep.Tagged);
                     _il.Emit(OpCodes.Ret);
+                    break;
+                case IrOp.OuterThis:
+                    Position(node);
+                    _low.Reference(Held(node.Inputs[0]));
+                    _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
+                    Call(nameof(Vm.Jit.FreeOuterThis));
+                    Set(node, Rep.Tagged);
                     break;
                 case IrOp.ForInStart or IrOp.ForInNext:
                     Position(node);
