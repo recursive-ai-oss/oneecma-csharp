@@ -428,6 +428,12 @@ internal sealed partial class FunctionCode
     /// <summary>Frameless calls left until the optimizing tier looks at this code; 0 (the start) never gets there.</summary>
     internal int OptCountdown;
 
+    /// <summary>Instructions at which a guess of optimized code has failed.</summary>
+    internal HashSet<int>? FailedGuesses;
+
+    /// <summary>How many optimized methods of this code were discarded.</summary>
+    internal int OptDiscards;
+
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
 
