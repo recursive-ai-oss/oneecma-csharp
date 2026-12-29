@@ -76,7 +76,7 @@ namespace RecursiveAI.OneEcma
             OptShare share = ShareOf(code);
             if (share.GivenUp)
             {
-                code.CallsSettled = true;
+                code.StopNoting();
                 return;
             }
 
@@ -94,7 +94,7 @@ namespace RecursiveAI.OneEcma
             code.OptCounted = (int)Math.Min(int.MaxValue, (long)code.OptCounted + code.OptChunk);
             if (share.GivenUp)
             {
-                code.CallsSettled = true;
+                code.StopNoting();
                 return false;
             }
 

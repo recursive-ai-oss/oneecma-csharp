@@ -756,7 +756,7 @@ internal static partial class Vm
                         // Where GetElem is, for what it may throw or call.
                         pc += 2;
                         f.Pc = pc - 1;
-                        if (ag.Opt is not null && (st[ins.A].Ref is not JsArray || !st[ins.C].IsNumber))
+                        if ((st[ins.A].Ref is not JsArray || !st[ins.C].IsNumber) && fc.Records(ag))
                         {
                             fc.SawTypes(pc - 1, st[ins.A], st[ins.C]);
                         }
@@ -768,7 +768,7 @@ internal static partial class Vm
                         // Where GetElem is, for what it may throw or call.
                         f.Pc = pc;
                         pc++;
-                        if (ag.Opt is not null && (st[sp - 1].Ref is not JsArray || !(ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]).IsNumber))
+                        if ((st[sp - 1].Ref is not JsArray || !(ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]).IsNumber) && fc.Records(ag))
                         {
                             fc.SawTypes(pc - 1, st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
                         }
@@ -1740,7 +1740,7 @@ internal static partial class Vm
                         {
                             JsValue k = st[--sp];
                             JsValue o = st[sp - 1];
-                            if (ag.Opt is not null && (o.Ref is not JsArray || !k.IsNumber))
+                            if ((o.Ref is not JsArray || !k.IsNumber) && fc.Records(ag))
                             {
                                 fc.SawTypes(pc - 1, o, k);
                             }
@@ -1755,7 +1755,7 @@ internal static partial class Vm
                             JsValue v = st[--sp];
                             JsValue k = st[--sp];
                             JsValue o = st[sp - 1];
-                            if (ag.Opt is not null && (o.Ref is not JsArray || !k.IsNumber))
+                            if ((o.Ref is not JsArray || !k.IsNumber) && fc.Records(ag))
                             {
                                 fc.SawTypes(pc - 1, o, k);
                             }
@@ -1796,7 +1796,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -1821,7 +1821,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -1843,7 +1843,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -1865,7 +1865,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -1887,7 +1887,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -1909,7 +1909,7 @@ internal static partial class Vm
                         sp--;
                         if (!RareArith(ins.Op, ref st[sp - 1], ref st[sp]))
                         {
-                            if (ag.Opt is not null)
+                            if (fc.Records(ag))
                             {
                                 fc.SawTypes(pc - 1, st[sp - 1], st[sp]);
                             }
@@ -1930,7 +1930,7 @@ internal static partial class Vm
                         f.Pc = pc - 1;
                         {
                             JsValue o = st[sp - 2];
-                            if (ag.Opt is not null && (o.Ref is not JsArray || !st[sp - 1].IsNumber))
+                            if ((o.Ref is not JsArray || !st[sp - 1].IsNumber) && fc.Records(ag))
                             {
                                 fc.SawTypes(pc - 1, o, st[sp - 1]);
                             }
@@ -1975,7 +1975,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -1997,7 +1997,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -2019,7 +2019,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -2041,7 +2041,7 @@ internal static partial class Vm
                             }
                             else
                             {
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawTypes(pc - 1, a, b);
                                 }
@@ -2291,7 +2291,7 @@ internal static partial class Vm
                                     throw Errors.Range("Maximum call stack size exceeded");
                                 }
 
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawCall(f.Pc, sf.Code);
                                 }
@@ -2331,7 +2331,7 @@ internal static partial class Vm
                                     fc.SawBuiltin(f.Pc, nfn, cv.Ref);
                                 }
 
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawCall(f.Pc, nfn, cv.Ref);
                                 }
@@ -2358,6 +2358,11 @@ internal static partial class Vm
                                 if (--ag.Fuel < 0)
                                 {
                                     ag.Tick();
+                                }
+
+                                if (fo is BoundFunction bound && fc.Records(ag))
+                                {
+                                    fc.SawBoundCall(f.Pc, bound);
                                 }
 
                                 JsValue r2 = fo.Call(st[bs + 1], new ReadOnlySpan<JsValue>(st, bs + 2, argc));
@@ -2432,7 +2437,7 @@ internal static partial class Vm
                                     throw Errors.Range("Maximum call stack size exceeded");
                                 }
 
-                                if (ag.Opt is not null)
+                                if (fc.Records(ag))
                                 {
                                     fc.SawCall(f.Pc, sf.Code);
                                 }
