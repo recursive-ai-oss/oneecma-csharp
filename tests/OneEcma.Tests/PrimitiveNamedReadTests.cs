@@ -69,10 +69,12 @@ public sealed class PrimitiveNamedReadTests
             "2,b,seven,charAt,undefined,undefined,undefined,sym,36,b,h,charAt,undefined,undefined,undefined,sym,undefined,undefined,undefined,undefined,toFixed,undefined,undefined,undefined");
     }
 
-    [Fact]
-    public void AStringReadsTheNamesOfTheRealmThatReads()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStringReadsTheNamesOfTheRealmThatReads(bool compiled)
     {
-        var engine = new ScriptEngine();
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 });
         JsRealm other = engine.CreateRealm();
         const string Script = "String.prototype.who = WHO; const read = (v, k) => v[k]; let r; for (let i = 0; i < 100; i++) { read('a', 'at'); r = read('a', 'who'); } r";
 

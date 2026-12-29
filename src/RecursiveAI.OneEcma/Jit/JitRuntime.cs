@@ -565,7 +565,7 @@ internal static partial class Vm
             }
         }
 
-        internal static JsValue GetElem(JsValue o, JsValue k)
+        internal static JsValue GetElem(JsValue o, JsValue k, Agent ag)
         {
             if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
             {
@@ -585,7 +585,7 @@ internal static partial class Vm
                 return ta.GetByNumber(k.Num);
             }
 
-            return Vm.GetElem(o, k);
+            return Vm.GetElem(o, k, ag);
         }
 
         internal static void SetElem(FunctionCode fc, JsValue o, JsValue k, JsValue v) => Vm.SetElem(o, k, v, fc.Strict);
