@@ -165,6 +165,30 @@ public class OptimizedRunTests
     }
 
     [Fact]
+    public void CodeTakenOverFromAnotherEngineIsOptimizedToo()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+
+        // Source of its own, so that only the first engine here has compiled it.
+        const string source = "function taken(a) { return a * 7717 + 1 } var t; for (var i = 0; i < 3000; i++) t = taken(i); t";
+        new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1 }).Evaluate(source, cancellationToken: cancel);
+        var backend = new Counting();
+        OptSettings.ForThisThread = OptSettings.Forced(backend);
+        try
+        {
+            // Far fewer calls than this engine would compile after, so only what it takes over can be optimized.
+            var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1_000_000 });
+            Assert.Equal((2999 * 7717) + 1, engine.Evaluate(source, cancellationToken: cancel).AsNumber);
+        }
+        finally
+        {
+            OptSettings.ForThisThread = null;
+        }
+
+        Assert.True(backend.Made > 0, "nothing was optimized");
+    }
+
+    [Fact]
     public void AMethodCompiledInTheBackgroundIsInstalled()
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;

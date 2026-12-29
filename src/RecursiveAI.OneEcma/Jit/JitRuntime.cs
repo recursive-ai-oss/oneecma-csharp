@@ -1095,6 +1095,12 @@ internal static partial class Vm
             if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             {
                 RecursiveAI.OneEcma.Jit.CodeCache.Adopt(code);
+
+                // Code taken over this early is still to be optimized.
+                if (code.Compiled is not null && ag.Opt is { } early)
+                {
+                    code.OptCountdown = early.Threshold;
+                }
             }
 
             return code.Compiled;
