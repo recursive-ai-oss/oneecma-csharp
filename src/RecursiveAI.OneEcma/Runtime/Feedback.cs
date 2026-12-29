@@ -115,8 +115,24 @@ internal sealed partial class FunctionCode
     private uint[]? _types;
     private CallSite?[]? _calls;
 
-    /// <summary>The optimizing tier has looked at this code and left it as it is: its compiled calls need not be noted any more.</summary>
+    /// <summary>
+    /// Its compiled calls need not be noted any more: enough have been, or the optimizing tier has looked at this code and left it as
+    /// it is. Compiled code reads this before it makes a note.
+    /// </summary>
     internal bool CallsSettled;
+
+    // Notes from compiled code, over all sites of the function, after which it stops making them: the callees are known by then, and
+    // one that shows up later only fails a guard, once. Without a bound every call in a function never optimized pays for its note.
+    private const int CallNotes = 512;
+
+    internal int CallNotesLeft = CallNotes;
+
+    /// <summary>Has compiled code note callees again, from a full allowance.</summary>
+    internal void NoteCallsAgain()
+    {
+        CallNotesLeft = CallNotes;
+        CallsSettled = false;
+    }
 
     /// <summary>Its engine has the optimizing tier on, so its compiled forms have call sites that note their callees.</summary>
     internal bool NotesCalls;
@@ -146,7 +162,7 @@ internal sealed partial class FunctionCode
     {
         _types = null;
         _calls = null;
-        CallsSettled = false;
+        NoteCallsAgain();
     }
 
     internal TypeSet LeftTypes(int pc) => _types is { } t ? (TypeSet)(ushort)t[pc] : TypeSet.None;

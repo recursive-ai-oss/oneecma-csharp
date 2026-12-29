@@ -298,4 +298,18 @@ public class FeedbackTests
         (second.FailedGuesses ??= []).Add(1);
         Assert.Contains(1, first.FailedGuesses!);
     }
+
+    // Every call with a note costs, so a function that is never optimized stops making them.
+    [Fact]
+    public void CompiledCodeStopsNotingAfterEnoughCalls()
+    {
+        ScriptEngine engine = Engine(1);
+        Run(engine, "function a() {} function call(f) { f(); } for (let i = 0; i < 2000; i++) call(a);");
+
+        FunctionCode code = Code(engine, "call");
+        Assert.True(code.CallsSettled);
+        SeenTarget target = Assert.Single(Site(code, Op.Call).Targets!);
+        Assert.Same(Code(engine, "a"), target.Code);
+        Assert.InRange(target.Count, 1, 600);
+    }
 }

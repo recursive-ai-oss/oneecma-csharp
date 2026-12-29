@@ -23,6 +23,7 @@ internal sealed partial class Translator
     private static readonly FieldInfo EnvParent = typeof(Env).GetField("Parent", Members)!;
     private static readonly FieldInfo EnvSlots = typeof(Env).GetField("Slots", Members)!;
     private static readonly FieldInfo CodeConsts = typeof(FunctionCode).GetField("Consts", Members)!;
+    private static readonly FieldInfo CallsSettledField = typeof(FunctionCode).GetField("CallsSettled", Members)!;
     private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
     private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
     private static readonly FieldInfo FunctionRealm = typeof(JsFunction).GetField("Realm", Members)!;
@@ -3151,6 +3152,10 @@ internal sealed partial class Translator
             return;
         }
 
+        Label settled = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, _fc);
+        _il.Emit(OpCodes.Ldfld, CallsSettledField);
+        _il.Emit(OpCodes.Brtrue, settled);
         _il.Emit(OpCodes.Ldloc, _fc);
         Int(pc);
         Reference(callee);
@@ -3164,6 +3169,7 @@ internal sealed partial class Translator
         }
 
         Call(nameof(Vm.Jit.NoteCall));
+        _il.MarkLabel(settled);
     }
 
     /// <summary>The ordinary call; <paramref name="guessed"/> where a guess at the callee was wrong, for which nothing is compiled into the site.</summary>

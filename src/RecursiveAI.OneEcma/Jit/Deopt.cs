@@ -257,7 +257,7 @@ namespace RecursiveAI.OneEcma
                         code.OptCountdown = code.OptChunk = countdown;
 
                         // Nothing will be made again: call sites need not note what they call.
-                        code.CallsSettled = false;
+                        code.NoteCallsAgain();
                         if (countdown == 0)
                         {
                             RecursiveAI.OneEcma.Jit.Opt.Optimizer.GiveUp(code);

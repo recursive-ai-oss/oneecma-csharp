@@ -61,7 +61,7 @@ internal static class Optimizer
         lock (code)
         {
             code.OptEpoch++;
-            code.CallsSettled = false;
+            code.NoteCallsAgain();
             if (code.Free?.Target is OptData data)
             {
                 code.Free = data.Baseline;

@@ -854,9 +854,9 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void NoteCall(FunctionCode fc, int pc, object? callee, object? receiver)
         {
-            if (fc.CallsSettled)
+            if (--fc.CallNotesLeft <= 0)
             {
-                return;
+                fc.CallsSettled = true;
             }
 
             if (callee is ScriptFunction sf)
