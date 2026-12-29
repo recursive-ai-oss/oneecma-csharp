@@ -65,7 +65,7 @@ internal sealed partial class Translator
     private readonly Dictionary<int, LocalBuilder> _tryEnvs = [];
 
     // The ways out at a call, one for all calls with the same operands below them and the same handlers in place: the interpreter goes on in a frame.
-    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks)> _ways = [];
+    private readonly Dictionary<string, (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks, bool Deopt)> _ways = [];
     private readonly Emitter _il;
 
     // The instructions this method holds, [_from, _to): all of them, or one range of a function made of several methods (SplitCode).
@@ -123,6 +123,7 @@ internal sealed partial class Translator
     private Translator(FunctionCode code, Analysis a, Emitter il, SplitPlan? plan, int range, CutRecord? record, bool free = false, int arity = 0, bool direct = false)
     {
         _record = record;
+        _deoptChecks = Agent.DeoptChecks;
         _arity = arity;
         _span = free && arity == Analysis.SpanArity;
         _direct = direct;
@@ -499,9 +500,9 @@ internal sealed partial class Translator
             key += " try " + _try.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks) way))
+        if (!_ways.TryGetValue(key, out (Label Label, Kind[] Stack, bool[]? Live, int Try, List<int>? Walks, bool Deopt) way))
         {
-            _ways[key] = way = (_il.DefineLabel(), kept, live, _try, walks);
+            _ways[key] = way = (_il.DefineLabel(), kept, live, _try, walks, false);
         }
 
         // The way stores them (Ways).
@@ -545,7 +546,7 @@ internal sealed partial class Translator
     {
         bool sharesThis = _free && SharesThis();
         bool shared = !_free;
-        foreach ((Label label, Kind[] stack, bool[]? live, int handler, List<int>? walks) in _ways.Values)
+        foreach ((Label label, Kind[] stack, bool[]? live, int handler, List<int>? walks, bool deopt) in _ways.Values)
         {
             _il.MarkLabel(label);
             if (_free)
@@ -556,7 +557,7 @@ internal sealed partial class Translator
                 LocalOrNull(_scopes ? _env : null);
                 LocalOrNull(sharesThis ? _context : null);
                 Int(_code.NumLocals + stack.Length);
-                Call(nameof(Vm.Jit.FreeExit));
+                Call(deopt ? nameof(Vm.Jit.FreeDeopt) : nameof(Vm.Jit.FreeExit));
                 _il.Emit(OpCodes.Stloc, _st);
                 Handlers(handler);
             }
@@ -575,6 +576,17 @@ internal sealed partial class Translator
             else
             {
                 StoreLocals(live);
+
+                // Before any call too: the interpreter may read a parameter that no instruction after a call does.
+                if (deopt && !_span && _arity > 0 && !ReadsArgumentsLate())
+                {
+                    _il.Emit(OpCodes.Ldarg_1);
+                    Int(_arity);
+                    Call(nameof(Vm.Jit.FreeExitArgs));
+                    _il.Emit(OpCodes.Stloc, _st);
+                    StoreArguments();
+                }
+
                 Out();
             }
         }
@@ -2384,6 +2396,11 @@ internal sealed partial class Translator
         Instr ins = _a.Ops[pc];
         Op op = ins.Op;
         int d = s.Length;
+        if (_deoptChecks)
+        {
+            DeoptCheck(pc, s);
+        }
+
         if (_a.CasesAt(pc) is { } cases)
         {
             return Cases(cases, s);
