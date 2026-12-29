@@ -199,12 +199,29 @@ internal sealed class HostProfiler : IDisposable
             string process = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
             string name = final ? "final" : string.Create(CultureInfo.InvariantCulture, $"{_clock.Elapsed.TotalSeconds:000}s");
             File.WriteAllText(Path.Combine(_directory, $"profile-{process}-{name}.txt"), text);
+            File.WriteAllText(Path.Combine(_directory, $"functions-{process}-{name}.tsv"), Functions(Rows()));
         }
         // A report that cannot be made must not take the host down with it.
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             Console.Error.WriteLine("script profiler: " + e);
         }
+    }
+
+    /// <summary>One line per function for adding up: where it is, its own time and why the optimizing tier's builder refuses it.</summary>
+    private static string Functions(List<Row> rows)
+    {
+        var text = new StringBuilder("script\tline\tcolumn\tfunction\tops\tscript_s\tbuiltin_s\tcompiled_s\tcalls\trefused\n");
+        foreach (Row row in rows)
+        {
+            FunctionCode code = row.Code;
+            var at = code.Source.GetPosition(code.SrcStart);
+            string source = code.Source.Name.ReplaceLineEndings(" ").Replace('\t', ' ');
+            text.Append(CultureInfo.InvariantCulture, $"{source}\t{at.Line}\t{at.Column}\t{Report.Name(code).ReplaceLineEndings(" ")}\t{(code.Pending is null ? code.Ops.Length : 0)}\t")
+                .Append(CultureInfo.InvariantCulture, $"{Seconds(row.Script):F4}\t{Seconds(row.Time.Builtin):F4}\t{Seconds(row.Time.Compiled):F4}\t{row.Calls}\t{string.Join("; ", Refusal.Reasons(code))}\n");
+        }
+
+        return text.ToString();
     }
 
     private List<Row> Rows()
