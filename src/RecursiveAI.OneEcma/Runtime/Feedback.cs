@@ -96,6 +96,9 @@ internal sealed partial class FunctionCode
     /// <summary>The optimizing tier has looked at this code and left it as it is: its compiled calls need not be noted any more.</summary>
     internal bool CallsSettled;
 
+    /// <summary>Its engine has the optimizing tier on, so its compiled forms have call sites that note their callees.</summary>
+    internal bool NotesCalls;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawTypes(int pc, in JsValue left, in JsValue right) =>
         (_types ??= new uint[Ops.Length])[pc] |= (uint)TypeOf(left) | ((uint)TypeOf(right) << 16);
