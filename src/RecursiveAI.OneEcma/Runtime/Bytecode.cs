@@ -423,7 +423,7 @@ internal sealed record PendingBody(
     Syntax.FunctionNode Node, CScope? Scope, FunctionKind EnclosingKind, bool Fast, bool TailCalls, bool EvalUnit, bool UnknownParent);
 
 /// <summary>Compiled code of one function, script, module or eval body.</summary>
-internal sealed class FunctionCode
+internal sealed partial class FunctionCode
 {
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
@@ -649,6 +649,9 @@ internal sealed class PropCache
     /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
     internal int Oldest;
 
+    /// <summary>A shape has been forgotten to make room, so the site sees more of them than it remembers.</summary>
+    internal bool Megamorphic;
+
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
     internal JsObject? GlobalObject;
     internal int GlobalVersion;
@@ -671,6 +674,7 @@ internal sealed class PropCache
         Cell = null;
         Chain = null;
         Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
+        Megamorphic = false;
         if (Others is { } others)
         {
             Array.Clear(others);
@@ -687,6 +691,7 @@ internal sealed class PropCache
         {
             var displaced = new PropHit { ShapeId = old.Id, Slot = Slot, HolderShapeId = Holder is null ? 0 : HolderShape!.Id };
             PropHit[] others = Others ??= new PropHit[OtherHits];
+            Megamorphic |= others[Oldest].ShapeId != 0;
             others[Oldest] = displaced;
             Oldest = (Oldest + 1) % OtherHits;
         }

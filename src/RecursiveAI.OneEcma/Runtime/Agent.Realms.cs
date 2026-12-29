@@ -88,6 +88,7 @@ internal sealed partial class Agent
         }
 
         code.SeenBuiltins = null;
+        code.ForgetFeedback();
 
         // The cells stay, empty: compiled code reads them, and goes the general way where one matches nothing.
         foreach (ref Guess guess in code.Guesses.AsSpan())

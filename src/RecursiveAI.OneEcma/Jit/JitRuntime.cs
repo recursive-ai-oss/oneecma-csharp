@@ -170,7 +170,14 @@ internal static partial class Vm
         }
 
         [MethodImpl(Inline)]
-        internal static JsValue Add(Agent ag, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) + JsValue.NumberOf(b)) : AddSlow(ag, a, b);
+        internal static JsValue Add(FunctionCode fc, int pc, Agent ag, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) + JsValue.NumberOf(b)) : AddSeen(fc, pc, ag, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue AddSeen(FunctionCode fc, int pc, Agent ag, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return AddSlow(ag, a, b);
+        }
 
         internal static JsValue AddSlow(Agent ag, JsValue a, JsValue b)
         {
@@ -183,34 +190,97 @@ internal static partial class Vm
         }
 
         [MethodImpl(Inline)]
-        internal static JsValue Sub(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) - JsValue.NumberOf(b)) : Ops.Arith(BinaryOp.Subtract, a, b);
+        internal static JsValue Sub(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) - JsValue.NumberOf(b)) : SubSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue SubSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.Subtract, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue Mul(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) * JsValue.NumberOf(b)) : Ops.Arith(BinaryOp.Multiply, a, b);
+        internal static JsValue Mul(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) * JsValue.NumberOf(b)) : MulSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue MulSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.Multiply, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue Div(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) / JsValue.NumberOf(b)) : Ops.Arith(BinaryOp.Divide, a, b);
+        internal static JsValue Div(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(JsValue.NumberOf(a) / JsValue.NumberOf(b)) : DivSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue DivSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.Divide, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue Mod(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.Remainder(JsValue.NumberOf(a), JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.Remainder, a, b);
+        internal static JsValue Mod(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.Remainder(JsValue.NumberOf(a), JsValue.NumberOf(b))) : ModSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue ModSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.Remainder, a, b);
+        }
 
         [MethodImpl(Inline)]
         internal static double Remainder(double a, double b) => Ops.Remainder(a, b);
 
         [MethodImpl(Inline)]
-        internal static JsValue BitAnd(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) & Ops.ToInt32(JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+        internal static JsValue BitAnd(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) & Ops.ToInt32(JsValue.NumberOf(b))) : BitAndSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue BitAndSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.BitwiseAnd, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue BitOr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) | Ops.ToInt32(JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.BitwiseOr, a, b);
+        internal static JsValue BitOr(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) | Ops.ToInt32(JsValue.NumberOf(b))) : BitOrSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue BitOrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.BitwiseOr, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue BitXor(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) ^ Ops.ToInt32(JsValue.NumberOf(b))) : Ops.Arith(BinaryOp.BitwiseXor, a, b);
+        internal static JsValue BitXor(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) ^ Ops.ToInt32(JsValue.NumberOf(b))) : BitXorSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue BitXorSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.BitwiseXor, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue Shl(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) << (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.ShiftLeft, a, b);
+        internal static JsValue Shl(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) << (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : ShlSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue ShlSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.ShiftLeft, a, b);
+        }
 
         [MethodImpl(Inline)]
-        internal static JsValue Shr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.ShiftRight, a, b);
+        internal static JsValue Shr(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber(Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : ShrSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue ShrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.Arith(BinaryOp.ShiftRight, a, b);
+        }
 
         [MethodImpl(Inline)]
         internal static JsValue UShr(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.FromNumber((uint)Ops.ToInt32(JsValue.NumberOf(a)) >> (Ops.ToInt32(JsValue.NumberOf(b)) & 31)) : Ops.Arith(BinaryOp.UnsignedShiftRight, a, b);
@@ -343,16 +413,44 @@ internal static partial class Vm
         internal static bool StrictNe(JsValue a, JsValue b) => !StrictEq(a, b);
 
         [MethodImpl(Inline)]
-        internal static bool Lt(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) < JsValue.NumberOf(b) : Ops.LessThan(a, b, true) == 1;
+        internal static bool Lt(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) < JsValue.NumberOf(b) : LtSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LtSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.LessThan(a, b, true) == 1;
+        }
 
         [MethodImpl(Inline)]
-        internal static bool Gt(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) > JsValue.NumberOf(b) : Ops.LessThan(b, a, false) == 1;
+        internal static bool Gt(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) > JsValue.NumberOf(b) : GtSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool GtSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.LessThan(b, a, false) == 1;
+        }
 
         [MethodImpl(Inline)]
-        internal static bool Le(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) <= JsValue.NumberOf(b) : Ops.LessThan(b, a, false) == 0;
+        internal static bool Le(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) <= JsValue.NumberOf(b) : LeSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LeSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.LessThan(b, a, false) == 0;
+        }
 
         [MethodImpl(Inline)]
-        internal static bool Ge(JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) >= JsValue.NumberOf(b) : Ops.LessThan(a, b, true) == 0;
+        internal static bool Ge(FunctionCode fc, int pc, JsValue a, JsValue b) => JsValue.Numeric(a) && JsValue.Numeric(b) ? JsValue.NumberOf(a) >= JsValue.NumberOf(b) : GeSlow(fc, pc, a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool GeSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
+        {
+            fc.SawTypes(pc, a, b);
+            return Ops.LessThan(a, b, true) == 0;
+        }
 
         [MethodImpl(Inline)]
         internal static bool Truthy(JsValue v) => JsValue.Truthy(v);
@@ -565,7 +663,7 @@ internal static partial class Vm
             }
         }
 
-        internal static JsValue GetElem(JsValue o, JsValue k)
+        internal static JsValue GetElem(FunctionCode fc, int pc, JsValue o, JsValue k)
         {
             if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
             {
@@ -582,13 +680,27 @@ internal static partial class Vm
             }
             else if (o.Ref is JsTypedArray ta && k.IsNumber)
             {
+                fc.SawElement(pc, o, k);
                 return ta.GetByNumber(k.Num);
+            }
+
+            if (o.Ref is not JsArray || !k.IsNumber)
+            {
+                fc.SawElement(pc, o, k);
             }
 
             return Vm.GetElem(o, k);
         }
 
-        internal static void SetElem(FunctionCode fc, JsValue o, JsValue k, JsValue v) => Vm.SetElem(o, k, v, fc.Strict);
+        internal static void SetElem(FunctionCode fc, int pc, JsValue o, JsValue k, JsValue v)
+        {
+            if (o.Ref is not JsArray || !k.IsNumber)
+            {
+                fc.SawElement(pc, o, k);
+            }
+
+            Vm.SetElem(o, k, v, fc.Strict);
+        }
 
         internal static JsValue NewObject(Agent ag, Frame f, int slots)
         {
@@ -695,11 +807,13 @@ internal static partial class Vm
                     throw Errors.Range("Maximum call stack size exceeded");
                 }
 
+                f.Code.SawCall(f.Pc, sf.Code);
                 return Invoke(ag, f, PrepareFrame(ag, sf, st[bs + 1], st, bs + 2, argc, null), bs);
             }
 
             if (fv.Ref is NativeFunction nfn)
             {
+                f.Code.SawNativeCall(f.Pc);
                 Fuel(ag);
                 JsValue cv = st[bs + 1];
                 JsValue c0 = argc == 1 ? st[bs + 2] : default;
@@ -755,6 +869,7 @@ internal static partial class Vm
                     throw Errors.Range("Maximum call stack size exceeded");
                 }
 
+                f.Code.SawCall(f.Pc, sf.Code);
                 return Invoke(ag, f, PrepareFrame(ag, sf, default, st, bs + 1, argc, sf), bs);
             }
 
