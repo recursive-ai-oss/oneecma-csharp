@@ -158,8 +158,8 @@ internal static class OptFuzz
         {
             _dom = rng.Next(5) == 0;
 
-            // Closures and handlers keep a function out of an optimizing tier, so most programs do without them.
-            _fancy = rng.Next(4) == 0;
+            // Closures and handlers put the code on other paths of an optimizing tier, so half the programs have them.
+            _fancy = rng.Next(2) == 0;
             _leaves = 2 + rng.Next(3);
             var s = new StringBuilder();
             void Line(string text) => s.Append(text).Append('\n');
@@ -329,8 +329,12 @@ internal static class OptFuzz
             };
         }
 
-        private string Statement(int leaf) => rng.Next(13) switch
+        private string Statement(int leaf) => rng.Next(16) switch
         {
+            // Throws through inlined frames, and handlers that go on with what the guarded part left behind.
+            12 => "if (tick > breakAt && (k & 3) === " + rng.Next(4) + ") throw new TypeError('t' + k + o." + Key() + ");",
+            13 when _fancy => "try { t += " + Expr(1, leaf) + "; o." + Key() + " = t; " + Atom(leaf) + ".p.q; } catch (e) { t = 'c' + e.message; o." + Key() + " = t; " + One("", "log.push(e.stack);", "trap.g;", "throw e;") + " } finally { t += o." + Key() + "; }",
+            14 when _fancy => "for (var q = 0; q < 3; q++) { try { if (q === 1) { o." + Key() + "++; continue; } if (q === 2) break; t += " + Atom(leaf) + "; } finally { t += q + o." + Key() + "; } }",
             // A write after script ran, to a slot found before it ran.
             9 => "{ let h = o." + Key() + "; " + One("trap.g", "+hook", "px.p", "trap.s = h", "px.q = h", "log.push(px.p)") + "; o." + Key() + " = h; }",
             10 => "o." + Key() + " = " + One("+hook", "trap.g", "px.p", "'' + hook") + ";",
