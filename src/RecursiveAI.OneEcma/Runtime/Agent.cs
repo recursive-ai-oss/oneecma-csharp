@@ -273,7 +273,11 @@ internal sealed partial class Agent
         }
     }
 
-    internal static Agent Current => t_current ?? throw Faults.Usage(new InvalidOperationException("No engine is running on this thread."));
+    internal static Agent Current => t_current ?? NotRunning();
+
+    // Apart, so that the read of Current is small enough to be compiled into its callers.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Agent NotRunning() => throw Faults.Usage(new InvalidOperationException("No engine is running on this thread."));
 
     internal static Agent? CurrentOrNull => t_current;
 

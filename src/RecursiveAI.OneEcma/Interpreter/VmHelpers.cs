@@ -1447,80 +1447,111 @@ internal static partial class Vm
         return false;
     }
 
-    internal static JsValue GetElem(JsValue o, JsValue k)
+    /// <summary><c>o[k]</c>. The dense element and the string read by name are answered here; the rest is in methods of its own, so
+    /// that their locals add nothing to the cost of entering this one.</summary>
+    /// <param name="o">The base value.</param>
+    /// <param name="k">The key value, not yet converted.</param>
+    /// <param name="ag">The running agent where the caller has it at hand, so that it is not looked up again.</param>
+    internal static JsValue GetElem(JsValue o, JsValue k, Agent? ag = null)
     {
         if (k.IsNumber)
         {
-            double d = k.Num;
-            if (o.Ref is JsArray arr)
+            if (o.Ref is JsArray { Dense: { } dense } arr)
             {
+                double d = k.Num;
                 uint i = (uint)d;
-                if (i == d && arr.Dense is not null && i < (uint)arr.Count)
+                if (i == d && i < (uint)arr.Count)
                 {
-                    JsValue v = arr.Dense[i];
+                    JsValue v = dense[i];
                     if (!v.IsHole)
                     {
                         return v;
                     }
                 }
+            }
 
-                // A hole, or an index past the elements: a dense array keeps no index among its other properties, so with nothing
-                // on the prototype chain to answer the read is undefined.
-                if (i == d && i != uint.MaxValue && arr.Dense is not null && ArrayAlgo.ChainIndexFree(arr))
+            return GetElemIndex(o, k, ag);
+        }
+
+        // A string read by a name made at run time, such as "length" or "charCodeAt" out of a table.
+        if (k.Ref is string name && o.Ref is string or Rope)
+        {
+            return GetPrimitiveNamed(o, name, ag);
+        }
+
+        return GetElemKeyed(o, k, ag);
+    }
+
+    /// <summary>A number key that is not a present element of a dense array.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue GetElemIndex(JsValue o, JsValue k, Agent? ag)
+    {
+        double d = k.Num;
+        if (o.Ref is JsArray arr)
+        {
+            uint i = (uint)d;
+            // A hole, or an index past the elements: a dense array keeps no index among its other properties, so with nothing
+            // on the prototype chain to answer the read is undefined.
+            if (i == d && i != uint.MaxValue && arr.Dense is not null && ArrayAlgo.ChainIndexFree(arr))
+            {
+                return default;
+            }
+        }
+        else if (o.Ref is JsTypedArray ta)
+        {
+            // Every Number key is a canonical numeric index: out of range reads give undefined without touching the prototype chain.
+            return ta.GetByNumber(d);
+        }
+        else if (o.Ref is JsLegacyHostObject lh)
+        {
+            // Web IDL 3.9.1: a supported index is answered by the host's indexed getter without building a key string.
+            uint i = (uint)d;
+            if (i == d && i != uint.MaxValue && lh.TryGetIndexedFast(i, out JsValue iv))
+            {
+                return iv;
+            }
+        }
+        else if (o.Ref is string s)
+        {
+            uint i = (uint)d;
+            if (i == d)
+            {
+                if (i < (uint)s.Length)
+                {
+                    return JsValue.FromString(Ops.CharStr(s[(int)i]));
+                }
+
+                // Past the end. With no index on the prototypes the read is undefined, and no key need be made to find that out.
+                if (ArrayAlgo.StringChainIndexFree(Ops.CurrentRealm.StringPrototype))
                 {
                     return default;
                 }
             }
-            else if (o.Ref is JsTypedArray ta)
+        }
+        else if (o.Ref is Rope rope)
+        {
+            uint i = (uint)d;
+            if (i == d)
             {
-                // Every Number key is a canonical numeric index: out of range reads give undefined without touching the prototype chain.
-                return ta.GetByNumber(d);
-            }
-            else if (o.Ref is JsLegacyHostObject lh)
-            {
-                // Web IDL 3.9.1: a supported index is answered by the host's indexed getter without building a key string.
-                uint i = (uint)d;
-                if (i == d && i != uint.MaxValue && lh.TryGetIndexedFast(i, out JsValue iv))
+                if (i < (uint)rope.Length)
                 {
-                    return iv;
+                    return JsValue.FromString(Ops.CharStr(rope.CharAt((int)i)));
                 }
-            }
-            else if (o.Ref is string s)
-            {
-                uint i = (uint)d;
-                if (i == d)
-                {
-                    if (i < (uint)s.Length)
-                    {
-                        return JsValue.FromString(Ops.CharStr(s[(int)i]));
-                    }
 
-                    // Past the end. With no index on the prototypes the read is undefined, and no key need be made to find that out.
-                    if (ArrayAlgo.StringChainIndexFree(Ops.CurrentRealm.StringPrototype))
-                    {
-                        return default;
-                    }
-                }
-            }
-            else if (o.Ref is Rope rope)
-            {
-                uint i = (uint)d;
-                if (i == d)
+                if (ArrayAlgo.StringChainIndexFree(Ops.CurrentRealm.StringPrototype))
                 {
-                    if (i < (uint)rope.Length)
-                    {
-                        return JsValue.FromString(Ops.CharStr(rope.CharAt((int)i)));
-                    }
-
-                    if (ArrayAlgo.StringChainIndexFree(Ops.CurrentRealm.StringPrototype))
-                    {
-                        rope.Bill();
-                        return default;
-                    }
+                    rope.Bill();
+                    return default;
                 }
             }
         }
 
+        return GetElemKeyed(o, k, ag);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue GetElemKeyed(JsValue o, JsValue k, Agent? ag)
+    {
         if (o.Ref is JsObject obj)
         {
             if (TryGetOwnData(obj, k, out JsValue own))
@@ -1536,7 +1567,7 @@ internal static partial class Vm
             throw Errors.Type("Cannot read properties of " + (o.IsNull ? "null" : "undefined") + KeySuffix("reading", k));
         }
 
-        return k.Ref is string name ? GetPrimitiveNamed(o, name) : Ops.GetV(o, Ops.ToPropertyKey(k));
+        return k.Ref is string name ? GetPrimitiveNamed(o, name, ag) : Ops.GetV(o, Ops.ToPropertyKey(k));
     }
 
     /// <summary>
@@ -1544,9 +1575,9 @@ internal static partial class Vm
     /// the value's prototype remembered against that prototype's shape. The key is not known at the site, so the realm remembers it.
     /// Everything else takes the ordinary lookup.
     /// </summary>
-    private static JsValue GetPrimitiveNamed(JsValue value, string name)
+    private static JsValue GetPrimitiveNamed(JsValue value, string name, Agent? ag)
     {
-        Realm realm = Ops.CurrentRealm;
+        Realm realm = (ag ?? Agent.Current).Realm;
         JsObject proto;
         var rope = value.Ref as Rope;
         if (rope is not null || value.Ref is string)
@@ -1564,27 +1595,38 @@ internal static partial class Vm
             proto = Ops.ProtoForPrimitive(value);
         }
 
-        // A name that starts with a digit may be an index of a string, and a very long one is charged as it is made a key: neither is
-        // remembered.
-        if (name.Length is > 0 and < Agent.LongTextChars && name[0] is not (>= '0' and <= '9'))
+        if (name.Length > 0 && realm.PrimitiveReads is { } reads)
         {
-            Shape shape = proto.Shape;
-            PrimitiveRead[] reads = realm.PrimitiveReads ??= new PrimitiveRead[PrimitiveRead.Count];
-            ref PrimitiveRead read = ref reads[(name.Length + (name[0] * 5) + (name[^1] * 3)) & (PrimitiveRead.Count - 1)];
-            if (read.ShapeId == shape.Id && read.Name == name)
+            ref PrimitiveRead read = ref reads[PrimitiveReadIndex(name)];
+            if (read.ShapeId == proto.Shape.Id && read.Name == name)
             {
                 rope?.Bill();
                 return proto.Slots[read.Slot];
             }
+        }
 
+        return FillPrimitiveRead(value, name, realm, proto, rope);
+    }
+
+    private static int PrimitiveReadIndex(string name) => (name.Length + (name[0] * 5) + (name[^1] * 3)) & (PrimitiveRead.Count - 1);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsValue FillPrimitiveRead(JsValue value, string name, Realm realm, JsObject proto, Rope? rope)
+    {
+        // A name that starts with a digit may be an index of a string, and a very long one is charged as it is made a key: neither is
+        // remembered.
+        if (name.Length is > 0 and < Agent.LongTextChars && name[0] is not (>= '0' and <= '9'))
+        {
             // As for a named site: the shape of an ordinary object changes with every change to which properties it has and of what
             // kind, so the slot stays right while the shape is the same. A dictionary's does not.
+            Shape shape = proto.Shape;
             if (!shape.IsDictionary)
             {
                 int slot = shape.Lookup(new PropertyKey(name), out PropFlags flags);
                 if (slot >= 0 && (flags & PropFlags.Accessor) == 0)
                 {
-                    read = new PrimitiveRead(name, shape.Id, slot);
+                    PrimitiveRead[] reads = realm.PrimitiveReads ??= new PrimitiveRead[PrimitiveRead.Count];
+                    reads[PrimitiveReadIndex(name)] = new PrimitiveRead(name, shape.Id, slot);
                     rope?.Bill();
                     return proto.Slots[slot];
                 }

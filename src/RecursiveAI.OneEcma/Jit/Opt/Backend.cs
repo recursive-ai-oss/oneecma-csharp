@@ -812,7 +812,7 @@ internal sealed class Backend : IBackend
                     else
                     {
                         Push(node.Inputs[0], Rep.Tagged);
-                        Call(node.Imm switch { 0 => nameof(Vm.Jit.Truthy), 1 => nameof(Vm.Jit.IsNullish), _ => nameof(Vm.Jit.IsUndefined) });
+                        Call(node.Imm switch { 0 => nameof(Vm.Jit.Truthy), 1 => nameof(Vm.Jit.IsNullish), 3 => nameof(Vm.Jit.IsExit), _ => nameof(Vm.Jit.IsUndefined) });
                     }
 
                     Set(node, Rep.Bit);
@@ -839,6 +839,7 @@ internal sealed class Backend : IBackend
                     Position(node);
                     Site(node);
                     PushAll(node);
+                    _il.Emit(OpCodes.Ldarg_1);
                     Call(nameof(Vm.Jit.GetElem));
                     Set(node, Rep.Tagged);
                     break;
@@ -1056,6 +1057,20 @@ internal sealed class Backend : IBackend
                     Leave(node, node.Inputs.Count > 1 ? node.Inputs[1] : null);
                     Push(node.Inputs[0], Rep.Tagged);
                     _il.Emit(OpCodes.Ret);
+                    break;
+                case IrOp.OuterThis:
+                    Position(node);
+                    _low.Reference(Held(node.Inputs[0]));
+                    _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
+                    Call(nameof(Vm.Jit.FreeOuterThis));
+                    Set(node, Rep.Tagged);
+                    break;
+                case IrOp.ForInStart or IrOp.ForInNext:
+                    Position(node);
+                    _il.Emit(OpCodes.Ldarg_1);
+                    Push(node.Inputs[0], Rep.Tagged);
+                    Call(node.Op == IrOp.ForInStart ? nameof(Vm.Jit.FreeForIn) : nameof(Vm.Jit.ForInNext));
+                    Set(node, Rep.Tagged);
                     break;
                 case IrOp.CatchPoint:
                     _il.Emit(OpCodes.Ldloc, _acts[node.Context]);

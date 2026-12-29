@@ -761,7 +761,7 @@ internal static partial class Vm
                             fc.SawTypes(pc - 1, st[ins.A], st[ins.C]);
                         }
 
-                        st[sp] = GetElem(st[ins.A], st[ins.C]);
+                        st[sp] = GetElem(st[ins.A], st[ins.C], ag);
                         sp++;
                         break;
                     case Op.FGetElemV:
@@ -773,7 +773,7 @@ internal static partial class Vm
                             fc.SawTypes(pc - 1, st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
                         }
 
-                        st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C]);
+                        st[sp - 1] = GetElem(st[sp - 1], ins.C >= 0 ? st[ins.C] : fc.Consts[~ins.C], ag);
                         break;
                     case Op.FMove:
                         {
@@ -1745,7 +1745,7 @@ internal static partial class Vm
                                 fc.SawTypes(pc - 1, o, k);
                             }
 
-                            st[sp - 1] = GetElem(o, k);
+                            st[sp - 1] = GetElem(o, k, ag);
                             break;
                         }
 
@@ -1935,7 +1935,7 @@ internal static partial class Vm
                                 fc.SawTypes(pc - 1, o, st[sp - 1]);
                             }
 
-                            st[sp - 2] = GetElem(o, st[sp - 1]);
+                            st[sp - 2] = GetElem(o, st[sp - 1], ag);
                             st[sp - 1] = o;
                             break;
                         }
