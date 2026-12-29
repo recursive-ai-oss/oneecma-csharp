@@ -871,7 +871,7 @@ internal static partial class Vm
     /// <summary>The compiled form of <paramref name="code"/>, compiling it once it has run often enough.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompiledCode? Compiled(Agent ag, FunctionCode code) =>
-        code.Compiled ?? (code.Heat < ag.CompileThreshold && ++code.Heat >= ag.CompileThreshold ? TryCompile(ag, code) : null);
+        code.Compiled ?? (code.Heat < ag.CompileThreshold && (++code.Heat >= ag.CompileThreshold || code.Heat == RecursiveAI.OneEcma.Jit.CodeCache.AdoptAt) ? TryCompile(ag, code) : null);
 
     /// <summary>
     /// Whether <paramref name="code"/> is on its way to being compiled: past a quarter of the threshold. What its calls go to is noted only then,
@@ -883,6 +883,17 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
+        if (code.Heat < ag.CompileThreshold)
+        {
+            // Not hot yet, only old enough to look for what is compiled already.
+            if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            {
+                RecursiveAI.OneEcma.Jit.CodeCache.Adopt(code, ag.CompileThreshold);
+            }
+
+            return code.Compiled;
+        }
+
         // Asked for once: a background compilation fills code.Compiled in when it is done.
         code.Heat = int.MaxValue;
         if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)

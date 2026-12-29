@@ -489,6 +489,10 @@ In fast mode, a function that has been called, or has looped, often enough (10,0
 (`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
 where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
 
+- **Compiled code is taken up early.** A function that has run 16 times looks whether the same bytecode has been compiled already,
+  by another engine or an earlier evaluation in the same one, and then uses that at once: a script loaded again does not run its first
+  10,000 calls of every hot function interpreted. Where the compiled form guesses at built-ins, the function first notes what its own
+  calls go to and takes it up a few calls later.
 - **Same bytecode, same positions.** Compiled code works on the same frames. At any instruction it can write its locals and operand
   stack into the frame, store the position and return to the interpreter, which carries on there. Instructions it does not implement
   therefore need no second implementation.

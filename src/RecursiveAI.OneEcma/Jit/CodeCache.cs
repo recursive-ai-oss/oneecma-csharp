@@ -17,6 +17,39 @@ internal static class CodeCache
 
     private static readonly ConcurrentDictionary<Key, Forms> Methods = new();
 
+    // The bytecode, without guesses, of the entries in Methods that guess something.
+    private static readonly ConcurrentDictionary<Key, bool> Guessed = new();
+
+    // TAKING OVER WHAT IS ALREADY THERE.
+    //
+    // The threshold is there to pay for compiling only what is worth it. Code that another engine, or another evaluation in the same one,
+    // has compiled costs nothing to use, and a script that is loaded again would otherwise run its first ten thousand calls of every hot
+    // function interpreted each time. So code looks here once, early.
+
+    /// <summary>The count at which code that is not yet compiled looks for a compiled form of its bytecode.</summary>
+    internal const int AdoptAt = 16;
+
+    /// <summary>
+    /// Gives <paramref name="code"/> the compiled forms made for the same bytecode, if they guess nothing. If the forms there are guess,
+    /// which needs this engine to have seen what they guess at, the code is brought close to its <paramref name="threshold"/> instead:
+    /// close enough to note what its calls go to, and to ask with its own guesses soon.
+    /// </summary>
+    [RequiresDynamicCode("Runs emitted IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
+    internal static void Adopt(FunctionCode code, int threshold)
+    {
+        var key = Key.Of(code, GuessPlan.None);
+        if (Methods.TryGetValue(key, out Forms? known))
+        {
+            code.GuessPlan = GuessPlan.None;
+            code.Heat = int.MaxValue;
+            Give(code, known);
+        }
+        else if (Guessed.ContainsKey(key))
+        {
+            code.Heat = Math.Max(code.Heat, threshold - AdoptAt);
+        }
+    }
+
     // COMPILING IN TWO STEPS.
     //
     // Every form is a method for the runtime to compile, and that is what a script's first run pays for compiled code: a page
@@ -230,6 +263,12 @@ internal static class CodeCache
             if (Methods.Count >= Capacity)
             {
                 Methods.Clear();
+                Guessed.Clear();
+            }
+
+            if (code.GuessPlan!.Count > 0)
+            {
+                Guessed.TryAdd(Key.Of(code, GuessPlan.None), true);
             }
 
             Give(code, Methods.GetOrAdd(key, new Forms(compiled, mayBeFree)));
