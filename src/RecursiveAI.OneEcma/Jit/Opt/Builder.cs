@@ -22,23 +22,24 @@ internal sealed class Builder
     private readonly IFeedback _feedback;
     private readonly Graph _graph;
     private readonly int _stressEvery;
+    private readonly Agent? _agent;
     private int _inlinedOps;
 
-    private Builder(FunctionCode root, IFeedback feedback, int stressEvery)
+    private Builder(FunctionCode root, IFeedback feedback, int stressEvery, Agent? agent)
     {
-        (_feedback, _stressEvery) = (feedback, stressEvery);
+        (_feedback, _stressEvery, _agent) = (feedback, stressEvery, agent);
         _graph = new Graph(root);
     }
 
     /// <summary>The graph of <paramref name="code"/>, or null when it holds something the tier does not do.</summary>
-    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0)
+    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0, Agent? agent = null)
     {
         if (Shapeable(code, root: true) is not { } analysis)
         {
             return null;
         }
 
-        var b = new Builder(code, feedback, stressEvery);
+        var b = new Builder(code, feedback, stressEvery, agent);
         var f = new Function(b._graph.Root, analysis, analysis.FreeArity(), null);
         Block entry = b._graph.NewBlock();
         b._graph.Blocks.Add(entry);
@@ -122,7 +123,16 @@ internal sealed class Builder
     }
 
     /// <summary>What was seen at a site; nothing where a guess made from it has failed before, so that it is not made again.</summary>
-    private SiteFeedback At(FunctionCode code, int pc) => code.FailedGuesses?.Contains(pc) == true ? default : _feedback.At(code, pc);
+    private SiteFeedback At(FunctionCode code, int pc)
+    {
+        // An inlined callee may not have been asked about yet; guesses that failed in other code with its bytecode count for it too.
+        if (code.Share is null)
+        {
+            _agent?.ShareOf(code);
+        }
+
+        return code.FailedGuesses?.Contains(pc) == true ? default : _feedback.At(code, pc);
+    }
 
     // ---- what is modelled ----
 
@@ -986,7 +996,15 @@ internal sealed class Builder
     private static SeenProperty? Same(in SiteFeedback seen, out Shape[] shapes)
     {
         shapes = [];
-        if (!seen.Ran || seen.Megamorphic || seen.Properties is not { Length: > 0 } list)
+        if (!seen.Ran || seen.Megamorphic || seen.Properties is not { Length: > 0 } all)
+        {
+            return null;
+        }
+
+        // A hit on a prototype that has changed since says nothing any more: a guard made from it would fail at once. The cache
+        // refills only for the receivers that come again, so such hits stay beside good ones.
+        SeenProperty[] list = [.. all.Where(p => p.Holder is null || ReferenceEquals(p.Holder.Shape, p.HolderShape))];
+        if (list.Length == 0)
         {
             return null;
         }
@@ -1082,8 +1100,7 @@ internal sealed class Builder
         SiteFeedback seen = At(f.Context.Code, pc);
         if (seen.Ran && !seen.Megamorphic && seen.Targets is [var target])
         {
-            // charCodeAt has no short form: its call bills differently and stays a general call.
-            if (target.Builtin is { } builtin && builtin.Known != KnownBuiltin.CharCodeAt && Builtins.ShortForms.Takes(builtin.Known, argc))
+            if (target.Builtin is { } builtin && Builtins.ShortForms.Takes(builtin.Known, argc))
             {
                 Node g = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[0]);
                 g.Value = JsValue.FromObject(builtin);

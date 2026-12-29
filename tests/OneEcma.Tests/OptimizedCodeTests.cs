@@ -83,7 +83,9 @@ public class OptimizedCodeTests
         {
             Node node = Node(op, Rep.Tagged, inputs);
             (node.Type, node.Imm) = (type, (int)type);
-            node.State = State(stack: inputs);
+            // Leaving runs the function from its start, with an empty operand stack: compiled code takes the depth at a position
+            // as fixed, so a value left over there would be read as something else.
+            node.State = State();
             return node;
         }
 
@@ -216,8 +218,12 @@ public class OptimizedCodeTests
         Assert.Equal("xy", m.Call("o").AsString);
         Assert.Equal(DeoptReason.Shape, m.Leaves("p").Reason);
         Assert.Equal(DeoptReason.Shape, m.Leaves("1").Reason);
+        // A changed prototype fails the guard for every receiver, so the method goes at its first exit instead of being counted.
+        int counted = m.Data!.Deopts;
         m.Get("proto.more = 1");
-        Assert.Equal(DeoptReason.Holder, m.Leaves("o").Reason);
+        Assert.Equal(0, m.Call("o").AsNumber);
+        Assert.Same(m.Data.Baseline, m.Function.Code.Free);
+        Assert.Equal(counted, m.Data.Deopts);
     }
 
     [Fact]

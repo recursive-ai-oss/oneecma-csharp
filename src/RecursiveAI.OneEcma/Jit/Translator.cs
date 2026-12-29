@@ -23,6 +23,7 @@ internal sealed partial class Translator
     private static readonly FieldInfo EnvParent = typeof(Env).GetField("Parent", Members)!;
     private static readonly FieldInfo EnvSlots = typeof(Env).GetField("Slots", Members)!;
     private static readonly FieldInfo CodeConsts = typeof(FunctionCode).GetField("Consts", Members)!;
+    private static readonly FieldInfo CallsSettledField = typeof(FunctionCode).GetField("CallsSettled", Members)!;
     private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
     private static readonly FieldInfo ValueBits = typeof(JsValue).GetField("_bits", Members)!;
     private static readonly FieldInfo FunctionRealm = typeof(JsFunction).GetField("Realm", Members)!;
@@ -123,7 +124,7 @@ internal sealed partial class Translator
     private Translator(FunctionCode code, Analysis a, Emitter il, SplitPlan? plan, int range, CutRecord? record, bool free = false, int arity = 0, bool direct = false)
     {
         _record = record;
-        _deoptChecks = Agent.DeoptChecks;
+        _deoptChecks = code.DeoptChecks;
         _arity = arity;
         _span = free && arity == Analysis.SpanArity;
         _direct = direct;
@@ -3141,21 +3142,34 @@ internal sealed partial class Translator
         }
     }
 
-    // Every compiled call site says what it is about to call (Feedback.cs): the calls between two frameless functions pass no
+    // For an engine with the optimizing tier on, every compiled call site says what it is about to call (Feedback.cs): the calls between two frameless functions pass no
     // other place that could.
     private void NoteCall(int pc, Instr ins, Kind[] s)
     {
         int callee = s.Length - ins.A - (ins.Op == Op.Call ? 2 : 1);
-        if (s[callee] == Kind.Number)
+        if (!_code.NotesCalls || s[callee] == Kind.Number)
         {
             return;
         }
 
-        _il.Emit(OpCodes.Ldarg_1);
+        Label settled = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, _fc);
+        _il.Emit(OpCodes.Ldfld, CallsSettledField);
+        _il.Emit(OpCodes.Brtrue, settled);
         _il.Emit(OpCodes.Ldloc, _fc);
         Int(pc);
         Reference(callee);
+        if (ins.Op == Op.Call && s[callee + 1] != Kind.Number)
+        {
+            Reference(callee + 1);
+        }
+        else
+        {
+            _il.Emit(OpCodes.Ldnull);
+        }
+
         Call(nameof(Vm.Jit.NoteCall));
+        _il.MarkLabel(settled);
     }
 
     /// <summary>The ordinary call; <paramref name="guessed"/> where a guess at the callee was wrong, for which nothing is compiled into the site.</summary>
