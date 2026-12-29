@@ -1,5 +1,7 @@
 using System.Globalization;
 using RecursiveAI.OneEcma.Diagnostics;
+using RecursiveAI.OneEcma.Jit;
+using RecursiveAI.OneEcma.Jit.Opt;
 
 namespace RecursiveAI.OneEcma.Tests;
 
@@ -51,93 +53,134 @@ public sealed class DeoptTests
         }
     }
 
-    [Theory]
-    [InlineData("function inner(a, b) { var s = a + b; if (s > 5) { throw new Error('big ' + s); } return s * 2; }", 1)]
-    [InlineData("function inner(a, b) { var s = a + b; if (s > 5) { throw new Error('big ' + s); } return s * 2; }", 9)]
-    [InlineData("function inner(a, b) { var s = a + b; return arguments.length + s + new Error('at').stack; }", 9)]
-    public void AnActivationThatIsPartOfAMethodGetsItsFrame(string inner, int x)
-    {
-        string source = inner + " function outer(x) { try { return inner(x, 1) + 100; } catch (e) { return e.stack; } } outer(" + x.ToString(CultureInfo.InvariantCulture) + ")";
+    // outer and mid are one optimized method, written by hand, with inner compiled into it or called from it.
+    private const string Chain = "function mid(a) { return inner(a, 1) + 10; } function outer(x) { return mid(x) + 100; } var r = []; for (var i = 0; i < 9; i++) r.push(outer(i)); r.join('|')";
 
-        // Where to leave inner: before anything, and after its first statement.
-        var limits = new EngineLimits();
-        string interpreted = RunInlined(source, x, leave: null, limits);
-        Assert.Equal(interpreted, RunInlined(source, x, leave: false, limits));
-        Assert.Equal(interpreted, RunInlined(source, x, leave: true, limits));
+    public static TheoryData<string> Inners => new()
+    {
+        "function inner(a, b) { var s = a + b; if (s > 5) { try { null.x; } catch (e) { return e.stack; } } return s * 2; }",
+        "function inner(a, b) { var s = a + b; return s > 5 ? new Error('at ' + s).stack : s * 2; }",
+        "function inner(a, b) { var s = a + b; if (s > 5) { a.b.c = s; } return s * 2; }",
+    };
+
+    public static TheoryData<string, string> Leaves()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (string inner in (string[])[.. Inners.Select(row => row.Data)])
+        {
+            foreach (string leave in (string[])["at the start of inner", "in the middle of inner", "in mid", "from a callee"])
+            {
+                data.Add(inner, leave);
+            }
+        }
+
+        return data;
     }
 
-    // outer as a method with inner compiled into it: outer up to the call by hand, the call's prologue, then out in the middle of inner.
-    private static string RunInlined(string source, int x, bool? leave, EngineLimits limits)
+    [Theory]
+    [MemberData(nameof(Leaves))]
+    public void LeavingAnOptimizedMethodWithCallsCompiledIntoItChangesNothing(string inner, string leave)
     {
-        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = limits, CompileThreshold = int.MaxValue });
-        CancellationToken ct = TestContext.Current.CancellationToken;
-        int cut = source.LastIndexOf(" outer(", StringComparison.Ordinal);
-        engine.Evaluate(source[..cut], "setup.js", ct);
-        ScriptFunction Function(string name) => (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
-        ScriptFunction inner = Function("inner"), outer = Function("outer");
-        int taken = 0;
-        Compiler.CompilePending(outer.Code);
-        Compiler.CompilePending(inner.Code);
-        CompiledCode byHand = (ag, f, entry) =>
+        // A try statement keeps a function from having a frameless form, which a method that calls it can do without.
+        if (inner.Contains("try", StringComparison.Ordinal) && leave != "at the start of inner" && leave != "in the middle of inner")
         {
-            if (entry != 0)
+            return;
+        }
+
+        var limits = new EngineLimits();
+        string source = inner + " " + Chain;
+        Assert.Equal(Run(source, limits, deoptEvery: -1, out _), RunByHand(source, leave, limits));
+    }
+
+    private static string RunByHand(string source, string leave, EngineLimits limits)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = limits, CompileThreshold = int.MaxValue });
+        int cut = source.IndexOf(" var r = [];", StringComparison.Ordinal);
+        engine.Evaluate(source[..cut], "case.js", ct);
+        ScriptFunction Function(string name) => (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
+        ScriptFunction inner = Function("inner"), mid = Function("mid"), outer = Function("outer");
+        foreach (ScriptFunction fn in (ScriptFunction[])[inner, mid, outer])
+        {
+            Compiler.CompilePending(fn.Code);
+        }
+
+        static int Call(ScriptFunction fn) => Array.FindIndex(fn.Code.Ops, i => i.Op == Op.Call);
+        static JsValue[] State(FunctionCode code, params ReadOnlySpan<JsValue> args)
+        {
+            var values = new JsValue[code.NumLocals + args.Length];
+            args.CopyTo(values.AsSpan(code.NumLocals));
+            return values;
+        }
+
+        // inner before an instruction: at the start, or after it has stored a + b.
+        int middle = Array.FindIndex(inner.Code.Ops, Array.FindIndex(inner.Code.Ops, i => i.Op == Op.Add), i => i.Op is Op.StoreLocal or Op.StoreLocalChecked) + 1;
+        DeoptFrame InnerFrame(int pc) => new(inner.Code, pc, inner.Code.NumLocals, 0, 2);
+        DeoptFrame MidFrame(int pc, int stack, int args) => new(mid.Code, pc, mid.Code.NumLocals, stack, args);
+        var outerFrame = new DeoptFrame(outer.Code, Call(outer), outer.Code.NumLocals, 0, 1);
+        int taken = 0;
+        OptData data = null!;
+
+        FreeCode1 method = (ag, fn, self, x) =>
+        {
+            taken++;
+            Vm.Jit.FreeCharge(ag, fn);
+            Act act = Vm.Jit.FreeRecord(ag, fn, self);
+            act.Pc = Call(outer);
+
+            // mid, compiled in.
+            Vm.Jit.FreeCharge(ag, mid);
+            Act midAct = Vm.Jit.FreeRecord(ag, mid, Vm.Jit.FreeSloppyThis(mid, default));
+            JsValue one = JsValue.FromNumber(1);
+            if (leave == "in mid")
             {
+                // Before the call, its operands on the stack.
+                JsValue[] operands = [JsValue.FromObject(inner), default, x, one];
+                data.Points = [new DeoptPoint(DeoptReason.Stress, [outerFrame, MidFrame(Call(mid), operands.Length, 1)])];
+                Vm.Jit.Deoptimize(ag, data, 0, [.. State(outer.Code), x, .. State(mid.Code, operands), x]);
                 return Vm.Jit.Exit();
             }
 
-            taken++;
-            Instr[] ops = f.Code.Ops;
-            int call = Array.FindIndex(ops, i => i.Op == Op.Call);
-            int tried = Array.FindIndex(ops, i => i.Op == Op.TryEnter);
-            JsValue argument = f.ArgArr![f.ArgOff];
+            midAct.Pc = Call(mid);
+            if (leave == "from a callee")
+            {
+                JsValue result = Vm.Jit.FreeCall2(ag, JsValue.FromObject(inner), default, x, one);
+                Assert.True(Vm.Jit.IsExit(result));
+                data.Points = [new DeoptPoint(DeoptReason.Stress, [outerFrame, MidFrame(Call(mid), 0, 1)])];
+                Vm.Jit.LeaveAtCall(ag, data, 0, [.. State(outer.Code), x, .. State(mid.Code), x]);
+                return Vm.Jit.Exit();
+            }
 
-            // outer's frame as at the call: the callee, this and the arguments above the stack pointer.
-            (f.Handlers ??= []).Add(new Handler { Pc = ops[tried].A, Sp = f.Code.NumLocals, Env = f.Env });
-            f.Pc = call;
-            f.Sp = f.Code.NumLocals;
-
-            // The call, as far as a call without a frame goes.
+            // inner, compiled into mid.
             Vm.Jit.FreeCharge(ag, inner);
-            JsValue self = Vm.Jit.FreeSloppyThis(inner, default);
-            Vm.Jit.FreeRecord(ag, inner, self);
-
-            // Out, in inner.
-            int pc = 0;
-            if (leave == true)
+            Vm.Jit.FreeRecord(ag, inner, Vm.Jit.FreeSloppyThis(inner, default));
+            bool late = leave == "in the middle of inner";
+            JsValue[] locals = State(inner.Code);
+            if (late)
             {
-                int added = Array.FindIndex(inner.Code.Ops, i => i.Op == Op.Add);
-                pc = Array.FindIndex(inner.Code.Ops, added, i => i.Op is Op.StoreLocal or Op.StoreLocalChecked or Op.StoreSlot or Op.StoreSlotChecked or Op.InitSlot) + 1;
-                Assert.True(pc > 0);
+                locals[inner.Code.Ops[middle - 1].A] = JsValue.FromNumber(x.Num + 1);
             }
 
-            Frame made = Vm.Jit.DeoptInlined(ag, f, null, null, pc, inner.Code.NumLocals);
-            JsValue[] args = Vm.Jit.DeoptArgs(made, 2);
-            args[0] = argument;
-            args[1] = JsValue.FromNumber(1);
-            if (leave == true)
-            {
-                Instr store = inner.Code.Ops[pc - 1];
-                JsValue sum = JsValue.FromNumber(argument.Num + 1);
-                if (store.Op is Op.StoreLocal or Op.StoreLocalChecked)
-                {
-                    made.Stack[store.A] = sum;
-                }
-                else
-                {
-                    Assert.Fail("s is expected in a local");
-                }
-            }
-
+            data.Points = [new DeoptPoint(DeoptReason.Stress, [outerFrame, MidFrame(Call(mid), 0, 1), InnerFrame(late ? middle : 0)])];
+            Vm.Jit.Deoptimize(ag, data, 0, [.. State(outer.Code), x, .. State(mid.Code), x, .. locals, x, one]);
             return Vm.Jit.Exit();
         };
 
-        if (leave is not null)
+        // A callee that leaves before its first instruction, for the method to follow.
+        FreeCode2 leaving = (ag, fn, self, a, b) =>
         {
-            outer.Code.Compiled = byHand;
-        }
+            Vm.Jit.FreeCharge(ag, fn);
+            Vm.Jit.FreeRecord(ag, fn, self);
+            var its = new OptData(fn.Code, method) { Points = [new DeoptPoint(DeoptReason.Stress, [InnerFrame(0)])] };
+            Vm.Jit.Deoptimize(ag, its, 0, [.. State(inner.Code), a, b]);
+            return Vm.Jit.Exit();
+        };
 
+        data = new OptData(outer.Code, method);
+        outer.Code.Free = method;
+        inner.Code.Free = leave == "from a callee" ? leaving : null;
         string result = Outcome(engine, source[cut..], ct) + Billed(engine, limits);
-        Assert.Equal(leave is null ? 0 : 1, taken);
+        Assert.True(taken > 0);
         return result;
     }
 
@@ -175,7 +218,17 @@ public sealed class DeoptTests
             HotThreshold = compiled ? 2 : 0,
             DeoptEvery = Math.Max(0, deoptEvery),
         });
-        string outcome = Outcome(engine, source, ct);
+        int cut = source.IndexOf(" var r = [];", StringComparison.Ordinal);
+        if (cut > 0)
+        {
+            engine.Evaluate(source[..cut], "case.js", ct);
+            foreach (string name in (string[])["inner", "mid", "outer"])
+            {
+                engine.Evaluate(name, cancellationToken: ct);
+            }
+        }
+
+        string outcome = Outcome(engine, cut > 0 ? source[cut..] : source, ct);
         forced = engine.AgentInternal.ForcedDeopts;
         outcome += Billed(engine, limits);
 

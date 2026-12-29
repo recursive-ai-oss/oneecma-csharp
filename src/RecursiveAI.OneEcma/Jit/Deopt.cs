@@ -1,5 +1,6 @@
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using RecursiveAI.OneEcma.Jit.Opt;
 
 // LEAVING COMPILED CODE FOR THE INTERPRETER, AT ANY INSTRUCTION.
 //
@@ -10,11 +11,10 @@ using System.Runtime.CompilerServices;
 //    a method with a frame          its own frame: operands, locals, Pc, Sp.
 //    a frameless method             FreeDeopt makes its frame from the activation record. Its .NET callers make theirs as they do when
 //                                   the host stack is short (Agent.Short, Frameless.cs).
-//    an activation with no frame    an Act record like a frameless one, made by the same prologue (FreeCharge: step, depth, the frame's
-//    that is part of a method       bill; FreeRecord), so stack traces, throw sites and limits need nothing else while it runs.
-//    (inlined)                      DeoptInlined makes its frame on top of its caller's, outermost first; the code then stores the
-//                                   arguments (DeoptArgs), the handlers (DeoptHandler), the locals and the operand stack. The caller's
-//                                   frame is left as at a call: Pc at the call instruction, Sp at the callee's slot.
+//    an optimized method            Deoptimize (a failed test) or LeaveAtCall (a callee that exited). The calls compiled into it have
+//                                   activation records like frameless calls, made by the same prologue (FreeCharge: step, depth, the
+//                                   frame's bill; FreeRecord), so stack traces, throw sites and limits need nothing else while they
+//                                   run; their frames are made here together with the method's own.
 //
 // No frame made here is billed: the call that made the activation was.
 //
@@ -78,25 +78,102 @@ namespace RecursiveAI.OneEcma
                 return f.Stack;
             }
 
+            /// <summary>Times one point of an optimized method is taken before the method is discarded.</summary>
+            internal const int DeoptsPerPoint = 10;
+
+            /// <summary>The same for all its points together.</summary>
+            internal const int DeoptsPerMethod = 100;
+
             /// <summary>
-            /// The frame of the activation one level above <paramref name="caller"/> that has a record but no .NET call of its own; it becomes
-            /// the running frame. <paramref name="env"/> is null when it makes no scopes, <paramref name="context"/> when no closure holds
-            /// its <c>this</c>.
+            /// A test in optimized code has failed before an instruction: makes the frames of the method's activation and of the calls
+            /// compiled into it from their records and <paramref name="values"/> (<c>Jit.Opt.FrameState.Values</c>). The innermost becomes
+            /// the running frame, the outermost is left for the .NET caller to link; the method then returns <see cref="Exit"/>.
             /// </summary>
-            internal static Frame DeoptInlined(Agent ag, Frame caller, Env? env, ThisContext? context, int pc, int sp)
+            internal static void Deoptimize(Agent ag, OptData data, int point, JsValue[] values)
             {
-                Frame f = FrameOf(ag.Acts[caller.Depth + 1], env, context, pc, sp);
-                f.Caller = caller;
-                ag.Frame = f;
-                return f;
+                DeoptPoint at = data.Points[point];
+                (Frame outer, Frame inner) = MakeFrames(ag, at, values, ag.CallDepth);
+                ag.Frame = inner;
+                ag.Orphan = outer;
+                ag.Short = true;
+                Profiling.FreeFramed(outer);
+                if (at.Reason != DeoptReason.Stress)
+                {
+                    Failed(ag, data, at);
+                }
             }
 
-            /// <summary>The arguments of a frame just made: returns where the <paramref name="count"/> values go.</summary>
-            internal static JsValue[] DeoptArgs(Frame f, int count) => FreeArgs(f, count);
+            /// <summary>
+            /// A call made by optimized code returned <see cref="Exit"/>, so the callee has its frame and the method's activations get
+            /// theirs below it. The states are those at the calls: each operand stack is what lies below its call.
+            /// </summary>
+            internal static void LeaveAtCall(Agent ag, OptData data, int point, JsValue[] values)
+            {
+                Frame above = ag.Orphan!;
+                (Frame outer, Frame inner) = MakeFrames(ag, data.Points[point], values, above.Depth - 1);
+                above.Caller = inner;
+                ag.Orphan = outer;
+                Profiling.ExitAt(inner, above);
+            }
 
-            /// <summary>A handler in place in a frame just made, the outermost first.</summary>
-            internal static void DeoptHandler(Frame f, int pc, int sp, Env? env) =>
-                (f.Handlers ??= new List<Handler>(2)).Add(new Handler { Pc = pc, Sp = sp, Env = env ?? f.Env });
+            // The frames of the activations of a point, the innermost at depth top, linked among themselves. Nothing is billed: each call was
+            // when it was entered.
+            private static (Frame Outer, Frame Inner) MakeFrames(Agent ag, DeoptPoint point, JsValue[] values, int top)
+            {
+                DeoptFrame[] frames = point.Frames;
+                Frame? outer = null, inner = null;
+                int next = 0;
+                for (int i = 0; i < frames.Length; i++)
+                {
+                    DeoptFrame d = frames[i];
+                    Act act = ag.Acts[top - (frames.Length - 1) + i];
+                    if (!ReferenceEquals(act.Func!.Code, d.Code))
+                    {
+                        // The values would be read with another function's layout.
+                        throw new InvalidOperationException("internal error: optimized code left with a record of another function");
+                    }
+
+                    Frame f = FrameOf(act, null, null, d.Pc, d.Code.NumLocals + d.Stack);
+                    values.AsSpan(next, d.Locals).CopyTo(f.Stack);
+                    next += d.Locals;
+                    values.AsSpan(next, d.Stack).CopyTo(f.Stack.AsSpan(d.Code.NumLocals));
+                    next += d.Stack;
+                    values.AsSpan(next, d.Args).CopyTo(FreeArgs(f, d.Args));
+                    next += d.Args;
+                    if (inner is null)
+                    {
+                        outer = f;
+                    }
+                    else
+                    {
+                        f.Caller = inner;
+                    }
+
+                    inner = f;
+                }
+
+                return (outer!, inner!);
+            }
+
+            // Notes the site, so that the next graph does not guess there, and discards a method that keeps failing: it is made once more,
+            // then the function is left with its frameless form.
+            private static void Failed(Agent ag, OptData data, DeoptPoint point)
+            {
+                DeoptFrame where = point.Frames[^1];
+                (where.Code.FailedGuesses ??= []).Add(where.Pc);
+                if (++data.Deopts < DeoptsPerMethod && ++point.Count < DeoptsPerPoint)
+                {
+                    return;
+                }
+
+                // Not when something newer is installed, or nothing: an older activation may still be leaving.
+                FunctionCode code = data.Code;
+                if (ReferenceEquals(code.Free?.Target, data))
+                {
+                    code.Free = data.Baseline;
+                    code.OptCountdown = ++code.OptDiscards < 2 ? ag.Opt?.Threshold ?? 0 : 0;
+                }
+            }
 
             private static Frame FrameOf(Act act, Env? env, ThisContext? context, int pc, int sp)
             {
