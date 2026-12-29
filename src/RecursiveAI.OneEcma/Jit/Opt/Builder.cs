@@ -1100,6 +1100,13 @@ internal sealed class Builder
         SiteFeedback seen = At(f.Context.Code, pc);
         if (seen.Ran && !seen.Megamorphic && seen.Targets is [var target])
         {
+            if (CallThrough(block, f, pc, before, inputs, target, seen.Forwarded) is { } through)
+            {
+                through.State = during;
+                s.Stack.Add(through);
+                return block;
+            }
+
             if (target.Builtin is { } builtin && Builtins.ShortForms.Takes(builtin.Known, argc))
             {
                 Node g = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[0]);
@@ -1127,6 +1134,33 @@ internal sealed class Builder
         call.State = during;
         s.Stack.Add(call);
         return block;
+    }
+
+    /// <summary>
+    /// <c>f.call(...)</c> of a built-in with a short form, made directly. Only where the compiled form of this function does the same
+    /// (<see cref="GuessKind.CallOfBuiltin"/>): a short form that declines asks that form's plan whether it was called through
+    /// <c>call</c>, which counts one level of nesting (<see cref="Vm.Jit.CalledThrough"/>).
+    /// </summary>
+    private Node? CallThrough(Block block, Function f, int pc, FrameState before, Node[] inputs, SeenTarget target, SeenTarget? forwarded)
+    {
+        if (target.Builtin is not { } call || forwarded?.Builtin is not { } function || inputs.Length < 3
+            || f.Context.Code.GuessPlan is not { } plan || !plan.At(pc, out int cell, out _) || plan.KindOf(cell) != GuessKind.CallOfBuiltin
+            || (KnownBuiltin)plan.ConstantOf(cell + 1) != function.Known || function.Known == KnownBuiltin.CharCodeAt
+            || !Builtins.ShortForms.Takes(function.Known, inputs.Length - 3) || !ReferenceEquals(call.Realm, _agent?.Realm))
+        {
+            return null;
+        }
+
+        Node outer = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[0]);
+        outer.Value = JsValue.FromObject(call);
+        inputs[0] = outer;
+        Node inner = Guard(block, f, pc, before, IrOp.GuardBuiltin, inputs[1]);
+        inner.Value = JsValue.FromObject(function);
+        inputs[1] = inner;
+        Node n = Add(block, f, pc, IrOp.CallBuiltin, Rep.Tagged, inputs);
+        n.Value = inner.Value;
+        n.Imm = 1;
+        return n;
     }
 
     private Analysis? Inlinee(Function f, FunctionCode callee)

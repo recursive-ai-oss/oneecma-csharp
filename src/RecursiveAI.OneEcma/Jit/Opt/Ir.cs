@@ -124,6 +124,8 @@ internal enum IrOp : byte
     /// <summary>
     /// A call of the built-in in <see cref="Node.Value"/> (inputs: function, receiver, arguments), valid only after
     /// <see cref="GuardBuiltin"/>. Charged and counted exactly as a call of it is (the step, <see cref="Agent.NativeCalls"/>).
+    /// With <see cref="Node.Imm"/> 1 it is called through <c>call</c> (inputs: <c>call</c>, function, receiver, arguments, the first
+    /// two guarded), and counted as the two calls it is.
     /// </summary>
     CallBuiltin,
 
