@@ -730,7 +730,7 @@ internal static partial class Vm
             }
         }
 
-        internal static JsValue GetElem(FunctionCode fc, int pc, JsValue o, JsValue k)
+        internal static JsValue GetElem(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
         {
             if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
             {
@@ -750,12 +750,12 @@ internal static partial class Vm
                 return ta.GetByNumber(k.Num);
             }
 
-            if ((o.Ref is not JsArray || !k.IsNumber) && Agent.Current.Opt is not null)
+            if ((o.Ref is not JsArray || !k.IsNumber) && ag.Opt is not null)
             {
                 fc.SawTypes(pc, o, k);
             }
 
-            return Vm.GetElem(o, k);
+            return Vm.GetElem(o, k, ag);
         }
 
         internal static void SetElem(FunctionCode fc, int pc, JsValue o, JsValue k, JsValue v)

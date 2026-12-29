@@ -839,6 +839,7 @@ internal sealed class Backend : IBackend
                     Position(node);
                     Site(node);
                     PushAll(node);
+                    _il.Emit(OpCodes.Ldarg_1);
                     Call(nameof(Vm.Jit.GetElem));
                     Set(node, Rep.Tagged);
                     break;
