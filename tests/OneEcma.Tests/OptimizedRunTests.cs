@@ -171,8 +171,10 @@ public class OptimizedRunTests
     {
         CancellationToken cancel = TestContext.Current.CancellationToken;
 
-        // Source of its own, so that only the first engine here has compiled it.
+        // Source of its own, so that only the first engine here has compiled it. It has the tier on too: compiled code is shared
+        // among engines of one setting, as only the forms made with it on note what they call.
         const string source = "function taken(a) { return a * 7717 + 1 } var t; for (var i = 0; i < 3000; i++) t = taken(i); t";
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
         new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1 }).Evaluate(source, cancellationToken: cancel);
         var backend = new Counting();
         OptSettings.ForThisThread = OptSettings.Forced(backend);

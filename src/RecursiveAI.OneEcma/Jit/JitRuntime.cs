@@ -850,18 +850,9 @@ internal static partial class Vm
 
         // ---- calls ----
 
-        /// <summary>A compiled call site's note of its callee, for the optimizing tier.</summary>
-        [MethodImpl(Inline)]
-        internal static void NoteCall(Agent ag, FunctionCode fc, int pc, object? callee)
-        {
-            if (ag.Opt is not null)
-            {
-                Noted(fc, pc, callee);
-            }
-        }
-
+        /// <summary>A compiled call site's note of its callee, for the optimizing tier (<see cref="FunctionCode.NotesCalls"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Noted(FunctionCode fc, int pc, object? callee)
+        internal static void NoteCall(FunctionCode fc, int pc, object? callee)
         {
             if (fc.CallsSettled)
             {
@@ -1089,6 +1080,8 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
+        // Before any compiled form is looked for: an engine with the optimizing tier on needs forms that note their callees.
+        code.NotesCalls = ag.Opt is not null;
         if (code.Heat < ag.CompileThreshold)
         {
             // Not hot yet, only old enough to look for what is compiled already.

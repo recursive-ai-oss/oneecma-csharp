@@ -3139,17 +3139,16 @@ internal sealed partial class Translator
         }
     }
 
-    // Every compiled call site says what it is about to call (Feedback.cs): the calls between two frameless functions pass no
+    // For an engine with the optimizing tier on, every compiled call site says what it is about to call (Feedback.cs): the calls between two frameless functions pass no
     // other place that could.
     private void NoteCall(int pc, Instr ins, Kind[] s)
     {
         int callee = s.Length - ins.A - (ins.Op == Op.Call ? 2 : 1);
-        if (s[callee] == Kind.Number)
+        if (!_code.NotesCalls || s[callee] == Kind.Number)
         {
             return;
         }
 
-        _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldloc, _fc);
         Int(pc);
         Reference(callee);
