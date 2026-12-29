@@ -54,7 +54,7 @@ public sealed class DeoptTests
     }
 
     // outer and mid are one optimized method, written by hand, with inner compiled into it or called from it.
-    private const string Chain = "function mid(a) { return inner(a, 1) + 10; } function outer(x) { return mid(x) + 100; } var r = []; for (var i = 0; i < 9; i++) r.push(outer(i)); r.join('|')";
+    private const string Chain = "function mid(a) { return inner(a, 1) + 10; } function outer(x) { return mid(x) + 100; } var r = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(outer); r.join('|')";
 
     public static TheoryData<string> Inners => new()
     {
@@ -96,7 +96,7 @@ public sealed class DeoptTests
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         var engine = new ScriptEngine(new ScriptEngineOptions { Limits = limits, CompileThreshold = int.MaxValue });
-        int cut = source.IndexOf(" var r = [];", StringComparison.Ordinal);
+        int cut = source.IndexOf(" var r = [0,", StringComparison.Ordinal);
         engine.Evaluate(source[..cut], "case.js", ct);
         ScriptFunction Function(string name) => (ScriptFunction)engine.Evaluate(name, cancellationToken: ct).Ref!;
         ScriptFunction inner = Function("inner"), mid = Function("mid"), outer = Function("outer");
@@ -110,6 +110,20 @@ public sealed class DeoptTests
         {
             var values = new JsValue[code.NumLocals + args.Length];
             args.CopyTo(values.AsSpan(code.NumLocals));
+            return values;
+        }
+
+        // A state after the first instructions has the parameters in the locals they are copied to.
+        static JsValue[] Copied(FunctionCode code, JsValue[] values, params ReadOnlySpan<JsValue> parameters)
+        {
+            for (int pc = 0; pc + 1 < code.Ops.Length; pc++)
+            {
+                if (code.Ops[pc].Op == Op.LoadArg && code.Ops[pc + 1].Op is Op.StoreLocal or Op.StoreLocalChecked)
+                {
+                    values[code.Ops[pc + 1].A] = parameters[code.Ops[pc].A];
+                }
+            }
+
             return values;
         }
 
@@ -137,7 +151,7 @@ public sealed class DeoptTests
                 // Before the call, its operands on the stack.
                 JsValue[] operands = [JsValue.FromObject(inner), default, x, one];
                 data.Points = [new DeoptPoint(DeoptReason.Stress, [outerFrame, MidFrame(Call(mid), operands.Length, 1)])];
-                Vm.Jit.Deoptimize(ag, data, 0, [.. State(outer.Code), x, .. State(mid.Code, operands), x]);
+                Vm.Jit.Deoptimize(ag, data, 0, [.. Copied(outer.Code, State(outer.Code), x), x, .. Copied(mid.Code, State(mid.Code, operands), x), x]);
                 return Vm.Jit.Exit();
             }
 
@@ -147,7 +161,7 @@ public sealed class DeoptTests
                 JsValue result = Vm.Jit.FreeCall2(ag, JsValue.FromObject(inner), default, x, one);
                 Assert.True(Vm.Jit.IsExit(result));
                 data.Points = [new DeoptPoint(DeoptReason.Stress, [outerFrame, MidFrame(Call(mid), 0, 1)])];
-                Vm.Jit.LeaveAtCall(ag, data, 0, [.. State(outer.Code), x, .. State(mid.Code), x]);
+                Vm.Jit.LeaveAtCall(ag, data, 0, [.. Copied(outer.Code, State(outer.Code), x), x, .. Copied(mid.Code, State(mid.Code), x), x]);
                 return Vm.Jit.Exit();
             }
 
@@ -158,11 +172,12 @@ public sealed class DeoptTests
             JsValue[] locals = State(inner.Code);
             if (late)
             {
+                Copied(inner.Code, locals, x, one);
                 locals[inner.Code.Ops[middle - 1].A] = JsValue.FromNumber(x.Num + 1);
             }
 
             data.Points = [new DeoptPoint(DeoptReason.Stress, [outerFrame, MidFrame(Call(mid), 0, 1), InnerFrame(late ? middle : 0)])];
-            Vm.Jit.Deoptimize(ag, data, 0, [.. State(outer.Code), x, .. State(mid.Code), x, .. locals, x, one]);
+            Vm.Jit.Deoptimize(ag, data, 0, [.. Copied(outer.Code, State(outer.Code), x), x, .. Copied(mid.Code, State(mid.Code), x), x, .. locals, x, one]);
             return Vm.Jit.Exit();
         };
 
@@ -182,6 +197,29 @@ public sealed class DeoptTests
         string result = Outcome(engine, source[cut..], ct) + Billed(engine, limits);
         Assert.True(taken > 0);
         return result;
+    }
+
+    [Fact]
+    public void AMethodThatKeepsFailingIsPutBack()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = int.MaxValue });
+        engine.Evaluate("function twice(x) { return x * 2; }", "case.js", ct);
+        FunctionCode code = ((ScriptFunction)engine.Evaluate("twice", cancellationToken: ct).Ref!).Code;
+        Compiler.CompilePending(code);
+        var points = new DeoptPoint[] { new(DeoptReason.Type, [new DeoptFrame(code, 0, code.NumLocals, 0, 1)]) };
+
+        // Both leave before the first instruction. The method is bound to its data, as a compiled one is.
+        var before = new OptData(code, new FreeCode1((_, _, _, _) => default)) { Points = [new(DeoptReason.Stress, points[0].Frames)] };
+        FreeCode1 baseline = before.LeaveAtOnce;
+        var data = new OptData(code, baseline) { Points = points };
+        code.Free = new FreeCode1(data.LeaveAtOnce);
+
+        Assert.Equal("870", engine.ToDisplayString(engine.Evaluate("var t = 0; for (var i = 0; i < 3; i++) t += [0,1,2,3,4,5,6,7,8,9].map(twice).reduce((a, b) => a + b); t + 600", "case.js", ct)));
+        Assert.Equal(Vm.Jit.DeoptsPerPoint, data.Deopts);
+        Assert.Same(baseline, code.Free);
+        Assert.Equal(1, code.OptDiscards);
+        Assert.Contains(0, code.FailedGuesses!);
     }
 
     private static string Outcome(ScriptEngine engine, string source, CancellationToken ct)
@@ -218,7 +256,7 @@ public sealed class DeoptTests
             HotThreshold = compiled ? 2 : 0,
             DeoptEvery = Math.Max(0, deoptEvery),
         });
-        int cut = source.IndexOf(" var r = [];", StringComparison.Ordinal);
+        int cut = source.IndexOf(" var r = [0,", StringComparison.Ordinal);
         if (cut > 0)
         {
             engine.Evaluate(source[..cut], "case.js", ct);
@@ -235,5 +273,19 @@ public sealed class DeoptTests
         ReplayResult replay = ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = limits }, ct);
         Assert.Null(replay.Divergence);
         return outcome;
+    }
+}
+
+/// <summary>A method written by hand that takes the place of a frameless form, bound to its <see cref="OptData"/> as an emitted one is.</summary>
+internal static class LeavingByHand
+{
+    internal static JsValue LeaveAtOnce(this OptData data, Agent ag, ScriptFunction fn, JsValue self, JsValue x)
+    {
+        Vm.Jit.FreeCharge(ag, fn);
+        Vm.Jit.FreeRecord(ag, fn, Vm.Jit.FreeSloppyThis(fn, self));
+        var values = new JsValue[fn.Code.NumLocals + 1];
+        values[^1] = x;
+        Vm.Jit.Deoptimize(ag, data, 0, values);
+        return Vm.Jit.Exit();
     }
 }
