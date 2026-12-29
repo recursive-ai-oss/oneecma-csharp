@@ -302,7 +302,7 @@ internal static class Passes
                 IrOp.LoadSlotChecked => Effects.ReadsMemory | Effects.CanThrow,
                 IrOp.StoreSlot or IrOp.StoreField => Effects.WritesMemory,
                 IrOp.NewObject or IrOp.NewArray or IrOp.PushScope or IrOp.CopyScope or IrOp.MakeClosure or IrOp.Fuel or IrOp.Alloc or IrOp.EnterInline => Effects.CanThrow,
-                IrOp.GetProp or IrOp.SetProp or IrOp.GetElem or IrOp.SetElem or IrOp.LoadGlobal or IrOp.StoreGlobal
+                IrOp.GetProp or IrOp.SetProp or IrOp.GetElem or IrOp.SetElem or IrOp.LoadGlobal or IrOp.StoreGlobal or IrOp.ForInStart or IrOp.ForInNext
                     or IrOp.Call or IrOp.Construct => Effects.CallsOut | Effects.CanThrow | Effects.ReadsMemory | Effects.WritesMemory,
                 // These fill a literal that nothing else has seen yet: no fact about any other object changes.
                 IrOp.ArrayPush or IrOp.DefineField => Effects.WritesMemory | Effects.CanThrow,
