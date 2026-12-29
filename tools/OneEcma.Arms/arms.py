@@ -190,4 +190,5 @@ def main():
         f.write(f'Run {run} ended after {(time.time() - start) / 60:.1f} minutes; load {load()}.\n\n')
     report(out, [json.loads(l) for l in open(results)], base, a.gain)
 
-main()
+if __name__ == '__main__':
+    main()
