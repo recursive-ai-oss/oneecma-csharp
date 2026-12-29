@@ -184,6 +184,27 @@ public class CompiledTierTests
         }
     }
 
+    // The second engine's threshold is out of reach, so compiled code it has can only be what the first one made.
+    [Theory]
+    [InlineData("function adopted(a, b) { return a * b + 3141; } var t = 0; for (var i = 0; i < 40; i++) t += adopted(i, 2); t")]
+    [InlineData("function adopted(a) { return Array.isArray(a) ? 2718 : 1; } var t = 0; for (var i = 0; i < 80; i++) t += adopted(i % 2 ? [] : i); t")]
+    public void CodeCompiledBeforeIsTakenUpLongBeforeTheThreshold(string source)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 30 });
+        var second = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1_000_000 });
+
+        string expected = first.Evaluate(source, cancellationToken: ct).ToString();
+        Assert.Equal(expected, second.Evaluate(source, cancellationToken: ct).ToString());
+
+        var function = (ScriptFunction)second.Evaluate("adopted", cancellationToken: ct).Ref!;
+        Assert.NotNull(function.Code.Compiled);
+        var interpreted = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
+        interpreted.Evaluate(source, cancellationToken: ct);
+        interpreted.Evaluate("adopted", cancellationToken: ct);
+        Assert.Equal(interpreted.AgentInternal.Allocated, second.AgentInternal.Allocated);
+    }
+
     public static TheoryData<int> Cases()
     {
         var data = new TheoryData<int>();

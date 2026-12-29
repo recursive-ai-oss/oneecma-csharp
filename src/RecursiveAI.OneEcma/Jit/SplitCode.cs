@@ -86,7 +86,11 @@ internal sealed class SplitPlan
             sumLocals[pc + 1] = sumLocals[pc] + locals[pc];
         }
 
-        var cuts = new List<int> { 0 };
+        // The candidates for the cut before c: the cuts within reach, cheapest first and each later than the one before it. What fits
+        // only ever moves forward, so one leaves at the front when out of reach and at the back when a later cut is no dearer.
+        var reach = new int[n + 1];
+        int head = 0;
+        int tail = 1;
         for (int c = 1; c <= n; c++)
         {
             best[c] = double.PositiveInfinity;
@@ -95,26 +99,23 @@ internal sealed class SplitPlan
                 continue;
             }
 
-            for (int i = cuts.Count - 1; i >= 0; i--)
+            // The last cut stays even when the range from it does not fit.
+            while (head < tail - 1 && !(sumBytes[c] - sumBytes[reach[head]] <= maxBytes && sumReferences[c] - sumReferences[reach[head]] <= maxReferences
+                && sumLocals[c] - sumLocals[reach[head]] <= maxLocals))
             {
-                int b = cuts[i];
-                bool fits = sumBytes[c] - sumBytes[b] <= maxBytes && sumReferences[c] - sumReferences[b] <= maxReferences
-                    && sumLocals[c] - sumLocals[b] <= maxLocals;
-                if (!fits && i < cuts.Count - 1)
-                {
-                    break;
-                }
-
-                if (best[b] < best[c])
-                {
-                    best[c] = best[b];
-                    from[c] = b;
-                }
+                head++;
             }
 
+            from[c] = reach[head];
+
             // Operands on the stack are stored and loaded at every crossing, as locals are.
-            best[c] += c < n ? across[c] + (weight[c] * (1 + a.Stack[c]!.Length)) : 0;
-            cuts.Add(c);
+            best[c] = best[from[c]] + (c < n ? across[c] + (weight[c] * (1 + a.Stack[c]!.Length)) : 0);
+            while (tail > head && best[reach[tail - 1]] >= best[c])
+            {
+                tail--;
+            }
+
+            reach[tail++] = c;
         }
 
         var starts = new List<int>();
