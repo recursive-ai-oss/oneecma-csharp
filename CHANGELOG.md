@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `ScriptEngine.IsScriptRunning`: whether script is on the stack, read without capturing a stack or entering the engine.
 - **A host has its say over `eval` of an object** (`IJsHost.GetCodeForEval`, ECMA-262 HostGetCodeForEval), so that a web page's
   `TrustedScript` is evaluated as its code.
 - `CompileStringsRequest.Realm` names the realm of the `eval` or `Function` that was called, and `ModuleLoadRequest.TargetRealm` the realm
@@ -50,6 +51,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Interpreted code runs faster.** The interpreter's dispatch loop is kept apart from its exception handling, so its position and code stay in registers: about 4% fewer cycles on framework update code, 9% on call-heavy code. As a result, native callbacks that call back into interpreted script (`map`, `call`, getters) nest about a quarter less deep on small threads before the usual catchable `RangeError`.
+- **Reading a name that a platform object doesn't have is faster.** A host object remembers that a name is on no object of its prototype chain until any object of that chain changes. Named-property objects, window proxies and proxies are never cached.
+- `JSON.stringify`, wrapping a .NET object, `JsRealm.RealmOf` and `CaptureStack` allocate less.
 - Faster: `Object.assign` from an object that keeps its keys in a dictionary and `concat` of dense arrays.
 - **Large objects take less memory.** An object with many properties, such as a global object or a prototype with hundreds of host members, now keeps its keys and their index in about a third of the room in every realm. Behaviour, billed memory and recordings are unchanged.
 - **A host's interfaces cost less memory per realm.** The members of interface prototypes, and the constants of interface objects, take

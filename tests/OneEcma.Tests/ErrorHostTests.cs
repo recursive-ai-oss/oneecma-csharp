@@ -71,6 +71,62 @@ public sealed class ErrorHostTests
     }
 
     [Fact]
+    public async Task IsScriptRunningIsTrueWhileScriptIsOnTheStack()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        var seen = new List<bool>();
+        engine.DefineGlobalFunction("probe", 0, (_, _) =>
+        {
+            seen.Add(engine.IsScriptRunning);
+            return default;
+        });
+        engine.DefineGlobalFunction("enter", 1, (_, args) =>
+        {
+            // An entry call from a host function: script has still led here.
+            realm.Call(realm.Get(realm.Global, "probe"), default);
+            seen.Add(engine.IsScriptRunning);
+            return default;
+        });
+
+        Assert.False(engine.IsScriptRunning);
+        engine.Evaluate("probe(); [1].map(() => probe()); (function () { enter(); })(); new Promise(r => globalThis.release = r).then(() => probe())", "t.js", Ct);
+        Assert.Equal([true, true, true, true], seen);
+        Assert.False(engine.IsScriptRunning);
+
+        seen.Clear();
+        realm.Call(realm.Get(realm.Global, "release"), default);
+        Assert.Empty(seen);
+        engine.RunJobs(Ct);
+        Assert.Equal([true], seen);
+        Assert.False(engine.IsScriptRunning);
+
+        // A host function the host calls itself has no script under it.
+        seen.Clear();
+        realm.Call(realm.Get(realm.Global, "probe"), default);
+        Assert.Equal([false], seen);
+
+        Assert.Throws<JsException>(() => engine.Evaluate("function f() { throw new Error('no') } f()", "u.js", Ct));
+        Assert.False(engine.IsScriptRunning);
+        seen.Clear();
+        realm.Call(realm.Get(realm.Global, "probe"), default);
+        Assert.Equal([false], seen);
+
+        // Idle, it answers any thread; while a call is on another thread it refuses.
+        Assert.False(await Task.Run(() => engine.IsScriptRunning, Ct));
+        engine.DefineGlobalFunction("elsewhere", 0, (_, _) =>
+        {
+            Exception? refused = null;
+            var other = new Thread(() => refused = Record.Exception(() => _ = engine.IsScriptRunning));
+            other.Start();
+            other.Join();
+            Assert.IsType<InvalidOperationException>(refused);
+            return default;
+        });
+        engine.Evaluate("elsewhere()", "v.js", Ct);
+    }
+
+    [Fact]
     public void ADotNetExceptionKeepsItsStackInTheStackPropertyAndTheReport()
     {
         var engine = new ScriptEngine();

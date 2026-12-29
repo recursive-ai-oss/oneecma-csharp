@@ -767,6 +767,9 @@ internal static partial class Builtins
 
     // ---- JSON.stringify ----------------------------------------------------------------------------------------------
 
+    // Characters of the largest builder kept for the next JSON.stringify.
+    private const int MaxSpareJson = 16 * 1024;
+
     private sealed class StringifyFrame
     {
         internal JsObject Obj = null!;
@@ -842,11 +845,15 @@ internal static partial class Builtins
 
         JsObject wrapper = r.NewObject();
         wrapper.CreateDataPropertyOrThrow(string.Empty, value);
-        var sb = new StringBuilder();
+        Agent agent = Agent.Current;
+        // One builder serves every call; a toJSON, getter or replacer that stringifies gets its own.
+        StringBuilder sb = agent.SpareJson ?? new StringBuilder();
+        agent.SpareJson = null;
         var stack = new List<StringifyFrame>();
+        // Finished frames, used again for the next container.
+        Stack<StringifyFrame>? spare = null;
         var inStack = new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
         Dictionary<Shape, List<string>>? keysByShape = null;
-        Agent agent = Agent.Current;
         int limit = agent.Limits.MaxStringLength;
         long charged = 0; // characters of the builder already billed to the allocation budget
 
@@ -936,7 +943,16 @@ internal static partial class Builtins
                         throw CircularError(stack, obj);
                     }
 
-                    var f = new StringifyFrame { Obj = obj, Stepback = indent, Indent = indent + gap };
+                    StringifyFrame f = spare is { Count: > 0 } ? spare.Pop() : new StringifyFrame();
+                    f.Obj = obj;
+                    f.Stepback = indent;
+                    f.Indent = indent + gap;
+                    f.IsArray = false;
+                    f.Keys = null;
+                    f.Len = 0;
+                    f.I = 0;
+                    f.Any = false;
+                    f.CurKey = string.Empty;
                     if (Ops.IsArray(v))
                     {
                         f.IsArray = true;
@@ -1063,6 +1079,7 @@ internal static partial class Builtins
 
             inStack.Remove(f.Obj);
             stack.RemoveAt(stack.Count - 1);
+            (spare ??= new()).Push(f);
         }
 
         if (sb.Length > limit)
@@ -1071,7 +1088,13 @@ internal static partial class Builtins
         }
 
         agent.Alloc(sb.Length * 2L); // the final string; the builder's chunks were billed as they grew
-        return Ops.Str(sb.ToString());
+        string text = sb.ToString();
+        if (sb.Capacity <= MaxSpareJson)
+        {
+            agent.SpareJson = sb.Clear();
+        }
+
+        return Ops.Str(text);
     }
 
     private static void AppendNumber(StringBuilder sb, double d)
@@ -1089,7 +1112,9 @@ internal static partial class Builtins
         }
     }
 
-    private static readonly SearchValues<char> QuotedEscapes = SearchValues.Create("\"\\\0\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\v\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f");
+    // The ASCII characters a JSON string holds as they are. A string of nothing else is appended whole. The span range tests
+    // (ContainsAnyInRange and the like) can box a char on every call in precompiled or not yet optimized code.
+    private static readonly SearchValues<char> PlainAscii = SearchValues.Create(" !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f");
 
     /// <summary>QuoteJSONString (25.5.4.3): lone surrogates are escaped so the output is well-formed.</summary>
     private static void Quote(StringBuilder sb, string s)
@@ -1097,7 +1122,7 @@ internal static partial class Builtins
         Cost(s.Length);
         sb.Append('"');
         ReadOnlySpan<char> text = s;
-        if (!text.ContainsAny(QuotedEscapes) && !text.ContainsAnyInRange('\uD800', '\uDFFF'))
+        if (!text.ContainsAnyExcept(PlainAscii))
         {
             sb.Append(text).Append('"');
             return;

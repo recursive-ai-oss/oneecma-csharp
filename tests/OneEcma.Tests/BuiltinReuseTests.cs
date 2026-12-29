@@ -1,6 +1,6 @@
 namespace RecursiveAI.OneEcma.Tests;
 
-// Spread, rest, Object.assign and join keep a key list or a text builder from one call to the next. Each of these runs one
+// Spread, rest, Object.assign, join and JSON.stringify keep a key list or a text builder from one call to the next. Each of these runs one
 // of them inside another, or after one that threw.
 public class BuiltinReuseTests
 {
@@ -16,6 +16,9 @@ public class BuiltinReuseTests
     [InlineData("try { [1, { toString() { throw 1; } }].join(); } catch {} [7, 8].join()", "7,8")]
     [InlineData("const long = 'x'.repeat(5000); [long, long].join('').length + [1, 2].join()", "100001,2")]
     [InlineData("[new Map([[1, 2]]).get(1), new Set([3]).has(3), new WeakMap([[Math, 4]]).get(Math), new WeakSet([Math]).has(Math)].join()", "2,true,4,true")]
+    [InlineData("const inner = () => JSON.stringify([{ p: 'q' }, [2]]); JSON.stringify([{ toJSON: () => inner() }, { a: [{}, { b: 1 }] }, []]) + inner()", """["[{\"p\":\"q\"},[2]]",{"a":[{},{"b":1}]},[]][{"p":"q"},[2]]""")]
+    [InlineData("try { JSON.stringify([1, { toJSON() { throw 1; } }]); } catch {} JSON.stringify({ z: 'x'.repeat(20000) }).length + JSON.stringify([3])", "20008[3]")]
+    [InlineData("JSON.stringify(['a b~', 'é€', 'q\"\\\\', '\\n\\u0001', '\\ud800x', '\\ud83d\\ude00', '\\u007f'])", """["a b~","é€","q\"\\","\n\u0001","\ud800x","😀",""]""")]
     public void Result(string script, string expected) =>
         Assert.Equal(expected, new ScriptEngine().Evaluate(Source + script, cancellationToken: TestContext.Current.CancellationToken).ToString());
 }

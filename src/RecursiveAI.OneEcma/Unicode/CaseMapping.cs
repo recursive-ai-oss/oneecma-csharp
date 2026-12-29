@@ -34,7 +34,7 @@ internal static class CaseMapping
             return s;
         }
 
-        if (!s.AsSpan(i).ContainsAnyExceptInRange('\0', '\u007f'))
+        if (System.Text.Ascii.IsValid(s.AsSpan(i)))
         {
             // ASCII keeps its length, so the result can be written in place.
             return string.Create(s.Length, (s, upper), static (to, state) =>
