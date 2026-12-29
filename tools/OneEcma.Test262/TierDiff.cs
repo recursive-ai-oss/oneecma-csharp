@@ -82,7 +82,8 @@ internal static class TierDiff
         {
             string source = File.ReadAllText(file);
             int runs = source.Contains("__run", StringComparison.Ordinal) ? iterations : 0;
-            var limits = new EngineLimits { Fuel = long.MaxValue / 2, MaxAllocatedBytes = long.MaxValue / 2 };
+            // A program that is run again and again needs room; a plain script may be one that a limit is there to end.
+            var limits = runs > 0 ? new EngineLimits { Fuel = long.MaxValue / 2, MaxAllocatedBytes = long.MaxValue / 2 } : new EngineLimits();
             string Observe(Tier tier)
             {
                 tier.Select();
