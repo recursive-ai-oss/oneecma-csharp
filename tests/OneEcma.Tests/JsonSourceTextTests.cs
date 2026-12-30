@@ -70,6 +70,22 @@ public sealed class JsonSourceTextTests
         Assert.InRange(Allocated(engine, "used()") - Allocated(engine, "unread()"), 19_000_000, 22_000_000);
     }
 
+    [Theory]
+    [InlineData("c.source.indexOf('y')")]
+    [InlineData("c.source.charCodeAt(5)")]
+    [InlineData("c.source === c.source.slice(0)")]
+    [InlineData("c.source.length")]
+    public void EveryCopyOfALongSourceCountsAgainstTheAllocationLimit(string use)
+    {
+        // The text is charged once, but each parse of it gives a new source, and the script can keep them all.
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false, Limits = new EngineLimits { MaxAllocatedBytes = 64L << 20 } });
+        var limit = Assert.Throws<JsLimitException>(() => engine.Evaluate(
+            "var text = '[' + '1'.repeat(1000000) + ']', keep = []; text.charCodeAt(0);"
+            + "for (var i = 0; i < 400; i++) JSON.parse(text, (k, v, c) => { if (k !== '') { " + use + "; keep.push(c); } return v; });",
+            cancellationToken: Ct));
+        Assert.Equal(LimitKind.Memory, limit.Kind);
+    }
+
     private static long Allocated(ScriptEngine engine, string script)
     {
         engine.Evaluate(script, "t.js", Ct);

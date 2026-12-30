@@ -306,12 +306,11 @@ internal class Rope
         Length = length;
     }
 
-    /// <summary>A rope with no right side: the part of <paramref name="source"/> a <see cref="SliceRope"/> stands for, which nothing is charged for.</summary>
+    /// <summary>A rope with no right side: the part of <paramref name="source"/> a <see cref="SliceRope"/> stands for.</summary>
     private protected Rope(string source, int length)
     {
         _left = source;
         Length = length;
-        _charged = true;
     }
 
     /// <summary>The characters of <paramref name="node"/> (a string or a rope) when it has them without joining two sides.</summary>
@@ -509,8 +508,9 @@ internal class Rope
 }
 
 /// <summary>
-/// Part of a longer string whose characters are copied only when something needs them. It keeps the whole source alive until then, so
-/// it is for a source that was charged in full already. It charges nothing itself, and is never shorter than a concatenation's rope
+/// Part of a longer string whose characters are copied only when something needs them. The copy is charged like any rope's flat string:
+/// one source can give any number of slices, so its own charge does not cover them. A slice keeps the whole source alive until the copy
+/// is made, so it is for a source that was charged in full already. It is never shorter than a concatenation's rope
 /// (<see cref="Shortest"/>), so <see cref="Ops.Concat(Agent, JsValue, JsValue)"/> meets no rope below that length.
 /// </summary>
 internal sealed class SliceRope(string source, int start, int length) : Rope(source, length)

@@ -16,7 +16,7 @@ What these built-ins do where ECMA-262 leaves room, the wording of the errors th
 | `Math.f16round`, `Math.sumPrecise` | `f16round` (ES2025) rounds to binary16 with ties to even. `sumPrecise` sums exactly (the sum is kept as an integer multiple of 2^-1074) and rounds once. |
 | `JSON.stringify` depth | No limit; the serializer keeps its own stack. Nesting is bounded by memory, the string-length limit and fuel. |
 | `JSON.parse` depth | No limit; the parser and the reviver walk keep their own stacks. |
-| `JSON.parse` source text memory | A `context.source` of 24 code units or more shares the characters of the parsed text until something needs its own, so such a value, or a context object that holds it, keeps the whole text in memory until then. The text was charged in full when it was made, so this stays within what the allocation limit counted. |
+| `JSON.parse` source text memory | A `context.source` of 24 code units or more shares the characters of the parsed text until something needs its own, so such a value, or a context object that holds it, keeps the whole text in memory until then. The text was charged in full when it was made, so this stays within what the allocation limit counted, and each copy made from it is charged against that limit (two bytes a code unit), as a concatenated string is when its characters are first needed; as for such a string, reading its length or a method counts it too, without making the copy. |
 
 ## Limits
 
