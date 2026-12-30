@@ -624,20 +624,18 @@ A host with its own module loading completes a load with `new HostModule(prepare
   name. To run a source that needed syntax repair, prepare `RepairResult.Source`.
 - **What engines still do for themselves.** Compiling to bytecode (each function at its first call, as for text), running, and all state:
   globals, objects, shapes and property caches, regular expression and template objects, module records and compiled code counters.
-- **Memory.** A source that has been run once holds its text and nothing else: the first run takes the tree made by preparing, and keeps
-  no function body parsed at a first call, as for text. The second run parses the source again, once (what preparing cost, on the thread
-  that runs it), and from then on the prepared source keeps that tree without function bodies, and adds the body of a function, once, when
-  some engine first calls it. So a source that many engines run is parsed at most twice and each called body at most twice, and a source
-  that one engine runs once costs no more memory than its text. Before the first run it holds the tree as prepared. For several megabytes
-  of page scripts that are run again expect from 1 to 10 MB of tree per million characters, more the more of the code is run, in addition
-  to the text. Nothing else refers to it: it is freed when the host and the engines that ran it drop it. There is no cache by text or name;
-  a host that wants one keeps its own.
+- **Memory.** A prepared source holds the text and a syntax tree without function bodies. A body is parsed again at a function's first
+  call; the first time that happens for a body nothing is kept, the second time (another engine, or another realm that ran the source)
+  the parsed body is added to the prepared source. So a source that is run once holds no bodies, and a body that many engines call is
+  parsed twice. For several megabytes of page scripts expect from 1 to 10 MB of tree per million characters, more the more of the
+  code is run, in addition to the text. Nothing else refers to it: it is freed when the host and the engines that ran it drop it. There is
+  no cache by text or name; a host that wants one keeps its own.
 - **Giving memory back.** `PreparedSource.ReleaseReparsedBodies()` lets go of the bodies added by first calls, in every prepared source of
   the process, also those the host has dropped but functions in some engine still come from. Call it when the process should shrink: off
   screen, or near a memory limit. It may be called from any thread while engines run, takes no lock, waits for nothing, calls no host code,
   allocates nothing and does not throw. It collects nothing itself: the memory comes back with the next full garbage collection, blocking
   or not. Results, errors, bills and record logs stay the same. A function that another engine calls for the first time later parses its
-  body again, which takes time and some stack and is kept as before; a body that is being parsed during the call may be kept. Bodies of
+  body again, which takes time and some stack, and it is kept at once; a body that is being parsed during the call may be kept. Bodies of
   functions that are inside a released one and not yet called stay as long as the engine that made them.
 
 ## Modules
