@@ -19,8 +19,11 @@ internal interface IBackend
 /// <summary>Turns the optimizing tier on for an engine. Without one nothing differs in any way.</summary>
 internal sealed class OptSettings
 {
-    /// <summary>Calls, counted from the request to compile the code, after which a function is optimized.</summary>
-    internal int Threshold = 30_000;
+    /// <summary>
+    /// Calls, counted from the request to compile the code, after which a function is optimized. Low, so that the methods, and the
+    /// compiler's own code with them, are compiled early in a process rather than while it works.
+    /// </summary>
+    internal int Threshold = 1_000;
 
     /// <summary>
     /// Calls that code makes before it is optimized when other code with its bytecode has already made <see cref="Threshold"/> calls:
@@ -47,7 +50,7 @@ internal sealed class OptSettings
     /// Only functions with a loop are recorded for and optimized. A call costs the same in an optimized method, so a body that runs
     /// once per call has little to win back for what its recording and compiling cost.
     /// </summary>
-    internal bool LoopsOnly;
+    internal bool LoopsOnly = true;
 
     /// <summary>Whether this tier is to do anything with <paramref name="code"/>.</summary>
     internal bool Wants(FunctionCode code) => !LoopsOnly || code.HasLoop;
@@ -71,7 +74,7 @@ internal sealed class OptSettings
     internal static OptSettings? ForThisThread;
 
     /// <summary>A forced run: every function that can be is optimized as early as it can be.</summary>
-    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, MaxInlineDepth = 3, InlineLeaves = true, Backend = backend };
+    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, MaxInlineDepth = 3, InlineLeaves = true, LoopsOnly = false, Backend = backend };
 }
 
 /// <summary>Where the decision to optimize is taken and the result installed.</summary>

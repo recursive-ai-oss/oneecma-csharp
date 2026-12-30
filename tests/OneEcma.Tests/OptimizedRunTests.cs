@@ -285,7 +285,7 @@ public class OptimizedRunTests
         // among engines of one setting, as only the forms made with it on note what they see, and only those of an engine
         // that inlines note what they call.
         const string source = "function taken(a) { return a * 7717 + 1 } var t; for (var i = 0; i < 3000; i++) t = taken(i); t";
-        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue, MaxInlineDepth = OptSettings.Forced(new Counting()).MaxInlineDepth };
+        OptSettings.ForThisThread = new OptSettings { LoopsOnly = false, Threshold = int.MaxValue, MaxInlineDepth = OptSettings.Forced(new Counting()).MaxInlineDepth };
         new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1 }).Evaluate(source, cancellationToken: cancel);
         var backend = new Counting();
         OptSettings.ForThisThread = OptSettings.Forced(backend);

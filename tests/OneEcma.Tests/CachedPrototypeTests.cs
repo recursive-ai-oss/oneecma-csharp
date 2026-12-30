@@ -47,7 +47,7 @@ public sealed class CachedPrototypeTests
     [InlineData(2)]
     public void TheOptimizingTierDoesNotKeepADroppedPrototype(int optimizeAfter)
     {
-        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { Threshold = optimizeAfter, Backend = new Jit.Opt.Backend { Background = false } };
+        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { LoopsOnly = false, Threshold = optimizeAfter, Backend = new Jit.Opt.Backend { Background = false } };
         try
         {
             ADroppedPrototypeIsNotKept(ExecutionMode.Fast, 1);
@@ -65,7 +65,7 @@ public sealed class CachedPrototypeTests
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         var log = new List<string>();
-        var settings = new Jit.Opt.OptSettings { Threshold = 20, KnownThreshold = 5, Backend = new Jit.Opt.Backend { Background = false }, Log = log };
+        var settings = new Jit.Opt.OptSettings { LoopsOnly = false, Threshold = 20, KnownThreshold = 5, Backend = new Jit.Opt.Backend { Background = false }, Log = log };
         Jit.Opt.OptSettings.ForThisThread = settings;
         ScriptEngine engine;
         try
@@ -118,7 +118,7 @@ public sealed class CachedPrototypeTests
     [Fact]
     public void TheOptimizingTierDoesNotKeepADroppedCallee()
     {
-        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { Threshold = int.MaxValue, RecordAfter = 0 };
+        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { LoopsOnly = false, Threshold = int.MaxValue, RecordAfter = 0 };
         try
         {
             var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = int.MaxValue });

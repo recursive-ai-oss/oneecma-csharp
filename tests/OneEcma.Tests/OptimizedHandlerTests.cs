@@ -71,7 +71,7 @@ public sealed class OptimizedHandlerTests
     {
         var backend = new Recording();
         made = backend.Data;
-        OptSettings.ForThisThread = new OptSettings { Threshold = 8, StressEvery = failEvery, MaxInlineDepth = 3, InlineLeaves = leaves, Backend = backend, Log = log ?? s_log };
+        OptSettings.ForThisThread = new OptSettings { LoopsOnly = false, Threshold = 8, StressEvery = failEvery, MaxInlineDepth = 3, InlineLeaves = leaves, Backend = backend, Log = log ?? s_log };
         try
         {
             return DeoptTests.Run(source, limits, deoptEvery: 0, out _);

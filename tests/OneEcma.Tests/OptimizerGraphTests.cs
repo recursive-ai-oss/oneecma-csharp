@@ -182,7 +182,7 @@ public class OptimizerGraphTests
     private static List<Graph> Considered(string script)
     {
         var capture = new Capture();
-        OptSettings.ForThisThread = new OptSettings { Backend = capture, Threshold = 50, MaxInlineDepth = 3, InlineLeaves = false };
+        OptSettings.ForThisThread = new OptSettings { LoopsOnly = false, Backend = capture, Threshold = 50, MaxInlineDepth = 3, InlineLeaves = false };
         try
         {
             var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 100, HotThreshold = 1 });
