@@ -51,6 +51,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Less allocation: assigning a property to a function no longer makes its `prototype` object, and `Array.prototype.concat` and the other methods that create an array through ArraySpeciesCreate allocate less when `Array` is unchanged.
 - **Faster calls of compiled functions that iterate, spread, take rest parameters or use regular expression or template literals,
   `instanceof` or `typeof` of a global:** they now run without a heap frame.
 - A computed read on a string (`text["charCodeAt"]`, `text["length"]` with the name in a variable) costs less: the realm is

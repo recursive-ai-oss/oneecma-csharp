@@ -233,11 +233,11 @@ internal static class ArrayAlgo
     /// Sizes the dense store once for an operation about to fill up to <paramref name="total"/> elements, instead of growing it
     /// several times. The caller must know that many elements exist, or keep the number small: the store is charged at once.
     /// </summary>
-    internal static void Reserve(JsArray a, long total)
+    internal static void Reserve(JsArray a, long total, bool exact = false)
     {
         if (a.Dense is { } dense && total > dense.Length && total < int.MaxValue / 2 && a.Extensible && a.LengthWritable)
         {
-            a.GrowDense(Math.Max(total, dense.Length * 2L));
+            a.GrowDense(exact ? total : Math.Max(total, dense.Length * 2L));
         }
     }
 
@@ -262,6 +262,13 @@ internal static class ArrayAlgo
         }
 
         JsValue c = original.Get("constructor");
+        if (IsOwnUnchangedArray(c) && length <= MaxArrayLength)
+        {
+            // Reading @@species would give %Array% back, and Construct(%Array%, « length ») would make what ArrayCreate makes:
+            // neither runs anything a script can see (10.4.2.3 steps 5 to 8, 23.1.1.1).
+            return ArrayCreate(length);
+        }
+
         if (Ops.IsConstructor(c))
         {
             Realm thisRealm = Agent.Current.Realm;
@@ -292,6 +299,19 @@ internal static class ArrayAlgo
         }
 
         return Ops.Construct((JsObject)c.Ref!, [Ops.Num(length)]);
+    }
+
+    /// <summary>Whether <paramref name="c"/> is the current realm's %Array% with the @@species getter it was made with.</summary>
+    private static bool IsOwnUnchangedArray(JsValue c)
+    {
+        if (c.Ref is not NativeFunction { Known: KnownBuiltin.ArrayConstructor } array || !ReferenceEquals(array.Realm, Agent.Current.Realm))
+        {
+            return false;
+        }
+
+        int slot = array.Shape.Lookup(new PropertyKey(WellKnown.Species), out PropFlags flags);
+        return slot >= 0 && (flags & PropFlags.Accessor) != 0
+            && array.Slots[slot].Ref is AccessorPair { Getter: NativeFunction getter } && ReferenceEquals(getter.Fn, Builtins.ArraySpecies);
     }
 
     /// <summary>Accounts for a list of <paramref name="count"/> values before it is allocated.</summary>

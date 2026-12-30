@@ -364,8 +364,10 @@ internal sealed class ScriptFunction : JsFunction
     // ---- the deferred "prototype" property ------------------------------------------------------
     // OrdinaryFunctionCreate and MakeConstructor (ECMA-262 10.2.3, 10.2.5) give every ordinary function an own "prototype" holding
     // a fresh object whose "constructor" points back. Most closures never touch it, so the object is created the first time anything
-    // can observe it: a lookup or definition of that key, listing or deleting own keys, adding another property (it keeps its place
-    // after "length" and "name"), changing the prototype or extensibility. Until then the slot is an accessor-flagged placeholder.
+    // can observe it: a lookup or definition of that key, a definition through [[DefineOwnProperty]], listing or deleting own keys,
+    // changing the prototype or extensibility. Until then the slot is an accessor-flagged placeholder. An assignment that adds
+    // another property leaves it in place: its position in the shape keeps it after "length" and "name" and before whatever was
+    // added later, the order OrdinaryOwnPropertyKeys (10.1.11.1) lists them in.
 
     private static bool IsPrototypeKey(PropertyKey key) => key.Ref is string s && s == "prototype";
 
@@ -381,7 +383,18 @@ internal sealed class ScriptFunction : JsFunction
         Lazy = false;
         var p = new JsObject(Realm.ObjectPrototype);
         p.AddProperty("constructor", JsValue.FromObject(this), PropFlags.Hidden);
-        Shape = Realm.FunctionShape(Shape.Proto!, 1);
+        Shape lazy = Shape;
+        if (lazy.IsDictionary)
+        {
+            // A dictionary shape belongs to this object alone; a new identity makes every cache look again.
+            lazy.SetFlags(2, PropFlags.Writable);
+            Shape = lazy.Reissue();
+        }
+        else
+        {
+            Shape = Realm.FunctionShape(lazy.Proto!, 1).Replay(lazy, lazy.Count - 3);
+        }
+
         OwnSlots();
         Slots[2] = JsValue.FromObject(p);
     }

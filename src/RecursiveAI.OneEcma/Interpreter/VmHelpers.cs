@@ -1277,7 +1277,7 @@ internal static partial class Vm
                     return;
                 }
             }
-            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage && shape.Added(name, hit.NextId) is { } next)
+            else if (obj.Extensible && (!obj.Lazy || obj is ScriptFunction) && obj.IsPlainStorage && shape.Added(name, hit.NextId) is { } next)
             {
                 // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
                 obj.ChargeNewProperty();
@@ -1365,7 +1365,8 @@ internal static partial class Vm
         bool wasLazy = obj.Lazy;
         obj.ChargeNewProperty();
         obj.AddProperty(key, v, PropFlags.Default);
-        if (CanRemember(c, walked) && !wasLazy && !before.IsDictionary && !obj.Shape.IsDictionary)
+        // An object that was completed by this add did not just take one shape step; one that stayed deferred did.
+        if (CanRemember(c, walked) && (!wasLazy || obj.Lazy) && !before.IsDictionary && !obj.Shape.IsDictionary)
         {
             RememberWalk(c!, new ChainHit { ReceiverId = before.Id, NextId = obj.Shape.Id }, before, walked);
         }
