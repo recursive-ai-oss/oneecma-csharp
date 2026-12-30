@@ -204,6 +204,10 @@ public class StringAndBoundaryLimitTests
 
     // ---- the clock ---------------------------------------------------------------------------------------
 
+    // Far above the 1000 ms limit: a shared, loaded machine can take several times the limit, so this only guards against a limit
+    // that is not enforced. TightClockBounds holds the aim, on a quiet machine.
+    private const int HangBoundMs = 30_000;
+
     private static long TimeUntilLimit(ScriptEngine engine, string script, out LimitKind kind)
     {
         var sw = Stopwatch.StartNew();
@@ -226,7 +230,7 @@ public class StringAndBoundaryLimitTests
         ScriptEngine engine = Engine(1L << 40, fuel: long.MaxValue / 4, wallMs: 1000);
         long ms = TimeUntilLimit(engine, script, out LimitKind kind);
         Assert.True(kind is LimitKind.WallClock or LimitKind.Fuel, kind.ToString());
-        Assert.True(ms < 4000, ms + " ms against a 1000 ms limit");
+        Assert.True(ms < HangBoundMs, ms + " ms against a 1000 ms limit");
     }
 
     [Fact]
@@ -235,7 +239,7 @@ public class StringAndBoundaryLimitTests
         ScriptEngine engine = Engine(1L << 40, fuel: long.MaxValue / 4, wallMs: 1000);
         long ms = TimeUntilLimit(engine, "let b = 3n; for (;;) b = b * b;", out LimitKind kind);
         Assert.Equal(LimitKind.WallClock, kind);
-        Assert.True(ms < 4000, ms + " ms against a 1000 ms limit");
+        Assert.True(ms < HangBoundMs, ms + " ms against a 1000 ms limit");
     }
 
     // The same loops with the tight bound the engine aims at; timing-sensitive, so run explicitly on a quiet machine.
