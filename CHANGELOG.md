@@ -55,6 +55,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Reading an indexed or named property of a legacy platform object costs less when nothing is being recorded.
 - `Number.prototype.toString` with a radix other than 10 allocates only its result, where it made a string builder for each call
   and a `BigInteger` with one operation per digit.
 - **Reads of an object's own getter, and reads at sites that see many object layouts, are faster.** Exports defined with
