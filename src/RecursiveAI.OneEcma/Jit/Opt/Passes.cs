@@ -11,6 +11,7 @@ internal static class Passes
         RemoveProvenTypeGuards(graph);
         RemoveProvenInitialized(graph);
         SpecializeNumbers(graph);
+        UnboxPhis(graph);
         SetEffects(graph);
         RemoveRedundantGuards(graph);
         RemoveDeadNodes(graph);
@@ -319,6 +320,52 @@ internal static class Passes
         }
 
         Apply(graph, replaced);
+    }
+
+    /// <summary>
+    /// Keeps a number that is merged, a loop's counter or sum, as a double: the phi takes the double of each input, and arithmetic reads
+    /// it as it is. Where the value is wanted tagged again, the backend makes it from the double, as of any other.
+    /// </summary>
+    internal static void UnboxPhis(Graph graph)
+    {
+        var numbers = new HashSet<Node>(graph.Blocks.SelectMany(b => b.Phis).Where(p => p.Rep == Rep.Tagged && p.Type == TypeSet.Number));
+        if (numbers.Count == 0)
+        {
+            return;
+        }
+
+        // Only those that arithmetic touches, directly or through one another, gain by it.
+        var wanted = new HashSet<Node>(numbers.Where(p => p.Inputs.Exists(i => i.Op == IrOp.Box)));
+        wanted.UnionWith(All(graph).Where(n => n.Op == IrOp.Unbox).Select(n => n.Inputs[0]).Where(numbers.Contains));
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach (Node phi in numbers)
+            {
+                foreach (Node input in phi.Inputs.Where(numbers.Contains))
+                {
+                    if (wanted.Contains(phi) != wanted.Contains(input))
+                    {
+                        changed = wanted.Add(phi) | wanted.Add(input);
+                    }
+                }
+            }
+        }
+
+        foreach (Node phi in wanted)
+        {
+            phi.Rep = Rep.Float64;
+            for (int i = 0; i < phi.Inputs.Count; i++)
+            {
+                if (phi.Inputs[i] is { Op: IrOp.Box } box)
+                {
+                    phi.Inputs[i] = box.Inputs[0];
+                }
+            }
+        }
+
+        Apply(graph, All(graph).Where(n => n.Op == IrOp.Unbox && wanted.Contains(n.Inputs[0])).ToDictionary(n => n, n => n.Inputs[0]));
     }
 
     // ---- effects ----

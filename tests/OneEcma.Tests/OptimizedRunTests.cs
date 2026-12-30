@@ -60,6 +60,10 @@ public class OptimizedRunTests
         // Counters stepped up and down, from whole numbers, fractions, -0 and past 2^53, and stepped values that are not numbers.
         "function f(n, s) { var t = []; for (var j = 0; j < n; j++) t.push(j); for (var k = n; k > 0; k--) t.push(k); var z = -0; z++; var y = -0; y--; var big = 9007199254740992; big++; var h = 0.5; h++; h--; h--; var m = s; var was = m++; return t.join() + [z, y, big, h, j, k, j < n, j == n, m, was].join() } var r = []; for (var i = 0; i < 40; i++) r.push(f(i % 5, i)); r.push(f(2, '5'), f(2, 2n), f(2, { valueOf() { return 7 } }), f(2, undefined), f('3', null)); r.join('/')",
 
+        // Numbers merged by loops and branches, kept as doubles: swapped between each other, read by an exit, a handler and a key, and
+        // NaN and -0 among them.
+        "function f(n, o) { var a = 0, b = 1, z = -0, q = 0 / 0, s = 0, w = 0; for (var i = 0; i < n; i++) { var c = a; a = b; b = c + b; z = z * 1; q = q + 1; s += o.k; w = i % 2 ? w - 0.5 : z } try { if (n > 3) o.none.x } catch (e) { return [a, b, z, 1 / z, q, s, w, 1 / w, i, e.message].join() } return [a, b, 1 / z, q, s, w, 1 / w, i, [7, 8, 9][i]].join() } var t = []; for (var j = 0; j < 40; j++) t.push(f(j % 6, { k: j })); t.push(f(5, { k: 'x' }), f(3, { k: 2n === 2n ? 1.5 : 0 }), f(2, { j: 0, k: -0 }), f('4', { k: 1 })); t.join('/')",
+
         // Destructuring of nothing is the interpreter's to report.
         "function f(o) { var { a, b } = o; return a + b } var t = []; for (var i = 0; i < 40; i++) t.push(f({ a: i, b: 1 })); for (var v of [null, undefined]) { try { f(v) } catch (e) { t.push(e.message, e.stack) } } t.join()",
     ];
