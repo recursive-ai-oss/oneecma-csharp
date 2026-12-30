@@ -123,6 +123,8 @@ internal sealed class Backend : IBackend
         private static readonly FieldInfo FunctionCodeOf = typeof(ScriptFunction).GetField("Code", Members)!;
         private static readonly FieldInfo FunctionEnvOf = typeof(ScriptFunction).GetField("Env", Members)!;
         private static readonly FieldInfo FunctionRealm = typeof(JsFunction).GetField("Realm", Members)!;
+        private static readonly MethodInfo TextLength = typeof(string).GetProperty(nameof(string.Length))!.GetMethod!;
+        private static readonly MethodInfo TextChar = typeof(string).GetMethod("get_Chars")!;
         private static readonly FieldInfo AgentRealm = typeof(Agent).GetField("Realm", Members)!;
         private static readonly FieldInfo AgentFuel = typeof(Agent).GetField("Fuel", Members)!;
         private static readonly FieldInfo AgentAlarm = typeof(Agent).GetField("Alarm", Members)!;
@@ -1567,6 +1569,10 @@ internal sealed class Backend : IBackend
                     PushAll(node);
                     Call(node.BytecodeOp.ToString());
                     break;
+                case global::RecursiveAI.OneEcma.Op.Eq or global::RecursiveAI.OneEcma.Op.Ne or global::RecursiveAI.OneEcma.Op.StrictEq or global::RecursiveAI.OneEcma.Op.StrictNe
+                    or global::RecursiveAI.OneEcma.Op.JmpIfStrictEq when EqualityWithConstant(node):
+                    made = Rep.Bit;
+                    break;
                 case global::RecursiveAI.OneEcma.Op.Eq or global::RecursiveAI.OneEcma.Op.Ne or global::RecursiveAI.OneEcma.Op.StrictEq or global::RecursiveAI.OneEcma.Op.StrictNe:
                     PushAll(node);
                     Call(node.BytecodeOp.ToString());
@@ -1606,6 +1612,153 @@ internal sealed class Backend : IBackend
             }
 
             Set(node, made);
+        }
+
+        /// <summary>
+        /// An equality test with a constant, answered in place where the two fields of the other value settle it, as the compiled
+        /// tier does (Translator.Test): the same string or typeof name, another length or first character, or the bits of undefined,
+        /// null, a boolean or a number (ECMA-262 7.2.14, 7.2.15). Everything else, and whatever converts, goes to the operator.
+        /// Leaves the answer on the IL stack; false, with nothing written, when neither side is such a constant.
+        /// </summary>
+        private bool EqualityWithConstant(Node node)
+        {
+            Node left = Resolve(node.Inputs[0]), right = Resolve(node.Inputs[1]);
+            bool onRight = right.Op == IrOp.Constant;
+            if (!onRight && left.Op != IrOp.Constant)
+            {
+                return false;
+            }
+
+            JsValue constant = (onRight ? right : left).Value;
+            if (constant.Ref is not (null or string) || (constant.IsNumber && double.IsNaN(constant.Num)))
+            {
+                return false;
+            }
+
+            global::RecursiveAI.OneEcma.Op op = node.BytecodeOp;
+            bool strict = op is not (global::RecursiveAI.OneEcma.Op.Eq or global::RecursiveAI.OneEcma.Op.Ne);
+            int whenSame = op is global::RecursiveAI.OneEcma.Op.Ne or global::RecursiveAI.OneEcma.Op.StrictNe ? 0 : 1;
+            Target same = _il.DefineLabel();
+            Target differ = _il.DefineLabel();
+            Target slow = _il.DefineLabel();
+            Target done = _il.DefineLabel();
+
+            // Both sides in locals of their own, in their order: the operator is given them as they were.
+            Var first = Scratch(typeof(JsValue), "left");
+            Var second = Scratch(typeof(JsValue), "right");
+            Push(node.Inputs[0], Rep.Tagged);
+            _il.Emit(OpCodes.Stloc, first);
+            Push(node.Inputs[1], Rep.Tagged);
+            _il.Emit(OpCodes.Stloc, second);
+            Var other = onRight ? first : second;
+
+            if (constant.Ref is string text)
+            {
+                _low.Reference(other);
+                _low.Reference(onRight ? second : first);
+                _il.Emit(OpCodes.Beq, same);
+                int name = Array.IndexOf(CodeCache.TypeNames, text);
+                if (name >= 0)
+                {
+                    // Often what typeof gave, and then the very string it gives.
+                    _low.Reference(other);
+                    _il.Emit(OpCodes.Ldsfld, Translator.TypeNameFields[name]);
+                    _il.Emit(OpCodes.Beq, same);
+                }
+
+                Var held = Scratch(typeof(string), "text");
+                Target notString = _il.DefineLabel();
+                _low.Reference(other);
+                _il.Emit(OpCodes.Isinst, typeof(string));
+                _il.Emit(OpCodes.Stloc, held);
+                _il.Emit(OpCodes.Ldloc, held);
+                _il.Emit(OpCodes.Brfalse, notString);
+                _il.Emit(OpCodes.Ldloc, held);
+                _il.Emit(OpCodes.Call, TextLength);
+                _il.Emit(OpCodes.Ldc_I4, text.Length);
+                _il.Emit(OpCodes.Bne_Un, differ);
+                if (text.Length is > 0 and < Agent.LongTextChars)
+                {
+                    // A long text is billed for being compared, so the operator has to.
+                    _il.Emit(OpCodes.Ldloc, held);
+                    _il.Emit(OpCodes.Ldc_I4, 0);
+                    _il.Emit(OpCodes.Call, TextChar);
+                    _il.Emit(OpCodes.Ldc_I4, (int)text[0]);
+                    _il.Emit(OpCodes.Bne_Un, differ);
+                }
+
+                _il.Emit(OpCodes.Br, slow);
+                _il.MarkLabel(notString);
+                if (strict)
+                {
+                    // Only a string, flat or not, is strictly equal to one.
+                    _low.Reference(other);
+                    _il.Emit(OpCodes.Isinst, typeof(Rope));
+                    _il.Emit(OpCodes.Brtrue, slow);
+                    _il.Emit(OpCodes.Br, differ);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Br, slow);
+                }
+            }
+            else
+            {
+                // No value with a reference is strictly equal to one without; loosely, it may convert to it.
+                _low.Reference(other);
+                _il.Emit(OpCodes.Brtrue, strict ? differ : slow);
+                _low.ValueBitsOf(other);
+                if (constant.IsUndefined || constant.IsNull)
+                {
+                    if (!strict || constant.IsUndefined)
+                    {
+                        // Undefined is every payload below 2^32 without a reference; null is the next one there is.
+                        _il.Emit(OpCodes.Ldc_I8, strict ? (1L << 32) - 1 : (long)JsValue.Null.Bits);
+                        _il.Emit(OpCodes.Ble_Un, same);
+                    }
+                    else
+                    {
+                        _il.Emit(OpCodes.Ldc_I8, (long)constant.Bits);
+                        _il.Emit(OpCodes.Beq, same);
+                    }
+
+                    _il.Emit(OpCodes.Br, differ);
+                }
+                else
+                {
+                    ulong bits = constant.Bits;
+                    if (constant.IsNumber && constant.Num == 0)
+                    {
+                        // 0 and -0 differ in the top bit alone.
+                        _il.Emit(OpCodes.Ldc_I8, long.MaxValue);
+                        _il.Emit(OpCodes.And);
+                        bits = JsValue.FromNumber(0).Bits & long.MaxValue;
+                    }
+
+                    _il.Emit(OpCodes.Ldc_I8, (long)bits);
+                    _il.Emit(OpCodes.Beq, same);
+                    _il.Emit(OpCodes.Br, strict ? differ : slow);
+                }
+            }
+
+            _il.MarkLabel(slow);
+            _il.Emit(OpCodes.Ldloc, first);
+            _il.Emit(OpCodes.Ldloc, second);
+            Call(op switch
+            {
+                global::RecursiveAI.OneEcma.Op.Eq => nameof(Vm.Jit.EqCold),
+                global::RecursiveAI.OneEcma.Op.Ne => nameof(Vm.Jit.NeCold),
+                global::RecursiveAI.OneEcma.Op.StrictNe => nameof(Vm.Jit.StrictNeCold),
+                _ => nameof(Vm.Jit.StrictEqCold),
+            });
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(same);
+            _il.Emit(OpCodes.Ldc_I4, whenSame);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(differ);
+            _il.Emit(OpCodes.Ldc_I4, 1 - whenSame);
+            _il.MarkLabel(done);
+            return true;
         }
 
         /// <summary>The first two arguments of a helper that records what it saw: the function's code and the instruction.</summary>

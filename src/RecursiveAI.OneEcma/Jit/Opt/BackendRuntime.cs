@@ -64,6 +64,19 @@ internal static partial class Vm
             return values;
         }
 
+        // The equality operators, for what a test in place leaves to them: not inlined, being rare where they are called.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool EqCold(JsValue a, JsValue b) => Eq(a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool NeCold(JsValue a, JsValue b) => Ne(a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool StrictEqCold(JsValue a, JsValue b) => StrictEq(a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool StrictNeCold(JsValue a, JsValue b) => StrictNe(a, b);
+
         // A value of a frame state, into the array of a way out (see <c>Emission.Store</c>).
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Put(JsValue[] values, int index, JsValue value) => values[index] = value;

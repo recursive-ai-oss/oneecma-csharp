@@ -2259,7 +2259,7 @@ internal sealed partial class Translator
     }
 
     // The strings typeof gives, in the order of CodeCache.TypeNames.
-    private static readonly FieldInfo[] TypeNameFields =
+    internal static readonly FieldInfo[] TypeNameFields =
     [
         typeof(Vm.Jit).GetField(nameof(Vm.Jit.UndefinedName), Members)!,
         typeof(Vm.Jit).GetField(nameof(Vm.Jit.ObjectName), Members)!,
