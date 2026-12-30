@@ -111,6 +111,24 @@ public sealed class ConstantLiteralTests
     }
 
     [Theory]
+    [InlineData("function f() { return [1]; } f()")]
+    [InlineData("function f(a) { return g(a, g(a, [1, 2])); } function g(a, b) { return b; } f(0)")]
+    [InlineData("(function () { var x = 1; return [x, [1, 2, 3, 4, 5]]; })()")]
+    [InlineData("var o = { p: [!0, -1, void 0] }; new Function('return [\"a\"]')()")]
+    public void BytesBilledAreThoseOfTheTracedCompile(string source)
+    {
+        var billed = new List<long>();
+        foreach (ExecutionMode mode in (ReadOnlySpan<ExecutionMode>)[ExecutionMode.Fast, ExecutionMode.Friendly])
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
+            engine.Evaluate(source, cancellationToken: TestContext.Current.CancellationToken);
+            billed.Add(engine.AgentInternal.Allocated);
+        }
+
+        Assert.Equal(billed[1], billed[0]);
+    }
+
+    [Theory]
     [InlineData(1L << 20)]
     [InlineData(3L << 20)]
     public void TheAllocationLimitIsReachedAtTheSameArrayInBothModes(long limit)

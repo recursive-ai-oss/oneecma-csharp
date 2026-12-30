@@ -1472,6 +1472,9 @@ internal sealed partial class Compiler
         // (JsArray.FromConstants). The traced compile keeps the instructions, which a report's provenance follows.
         if (_fast && !pooled && Constants(al) is { } constants)
         {
+            // A frame is billed by its deepest stack: keep it as deep as an instruction per element would make it, so that the
+            // bytes billed are those of the traced compile.
+            _f.MaxDepth = Math.Max(_f.MaxDepth, _f.Depth + 2);
             Emit(Op.NewArray, constants.Length, AddTable(constants) + 1);
             return;
         }
