@@ -170,6 +170,12 @@ internal static class HostErrors
     }
 }
 
+/// <summary>The host code of one unlogged call (see <see cref="HostCalls.Direct"/>).</summary>
+internal interface IHostCall
+{
+    JsValue Run(Agent agent);
+}
+
 /// <summary>Wraps host callbacks so a .NET exception becomes a script error.</summary>
 internal static class HostCalls
 {
@@ -211,6 +217,12 @@ internal static class HostCalls
 
     internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
+        Agent agent = Agent.Current;
+        if (IsUnlogged(agent, out _))
+        {
+            return Direct(agent, site, new FunctionCall(fn, t, a));
+        }
+
         ExceptionDispatchInfo held;
         try
         {
@@ -246,36 +258,8 @@ internal static class HostCalls
 
     private static JsValue Run(Agent ag, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
-        string member = site.Member;
-        if (IsUnlogged(ag, out Recorder? rec))
-        {
-            try
-            {
-                JsValue unrecorded;
-                (long Serial, double Deadline) mark = ag.StopMark;
-                try
-                {
-                    unrecorded = fn(t, a);
-                }
-                catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
-                {
-                    throw ag.Halt(over.Cause, over.LimitMs);
-                }
-
-                // A token the function watched has fired: whatever it returned, script does not see it.
-                if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
-                {
-                    throw ag.Halt(stop.Cause, stop.LimitMs);
-                }
-
-                ValueCodec.Charge(ag, unrecorded);
-                return unrecorded;
-            }
-            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
-            {
-                throw HostErrors.FromException(e, member);
-            }
-        }
+        // Invoke has seen that a log takes this call.
+        Recorder rec = ag.Recorder!;
 
         // A replay does not run the host's code, so the built-ins it calls are not numbered.
         long calls = ag.NativeCalls;
@@ -305,51 +289,41 @@ internal static class HostCalls
     }
 
     /// <summary>
-    /// A question to a legacy platform handler that reads only, asked when no log takes it (see <see cref="IsUnlogged"/>): the host
-    /// function call of <see cref="Invoke"/> without the argument list, the delegate and the layers between them. Script can read an
-    /// indexed property in a tight loop, so those cost more than most handlers do. It must keep doing what <see cref="Invoke"/> does
-    /// for such a call: the stack reserve before host code, the stop token, the allocation charge, the translation of .NET exceptions
-    /// and the new throw outside the catch block.
+    /// A host call that goes into no log (see <see cref="IsUnlogged"/>), in one frame: script reads attributes and indexed properties in
+    /// tight loops, so the layers of a recorded call would cost more than most host code does. It does what a host call must: the stop
+    /// token, the allocation charge, the translation of .NET exceptions and the new throw outside the catch block.
     /// </summary>
-    /// <returns>What the handler answered; <paramref name="value"/> is undefined when that is false.</returns>
-    internal static bool Ask<T>(Agent ag, Site site, JsLegacyPlatformHandler handler, JsHostObject self, T question, out JsValue value)
-        where T : struct, IHandlerQuestion
+    internal static JsValue Direct<T>(Agent ag, Site site, T call)
+        where T : struct, IHostCall, allows ref struct
     {
         ExceptionDispatchInfo held;
         try
         {
+            // A task the call starts is told apart by whether the call read the stop token.
             StopScope? read = ag.TokenRead;
             ag.TokenRead = null;
             Profiling.HostEnter(ag, site.Member);
             try
             {
-                bool found;
                 JsValue answer;
                 (long Serial, double Deadline) mark = ag.StopMark;
                 try
                 {
-                    if (!ag.HasHostRoom())
-                    {
-                        throw ag.StackRanOutBeforeHostCode();
-                    }
-
-                    found = question.Ask(handler, self, out answer);
+                    answer = call.Run(ag);
                 }
                 catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
                 {
                     throw ag.Halt(over.Cause, over.LimitMs);
                 }
 
+                // A token the function watched has fired: whatever it returned, script does not see it.
                 if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
                 {
                     throw ag.Halt(stop.Cause, stop.LimitMs);
                 }
 
-                // The hole is how a host function says "no such property", so a handler cannot answer with it.
-                found &= !answer.IsHole;
-                value = found ? answer : default;
-                ValueCodec.Charge(ag, value);
-                return found;
+                ValueCodec.Charge(ag, answer);
+                return answer;
             }
             catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
             {
@@ -367,8 +341,16 @@ internal static class HostCalls
         }
 
         held.Throw();
-        value = default;
-        return false;
+        return default;
+    }
+
+    private readonly ref struct FunctionCall(HostFunction fn, JsValue thisValue, ReadOnlySpan<JsValue> args) : IHostCall
+    {
+        private readonly HostFunction _fn = fn;
+        private readonly JsValue _this = thisValue;
+        private readonly ReadOnlySpan<JsValue> _args = args;
+
+        public JsValue Run(Agent ag) => _fn(_this, _args);
     }
 
     private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)

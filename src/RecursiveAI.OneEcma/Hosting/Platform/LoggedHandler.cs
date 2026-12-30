@@ -3,12 +3,6 @@ using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma;
 
-/// <summary>One read-only question to a handler (see <see cref="HostCalls.Ask"/>).</summary>
-internal interface IHandlerQuestion
-{
-    bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value);
-}
-
 /// <summary>Room for the receiver-independent arguments of one handler call without allocating.</summary>
 [InlineArray(3)]
 internal struct HandlerArgs
@@ -154,7 +148,7 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         Agent agent = Agent.Current;
         if (HostCalls.IsUnlogged(agent, out _))
         {
-            return HostCalls.Ask(agent, _isIndex, _inner, self, new IndexCheck(index), out _);
+            return !HostCalls.Direct(agent, _isIndex, new IndexCheck(_inner, self, index)).IsHole;
         }
 
         HandlerArgs a = default;
@@ -180,7 +174,7 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         Agent agent = Agent.Current;
         if (HostCalls.IsUnlogged(agent, out _))
         {
-            return HostCalls.Ask(agent, _getIndex, _inner, self, new IndexValue(index), out value);
+            return Answered(HostCalls.Direct(agent, _getIndex, new IndexValue(_inner, self, index)), out value);
         }
 
         HandlerArgs a = default;
@@ -209,7 +203,7 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         Agent agent = Agent.Current;
         if (HostCalls.IsUnlogged(agent, out _))
         {
-            return HostCalls.Ask(agent, _getName, _inner, self, new NameValue(name), out value);
+            return Answered(HostCalls.Direct(agent, _getName, new NameValue(_inner, self, name)), out value);
         }
 
         HandlerArgs a = default;
@@ -229,7 +223,7 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         Agent agent = Agent.Current;
         if (HostCalls.IsUnlogged(agent, out _))
         {
-            return HostCalls.Ask(agent, _isName, _inner, self, new NameCheck(name), out _);
+            return !HostCalls.Direct(agent, _isName, new NameCheck(_inner, self, name)).IsHole;
         }
 
         HandlerArgs a = default;
@@ -266,31 +260,62 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         return HostCalls.Invoke(_fDeleteName, _deleteName, JsValue.FromObject(self), ((ReadOnlySpan<JsValue>)a)[..1]).IsTrue;
     }
 
-    private readonly struct IndexValue(uint index) : IHandlerQuestion
+    // The questions that read only, asked when no log takes them. The hole is how a host function says "no such property", so it is
+    // also the answer for that here, and a handler cannot give it as a value.
+    private static bool Answered(JsValue answer, out JsValue value)
     {
-        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value) => handler.TryGetIndexed(self, index, out value);
-    }
-
-    private readonly struct NameValue(string name) : IHandlerQuestion
-    {
-        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value) => handler.TryGetNamed(self, name, out value);
-    }
-
-    private readonly struct IndexCheck(uint index) : IHandlerQuestion
-    {
-        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value)
+        if (answer.IsHole)
         {
             value = default;
-            return handler.IsSupportedIndex(self, index);
+            return false;
+        }
+
+        value = answer;
+        return true;
+    }
+
+    // A handler may read another platform object, and script decides how long such a chain is.
+    private static void KeepRoom(Agent agent)
+    {
+        if (!agent.HasHostRoom())
+        {
+            throw agent.StackRanOutBeforeHostCode();
         }
     }
 
-    private readonly struct NameCheck(string name) : IHandlerQuestion
+    private readonly struct IndexValue(JsLegacyPlatformHandler handler, JsHostObject self, uint index) : IHostCall
     {
-        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value)
+        public JsValue Run(Agent agent)
         {
-            value = default;
-            return handler.IsSupportedName(self, name);
+            KeepRoom(agent);
+            return handler.TryGetIndexed(self, index, out JsValue value) ? value : JsValue.Hole;
+        }
+    }
+
+    private readonly struct NameValue(JsLegacyPlatformHandler handler, JsHostObject self, string name) : IHostCall
+    {
+        public JsValue Run(Agent agent)
+        {
+            KeepRoom(agent);
+            return handler.TryGetNamed(self, name, out JsValue value) ? value : JsValue.Hole;
+        }
+    }
+
+    private readonly struct IndexCheck(JsLegacyPlatformHandler handler, JsHostObject self, uint index) : IHostCall
+    {
+        public JsValue Run(Agent agent)
+        {
+            KeepRoom(agent);
+            return handler.IsSupportedIndex(self, index) ? default : JsValue.Hole;
+        }
+    }
+
+    private readonly struct NameCheck(JsLegacyPlatformHandler handler, JsHostObject self, string name) : IHostCall
+    {
+        public JsValue Run(Agent agent)
+        {
+            KeepRoom(agent);
+            return handler.IsSupportedName(self, name) ? default : JsValue.Hole;
         }
     }
 }
