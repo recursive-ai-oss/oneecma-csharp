@@ -33,7 +33,7 @@ public class OptimizerGraphTests
         var made = Assert.IsType<JsArray>(engine.Evaluate(script, cancellationToken: TestContext.Current.CancellationToken).Ref);
         var root = Assert.IsType<ScriptFunction>(made.Get(new PropertyKey("0"), JsValue.FromObject(made)).Ref);
         var callee = made.Get(new PropertyKey("1"), JsValue.FromObject(made)).Ref as ScriptFunction;
-        Graph graph = Assert.IsType<Graph>(Builder.Build(root.Code, new Seen(inline ? callee!.Code : null, numbers)));
+        Graph graph = Assert.IsType<Graph>(Builder.Build(root.Code, new Seen(inline ? callee!.Code : null, numbers), maxInlineDepth: 3));
         Passes.Run(graph);
         Check(graph);
         return graph;
@@ -154,7 +154,7 @@ public class OptimizerGraphTests
         var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
         var f = Assert.IsType<ScriptFunction>(engine.Evaluate("function f(a) { try { return a.x; } catch (e) { return 2; } } f({}); f", cancellationToken: TestContext.Current.CancellationToken).Ref);
 
-        Graph graph = Assert.IsType<Graph>(Builder.Build(f.Code, CacheFeedback.Instance));
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f.Code, CacheFeedback.Instance, maxInlineDepth: 3));
         Assert.Equal(1, Count(graph, IrOp.CatchPoint));
         Assert.Equal(1, Count(graph, IrOp.Return));
     }
@@ -182,7 +182,7 @@ public class OptimizerGraphTests
     private static List<Graph> Considered(string script)
     {
         var capture = new Capture();
-        OptSettings.ForThisThread = new OptSettings { Backend = capture, Threshold = 50 };
+        OptSettings.ForThisThread = new OptSettings { Backend = capture, Threshold = 50, MaxInlineDepth = 3 };
         try
         {
             var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 100, HotThreshold = 1 });
@@ -215,7 +215,7 @@ public class OptimizerGraphTests
         var f = Assert.IsType<ScriptFunction>(engine.Evaluate("function f(o) { return o.a; } f({ a: 1 }); f", cancellationToken: TestContext.Current.CancellationToken).Ref);
         f.Code.FailedGuesses = [.. Enumerable.Range(0, f.Code.Ops.Length)];
 
-        Graph graph = Assert.IsType<Graph>(Builder.Build(f.Code, CacheFeedback.Instance));
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f.Code, CacheFeedback.Instance, maxInlineDepth: 3));
 
         Assert.Equal(0, Count(graph, IrOp.GuardShape));
         Assert.Equal(1, Count(graph, IrOp.GetProp));

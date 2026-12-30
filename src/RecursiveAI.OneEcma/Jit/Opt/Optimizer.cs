@@ -31,6 +31,12 @@ internal sealed class OptSettings
     /// <summary>Calls and loop turns of a function before the interpreter records what it sees there.</summary>
     internal int RecordAfter = CodeCache.AdoptAt;
 
+    /// <summary>
+    /// Levels of calls built into their caller, at most 3. 0, because with today's lowering an inlined call costs more than the call
+    /// it replaces.
+    /// </summary>
+    internal int MaxInlineDepth;
+
     /// <summary>Testing: every guard of this many fails, and a failing one is added before each observable node; 0 for never.</summary>
     internal int StressEvery;
 
@@ -50,7 +56,7 @@ internal sealed class OptSettings
     internal static OptSettings? ForThisThread;
 
     /// <summary>A forced run: every function that can be is optimized as early as it can be.</summary>
-    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, Backend = backend };
+    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, MaxInlineDepth = 3, Backend = backend };
 }
 
 /// <summary>Where the decision to optimize is taken and the result installed.</summary>
@@ -98,7 +104,7 @@ internal static class Optimizer
             return;
         }
 
-        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery, ag) is not { } graph)
+        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery, ag, opt.MaxInlineDepth) is not { } graph)
         {
             opt.Log?.Add("refused " + fn.Code.Name + ": " + Builder.Refusal(fn.Code));
             GiveUp(fn.Code);
@@ -113,6 +119,6 @@ internal static class Optimizer
             GiveUp(fn.Code);
         }
 
-        opt.Log?.Add((made ? "made " : data.Pending ? "queued " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth);
+        opt.Log?.Add((made ? "made " : data.Pending ? "queued " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth + " instructions " + fn.Code.Ops.Length);
     }
 }

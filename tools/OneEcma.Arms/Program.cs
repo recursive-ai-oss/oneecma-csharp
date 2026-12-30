@@ -24,6 +24,7 @@ StreamWriter? control = null;
 StreamReader? ack = null;
 string? resultFile = null;
 bool interp = false;
+List<string>? log = null;
 Assembly engineAssembly = typeof(ScriptEngine).Assembly;
 for (int i = 2; i < args.Length; i++)
 {
@@ -58,6 +59,12 @@ for (int i = 2; i < args.Length; i++)
                 string[] p = pair.Split('=', 2);
                 FieldInfo f = settingsType.GetField(p[0], Fields) ?? throw new ArgumentException("no setting " + p[0]);
                 f.SetValue(settings, f.Name is "Backend" or "Feedback" ? Activator.CreateInstance(Find(p[1]), nonPublic: true) : Convert.ChangeType(p[1], f.FieldType, CultureInfo.InvariantCulture));
+            }
+
+            // With ARMS_LOG set, what the tier made and refused goes to the error stream.
+            if (Environment.GetEnvironmentVariable("ARMS_LOG") is not null)
+            {
+                settingsType.GetField("Log", Fields)!.SetValue(settings, log = []);
             }
 
             settingsType.GetField("ForThisThread", Statics)!.SetValue(null, settings);
@@ -147,6 +154,7 @@ if (resultFile is not null)
     File.WriteAllText(resultFile, result);
 }
 
+log?.ForEach(Console.Error.WriteLine);
 times.Sort();
 double ms = first ? firstMs : times[times.Count / 2];
 string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(result)))[..16];

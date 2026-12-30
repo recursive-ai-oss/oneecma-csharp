@@ -13,17 +13,22 @@ namespace RecursiveAI.OneEcma.Jit.Opt;
 /// <summary>Builds the graph of one function from its bytecode and what was seen at its sites.</summary>
 internal sealed class Builder
 {
-    // Inlining: levels below the root, instructions of one callee, and of all of them together.
-    private const int MaxDepth = 3;
+    // Inlining: instructions of one callee, and of all of them together.
     private const int MaxCalleeOps = 250;
     private const int MaxInlinedOps = 1_200;
-    private const int MaxRootOps = 2_000;
+
+    // The root: no function of much more than 500 instructions fits the limits the .NET JIT sets for one method (several times that
+    // in IL), so a larger one is turned away before its graph is built.
+    private const int MaxRootOps = 750;
 
     private readonly IFeedback _feedback;
     private readonly Graph _graph;
     private readonly int _stressEvery;
     private readonly Agent? _agent;
     private int _inlinedOps;
+
+    /// <summary>Levels below the root that calls are inlined to.</summary>
+    private int _maxDepth;
 
     private Builder(FunctionCode root, IFeedback feedback, int stressEvery, Agent? agent)
     {
@@ -32,14 +37,14 @@ internal sealed class Builder
     }
 
     /// <summary>The graph of <paramref name="code"/>, or null when it holds something the tier does not do.</summary>
-    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0, Agent? agent = null)
+    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0, Agent? agent = null, int maxInlineDepth = 0)
     {
         if (Shapeable(code, root: true) is not { } analysis)
         {
             return null;
         }
 
-        var b = new Builder(code, feedback, stressEvery, agent);
+        var b = new Builder(code, feedback, stressEvery, agent) { _maxDepth = maxInlineDepth };
         var f = new Function(b._graph.Root, analysis, analysis.FreeArity(), null);
         Block entry = b._graph.NewBlock();
         b._graph.Blocks.Add(entry);
@@ -1165,7 +1170,7 @@ internal sealed class Builder
 
     private Analysis? Inlinee(Function f, FunctionCode callee)
     {
-        if (f.Context.Depth >= MaxDepth || _inlinedOps + callee.Ops.Length > MaxInlinedOps)
+        if (f.Context.Depth >= _maxDepth || _inlinedOps + callee.Ops.Length > MaxInlinedOps)
         {
             return null;
         }

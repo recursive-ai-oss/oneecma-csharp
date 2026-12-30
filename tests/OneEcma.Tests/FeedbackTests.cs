@@ -184,7 +184,7 @@ public class FeedbackTests
         Assert.Same(Code(engine, "o.bump"), Assert.Single(calls[1].Targets!).Code);
         Assert.NotNull(Assert.Single(calls[2].Targets!).Builtin);
 
-        Graph graph = Assert.IsType<Graph>(Builder.Build(f, RecordedFeedback.Instance));
+        Graph graph = Assert.IsType<Graph>(Builder.Build(f, RecordedFeedback.Instance, maxInlineDepth: 3));
         Assert.Equal(2, graph.Blocks.SelectMany(b => b.Nodes).Count(n => n.Op == IrOp.EnterInline));
     }
 
@@ -274,7 +274,7 @@ public class FeedbackTests
     [Fact]
     public void CallsOfAllCodeWithOneBytecodeCountTowardsOptimizing()
     {
-        var settings = new OptSettings { Threshold = 50, KnownThreshold = 10, Backend = new Backend(), Log = [] };
+        var settings = new OptSettings { Threshold = 50, KnownThreshold = 10, Backend = new Backend(), Log = [], MaxInlineDepth = 3 };
         OptSettings.ForThisThread = settings;
         ScriptEngine engine;
         try
