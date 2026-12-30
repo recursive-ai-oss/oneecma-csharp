@@ -225,6 +225,7 @@ internal sealed class Backend : IBackend
                 Block? next = i + 1 < _graph.Blocks.Count ? _graph.Blocks[i + 1] : null;
                 foreach (Node node in _block.Nodes)
                 {
+                    RequireCatchPoint(node);
                     Emit(node, next);
                 }
             }
@@ -249,6 +250,16 @@ internal sealed class Backend : IBackend
             _data.Constants = [.. _constants];
             _data.Points = [.. _points];
             return _il;
+        }
+
+        // What a node throws is looked up by the position in the root's record (CatchPointOf), and without a catch point there it
+        // would be thrown past the handler. A method that would do that is not made.
+        private void RequireCatchPoint(Node node)
+        {
+            if (node.Observable && node.Context.Parent is null && node.Pc < _graph.Region.Length && _graph.Region[node.Pc] >= 0 && !_data.CatchPoints.ContainsKey(node.Pc))
+            {
+                throw new Unsupported("no catch point for " + node.Op + " at " + node.Pc);
+            }
         }
 
         // ---- the frame of the method ----

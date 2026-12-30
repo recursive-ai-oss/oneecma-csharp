@@ -133,6 +133,14 @@ internal static class Optimizer
             return;
         }
 
+        // The graph and its IL are made on this thread, at whatever depth the script is, even where the method is compiled on
+        // another. Without room to spare that waits for a later call, as compiled code's further forms do.
+        if (!ag.HasHostRoom(4 * Agent.CompiledMargin(fn.Code)))
+        {
+            Agent.OptimizeLater(fn.Code);
+            return;
+        }
+
         if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery, ag, opt.MaxInlineDepth, opt.InlineLeaves) is not { } graph)
         {
             opt.Log?.Add("refused " + fn.Code.Name + ": " + Builder.Refusal(fn.Code));

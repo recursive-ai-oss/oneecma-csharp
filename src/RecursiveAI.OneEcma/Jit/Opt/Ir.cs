@@ -326,6 +326,9 @@ internal sealed class Graph(FunctionCode code)
     /// <summary>One more than the highest <see cref="Node.Id"/>.</summary>
     internal int NodeCount => _nodes;
 
+    /// <summary>For each instruction of the root, the handler it stands under, or a negative number (<see cref="Analysis.Region"/>).</summary>
+    internal int[] Region = [];
+
     /// <summary>The most levels of inlining below the root.</summary>
     internal int MaxInlineDepth;
 

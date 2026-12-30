@@ -67,6 +67,17 @@ public sealed class OptimizedHandlerTests
 
     private static readonly List<string> s_log = [];
 
+    // An arrow reads its maker's `this`, which may not be there yet: the method needs a catch point at that read, and is still made.
+    [Fact]
+    public void AnArrowsReadOfThisUnderAHandlerIsCaught()
+    {
+        const string source = "var out = []; class A {} class B extends A { constructor(early) { var f = () => { try { return typeof this } catch (e) { return e.name } }; if (early) out.push(f()); super(); f(); } } for (var i = 0; i < 60; i++) new B(false); new B(true); out.join()";
+        List<string> log = [];
+        Assert.Equal(DeoptTests.Run(source, new EngineLimits(), deoptEvery: -1, out _), Optimized(source, new EngineLimits(), 0, out _, log));
+        Assert.Contains(log, line => line.StartsWith("made f ", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, line => line.Contains("no catch point", StringComparison.Ordinal));
+    }
+
     internal static string Optimized(string source, EngineLimits limits, int failEvery, out List<OptData> made, List<string>? log = null, bool leaves = true)
     {
         var backend = new Recording();

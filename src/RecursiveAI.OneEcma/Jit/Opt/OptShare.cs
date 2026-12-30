@@ -81,6 +81,9 @@ namespace RecursiveAI.OneEcma
             }
         }
 
+        /// <summary>Asks again after a few more calls, for code that could not be optimized where it was called from.</summary>
+        internal static void OptimizeLater(FunctionCode code) => code.OptCountdown = code.OptChunk = FirstChunk;
+
         /// <summary>Starts the countdown of code that has just been compiled.</summary>
         internal void ArmOptimizer(OptSettings opt, FunctionCode code)
         {

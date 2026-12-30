@@ -52,6 +52,7 @@ internal sealed class Builder
 
         var b = new Builder(code, feedback, stressEvery, agent) { _maxDepth = maxInlineDepth, _leaves = inlineLeaves };
         var f = new Function(b._graph.Root, analysis, analysis.FreeArity(), null);
+        b._graph.Region = analysis.Region;
         Block entry = b._graph.NewBlock();
         b._graph.Blocks.Add(entry);
         Node callee = b.Add(entry, f, 0, IrOp.Callee, Rep.Tagged);
@@ -234,12 +235,20 @@ internal sealed class Builder
         return depths;
     }
 
-    /// <summary>Instructions that cannot throw: no handler has to know where they are.</summary>
-    private static bool Harmless(Op op) => op is Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst
-        or Op.Pop or Op.Dup or Op.Dup2 or Op.DupUnder or Op.Swap or Op.Rot3 or Op.Rot4 or Op.LoadLocal or Op.StoreLocal or Op.SetLocal or Op.LoadArg
-        or Op.LoadThis or Op.InitLocalTdz or Op.Jmp or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep
-        or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.JmpIfStrictEq or Op.TryEnter
-        or Op.TryLeave or Op.Not or Op.Typeof or Op.Return or Op.ReturnUndef;
+    /// <summary>
+    /// Instructions whose nodes cannot throw, so no handler has to know where they are. The code generator refuses a method in which
+    /// a node that can throw stands under a handler without its catch point.
+    /// </summary>
+    private static bool Harmless(FunctionCode code, Op op) => op switch
+    {
+        // An arrow's receiver is its maker's, which a derived constructor may not have set yet (ECMA-262 9.4.3 GetThisBinding).
+        Op.LoadThis => code.Kind != FunctionKind.Arrow,
+        _ => op is Op.Nop or Op.PushUndef or Op.PushNull or Op.PushTrue or Op.PushFalse or Op.PushInt or Op.PushConst
+            or Op.Pop or Op.Dup or Op.Dup2 or Op.DupUnder or Op.Swap or Op.Rot3 or Op.Rot4 or Op.LoadLocal or Op.StoreLocal or Op.SetLocal or Op.LoadArg
+            or Op.InitLocalTdz or Op.Jmp or Op.JmpIfFalse or Op.JmpIfTrue or Op.JmpIfFalseKeep or Op.JmpIfTrueKeep
+            or Op.JmpIfNotNullishKeep or Op.JmpIfNotUndefKeep or Op.JmpNullishUndef or Op.JmpNullishUndef2 or Op.TryEnter
+            or Op.TryLeave or Op.Not or Op.Typeof or Op.Return or Op.ReturnUndef,
+    };
 
     private static bool Supports(FunctionCode code, Analysis a, int pc) => a.Ops[pc].Op switch
     {
@@ -565,7 +574,7 @@ internal sealed class Builder
                 Guard(block, f, pc, StateAt(f, pc, s, s.Stack.Count), IrOp.GuardStress);
             }
 
-            if (f.Caller is null && f.A.Region[pc] >= 0 && !Harmless(ins.Op))
+            if (f.Caller is null && f.A.Region[pc] >= 0 && !Harmless(code, ins.Op))
             {
                 Add(block, f, pc, IrOp.CatchPoint, Rep.None).State = StateAt(f, pc, s, s.Stack.Count);
             }

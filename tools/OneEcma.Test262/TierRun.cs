@@ -14,7 +14,8 @@ namespace RecursiveAI.OneEcma.Test262;
 /// <param name="GuessWrong">Compiled code finds every guess it makes to be wrong, so it takes the way out each time.</param>
 /// <param name="OptimizeAfter">Calls of compiled code before a function is optimized; 0 never optimizes.</param>
 /// <param name="FailEvery">Optimized code checks a failing guard before each observable operation and leaves every this many times; 0 never.</param>
-public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool GuessWrong = false, int OptimizeAfter = 0, int FailEvery = 0)
+/// <param name="Shipped">The tier's own settings, but for the threshold; otherwise every function is optimized, with calls built into their callers.</param>
+public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool GuessWrong = false, int OptimizeAfter = 0, int FailEvery = 0, bool Shipped = false)
 {
     private static long s_optimized;
 
@@ -36,6 +37,8 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
         new("opt-warm", 3, 4, OptimizeAfter: 8),
         new("opt-leave", 3, 4, OptimizeAfter: 8, FailEvery: 1),
         new("opt-leave-some", 3, 4, OptimizeAfter: 8, FailEvery: 13),
+        // As a host that turns the tier on gets it, only sooner.
+        new("opt-shipped", 1, 1, OptimizeAfter: 2, Shipped: true),
     ];
 
     /// <summary>How many methods the optimizing tier has made.</summary>
@@ -54,7 +57,12 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
 
         // The engine reads this from the thread that creates it.
         OptSettings.ForThisThread = OptimizeAfter == 0 ? null
-            : new OptSettings { Threshold = OptimizeAfter, StressEvery = FailEvery, Backend = new Counting(new Backend { Background = false }) };
+            : Shipped ? new OptSettings { Threshold = OptimizeAfter, Backend = new Counting(new Backend { Background = false }) }
+            : new OptSettings
+            {
+                Threshold = OptimizeAfter, RecordAfter = 0, LoopsOnly = false, MaxInlineDepth = 3, InlineLeaves = true, StressEvery = FailEvery,
+                Backend = new Counting(new Backend { Background = false }),
+            };
     }
 
     /// <summary>
