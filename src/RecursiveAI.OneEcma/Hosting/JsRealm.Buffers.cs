@@ -119,6 +119,36 @@ public sealed partial class JsRealm
 
     // ---- creating -------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Starts counting the ArrayBuffers and SharedArrayBuffers made in this realm, for <see cref="LiveArrayBufferBytes"/>. Buffers
+    /// made before the call are not counted, so call it right after creating the realm. Without it a realm counts nothing and pays
+    /// nothing; with it each buffer costs one weak table entry. Calling it again does nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The engine is in use on another thread.</exception>
+    public void TrackArrayBuffers()
+    {
+        Engine.CheckThread();
+        _realm.TrackedBuffers ??= new();
+    }
+
+    /// <summary>
+    /// The bytes of the data blocks of this realm's buffers that the .NET garbage collector has not yet taken, among those made since
+    /// <see cref="TrackArrayBuffers"/>. A buffer belongs to the realm of the constructor, method or host call that made it; buffers of
+    /// other realms are not counted. Each counts its current byte length (0 once detached), and memory shared by several
+    /// SharedArrayBuffers of this realm counts once. A buffer nothing refers to any more counts until it is collected, so a host that
+    /// wants the reachable bytes collects first (<c>GC.Collect()</c>). The cost grows with the number of live buffers.
+    /// <para>The figure depends on the garbage collector: give it to script only through a host function, whose result a recording holds.</para>
+    /// </summary>
+    /// <returns>The number of bytes.</returns>
+    /// <exception cref="InvalidOperationException"><see cref="TrackArrayBuffers"/> was not called, or the engine is in use on another thread.</exception>
+    public long LiveArrayBufferBytes()
+    {
+        Engine.CheckThread();
+        return _realm.TrackedBuffers is { } buffers
+            ? JsArrayBuffer.LiveBytes(buffers)
+            : throw Faults.Usage(new InvalidOperationException("Call TrackArrayBuffers on this realm before asking for its buffer bytes."));
+    }
+
     private JsObject ArrayBufferPrototype(bool shared) => _realm.Intrinsics[shared ? "%SharedArrayBuffer.prototype%" : "%ArrayBuffer.prototype%"];
 
     private static JsArrayBuffer Made(JsArrayBuffer b)

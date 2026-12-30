@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can ask how many ArrayBuffer bytes a realm holds.** After `JsRealm.TrackArrayBuffers`, `JsRealm.LiveArrayBufferBytes`
+  counts the data blocks of the buffers made in that realm that the garbage collector has not taken.
 - **A host that keeps wrappers itself can have the engine find them.** `JsRealm.SetWrapperResolver` is asked by `Wrap`,
   `TryGetWrapper` and `GetWrapper`, so that objects made with `remember: false`, which cost no weak table entry, keep their identity
   there. A wrapper of another object, engine, released realm or (unless the host allows it) realm is refused.
@@ -55,6 +57,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Array methods read a platform object's elements straight from its indexed getter** (`indexOf`, `forEach`, `for...of` and the
+  others over a `NodeList`), where nothing is recorded; `indexOf`, `lastIndexOf`, `forEach`, `map`, `filter`, `some`, `every` and
+  `reduce` then ask the getter once for each element and not twice.
 - `JSON.parse` with a reviver copies a long `context.source` only when script uses its characters, so a reviver that does not read
   it no longer makes a second copy of every long string in the text. The copies that are made now count against
   `MaxAllocatedBytes`.
