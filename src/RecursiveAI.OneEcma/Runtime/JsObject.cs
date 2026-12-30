@@ -178,7 +178,10 @@ public class JsObject
     }
 
     /// <summary><see cref="OverridesSet"/> or <see cref="Guarded"/>: a write to this object as receiver may not go straight to its storage, so no fast path and no inline cache may serve it.</summary>
-    internal bool SlowWrite => (_writes & (ExoticWrites | GuardedWrites | WatchedWrites)) != 0;
+    internal bool SlowWrite => (_writes & SlowWriteBits) != 0;
+
+    /// <summary>The bits of <c>_writes</c> that make <see cref="SlowWrite"/>; optimized code tests the field itself.</summary>
+    internal const int SlowWriteBits = ExoticWrites | GuardedWrites | WatchedWrites;
 
     private const byte ExoticWrites = 1;
     private const byte GuardedWrites = 2;

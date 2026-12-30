@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using RecursiveAI.OneEcma.Jit.Opt;
 
 namespace RecursiveAI.OneEcma;
 
@@ -7,10 +8,6 @@ internal static partial class Vm
 {
     internal static partial class Jit
     {
-        /// <summary>A slot of an object whose shape was tested; the array access is bounds-checked as any other.</summary>
-        [MethodImpl(Inline)]
-        internal static ref JsValue SlotOf(JsObject o, int slot) => ref o.Slots[slot];
-
         [MethodImpl(Inline)]
         internal static JsValue OfObject(ScriptFunction fn) => JsValue.FromObject(fn);
 
@@ -27,6 +24,77 @@ internal static partial class Vm
 
         /// <summary>The same for a method whose native frame is large.</summary>
         internal static bool OptimizedRoomLarge(Agent ag, ScriptFunction fn, int frame) => ag.HasHostRoom(Math.Max(frame, Agent.CompiledMargin(fn.Code)));
+
+        // Ways out of optimized code. Not inlined: they are cold, and compiled into the method they would take of what the JIT has for it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitDeoptimized(Agent ag, OptData data, int point, JsValue[] values)
+        {
+            Deoptimize(ag, data, point, values);
+            return Exit();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitAtCall(Agent ag, OptData data, int point, JsValue[] values)
+        {
+            LeaveAtCall(ag, data, point, values);
+            return Exit();
+        }
+
+        /// <summary>The same for a method that pools the values of its states: <see cref="OptData.ExitValues"/> picks this point's.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitDeoptimizedPooled(Agent ag, OptData data, int point, JsValue[] pooled) =>
+            ExitDeoptimized(ag, data, point, ValuesOfPoint(data, point, pooled));
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static JsValue ExitAtCallPooled(Agent ag, OptData data, int point, JsValue[] pooled) =>
+            ExitAtCall(ag, data, point, ValuesOfPoint(data, point, pooled));
+
+        private static JsValue[] ValuesOfPoint(OptData data, int point, JsValue[] pooled)
+        {
+            int[] map = data.ExitValues![point];
+            var values = new JsValue[map.Length];
+            for (int i = 0; i < map.Length; i++)
+            {
+                if (map[i] >= 0)
+                {
+                    values[i] = pooled[map[i]];
+                }
+            }
+
+            return values;
+        }
+
+        // The equality operators, for what a test in place leaves to them: not inlined, being rare where they are called.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool EqCold(JsValue a, JsValue b) => Eq(a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool NeCold(JsValue a, JsValue b) => Ne(a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool StrictEqCold(JsValue a, JsValue b) => StrictEq(a, b);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool StrictNeCold(JsValue a, JsValue b) => StrictNe(a, b);
+
+        // A value of a frame state, into the array of a way out (see <c>Emission.Store</c>).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Put(JsValue[] values, int index, JsValue value) => values[index] = value;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutNumber(JsValue[] values, int index, double number) => values[index] = JsValue.FromNumber(number);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutEnv(JsValue[] values, int index, Env env) => values[index] = EnvValue(env);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutBit(JsValue[] values, int index, int bit) => values[index] = BooleanOfBit(bit);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutObject(JsValue[] values, int index, ScriptFunction function) => values[index] = OfObject(function);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void PutConstant(JsValue[] values, int index, OptData data, int constant) => values[index] = (JsValue)data.Constants[constant];
 
         /// <summary>Whether a stress run's guard fails now: every <c>StressEvery</c>-th time.</summary>
         internal static bool StressFails(Agent ag)

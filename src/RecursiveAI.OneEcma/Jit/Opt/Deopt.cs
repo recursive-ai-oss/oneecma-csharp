@@ -135,6 +135,9 @@ internal sealed class OptData(FunctionCode code, Delegate baseline)
 
     internal DeoptPoint[] Points = [];
 
+    /// <summary>For a method that pools the values of its states: by point, which of the pooled values make up its state.</summary>
+    internal int[][]? ExitValues;
+
     /// <summary>For each instruction of the root that a handler covers, the point to leave from when it throws.</summary>
     internal readonly Dictionary<int, int> CatchPoints = [];
 
