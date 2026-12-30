@@ -70,6 +70,17 @@ namespace RecursiveAI.OneEcma
             return share;
         }
 
+        /// <summary>
+        /// After a release: an optimized method lost to it, or still being compiled then, is made again from what is seen from now on.
+        /// </summary>
+        internal void RearmOptimizer(FunctionCode code)
+        {
+            if (Opt is { } opt && code.OptCountdown == 0 && code.Share is { GivenUp: false })
+            {
+                ArmOptimizer(opt, code);
+            }
+        }
+
         /// <summary>Starts the countdown of code that has just been compiled.</summary>
         internal void ArmOptimizer(OptSettings opt, FunctionCode code)
         {

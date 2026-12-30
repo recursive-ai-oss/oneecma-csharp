@@ -76,6 +76,7 @@ internal sealed partial class Agent
         foreach ((FunctionCode code, _) in _codes!)
         {
             Forget(code);
+            RearmOptimizer(code);
         }
     }
 

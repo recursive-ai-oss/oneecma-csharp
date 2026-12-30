@@ -58,6 +58,61 @@ public sealed class CachedPrototypeTests
         }
     }
 
+    // A function of the page, optimized on what it met in a frame: the frame's prototypes and built-ins are in its guards. Releasing
+    // the frame lets go of them, and the function is optimized again for whoever calls it next.
+    [Fact]
+    public void ReleasingARealmLetsGoOfWhatOptimizedCodeGuardedOn()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var log = new List<string>();
+        var settings = new Jit.Opt.OptSettings { Threshold = 20, KnownThreshold = 5, Backend = new Jit.Opt.Backend { Background = false }, Log = log };
+        Jit.Opt.OptSettings.ForThisThread = settings;
+        ScriptEngine engine;
+        try
+        {
+            engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 1 });
+        }
+        finally
+        {
+            Jit.Opt.OptSettings.ForThisThread = null;
+        }
+
+        JsValue use = engine.Evaluate("function use(o) { o.list.push(1); return o.far() + o.list.length + (Array.isArray(o.list) ? 1 : 0); } use", cancellationToken: ct);
+        FunctionCode code = ((ScriptFunction)use.Ref!).Code;
+        WeakReference[] frame = UseInAFrame(engine, use);
+        Assert.Contains(log, l => l.StartsWith("made use", StringComparison.Ordinal));
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.All(frame, w => Assert.False(w.IsAlive));
+
+        log.Clear();
+        JsValue result = engine.Evaluate(
+            "var own = { list: [], far() { return 2; } }, last; for (var i = 0; i < 100; i++) { own.list.length = 0; last = use(own); } last", cancellationToken: ct);
+        Assert.Equal(4, result.AsNumber);
+        Assert.Contains(log, l => l.StartsWith("made use", StringComparison.Ordinal));
+        Assert.IsType<Jit.Opt.OptData>(code.Free!.Target);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference[] UseInAFrame(ScriptEngine engine, JsValue use)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        JsRealm frame = engine.CreateRealm();
+        frame.Evaluate("""
+            var data = { n: 1 };
+            class A { far() { return data.n; } }
+            var o = new A(); o.list = [];
+            """, "frame.js", ct);
+        WeakReference[] made = [new(frame.Get(frame.Global, "data").AsObject), new(frame.Global)];
+        engine.SetProperty(engine.Global, "theirs", frame.Get(frame.Global, "o"));
+        engine.Evaluate("for (var i = 0; i < 100; i++) use(theirs); theirs = undefined;", cancellationToken: ct);
+        Assert.IsType<Jit.Opt.OptData>(((ScriptFunction)use.Ref!).Code.Free!.Target);
+        engine.ReleaseRealm(frame);
+        return made;
+    }
+
     // A call site's record of its callee: a function the host or the engine makes anew, such as the one that resolves a promise,
     // holds what it was made for.
     [Fact]
