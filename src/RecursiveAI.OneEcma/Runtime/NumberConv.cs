@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace RecursiveAI.OneEcma;
@@ -305,6 +306,11 @@ internal static class NumberConv
         return true;
     }
 
+    private const string Digits36 = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+    // A sign and the 64 binary digits an integer part below 2^64 can have.
+    private const int IntegerRoom = 65;
+
     /// <summary>Number::toString for an arbitrary radix (used by Number.prototype.toString and BigInt).</summary>
     internal static string ToRadixString(double value, int radix)
     {
@@ -313,71 +319,110 @@ internal static class NumberConv
             return ToString(value);
         }
 
-        bool neg = value < 0;
         double v = Math.Abs(value);
         double ip = Math.Floor(v);
+        if (ip >= 18446744073709551616.0)
+        {
+            // A double this large is an integer, so there is no fraction.
+            return LargeToRadixString(value < 0, new BigInteger(ip), radix);
+        }
+
+        if (v != ip)
+        {
+            return FractionToRadixString(value < 0, v, ip, radix);
+        }
+
+        Span<char> text = stackalloc char[IntegerRoom];
+        return new string(text[WriteInteger(text, value < 0, (ulong)ip, radix)..]);
+    }
+
+    // Writes the sign and digits so that they end where the span ends; returns where they start.
+    private static int WriteInteger(Span<char> text, bool neg, ulong n, int radix)
+    {
+        int start = text.Length;
+        do
+        {
+            text[--start] = Digits36[(int)(n % (uint)radix)];
+            n /= (uint)radix;
+        }
+        while (n != 0);
+
+        if (neg)
+        {
+            text[--start] = '-';
+        }
+
+        return start;
+    }
+
+    // Apart from ToRadixString, so that integers do not pay for clearing this buffer.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string FractionToRadixString(bool neg, double v, double ip, int radix)
+    {
+        // The integer part, the point and at most 1100 fraction digits.
+        Span<char> text = stackalloc char[IntegerRoom + 1 + 1100];
+        int start = WriteInteger(text[..IntegerRoom], neg, (ulong)ip, radix);
+        int end = IntegerRoom;
+        text[end++] = '.';
         double fp = v - ip;
-        var sb = new StringBuilder();
-        if (ip == 0)
+        double delta = Math.Max(0.5 * (BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) + 1) - v), double.Epsilon);
+        int count = 0;
+        do
         {
-            sb.Append('0');
-        }
-        else
-        {
-            var tmp = new StringBuilder();
-            BigInteger bi = new(ip);
-            while (bi > 0)
+            fp *= radix;
+            delta *= radix;
+            int d = (int)fp;
+            text[end++] = Digits36[d];
+            fp -= d;
+            if (fp > 0.5 || (fp == 0.5 && (d & 1) == 1))
             {
-                tmp.Insert(0, "0123456789abcdefghijklmnopqrstuvwxyz"[(int)(bi % radix)]);
-                bi /= radix;
-            }
-
-            sb.Append(tmp);
-        }
-
-        if (fp > 0)
-        {
-            sb.Append('.');
-            double delta = Math.Max(0.5 * (BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) + 1) - v), double.Epsilon);
-            int count = 0;
-            do
-            {
-                fp *= radix;
-                delta *= radix;
-                int d = (int)fp;
-                sb.Append("0123456789abcdefghijklmnopqrstuvwxyz"[d]);
-                fp -= d;
-                if (fp > 0.5 || (fp == 0.5 && (d & 1) == 1))
+                if (fp + delta > 1)
                 {
-                    if (fp + delta > 1)
+                    // Round up and propagate the carry.
+                    int i = end - 1;
+                    while (true)
                     {
-                        // Round up and propagate the carry.
-                        int i = sb.Length - 1;
-                        while (true)
+                        if (text[i] == '.')
                         {
-                            if (sb[i] == '.')
-                            {
-                                break;
-                            }
-
-                            int dv = DigitValue(sb[i]) + 1;
-                            if (dv < radix)
-                            {
-                                sb[i] = "0123456789abcdefghijklmnopqrstuvwxyz"[dv];
-                                break;
-                            }
-
-                            sb.Length = i;
-                            i--;
+                            break;
                         }
 
-                        break;
+                        int dv = DigitValue(text[i]) + 1;
+                        if (dv < radix)
+                        {
+                            text[i] = Digits36[dv];
+                            break;
+                        }
+
+                        end = i;
+                        i--;
                     }
+
+                    break;
                 }
             }
-            while (fp >= delta && ++count < 1100);
+        }
+        while (fp >= delta && ++count < 1100);
+
+        return new string(text[start..end]);
+    }
+
+    private static string LargeToRadixString(bool neg, BigInteger n, int radix)
+    {
+        // At most 1024 binary digits and a sign.
+        Span<char> text = stackalloc char[1025];
+        int start = text.Length;
+        while (n > 0)
+        {
+            text[--start] = Digits36[(int)(n % radix)];
+            n /= radix;
         }
 
-        return neg ? "-" + sb : sb.ToString();
+        if (neg)
+        {
+            text[--start] = '-';
+        }
+
+        return new string(text[start..]);
     }
 }

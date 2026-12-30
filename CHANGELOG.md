@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can ask how many ArrayBuffer bytes a realm holds.** After `JsRealm.TrackArrayBuffers`, `JsRealm.LiveArrayBufferBytes`
+  counts the data blocks of the buffers made in that realm that the garbage collector has not taken.
+- **A host that keeps wrappers itself can have the engine find them.** `JsRealm.SetWrapperResolver` is asked by `Wrap`,
+  `TryGetWrapper` and `GetWrapper`, so that objects made with `remember: false`, which cost no weak table entry, keep their identity
+  there. A wrapper of another object, engine, released realm or (unless the host allows it) realm is refused.
+- `JsRealm.Wrap`, `TryGetWrapper` and `GetWrapper` throw when another thread is inside the engine, as other entry points do.
 - `ScriptEngine.IsScriptRunning`: whether script is on the stack, read without capturing a stack or entering the engine.
 - **A host has its say over `eval` of an object** (`IJsHost.GetCodeForEval`, ECMA-262 HostGetCodeForEval), so that a web page's
   `TrustedScript` is evaluated as its code.
@@ -51,6 +57,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Array methods read a platform object's elements straight from its indexed getter** (`indexOf`, `forEach`, `for...of` and the
+  others over a `NodeList`), where nothing is recorded; `indexOf`, `lastIndexOf`, `forEach`, `map`, `filter`, `some`, `every` and
+  `reduce` then ask the getter once for each element and not twice.
+- `JSON.parse` with a reviver copies a long `context.source` only when script uses its characters, so a reviver that does not read
+  it no longer makes a second copy of every long string in the text. The copies that are made now count against
+  `MaxAllocatedBytes`.
+- Reads of platform object members and of names they do not have are faster when a program reads more names than a few, or by computed keys, and no longer allocate once warm; so are members such as `item` and `length` of collections with named properties.
+- **Fewer property lookups.** An assignment that adds a property the prototype chain has as writable data no longer takes the
+  general path, and its site remembers it; computed reads and writes make their key once, also when it is still a rope.
+- Reading an indexed or named property of a legacy platform object costs less when nothing is being recorded.
+- `Number.prototype.toString` with a radix other than 10 allocates only its result, where it made a string builder for each call
+  and a `BigInteger` with one operation per digit.
+- **Reads of an object's own getter, and reads at sites that see many object layouts, are faster.** Exports defined with
+  `Object.defineProperty` and missing or inherited properties of many differently built objects are answered from the site's cache.
+- Less allocation: assigning a property to a function no longer makes its `prototype` object, and `Array.prototype.concat` and the other methods that create an array through ArraySpeciesCreate allocate less when `Array` is unchanged.
 - **Faster calls of compiled functions that iterate, spread, take rest parameters or use regular expression or template literals,
   `instanceof` or `typeof` of a global:** they now run without a heap frame.
 - A computed read on a string (`text["charCodeAt"]`, `text["length"]` with the name in a variable) costs less: the realm is
@@ -85,6 +106,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- A replay of a damaged or altered record log could be given more fuel or memory than its limits allow. Counts out of range are
+  now refused as a damaged log, and a count in the log never gives back what the replay has used.
+- **A replay of a run that `Interrupt` or `Terminate` stopped could go another way** ("the replay asked for EntryEnd but the log has
+  Stop"), as in 1.6.0 and 1.7.0: after a host call that the log does not hold, such as making text of a string built from pieces or an
+  event loop waiting for host work, and after a .NET exception from a host function, whose `Error` the replay did not bill. The latter
+  also moved the place where a replay met a memory limit. Recordings made now replay; the billing fix also holds for older ones.
 - The error of a JSON module that does not parse is placed in that module (file, line and column) instead of in its importer, and `JsRealm.TryGetErrorPosition` gives that place, also for a module that does not parse.
 - Structured serialization with a transfer list looks for a detached `ArrayBuffer` after the value has been serialized, as HTML orders it: an exception from a getter comes first, and a buffer that a getter transferred is a `DataCloneError`.
 - Structured cloning copies `Object.prototype` as a plain object instead of refusing it, as HTML has it.

@@ -16,6 +16,9 @@ internal static partial class Builtins
 
     private static readonly string[] UnscopableNames = ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"];
 
+    /// <summary><c>get Array [ %Symbol.species% ]</c> (23.1.2.5); one delegate, so that ArraySpeciesCreate can tell it is still in place.</summary>
+    internal static readonly NativeFn ArraySpecies = static (t, a, nt) => t;
+
     private static void SetupArray(Realm r)
     {
         // A host-defined global is made after the array prototype, so the prototype may exist before this area runs (see Realm.Initialize).
@@ -26,7 +29,7 @@ internal static partial class Builtins
         r.Method(ctor, "of", 0, ArrayProto.Of);
         r.Method(ctor, "from", 1, ArrayProto.From);
         r.Method(ctor, "fromAsync", 1, ArrayFromAsync.FromAsync);
-        r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
+        r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", ArraySpecies);
 
         r.Method(proto, "at", 1, ArrayProto.At);
         r.Method(proto, "concat", 1, ArrayProto.Concat);
@@ -268,7 +271,7 @@ internal static class ArrayProto
         {
             foreach (long i in idx)
             {
-                if (Alg.Has(o, i) && Ops.StrictEquals(Alg.Get(o, i), target))
+                if (Alg.TryElement(o, i, out JsValue element) && Ops.StrictEquals(element, target))
                 {
                     return Ops.Num(i);
                 }
@@ -279,7 +282,7 @@ internal static class ArrayProto
 
         for (; k < len; k++)
         {
-            if (Alg.Has(o, k) && Ops.StrictEquals(Alg.Get(o, k), target))
+            if (Alg.TryElement(o, k, out JsValue element) && Ops.StrictEquals(element, target))
             {
                 return Ops.Num(k);
             }
@@ -309,7 +312,7 @@ internal static class ArrayProto
         {
             for (int j = idx.Count - 1; j >= 0; j--)
             {
-                if (Alg.Has(o, idx[j]) && Ops.StrictEquals(Alg.Get(o, idx[j]), target))
+                if (Alg.TryElement(o, idx[j], out JsValue element) && Ops.StrictEquals(element, target))
                 {
                     return Ops.Num(idx[j]);
                 }
@@ -320,7 +323,7 @@ internal static class ArrayProto
 
         for (; k >= 0; k--)
         {
-            if (Alg.Has(o, k) && Ops.StrictEquals(Alg.Get(o, k), target))
+            if (Alg.TryElement(o, k, out JsValue element) && Ops.StrictEquals(element, target))
             {
                 return Ops.Num(k);
             }
@@ -435,12 +438,11 @@ internal static class ArrayProto
         JsValue self = JsValue.FromObject(o);
         for (long k = 0; k < len; k++)
         {
-            if (!Alg.Has(o, k))
+            if (!Alg.TryElement(o, k, out JsValue v))
             {
                 continue;
             }
 
-            JsValue v = Alg.Get(o, k);
             JsValue rv = Ops.Call(f, thisArg, [v, Ops.Num(k), self]);
             switch (kind)
             {
@@ -508,9 +510,9 @@ internal static class ArrayProto
             for (; n < len && !found; n++)
             {
                 long k = right ? len - 1 - n : n;
-                if (Alg.Has(o, k))
+                if (Alg.TryElement(o, k, out JsValue first))
                 {
-                    acc = Alg.Get(o, k);
+                    acc = first;
                     found = true;
                 }
             }
@@ -525,9 +527,9 @@ internal static class ArrayProto
         for (; n < len; n++)
         {
             long k = right ? len - 1 - n : n;
-            if (Alg.Has(o, k))
+            if (Alg.TryElement(o, k, out JsValue element))
             {
-                acc = Ops.Call(f, default, [acc, Alg.Get(o, k), Ops.Num(k), self]);
+                acc = Ops.Call(f, default, [acc, element, Ops.Num(k), self]);
             }
         }
 
@@ -1140,7 +1142,7 @@ internal static class ArrayProto
 
                 if (res is JsArray into && into.Count == n && eo is JsArray part && part.Dense is not null && part.Count == len)
                 {
-                    Alg.Reserve(into, n + len);
+                    ReserveForConcat(into, n + len, a, i);
                     if (Alg.TryAppendDense(into, part, (int)len))
                     {
                         n += len;
@@ -1170,6 +1172,36 @@ internal static class ArrayProto
         Alg.SetLength(res, n);
         return JsValue.FromObject(res);
     }
+
+    /// <summary>
+    /// Makes room in <paramref name="into"/> for <paramref name="needed"/> elements and, so as not to grow again at once, for what the
+    /// items after <paramref name="i"/> will probably add. That is a guess from the outside of each item: the length of an array of at
+    /// most <see cref="ConcatGuess"/> elements, one for anything that is not an array, nothing for a longer array, whose own turn makes
+    /// the room. Reading it runs nothing a script can see (23.1.3.2 step 5 is still taken item by item), and a wrong guess costs only
+    /// unused room.
+    /// </summary>
+    private static void ReserveForConcat(JsArray into, long needed, ReadOnlySpan<JsValue> a, int i)
+    {
+        if (into.Dense is not { } dense || needed <= dense.Length)
+        {
+            return;
+        }
+
+        if (i == a.Length - 1)
+        {
+            Alg.Reserve(into, needed, exact: true);
+            return;
+        }
+
+        for (int j = i + 1; j < a.Length; j++)
+        {
+            needed += a[j].Ref is not JsArray next ? 1 : next.Count <= ConcatGuess ? next.Count : 0;
+        }
+
+        Alg.Reserve(into, needed);
+    }
+
+    private const int ConcatGuess = 16;
 
     /// <summary>IsConcatSpreadable (23.1.3.2.1).</summary>
     private static bool IsConcatSpreadable(JsValue e)

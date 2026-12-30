@@ -849,7 +849,8 @@ public class JsObject
     /// <summary>Adds a property known to be absent.</summary>
     internal void AddProperty(PropertyKey key, JsValue value, PropFlags flags)
     {
-        if (Lazy)
+        // A function still without its "prototype" object can take other properties as it is (see ScriptFunction).
+        if (Lazy && this is not ScriptFunction)
         {
             Realize();
         }
@@ -905,6 +906,8 @@ public class JsObject
     /// </summary>
     private void GrowSlots(int slot, Shape before)
     {
+        // Either way the slots end up in an array of this object's own, so none are shared from here on.
+        _traits &= unchecked((byte)~SharedSlots);
         if (Slots.Length == 0 && before is { Parent: null, IsDictionary: false, SlotHint: > 0 })
         {
             Slots = new JsValue[Math.Max(before.SlotHint, slot + 1)];
@@ -1076,10 +1079,20 @@ public class JsObject
     }
 
     /// <summary>OrdinaryGet (10.1.8.1), iterative along the prototype chain.</summary>
-    internal virtual JsValue Get(PropertyKey key, JsValue receiver)
+    internal virtual JsValue Get(PropertyKey key, JsValue receiver) => GetFrom(this, 0, key, receiver);
+
+    /// <summary>The rest of [[Get]] for an ordinary object that has just been found to lack the key itself.</summary>
+    internal JsValue GetInherited(PropertyKey key, JsValue receiver)
     {
-        JsObject? o = this;
+        JsObject? o = Shape.Proto;
         int links = 0;
+        Agent.Link(ref links);
+        return GetFrom(o, links, key, receiver);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsValue GetFrom(JsObject? o, int links, PropertyKey key, JsValue receiver)
+    {
         while (o is not null)
         {
             if (o.OverridesGet && !ReferenceEquals(o, this) && !o.WalksOn(key))

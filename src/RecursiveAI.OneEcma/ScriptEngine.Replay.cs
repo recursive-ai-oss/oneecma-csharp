@@ -194,6 +194,9 @@ public sealed partial class ScriptEngine
                     result.Exception = null;
                     result.Limit = _agent.Limit(LimitKind.Terminated, (request & 1) != 0 ? "Execution was terminated by the host" : "Execution was interrupted by the host");
                     break;
+                case LogTag.CutState:
+                    _agent.ReplayCutStates(r);
+                    break;
                 case LogTag.WaitEnded:
                     // The wall clock or a cancellation ended an event loop that was waiting: the run ends here, as it did.
                     r.Tag();
@@ -515,6 +518,7 @@ public sealed partial class ScriptEngine
             }
 
             _recorder.Log.Reserve(RecordLog.CopiedLength(a) + RecordLog.CopiedLength(b) + 64);
+            _agent.SyncCounts(_recorder.Log);
             _recorder.Log.Tag(tag);
             if (a is not null)
             {
@@ -582,6 +586,7 @@ public sealed partial class ScriptEngine
 
     private void EndEntry(string? failure)
     {
+        _agent.NoteLoggedCounts();
         _recorder.Log.Tag(LogTag.EntryEnd);
         _recorder.Log.Byte((byte)(failure is null ? 0 : 1));
         if (failure is not null)

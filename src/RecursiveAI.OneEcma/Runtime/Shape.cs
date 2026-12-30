@@ -583,6 +583,32 @@ internal sealed class Shape
         return next;
     }
 
+    /// <summary>
+    /// The shape after adding, in order, the last <paramref name="count"/> properties of <paramref name="from"/>, an ordinary
+    /// (not dictionary) shape. The transitions taken are cached, so objects with one history end at one shape.
+    /// </summary>
+    internal Shape Replay(Shape from, int count)
+    {
+        if (count == 0)
+        {
+            return this;
+        }
+
+        var added = new Shape[count];
+        for (int i = count - 1; i >= 0; i--, from = from.Parent!)
+        {
+            added[i] = from;
+        }
+
+        Shape s = this;
+        foreach (Shape step in added)
+        {
+            s = s.Add(step.Key, step.Flags);
+        }
+
+        return s;
+    }
+
     /// <summary>Adds a key to a dictionary shape whose value is created later (see <see cref="MethodTable"/>); returns its slot.</summary>
     internal int AddDeferred(PropertyKey key, PropFlags flags)
     {

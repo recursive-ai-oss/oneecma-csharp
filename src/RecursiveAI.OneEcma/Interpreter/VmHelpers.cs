@@ -934,9 +934,23 @@ internal static partial class Vm
     private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c, out JsObject? holder)
     {
         holder = null;
-        // A site that keeps meeting new shapes pays for the walk only so many times.
-        if (c.ChainFills >= MaxChainFills || (name.Length > 0 && name[0] is >= '0' and <= '9'))
+        if (name.Length > 0 && name[0] is >= '0' and <= '9')
         {
+            return null;
+        }
+
+        // A site that keeps meeting new shapes pays for the walk only so many times. After that, the walks it has recorded still
+        // answer for any receiver that lacks the key and has the same prototypes.
+        if (c.ChainFills >= MaxChainFills)
+        {
+            for (ChainHit? past = c.Chain; past is not null; past = past.Older)
+            {
+                if (past.ValidPast(obj.Shape, name, out holder))
+                {
+                    return past;
+                }
+            }
+
             return null;
         }
 
@@ -1104,6 +1118,12 @@ internal static partial class Vm
                 }
             }
 
+            // A site that has met more shapes than it records asks what the interface remembers before it looks anything up.
+            if (c.ChainFills >= MaxChainFills && obj is JsHostObject host && host.TryGetRemembered(name, receiver, out JsValue remembered))
+            {
+                return remembered;
+            }
+
             var key = new PropertyKey(name);
             int slot = shape.Lookup(key, out PropFlags fl);
             if (slot >= 0)
@@ -1115,9 +1135,11 @@ internal static partial class Vm
                     return obj.Slots[slot];
                 }
 
-                if (obj is JsHostObject)
+                // An object's own getter, such as a module's exports defined with Object.defineProperty, or a Window's attributes and
+                // unforgeable members. The slot is already found, so no second lookup. A lazy object may keep a placeholder in the
+                // slot, and only its own [[Get]] makes the property.
+                if (obj is JsHostObject || (obj.IsPlainStorage && !obj.Lazy))
                 {
-                    // A Window's attributes and unforgeable members: the slot is already found, so no second lookup.
                     RememberOwnAccessor(c, obj.Shape, slot);
                     return CallGetter(obj, slot, receiver);
                 }
@@ -1277,7 +1299,7 @@ internal static partial class Vm
                     return;
                 }
             }
-            else if (obj.Extensible && !obj.Lazy && obj.IsPlainStorage && shape.Added(name, hit.NextId) is { } next)
+            else if (obj.Extensible && (!obj.Lazy || obj is ScriptFunction) && obj.IsPlainStorage && shape.Added(name, hit.NextId) is { } next)
             {
                 // The walk says nothing on the chain stops the add; whether this object accepts one is its own state.
                 obj.ChargeNewProperty();
@@ -1310,9 +1332,9 @@ internal static partial class Vm
     }
 
     /// <summary>
-    /// OrdinarySet (10.1.9.2) for a key the object lacks, when the prototype chain either has no such key (a data property is created)
-    /// or has an accessor with a setter (it is called). Returns false when the general path has to decide. A site cache, when given,
-    /// remembers the walk.
+    /// OrdinarySet (10.1.9.2) for a key the object lacks, when the prototype chain has no such key or has it as a writable data property
+    /// (either way a data property is created on the object), or has an accessor with a setter (it is called). Returns false when the
+    /// general path has to decide. A site cache, when given, remembers the walk.
     /// </summary>
     private static bool TryAssignThroughChain(JsObject obj, PropertyKey key, JsValue v, PropCache? c)
     {
@@ -1337,6 +1359,14 @@ internal static partial class Vm
             if (slot < 0)
             {
                 continue;
+            }
+
+            // ECMA-262 10.1.9.2 step 2: a writable data property up the chain lets the object take its own, and whatever is further up
+            // is not asked. Making it read-only, an accessor or absent gives its holder another shape or version, so a remembered walk
+            // notices. An Error object formats a pending "stack" when it is asked for the property, which only the general path does.
+            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable && p is not JsError)
+            {
+                break;
             }
 
             // A function's "prototype" that is not created yet is marked as an accessor with no pair in its slot: the general
@@ -1365,7 +1395,8 @@ internal static partial class Vm
         bool wasLazy = obj.Lazy;
         obj.ChargeNewProperty();
         obj.AddProperty(key, v, PropFlags.Default);
-        if (CanRemember(c, walked) && !wasLazy && !before.IsDictionary && !obj.Shape.IsDictionary)
+        // An object that was completed by this add did not just take one shape step; one that stayed deferred did.
+        if (CanRemember(c, walked) && (!wasLazy || obj.Lazy) && !before.IsDictionary && !obj.Shape.IsDictionary)
         {
             RememberWalk(c!, new ChainHit { ReceiverId = before.Id, NextId = obj.Shape.Id }, before, walked);
         }
@@ -1407,24 +1438,6 @@ internal static partial class Vm
 
         JsValue.Copy(ref obj.Slots[slot], v);
         return true;
-    }
-
-    /// <summary>The own data property of an ordinary object named by a string or number, read without building a descriptor.</summary>
-    private static bool TryGetOwnData(JsObject obj, JsValue k, out JsValue value)
-    {
-        // An arguments object keeps mapped values outside its slots, so only objects whose slots are the whole truth qualify.
-        if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string || k.IsNumber))
-        {
-            int slot = obj.Shape.Lookup(Ops.ToPropertyKey(k), out PropFlags fl);
-            if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
-            {
-                value = obj.Slots[slot];
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
     }
 
     /// <summary>charCodeAt on a string or rope with an index in range.</summary>
@@ -1553,12 +1566,34 @@ internal static partial class Vm
     {
         if (o.Ref is JsObject obj)
         {
-            if (TryGetOwnData(obj, k, out JsValue own))
+            // The key is made once and serves the whole read.
+            PropertyKey key = Ops.ToPropertyKey(k);
+
+            // An arguments object keeps mapped values outside its slots, so only objects whose slots are the whole truth are asked here.
+            if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string or Rope || k.IsNumber))
             {
-                return own;
+                // A platform object's member or absent name, remembered: the read is made without asking the object first.
+                if (obj is JsHostObject host && key.Ref is string text && host.TryGetRemembered(text, o, out JsValue member))
+                {
+                    BillSecondLookup(k);
+                    return member;
+                }
+
+                int slot = obj.Shape.Lookup(key, out PropFlags fl);
+                if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
+                {
+                    return obj.Slots[slot];
+                }
+
+                BillSecondLookup(k);
+                if (slot < 0 && obj.GetType() == typeof(JsObject))
+                {
+                    // Such an object has just said all it has of its own, so the walk starts at its prototype.
+                    return obj.GetInherited(key, o);
+                }
             }
 
-            return obj.Get(Ops.ToPropertyKey(k), o);
+            return obj.Get(key, o);
         }
 
         if (o.IsNullish)
@@ -1709,8 +1744,16 @@ internal static partial class Vm
             }
         }
 
-        if (o.Ref is JsObject obj && (k.Ref is string || k.IsNumber) && TrySetOrdinary(obj, Ops.ToPropertyKey(k), v))
+        if (o.Ref is JsObject obj && (k.Ref is string or Rope || k.IsNumber))
         {
+            // A name put together at run time may still be a rope. The key is made once, for whichever way the write goes.
+            PropertyKey key = Ops.ToPropertyKey(k);
+            if (!TrySetOrdinary(obj, key, v))
+            {
+                BillSecondLookup(k);
+                Ops.SetV(o, key, v, strict);
+            }
+
             return;
         }
 
@@ -1720,6 +1763,15 @@ internal static partial class Vm
         }
 
         Ops.SetV(o, Ops.ToPropertyKey(k), v, strict);
+    }
+
+    /// <summary>A computed name that has to be looked up again is billed by its length again, as making its key was.</summary>
+    private static void BillSecondLookup(JsValue k)
+    {
+        if (k.Ref is string { Length: >= Agent.LongTextChars } s)
+        {
+            Agent.ChargeText(s.Length >> 4);
+        }
     }
 
     private static bool DeleteMember(JsValue o, PropertyKey key, bool strict)

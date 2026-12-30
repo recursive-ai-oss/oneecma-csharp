@@ -312,6 +312,12 @@ public sealed partial class ScriptEngine
         {
             _configuring = false;
         }
+
+        // A replay sets its engine up in the same way, so what setting up counted is the same there.
+        if (_recorder.EntryCount == 0)
+        {
+            _agent.NoteLoggedCounts();
+        }
     }
 
     /// <summary>The engine's realm, for the tests that look at which built-ins exist.</summary>

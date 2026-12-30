@@ -77,6 +77,53 @@ internal static class ArrayAlgo
 
     // ---- element access --------------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// The indexed getter of a platform object answering for a supported index, without a property key made of the index: such
+    /// an index is an own property whatever script has done to the prototypes (Web IDL 3.9.1). Only where nothing is recorded,
+    /// so that a log holds the same questions whichever way an element was read. False leaves the read to the ordinary steps.
+    /// </summary>
+    private static bool TryIndexed(JsObject o, long i, out JsValue value)
+    {
+        if (o is JsLegacyHostObject host && (ulong)i < uint.MaxValue && HostCalls.IsUnlogged(Agent.Current, out _))
+        {
+            Agent.Current.Tick();
+            return host.TryGetIndexedFast((uint)i, out value);
+        }
+
+        value = default;
+        return false;
+    }
+
+    /// <summary>
+    /// HasProperty(O, ToString(i)) and, when it is there, Get(O, ToString(i)): the two steps the array methods take for each
+    /// element. No script can run between them, so a platform object's indexed getter answers both at once.
+    /// </summary>
+    internal static bool TryElement(JsObject o, long i, out JsValue value)
+    {
+        if (o is JsLegacyHostObject)
+        {
+            if (TryIndexed(o, i, out value))
+            {
+                return true;
+            }
+
+            // Not an element of the object's own: the prototypes may still have the index.
+            if (o.HasProperty(Key(i)))
+            {
+                value = o.Get(Key(i));
+                return true;
+            }
+        }
+        else if (Has(o, i))
+        {
+            value = Get(o, i);
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
     /// <summary>Get(O, ToString(i)).</summary>
     internal static JsValue Get(JsObject o, long i)
     {
@@ -86,7 +133,7 @@ internal static class ArrayAlgo
             return v;
         }
 
-        return o.Get(Key(i));
+        return TryIndexed(o, i, out v) ? v : o.Get(Key(i));
     }
 
     /// <summary>HasProperty(O, ToString(i)).</summary>
@@ -98,7 +145,7 @@ internal static class ArrayAlgo
             return true;
         }
 
-        return o.HasProperty(Key(i));
+        return TryIndexed(o, i, out _) || o.HasProperty(Key(i));
     }
 
     /// <summary>Set(O, P, V, true): throws V8's TypeError when the assignment fails.</summary>
@@ -233,11 +280,11 @@ internal static class ArrayAlgo
     /// Sizes the dense store once for an operation about to fill up to <paramref name="total"/> elements, instead of growing it
     /// several times. The caller must know that many elements exist, or keep the number small: the store is charged at once.
     /// </summary>
-    internal static void Reserve(JsArray a, long total)
+    internal static void Reserve(JsArray a, long total, bool exact = false)
     {
         if (a.Dense is { } dense && total > dense.Length && total < int.MaxValue / 2 && a.Extensible && a.LengthWritable)
         {
-            a.GrowDense(Math.Max(total, dense.Length * 2L));
+            a.GrowDense(exact ? total : Math.Max(total, dense.Length * 2L));
         }
     }
 
@@ -262,6 +309,13 @@ internal static class ArrayAlgo
         }
 
         JsValue c = original.Get("constructor");
+        if (IsOwnUnchangedArray(c) && length <= MaxArrayLength)
+        {
+            // Reading @@species would give %Array% back, and Construct(%Array%, « length ») would make what ArrayCreate makes:
+            // neither runs anything a script can see (10.4.2.3 steps 5 to 8, 23.1.1.1).
+            return ArrayCreate(length);
+        }
+
         if (Ops.IsConstructor(c))
         {
             Realm thisRealm = Agent.Current.Realm;
@@ -292,6 +346,19 @@ internal static class ArrayAlgo
         }
 
         return Ops.Construct((JsObject)c.Ref!, [Ops.Num(length)]);
+    }
+
+    /// <summary>Whether <paramref name="c"/> is the current realm's %Array% with the @@species getter it was made with.</summary>
+    private static bool IsOwnUnchangedArray(JsValue c)
+    {
+        if (c.Ref is not NativeFunction { Known: KnownBuiltin.ArrayConstructor } array || !ReferenceEquals(array.Realm, Agent.Current.Realm))
+        {
+            return false;
+        }
+
+        int slot = array.Shape.Lookup(new PropertyKey(WellKnown.Species), out PropFlags flags);
+        return slot >= 0 && (flags & PropFlags.Accessor) != 0
+            && array.Slots[slot].Ref is AccessorPair { Getter: NativeFunction getter } && ReferenceEquals(getter.Fn, Builtins.ArraySpecies);
     }
 
     /// <summary>Accounts for a list of <paramref name="count"/> values before it is allocated.</summary>

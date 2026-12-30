@@ -673,7 +673,7 @@ internal static class Ops
             throw Errors.Range("Invalid string length");
         }
 
-        if (total < 24 && a.Ref is string x && b.Ref is string y)
+        if (total < SliceRope.Shortest && a.Ref is string x && b.Ref is string y)
         {
             return Str(string.Concat(x, y));
         }

@@ -98,6 +98,16 @@ public class StringNumberJsonTests
     }
 
     [Fact]
+    public void NumbersInOtherRadixesKeepEveryDigit()
+    {
+        // Sign, fraction with rounding carry, integers on both sides of 2^64, and the longest outputs.
+        Assert.Equal(
+            "-ff.8|0.0022002200220022002200220022002201|0.c|-3w5e11264sgsg|5135235413265003022550266|100000000000000000000000000000000000000000000000000000|3vvvvvv|80000000|210",
+            Eval("[(-255.5).toString(16), (0.1).toString(3), (1/3).toString(36), (-18446744073709551616).toString(36), (1e21).toString(7), (9007199254740992).toString(2), (4294967295).toString(32), (-2147483648 * -1).toString(16), (5e-324).toString(36).length].join('|')"));
+        Assert.Equal("1025|1076", Eval("[(-Number.MAX_VALUE).toString(2).length, Number.MIN_VALUE.toString(2).length].join('|')"));
+    }
+
+    [Fact]
     public void BigIntConversionsAndRadix()
     {
         Assert.Equal("-1|255|-9223372036854775808|ff|1000", Eval("[BigInt.asIntN(8, 255n), BigInt.asUintN(8, -1n), BigInt.asIntN(64, 2n ** 63n), (255n).toString(16), (8n).toString(2)].join('|')"));
