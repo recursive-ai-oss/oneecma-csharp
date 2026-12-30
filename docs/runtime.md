@@ -231,7 +231,7 @@ Script objects are ordinary .NET objects. A program that builds and drops trees 
 - **Server collector** (`<ServerGarbageCollector>true</ServerGarbageCollector>` or `DOTNET_gcServer=1`) marks and moves on several threads. In our render workloads it cut pause time to between a fifth and two thirds, for some extra memory. Leave the heap count to the runtime.
 - **A large young generation** (`DOTNET_GCgen0size=0x10000000`, 256 MB) means fewer collections, so fewer survivors are copied: less than half the pause time, for about 200 MB more peak memory.
 - **A small young generation hurts.** At 16 MB (`0x1000000`) pause time went up to three times, because every collection pays again for what is in use. The same holds for any setting that makes the young generation smaller.
-- **Concurrent collection off** (`DOTNET_gcConcurrent=0`) gave fewer collections and shorter total pauses in some runs, with about twice the peak memory.
+- **Concurrent collection off** (`<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>` or `DOTNET_gcConcurrent=0`) lets the young generation grow larger. How much it helps depends on the processor: on a laptop with a 12 MB cache, rendering programs went from 20 to 30 young collections per run to 1 or 2 and total pause fell to about a quarter; on a desktop with a large cache the pauses changed little. Peak memory rose by up to 60%, and in some runs doubled.
 
 Measure with the host's own pages: the effect of each differs between programs.
 
