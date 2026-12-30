@@ -15,28 +15,36 @@ namespace RecursiveAI.OneEcma;
 /// exactly what it would throw for the text, when it would.
 /// </para>
 /// <para>
-/// An instance holds the source text and its syntax tree without the bodies of its functions. A body is parsed again when some engine first
-/// calls the function, and kept for the engines that follow, so an instance grows with the set of functions ever called (never beyond a
-/// full tree) until <see cref="ReleaseReparsedBodies"/> lets go of those bodies. Nothing else refers to it: it is released when the host
-/// and the engines that ran it drop it.
+/// An instance that has been run once holds no more than the source text: most sources are run once, and a kept tree would be memory held
+/// for nothing. The first run takes the tree made by preparing, and its functions parse their bodies at their first call as in any script.
+/// The second run parses the source again, once, and that tree (without the bodies of its functions) is kept for every run that follows.
+/// From then on a body parsed at a first call is kept for the engines that follow, so an instance grows with the set of functions called
+/// (never beyond a full tree) until <see cref="ReleaseReparsedBodies"/> lets go of those bodies. Nothing else refers to an instance: it is
+/// released when the host and the engines that ran it drop it.
 /// </para>
 /// <para>Instances are thread-safe.</para>
 /// </remarks>
 public sealed class PreparedSource
 {
+    // The tree made by preparing, until the first run takes it; then the tree made by the second run, which all later runs share.
+    private ParseResult? _first;
+    private ParseResult? _shared;
+
     private PreparedSource(string source, string name, ParseGoal goal, CancellationToken cancellationToken)
     {
-        // Bodies are left out however small the source is: parsing one again is paid once here, not once per engine, and the bodies
-        // that are never called hold nothing.
-        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = name, LazyBodies = true, KeepReparsedBodies = true, LazySourceMinLength = 0 }, cancellationToken);
+        ParseResult result = JsParser.Parse(source, Options(name, goal, keepBodies: false), cancellationToken);
         Source = result.Source;
         IsModule = goal == ParseGoal.Module;
         Diagnostics = result.Diagnostics;
         HasErrors = result.HasErrors;
 
         // With errors, every engine parses the text itself, so that each gets a report of its own to add to.
-        Parsed = HasErrors ? null : result;
+        _first = HasErrors ? null : result;
     }
+
+    // Bodies are left out however small the source is: the bodies that are never called then hold nothing.
+    private static ParseOptions Options(string name, ParseGoal goal, bool keepBodies)
+        => new() { Goal = goal, FileName = name, LazyBodies = true, KeepReparsedBodies = keepBodies, LazySourceMinLength = 0 };
 
     /// <summary>Parses a classic script, as <see cref="ScriptEngine.Evaluate(string, string, CancellationToken)"/> would.</summary>
     /// <param name="source">The script text.</param>
@@ -99,6 +107,28 @@ public sealed class PreparedSource
     /// <summary>True when running the source fails with a <c>SyntaxError</c>.</summary>
     public bool HasErrors { get; }
 
-    /// <summary>The parse, shared by every engine and never changed; null when there are errors.</summary>
-    internal ParseResult? Parsed { get; }
+    /// <summary>
+    /// The tree for one run: the one made by preparing for the first, then one shared by every later run and never changed. Null when
+    /// there are errors, or when the stack is too nearly full to parse again; the engine then parses the text itself.
+    /// </summary>
+    internal ParseResult? TakeParse(CancellationToken cancellationToken)
+    {
+        if (Interlocked.Exchange(ref _first, null) is { } first)
+        {
+            return first;
+        }
+
+        if (Volatile.Read(ref _shared) is { } shared)
+        {
+            return shared;
+        }
+
+        if (HasErrors)
+        {
+            return null;
+        }
+
+        ParseResult result = JsParser.Parse(Source, Options(Source.Name, IsModule ? ParseGoal.Module : ParseGoal.Script, keepBodies: true), cancellationToken);
+        return result.HasErrors ? null : Interlocked.CompareExchange(ref _shared, result, null) ?? result;
+    }
 }

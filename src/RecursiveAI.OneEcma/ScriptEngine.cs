@@ -380,7 +380,7 @@ public sealed partial class ScriptEngine
         // compiled ahead of time, so every process would compile it again.
         return Guard(() =>
         {
-            ParseResult pr = prepared?.Parsed ?? JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
+            ParseResult pr = prepared?.TakeParse(cancellationToken) ?? JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);

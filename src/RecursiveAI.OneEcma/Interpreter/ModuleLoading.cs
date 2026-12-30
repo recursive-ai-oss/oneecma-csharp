@@ -290,9 +290,9 @@ internal static partial class ModuleLoader
     private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency, PreparedSource? prepared = null)
     {
         // The prepared tree is used only for the very name and text it was made from.
-        ParseResult pr = prepared?.Parsed is { } parsed && parsed.Source.Name == id && ReferenceEquals(parsed.Source.Text, source)
-            ? parsed
-            : JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) });
+        ParseResult pr = (prepared is not null && prepared.Source.Name == id && ReferenceEquals(prepared.Source.Text, source)
+            ? prepared.TakeParse(default)
+            : null) ?? JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) });
         return Link(realm, id, pr, info, dependency);
     }
 

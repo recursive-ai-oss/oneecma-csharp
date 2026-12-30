@@ -55,6 +55,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **A prepared source that is run once keeps no syntax tree,** and costs no more memory than its text. The second run parses it again,
+  once, and keeps the tree and the function bodies parsed from then on. Nothing script can observe changes.
+- **Less memory per compiled function:** the pool of finished call frames starts with room for one.
 - `JSON.parse` with a reviver copies a long `context.source` only when script uses its characters, so a reviver that does not read
   it no longer makes a second copy of every long string in the text. The copies that are made now count against
   `MaxAllocatedBytes`.

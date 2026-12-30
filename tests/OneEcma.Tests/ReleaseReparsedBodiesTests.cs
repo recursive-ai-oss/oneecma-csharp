@@ -23,16 +23,37 @@ public sealed class ReleaseReparsedBodiesTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static LazyBody Body(PreparedSource prepared, int index)
-        => ((FunctionDeclaration)prepared.Parsed!.Program.Body[index]).Function.Lazy!;
+        => ((FunctionDeclaration)prepared.TakeParse(Ct)!.Program.Body[index]).Function.Lazy!;
+
+    // Past its first run: the tree is shared and bodies parsed again are kept.
+    private static PreparedSource Shared(PreparedSource prepared)
+    {
+        prepared.TakeParse(Ct);
+        prepared.TakeParse(Ct);
+        return prepared;
+    }
 
     private static string Run(ScriptEngine engine, string source) => engine.ToDisplayString(engine.Evaluate(source, cancellationToken: Ct));
 
     private static string Run(ScriptEngine engine, PreparedSource prepared) => engine.ToDisplayString(engine.Evaluate(prepared, Ct));
 
     [Fact]
-    public void AReleasedBodyIsParsedAgainAtTheNextFirstCallAndKept()
+    public void TheFirstRunTakesATreeThatKeepsNothingAndLaterRunsShareOne()
     {
         PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
+        ParseResult first = prepared.TakeParse(Ct)!;
+        ParseResult second = prepared.TakeParse(Ct)!;
+        Assert.NotSame(first, second);
+        Assert.Same(second, prepared.TakeParse(Ct));
+        Assert.Same(first.Source, second.Source);
+        Assert.False(((FunctionDeclaration)first.Program.Body[0]).Function.Lazy!.Keep);
+        Assert.True(Body(prepared, 0).Keep);
+    }
+
+    [Fact]
+    public void AReleasedBodyIsParsedAgainAtTheNextFirstCallAndKept()
+    {
+        PreparedSource prepared = Shared(PreparedSource.Script(Three, "t.js", Ct));
         var first = new ScriptEngine();
         Run(first, prepared);
         Assert.Equal("2,4", Run(first, "[f(1), g(2)].join()"));
@@ -89,7 +110,7 @@ public sealed class ReleaseReparsedBodiesTests
             """;
         (string, byte[], long, long) Once(bool release)
         {
-            PreparedSource prepared = PreparedSource.Script(Source, "b.js", Ct);
+            PreparedSource prepared = Shared(PreparedSource.Script(Source, "b.js", Ct));
             var engine = new ScriptEngine(new ScriptEngineOptions
             {
                 Mode = mode,
@@ -148,7 +169,7 @@ public sealed class ReleaseReparsedBodiesTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (ScriptEngine, WeakReference) RunAndDrop()
     {
-        PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
+        PreparedSource prepared = Shared(PreparedSource.Script(Three, "t.js", Ct));
         var engine = new ScriptEngine();
         Run(engine, prepared);
         Run(engine, "f(1)");
@@ -163,7 +184,7 @@ public sealed class ReleaseReparsedBodiesTests
         {
             for (int i = 0; i < 300; i++)
             {
-                PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
+                PreparedSource prepared = Shared(PreparedSource.Script(Three, "t.js", Ct));
                 if (i % 7 == 0)
                 {
                     kept.Add(prepared);
@@ -192,7 +213,7 @@ public sealed class ReleaseReparsedBodiesTests
         List<PreparedSource> kept = [];
         for (int i = 0; i < 500; i++)
         {
-            kept.Add(PreparedSource.Script(Three, "t.js", Ct));
+            kept.Add(Shared(PreparedSource.Script(Three, "t.js", Ct)));
             Run(engine, kept[^1]);
             Run(engine, "f(1)");
         }
@@ -210,7 +231,7 @@ public sealed class ReleaseReparsedBodiesTests
     [Fact]
     public async Task DoesNotWaitForARunningScript()
     {
-        PreparedSource prepared = PreparedSource.Script(Three + "f(1); started(); for (;;) {}", "t.js", Ct);
+        PreparedSource prepared = Shared(PreparedSource.Script(Three + "f(1); started(); for (;;) {}", "t.js", Ct));
         using var started = new ManualResetEventSlim();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { Fuel = long.MaxValue, WallClockMs = 300_000 } });
