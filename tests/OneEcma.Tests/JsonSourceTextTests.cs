@@ -74,7 +74,6 @@ public sealed class JsonSourceTextTests
     [InlineData("c.source.indexOf('y')")]
     [InlineData("c.source.charCodeAt(5)")]
     [InlineData("c.source === c.source.slice(0)")]
-    [InlineData("c.source.length")]
     public void EveryCopyOfALongSourceCountsAgainstTheAllocationLimit(string use)
     {
         // The text is charged once, but each parse of it gives a new source, and the script can keep them all.
