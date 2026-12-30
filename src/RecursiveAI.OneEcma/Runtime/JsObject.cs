@@ -1076,10 +1076,20 @@ public class JsObject
     }
 
     /// <summary>OrdinaryGet (10.1.8.1), iterative along the prototype chain.</summary>
-    internal virtual JsValue Get(PropertyKey key, JsValue receiver)
+    internal virtual JsValue Get(PropertyKey key, JsValue receiver) => GetFrom(this, 0, key, receiver);
+
+    /// <summary>The rest of [[Get]] for an ordinary object that has just been found to lack the key itself.</summary>
+    internal JsValue GetInherited(PropertyKey key, JsValue receiver)
     {
-        JsObject? o = this;
+        JsObject? o = Shape.Proto;
         int links = 0;
+        Agent.Link(ref links);
+        return GetFrom(o, links, key, receiver);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private JsValue GetFrom(JsObject? o, int links, PropertyKey key, JsValue receiver)
+    {
         while (o is not null)
         {
             if (o.OverridesGet && !ReferenceEquals(o, this) && !o.WalksOn(key))
