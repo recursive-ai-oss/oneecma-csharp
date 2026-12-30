@@ -538,7 +538,7 @@ internal sealed class JsLegacyHostObject : JsHostObject
         }
 
         MemberCache cache = iface.Members;
-        return (cache.Find(this, name) ?? cache.TryFill(this, iface, name, key)) is { } member ? Read(member, receiver) : proto.Get(key, receiver);
+        return (cache.Find(this, name) is { Holder: not null } remembered ? remembered : cache.TryFill(this, iface, name, key)) is { } member ? Read(member, receiver) : proto.Get(key, receiver);
     }
 
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)

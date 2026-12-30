@@ -1118,6 +1118,12 @@ internal static partial class Vm
                 }
             }
 
+            // A site that has met more shapes than it records asks what the interface remembers before it looks anything up.
+            if (c.ChainFills >= MaxChainFills && obj is JsHostObject host && host.TryGetRemembered(name, receiver, out JsValue remembered))
+            {
+                return remembered;
+            }
+
             var key = new PropertyKey(name);
             int slot = shape.Lookup(key, out PropFlags fl);
             if (slot >= 0)
@@ -1566,6 +1572,13 @@ internal static partial class Vm
             // An arguments object keeps mapped values outside its slots, so only objects whose slots are the whole truth are asked here.
             if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string or Rope || k.IsNumber))
             {
+                // A platform object's member or absent name, remembered: the read is made without asking the object first.
+                if (obj is JsHostObject host && key.Ref is string text && host.TryGetRemembered(text, o, out JsValue member))
+                {
+                    BillSecondLookup(k);
+                    return member;
+                }
+
                 int slot = obj.Shape.Lookup(key, out PropFlags fl);
                 if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
                 {

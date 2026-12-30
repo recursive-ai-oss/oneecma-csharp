@@ -47,7 +47,7 @@ public sealed class PlatformObjectTests
         Js("var d = document.createElement('div'), k = 'mark'; function read() { return d[k]; }");
         Assert.Equal("undefined,undefined,undefined", Js("[read(), read(), read()].join(',').replace(/^,,$/, 'undefined,undefined,undefined')"));
         var element = (JsHostObject)_engine.Evaluate("d", "t.js", Ct).Ref!;
-        Assert.True(element.Interface!.Members.IsAbsent(element, "mark"));
+        Assert.True(element.Interface!.Members.Find(element, "mark") is { Holder: null });
         Js(add);
         Assert.Equal("2", Js("String(read())"));
     }

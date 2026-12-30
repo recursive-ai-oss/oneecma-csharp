@@ -55,6 +55,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Reads of platform object members and of names they do not have are faster when a program reads more names than a few, or by computed keys, and no longer allocate once warm.
 - **Fewer property lookups.** An assignment that adds a property the prototype chain has as writable data no longer takes the
   general path, and its site remembers it; computed reads and writes make their key once, also when it is still a rope.
 - Reading an indexed or named property of a legacy platform object costs less when nothing is being recorded.

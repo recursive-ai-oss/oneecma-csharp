@@ -86,17 +86,21 @@ public class JsHostObject : JsObject
         if (Interface is { } iface && key.Ref is string name && !OverridesGet)
         {
             MemberCache cache = iface.Members;
-            if (cache.Find(this, name) is { } hit)
-            {
-                return Read(hit, receiver);
-            }
 
             // A name nothing has (a library's own mark looked for on every element) would otherwise be looked up on every
             // prototype, twice. A subclass may have properties its shape does not list, so only a plain platform object asks.
             bool plain = GetType() == typeof(JsHostObject);
-            if (plain && cache.IsAbsent(this, name))
+            if (cache.Find(this, name) is { } hit)
             {
-                return default;
+                if (hit.Holder is not null)
+                {
+                    return Read(hit, receiver);
+                }
+
+                if (plain)
+                {
+                    return default;
+                }
             }
 
             // The receiver's own property (a Window's global, an expando on a node) is one lookup away and never in the cache.
@@ -114,6 +118,23 @@ public class JsHostObject : JsObject
         return base.Get(key, receiver);
     }
 
+    /// <summary>
+    /// The read from the member cache alone, for the interpreter's own read paths: true when a plain platform object's member or
+    /// absent name is remembered for its shape, which also says the object has no property of that name itself. Nothing is looked
+    /// up, filled or charged here, so a miss leaves the read to be made as if this had not been asked.
+    /// </summary>
+    internal bool TryGetRemembered(string name, JsValue receiver, out JsValue value)
+    {
+        if (GetType() == typeof(JsHostObject) && !OverridesGet && Interface is { } iface && iface.Members.Find(this, name) is { } hit)
+        {
+            value = hit.Holder is null ? default : Read(hit, receiver);
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
     private protected static JsValue Read(MemberCache.Entry e, JsValue receiver)
     {
         JsValue v = e.Holder!.Slots[e.Slot];
@@ -127,27 +148,42 @@ public class JsHostObject : JsObject
     }
 }
 
-/// <summary>The members found on the interface prototypes of one interface, by name, with the shapes they were found under.</summary>
+/// <summary>
+/// What reads of platform objects of one interface found, by name and receiver shape, with the shapes of the prototypes they
+/// were found under: a member, or (an entry with no <see cref="Entry.Holder"/>) that no object of the chain has the name. A hash
+/// table of bounded size with short buckets, so that what a script makes it hold, and what a lookup walks, stay bounded.
+/// </summary>
 internal sealed class MemberCache
 {
-    private const int Capacity = 8;
+    /// <summary>The most entries an interface keeps; a full table is emptied and filled again by the reads that follow.</summary>
+    internal const int MaxEntries = 512;
 
-    /// <summary>The longest chain a hit is remembered for, the receiver and the holder included.</summary>
-    private const int MaxDepth = 8;
+    /// <summary>The most entries in one bucket: names can be chosen to share one.</summary>
+    private const int MaxBucket = 8;
 
-    internal readonly Entry[] Entries = new Entry[Capacity];
-    internal int Count;
-    private int _next;
+    private const int InitialBuckets = 16;
 
-    /// <summary>The remembered hit for <paramref name="name"/> that holds for <paramref name="receiver"/> and its prototypes as they are now.</summary>
+    /// <summary>The longest chain an entry is remembered for, the receiver and the holder included.</summary>
+    private const int MaxDepth = 12;
+
+    private Entry?[]? _buckets;
+
+    /// <summary>The number of entries held, out of date ones included.</summary>
+    internal int Count { get; private set; }
+
+    /// <summary>The entry for <paramref name="name"/> that holds for <paramref name="receiver"/> and its prototypes as they are now.</summary>
     internal Entry? Find(JsObject receiver, string name)
     {
-        for (int i = 0; i < Count; i++)
+        if (_buckets is { } buckets)
         {
-            Entry e = Entries[i];
-            if (e.Holder is not null && string.Equals(e.Name, name, StringComparison.Ordinal) && e.Matches(receiver))
+            Shape shape = receiver.Shape;
+            for (Entry? e = buckets[Bucket(buckets, name, shape)]; e is not null; e = e.Next)
             {
-                return e;
+                if (ReferenceEquals(e.Chain[0], shape) && string.Equals(e.Name, name, StringComparison.Ordinal))
+                {
+                    // One entry per name and receiver shape, so an out of date one ends the search.
+                    return e.Matches(receiver) ? e : null;
+                }
             }
         }
 
@@ -155,32 +191,80 @@ internal sealed class MemberCache
     }
 
     /// <summary>
-    /// Names that <see cref="TryFill"/> found on no object of a chain: <see cref="Entry.Holder"/> is null and the chain ends
-    /// at the last prototype. Kept apart, so that they never push out a member.
+    /// The hash reads a few characters only, as it is made on every read; names that agree on all of them share a bucket, which
+    /// costs speed and nothing else.
     /// </summary>
-    private readonly Entry?[] _absent = new Entry?[2];
-    private int _nextAbsent;
-
-    internal bool IsAbsent(JsObject receiver, string name)
+    private static int Bucket(Entry?[] buckets, string name, Shape shape)
     {
-        foreach (Entry? e in _absent)
+        uint h = (uint)name.Length;
+        if (name.Length != 0)
         {
-            if (e is not null && string.Equals(e.Name, name, StringComparison.Ordinal) && e.Matches(receiver))
+            h = (h * 31) + name[0];
+            h = (h * 31) + name[name.Length >> 1];
+            h = (h * 31) + name[^1];
+        }
+
+        h = (h ^ ((uint)shape.Id * 0x9E3779B1u)) * 0x85EBCA6Bu;
+        return (int)(h >> 16) & (buckets.Length - 1);
+    }
+
+    private void Add(Entry entry)
+    {
+        if (Count >= MaxEntries)
+        {
+            Clear();
+        }
+
+        Entry?[] buckets = _buckets ??= new Entry?[InitialBuckets];
+        if (Count >= buckets.Length)
+        {
+            buckets = Grow(buckets);
+        }
+
+        // The new entry goes first. What it replaces, and whatever is past the end of a full bucket, is unlinked.
+        int i = Bucket(buckets, entry.Name, entry.Chain[0]);
+        Entry last = entry;
+        int length = 1;
+        for (Entry? e = buckets[i]; e is not null; e = e.Next)
+        {
+            if (length == MaxBucket || (ReferenceEquals(e.Chain[0], entry.Chain[0]) && string.Equals(e.Name, entry.Name, StringComparison.Ordinal)))
             {
-                return true;
+                Count--;
+                continue;
+            }
+
+            last.Next = e;
+            last = e;
+            length++;
+        }
+
+        last.Next = null;
+        buckets[i] = entry;
+        Count++;
+    }
+
+    private Entry?[] Grow(Entry?[] buckets)
+    {
+        var larger = new Entry?[buckets.Length * 2];
+        foreach (Entry? head in buckets)
+        {
+            // Each bucket splits in two, so none gets longer.
+            for (Entry? e = head, next; e is not null; e = next)
+            {
+                next = e.Next;
+                int i = Bucket(larger, e.Name, e.Chain[0]);
+                e.Next = larger[i];
+                larger[i] = e;
             }
         }
 
-        return false;
+        return _buckets = larger;
     }
 
     internal void Clear()
     {
-        Array.Clear(_absent);
-        _nextAbsent = 0;
-        Array.Clear(Entries);
+        _buckets = null;
         Count = 0;
-        _next = 0;
     }
 
     internal sealed class Entry
@@ -191,6 +275,7 @@ internal sealed class MemberCache
         internal JsObject? Holder;
         internal int Slot;
         internal bool IsAccessor;
+        internal Entry? Next;
 
         /// <summary>Whether the receiver and the prototypes behind it still have the shapes this entry was made under.</summary>
         internal bool Matches(JsObject receiver)
@@ -218,7 +303,7 @@ internal sealed class MemberCache
     /// </summary>
     /// <remarks>
     /// <paramref name="rememberAbsent"/>: the caller's answer for a name nowhere on the chain is undefined, and it asks
-    /// <see cref="IsAbsent"/> first. A receiver with named properties may not ask for this: one can appear without its shape
+    /// <see cref="Find"/> first. A receiver with named properties may not ask for this: one can appear without its shape
     /// changing.
     /// </remarks>
     internal Entry? TryFill(JsObject receiver, JsInterface iface, string name, PropertyKey key, bool rememberAbsent = false)
@@ -268,17 +353,14 @@ internal sealed class MemberCache
                 e.Holder = o;
                 e.Slot = slot;
                 e.IsAccessor = (flags & PropFlags.Accessor) != 0;
-                Entries[_next] = e;
-                _next = (_next + 1) % Capacity;
-                Count = Math.Min(Count + 1, Capacity);
+                Add(e);
                 return e;
             }
 
             o = o.Shape.Proto;
             if (o is null && rememberAbsent)
             {
-                _absent[_nextAbsent] = Snapshot(receiver, name, depth);
-                _nextAbsent = (_nextAbsent + 1) % _absent.Length;
+                Add(Snapshot(receiver, name, depth));
             }
         }
 
