@@ -235,17 +235,31 @@ internal sealed partial class FunctionCode
         _callNotesLeft = CallNotes;
         _staleTypeNotesLeft = StaleTypeNotes;
         CallsSettled = false;
+        NotesTypes = NotesCalls;
     }
 
     /// <summary>Nothing more is to be made of this code, so there is nothing to record for.</summary>
     internal void StopNoting()
     {
         _staleTypeNotesLeft = 0;
+        NotesTypes = false;
         CallsSettled = true;
     }
 
     /// <summary>Its engine has the optimizing tier on, so it is recorded for, and its compiled call sites note their callees.</summary>
     internal bool NotesCalls;
+
+    /// <summary>
+    /// Its compiled code's slow paths are still to note the operand types they see: <see cref="NotesCalls"/> and not all allowance used.
+    /// Those paths are warm for the whole run, so they read this one field, as they do with the tier off, and not call to find out.
+    /// </summary>
+    internal bool NotesTypes;
+
+    internal void SetNotes(bool on)
+    {
+        NotesCalls = on;
+        NotesTypes = on && _staleTypeNotesLeft > 0;
+    }
 
     /// <summary>
     /// Compiled code gets a forced way out before every instruction (<see cref="Agent.TakeDeopt"/>), for tests: its engine asked for
@@ -272,7 +286,10 @@ internal sealed partial class FunctionCode
         uint now = seen | (uint)TypeOf(left) | ((uint)TypeOf(right) << 16);
         if (now == seen)
         {
-            _staleTypeNotesLeft--;
+            if (--_staleTypeNotesLeft == 0)
+            {
+                NotesTypes = false;
+            }
         }
         else
         {

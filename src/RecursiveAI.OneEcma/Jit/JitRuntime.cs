@@ -175,7 +175,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static JsValue AddSeen(FunctionCode fc, int pc, Agent ag, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -199,7 +199,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue SubSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -213,7 +213,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue MulSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -227,7 +227,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue DivSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -241,7 +241,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue ModSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -258,7 +258,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue BitAndSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -272,7 +272,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue BitOrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -286,7 +286,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue BitXorSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -300,7 +300,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue ShlSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -314,7 +314,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue ShrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -328,7 +328,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static JsValue UShrSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -469,7 +469,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool LtSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -483,7 +483,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool GtSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -497,7 +497,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool LeSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -511,7 +511,7 @@ internal static partial class Vm
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool GeSlow(FunctionCode fc, int pc, JsValue a, JsValue b)
         {
-            if (fc.NotesCalls)
+            if (fc.NotesTypes)
             {
                 fc.SawTypes(pc, a, b);
             }
@@ -771,7 +771,7 @@ internal static partial class Vm
                 return ta.GetByNumber(k.Num);
             }
 
-            if ((o.Ref is not JsArray || !k.IsNumber) && fc.NotesCalls)
+            if ((o.Ref is not JsArray || !k.IsNumber) && fc.NotesTypes)
             {
                 fc.SawTypes(pc, o, k);
             }
@@ -781,7 +781,7 @@ internal static partial class Vm
 
         internal static void SetElem(FunctionCode fc, int pc, JsValue o, JsValue k, JsValue v)
         {
-            if ((o.Ref is not JsArray || !k.IsNumber) && fc.NotesCalls)
+            if ((o.Ref is not JsArray || !k.IsNumber) && fc.NotesTypes)
             {
                 fc.SawTypes(pc, o, k);
             }
@@ -1101,7 +1101,7 @@ internal static partial class Vm
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
         // Before any compiled form is looked for: an engine with the optimizing tier on needs forms that note their callees.
-        code.NotesCalls = ag.Opt is not null;
+        code.SetNotes(ag.Opt is not null);
         code.DeoptChecks = ag.DeoptEvery > 0;
         if (code.Heat < ag.CompileThreshold)
         {
