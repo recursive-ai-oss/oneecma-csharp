@@ -125,6 +125,41 @@ public class OptimizedRunTests
         Assert.True(backend.CalledThrough, "no call was made through call");
     }
 
+    [Theory]
+    [InlineData(256 << 10)]
+    [InlineData(1 << 20)]
+    [InlineData(16 << 20)]
+    public void ALargeMethodRecursingEndsInARangeError(int stack)
+    {
+        // Enough nodes for the method to ask for more room than a usual frame takes, at every entry.
+        string sum = string.Join(" + ", Enumerable.Range(0, 200).Select(i => "o.p" + (i % 4)));
+        string script = "function f(o, n) { var s = " + sum + "; return n ? f(o, n - 1) + s : s } var o = { p0: 1, p1: 1, p2: 1, p3: 1 }; "
+            + "for (var i = 0; i < 100; i++) f(o, 3); var name; try { f(o, 1e6) } catch (e) { name = e.name } name + f(o, 3)";
+        var backend = new Counting();
+        string? result = null;
+        Exception? failure = null;
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    result = Optimized(backend, e => e.Evaluate(script, cancellationToken: cancel).ToString());
+                }
+                catch (Exception e)
+                {
+                    failure = e;
+                }
+            },
+            stack);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(failure);
+        Assert.Equal("RangeError800", result);
+        Assert.True(backend.Made > 0, "nothing was optimized");
+    }
+
     private static T Optimized<T>(Counting backend, Func<ScriptEngine, T> run, int stress = 0)
     {
         var settings = OptSettings.Forced(backend);

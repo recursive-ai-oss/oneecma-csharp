@@ -268,7 +268,7 @@ internal sealed class Backend : IBackend
             _il.Emit(OpCodes.Ldarg_2);
             if (frame - Agent.FrameMargin > Agent.FreeFrameBytes)
             {
-                _il.Emit(OpCodes.Ldc_I4, frame);
+                _il.Emit(OpCodes.Ldc_I4, Math.Max(frame, Agent.CompiledMargin(code)));
                 Call(nameof(Vm.Jit.OptimizedRoomLarge));
             }
             else if (_graph.MaxInlineDepth > 0)

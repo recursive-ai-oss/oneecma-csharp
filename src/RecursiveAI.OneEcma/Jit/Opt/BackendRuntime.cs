@@ -22,8 +22,25 @@ internal static partial class Vm
         [MethodImpl(Inline)]
         internal static bool OptimizedRoom(Agent ag, ScriptFunction fn) => StackAddress.Current() >= ag.StackStop || ag.FreeHostRoom(fn.Code);
 
-        /// <summary>The same for a method whose native frame is large.</summary>
-        internal static bool OptimizedRoomLarge(Agent ag, ScriptFunction fn, int frame) => ag.HasHostRoom(Math.Max(frame, Agent.CompiledMargin(fn.Code)));
+        /// <summary>
+        /// The same for a method whose native frame may be large, <paramref name="margin"/> being what it needs free. Above StackStop
+        /// there is room for a frame of the usual size and the unchecked levels after it, so what is beyond that size is asked for on
+        /// top. Only nearer the end of the stack is the runtime asked, which costs too much for every call.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool OptimizedRoomLarge(Agent ag, ScriptFunction fn, int margin)
+        {
+            nuint here = StackAddress.Current();
+            return (here >= ag.StackStop && here - ag.StackStop >= (nuint)(margin - Agent.FrameMargin)) || LargeRoomSlow(ag, fn, margin);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool LargeRoomSlow(Agent ag, ScriptFunction fn, int margin)
+        {
+            // Sets StackStop where there is room for it, for the calls after this one.
+            ag.FreeHostRoom(fn.Code);
+            return ag.HasHostRoom(margin);
+        }
 
         // Ways out of optimized code. Not inlined: they are cold, and compiled into the method they would take of what the JIT has for it.
         [MethodImpl(MethodImplOptions.NoInlining)]
