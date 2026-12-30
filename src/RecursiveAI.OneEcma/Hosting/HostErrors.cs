@@ -217,12 +217,6 @@ internal static class HostCalls
 
     internal static JsValue Invoke(HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
-        Agent agent = Agent.Current;
-        if (IsUnlogged(agent, out _))
-        {
-            return Direct(agent, site, new FunctionCall(fn, t, a));
-        }
-
         ExceptionDispatchInfo held;
         try
         {
@@ -258,8 +252,36 @@ internal static class HostCalls
 
     private static JsValue Run(Agent ag, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
-        // Invoke has seen that a log takes this call.
-        Recorder rec = ag.Recorder!;
+        string member = site.Member;
+        if (IsUnlogged(ag, out Recorder? rec))
+        {
+            try
+            {
+                JsValue unrecorded;
+                (long Serial, double Deadline) mark = ag.StopMark;
+                try
+                {
+                    unrecorded = fn(t, a);
+                }
+                catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
+                {
+                    throw ag.Halt(over.Cause, over.LimitMs);
+                }
+
+                // A token the function watched has fired: whatever it returned, script does not see it.
+                if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
+                {
+                    throw ag.Halt(stop.Cause, stop.LimitMs);
+                }
+
+                ValueCodec.Charge(ag, unrecorded);
+                return unrecorded;
+            }
+            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
+            {
+                throw HostErrors.FromException(e, member);
+            }
+        }
 
         // A replay does not run the host's code, so the built-ins it calls are not numbered.
         long calls = ag.NativeCalls;
@@ -289,10 +311,11 @@ internal static class HostCalls
     }
 
     /// <summary>
-    /// A host call that goes into no log (see <see cref="IsUnlogged"/>), in one frame: script reads attributes and indexed properties in
-    /// tight loops, so the layers of a recorded call would cost more than most host code does. It does what a host call must: the stop
-    /// token, the allocation charge, the translation of .NET exceptions and the new throw outside the catch block. The way there is
-    /// nothing to do is kept short; what a failed or stopped call needs is in methods of its own.
+    /// A read that goes into no log (see <see cref="IsUnlogged"/>), in one frame: an attribute or a question to a legacy platform
+    /// handler. Script makes these in tight loops, so the layers of <see cref="Invoke"/> would cost more than most host code does. It
+    /// must keep doing what <see cref="Invoke"/> does for such a call: the stop token, the allocation charge, the translation of .NET
+    /// exceptions and the new throw outside the catch block. The way there is nothing to do is kept short; what a failed or stopped
+    /// call needs is in methods of its own.
     /// </summary>
     internal static JsValue Direct<T>(Agent ag, Site site, T call)
         where T : struct, IHostCall, allows ref struct
@@ -399,15 +422,6 @@ internal static class HostCalls
         {
             return Unwind.Hold(e);
         }
-    }
-
-    private readonly ref struct FunctionCall(HostFunction fn, JsValue thisValue, ReadOnlySpan<JsValue> args) : IHostCall
-    {
-        private readonly HostFunction _fn = fn;
-        private readonly JsValue _this = thisValue;
-        private readonly ReadOnlySpan<JsValue> _args = args;
-
-        public JsValue Run(Agent ag) => _fn(_this, _args);
     }
 
     private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
