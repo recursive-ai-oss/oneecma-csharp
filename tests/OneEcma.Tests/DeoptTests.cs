@@ -24,6 +24,8 @@ public sealed class DeoptTests
         "function ops(a, b) { return [a + b, a - b, a * b, a / b, a % b, a & b, a | b, a ^ b, a << b, a >> b, a >>> b, a < b, a > b, a <= b, a >= b].join(); } var r = []; for (var i = 0; i < 40; i++) r.push(ops(i, 3), ops('' + i, '2'), ops({ valueOf: function () { return i; } }, null)); r.join()",
         "function names(o) { var s = ''; for (var k in o) { s += k; } for (let j in o) s += j; return s; } var r = []; for (var i = 0; i < 60; i++) r.push(names({ a: 1, b: 2 }), names({}), names(null)); r.join()",
         "function forever(n) { return forever(n + 1) + 1; } try { forever(0) } catch (e) { e.stack }",
+        // Reading past the end makes the arguments object; the next call at that depth is left before it has made its own.
+        "function n() { 'use strict'; return arguments.length + '' + arguments[0] } function c(i) { return n(i, 2) + ' ' + n() } var r = []; for (var i = 0; i < 80; i++) r.push(c(i)); r.join()",
     };
 
     [Theory]
