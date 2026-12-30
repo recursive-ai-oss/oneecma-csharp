@@ -249,14 +249,31 @@ internal static class Passes
     /// </summary>
     internal static void SpecializeNumbers(Graph graph)
     {
-        var unboxed = new Dictionary<Node, Node>();
+        var replaced = new Dictionary<Node, Node>();
         foreach (Block block in graph.Blocks)
         {
             for (int i = 0; i < block.Nodes.Count; i++)
             {
                 Node n = block.Nodes[i];
-                if (n.Op != IrOp.Operator || n.Inputs.Count != 2 || n.Inputs[0].Type != TypeSet.Number || n.Inputs[1].Type != TypeSet.Number)
+                if (n.Op != IrOp.Operator || n.Inputs.Count is < 1 or > 2 || n.Inputs.Any(input => input.Type != TypeSet.Number))
                 {
+                    continue;
+                }
+
+                if (n.Inputs.Count == 1)
+                {
+                    // What a loop counter is stepped by. A number is its own numeric value, and a step of it is an addition.
+                    if (n.BytecodeOp == Op.ToNumeric)
+                    {
+                        replaced[n] = n.Inputs[0];
+                    }
+                    else if (n.BytecodeOp is Op.Inc or Op.Dec)
+                    {
+                        Node one = Make(IrOp.Constant, Rep.Tagged);
+                        (one.Value, one.Type) = (JsValue.FromNumber(1), TypeSet.Number);
+                        Box(Make(n.BytecodeOp == Op.Inc ? IrOp.FAdd : IrOp.FSub, Rep.Float64, Unboxed(n.Inputs[0]), Unboxed(one)));
+                    }
+
                     continue;
                 }
 
@@ -271,9 +288,14 @@ internal static class Passes
                 Node b = Unboxed(n.Inputs[1]);
                 Node result = Make(compare ? IrOp.FCompare : arithmetic, compare ? Rep.Bit : Rep.Float64, a, b);
                 result.BytecodeOp = n.BytecodeOp;
-                n.Op = compare ? IrOp.BoxBit : IrOp.Box;
-                n.Inputs.Clear();
-                n.Inputs.Add(result);
+                Box(result);
+
+                void Box(Node value)
+                {
+                    n.Op = value.Rep == Rep.Bit ? IrOp.BoxBit : IrOp.Box;
+                    n.Inputs.Clear();
+                    n.Inputs.Add(value);
+                }
 
                 Node Unboxed(Node value) => value.Op == IrOp.Box ? value.Inputs[0] : Make(IrOp.Unbox, Rep.Float64, value);
 
@@ -286,6 +308,17 @@ internal static class Passes
                 }
             }
         }
+
+        // A branch on a comparison of numbers takes its bit; no boolean value is made to be tested.
+        foreach (Node n in All(graph))
+        {
+            if (n is { Op: IrOp.ToBoolean, Imm: 0 } && n.Inputs[0].Op == IrOp.BoxBit)
+            {
+                replaced[n] = n.Inputs[0].Inputs[0];
+            }
+        }
+
+        Apply(graph, replaced);
     }
 
     // ---- effects ----
