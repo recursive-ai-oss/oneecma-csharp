@@ -1753,8 +1753,8 @@ internal static partial class Vm
                     case Op.NewArray:
                         f.Pc = pc - 1;
                         ag.Alloc(48);
-                        // A is the element count of a literal without spread, else 0.
-                        st[sp++] = JsValue.FromObject(new JsArray(f.Realm.ArrayPrototype, ins.A));
+                        // A is the element count of a literal without spread, else 0; B, if set, names the table of its constants.
+                        st[sp++] = JsValue.FromObject(ins.B == 0 ? new JsArray(f.Realm.ArrayPrototype, ins.A) : ConstantArray(f.Realm, f.Code, ins.B - 1));
                         break;
                     case Op.ArrayPush:
                         f.Pc = pc - 1;

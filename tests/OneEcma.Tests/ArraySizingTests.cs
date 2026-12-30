@@ -17,7 +17,7 @@ public sealed class ArraySizingTests
     {
         var array = (JsArray)Run(source).AsObject!;
         Assert.Equal((uint)length, array.Length);
-        Assert.Equal(length, array.Dense!.Length);
+        Assert.Equal(length, array.Items.Length);
     }
 
     [Theory]

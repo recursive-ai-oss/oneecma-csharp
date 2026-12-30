@@ -70,17 +70,17 @@ internal sealed class LiteralSources
     /// </summary>
     internal static void Close(Realm realm, JsObject iterator, bool done)
     {
-        if (iterator is ArrayIteratorObject { Literal: { Dense: { } dense } array } own && (done || HasNoReturn(realm)))
+        if (iterator is ArrayIteratorObject { Literal: { IsDense: true } array } own && (done || HasNoReturn(realm)))
         {
             LiteralSources pool = realm.LiteralSources ??= new LiteralSources();
             own.Target = own.Literal = null;
             pool._iterator = own;
-            if (dense.Length is > 0 and <= MaxLength)
+            if (array.Items.Length is > 0 and <= MaxLength)
             {
-                Array.Clear(dense);
+                Array.Clear(array.Writable);
                 array.Count = 0;
                 array.Length = 0;
-                pool._arrays[dense.Length - 1] = array;
+                pool._arrays[array.Items.Length - 1] = array;
             }
         }
         else if (!done)

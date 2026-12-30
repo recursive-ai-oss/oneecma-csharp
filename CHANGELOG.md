@@ -57,6 +57,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Array literals of constants (`[2, 4, 45]`) allocate no element store until written, in the default mode.
 - **Array methods read a platform object's elements straight from its indexed getter** (`indexOf`, `forEach`, `for...of` and the
   others over a `NodeList`), where nothing is recorded; `indexOf`, `lastIndexOf`, `forEach`, `map`, `filter`, `some`, `every` and
   `reduce` then ask the getter once for each element and not twice.

@@ -1461,8 +1461,21 @@ internal sealed partial class Compiler
     private bool TakesArgumentsMarker(MemberExpression m) =>
         _f.LazyArguments && !m.IsOptional && m.Object is Identifier { Name: "arguments" } && (m.Computed || m.Property is Identifier { Name: "length" });
 
+    // Set while the next array literal is one that a pattern takes from the realm's pool instead (PatternSource).
+    private bool _pooledLiteral;
+
     private void ArrayLit(ArrayLiteral al)
     {
+        bool pooled = _pooledLiteral;
+        _pooledLiteral = false;
+        // A literal of constants needs no instruction per element: each array reads the same store until it is written to
+        // (JsArray.FromConstants). The traced compile keeps the instructions, which a report's provenance follows.
+        if (_fast && !pooled && Constants(al) is { } constants)
+        {
+            Emit(Op.NewArray, constants.Length, AddTable(constants) + 1);
+            return;
+        }
+
         bool spread = false;
         foreach (Node? el in al.Elements.Iter())
         {
@@ -1491,6 +1504,47 @@ internal sealed partial class Compiler
             }
         }
     }
+
+    /// <summary>The values of a literal all of whose elements are primitive constants, else null.</summary>
+    private static JsValue[]? Constants(ArrayLiteral al)
+    {
+        int count = al.Elements.Count;
+        if (count == 0)
+        {
+            return null;
+        }
+
+        // Look before allocating: most literals that are not constant show it in their first element.
+        foreach (Node? el in al.Elements.Iter())
+        {
+            if (!IsConstant(el))
+            {
+                return null;
+            }
+        }
+
+        var values = new JsValue[count];
+        int i = 0;
+        foreach (Node? el in al.Elements.Iter())
+        {
+            values[i++] = el switch
+            {
+                NumberLiteral n => JsValue.FromNumber(n.Value),
+                StringLiteral s => JsValue.FromString(s.Value),
+                BooleanLiteral b => b.Value ? JsValue.True : JsValue.False,
+                NullLiteral => JsValue.Null,
+                UnaryExpression { Operator: UnaryOp.Minus, Argument: NumberLiteral n } => JsValue.FromNumber(-n.Value),
+                UnaryExpression { Operator: UnaryOp.Not, Argument: NumberLiteral n } => n.Value == 0 || double.IsNaN(n.Value) ? JsValue.True : JsValue.False,
+                _ => default, // void 0
+            };
+        }
+
+        return values;
+    }
+
+    private static bool IsConstant(Node? node) => node is NumberLiteral or StringLiteral or BooleanLiteral or NullLiteral
+        or UnaryExpression { Operator: UnaryOp.Minus or UnaryOp.Not, Argument: NumberLiteral }
+        or UnaryExpression { Operator: UnaryOp.Void, Argument: NumberLiteral };
 
     private static string? StaticKeyName(Node key, bool computed)
     {
