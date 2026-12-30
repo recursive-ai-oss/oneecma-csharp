@@ -202,6 +202,9 @@ public sealed partial class JsInterface
     /// <summary>The realm this interface lives in.</summary>
     public JsRealm Realm { get; }
 
+    // Set when the deferred value's delegate that defined this interface failed, and the realm forgot it.
+    internal bool Withdrawn;
+
     /// <summary>The interface identifier.</summary>
     public string Name => _def.Name;
 
@@ -339,7 +342,8 @@ public sealed partial class JsInterface
     /// it as <paramref name="target"/>'s wrapper. That saves an entry in a weak table for every object, for a host that keeps the wrapper itself
     /// (in a field of <paramref name="target"/>, say).
     /// <para>
-    /// The host then does what the table did. The engine holds no link from the target to the object: <see cref="JsRealm.TryGetWrapper"/> returns
+    /// The host then does what the table did. The engine holds no link from the target to the object: without a resolver
+    /// (<see cref="JsRealm.SetWrapperResolver"/>, which lets the lookups ask the host for it) <see cref="JsRealm.TryGetWrapper"/> returns
     /// false for it, <see cref="JsRealm.GetWrapper"/> runs its factory and <see cref="JsRealm.Wrap"/> knows nothing of it, so wherever the target
     /// goes back to script the host must pass the object it kept. It keeps one object per target and per realm (keyed by <see cref="JsRealm"/>,
     /// which also keeps the engine of a replay apart from the recording one), for as long as script could still see it, since its added properties
@@ -352,7 +356,7 @@ public sealed partial class JsInterface
     /// <returns>The new object.</returns>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="remember"/> is false and the type of <paramref name="target"/> is installed in this realm as an exported .NET type
-    /// (<see cref="JsRealm.Install"/>), so <see cref="JsRealm.Wrap"/> would make a second object for it.
+    /// (<see cref="JsRealm.Install"/>) and the realm has no wrapper resolver, so <see cref="JsRealm.Wrap"/> would make a second object for it.
     /// </exception>
     public JsHostObject NewObject(object target, JsObject? newTarget, bool remember)
     {

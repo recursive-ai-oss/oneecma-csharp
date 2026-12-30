@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host that keeps wrappers itself can have the engine find them.** `JsRealm.SetWrapperResolver` is asked by `Wrap`,
+  `TryGetWrapper` and `GetWrapper`, so that objects made with `remember: false`, which cost no weak table entry, keep their identity
+  there. A wrapper of another object, engine, released realm or (unless the host allows it) realm is refused.
+- `JsRealm.Wrap`, `TryGetWrapper` and `GetWrapper` throw when another thread is inside the engine, as other entry points do.
 - `ScriptEngine.IsScriptRunning`: whether script is on the stack, read without capturing a stack or entering the engine.
 - **A host has its say over `eval` of an object** (`IJsHost.GetCodeForEval`, ECMA-262 HostGetCodeForEval), so that a web page's
   `TrustedScript` is evaluated as its code.
