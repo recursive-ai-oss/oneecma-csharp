@@ -68,6 +68,13 @@ namespace RecursiveAI.OneEcma
             /// </summary>
             internal static JsValue[] FreeDeopt(Agent ag, Act act, Env? env, ThisContext? context, int sp)
             {
+                // Before the function has made its arguments object (ECMA-262 10.2.11) the record may still hold the one of an
+                // earlier call at this depth, which the frame must not get. Only forced ways out stand that early.
+                if (act.Arguments is not null && !Array.Exists(act.Func!.Code.Ops[..act.Pc], i => i.Op == Op.LazyArguments))
+                {
+                    act.Arguments = null;
+                }
+
                 Frame f = FrameOf(act, env, context, act.Pc, sp);
                 ag.Frame = f;
                 ag.Orphan = f;
