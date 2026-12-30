@@ -202,6 +202,9 @@ public sealed partial class JsInterface
     /// <summary>The realm this interface lives in.</summary>
     public JsRealm Realm { get; }
 
+    // Set when the deferred value's delegate that defined this interface failed, and the realm forgot it.
+    internal bool Withdrawn;
+
     /// <summary>The interface identifier.</summary>
     public string Name => _def.Name;
 

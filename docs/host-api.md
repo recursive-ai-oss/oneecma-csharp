@@ -179,12 +179,17 @@ node.Wrapper = nodeInterface.NewObject(node, null, remember: false);
 
 - The resolver is per realm and set once. It is asked first; when it returns null the realm looks at what it remembers itself.
 - For one object it returns the same wrapper for as long as script could see it. A host with several realms keeps one per realm.
-- It only looks up: it runs no script and calls none of the three lookups. It runs on the engine's thread.
+- It only looks up: it runs no script and calls none of the three lookups of its realm, which throw while it runs. `Wrap`,
+  `TryGetWrapper`, `GetWrapper` and `SetWrapperResolver` throw while another thread is inside the engine.
+- The engine does not check that the wrapper's interface suits the object's .NET type; that is the host's to get right.
 - Each answer is checked. A wrapper of another .NET object (a copy that carries its original's field), an object that
   `JsInterface.NewObject` did not make, a wrapper of another engine and a wrapper of another realm are refused with an
   `InvalidOperationException`. To share one object between realms, as same-origin documents do, pass a second argument that says
   which other realms' wrappers this realm may hand out; script of this realm then reaches that realm's object and prototypes.
-- `ReleaseRealm` and `ReleaseWrappers` drop the resolver. The host drops the wrappers it keeps for a released realm, or they keep
+  A wrapper of a released realm is refused even so: the resolver returns null for one.
+- An answer is ignored when the realm is released while the resolver runs, or when the wrapper's interface was taken back
+  because the deferred value's delegate that defined it failed.
+- `ReleaseRealm` and `ReleaseWrappers` drop the resolver (a lookup after `ReleaseWrappers` makes the run not replayable). The host drops the wrappers it keeps for a released realm, or they keep
   the realm alive.
 - A replay does not log its answers: set a resolver on the replay's realms too if host functions run again there.
 

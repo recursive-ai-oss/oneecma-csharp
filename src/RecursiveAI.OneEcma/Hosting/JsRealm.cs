@@ -921,7 +921,7 @@ public sealed partial class JsRealm
     /// <see cref="SetWrapperResolver"/>.
     /// </summary>
     /// <param name="target">The .NET object; <see langword="null"/> gives <c>null</c>.</param>
-    /// <exception cref="InvalidOperationException">The object's class (or a base class or interface of it) was not installed in this realm.</exception>
+    /// <exception cref="InvalidOperationException">The object's class (or a base class or interface of it) was not installed in this realm, the engine is in use on another thread, or the wrapper resolver broke its contract.</exception>
     public JsValue Wrap(object? target)
     {
         if (target is null)
@@ -929,6 +929,7 @@ public sealed partial class JsRealm
             return JsValue.Null;
         }
 
+        Engine.CheckThread();
         if (TryFindWrapper(target, out JsHostObject? existing))
         {
             return JsValue.FromObject(existing);
