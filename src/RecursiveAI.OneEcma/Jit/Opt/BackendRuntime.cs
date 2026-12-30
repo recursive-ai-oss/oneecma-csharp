@@ -8,14 +8,6 @@ internal static partial class Vm
 {
     internal static partial class Jit
     {
-        /// <summary>A slot of an object whose shape was tested; the array access is bounds-checked as any other.</summary>
-        [MethodImpl(Inline)]
-        internal static ref JsValue SlotOf(JsObject o, int slot) => ref o.Slots[slot];
-
-        /// <summary>A slot of an environment's array, by reference; bounds-checked as any other.</summary>
-        [MethodImpl(Inline)]
-        internal static ref JsValue ElementOf(JsValue[] slots, int slot) => ref slots[slot];
-
         [MethodImpl(Inline)]
         internal static JsValue OfObject(ScriptFunction fn) => JsValue.FromObject(fn);
 

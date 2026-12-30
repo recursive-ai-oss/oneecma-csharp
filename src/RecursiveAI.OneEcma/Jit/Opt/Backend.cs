@@ -130,7 +130,7 @@ internal sealed class Backend : IBackend
         private static readonly FieldInfo EnvParent = typeof(Env).GetField("Parent", Members)!;
         private static readonly FieldInfo ObjectShape = typeof(JsObject).GetField("Shape", Members)!;
         private static readonly MethodInfo AlarmRung = typeof(Alarm).GetProperty("Rung", Members)!.GetMethod!;
-        private static readonly MethodInfo SlowWrite = typeof(JsObject).GetProperty("SlowWrite", Members)!.GetMethod!;
+        private static readonly FieldInfo Writes = typeof(JsObject).GetField("_writes", Members)!;
         private static readonly MethodInfo Alloc = typeof(Agent).GetMethod("Alloc", Members)!;
         private static readonly FieldInfo EnvSlots = typeof(Env).GetField("Slots", Members)!;
         private static readonly FieldInfo ValueRef = typeof(JsValue).GetField("Ref", Members)!;
@@ -138,7 +138,6 @@ internal sealed class Backend : IBackend
         private static readonly FieldInfo ExitMarker = typeof(Vm.Jit).GetField("ExitMarker", Members)!;
         private static readonly MethodInfo BitsOfDouble = typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits))!;
         private static readonly MethodInfo ToBooleanOf = typeof(Ops).GetMethod("ToBoolean", Members, [typeof(JsValue)])!;
-        private static readonly MethodInfo CopyValue = typeof(JsValue).GetMethod("Copy", Members)!;
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MethodInfo> Helpers = new();
 
@@ -833,8 +832,7 @@ internal sealed class Backend : IBackend
         {
             Push(env, Rep.Env);
             _il.Emit(OpCodes.Ldfld, EnvSlots);
-            _il.Emit(OpCodes.Ldc_I4, slot);
-            Call(nameof(Vm.Jit.ElementOf));
+            Lowering.Element(_il, slot);
         }
 
         private void Convert(Rep from, Rep to)
@@ -1120,8 +1118,7 @@ internal sealed class Backend : IBackend
                     break;
                 case IrOp.StoreSlot:
                     SlotOfEnv(node.Inputs[0], node.Imm);
-                    Push(node.Inputs[1], Rep.Tagged);
-                    _il.Emit(OpCodes.Call, CopyValue);
+                    _low.Store(Held(node.Inputs[1]));
                     break;
 
                 case IrOp.PushScope:
@@ -1351,8 +1348,7 @@ internal sealed class Backend : IBackend
                     {
                         Var obj = ObjectIn(node.Inputs[0]);
                         _low.SlotReference(obj, node.Imm);
-                        Push(node.Inputs[1], Rep.Tagged);
-                        _il.Emit(OpCodes.Call, CopyValue);
+                        _low.Store(Held(node.Inputs[1]));
                         break;
                     }
 
@@ -1871,7 +1867,9 @@ internal sealed class Backend : IBackend
             if (node.Imm == 1)
             {
                 _il.Emit(OpCodes.Ldloc, obj);
-                _il.Emit(OpCodes.Callvirt, SlowWrite);
+                _il.Emit(OpCodes.Ldfld, Writes);
+                _il.Emit(OpCodes.Ldc_I4, JsObject.SlowWriteBits);
+                _il.Emit(OpCodes.And);
                 _il.Emit(OpCodes.Brtrue, bail);
             }
 
