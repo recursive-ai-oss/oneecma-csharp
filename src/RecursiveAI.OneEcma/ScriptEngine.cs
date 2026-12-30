@@ -244,7 +244,7 @@ public sealed partial class ScriptEngine
             {
                 _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold : DefaultCompileThreshold;
                 _agent.CompileInBackground = DefaultCompileInBackground && options?.CompileThreshold is not > 0;
-                _agent.Opt = RecursiveAI.OneEcma.Jit.Opt.OptSettings.ForThisThread;
+                _agent.Opt = RecursiveAI.OneEcma.Jit.Opt.OptSettings.ForNewEngine();
                 _agent.HotThreshold = options?.HotThreshold is > 0 and int hot ? hot
                     : DefaultHotThreshold > 0 ? DefaultHotThreshold
                     : (int)Math.Min(int.MaxValue, (long)HotFactor * _agent.CompileThreshold);

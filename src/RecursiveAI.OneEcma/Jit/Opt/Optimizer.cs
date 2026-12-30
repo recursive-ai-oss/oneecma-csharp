@@ -73,6 +73,17 @@ internal sealed class OptSettings
     [ThreadStatic]
     internal static OptSettings? ForThisThread;
 
+    /// <summary>
+    /// The <see cref="AppContext"/> switch with which an application turns the tier on, for measuring it, with the settings' defaults:
+    /// set in the application's runtime configuration or by <see cref="AppContext.SetSwitch"/> before its engines are made. Off when
+    /// absent.
+    /// </summary>
+    internal const string Switch = "RecursiveAI.OneEcma.OptimizingTier";
+
+    /// <summary>The settings of an engine being made on this thread; null: without the tier.</summary>
+    internal static OptSettings? ForNewEngine() =>
+        ForThisThread ?? (AppContext.TryGetSwitch(Switch, out bool on) && on ? new OptSettings { Backend = new Backend() } : null);
+
     /// <summary>A forced run: every function that can be is optimized as early as it can be.</summary>
     internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, MaxInlineDepth = 3, InlineLeaves = true, LoopsOnly = false, Backend = backend };
 }
