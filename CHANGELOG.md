@@ -55,6 +55,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Reads of an object's own getter, and reads at sites that see many object layouts, are faster.** Exports defined with
+  `Object.defineProperty` and missing or inherited properties of many differently built objects are answered from the site's cache.
 - Less allocation: assigning a property to a function no longer makes its `prototype` object, and `Array.prototype.concat` and the other methods that create an array through ArraySpeciesCreate allocate less when `Array` is unchanged.
 - **Faster calls of compiled functions that iterate, spread, take rest parameters or use regular expression or template literals,
   `instanceof` or `typeof` of a global:** they now run without a heap frame.

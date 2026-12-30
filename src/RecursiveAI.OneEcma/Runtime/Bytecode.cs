@@ -734,7 +734,7 @@ internal sealed class ChainHit
     internal bool IsAccessor;
 
     /// <summary>
-    /// An accessor the receiver has itself (a host object's attribute): <see cref="Slot"/> is read from the receiver, for reads only. The
+    /// An accessor the receiver has itself: <see cref="Slot"/> is read from the receiver, for reads only. The
     /// receiver's shape alone says it is there, so keys added elsewhere in a dictionary shape do not matter.
     /// </summary>
     internal bool Own;
@@ -775,6 +775,53 @@ internal sealed class ChainHit
 
             last = p;
             p = s.Proto;
+        }
+
+        if (Found)
+        {
+            holder = last;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the walk recorded here past one receiver holds past another, whose shape is <paramref name="receiver"/> and which the
+    /// caller has found to lack the key. Prototypes with equal shapes need not be the same object, so each one walked is asked again
+    /// whether its shape lists all it has, and <paramref name="holder"/> is the one reached from this receiver.
+    /// </summary>
+    internal bool ValidPast(Shape receiver, string name, out JsObject? holder)
+    {
+        holder = null;
+        if (Own || NextId != 0)
+        {
+            return false;
+        }
+
+        long[] ids = ShapeIds;
+        int[] versions = Versions;
+        JsObject? p = receiver.Proto, last = null;
+        for (int i = 0; i < ids.Length; i++)
+        {
+            if (p is null || p.OverridesGet || !(p.IsPlainStorage || (p is JsArray && name != "length")))
+            {
+                return false;
+            }
+
+            Shape s = p.Shape;
+            if (s.Id != ids[i] || s.Version != versions[i])
+            {
+                return false;
+            }
+
+            last = p;
+            p = s.Proto;
+        }
+
+        // The key was on no prototype only if the chain still ends where it did.
+        if (!Found && p is not null)
+        {
+            return false;
         }
 
         if (Found)

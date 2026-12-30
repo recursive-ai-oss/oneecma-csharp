@@ -934,9 +934,23 @@ internal static partial class Vm
     private static ChainHit? TryCacheChainHit(JsObject obj, PropertyKey key, string name, PropCache c, out JsObject? holder)
     {
         holder = null;
-        // A site that keeps meeting new shapes pays for the walk only so many times.
-        if (c.ChainFills >= MaxChainFills || (name.Length > 0 && name[0] is >= '0' and <= '9'))
+        if (name.Length > 0 && name[0] is >= '0' and <= '9')
         {
+            return null;
+        }
+
+        // A site that keeps meeting new shapes pays for the walk only so many times. After that, the walks it has recorded still
+        // answer for any receiver that lacks the key and has the same prototypes.
+        if (c.ChainFills >= MaxChainFills)
+        {
+            for (ChainHit? past = c.Chain; past is not null; past = past.Older)
+            {
+                if (past.ValidPast(obj.Shape, name, out holder))
+                {
+                    return past;
+                }
+            }
+
             return null;
         }
 
@@ -1115,9 +1129,11 @@ internal static partial class Vm
                     return obj.Slots[slot];
                 }
 
-                if (obj is JsHostObject)
+                // An object's own getter, such as a module's exports defined with Object.defineProperty, or a Window's attributes and
+                // unforgeable members. The slot is already found, so no second lookup. A lazy object may keep a placeholder in the
+                // slot, and only its own [[Get]] makes the property.
+                if (obj is JsHostObject || (obj.IsPlainStorage && !obj.Lazy))
                 {
-                    // A Window's attributes and unforgeable members: the slot is already found, so no second lookup.
                     RememberOwnAccessor(c, obj.Shape, slot);
                     return CallGetter(obj, slot, receiver);
                 }

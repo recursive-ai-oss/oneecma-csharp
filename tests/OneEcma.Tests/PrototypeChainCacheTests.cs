@@ -102,4 +102,37 @@ public class PrototypeChainCacheTests
         Assert.Equal("1,2", Eval("var P = { get k() { return this.v; } }; function read(o) { return o.k; } var a = Object.create(P); a.v = 1; var b = Object.create(P); b.v = 2; var r = []; for (var i = 0; i < 4; i++) read(a); r.push(read(a)); r.push(read(b)); r.join()"));
         Assert.Equal("boom", Eval("var P = { get k() { throw new Error('boom'); } }; function read(o) { return o.k; } var a = Object.create(P); var m; for (var i = 0; i < 4; i++) { try { read(a); } catch (e) { m = e.message; } } m"));
     }
+
+    // A site that has met more receiver shapes than it records walks for reuses a walk for any receiver that lacks the key and has
+    // the same prototypes. Each case uses up one site, changes something, and reads again through receivers with new shapes.
+    private const string Many =
+        "var out = []; function read(o) { return o.k; } var A = { k: 'A' }; var B = Object.create(A); var n = 0;\n" +
+        "function make(proto) { var o = Object.create(proto); o['s' + n++] = 1; return o; }\n" +
+        "function warm(proto) { var seen = new Set(); for (var i = 0; i < 40; i++) seen.add(String(read(make(proto)))); out.push([...seen].join('|')); }\n";
+
+    [Theory]
+    [InlineData("warm(B); A.k = 'A2'; warm(B); out.join()", "A,A2")]
+    [InlineData("warm(B); B.k = 'B'; warm(B); delete B.k; warm(B); out.join()", "A,B,A")]
+    [InlineData("warm(B); delete A.k; warm(B); Object.prototype.k = 'root'; warm(B); delete Object.prototype.k; out.join()", "A,undefined,root")]
+    [InlineData("warm(B); Object.setPrototypeOf(B, { k: 'X' }); warm(B); Object.setPrototypeOf(B, null); warm(B); out.join()", "A,X,undefined")]
+    [InlineData("warm(B); var o = make(B); o.k = 'own'; out.push(read(o)); Object.defineProperty(o = make(B), 'k', { get() { return 'g'; } }); out.push(read(o)); out.join()", "A,own,g")]
+    [InlineData("Object.defineProperty(A, 'k', { get() { return this.tag || 'none'; }, configurable: true }); warm(B); var o = make(B); o.tag = 'recv'; out.push(read(o)); out.join()", "none,recv")]
+    // Another prototype with the same shape holds another value, or is the same shape on an exotic object.
+    [InlineData("var P = { k: 'P' }, Q = { k: 'Q' }; warm(P); warm(Q); warm(P); out.join()", "P,Q,P")]
+    [InlineData("var P = Object.create(Array.prototype); P.x = 1; var R = []; Object.setPrototypeOf(R, Array.prototype); warm(P); warm(R); out.join()", "undefined,undefined")]
+    [InlineData("var P = Object.create(String.prototype); warm(P); var S = new String('abc'); S.k = 's'; warm(S); warm(P); out.join()", "undefined,s,undefined")]
+    [InlineData("warm(B); var p = new Proxy(A, { get() { return 'trap'; } }); warm(Object.create(p)); warm(B); out.join()", "A,trap,A")]
+    public void AUsedUpSiteStillSeesChanges(string body, string expected) => Assert.Equal(expected, Eval(Many + body));
+
+    [Theory]
+    // An object's own getter is remembered too; a redefinition, a removal or another object must be seen.
+    [InlineData("warm(o); Object.defineProperty(o, 'k', { get() { return 'g2'; } }); warm(o); out.join()", "g1,g2")]
+    [InlineData("warm(o); Object.defineProperty(o, 'k', { value: 'data' }); warm(o); out.join()", "g1,data")]
+    [InlineData("warm(o); delete o.k; warm(o); out.join()", "g1,A")]
+    [InlineData("warm(o); Object.defineProperty(o, 'k', { get: undefined }); warm(o); out.join()", "g1,undefined")]
+    [InlineData("warm(o); var p = Object.create(A, { k: { get() { return 'other'; } } }); warm(p); warm(o); out.join()", "g1,other,g1")]
+    [InlineData("var c = Object.create(o); warm(o); warm(c); out.join()", "g1,g1")]
+    [InlineData("for (var i = 0; i < 200; i++) o['p' + i] = i; warm(o); Object.defineProperty(o, 'k', { get() { return 'g2'; } }); warm(o); o.q = 1; delete o.k; warm(o); out.join()", "g1,g2,A")]
+    public void OwnGettersAreTracked(string body, string expected) =>
+        Assert.Equal(expected, Eval(Prelude.Replace("var o = Object.create(C);", "var o = Object.create(C, { k: { get() { return 'g1'; }, configurable: true } });", StringComparison.Ordinal) + body));
 }
