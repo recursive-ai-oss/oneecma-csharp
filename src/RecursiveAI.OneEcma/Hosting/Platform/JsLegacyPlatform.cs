@@ -532,13 +532,27 @@ internal sealed class JsLegacyHostObject : JsHostObject
             return base.Get(key, receiver);
         }
 
+        // A remembered member says that the object has no property of its own by that name and that a prototype has one, which
+        // hides a named property of that name (3.9.7) unless the interface overrides built-ins. So the answer is the one the walk
+        // below would give, made without it. The walk of the visibility algorithm is charged per prototype it passes; so is this.
+        MemberCache cache = iface.Members;
+        if (!_override && cache.Find(this, name) is { Holder: not null } hit)
+        {
+            Agent? agent = Agent.CurrentOrNull;
+            for (int link = 1; link < hit.Chain.Length; link++)
+            {
+                Step(agent);
+            }
+
+            return Read(hit, receiver);
+        }
+
         if (TryGetOwn(key, receiver, out JsValue value))
         {
             return value;
         }
 
-        MemberCache cache = iface.Members;
-        return (cache.Find(this, name) ?? cache.TryFill(this, iface, name, key)) is { } member ? Read(member, receiver) : proto.Get(key, receiver);
+        return (cache.Find(this, name) is { Holder: not null } remembered ? remembered : cache.TryFill(this, iface, name, key)) is { } member ? Read(member, receiver) : proto.Get(key, receiver);
     }
 
     internal override bool Set(PropertyKey key, JsValue value, JsValue receiver)
