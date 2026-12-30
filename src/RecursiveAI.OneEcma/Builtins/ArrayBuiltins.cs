@@ -1176,9 +1176,10 @@ internal static class ArrayProto
 
     /// <summary>
     /// Makes room in <paramref name="into"/> for <paramref name="needed"/> elements and, so as not to grow again at once, for what the
-    /// items after <paramref name="i"/> will probably add. That is a guess from the outside of each item, at most
-    /// <see cref="ConcatGuess"/> elements apiece: reading it runs nothing a script can see (23.1.3.2 step 5 is still taken item by
-    /// item), and a wrong guess costs only unused room.
+    /// items after <paramref name="i"/> will probably add. That is a guess from the outside of each item: the length of an array of at
+    /// most <see cref="ConcatGuess"/> elements, one for anything that is not an array, nothing for a longer array, whose own turn makes
+    /// the room. Reading it runs nothing a script can see (23.1.3.2 step 5 is still taken item by item), and a wrong guess costs only
+    /// unused room.
     /// </summary>
     private static void ReserveForConcat(JsArray into, long needed, ReadOnlySpan<JsValue> a, int i)
     {
@@ -1195,7 +1196,7 @@ internal static class ArrayProto
 
         for (int j = i + 1; j < a.Length; j++)
         {
-            needed += a[j].Ref is JsArray next ? Math.Min(next.Count, ConcatGuess) : 1;
+            needed += a[j].Ref is not JsArray next ? 1 : next.Count <= ConcatGuess ? next.Count : 0;
         }
 
         Alg.Reserve(into, needed);

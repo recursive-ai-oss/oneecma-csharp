@@ -31,5 +31,15 @@ public sealed class ConcatSizingTests
     [InlineData("var r = [1, 2, 3].map(x => x); Object.getPrototypeOf(r) === Array.prototype && r.length === 3 ? 'ok' : 'no'", "ok")]
     public void BehaviourIsUnchanged(string source, string expected) => Assert.Equal(expected, Run(source).AsString);
 
+    /// <summary>The shorter way depends on finding the getter that was installed, so it has to be findable once read.</summary>
+    [Fact]
+    public void TheSpeciesGetterIsRecognised()
+    {
+        var array = (JsObject)Run("[1].concat([2]); Array").AsObject!;
+        int slot = array.Shape.Lookup(new PropertyKey(WellKnown.Species), out _);
+        var getter = Assert.IsType<NativeFunction>(Assert.IsType<AccessorPair>(array.Slots[slot].Ref).Getter);
+        Assert.Same(Builtins.ArraySpecies, getter.Fn);
+    }
+
     private static JsValue Run(string source) => new ScriptEngine().Evaluate(source, cancellationToken: TestContext.Current.CancellationToken);
 }
