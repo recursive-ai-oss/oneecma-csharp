@@ -1,0 +1,293 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+
+namespace RecursiveAI.OneEcma.Tests;
+
+/// <summary><c>JsRealm.SetWrapperResolver</c>: wrappers the host keeps itself, found by the engine's lookups.</summary>
+[Collection(nameof(ManagedMemorySensitive))] // other tests running beside them disturb the collection timings
+public sealed class WrapperResolverTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly JsBrand NodeBrand = new("Node");
+
+    private class Node
+    {
+        public Dictionary<JsRealm, JsHostObject> Wrappers { get; } = [];
+
+        public Node Copy() => (Node)MemberwiseClone();
+    }
+
+    private sealed class HeldNode : Node, IJsWrapperHolder
+    {
+        private JsWrapperSlot _slot;
+
+        ref JsWrapperSlot IJsWrapperHolder.WrapperSlot => ref _slot;
+    }
+
+    private static readonly JsHostType NodeType = new(typeof(Node), "Exported", r => r.NewObject());
+
+    private static JsInterface Define(JsRealm realm) => realm.DefineInterface(new JsInterfaceDefinition("Node", NodeBrand));
+
+    private static Func<object, JsHostObject?> Kept(JsRealm realm) =>
+        target => target is Node node && node.Wrappers.TryGetValue(realm, out JsHostObject? wrapper) ? wrapper : null;
+
+    private static JsHostObject Make(JsInterface iface, Node node) => node.Wrappers[iface.Realm] = iface.NewObject(node, null, remember: false);
+
+    private static void AssertRefused(string what, JsRealm realm, object target)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => realm.TryGetWrapper(target, out _));
+        Assert.Contains(what, error.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => realm.Wrap(target));
+        Assert.Throws<InvalidOperationException>(() => realm.GetWrapper(target, () => throw new UnreachableException()));
+    }
+
+    private static bool Collected(params WeakReference[] made)
+    {
+        for (int i = 0; i < 8 && made.Any(m => m.IsAlive); i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        return made.All(m => !m.IsAlive);
+    }
+
+    [Fact]
+    public void EveryLookupFindsTheHostsWrapperAndTheRealmHasNoEntry()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        realm.SetWrapperResolver(Kept(realm));
+        JsInterface iface = Define(realm);
+        var node = new Node();
+        JsHostObject made = Make(iface, node);
+
+        Assert.True(realm.TryGetWrapper(node, out JsHostObject? found));
+        Assert.Same(made, found);
+        Assert.Same(made, realm.Wrap(node).AsObject);
+        Assert.Same(made, realm.GetWrapper(node, () => throw new UnreachableException()));
+        Assert.False(realm.TryFindRemembered(node, out _));
+    }
+
+    [Fact]
+    public void GetWrapperMakesOneOnceAndWrapOfAnExportedTypeFindsIt()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        realm.SetWrapperResolver(Kept(realm));
+        realm.Install(NodeType);
+        JsInterface iface = Define(realm);
+        var node = new Node();
+
+        JsHostObject made = realm.GetWrapper(node, () => Make(iface, node));
+
+        Assert.Same(made, realm.GetWrapper(node, () => throw new UnreachableException()));
+        realm.DefineData(realm.Global, "a", realm.Wrap(node));
+        realm.DefineData(realm.Global, "b", JsValue.FromObject(made));
+        engine.Evaluate("a.expando = 1", "page.js", Ct);
+        Assert.Equal("true,1", engine.Evaluate("[a === b, b.expando].join()", "page.js", Ct).ToString());
+        Assert.False(realm.TryFindRemembered(node, out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhatTheHostDoesNotKeepIsRememberedAsBefore(bool holder)
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        realm.SetWrapperResolver(Kept(realm));
+        realm.Install(NodeType);
+        Node node = holder ? new HeldNode() : new Node();
+
+        JsObject first = realm.Wrap(node).AsObject!;
+
+        Assert.Same(first, realm.Wrap(node).AsObject);
+        Assert.True(realm.TryFindRemembered(node, out _));
+    }
+
+    [Fact]
+    public void AnUnrememberedObjectMadeBeforeTheResolverDoesNotStopAnInstall()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        JsInterface iface = Define(realm);
+        var node = new Node();
+        JsHostObject made = Make(iface, node);
+        Assert.False(realm.TryGetWrapper(node, out _));
+        Assert.Throws<InvalidOperationException>(() => realm.Install(NodeType));
+
+        realm.SetWrapperResolver(Kept(realm));
+        realm.Install(NodeType);
+
+        Assert.Same(made, realm.Wrap(node).AsObject);
+    }
+
+    [Fact]
+    public void TheResolverIsSetOnce()
+    {
+        var engine = new ScriptEngine();
+        engine.MainRealm.SetWrapperResolver(_ => null);
+        Assert.Throws<InvalidOperationException>(() => engine.MainRealm.SetWrapperResolver(_ => null));
+        engine.ReleaseWrappers();
+        Assert.Throws<InvalidOperationException>(() => engine.MainRealm.SetWrapperResolver(_ => null));
+    }
+
+    [Fact]
+    public void AWrapperOfAnotherObjectIsRefused()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        JsInterface iface = Define(realm);
+        var node = new Node();
+        JsHostObject made = Make(iface, node);
+        Node copy = node.Copy();
+        realm.SetWrapperResolver(_ => made);
+
+        AssertRefused("another .NET object", realm, copy);
+        Assert.Same(made, realm.Wrap(node).AsObject);
+    }
+
+    [Fact]
+    public void AnObjectThatNoInterfaceMadeIsRefused()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        var node = new Node();
+        JsHostObject plain = engine.CreateRealm().NewHostObject(node, realm.NewObject());
+        realm.SetWrapperResolver(_ => plain);
+
+        AssertRefused("did not make", realm, node);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public void AWrapperOfAnotherRealmIsRefusedUnlessTheHostShares(bool? shares)
+    {
+        var engine = new ScriptEngine();
+        JsRealm main = engine.MainRealm;
+        JsRealm other = engine.CreateRealm();
+        var node = new Node();
+        JsHostObject theirs = Make(Define(other), node);
+        main.SetWrapperResolver(_ => theirs, shares is null ? null : _ => shares.Value);
+
+        AssertRefused("another realm", main, node);
+    }
+
+    [Fact]
+    public void ASharedRealmsWrapperIsHandedOutForThatRealmOnly()
+    {
+        var engine = new ScriptEngine();
+        JsRealm main = engine.MainRealm;
+        JsRealm shared = engine.CreateRealm();
+        JsRealm stranger = engine.CreateRealm();
+        var node = new Node();
+        var foreign = new Node();
+        JsHostObject theirs = Make(Define(shared), node);
+        JsHostObject strangers = Make(Define(stranger), foreign);
+        main.SetWrapperResolver(t => ((Node)t).Wrappers.Values.Single(), realm => ReferenceEquals(realm, shared));
+
+        Assert.Same(theirs, main.Wrap(node).AsObject);
+        AssertRefused("another realm", main, foreign);
+        Assert.NotNull(strangers);
+    }
+
+    [Fact]
+    public void AWrapperOfAnotherEngineIsRefusedWhateverTheHostSays()
+    {
+        var engine = new ScriptEngine();
+        var node = new Node();
+        JsHostObject theirs = Make(Define(new ScriptEngine().MainRealm), node);
+        engine.MainRealm.SetWrapperResolver(_ => theirs, _ => true);
+
+        AssertRefused("another engine", engine.MainRealm, node);
+    }
+
+    [Fact]
+    public void AnExceptionOfTheResolverPassesToTheCaller()
+    {
+        var engine = new ScriptEngine();
+        engine.MainRealm.SetWrapperResolver(_ => throw new FormatException("mine"));
+
+        Assert.Throws<FormatException>(() => engine.MainRealm.TryGetWrapper(new Node(), out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AReleaseStopsTheAsking(bool wrappers)
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.CreateRealm();
+        var node = new Node();
+        Make(Define(realm), node);
+        int asked = 0;
+        realm.SetWrapperResolver(t =>
+        {
+            asked++;
+            return Kept(realm)(t);
+        });
+        Assert.True(realm.TryGetWrapper(node, out _));
+
+        if (wrappers)
+        {
+            engine.ReleaseWrappers();
+        }
+        else
+        {
+            engine.ReleaseRealm(realm);
+        }
+
+        Assert.False(realm.TryGetWrapper(node, out _));
+        Assert.Equal(1, asked);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Target, WeakReference Wrapper) WrapAndDropTheObject(JsRealm realm, JsInterface iface)
+    {
+        var node = new Node();
+        JsHostObject made = Make(iface, node);
+        Assert.Same(made, realm.Wrap(node).AsObject);
+        return (new WeakReference(node), new WeakReference(made));
+    }
+
+    [Fact]
+    public void TheEngineHoldsNothingOfAResolvedObject()
+    {
+        var engine = new ScriptEngine();
+        JsRealm realm = engine.MainRealm;
+        realm.SetWrapperResolver(Kept(realm));
+        (WeakReference target, WeakReference wrapper) = WrapAndDropTheObject(realm, Define(realm));
+
+        Assert.True(Collected(target, wrapper));
+        GC.KeepAlive(engine);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference WrapInAFrameAndRelease(ScriptEngine engine, Node node)
+    {
+        JsRealm frame = engine.CreateRealm();
+        frame.SetWrapperResolver(Kept(frame));
+        Make(Define(frame), node);
+        frame.DefineData(frame.Global, "target", frame.Wrap(node));
+        frame.Evaluate("target.expando = 1", "f.js", Ct);
+        var global = new WeakReference(frame.Global);
+        engine.ReleaseRealm(frame);
+        node.Wrappers.Remove(frame);
+        return global;
+    }
+
+    [Fact]
+    public void AReleasedRealmWithAResolverIsLetGo()
+    {
+        var engine = new ScriptEngine();
+        var node = new Node();
+
+        Assert.True(Collected(WrapInAFrameAndRelease(engine, node)));
+        GC.KeepAlive(engine);
+        GC.KeepAlive(node);
+    }
+}

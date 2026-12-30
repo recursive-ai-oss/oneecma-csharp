@@ -156,6 +156,7 @@ public sealed partial class JsRealm
     /// <summary>Drops the table of wrappers. The wrappers themselves stay as they are.</summary>
     internal void ForgetWrappers()
     {
+        ForgetResolver();
         _holdings?.DropAll();
         _holdings = null;
         if (_wrapperTable is not null)
@@ -916,7 +917,8 @@ public sealed partial class JsRealm
     /// <summary>
     /// Returns the script object for a .NET object whose class was installed with <see cref="Install"/>: the same object every time
     /// for the same target, with the members the class exports. After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or
-    /// <see cref="ScriptEngine.ReleaseWrappers"/>, every call makes a new object.
+    /// <see cref="ScriptEngine.ReleaseWrappers"/>, every call makes a new object. A wrapper the host keeps is returned through
+    /// <see cref="SetWrapperResolver"/>.
     /// </summary>
     /// <param name="target">The .NET object; <see langword="null"/> gives <c>null</c>.</param>
     /// <exception cref="InvalidOperationException">The object's class (or a base class or interface of it) was not installed in this realm.</exception>
@@ -964,7 +966,7 @@ public sealed partial class JsRealm
     /// <returns>The prototype object of the type's instances (the constructor object for a static class).</returns>
     /// <exception cref="InvalidOperationException">
     /// A platform object for a target of this type was made in this realm with <c>remember: false</c>
-    /// (<see cref="JsInterface.NewObject(object, JsObject?, bool)"/>).
+    /// (<see cref="JsInterface.NewObject(object, JsObject?, bool)"/>) and the realm has no <see cref="SetWrapperResolver">resolver</see>.
     /// </exception>
     public JsObject Install(JsHostType type)
     {

@@ -158,6 +158,36 @@ of types you cannot change (framework and third-party types passed to `NewHostOb
 Without copies, wrappers, their identity per realm, `ReleaseRealm`, `ReleaseWrappers` and what keeps an engine in memory are the same
 with and without the interface. One object may be shared by engines on several threads.
 
+### Wrappers the host keeps
+
+An entry in the weak table costs more than the wrapper it finds, mostly in collection time. A host that makes many short-lived
+wrappers (the nodes of a document) can keep each on its own object, tell the realm not to remember it, and register a resolver so that
+`Wrap`, `TryGetWrapper` and `GetWrapper` still find it:
+
+```csharp
+sealed class Node
+{
+    public JsHostObject? Wrapper;
+}
+
+realm.SetWrapperResolver(target =>
+    target is Node node && node.Wrapper is { } kept && ReferenceEquals(kept.Target, node) ? kept : null);
+
+var node = new Node();
+node.Wrapper = nodeInterface.NewObject(node, null, remember: false);
+```
+
+- The resolver is per realm and set once. It is asked first; when it returns null the realm looks at what it remembers itself.
+- For one object it returns the same wrapper for as long as script could see it. A host with several realms keeps one per realm.
+- It only looks up: it runs no script and calls none of the three lookups. It runs on the engine's thread.
+- Each answer is checked. A wrapper of another .NET object (a copy that carries its original's field), an object that
+  `JsInterface.NewObject` did not make, a wrapper of another engine and a wrapper of another realm are refused with an
+  `InvalidOperationException`. To share one object between realms, as same-origin documents do, pass a second argument that says
+  which other realms' wrappers this realm may hand out; script of this realm then reaches that realm's object and prototypes.
+- `ReleaseRealm` and `ReleaseWrappers` drop the resolver. The host drops the wrappers it keeps for a released realm, or they keep
+  the realm alive.
+- A replay does not log its answers: set a resolver on the replay's realms too if host functions run again there.
+
 ## When the time zone or locale changes
 
 The engine reads `IJsHost.TimeZoneId` and `IJsHost.DefaultLocale` when script first needs them and keeps the answers, so

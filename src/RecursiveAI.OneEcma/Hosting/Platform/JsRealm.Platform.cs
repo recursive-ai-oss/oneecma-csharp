@@ -133,7 +133,7 @@ public sealed partial class JsRealm
     // A method of its own: a lambda in Remember would allocate its closure for every wrapper, journal or not.
     private void Journal(List<Action> journal, object target)
     {
-        TryFindWrapper(target, out JsHostObject? before);
+        TryFindRemembered(target, out JsHostObject? before);
         journal.Add(() => Restore(target, before));
     }
 
@@ -162,8 +162,9 @@ public sealed partial class JsRealm
 
     internal void NoteUnremembered(Type type)
     {
+        // With a resolver, Wrap asks the host for the object it kept, so it may serve such a type.
         // Hosts make many objects of one type in a row; that costs one comparison.
-        if (type == _lastUnremembered)
+        if (_hasResolver || type == _lastUnremembered)
         {
             return;
         }
@@ -186,7 +187,7 @@ public sealed partial class JsRealm
     /// <summary>The other order: refuses to install a type that would make <see cref="Wrap"/> serve targets wrapped without being remembered.</summary>
     private void RequireNoneUnremembered(Type installing)
     {
-        if (_unrememberedTypes is { } types)
+        if (!_hasResolver && _unrememberedTypes is { } types)
         {
             foreach (Type type in types)
             {
@@ -200,10 +201,117 @@ public sealed partial class JsRealm
 
     private static InvalidOperationException UnrememberedAndInstalled(Type type, Type installed) => new(
         "A platform object for the .NET type " + type.FullName + " cannot be left unremembered in a realm where " + installed.FullName
-        + " is installed: JsRealm.Wrap would make a second object for the same target. Create it with remember: true, or do not install the type.");
+        + " is installed: JsRealm.Wrap would make a second object for the same target. Set a resolver first (JsRealm.SetWrapperResolver), "
+        + "create it with remember: true, or do not install the type.");
+
+    // The host's answers for the objects whose wrappers it keeps itself; see SetWrapperResolver.
+    private Func<object, JsHostObject?>? _resolver;
+    private Func<JsRealm, bool>? _sharesWrappersWith;
+
+    // Stays set when a release drops the delegates.
+    private bool _hasResolver;
+
+    /// <summary>
+    /// Lets a host that keeps wrappers itself (made with <see cref="JsInterface.NewObject(object, JsObject?, bool)"/> and
+    /// <c>remember: false</c>, so that the realm has no weak table entry for them) still have them found by <see cref="Wrap"/>,
+    /// <see cref="TryGetWrapper"/> and <see cref="GetWrapper"/> of this realm. Each of them asks <paramref name="resolve"/> first; when it returns
+    /// null, the realm looks among the wrappers it remembers itself, as it does without a resolver.
+    /// <para>
+    /// What the host guarantees:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>For one .NET object, the resolver returns the same wrapper for as long as script could still see it (at most the object's life):
+    /// script's added properties live on it. It returns null only for an object it keeps no wrapper for; it must keep the wrapper before
+    /// anything can ask for it.</item>
+    /// <item>The wrapper is a platform object made by <see cref="JsInterface.NewObject(object, JsObject?, bool)"/> for that very object, by an
+    /// interface of this realm, or of a realm that <paramref name="sharesWrappersWith"/> accepts.</item>
+    /// <item>It is called on the thread that calls the lookup, which is the engine's thread. It must only look the wrapper up: no script,
+    /// no calls back into these lookups.</item>
+    /// <item>Whatever it keeps a wrapper in is let go when the realm is released, or the wrapper keeps the realm and its engine alive.</item>
+    /// </list>
+    /// <para>
+    /// The engine checks each answer and refuses, with an <see cref="InvalidOperationException"/> from the lookup, a wrapper of another
+    /// .NET object (a copy of an object may carry its original's field), an object that is not a platform object, a wrapper of another
+    /// engine, and a wrapper of another realm unless <paramref name="sharesWrappersWith"/> returns true for that realm. An exception the
+    /// resolver or the predicate throws passes to the caller of the lookup.
+    /// </para>
+    /// <para>
+    /// After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, the realm drops the
+    /// resolver and no longer asks it. It is not part of the record log: a host function that a replay runs again must find the replay
+    /// realm's own wrappers, from a resolver set on that realm. While a resolver is set, a type installed with <see cref="Install"/> may
+    /// have objects made with <c>remember: false</c>.
+    /// </para>
+    /// </summary>
+    /// <param name="resolve">The wrapper the host keeps for the object in this realm, or null.</param>
+    /// <param name="sharesWrappersWith">
+    /// Which other realms of this engine may own a wrapper that this realm hands out, as the same-origin documents of a web page share a
+    /// node's object. Null, the default: none. Script of this realm gets that realm's object, with its prototypes, so accept only realms
+    /// whose objects script of this one may reach.
+    /// </param>
+    /// <exception cref="InvalidOperationException">The realm already has a resolver: it cannot be replaced or removed.</exception>
+    public void SetWrapperResolver(Func<object, JsHostObject?> resolve, Func<JsRealm, bool>? sharesWrappersWith = null)
+    {
+        ArgumentNullException.ThrowIfNull(resolve);
+        if (_hasResolver)
+        {
+            throw Faults.Usage(new InvalidOperationException("The realm already has a wrapper resolver."));
+        }
+
+        _hasResolver = true;
+        if (!_realm.IsReleased && !Engine.WrappersReleased)
+        {
+            _resolver = resolve;
+            _sharesWrappersWith = sharesWrappersWith;
+        }
+    }
+
+    private void ForgetResolver()
+    {
+        _resolver = null;
+        _sharesWrappersWith = null;
+    }
+
+    // The wrapper this realm gives out for the target: the host's, else one the realm remembers.
+    private bool TryFindWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
+    {
+        if (_resolver is { } resolve && (wrapper = Resolve(resolve, target)) is not null)
+        {
+            return true;
+        }
+
+        return TryFindRemembered(target, out wrapper);
+    }
+
+    // What the host keeps is a way for an object of one realm to reach another, so every answer is checked.
+    private JsHostObject? Resolve(Func<object, JsHostObject?> resolve, object target)
+    {
+        try
+        {
+            JsHostObject? found = resolve(target);
+            if (found is null)
+            {
+                return null;
+            }
+
+            string? refused =
+                !ReferenceEquals(found.Target, target) ? "a wrapper of another .NET object"
+                : found.Interface is not { } made ? "an object that JsInterface.NewObject did not make"
+                : ReferenceEquals(made.Realm, this) ? null
+                : !ReferenceEquals(made.Realm.Engine, Engine) ? "a wrapper of another engine"
+                : _sharesWrappersWith?.Invoke(made.Realm) == true ? null
+                : "a wrapper of another realm";
+            return refused is null
+                ? found
+                : throw Faults.Usage(new InvalidOperationException("The wrapper resolver returned " + refused + " for a " + target.GetType().FullName + "."));
+        }
+        catch (Exception e) when (Faults.NoteHost(e, nameof(SetWrapperResolver)))
+        {
+            throw; // the filter declines: never reached
+        }
+    }
 
     // The wrapper this realm remembers for the target, from the object itself or from the table.
-    private bool TryFindWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
+    internal bool TryFindRemembered(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
     {
         if (target is IJsWrapperHolder holder)
         {
@@ -254,7 +362,7 @@ public sealed partial class JsRealm
 
     // ---- wrappers (one C# object, one script object per realm) ---------------------------------------------------
 
-    /// <summary>The platform object that stands for <paramref name="target"/> in this realm, if one was created (<see cref="JsInterface.NewObject(object, JsObject?)"/> and <see cref="NewHostObject"/> both remember it; an object made with <c>remember: false</c> is not found here).</summary>
+    /// <summary>The platform object that stands for <paramref name="target"/> in this realm, if one was created (<see cref="JsInterface.NewObject(object, JsObject?)"/> and <see cref="NewHostObject"/> both remember it; an object made with <c>remember: false</c> is found only through the resolver of <see cref="SetWrapperResolver"/>).</summary>
     /// <param name="target">The .NET object.</param>
     /// <param name="wrapper">The wrapper.</param>
     public bool TryGetWrapper(object target, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JsHostObject? wrapper)
@@ -264,7 +372,7 @@ public sealed partial class JsRealm
     }
 
     /// <summary>Whether this is still the wrapper the realm gives out for its target.</summary>
-    internal bool Remembers(JsHostObject wrapper) => TryFindWrapper(wrapper.Target, out JsHostObject? found) && ReferenceEquals(found, wrapper);
+    internal bool Remembers(JsHostObject wrapper) => TryFindRemembered(wrapper.Target, out JsHostObject? found) && ReferenceEquals(found, wrapper);
 
     /// <summary>Lets go of what a released realm held strongly.</summary>
     internal void ForgetHeld()
@@ -292,7 +400,7 @@ public sealed partial class JsRealm
     /// so one .NET object seen from two realms (same-origin frames) has two script objects with the right prototypes; keep the .NET object's
     /// per-realm creation in the host, here.
     /// After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, no wrapper is kept:
-    /// every call runs <paramref name="create"/> and <see cref="TryGetWrapper"/> returns false.
+    /// every call runs <paramref name="create"/> and <see cref="TryGetWrapper"/> returns false. A resolver (<see cref="SetWrapperResolver"/>) is asked first.
     /// </summary>
     /// <param name="target">The .NET object.</param>
     /// <param name="create">Makes the wrapper (call <see cref="JsInterface.NewObject(object, JsObject?)"/> of the most derived interface).</param>
