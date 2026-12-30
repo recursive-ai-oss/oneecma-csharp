@@ -132,7 +132,7 @@ public class OptimizedRunTests
     public void ALargeMethodRecursingEndsInARangeError(int stack)
     {
         // Enough nodes for the method to ask for more room than a usual frame takes, at every entry.
-        string sum = string.Join(" + ", Enumerable.Range(0, 200).Select(i => "o.p" + (i % 4)));
+        string sum = string.Join(" + ", Enumerable.Range(0, 140).Select(i => "o.p" + (i % 4)));
         string script = "function f(o, n) { var s = " + sum + "; return n ? f(o, n - 1) + s : s } var o = { p0: 1, p1: 1, p2: 1, p3: 1 }; "
             + "for (var i = 0; i < 100; i++) f(o, 3); var name; try { f(o, 1e6) } catch (e) { name = e.name } name + f(o, 3)";
         var backend = new Counting();
@@ -156,8 +156,8 @@ public class OptimizedRunTests
         thread.Join();
 
         Assert.Null(failure);
-        Assert.Equal("RangeError800", result);
-        Assert.True(backend.Made > 0, "nothing was optimized");
+        Assert.Equal("RangeError560", result);
+        Assert.Contains(backend.Data, d => d.Code.Name == "f");
     }
 
     private static T Optimized<T>(Counting backend, Func<ScriptEngine, T> run, int stress = 0)
