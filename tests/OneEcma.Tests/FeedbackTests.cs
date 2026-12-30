@@ -10,7 +10,7 @@ public class FeedbackTests
 
     private static ScriptEngine Engine(int tier, bool on = true)
     {
-        OptSettings.ForThisThread = on ? new OptSettings { Threshold = int.MaxValue, RecordAfter = 0, Feedback = RecordedFeedback.Instance } : null;
+        OptSettings.ForThisThread = on ? new OptSettings { Threshold = int.MaxValue, RecordAfter = 0, MaxInlineDepth = 1, Feedback = RecordedFeedback.Instance } : null;
         try
         {
             return new ScriptEngine(new ScriptEngineOptions
@@ -161,7 +161,7 @@ public class FeedbackTests
     [InlineData(1000, 3)]
     public void TheBuilderInlinesWhatAFunctionCalledOnItsWayToCompiledCode(int compile, int hot)
     {
-        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue, MaxInlineDepth = 1 };
         ScriptEngine engine;
         try
         {
@@ -193,7 +193,7 @@ public class FeedbackTests
     [Fact]
     public void CompiledCallSitesNoteTheirCalleesWithoutTheInterpreter()
     {
-        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue, MaxInlineDepth = 1 };
         ScriptEngine engine;
         try
         {
@@ -317,7 +317,7 @@ public class FeedbackTests
     [Fact]
     public void TheInterpreterRecordsNothingForAFunctionsFirstCalls()
     {
-        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue };
+        OptSettings.ForThisThread = new OptSettings { Threshold = int.MaxValue, MaxInlineDepth = 1 };
         ScriptEngine engine;
         try
         {

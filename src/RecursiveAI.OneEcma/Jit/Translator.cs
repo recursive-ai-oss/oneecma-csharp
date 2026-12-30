@@ -1912,15 +1912,28 @@ internal sealed partial class Translator
 
         LoadAny(a, s[a]);
         LoadAny(b, s[b]);
-        Call(op.ToString());
+        if (IsEquality(op))
+        {
+            Call(op.ToString());
+        }
+        else
+        {
+            Recording(op.ToString());
+        }
     }
 
     // The first arguments of a helper that records what it is given (FunctionCode.SawTypes).
     private void SiteOf(int pc)
     {
-        _il.Emit(OpCodes.Ldloc, _fc);
-        Int(pc);
+        if (_code.Recorded)
+        {
+            _il.Emit(OpCodes.Ldloc, _fc);
+            Int(pc);
+        }
     }
+
+    // The plain helper, or for code that is recorded for the one that takes SiteOf's arguments.
+    private void Recording(string name) => Call(_code.Recorded ? name + "Noting" : name);
 
     private static bool IsEquality(Op op) => op is Op.Eq or Op.Ne or Op.StrictEq or Op.StrictNe;
 
@@ -2758,7 +2771,7 @@ internal sealed partial class Translator
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 _il.Emit(OpCodes.Ldarg_1);
-                Call(nameof(Vm.Jit.GetElem));
+                Recording(nameof(Vm.Jit.GetElem));
                 StoreValue(d - 2);
                 break;
             case Op.GetElemMethod:
@@ -2768,18 +2781,26 @@ internal sealed partial class Translator
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
                 _il.Emit(OpCodes.Ldarg_1);
-                Call(nameof(Vm.Jit.GetElem));
+                Recording(nameof(Vm.Jit.GetElem));
                 Move(d - 2, s[d - 2], d - 1);
                 StoreValue(d - 2);
                 break;
             case Op.SetElem:
                 Position(pc);
                 Ready(s, 3);
-                SiteOf(pc);
+                if (_code.Recorded)
+                {
+                    SiteOf(pc);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldloc, _fc);
+                }
+
                 LoadValue(d - 3, s[d - 3]);
                 LoadValue(d - 2, s[d - 2]);
                 LoadValue(d - 1, s[d - 1]);
-                Call(nameof(Vm.Jit.SetElem));
+                Recording(nameof(Vm.Jit.SetElem));
                 Move(d - 1, s[d - 1], d - 3);
                 break;
             case Op.NewObject or Op.NewArray:
@@ -3136,7 +3157,7 @@ internal sealed partial class Translator
 
         LoadAny(a, s[a]);
         LoadAny(b, s[b]);
-        Call(op.ToString());
+        Recording(op.ToString());
         if (op == Op.UShr || (numbers) || (op != Op.Add && (s[a] == Kind.Number || s[b] == Kind.Number)))
         {
             Call(nameof(Vm.Jit.Num));

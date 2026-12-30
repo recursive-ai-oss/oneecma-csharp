@@ -46,7 +46,7 @@ namespace RecursiveAI.OneEcma
             }
 
             // Part of the key, and what compiling this code would set: the bytecode must have one digest however it was reached.
-            code.SetNotes(Opt is not null);
+            code.SetNotes(Opt);
             ulong digest = CodeCache.Key.Of(code, GuessPlan.None).Digest;
             _shares ??= [];
             if (!_shares.TryGetValue(digest, out OptShare? share))

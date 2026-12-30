@@ -1238,7 +1238,7 @@ internal sealed class Backend : IBackend
                     Position(node);
                     Site(node);
                     PushAll(node);
-                    Call(nameof(Vm.Jit.SetElem));
+                    Call(nameof(Vm.Jit.SetElemNoting));
                     break;
                 case IrOp.LoadGlobal:
                     Position(node);
@@ -1554,17 +1554,17 @@ internal sealed class Backend : IBackend
                     Site(node);
                     _il.Emit(OpCodes.Ldarg_1);
                     PushAll(node);
-                    Call(nameof(Vm.Jit.Add));
+                    Call(nameof(Vm.Jit.AddNoting));
                     break;
                 case global::RecursiveAI.OneEcma.Op.Sub or global::RecursiveAI.OneEcma.Op.Mul or global::RecursiveAI.OneEcma.Op.Div or global::RecursiveAI.OneEcma.Op.Mod or global::RecursiveAI.OneEcma.Op.BitAnd or global::RecursiveAI.OneEcma.Op.BitOr or global::RecursiveAI.OneEcma.Op.BitXor or global::RecursiveAI.OneEcma.Op.Shl or global::RecursiveAI.OneEcma.Op.Shr or global::RecursiveAI.OneEcma.Op.UShr:
                     Site(node);
                     PushAll(node);
-                    Call(node.BytecodeOp.ToString());
+                    Call(node.BytecodeOp + "Noting");
                     break;
                 case global::RecursiveAI.OneEcma.Op.Lt or global::RecursiveAI.OneEcma.Op.Gt or global::RecursiveAI.OneEcma.Op.Le or global::RecursiveAI.OneEcma.Op.Ge:
                     Site(node);
                     PushAll(node);
-                    Call(node.BytecodeOp.ToString());
+                    Call(node.BytecodeOp + "Noting");
                     made = Rep.Bit;
                     break;
                 case global::RecursiveAI.OneEcma.Op.Neg or global::RecursiveAI.OneEcma.Op.ToNumeric or global::RecursiveAI.OneEcma.Op.Inc or global::RecursiveAI.OneEcma.Op.Dec or global::RecursiveAI.OneEcma.Op.Typeof or global::RecursiveAI.OneEcma.Op.BitNot or global::RecursiveAI.OneEcma.Op.In:

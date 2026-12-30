@@ -235,7 +235,7 @@ internal sealed partial class FunctionCode
         _callNotesLeft = CallNotes;
         _staleTypeNotesLeft = StaleTypeNotes;
         CallsSettled = false;
-        NotesTypes = NotesCalls;
+        NotesTypes = Recorded;
     }
 
     /// <summary>Nothing more is to be made of this code, so there is nothing to record for.</summary>
@@ -246,19 +246,29 @@ internal sealed partial class FunctionCode
         CallsSettled = true;
     }
 
-    /// <summary>Its engine has the optimizing tier on, so it is recorded for, and its compiled call sites note their callees.</summary>
+    /// <summary>
+    /// Its engine has the optimizing tier on, so it is recorded for: its compiled code is made to note what it sees. Part of the key of
+    /// compiled code.
+    /// </summary>
+    internal bool Recorded;
+
+    /// <summary>
+    /// Its compiled call sites note their callees too. Only for an engine that builds calls into their callers, which is what those
+    /// notes are mostly for: a test in every call site costs more than the rest of the recording together. What the interpreter saw
+    /// there is noted in any case. Part of the key of compiled code.
+    /// </summary>
     internal bool NotesCalls;
 
     /// <summary>
-    /// Its compiled code's slow paths are still to note the operand types they see: <see cref="NotesCalls"/> and not all allowance used.
-    /// Those paths are warm for the whole run, so they read this one field, as they do with the tier off, and not call to find out.
+    /// Compiled code's slow paths are still to note operand types: <see cref="Recorded"/> and not all allowance used.
     /// </summary>
     internal bool NotesTypes;
 
-    internal void SetNotes(bool on)
+    internal void SetNotes(Jit.Opt.OptSettings? opt)
     {
-        NotesCalls = on;
-        NotesTypes = on && _staleTypeNotesLeft > 0;
+        Recorded = opt is not null;
+        NotesCalls = opt is { MaxInlineDepth: > 0 };
+        NotesTypes = Recorded && _staleTypeNotesLeft > 0;
     }
 
     /// <summary>

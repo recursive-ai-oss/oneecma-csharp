@@ -321,7 +321,7 @@ internal static class CodeCache
             words[2] = (long)code.Kind;
             words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0) | (code.Strict ? 4 : 0);
             words[4] = code.Length;
-            words[5] = (code.DeoptChecks ? 1 : 0) | (code.NotesCalls ? 2 : 0);
+            words[5] = (code.DeoptChecks ? 1 : 0) | (code.NotesCalls ? 2 : 0) | (code.Recorded ? 4 : 0);
             int i = 6;
             for (int pc = 0; pc < code.Ops.Length; pc++)
             {
