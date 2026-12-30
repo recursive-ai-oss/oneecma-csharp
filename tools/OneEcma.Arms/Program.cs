@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,17 +10,23 @@ using RecursiveAI.OneEcma;
 // One program in one process, for arms.py:
 //   oneecma-arms <program.js> warm|first [--warmup n] [--iterations n] [--control <ctl> <ack>]
 //                [--set Type.Member=value]... [--opt Field=value,...] [--result <file>] [--interp]
+//                [--second <warmup> <iterations>] [--freeze]
 // The program defines __run(), which does one iteration and returns a string (or "async", leaving the string in __out).
 // "first" counts loading the program and its first iteration; "warm" counts the iterations after the warm-up. --control
 // names the two pipes of `perf stat --control`, so that its counters run over the counted part only. Without perf the process
 // reads its own counters over the same part, for all its threads: processor time everywhere, cycles on Windows and macOS,
-// instructions on macOS.
+// instructions on macOS. jitMethods and jitMs are what the runtime compiled in the counted part, the engine's methods and
+// its own. --second counts a later part of the same warm run too (members ending in 2). --freeze lets the optimizing tier
+// compile nothing once counting starts, which separates what its methods cost to run from what they cost to make.
 
 const BindingFlags Statics = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
 const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 string source = File.ReadAllText(args[0]);
 bool first = args[1] == "first";
-int warmup = 60, iterations = 40;
+int warmup = 60, iterations = 40, warmup2 = 0, iterations2 = 0;
+bool freeze = false;
+object? tier = null;
+string second = "";
 StreamWriter? control = null;
 StreamReader? ack = null;
 string? resultFile = null;
@@ -31,6 +38,13 @@ for (int i = 2; i < args.Length; i++)
     switch (args[i])
     {
         case "--warmup": warmup = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
+        case "--second":
+            warmup2 = int.Parse(args[++i], CultureInfo.InvariantCulture);
+            iterations2 = int.Parse(args[++i], CultureInfo.InvariantCulture);
+            break;
+        case "--freeze":
+            freeze = true;
+            break;
         case "--iterations": iterations = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--control":
             control = new StreamWriter(new FileStream(args[++i], FileMode.Open, FileAccess.Write)) { AutoFlush = true };
@@ -68,6 +82,7 @@ for (int i = 2; i < args.Length; i++)
             }
 
             settingsType.GetField("ForThisThread", Statics)!.SetValue(null, settings);
+            tier = settings;
             break;
         default:
             throw new ArgumentException("unknown option " + args[i]);
@@ -82,6 +97,12 @@ void Counting(bool on)
 {
     if (on)
     {
+        if (freeze && tier is not null)
+        {
+            // Without a backend nothing more is made; what was made stays.
+            tier.GetType().GetField("Backend", Fields)!.SetValue(tier, null);
+        }
+
         counters.Start();
     }
     else
@@ -148,6 +169,31 @@ else
     Counting(false);
 }
 
+if (!first && warmup2 > 0)
+{
+    string early = counters.Used;
+    double earlyMs = times.Order().ElementAt(times.Count / 2);
+    for (int i = warmup + iterations; i < warmup2; i++)
+    {
+        Once();
+    }
+
+    var later = new List<double>();
+    counters.Start();
+    for (int i = 0; i < iterations2; i++)
+    {
+        long a = Stopwatch.GetTimestamp();
+        result = Once();
+        later.Add(Stopwatch.GetElapsedTime(a).TotalMilliseconds);
+    }
+
+    counters.Stop();
+    later.Sort();
+    second = counters.Used.Replace("\":", "2\":", StringComparison.Ordinal) + ",\"ms2\":" + later[later.Count / 2].ToString("R", CultureInfo.InvariantCulture);
+    counters.Used = early;
+    times = [earlyMs];
+}
+
 engine.Evaluate("typeof __check === 'function' && __check()");
 if (resultFile is not null)
 {
@@ -158,26 +204,33 @@ log?.ForEach(Console.Error.WriteLine);
 times.Sort();
 double ms = first ? firstMs : times[times.Count / 2];
 string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(result)))[..16];
-Console.WriteLine("{\"ms\":" + ms.ToString("R", CultureInfo.InvariantCulture) + counters + ",\"result\":\"" + hash + "\"}");
+Console.WriteLine("{\"ms\":" + ms.ToString("R", CultureInfo.InvariantCulture) + counters.Used + second + ",\"result\":\"" + hash + "\"}");
 
 /// <summary>What the process used between <see cref="Start"/> and <see cref="Stop"/>, as members of a JSON object.</summary>
 internal sealed class Counters
 {
     private readonly Process _process = Process.GetCurrentProcess();
     private (double Cpu, ulong Instructions, ulong Cycles) _start;
-    private string _used = "";
+    private (long Methods, TimeSpan Time) _jit;
 
-    public void Start() => _start = Read();
+    /// <summary>The members of the last part counted.</summary>
+    public string Used { get; set; } = "";
+
+    public void Start()
+    {
+        _jit = (JitInfo.GetCompiledMethodCount(), JitInfo.GetCompilationTime());
+        _start = Read();
+    }
 
     public void Stop()
     {
         var end = Read();
-        _used = ",\"cpu\":" + (end.Cpu - _start.Cpu).ToString("R", CultureInfo.InvariantCulture)
+        Used = ",\"cpu\":" + (end.Cpu - _start.Cpu).ToString("R", CultureInfo.InvariantCulture)
             + (end.Instructions == 0 ? "" : ",\"instructions\":" + (end.Instructions - _start.Instructions).ToString(CultureInfo.InvariantCulture))
-            + (end.Cycles == 0 ? "" : ",\"cycles\":" + (end.Cycles - _start.Cycles).ToString(CultureInfo.InvariantCulture));
+            + (end.Cycles == 0 ? "" : ",\"cycles\":" + (end.Cycles - _start.Cycles).ToString(CultureInfo.InvariantCulture))
+            + ",\"jitMethods\":" + (JitInfo.GetCompiledMethodCount() - _jit.Methods).ToString(CultureInfo.InvariantCulture)
+            + ",\"jitMs\":" + (JitInfo.GetCompilationTime() - _jit.Time).TotalMilliseconds.ToString("R", CultureInfo.InvariantCulture);
     }
-
-    public override string ToString() => _used;
 
     private (double Cpu, ulong Instructions, ulong Cycles) Read()
     {
