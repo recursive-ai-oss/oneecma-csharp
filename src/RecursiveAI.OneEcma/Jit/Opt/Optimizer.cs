@@ -43,6 +43,15 @@ internal sealed class OptSettings
     /// </summary>
     internal bool InlineLeaves;
 
+    /// <summary>
+    /// Only functions with a loop are recorded for and optimized. A call costs the same in an optimized method, so a body that runs
+    /// once per call has little to win back for what its recording and compiling cost.
+    /// </summary>
+    internal bool LoopsOnly;
+
+    /// <summary>Whether this tier is to do anything with <paramref name="code"/>.</summary>
+    internal bool Wants(FunctionCode code) => !LoopsOnly || code.HasLoop;
+
     /// <summary>Testing: every guard of this many fails, and a failing one is added before each observable node; 0 for never.</summary>
     internal int StressEvery;
 

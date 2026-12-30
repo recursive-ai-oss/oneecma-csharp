@@ -85,7 +85,7 @@ namespace RecursiveAI.OneEcma
         internal void ArmOptimizer(OptSettings opt, FunctionCode code)
         {
             OptShare share = ShareOf(code);
-            if (share.GivenUp)
+            if (share.GivenUp || !opt.Wants(code))
             {
                 code.StopNoting();
                 return;

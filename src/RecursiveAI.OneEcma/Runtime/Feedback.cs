@@ -266,8 +266,8 @@ internal sealed partial class FunctionCode
 
     internal void SetNotes(Jit.Opt.OptSettings? opt)
     {
-        Recorded = opt is not null;
-        NotesCalls = opt is { MaxInlineDepth: > 0 };
+        Recorded = opt is not null && opt.Wants(this);
+        NotesCalls = Recorded && opt!.MaxInlineDepth > 0;
         NotesTypes = Recorded && _staleTypeNotesLeft > 0;
     }
 
@@ -282,7 +282,31 @@ internal sealed partial class FunctionCode
     /// called a handful of times says little about what it will see.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool Records(Agent ag) => ag.Opt is { } opt && Heat >= opt.RecordAfter;
+    internal bool Records(Agent ag) => ag.Opt is { } opt && Heat >= opt.RecordAfter && opt.Wants(this);
+
+    private sbyte _hasLoop;
+
+    /// <summary>Whether some instruction jumps back.</summary>
+    internal bool HasLoop
+    {
+        get
+        {
+            if (_hasLoop == 0)
+            {
+                _hasLoop = -1;
+                foreach (Instr instr in Ops)
+                {
+                    if (instr.Op == Op.JmpBack)
+                    {
+                        _hasLoop = 1;
+                        break;
+                    }
+                }
+            }
+
+            return _hasLoop > 0;
+        }
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void SawTypes(int pc, in JsValue left, in JsValue right)
