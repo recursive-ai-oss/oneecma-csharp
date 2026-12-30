@@ -42,6 +42,27 @@ internal static partial class Vm
             return ag.HasHostRoom(margin);
         }
 
+        /// <summary>
+        /// What the call of a leaf built into its caller bills, at its return: the step, the depth test and the frame, as
+        /// <c>FreeCharge</c> does for a call and <c>FreeLeave</c> gives back; no activation is made, so the depth stays as it is.
+        /// </summary>
+        internal static void ChargeLeaf(Agent ag, ScriptFunction fn)
+        {
+            FreeCharge(ag, fn);
+            FunctionCode code = fn.Code;
+            if (code.Bank < Frame.MaxFreePerCode)
+            {
+                code.Bank++;
+            }
+        }
+
+        /// <summary>The same for a sloppy function, which never reads <c>this</c>: see <c>FreeSloppyUnread</c>.</summary>
+        internal static void ChargeSloppyLeaf(Agent ag, ScriptFunction fn, JsValue self)
+        {
+            ChargeLeaf(ag, fn);
+            FreeSloppyUnread(fn, self);
+        }
+
         // Ways out of optimized code. Not inlined: they are cold, and compiled into the method they would take of what the JIT has for it.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static JsValue ExitDeoptimized(Agent ag, OptData data, int point, JsValue[] values)

@@ -198,6 +198,10 @@ internal enum IrOp : byte
     /// <summary>Leaves it (FreeLeave; with the function's environment as input 0, when it makes scopes, FreeLeaveScopes).</summary>
     LeaveInline,
 
+    /// <summary>The return of a leaf built into its caller (inputs: function, receiver): all that the call bills, the caller's record
+    /// saying it is at the call.</summary>
+    LeaveLeaf,
+
     // ---- terminators ----
     Jump,
 
@@ -301,6 +305,9 @@ internal sealed class InlineContext(FunctionCode code, InlineContext? parent, in
     /// <summary>Levels below the root: the activation record is <c>Acts[root depth + Depth]</c>.</summary>
     internal readonly int Depth = parent is null ? 0 : parent.Depth + 1;
 
+    /// <summary>Built into the caller without an activation of its own (<see cref="Leaves"/>).</summary>
+    internal bool Leaf { get; init; }
+
     /// <summary>The function object and the receiver as passed.</summary>
     internal Node? Function;
     internal Node? Receiver;
@@ -321,6 +328,9 @@ internal sealed class Graph(FunctionCode code)
 
     /// <summary>The most levels of inlining below the root.</summary>
     internal int MaxInlineDepth;
+
+    /// <summary>Calls replaced by the body of a leaf.</summary>
+    internal int Leaves;
 
     internal Node NewNode(IrOp op, Rep rep, params Node[] inputs) => new(_nodes++, op, rep, inputs);
 

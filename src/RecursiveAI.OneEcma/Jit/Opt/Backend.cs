@@ -193,6 +193,11 @@ internal sealed class Backend : IBackend
 
         internal IlCode Write()
         {
+            if (!Leaves.StillAllows(_graph))
+            {
+                throw new Unsupported("leaf");
+            }
+
             Dominators();
             foreach (Block block in _graph.Blocks)
             {
@@ -1037,7 +1042,7 @@ internal sealed class Backend : IBackend
 
         private void Position(Node node)
         {
-            if (node.Observable)
+            if (node.Observable && !node.Context.Leaf)
             {
                 _il.Emit(OpCodes.Ldloc, _acts[node.Context]);
                 _il.Emit(OpCodes.Ldc_I4, node.Pc);
@@ -1097,7 +1102,14 @@ internal sealed class Backend : IBackend
                     Var read = node.Rep == Rep.Tagged ? Local(node, typeof(JsValue)) : Scratch(typeof(JsValue), "result");
                     SlotOfEnv(node.Inputs[0], node.Imm);
                     _low.Load(read);
-                    if (node.Op == IrOp.LoadSlotChecked)
+                    if (node.Op == IrOp.LoadSlotChecked && node.Context.Leaf)
+                    {
+                        // No value yet: the caller makes the call, which then throws.
+                        _low.ValueBitsOf(read);
+                        _il.Emit(OpCodes.Ldc_I8, unchecked((long)JsValue.TdzBits));
+                        _il.Emit(OpCodes.Beq, Bail(DeoptReason.Unseen, node));
+                    }
+                    else if (node.Op == IrOp.LoadSlotChecked)
                     {
                         // The helper only for a slot that has no value yet: it throws.
                         Target initialized = _il.DefineLabel();
@@ -1425,6 +1437,10 @@ internal sealed class Backend : IBackend
                 case IrOp.EnterInline:
                     EnterInline(node);
                     break;
+                case IrOp.LeaveLeaf:
+                    LeaveLeaf(node);
+                    break;
+
                 case IrOp.LeaveInline:
                     Leave(node, node.Inputs.Count > 0 ? node.Inputs[0] : null);
                     break;
@@ -2030,6 +2046,25 @@ internal sealed class Backend : IBackend
 
             Keep(node.Inputs[0], obj);
             Forward(node);
+        }
+
+        private void LeaveLeaf(Node node)
+        {
+            InlineContext context = node.Context;
+            _il.Emit(OpCodes.Ldloc, _acts[context.Parent!]);
+            _il.Emit(OpCodes.Ldc_I4, context.CallPc);
+            _il.Emit(OpCodes.Stfld, ActPc);
+            _il.Emit(OpCodes.Ldarg_1);
+            _low.Reference(Held(node.Inputs[0]));
+            _il.Emit(OpCodes.Castclass, typeof(ScriptFunction));
+            if (context.Code.Strict || context.Code.Kind == FunctionKind.Arrow)
+            {
+                Call(nameof(Vm.Jit.ChargeLeaf));
+                return;
+            }
+
+            Push(node.Inputs[1], Rep.Tagged);
+            Call(nameof(Vm.Jit.ChargeSloppyLeaf));
         }
 
         private void EnterInline(Node node)

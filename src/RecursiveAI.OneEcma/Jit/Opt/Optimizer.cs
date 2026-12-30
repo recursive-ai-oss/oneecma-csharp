@@ -37,6 +37,9 @@ internal sealed class OptSettings
     /// </summary>
     internal int MaxInlineDepth;
 
+    /// <summary>A call of a small function that only reads is replaced by its body (<see cref="Leaves"/>), at any depth.</summary>
+    internal bool InlineLeaves = true;
+
     /// <summary>Testing: every guard of this many fails, and a failing one is added before each observable node; 0 for never.</summary>
     internal int StressEvery;
 
@@ -104,7 +107,7 @@ internal static class Optimizer
             return;
         }
 
-        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery, ag, opt.MaxInlineDepth) is not { } graph)
+        if (Builder.Build(fn.Code, opt.Feedback ?? RecordedFeedback.Instance, opt.StressEvery, ag, opt.MaxInlineDepth, opt.InlineLeaves) is not { } graph)
         {
             opt.Log?.Add("refused " + fn.Code.Name + ": " + Builder.Refusal(fn.Code));
             GiveUp(fn.Code);
@@ -119,6 +122,6 @@ internal static class Optimizer
             GiveUp(fn.Code);
         }
 
-        opt.Log?.Add((made ? "made " : data.Pending ? "queued " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth + " instructions " + fn.Code.Ops.Length);
+        opt.Log?.Add((made ? "made " : data.Pending ? "queued " : "not lowered ") + fn.Code.Name + " inlined " + graph.MaxInlineDepth + " leaves " + graph.Leaves + " instructions " + fn.Code.Ops.Length);
     }
 }

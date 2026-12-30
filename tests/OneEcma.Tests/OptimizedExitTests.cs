@@ -35,7 +35,7 @@ public sealed class OptimizedExitTests
         foreach (int every in (int[])[0, 1, 3, 7])
         {
             List<string> log = [];
-            Assert.Equal(interpreted, OptimizedHandlerTests.Optimized(source, limits, every, out List<OptData> made, log));
+            Assert.Equal(interpreted, OptimizedHandlerTests.Optimized(source, limits, every, out List<OptData> made, log, leaves: false));
             Assert.True(made.Any(d => d.Points.Any(p => p.Frames.Length > 1)), source + " every=" + every + " :: " + made.Count + " " + string.Join("; ", log.Take(30)));
             Assert.True(every != 0 || log.Any(line => line.StartsWith("deopt ", StringComparison.Ordinal)), "no guard failed: " + string.Join("; ", log));
         }
@@ -65,7 +65,7 @@ public sealed class OptimizedExitTests
             all.Add(new EngineLimits { MaxCallDepth = depth });
         }
 
-        OptimizedHandlerTests.Optimized(source, new EngineLimits(), every, out List<OptData> made, []);
+        OptimizedHandlerTests.Optimized(source, new EngineLimits(), every, out List<OptData> made, [], leaves: false);
         Assert.Contains(made, data => data.Points.Any(point => point.Frames.Length > 1));
 
         int limited = 0;
@@ -73,6 +73,7 @@ public sealed class OptimizedExitTests
         {
             string interpreted = DeoptTests.Run(source, limits, deoptEvery: -1, out _);
             limited += interpreted.StartsWith("value ", StringComparison.Ordinal) ? 0 : 1;
+            Assert.Equal(interpreted, OptimizedHandlerTests.Optimized(source, limits, every, out _, [], leaves: false));
             Assert.Equal(interpreted, OptimizedHandlerTests.Optimized(source, limits, every, out _, []));
         }
 

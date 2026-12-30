@@ -27,6 +27,11 @@ internal sealed class Builder
     private readonly Agent? _agent;
     private int _inlinedOps;
 
+    // Leaves built into their caller (Leaves): the answer for each callee asked about.
+    private const int MaxLeafOps = 40;
+    private readonly Dictionary<FunctionCode, Analysis?> _leafAnswers = [];
+    private bool _leaves;
+
     /// <summary>Levels below the root that calls are inlined to.</summary>
     private int _maxDepth;
 
@@ -37,14 +42,15 @@ internal sealed class Builder
     }
 
     /// <summary>The graph of <paramref name="code"/>, or null when it holds something the tier does not do.</summary>
-    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0, Agent? agent = null, int maxInlineDepth = 0)
+    internal static Graph? Build(FunctionCode code, IFeedback feedback, int stressEvery = 0, Agent? agent = null, int maxInlineDepth = 0,
+        bool inlineLeaves = false)
     {
         if (Shapeable(code, root: true) is not { } analysis)
         {
             return null;
         }
 
-        var b = new Builder(code, feedback, stressEvery, agent) { _maxDepth = maxInlineDepth };
+        var b = new Builder(code, feedback, stressEvery, agent) { _maxDepth = maxInlineDepth, _leaves = inlineLeaves };
         var f = new Function(b._graph.Root, analysis, analysis.FreeArity(), null);
         Block entry = b._graph.NewBlock();
         b._graph.Blocks.Add(entry);
@@ -83,6 +89,9 @@ internal sealed class Builder
 
         /// <summary>How many scopes are entered at each instruction reached without a throw; -1 elsewhere.</summary>
         internal readonly int[] ScopeDepths = Depths(analysis);
+
+        /// <summary>For a leaf: the state of the caller before its call, which every way out of the leaf is made with.</summary>
+        internal FrameState? Restart;
 
         /// <summary>Where an inlined function returns from, and what.</summary>
         internal readonly List<(Block Block, Node Value, Node? Env)> Returns = [];
@@ -264,6 +273,7 @@ internal sealed class Builder
         Node n = _graph.NewNode(op, rep, inputs);
         n.Context = f.Context;
         n.Pc = pc;
+        n.State = f.Restart;
         block.Nodes.Add(n);
         return n;
     }
@@ -527,7 +537,7 @@ internal sealed class Builder
     private Node Guard(Block block, Function f, int pc, FrameState before, IrOp op, params Node[] inputs)
     {
         Node g = Add(block, f, pc, op, inputs.Length > 0 ? Rep.Tagged : Rep.None, inputs);
-        g.State = before;
+        g.State = f.Restart ?? before;
         if (inputs.Length > 0)
         {
             g.Type = inputs[0].Type;
@@ -714,7 +724,7 @@ internal sealed class Builder
                 case Op.ThrowConstAssign:
                 case Op.ThrowConstAssignLocal:
                     // Throwing is the interpreter's: it has the site, the stack and the handlers of the frames made on the way out.
-                    Add(block, f, pc, IrOp.Deopt, Rep.None).State = StateAt(f, pc, s, s.Stack.Count);
+                    Add(block, f, pc, IrOp.Deopt, Rep.None).State = f.Restart ?? StateAt(f, pc, s, s.Stack.Count);
                     return;
 
                 case Op.LoadSlot:
@@ -860,7 +870,7 @@ internal sealed class Builder
                 case Op.ReturnUndef:
                     {
                         Node value = ins.Op == Op.Return ? s.Pop() : Constant(block, f, pc, default, TypeSet.Undefined);
-                        if (f.Caller is null)
+                        if (f.Context.Parent is null)
                         {
                             Node done = Add(block, f, pc, IrOp.Return, Rep.None, value);
                             if (f.Scopes)
@@ -1124,6 +1134,15 @@ internal sealed class Builder
                 return block;
             }
 
+            if (target.Code is { } small && Leaf(f, small) is { } leaf)
+            {
+                Node g = Guard(block, f, pc, before, IrOp.GuardCallee, inputs[0]);
+                g.Target = small;
+                g.Type = TypeSet.Function;
+                inputs[0] = g;
+                return InlineLeaf(block, f, pc, s, small, leaf, inputs, before);
+            }
+
             if (target.Code is { } callee && Inlinee(f, callee) is { } analysis)
             {
                 Node g = Guard(block, f, pc, before, IrOp.GuardCallee, inputs[0]);
@@ -1184,6 +1203,74 @@ internal sealed class Builder
         }
 
         return Shapeable(callee, root: false);
+    }
+
+    /// <summary>
+    /// How <paramref name="callee"/> is analyzed where a call of it can be replaced by its body (see <see cref="Leaves"/>), else null.
+    /// It is built on its own first, so that nothing is added to the caller's graph for a callee that turns out not to be one.
+    /// </summary>
+    private Analysis? Leaf(Function f, FunctionCode callee)
+    {
+        if (!_leaves || _inlinedOps + callee.Ops.Length > MaxInlinedOps)
+        {
+            return null;
+        }
+
+        if (!_leafAnswers.TryGetValue(callee, out Analysis? answer))
+        {
+            if (callee.Ops.Length <= MaxLeafOps && Shapeable(callee, root: false) is { } a
+                && (callee.Strict || callee.Kind == FunctionKind.Arrow || !a.ReadsThis())
+                && Build(callee, _feedback, 0, _agent) is { } alone)
+            {
+                Passes.Run(alone);
+                answer = Leaves.Allows(alone) ? a : null;
+            }
+
+            _leafAnswers[callee] = answer;
+        }
+
+        return answer;
+    }
+
+    // The body of a leaf in place of its call. There is no activation: every way out of the body is one out of the caller before the
+    // call, which the interpreter then makes, and what a call bills is billed where the body returns.
+    private Block InlineLeaf(Block block, Function f, int pc, State s, FunctionCode callee, Analysis analysis, Node[] inputs, FrameState before)
+    {
+        _inlinedOps += callee.Ops.Length;
+        _graph.Leaves++;
+        var context = new InlineContext(callee, f.Context, pc) { Leaf = true, Function = inputs[0], Receiver = inputs[1] };
+        var inner = new Function(context, analysis, analysis.FreeArity(), null) { Restart = before, This = inputs[1] };
+        var args = new Node[inner.Arity];
+        for (int i = 0; i < args.Length; i++)
+        {
+            args[i] = i + 2 < inputs.Length ? inputs[i + 2] : Constant(block, inner, 0, default, TypeSet.Undefined);
+        }
+
+        inner.Arguments = args;
+        BuildBody(inner, block);
+
+        Block after = _graph.NewBlock();
+        _graph.Blocks.Add(after);
+        var phi = _graph.NewNode(IrOp.Phi, Rep.Tagged);
+        (phi.Context, phi.Pc, phi.Type) = (f.Context, pc, TypeSet.None);
+        after.Phis.Add(phi);
+        foreach ((Block from, Node value, _) in inner.Returns)
+        {
+            Node leave = Add(from, inner, value.Pc, IrOp.LeaveLeaf, Rep.None, inputs[0], inputs[1]);
+            leave.State = null;
+            Add(from, inner, value.Pc, IrOp.Jump, Rep.None).State = null;
+            Connect(from, after);
+            phi.Inputs.Add(value);
+            phi.Type |= value.Type;
+        }
+
+        if (inner.Returns.Count == 0)
+        {
+            phi.Type = TypeSet.Any;
+        }
+
+        s.Stack.Add(phi);
+        return after;
     }
 
     private Block Inline(Block block, Function f, int pc, State s, FunctionCode callee, Analysis analysis, Node[] inputs, FrameState during)
