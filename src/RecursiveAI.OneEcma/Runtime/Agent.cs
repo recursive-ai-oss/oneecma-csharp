@@ -299,6 +299,7 @@ internal sealed partial class Agent
     internal int OpenNewBudget(in BudgetSpec spec, bool inScript, bool logged, bool ofTask = false)
     {
         bool fresh = spec.AllocationLimit >= 0;
+        _beforeUsedUp = null;
         (_budgets ??= []).Add(new OpenBudget(Fuel, _fuelTotal, _deadline, _fuelLimit, _wallClockMs, _allocated, _allocationLimit, _allocationBudget, fresh, logged, _hostCharged, ++_budgetsOpened, _scopeOwn));
         _fuelLimit = spec.Fuel;
         Fuel = Math.Clamp(spec.Fuel, 0, 4096);
@@ -347,6 +348,7 @@ internal sealed partial class Agent
         {
             OpenBudget outer = open[^1];
             open.RemoveAt(open.Count - 1);
+            _beforeUsedUp = null;
             Fuel = outer.Fuel;
             _fuelTotal = outer.FuelTotal;
             _deadline = outer.Deadline;
@@ -950,7 +952,8 @@ internal sealed partial class Agent
         }
 
         // Give back what the finished chunk did not use (negative overshoot is consumed).
-        _fuelTotal += Fuel < 0 ? Fuel : 0;
+        // Not without end: many runs on a spent engine must not wrap the count around.
+        _fuelTotal += Fuel < 0 && _fuelTotal > long.MinValue / 2 ? Fuel : 0;
         CheckStop();
         if (_sampleRequested != 0)
         {
@@ -1100,6 +1103,7 @@ internal sealed partial class Agent
     /// </summary>
     internal JsLimitException LimitReachedInHostCall(LimitKind kind, string message)
     {
+        _beforeUsedUp ??= (FuelRemaining, _allocated);
         if (kind == LimitKind.Memory)
         {
             _allocated = Math.Max(_allocated, (_allocationLimit ?? Limits.MaxAllocatedBytes) + 1);

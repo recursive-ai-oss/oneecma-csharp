@@ -90,6 +90,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- A replay of a damaged or altered record log could be given more fuel or memory than its limits allow. Counts out of range are
+  now refused as a damaged log, and a count in the log never gives back what the replay has used.
 - **A replay of a run that `Interrupt` or `Terminate` stopped could go another way** ("the replay asked for EntryEnd but the log has
   Stop"), as in 1.6.0 and 1.7.0: after a host call that the log does not hold, such as making text of a string built from pieces or an
   event loop waiting for host work, and after a .NET exception from a host function, whose `Error` the replay did not bill. The latter

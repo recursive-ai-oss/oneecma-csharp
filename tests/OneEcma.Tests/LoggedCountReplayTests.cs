@@ -1,3 +1,5 @@
+using RecursiveAI.OneEcma.Diagnostics;
+
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>
@@ -52,5 +54,75 @@ public sealed class LoggedCountReplayTests
         engine.Evaluate(source, "a.js", Ct);
 
         Assert.Equal(engine.AgentInternal.Allocated, Replay(engine).Engine.AgentInternal.Allocated);
+    }
+
+    private static readonly EngineLimits Small = new() { Fuel = 1_000_000 };
+
+    // The log with a CutState of these counts put in before the first event of a kind that stands at or after the n-th entry call.
+    private static RecordLog Tamper(RecordLog log, LogTag before, int nth, params long[] counts)
+    {
+        var reader = new LogReader(log);
+        for (int seen = 0; ; reader.SkipEvent())
+        {
+            if (reader.Peek == before && seen++ == nth)
+            {
+                break;
+            }
+        }
+
+        byte[] bytes = log.ToArray();
+        int at = bytes.Length - log.Length + reader.Pos;
+        var event_ = new List<byte> { (byte)LogTag.CutState };
+        foreach (long count in counts)
+        {
+            ulong v = (ulong)count;
+            for (; v >= 0x80; v >>= 7)
+            {
+                event_.Add((byte)(v | 0x80));
+            }
+
+            event_.Add((byte)v);
+        }
+
+        return RecordLog.FromArray([.. bytes[..at], .. event_, .. bytes[at..]]);
+    }
+
+    private static RecordLog RecordSpin()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = Small });
+        Assert.Equal(LimitKind.Fuel, Assert.Throws<JsLimitException>(() => engine.Evaluate("for (;;) {}", "spin.js", Ct)).Kind);
+        Assert.Equal(LimitKind.Fuel, Assert.Throws<JsLimitException>(() => engine.Evaluate("for (let i = 0; i < 20000; i++) {}", "again.js", Ct)).Kind);
+        return engine.RecordLog;
+    }
+
+    [Theory]
+    [InlineData(0L, 0L, 1L << 62, 0L, 0L)]
+    [InlineData(0L, 1L << 40, 0L, 0L, 0L)]
+    [InlineData(-1L, 0L, 0L, 0L, 0L)]
+    [InlineData(0L, 0L, long.MinValue, 0L, 0L)]
+    [InlineData(0L, 0L, 0L, -1L, 0L)]
+    [InlineData(0L, 0L, 0L, 0L, -1L)]
+    public void ACountOutOfRangeIsADamagedLog(long checks, long fuel, long total, long allocated, long unpolled)
+    {
+        foreach (LogTag before in new[] { LogTag.Eval, LogTag.EntryEnd })
+        {
+            RecordLog log = Tamper(RecordSpin(), before, 0, checks, fuel, total, allocated, unpolled);
+            ReplayResult replay = ScriptEngine.Replay(log, new ReplayOptions { Trace = false, Limits = Small }, Ct);
+            Assert.StartsWith("the log is damaged", replay.Divergence, StringComparison.Ordinal);
+        }
+    }
+
+    // Within the limits, but more fuel than the replay has left: it is not given.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACutStateDoesNotRefillASpentEngine(bool atEnd)
+    {
+        RecordLog log = Tamper(RecordSpin(), atEnd ? LogTag.EntryEnd : LogTag.Eval, 1, 0, 0, 1_000_000, 0, 0);
+        ReplayResult replay = ScriptEngine.Replay(log, new ReplayOptions { Trace = false, Limits = Small }, Ct);
+        Assert.Null(replay.Divergence);
+        Assert.Equal(LimitKind.Fuel, replay.Limit?.Kind);
+        Assert.True(replay.Engine.AgentInternal.FuelRemaining <= 0);
+        Assert.True(replay.Engine.AgentInternal.Allocated > 0);
     }
 }
