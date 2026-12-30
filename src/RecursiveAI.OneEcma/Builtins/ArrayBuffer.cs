@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -38,11 +40,34 @@ internal sealed class JsArrayBuffer : JsObject
     /// <summary>True for a buffer made by host code (<see cref="JsRealm.NewArrayBuffer(int, int?)"/>), which script has not seen until the host hands it over.</summary>
     internal bool HostMade;
 
+    /// <summary>
+    /// The bytes of the data blocks of the buffers in <paramref name="buffers"/> that are still alive: the current length of each,
+    /// none for a detached one, and a block that several SharedArrayBuffers are over once.
+    /// </summary>
+    internal static long LiveBytes(ConditionalWeakTable<JsArrayBuffer, object?> buffers)
+    {
+        long total = 0;
+        HashSet<SharedBlock>? counted = null;
+        foreach (KeyValuePair<JsArrayBuffer, object?> entry in buffers)
+        {
+            JsArrayBuffer b = entry.Key;
+            if (b.Block is null || (counted ??= []).Add(b.Block))
+            {
+                total += b.ByteLength;
+            }
+        }
+
+        return total;
+    }
+
     private JsArrayBuffer(JsObject proto, byte[] data)
         : base(proto)
     {
         Data = data;
         _length = data.Length;
+
+        // Counted for the realm whose code makes the buffer, where its host asked (JsRealm.TrackArrayBuffers).
+        Agent.CurrentOrNull?.Realm?.TrackedBuffers?.Add(this, null);
     }
 
     internal override string ClassName => Shared ? "SharedArrayBuffer" : "ArrayBuffer";
