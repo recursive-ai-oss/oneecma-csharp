@@ -51,6 +51,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Faster calls of compiled functions that iterate, spread, take rest parameters or use regular expression or template literals,
+  `instanceof` or `typeof` of a global:** they now run without a heap frame.
 - A computed read on a string (`text["charCodeAt"]`, `text["length"]` with the name in a variable) costs less: the realm is
   no longer looked up again for it, and the rarer kinds of element read are no longer on its path.
 - **Interpreted code runs faster.** The interpreter's dispatch loop is kept apart from its exception handling, so its position and code stay in registers: about 4% fewer cycles on framework update code, 9% on call-heavy code. As a result, native callbacks that call back into interpreted script (`map`, `call`, getters) nest about a quarter less deep on small threads before the usual catchable `RangeError`.

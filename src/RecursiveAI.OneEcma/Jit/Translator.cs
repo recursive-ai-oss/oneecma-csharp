@@ -327,6 +327,13 @@ internal sealed partial class Translator
         _il.Emit(OpCodes.Ldarg_3);
         Call(nameof(Vm.Jit.FreeRecord));
         _il.Emit(OpCodes.Stloc, _act);
+        if (_span && !_a.ReadsArgumentsObject())
+        {
+            // The record is used again from call to call, and a frame made on the way out takes the object in it: none here.
+            _il.Emit(OpCodes.Ldloc, _act);
+            Call(nameof(Vm.Jit.FreeNoArguments));
+        }
+
         _il.Emit(OpCodes.Ldarg_2);
         _il.Emit(OpCodes.Ldfld, FuncCode);
         _il.Emit(OpCodes.Stloc, _fc);
@@ -671,6 +678,11 @@ internal sealed partial class Translator
     private bool FreeInstruction(int pc, Instr ins, Kind[] s)
     {
         int d = s.Length;
+        if (FreeShared(pc, ins, s))
+        {
+            return true;
+        }
+
         switch (ins.Op)
         {
             case Op.TryLeave:
@@ -981,6 +993,10 @@ internal sealed partial class Translator
     }
 
     /// <summary>The locals the instructions of this method use, and those they write. The method of a whole function holds them all.</summary>
+    /// <remarks>
+    /// Iterator instructions name a local too (the done flag of an array pattern) and are not counted: a method that is cut runs them
+    /// through the interpreter's handler, on the frame, and the frameless form, which uses the .NET local, is never cut.
+    /// </remarks>
     private void FindLocals()
     {
         if (_plan is null)

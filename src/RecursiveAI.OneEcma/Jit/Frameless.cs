@@ -5,8 +5,8 @@ namespace RecursiveAI.OneEcma;
 
 // SCRIPT CALLS WITHOUT A HEAP FRAME.
 //
-// A function that compiles and that uses nothing which needs a Frame (Analysis.FreeArity: no shared instruction but for-in, delete and
-// the reads of `arguments`, at most 12 parameters) is translated a second time once it has gone on being called (CodeCache: compiling in two steps), to
+// A function that compiles and that uses nothing which needs a Frame (Analysis.FreeArity: no shared instruction but those with a
+// helper that takes values, FramelessOps.cs; at most 12 parameters) is translated a second time once it has gone on being called (CodeCache: compiling in two steps), to
 //
 //     JsValue js_name(object unused, Agent ag, ScriptFunction fn, JsValue self, JsValue a0, ... JsValue aN-1)      FreeCodeN
 //
@@ -16,8 +16,8 @@ namespace RecursiveAI.OneEcma;
 // runs at (Frame.Depth), so a walk of the activations finds the frameless ones between two frames: Agent.CaptureFrames,
 // ScriptFunction.LegacyCaller, Agent.Here. Agent.Frame stays the innermost activation that has a frame.
 //
-// A function that does nothing with `arguments` but read its length and elements, and writes none of its parameters, takes them as a span,
-// however many the call passes:
+// A function with a rest parameter, and one that does nothing with `arguments` but read its length and elements and writes none of its
+// parameters, takes the arguments as a span, however many the call passes:
 //
 //     JsValue js_name(object unused, Agent ag, ScriptFunction fn, JsValue self, ReadOnlySpan<JsValue> args)                 FreeCodeV
 //

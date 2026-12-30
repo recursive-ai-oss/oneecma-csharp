@@ -283,7 +283,7 @@ public sealed class FramelessCallTests
 
     [Theory]
     [InlineData("wide", true)]
-    [InlineData("loop", false)]
+    [InlineData("loop", true)]
     [InlineData("probe", true)]
     [InlineData("over", false)]
     public void AFunctionCutIntoSeveralMethodsGetsItsFurtherForms(string name, bool frameless)
