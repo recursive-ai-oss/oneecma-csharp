@@ -980,6 +980,10 @@ internal sealed partial class Translator
     }
 
     /// <summary>The locals the instructions of this method use, and those they write. The method of a whole function holds them all.</summary>
+    /// <remarks>
+    /// Iterator instructions name a local too (the done flag of an array pattern) and are not counted: a method that is cut runs them
+    /// through the interpreter's handler, on the frame, and the frameless form, which uses the .NET local, is never cut.
+    /// </remarks>
     private void FindLocals()
     {
         if (_plan is null)

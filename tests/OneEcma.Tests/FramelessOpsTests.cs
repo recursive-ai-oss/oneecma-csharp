@@ -1,3 +1,5 @@
+using RecursiveAI.OneEcma.Jit;
+
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>
@@ -67,4 +69,48 @@ public sealed class FramelessOpsTests
         "var log = []; function walk(n, ...r) { var s = 0; for (const v of [n]) { const [a, b = n > 0 ? walk(n - 1, n) : 0] = [v]; s += b + a; } return s; } var o; for (var i = 0; i < 6; i++) o = walk(40); o + walk(900)",
         4,
         kilobytes << 10);
+
+    // A function long enough to be cut into several methods, with the steps of an array pattern far from one another: a method can
+    // hold a step and nothing else that names its done flag. The frameless form, where there is one, is never cut.
+    [Theory]
+    [InlineData(280, true)]
+    [InlineData(1_200, false)]
+    public void APatternWhoseStepsFallInDifferentMethodsRunsAsInterpreted(int reads, bool frameless)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = true, CompileThreshold = 1, HotThreshold = 2 });
+        engine.Evaluate(Far(reads, 1), "case.js", ct);
+        FunctionCode code = ((ScriptFunction)engine.Evaluate("take", cancellationToken: ct).Ref!).Code;
+        SplitCode methods = Assert.IsType<SplitCode>(code.Compiled?.Target);
+        int[] starts = methods.Plan.Starts;
+        Assert.True(starts.Length > 1);
+        Assert.Equal(frameless, code.Free is not null);
+        Assert.Contains(Enumerable.Range(0, starts.Length), range =>
+        {
+            Instr[] ops = code.Ops[starts[range]..(range + 1 < starts.Length ? starts[range + 1] : code.Ops.Length)];
+            return ops.Any(step => step.Op == Op.IterStep
+                && !ops.Any(i => i.Op is Op.LoadLocal or Op.LoadLocalChecked or Op.StoreLocal or Op.StoreLocalChecked or Op.SetLocal && i.A == step.A));
+        });
+
+        // Code is shared by engines that run the same text, so each run gets its own.
+        int own = 2;
+        foreach ((int compile, int hot) in ((int, int)[])[(1, 100_000), (1, 1), (1, 7), (3, 5)])
+        {
+            var limits = new EngineLimits { Fuel = 5_000_000 };
+            string interpreted = FramelessCallTests.Run(Far(reads, own), limits, 0, counted: true);
+            Assert.Contains("return", interpreted, StringComparison.Ordinal);
+            Assert.Equal(interpreted, FramelessCallTests.Run(Far(reads, own++), limits, compile, hotAfter: hot, counted: true));
+        }
+    }
+
+    // Iterables that end, fail or go on at each step of the pattern, so that it is closed or left alone in turn.
+    private static string Far(int reads, int own)
+    {
+        string filler = string.Concat(Enumerable.Repeat("s += o.x, ", reads / 4));
+        return Logged + "function take(x, o) { if (o.x > " + (1_000_000 + own) + ") return; var s = 0; "
+            + "var [a = (" + filler + "-1), b = (" + filler + "-2), , c = (" + filler + "o.no.p), ...d] = x; "
+            + filler + "0; var [e, f = (" + filler + "-3)] = x; return [a, b, c, d, e, f, s].join(); } "
+            + "var out = []; for (var k = 0; k < 24; k++) { try { out.push(take(it(k % 7, k % 11 === 10 ? 2 : 0, ['', 'return', 'next'][k % 3]), { x: k })); } "
+            + "catch (error) { out.push(error.message, error.stack); } } out.join() + log.join()";
+    }
 }
