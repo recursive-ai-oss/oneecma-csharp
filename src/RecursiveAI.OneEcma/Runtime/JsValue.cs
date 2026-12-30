@@ -285,8 +285,11 @@ public partial struct JsValue : IEquatable<JsValue>
     public static bool operator !=(JsValue a, JsValue b) => !a.Equals(b);
 }
 
-/// <summary>A lazily flattened concatenation, so <c>s = s + x</c> in a loop is linear instead of quadratic.</summary>
-internal sealed class Rope
+/// <summary>
+/// A string whose characters are not in one <see cref="string"/> yet: a lazily flattened concatenation, so <c>s = s + x</c> in a
+/// loop is linear instead of quadratic, or a part of a longer string (<see cref="SliceRope"/>).
+/// </summary>
+internal class Rope
 {
     private object _left;
     private object? _right;
@@ -301,6 +304,39 @@ internal sealed class Rope
         _left = left;
         _right = right;
         Length = length;
+    }
+
+    /// <summary>A rope with no right side: the part of <paramref name="source"/> a <see cref="SliceRope"/> stands for.</summary>
+    private protected Rope(string source, int length)
+    {
+        _left = source;
+        Length = length;
+    }
+
+    /// <summary>The characters of <paramref name="node"/> (a string or a rope) when it has them without joining two sides.</summary>
+    private static bool TryLeaf(object node, out ReadOnlySpan<char> text)
+    {
+        if (node is string s)
+        {
+            text = s;
+            return true;
+        }
+
+        var r = (Rope)node;
+        if (r._flat is not null)
+        {
+            text = r._flat;
+            return true;
+        }
+
+        if (r._right is null)
+        {
+            text = ((string)r._left).AsSpan(((SliceRope)r).Start, r.Length);
+            return true;
+        }
+
+        text = default;
+        return false;
     }
 
     internal int Length { get; }
@@ -321,23 +357,16 @@ internal sealed class Rope
         object cur = this;
         while (sb.Length < max)
         {
-            if (cur is string leaf)
+            if (TryLeaf(cur, out ReadOnlySpan<char> leaf))
             {
-                sb.Append(leaf, 0, Math.Min(leaf.Length, max - sb.Length));
+                sb.Append(leaf[..Math.Min(leaf.Length, max - sb.Length)]);
             }
             else
             {
                 var r = (Rope)cur;
-                if (r._flat is not null)
-                {
-                    sb.Append(r._flat, 0, Math.Min(r._flat.Length, max - sb.Length));
-                }
-                else
-                {
-                    (pending ??= new Stack<object>()).Push(r._right!);
-                    cur = r._left;
-                    continue;
-                }
+                (pending ??= new Stack<object>()).Push(r._right!);
+                cur = r._left;
+                continue;
             }
 
             if (pending is null || pending.Count == 0)
@@ -380,8 +409,7 @@ internal sealed class Rope
         int offset = index;
         for (int steps = 0; steps < DeepestWalk; steps++)
         {
-            string? leaf = cur as string ?? ((Rope)cur)._flat;
-            if (leaf is not null)
+            if (TryLeaf(cur, out ReadOnlySpan<char> leaf))
             {
                 return leaf[offset];
             }
@@ -440,8 +468,7 @@ internal sealed class Rope
             object cur = root;
             while (true)
             {
-                string? leaf = cur as string ?? ((Rope)cur)._flat;
-                if (leaf is not null)
+                if (TryLeaf(cur, out ReadOnlySpan<char> leaf))
                 {
                     pos -= leaf.Length;
                     leaf.CopyTo(span[pos..]);
@@ -478,6 +505,19 @@ internal sealed class Rope
         _right = null;
         return result;
     }
+}
+
+/// <summary>
+/// Part of a longer string whose characters are copied only when something needs them. The copy is charged like any rope's flat string:
+/// one source can give any number of slices, so its own charge does not cover them. A slice keeps the whole source alive until the copy
+/// is made, so it is for a source that was charged in full already. It is never shorter than a concatenation's rope
+/// (<see cref="Shortest"/>), so <see cref="Ops.Concat(Agent, JsValue, JsValue)"/> meets no rope below that length.
+/// </summary>
+internal sealed class SliceRope(string source, int start, int length) : Rope(source, length)
+{
+    internal const int Shortest = 24;
+
+    internal int Start { get; } = start;
 }
 
 /// <summary>A property key: a string or a symbol (ECMA-262 6.1.7).</summary>

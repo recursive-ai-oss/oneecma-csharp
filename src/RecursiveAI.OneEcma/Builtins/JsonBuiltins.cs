@@ -643,23 +643,40 @@ internal static partial class Builtins
         internal long Index;
         internal List<string>? Keys;
         internal string? Pending;
+
+        internal void Recycle()
+        {
+            Val = default;
+            Record = null;
+            IsArray = false;
+            Len = 0;
+            Index = 0;
+            Keys = null;
+            Pending = null;
+        }
     }
 
     /// <summary>InternalizeJSONProperty without recursion: the walk over the parsed value keeps its own stack.</summary>
     private static JsValue Internalize(Realm r, JsObject root, JsValue reviver, string source, JsonParser.ParseRecord? snapshot)
     {
         var stack = new List<ReviveFrame>();
+
+        // Finished frames are used again, so that a value costs no frame of its own.
+        var spare = new Stack<ReviveFrame>();
         ReviveFrame Enter(JsObject holder, string name, JsonParser.ParseRecord? rec)
         {
             Agent.Current.Tick();
-            var f = new ReviveFrame { Holder = holder, Name = name, Record = rec };
+            ReviveFrame f = spare.Count > 0 ? spare.Pop() : new ReviveFrame();
+            f.Holder = holder;
+            f.Name = name;
+            f.Record = rec;
             f.Val = holder.Get(name);
             f.Context = r.NewObject();
             if (rec is not null && Ops.SameValue(rec.Value, f.Val))
             {
                 if (!f.Val.IsObject)
                 {
-                    f.Context.CreateDataPropertyOrThrow("source", Ops.Str(source.Substring(rec.Start, rec.End - rec.Start)));
+                    f.Context.CreateDataPropertyOrThrow("source", SourceText(source, rec));
                 }
             }
             else
@@ -743,9 +760,37 @@ internal static partial class Builtins
                 return result;
             }
 
+            f.Recycle();
+            spare.Push(f);
+
             returned = result;
             haveReturn = true;
         }
+    }
+
+    /// <summary>
+    /// The source text of a primitive, for <c>context.source</c>. Most revivers never read it, so a long text is not copied until
+    /// something needs its characters, and the usual short ones are strings there already are.
+    /// </summary>
+    private static JsValue SourceText(string source, JsonParser.ParseRecord rec)
+    {
+        int length = rec.End - rec.Start;
+        if (length >= SliceRope.Shortest)
+        {
+            return JsValue.FromRope(new SliceRope(source, rec.Start, length));
+        }
+
+        JsValue v = rec.Value;
+        string? known = v.IsNull ? "null" : v.IsBoolean ? (JsValue.Truthy(v) ? "true" : "false") : null;
+
+        // Only an integer below 1024 has its text ready; its source may still be written another way ("1e2").
+        if (v.IsNumber && v.Num is >= 0 and < 1024 && v.Num == (int)v.Num)
+        {
+            known = Ops.NumberToStr(v.Num);
+        }
+
+        ReadOnlySpan<char> text = source.AsSpan(rec.Start, length);
+        return Ops.Str(known is not null && text.SequenceEqual(known) ? known : text.ToString());
     }
 
     /// <summary>EnumerableOwnProperties (7.3.23) with kind key, restricted to string keys.</summary>

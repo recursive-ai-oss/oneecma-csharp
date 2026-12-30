@@ -55,6 +55,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- `JSON.parse` with a reviver copies a long `context.source` only when script uses its characters, so a reviver that does not read
+  it no longer makes a second copy of every long string in the text. The copies that are made now count against
+  `MaxAllocatedBytes`.
 - Reads of platform object members and of names they do not have are faster when a program reads more names than a few, or by computed keys, and no longer allocate once warm; so are members such as `item` and `length` of collections with named properties.
 - **Fewer property lookups.** An assignment that adds a property the prototype chain has as writable data no longer takes the
   general path, and its site remembers it; computed reads and writes make their key once, also when it is still a rope.
