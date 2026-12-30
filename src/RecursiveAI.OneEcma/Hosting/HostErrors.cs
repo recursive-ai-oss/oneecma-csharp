@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Diagnostics;
@@ -246,11 +247,7 @@ internal static class HostCalls
     private static JsValue Run(Agent ag, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)
     {
         string member = site.Member;
-        Recorder? rec = ag.Recorder;
-
-        // Nothing is recorded for a log no replay can use (it outgrew its limit, or the run did something it cannot hold), nor for what
-        // diagnostics read; the host function just runs. The recording of a replayable log is the cost the rest of this class keeps small.
-        if (rec is null || ag.Diagnosing || ag.Observing > 0 || (rec.Log.NotReplayableReason is not null && rec.Reader is null))
+        if (IsUnlogged(ag, out Recorder? rec))
         {
             try
             {
@@ -294,6 +291,84 @@ internal static class HostCalls
             ag.StackChecks = checks;
             ag.NativeCallsBase = callsBase;
         }
+    }
+
+    /// <summary>
+    /// Whether a host call made now goes into no log. Nothing is recorded for a log no replay can use (it outgrew its limit, or the run
+    /// did something it cannot hold), nor for what diagnostics read; the host code just runs. The recording of a replayable log is the
+    /// cost the rest of this class keeps small.
+    /// </summary>
+    internal static bool IsUnlogged(Agent ag, [NotNullWhen(false)] out Recorder? rec)
+    {
+        rec = ag.Recorder;
+        return rec is null || ag.Diagnosing || ag.Observing > 0 || (rec.Log.NotReplayableReason is not null && rec.Reader is null);
+    }
+
+    /// <summary>
+    /// A question to a legacy platform handler that reads only, asked when no log takes it (see <see cref="IsUnlogged"/>): the host
+    /// function call of <see cref="Invoke"/> without the argument list, the delegate and the layers between them. Script can read an
+    /// indexed property in a tight loop, so those cost more than most handlers do. It must keep doing what <see cref="Invoke"/> does
+    /// for such a call: the stack reserve before host code, the stop token, the allocation charge, the translation of .NET exceptions
+    /// and the new throw outside the catch block.
+    /// </summary>
+    /// <returns>What the handler answered; <paramref name="value"/> is undefined when that is false.</returns>
+    internal static bool Ask<T>(Agent ag, Site site, JsLegacyPlatformHandler handler, JsHostObject self, T question, out JsValue value)
+        where T : struct, IHandlerQuestion
+    {
+        ExceptionDispatchInfo held;
+        try
+        {
+            StopScope? read = ag.TokenRead;
+            ag.TokenRead = null;
+            Profiling.HostEnter(ag, site.Member);
+            try
+            {
+                bool found;
+                JsValue answer;
+                (long Serial, double Deadline) mark = ag.StopMark;
+                try
+                {
+                    if (!ag.HasHostRoom())
+                    {
+                        throw ag.StackRanOutBeforeHostCode();
+                    }
+
+                    found = question.Ask(handler, self, out answer);
+                }
+                catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
+                {
+                    throw ag.Halt(over.Cause, over.LimitMs);
+                }
+
+                if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
+                {
+                    throw ag.Halt(stop.Cause, stop.LimitMs);
+                }
+
+                // The hole is how a host function says "no such property", so a handler cannot answer with it.
+                found &= !answer.IsHole;
+                value = found ? answer : default;
+                ValueCodec.Charge(ag, value);
+                return found;
+            }
+            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
+            {
+                throw HostErrors.FromException(e, site.Member);
+            }
+            finally
+            {
+                Profiling.HostLeave(ag);
+                ag.TokenRead = read;
+            }
+        }
+        catch (Exception e)
+        {
+            held = Unwind.Hold(e);
+        }
+
+        held.Throw();
+        value = default;
+        return false;
     }
 
     private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)

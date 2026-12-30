@@ -1,6 +1,13 @@
 using System.Runtime.CompilerServices;
+using RecursiveAI.OneEcma.Runtime;
 
 namespace RecursiveAI.OneEcma;
+
+/// <summary>One read-only question to a handler (see <see cref="HostCalls.Ask"/>).</summary>
+internal interface IHandlerQuestion
+{
+    bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value);
+}
 
 /// <summary>Room for the receiver-independent arguments of one handler call without allocating.</summary>
 [InlineArray(3)]
@@ -144,6 +151,12 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
 
     public override bool IsSupportedIndex(JsHostObject self, uint index)
     {
+        Agent agent = Agent.Current;
+        if (HostCalls.IsUnlogged(agent, out _))
+        {
+            return HostCalls.Ask(agent, _isIndex, _inner, self, new IndexCheck(index), out _);
+        }
+
         HandlerArgs a = default;
         a[0] = JsValue.FromNumber(index);
         return HostCalls.Invoke(_fIsIndex, _isIndex, JsValue.FromObject(self), ((ReadOnlySpan<JsValue>)a)[..1]).IsTrue;
@@ -164,6 +177,12 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
 
     public override bool TryGetIndexed(JsHostObject self, uint index, out JsValue value)
     {
+        Agent agent = Agent.Current;
+        if (HostCalls.IsUnlogged(agent, out _))
+        {
+            return HostCalls.Ask(agent, _getIndex, _inner, self, new IndexValue(index), out value);
+        }
+
         HandlerArgs a = default;
         a[0] = JsValue.FromNumber(index);
         value = HostCalls.Invoke(_fGetIndex, _getIndex, JsValue.FromObject(self), ((ReadOnlySpan<JsValue>)a)[..1]);
@@ -187,6 +206,12 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
 
     public override bool TryGetNamed(JsHostObject self, string name, out JsValue value)
     {
+        Agent agent = Agent.Current;
+        if (HostCalls.IsUnlogged(agent, out _))
+        {
+            return HostCalls.Ask(agent, _getName, _inner, self, new NameValue(name), out value);
+        }
+
         HandlerArgs a = default;
         a[0] = JsValue.FromString(name);
         value = HostCalls.Invoke(_fGetName, _getName, JsValue.FromObject(self), ((ReadOnlySpan<JsValue>)a)[..1]);
@@ -201,6 +226,12 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
 
     public override bool IsSupportedName(JsHostObject self, string name)
     {
+        Agent agent = Agent.Current;
+        if (HostCalls.IsUnlogged(agent, out _))
+        {
+            return HostCalls.Ask(agent, _isName, _inner, self, new NameCheck(name), out _);
+        }
+
         HandlerArgs a = default;
         a[0] = JsValue.FromString(name);
         return HostCalls.Invoke(_fIsName, _isName, JsValue.FromObject(self), ((ReadOnlySpan<JsValue>)a)[..1]).IsTrue;
@@ -233,5 +264,33 @@ internal sealed class LoggedHandler : JsLegacyPlatformHandler
         HandlerArgs a = default;
         a[0] = JsValue.FromString(name);
         return HostCalls.Invoke(_fDeleteName, _deleteName, JsValue.FromObject(self), ((ReadOnlySpan<JsValue>)a)[..1]).IsTrue;
+    }
+
+    private readonly struct IndexValue(uint index) : IHandlerQuestion
+    {
+        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value) => handler.TryGetIndexed(self, index, out value);
+    }
+
+    private readonly struct NameValue(string name) : IHandlerQuestion
+    {
+        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value) => handler.TryGetNamed(self, name, out value);
+    }
+
+    private readonly struct IndexCheck(uint index) : IHandlerQuestion
+    {
+        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value)
+        {
+            value = default;
+            return handler.IsSupportedIndex(self, index);
+        }
+    }
+
+    private readonly struct NameCheck(string name) : IHandlerQuestion
+    {
+        public bool Ask(JsLegacyPlatformHandler handler, JsHostObject self, out JsValue value)
+        {
+            value = default;
+            return handler.IsSupportedName(self, name);
+        }
     }
 }
