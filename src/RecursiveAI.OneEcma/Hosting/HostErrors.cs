@@ -616,11 +616,11 @@ internal static class HostCalls
 
         r.SeekTo(r.Pos - 1);
 
-        // Building the recorded value is the replay's own work; what the call costs the script is charged below from the value, exactly as
-        // the recording charged what the host function returned.
+        // What the call costs the script is charged below from the value, exactly as the recording charged what the host function
+        // returned.
         bool opaque = false;
         long taskId = -1;
-        JsValue v = Agent.Current.Diagnose(() => Recorder.ReadOutcome(r, member, Agent.Current.Realm, out opaque, out taskId, null, lastThrown, rec));
+        JsValue v = rec.ReadAnswer(r, member, out opaque, out taskId, null, lastThrown);
         if (opaque)
         {
             throw rec.Diverged("a host result the log carries", LogTag.HostCall);

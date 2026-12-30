@@ -919,9 +919,11 @@ internal sealed class Recorder
         WriteDotNetOutcome(e);
     }
 
+    private const byte DotNetOutcome = 1;
+
     private void WriteDotNetOutcome(Exception e)
     {
-        Log.Byte(1);
+        Log.Byte(DotNetOutcome);
         Log.Str(e.GetType().Name);
         Log.Str(e.GetType().FullName ?? e.GetType().Name);
         Log.Str(e.Message);
@@ -1024,9 +1026,8 @@ internal sealed class Recorder
             PendingSites.Remove(id, out (string Member, List<StackFrameInfo> Frames) site);
             try
             {
-                // Building the recorded value is the replay's own work; the script is charged once, from the value, below.
-                bool opaque = false;
-                JsValue v = Agent.Current.Diagnose(() => ReadOutcome(r, site.Member ?? "task", Agent.Current.Realm, out opaque, out _, site.Frames));
+                // The script is charged once, from the value, below.
+                JsValue v = ReadAnswer(r, site.Member ?? "task", out bool opaque, out _, site.Frames, null);
                 if (opaque)
                 {
                     throw Diverged("a settled task value", LogTag.Settle);
@@ -1053,6 +1054,28 @@ internal sealed class Recorder
 
         r.Tag();
         return r;
+    }
+
+    /// <summary>
+    /// <see cref="ReadOutcome"/> for the answer of a host call or a settled task. Building the recorded value is the replay's own work and
+    /// is charged nothing. The error made for a .NET exception is the exception: the recording charged it as it charges any error, and the
+    /// bill decides where a memory limit ends the run and where script looks for a stop request.
+    /// </summary>
+    internal JsValue ReadAnswer(LogReader r, string member, out bool opaque, out long taskId, IReadOnlyList<StackFrameInfo>? scriptFrames, JsException? callbackError)
+    {
+        byte first = r.Next();
+        r.SeekTo(r.Pos - 1);
+        if (first == DotNetOutcome)
+        {
+            return ReadOutcome(r, member, Agent.Current.Realm, out opaque, out taskId, scriptFrames, callbackError, this);
+        }
+
+        bool carried = false;
+        long id = -1;
+        JsValue v = Agent.Current.Diagnose(() => ReadOutcome(r, member, Agent.Current.Realm, out carried, out id, scriptFrames, callbackError, this));
+        opaque = carried;
+        taskId = id;
+        return v;
     }
 
     /// <summary>Reads the outcome of a host call or task settlement and applies it: returns the value, throws the recorded error, or reports an opaque result.</summary>

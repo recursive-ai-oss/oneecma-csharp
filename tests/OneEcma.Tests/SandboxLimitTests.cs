@@ -114,12 +114,42 @@ public class SandboxLimitTests
         Assert.True(ms < 2_000, ms + " ms");
     }
 
+    // Far above the 1000 ms limit of the tests below: a shared, loaded machine can take several times the limit (collector pauses,
+    // other work), so the bound only guards against a limit that is not enforced. That a multiplication is ended from inside is
+    // shown without real time by TheWallClockIsReadWhileOneMultiplicationRuns.
+    private const int HangBoundMs = 30_000;
+
     [Fact]
     public void ALongMultiplicationEndsAtTheWallClockWhateverTheFuel()
     {
         var (e, ms) = Run(Engine(1L << 40, fuel: long.MaxValue / 4, wallMs: 1000), "let b = 3n; for (;;) b = b * b;", Ct);
         Assert.Equal(LimitKind.WallClock, e.Kind);
-        Assert.True(ms is > 800 and < 3500, ms + " ms");
+        Assert.NotNull(e.Report);
+        Assert.Contains("wall-clock limit of 1000 ms", e.Report.Headline, StringComparison.Ordinal);
+        Assert.True(ms is > 800 and < HangBoundMs, ms + " ms");
+    }
+
+    // Every reading moves this clock on, so time passes only where the engine looks at it.
+    private sealed class ReadingClock : DefaultHost
+    {
+        private double _ms;
+
+        public override double MonotonicMs() => _ms += 50;
+    }
+
+    [Fact]
+    public void TheWallClockIsReadWhileOneMultiplicationRuns()
+    {
+        // The limit is twenty readings away. Outside the multiplication the script gives no occasion for that many, and the
+        // multiplication of two 1 MB operands is done in more pieces than that, each preceded by a reading.
+        var engine = new ScriptEngine(new ScriptEngineOptions
+        {
+            Host = new ReadingClock(),
+            Limits = new EngineLimits { MaxAllocatedBytes = 1L << 40, Fuel = long.MaxValue / 4, WallClockMs = 1000 },
+            ExplainErrors = false,
+        });
+        var e = Assert.Throws<JsLimitException>(() => engine.Evaluate("const a = (1n << 8000000n) - 1n; a * a; 'finished'", "one.js", Ct));
+        Assert.Equal(LimitKind.WallClock, e.Kind);
     }
 
     [Fact]
@@ -127,7 +157,7 @@ public class SandboxLimitTests
     {
         var (e, ms) = Run(Engine(1L << 40, fuel: long.MaxValue / 4, wallMs: 1000), "3n ** 10000000n", Ct);
         Assert.Equal(LimitKind.WallClock, e.Kind);
-        Assert.True(ms < 3500, ms + " ms");
+        Assert.True(ms < HangBoundMs, ms + " ms");
     }
 
     [Fact]
