@@ -37,8 +37,11 @@ internal sealed class OptSettings
     /// </summary>
     internal int MaxInlineDepth;
 
-    /// <summary>A call of a small function that only reads is replaced by its body (<see cref="Leaves"/>), at any depth.</summary>
-    internal bool InlineLeaves = true;
+    /// <summary>
+    /// A call of a small function that only reads is replaced by its body (<see cref="Leaves"/>), at any depth. Off: no program has
+    /// been measured to run faster with it.
+    /// </summary>
+    internal bool InlineLeaves;
 
     /// <summary>Testing: every guard of this many fails, and a failing one is added before each observable node; 0 for never.</summary>
     internal int StressEvery;
@@ -59,7 +62,7 @@ internal sealed class OptSettings
     internal static OptSettings? ForThisThread;
 
     /// <summary>A forced run: every function that can be is optimized as early as it can be.</summary>
-    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, MaxInlineDepth = 3, Backend = backend };
+    internal static OptSettings Forced(IBackend backend) => new() { Threshold = 2, RecordAfter = 0, MaxInlineDepth = 3, InlineLeaves = true, Backend = backend };
 }
 
 /// <summary>Where the decision to optimize is taken and the result installed.</summary>
