@@ -17,6 +17,12 @@ internal static class CompileThresholdSetup
             ScriptEngine.DefaultCompileThreshold = threshold;
             ScriptEngine.DefaultCompileInBackground = false;
         }
+        else if (OptimizeThresholdSetupAttribute.Requested)
+        {
+            // Only compiled code counts towards optimizing, and a test is too short for the usual threshold.
+            ScriptEngine.DefaultCompileThreshold = 3;
+            ScriptEngine.DefaultCompileInBackground = false;
+        }
 
         // With ONEECMA_DEOPT_EVERY=n compiled code leaves for the interpreter about every n instructions.
         if (int.TryParse(Environment.GetEnvironmentVariable("ONEECMA_DEOPT_EVERY"), out int every) && every > 0)
