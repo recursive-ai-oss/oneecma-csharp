@@ -97,7 +97,8 @@ internal sealed partial class Agent
     private const long MaxCount = long.MaxValue / 4;
 
     // A log is data from outside. A replay counts no more than the recording did, so a CutState can only take away: it never leaves
-    // more fuel, or fewer bytes allocated or stop checks made, than the replay counted itself.
+    // more fuel, or fewer bytes allocated or stop checks made, than the replay counted itself, and so none above the replay's own
+    // limits (which may be smaller than the recording's).
     internal void ReplayCutStates(LogReader reader)
     {
         while (reader.HasMore && reader.Peek == LogTag.CutState)
@@ -111,9 +112,9 @@ internal sealed partial class Agent
 
             // The two fuel counts go below zero where a charge overshoots; the slice is never refilled past 4096.
             if (checks is < 0 or > MaxCount || fuel is < -MaxCount or > 4096 || total is < -MaxCount or > long.MaxValue - 4096
-                || total + fuel > Math.Max(FuelLimit, 0) || allocated is < 0 or > MaxCount || unpolled is < 0 or >= BytesPerPoll)
+                || allocated is < 0 or > MaxCount || unpolled is < 0 or >= BytesPerPoll)
             {
-                string damaged = "the log is damaged, or was recorded under larger limits: a CutState event holds a count out of range";
+                string damaged = "the log is damaged: a CutState event holds a count out of range";
                 if (Recorder is { } rec)
                 {
                     rec.Divergence ??= damaged;

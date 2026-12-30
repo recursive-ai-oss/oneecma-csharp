@@ -96,7 +96,7 @@ public sealed class LoggedCountReplayTests
     }
 
     [Theory]
-    [InlineData(0L, 0L, 1L << 62, 0L, 0L)]
+    [InlineData(0L, 0L, long.MaxValue, 0L, 0L)]
     [InlineData(0L, 1L << 40, 0L, 0L, 0L)]
     [InlineData(-1L, 0L, 0L, 0L, 0L)]
     [InlineData(0L, 0L, long.MinValue, 0L, 0L)]
@@ -112,13 +112,15 @@ public sealed class LoggedCountReplayTests
         }
     }
 
-    // Within the limits, but more fuel than the replay has left: it is not given.
+    // More fuel than the replay has left, within its limit or far above it: it is not given.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ACutStateDoesNotRefillASpentEngine(bool atEnd)
+    [InlineData(false, 1_000_000L)]
+    [InlineData(true, 1_000_000L)]
+    [InlineData(false, 1L << 62)]
+    [InlineData(true, 1L << 62)]
+    public void ACutStateDoesNotRefillASpentEngine(bool atEnd, long fuel)
     {
-        RecordLog log = Tamper(RecordSpin(), atEnd ? LogTag.EntryEnd : LogTag.Eval, 1, 0, 0, 1_000_000, 0, 0);
+        RecordLog log = Tamper(RecordSpin(), atEnd ? LogTag.EntryEnd : LogTag.Eval, 1, 0, 0, fuel, 0, 0);
         ReplayResult replay = ScriptEngine.Replay(log, new ReplayOptions { Trace = false, Limits = Small }, Ct);
         Assert.Null(replay.Divergence);
         Assert.Equal(LimitKind.Fuel, replay.Limit?.Kind);
