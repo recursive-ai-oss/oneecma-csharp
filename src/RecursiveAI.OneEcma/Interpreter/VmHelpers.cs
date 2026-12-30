@@ -1567,14 +1567,13 @@ internal static partial class Vm
             if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string or Rope || k.IsNumber))
             {
                 int slot = obj.Shape.Lookup(key, out PropFlags fl);
-                if (slot >= 0)
+                if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
                 {
-                    if ((fl & PropFlags.Accessor) == 0)
-                    {
-                        return obj.Slots[slot];
-                    }
+                    return obj.Slots[slot];
                 }
-                else if (obj.GetType() == typeof(JsObject))
+
+                BillSecondLookup(k);
+                if (slot < 0 && obj.GetType() == typeof(JsObject))
                 {
                     // Such an object has just said all it has of its own, so the walk starts at its prototype.
                     return obj.GetInherited(key, o);
@@ -1738,6 +1737,7 @@ internal static partial class Vm
             PropertyKey key = Ops.ToPropertyKey(k);
             if (!TrySetOrdinary(obj, key, v))
             {
+                BillSecondLookup(k);
                 Ops.SetV(o, key, v, strict);
             }
 
@@ -1750,6 +1750,15 @@ internal static partial class Vm
         }
 
         Ops.SetV(o, Ops.ToPropertyKey(k), v, strict);
+    }
+
+    /// <summary>A computed name that has to be looked up again is billed by its length again, as making its key was.</summary>
+    private static void BillSecondLookup(JsValue k)
+    {
+        if (k.Ref is string { Length: >= Agent.LongTextChars } s)
+        {
+            Agent.ChargeText(s.Length >> 4);
+        }
     }
 
     private static bool DeleteMember(JsValue o, PropertyKey key, bool strict)
