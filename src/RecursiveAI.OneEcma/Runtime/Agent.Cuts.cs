@@ -70,6 +70,25 @@ internal sealed partial class Agent
         log.Varint((ulong)_unpolled);
     }
 
+    // A host also makes calls the log does not hold (text of a primitive, a wait that looks for a stop request). Their stop checks,
+    // fuel and memory are counted but not made again, so where one of them moved a count, the recording notes the counts before its
+    // next call: a stop request found later is logged with its check number, and memory and fuel limits end where they did.
+    private (long, long, long, long, long) _logged;
+
+    private (long, long, long, long, long) Counts => (_stopChecks, Fuel, _fuelTotal, _allocated, _unpolled);
+
+    /// <summary>A logged call is over (or the engine is ready): a replay has the same counts here.</summary>
+    internal void NoteLoggedCounts() => _logged = Counts;
+
+    /// <summary>Called before a call is logged.</summary>
+    internal void SyncCounts(RecordLog log)
+    {
+        if (log.IsReplayable && Counts != _logged)
+        {
+            WriteCutState(log);
+        }
+    }
+
     internal void ReplayCutStates(LogReader reader)
     {
         while (reader.HasMore && reader.Peek == LogTag.CutState)

@@ -637,6 +637,7 @@ public sealed partial class ScriptEngine
         }
 
         int index = rec.EntryCount++;
+        _agent.SyncCounts(rec.Log);
         _agent.StartEntryNumbering();
         InAgent(new OpState(this, rec, kind, a, default), static s =>
         {

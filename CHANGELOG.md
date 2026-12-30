@@ -90,6 +90,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **A replay of a run that `Interrupt` or `Terminate` stopped could go another way** ("the replay asked for EntryEnd but the log has
+  Stop"), as in 1.6.0 and 1.7.0: after a host call that the log does not hold, such as making text of a string built from pieces or an
+  event loop waiting for host work, and after a .NET exception from a host function, whose `Error` the replay did not bill. The latter
+  also moved the place where a replay met a memory limit. Recordings made now replay; the billing fix also holds for older ones.
 - The error of a JSON module that does not parse is placed in that module (file, line and column) instead of in its importer, and `JsRealm.TryGetErrorPosition` gives that place, also for a module that does not parse.
 - Structured serialization with a transfer list looks for a detached `ArrayBuffer` after the value has been serialized, as HTML orders it: an exception from a getter comes first, and a buffer that a getter transferred is a `DataCloneError`.
 - Structured cloning copies `Object.prototype` as a plain object instead of refusing it, as HTML has it.
