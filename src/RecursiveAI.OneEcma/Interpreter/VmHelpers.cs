@@ -1326,9 +1326,9 @@ internal static partial class Vm
     }
 
     /// <summary>
-    /// OrdinarySet (10.1.9.2) for a key the object lacks, when the prototype chain either has no such key (a data property is created)
-    /// or has an accessor with a setter (it is called). Returns false when the general path has to decide. A site cache, when given,
-    /// remembers the walk.
+    /// OrdinarySet (10.1.9.2) for a key the object lacks, when the prototype chain has no such key or has it as a writable data property
+    /// (either way a data property is created on the object), or has an accessor with a setter (it is called). Returns false when the
+    /// general path has to decide. A site cache, when given, remembers the walk.
     /// </summary>
     private static bool TryAssignThroughChain(JsObject obj, PropertyKey key, JsValue v, PropCache? c)
     {
@@ -1353,6 +1353,14 @@ internal static partial class Vm
             if (slot < 0)
             {
                 continue;
+            }
+
+            // ECMA-262 10.1.9.2 step 2: a writable data property up the chain lets the object take its own, and whatever is further up
+            // is not asked. Making it read-only, an accessor or absent gives its holder another shape or version, so a remembered walk
+            // notices. An Error object formats a pending "stack" when it is asked for the property, which only the general path does.
+            if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable && p is not JsError)
+            {
+                break;
             }
 
             // A function's "prototype" that is not created yet is marked as an accessor with no pair in its slot: the general
@@ -1424,24 +1432,6 @@ internal static partial class Vm
 
         JsValue.Copy(ref obj.Slots[slot], v);
         return true;
-    }
-
-    /// <summary>The own data property of an ordinary object named by a string or number, read without building a descriptor.</summary>
-    private static bool TryGetOwnData(JsObject obj, JsValue k, out JsValue value)
-    {
-        // An arguments object keeps mapped values outside its slots, so only objects whose slots are the whole truth qualify.
-        if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string || k.IsNumber))
-        {
-            int slot = obj.Shape.Lookup(Ops.ToPropertyKey(k), out PropFlags fl);
-            if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
-            {
-                value = obj.Slots[slot];
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
     }
 
     /// <summary>charCodeAt on a string or rope with an index in range.</summary>
@@ -1570,12 +1560,27 @@ internal static partial class Vm
     {
         if (o.Ref is JsObject obj)
         {
-            if (TryGetOwnData(obj, k, out JsValue own))
+            // The key is made once and serves the whole read.
+            PropertyKey key = Ops.ToPropertyKey(k);
+
+            // An arguments object keeps mapped values outside its slots, so only objects whose slots are the whole truth are asked here.
+            if (!obj.OverridesGet && (obj.IsPlainStorage || obj is JsArray) && (k.Ref is string or Rope || k.IsNumber))
             {
-                return own;
+                int slot = obj.Shape.Lookup(key, out PropFlags fl);
+                if (slot >= 0 && (fl & PropFlags.Accessor) == 0)
+                {
+                    return obj.Slots[slot];
+                }
+
+                BillSecondLookup(k);
+                if (slot < 0 && obj.GetType() == typeof(JsObject))
+                {
+                    // Such an object has just said all it has of its own, so the walk starts at its prototype.
+                    return obj.GetInherited(key, o);
+                }
             }
 
-            return obj.Get(Ops.ToPropertyKey(k), o);
+            return obj.Get(key, o);
         }
 
         if (o.IsNullish)
@@ -1726,8 +1731,16 @@ internal static partial class Vm
             }
         }
 
-        if (o.Ref is JsObject obj && (k.Ref is string || k.IsNumber) && TrySetOrdinary(obj, Ops.ToPropertyKey(k), v))
+        if (o.Ref is JsObject obj && (k.Ref is string or Rope || k.IsNumber))
         {
+            // A name put together at run time may still be a rope. The key is made once, for whichever way the write goes.
+            PropertyKey key = Ops.ToPropertyKey(k);
+            if (!TrySetOrdinary(obj, key, v))
+            {
+                BillSecondLookup(k);
+                Ops.SetV(o, key, v, strict);
+            }
+
             return;
         }
 
@@ -1737,6 +1750,15 @@ internal static partial class Vm
         }
 
         Ops.SetV(o, Ops.ToPropertyKey(k), v, strict);
+    }
+
+    /// <summary>A computed name that has to be looked up again is billed by its length again, as making its key was.</summary>
+    private static void BillSecondLookup(JsValue k)
+    {
+        if (k.Ref is string { Length: >= Agent.LongTextChars } s)
+        {
+            Agent.ChargeText(s.Length >> 4);
+        }
     }
 
     private static bool DeleteMember(JsValue o, PropertyKey key, bool strict)
