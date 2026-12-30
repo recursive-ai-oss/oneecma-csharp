@@ -1213,7 +1213,9 @@ internal sealed class Backend : IBackend
                     Push(node.Inputs[0], Rep.Tagged);
                     _il.Emit(OpCodes.Ldc_I4, node.Imm);
                     _il.Emit(OpCodes.Ldc_I4, node.Imm2);
-                    Call(node.BytecodeOp == global::RecursiveAI.OneEcma.Op.FGetLength ? nameof(Vm.Jit.GetLength) : nameof(Vm.Jit.GetProp));
+                    // Asked of the instruction as written: the analysed one is a plain GetProp. An array's length is in no shape, so
+                    // no cache of GetProp ever answers for it.
+                    Call(node.Context.Code.Ops[node.Pc].Op == global::RecursiveAI.OneEcma.Op.FGetLength ? nameof(Vm.Jit.GetLength) : nameof(Vm.Jit.GetProp));
                     Set(node, Rep.Tagged);
                     break;
                 case IrOp.SetProp:
