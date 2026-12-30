@@ -103,4 +103,82 @@ public sealed class MemberCacheTests
         Assert.Equal("0", result);
         Assert.InRange(leaf.Members.Count, 1, 64);
     }
+
+    private sealed class Named : JsLegacyPlatformHandler
+    {
+        internal readonly List<string> Asked = [];
+
+        public override bool SupportsIndexed => true;
+        public override bool SupportsNamed => true;
+        public override uint IndexedLength(JsHostObject self) => 0;
+        public override bool TryGetIndexed(JsHostObject self, uint index, out JsValue value)
+        {
+            value = default;
+            return false;
+        }
+
+        public override bool TryGetNamed(JsHostObject self, string name, out JsValue value)
+        {
+            Asked.Add(name);
+            value = JsValue.FromString("named " + name);
+            return name is "item" or "later";
+        }
+
+        public override void GetSupportedNames(JsHostObject self, List<string> names) => names.AddRange(["item", "later"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMemberRememberedOnANamedCollectionFollowsNamedPropertyVisibility(bool compiled)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = compiled, CompileThreshold = compiled ? 1 : 0 });
+        var handler = new Named();
+        JsInterface list = engine.MainRealm.DefineInterface(new JsInterfaceDefinition("List", new JsBrand("List")) { LegacyHandler = handler });
+        list.Operation("item", 1, (_, _) => JsValue.FromNumber(1));
+        list.Operation("size", 0, (_, _) => JsValue.FromNumber(1));
+        engine.MainRealm.DefineData(engine.MainRealm.Global, "list", JsValue.FromObject(list.NewObject(new object())));
+        string result = engine.Evaluate(
+            """
+            const read = () => [typeof list.item, typeof list['size'], list.later, list['later']].join();
+            const each = () => { let last; for (let i = 0; i < 100; i++) last = read(); return last };
+            const out = [each()];
+            List.prototype.later = 'member'; out.push(each());
+            delete List.prototype.later; out.push(each());
+            Object.prototype.later = 'deep'; out.push(each());
+            delete Object.prototype.later;
+            Object.defineProperty(list, 'size', { value: 'own', configurable: true }); out.push(each());
+            delete list.size; out.push(each());
+            out.join(' | ')
+            """,
+            "t.js",
+            Ct).ToString();
+        Assert.Equal(
+            "function,function,named later,named later | function,function,member,member | function,function,named later,named later"
+            + " | function,function,deep,deep | function,string,named later,named later | function,function,named later,named later",
+            result);
+        // A name the interface has never costs a call of the named getter.
+        Assert.DoesNotContain("item", handler.Asked);
+    }
+
+    [Fact]
+    public void ARememberedReadCostsTheFuelTheFirstReadCost()
+    {
+        var engine = new ScriptEngine();
+        JsInterface list = engine.MainRealm.DefineInterface(new JsInterfaceDefinition("List", new JsBrand("List")) { LegacyHandler = new Named() });
+        list.Operation("item", 1, (_, _) => JsValue.FromNumber(1));
+        engine.MainRealm.DefineData(engine.MainRealm.Global, "list", JsValue.FromObject(list.NewObject(new object())));
+        engine.Evaluate("function read(k) { for (let i = 0; i < 10; i++) { list.item; list[k] } }", "t.js", Ct);
+        long Cost()
+        {
+            long before = engine.AgentInternal.Fuel;
+            engine.Evaluate("read('item')", "t.js", Ct);
+            return before - engine.AgentInternal.Fuel;
+        }
+
+        list.Members.Clear();
+        long cold = Cost();
+        Assert.True(list.Members.Count > 0);
+        Assert.Equal(cold, Cost());
+    }
 }
