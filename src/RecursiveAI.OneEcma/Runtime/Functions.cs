@@ -76,6 +76,9 @@ internal sealed class NativeFunction : JsFunction
     internal readonly KnownBuiltin Known;
     private readonly bool _ctor;
 
+    /// <summary>How the optimizing tier's feedback names this function without keeping it.</summary>
+    internal WeakReference<object>? Weak;
+
     /// <summary>The name the function was created with; Function.prototype.toString shows it even after the "name" property is redefined.</summary>
     internal readonly string InitialName;
 

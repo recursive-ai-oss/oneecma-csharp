@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneEcma.Jit.Opt;
@@ -12,6 +13,10 @@ namespace RecursiveAI.OneEcma;
 //   nothing recorded has seen numbers (a dense array and a number key), or has not run.
 // - Calls record the callee: in the interpreter, and at every compiled call site until the tier gives the function up.
 // - Named properties record the shapes that the inline cache is filled with, and nothing it would not hold.
+//
+// Nothing recorded keeps what it names alive: a site is as old as its code, and what it met may belong to a realm or a prototype
+// that the program has dropped since. Shapes and callees are held weakly. One that is gone is no longer told, and nothing is lost
+// by that, as no value can have it again.
 
 /// <summary>The functions a call or <c>new</c> site has gone to.</summary>
 internal sealed class CallSite
@@ -29,12 +34,21 @@ internal sealed class CallSite
 
     private struct Target
     {
-        internal object? Callee;
+        internal WeakReference<object>? Callee;
         internal int Count;
     }
 
-    /// <summary>A script function by its <see cref="FunctionCode"/>, a built-in or host function as itself; filled from the start.</summary>
-    internal object? Callee(int i) => _targets[i].Callee;
+    /// <summary>
+    /// Entry <paramref name="i"/>, filled from the start: a script function by its <see cref="FunctionCode"/>, a built-in or host
+    /// function as itself. False past the last entry; <paramref name="callee"/> is null for one that is gone.
+    /// </summary>
+    internal bool Callee(int i, out object? callee)
+    {
+        callee = null;
+        WeakReference<object>? held = _targets[i].Callee;
+        held?.TryGetTarget(out callee);
+        return held is not null;
+    }
 
     internal int Count(int i) => _targets[i].Count;
 
@@ -42,46 +56,51 @@ internal sealed class CallSite
     /// What the bound functions called at this site lead to (10.4.1), so long as that was one function only, as for
     /// <see cref="Forwarded"/>. Bound functions are not among the callees: a guard on one of those does not cover them.
     /// </summary>
-    internal object? Bound;
+    private object? _bound;
     internal int BoundCount;
 
-    internal void SawBound(object underlying)
+    /// <summary>The one function, <see cref="Several"/>, or null when there was none or it is gone.</summary>
+    internal object? Bound => Named(_bound);
+
+    internal void SawBound(object underlying) => SawOne(ref _bound, ref BoundCount, underlying);
+
+    private static object? Named(object? held) =>
+        held is WeakReference<object> weak ? weak.TryGetTarget(out object? callee) ? callee : null : held;
+
+    // Holds the weak reference to the one function seen, or Several.
+    private static void SawOne(ref object? held, ref int count, object callee)
     {
-        if (Bound is null || ReferenceEquals(Bound, underlying))
+        object seen = ReferenceEquals(callee, Several) ? Several : Weakly(callee);
+        if (held is null || ReferenceEquals(held, seen))
         {
-            Bound = underlying;
-            BoundCount++;
+            held = seen;
+            count++;
         }
         else
         {
-            Bound = Several;
+            held = Several;
         }
     }
+
+    // One per callee, kept by the callee, so that two entries for one callee are one reference.
+    private static WeakReference<object> Weakly(object callee) =>
+        callee is FunctionCode code ? code.Weak ??= new(code) : ((NativeFunction)callee).Weak ??= new(callee);
 
     /// <summary>More than <see cref="MaxTargets"/> callees were seen; none is kept.</summary>
     internal bool Megamorphic;
 
     /// <summary>
     /// What <c>call</c> or <c>apply</c> at this site ran, so long as it was one function only: its <see cref="FunctionCode"/> or the
-    /// built-in; <see cref="Several"/> once there was more than one.
+    /// built-in; <see cref="Several"/> once there was more than one, and null when there was none or it is gone.
     /// </summary>
-    internal object? Forwarded;
+    internal object? Forwarded => Named(_forwarded);
+
+    private object? _forwarded;
     internal int ForwardedCount;
 
     internal static readonly object Several = new();
 
-    internal void SawForwarded(object callee)
-    {
-        if (Forwarded is null || ReferenceEquals(Forwarded, callee))
-        {
-            Forwarded = callee;
-            ForwardedCount++;
-        }
-        else
-        {
-            Forwarded = Several;
-        }
-    }
+    internal void SawForwarded(object callee) => SawOne(ref _forwarded, ref ForwardedCount, callee);
 
     internal void Saw(object callee)
     {
@@ -90,10 +109,11 @@ internal sealed class CallSite
             return;
         }
 
+        WeakReference<object> seen = Weakly(callee);
         for (int i = 0; i < MaxTargets; i++)
         {
             ref Target target = ref _targets[i];
-            if (ReferenceEquals(target.Callee, callee))
+            if (ReferenceEquals(target.Callee, seen))
             {
                 target.Count++;
                 return;
@@ -101,7 +121,7 @@ internal sealed class CallSite
 
             if (target.Callee is null)
             {
-                target.Callee = callee;
+                target.Callee = seen;
                 target.Count = 1;
                 return;
             }
@@ -117,36 +137,75 @@ internal sealed class SeenProperties
 {
     internal const int MaxShapes = 4;
 
-    internal readonly SeenProperty[] Entries = new SeenProperty[MaxShapes];
-    internal int Count;
+    private readonly Entry[] _entries = new Entry[MaxShapes];
+    private int _count;
 
     /// <summary>More than <see cref="MaxShapes"/> receiver shapes were seen.</summary>
     internal bool Megamorphic;
 
-    internal void Saw(in SeenProperty property)
+    // The holder of an inherited property is the prototype of the receiver's shape, so it is not kept; its shape is named by number.
+    private struct Entry
     {
-        for (int i = 0; i < Count; i++)
+        internal WeakReference<Shape> Receiver;
+        internal long HolderShapeId;
+        internal int Slot;
+    }
+
+    internal void Saw(Shape receiver, int slot, JsObject? holder, Shape? holderShape)
+    {
+        Debug.Assert(holder is null || ReferenceEquals(holder, receiver.Proto));
+        WeakReference<Shape> seen = receiver.Weak ??= new(receiver);
+        var entry = new Entry { Receiver = seen, HolderShapeId = holder is null ? 0 : holderShape!.Id, Slot = slot };
+        for (int i = 0; i < _count; i++)
         {
-            if (ReferenceEquals(Entries[i].Receiver, property.Receiver))
+            if (ReferenceEquals(_entries[i].Receiver, seen))
             {
-                Entries[i] = property;
+                _entries[i] = entry;
                 return;
             }
         }
 
-        if (Count < MaxShapes)
+        if (_count < MaxShapes)
         {
-            Entries[Count++] = property;
+            _entries[_count++] = entry;
         }
         else
         {
             Megamorphic = true;
         }
     }
+
+    /// <summary>The entries whose receiver shape is still there, and whose holder, if any, is as it was.</summary>
+    internal SeenProperty[] Read()
+    {
+        var found = new List<SeenProperty>(_count);
+        for (int i = 0; i < _count; i++)
+        {
+            Entry e = _entries[i];
+            if (!e.Receiver.TryGetTarget(out Shape? receiver))
+            {
+                continue;
+            }
+
+            if (e.HolderShapeId == 0)
+            {
+                found.Add(new SeenProperty(receiver, e.Slot, null, null));
+            }
+            else if (receiver.Proto is { } holder && holder.Shape.Id == e.HolderShapeId)
+            {
+                found.Add(new SeenProperty(receiver, e.Slot, holder, holder.Shape));
+            }
+        }
+
+        return [.. found];
+    }
 }
 
 internal sealed partial class FunctionCode
 {
+    /// <summary>How feedback names this code (<see cref="CallSite"/>).</summary>
+    internal WeakReference<object>? Weak;
+
     // By position, each made when first needed. The low half of Types is the left operand or the object, the high half the
     // right operand or the key.
     private uint[]? _types;

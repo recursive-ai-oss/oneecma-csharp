@@ -54,7 +54,7 @@ internal sealed class RecordedFeedback : IFeedback
         var site = new SiteFeedback { Ran = true, Left = TypeSet.Any };
         if (cache.Seen is { } seen)
         {
-            site.Properties = seen.Entries[..seen.Count];
+            site.Properties = seen.Read();
             site.Megamorphic = seen.Megamorphic;
         }
         else if (cache.Shape is { } shape)
@@ -77,9 +77,12 @@ internal sealed class RecordedFeedback : IFeedback
         }
 
         var targets = new List<SeenTarget>(CallSite.MaxTargets);
-        for (int i = 0; i < CallSite.MaxTargets && calls.Callee(i) is { } callee; i++)
+        for (int i = 0; i < CallSite.MaxTargets && calls.Callee(i, out object? callee); i++)
         {
-            targets.Add(new SeenTarget(callee as FunctionCode, callee as NativeFunction, calls.Count(i)));
+            if (callee is not null)
+            {
+                targets.Add(new SeenTarget(callee as FunctionCode, callee as NativeFunction, calls.Count(i)));
+            }
         }
 
         targets.Sort(static (a, b) => b.Count.CompareTo(a.Count));

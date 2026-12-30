@@ -41,6 +41,50 @@ public sealed class CachedPrototypeTests
         Assert.False(first.IsAlive);
     }
 
+    // The same with the optimizing tier on: what only records what sites met, and what has made optimized methods from it.
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(2)]
+    public void TheOptimizingTierDoesNotKeepADroppedPrototype(int optimizeAfter)
+    {
+        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { Threshold = optimizeAfter, Backend = new Jit.Opt.Backend { Background = false } };
+        try
+        {
+            ADroppedPrototypeIsNotKept(ExecutionMode.Fast, 1);
+        }
+        finally
+        {
+            Jit.Opt.OptSettings.ForThisThread = null;
+        }
+    }
+
+    // A call site's record of its callee: a function the host or the engine makes anew, such as the one that resolves a promise,
+    // holds what it was made for.
+    [Fact]
+    public void TheOptimizingTierDoesNotKeepADroppedCallee()
+    {
+        Jit.Opt.OptSettings.ForThisThread = new Jit.Opt.OptSettings { Threshold = int.MaxValue, RecordAfter = 0 };
+        try
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { CompileThreshold = int.MaxValue });
+            engine.Evaluate("""
+                function use(f, v) { f(v); f.call(null, v); f.bind(null)(v); }
+                function make() { var data = {}; new Promise(function (resolve) { use(resolve, data); }); return data; }
+                """, cancellationToken: TestContext.Current.CancellationToken);
+            WeakReference first = Make(engine);
+            Make(engine);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(first.IsAlive);
+        }
+        finally
+        {
+            Jit.Opt.OptSettings.ForThisThread = null;
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference Make(ScriptEngine engine) => new(engine.Evaluate("make()", cancellationToken: TestContext.Current.CancellationToken).AsObject);
 
