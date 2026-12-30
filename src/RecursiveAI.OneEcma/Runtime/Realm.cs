@@ -8,6 +8,9 @@ internal sealed partial class Realm
 {
     // Weak by site: a site belongs to its code, so the template object goes when the code does (an unloaded module, an old eval).
     private ConditionalWeakTable<TemplateSite, JsArray>? _templates;
+
+    /// <summary>The buffers made in this realm since its host asked for them to be counted, or null. Weak: it keeps none alive.</summary>
+    internal ConditionalWeakTable<JsArrayBuffer, object?>? TrackedBuffers;
     private Dictionary<string, Cell>? _globalLexicals;
     private Dictionary<string, ModuleRecord>? _modules;
     private WeakMapRegistry? _weakMaps;

@@ -271,7 +271,7 @@ internal static class ArrayProto
         {
             foreach (long i in idx)
             {
-                if (Alg.Has(o, i) && Ops.StrictEquals(Alg.Get(o, i), target))
+                if (Alg.TryElement(o, i, out JsValue element) && Ops.StrictEquals(element, target))
                 {
                     return Ops.Num(i);
                 }
@@ -282,7 +282,7 @@ internal static class ArrayProto
 
         for (; k < len; k++)
         {
-            if (Alg.Has(o, k) && Ops.StrictEquals(Alg.Get(o, k), target))
+            if (Alg.TryElement(o, k, out JsValue element) && Ops.StrictEquals(element, target))
             {
                 return Ops.Num(k);
             }
@@ -312,7 +312,7 @@ internal static class ArrayProto
         {
             for (int j = idx.Count - 1; j >= 0; j--)
             {
-                if (Alg.Has(o, idx[j]) && Ops.StrictEquals(Alg.Get(o, idx[j]), target))
+                if (Alg.TryElement(o, idx[j], out JsValue element) && Ops.StrictEquals(element, target))
                 {
                     return Ops.Num(idx[j]);
                 }
@@ -323,7 +323,7 @@ internal static class ArrayProto
 
         for (; k >= 0; k--)
         {
-            if (Alg.Has(o, k) && Ops.StrictEquals(Alg.Get(o, k), target))
+            if (Alg.TryElement(o, k, out JsValue element) && Ops.StrictEquals(element, target))
             {
                 return Ops.Num(k);
             }
@@ -438,12 +438,11 @@ internal static class ArrayProto
         JsValue self = JsValue.FromObject(o);
         for (long k = 0; k < len; k++)
         {
-            if (!Alg.Has(o, k))
+            if (!Alg.TryElement(o, k, out JsValue v))
             {
                 continue;
             }
 
-            JsValue v = Alg.Get(o, k);
             JsValue rv = Ops.Call(f, thisArg, [v, Ops.Num(k), self]);
             switch (kind)
             {
@@ -511,9 +510,9 @@ internal static class ArrayProto
             for (; n < len && !found; n++)
             {
                 long k = right ? len - 1 - n : n;
-                if (Alg.Has(o, k))
+                if (Alg.TryElement(o, k, out JsValue first))
                 {
-                    acc = Alg.Get(o, k);
+                    acc = first;
                     found = true;
                 }
             }
@@ -528,9 +527,9 @@ internal static class ArrayProto
         for (; n < len; n++)
         {
             long k = right ? len - 1 - n : n;
-            if (Alg.Has(o, k))
+            if (Alg.TryElement(o, k, out JsValue element))
             {
-                acc = Ops.Call(f, default, [acc, Alg.Get(o, k), Ops.Num(k), self]);
+                acc = Ops.Call(f, default, [acc, element, Ops.Num(k), self]);
             }
         }
 

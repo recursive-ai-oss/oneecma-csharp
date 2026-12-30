@@ -77,6 +77,53 @@ internal static class ArrayAlgo
 
     // ---- element access --------------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// The indexed getter of a platform object answering for a supported index, without a property key made of the index: such
+    /// an index is an own property whatever script has done to the prototypes (Web IDL 3.9.1). Only where nothing is recorded,
+    /// so that a log holds the same questions whichever way an element was read. False leaves the read to the ordinary steps.
+    /// </summary>
+    private static bool TryIndexed(JsObject o, long i, out JsValue value)
+    {
+        if (o is JsLegacyHostObject host && (ulong)i < uint.MaxValue && HostCalls.IsUnlogged(Agent.Current, out _))
+        {
+            Agent.Current.Tick();
+            return host.TryGetIndexedFast((uint)i, out value);
+        }
+
+        value = default;
+        return false;
+    }
+
+    /// <summary>
+    /// HasProperty(O, ToString(i)) and, when it is there, Get(O, ToString(i)): the two steps the array methods take for each
+    /// element. No script can run between them, so a platform object's indexed getter answers both at once.
+    /// </summary>
+    internal static bool TryElement(JsObject o, long i, out JsValue value)
+    {
+        if (o is JsLegacyHostObject)
+        {
+            if (TryIndexed(o, i, out value))
+            {
+                return true;
+            }
+
+            // Not an element of the object's own: the prototypes may still have the index.
+            if (o.HasProperty(Key(i)))
+            {
+                value = o.Get(Key(i));
+                return true;
+            }
+        }
+        else if (Has(o, i))
+        {
+            value = Get(o, i);
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
     /// <summary>Get(O, ToString(i)).</summary>
     internal static JsValue Get(JsObject o, long i)
     {
@@ -86,7 +133,7 @@ internal static class ArrayAlgo
             return v;
         }
 
-        return o.Get(Key(i));
+        return TryIndexed(o, i, out v) ? v : o.Get(Key(i));
     }
 
     /// <summary>HasProperty(O, ToString(i)).</summary>
@@ -98,7 +145,7 @@ internal static class ArrayAlgo
             return true;
         }
 
-        return o.HasProperty(Key(i));
+        return TryIndexed(o, i, out _) || o.HasProperty(Key(i));
     }
 
     /// <summary>Set(O, P, V, true): throws V8's TypeError when the assignment fails.</summary>
