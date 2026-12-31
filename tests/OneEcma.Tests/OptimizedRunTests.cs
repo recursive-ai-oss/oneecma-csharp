@@ -122,18 +122,34 @@ public class OptimizedRunTests
             return result + " steps " + engine.AgentInternal.FuelRemaining;
         }
 
-        string expected = Run(new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false }));
         var backend = new Counting();
-        OptSettings.ForThisThread = OptSettings.Forced(backend);
-        try
-        {
-            Assert.Equal(expected, Run(new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 40, HotThreshold = 10 })));
-        }
-        finally
-        {
-            OptSettings.ForThisThread = null;
-        }
-
+        string? expected = null, actual = null;
+        Exception? failure = null;
+        // Recursion through a built-in also ends where the host stack does, which differs with the build, the system and the tier.
+        // On a thread with room to spare both runs end at the engine's count of nested levels, which is what is compared.
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    expected = Run(new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false }));
+                    OptSettings.ForThisThread = OptSettings.Forced(backend);
+                    actual = Run(new ScriptEngine(new ScriptEngineOptions { CompileThreshold = 40, HotThreshold = 10 }));
+                }
+                catch (Exception e)
+                {
+                    failure = e;
+                }
+                finally
+                {
+                    OptSettings.ForThisThread = null;
+                }
+            },
+            64 << 20);
+        thread.Start();
+        thread.Join();
+        Assert.Null(failure);
+        Assert.Equal(expected, actual);
         Assert.True(backend.CalledThrough, "no call was made through call");
     }
 
