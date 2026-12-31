@@ -569,13 +569,13 @@ internal static partial class Vm
         [MethodImpl(Inline)]
         internal static JsValue ElementInPlace(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
         {
-            if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
+            if (o.Ref is JsArray { IsDense: true } arr && k.IsNumber)
             {
                 double d = k.Num;
                 uint i = (uint)d;
                 if (i == d && i < (uint)arr.Count)
                 {
-                    JsValue v = dense[i];
+                    JsValue v = arr.Items[(int)i];
                     if (!v.IsHole)
                     {
                         return v;

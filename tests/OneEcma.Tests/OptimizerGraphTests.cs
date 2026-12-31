@@ -42,7 +42,7 @@ public class OptimizerGraphTests
     [Fact]
     public void AnOperationNothingClassifiesMayDoAnything()
     {
-        Graph graph = Build("(function () { function f() { return 1; } return [f, f]; })()");
+        Graph graph = Build("function f(a) { return a } f(1); [f, f]");
         Node unknown = graph.NewNode((IrOp)byte.MaxValue, Rep.Tagged);
         unknown.Effects = Effects.None;
         graph.Blocks[0].Nodes.Insert(0, unknown);

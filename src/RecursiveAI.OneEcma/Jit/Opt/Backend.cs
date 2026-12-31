@@ -1272,6 +1272,16 @@ internal sealed class Backend : IBackend
                     Call(nameof(Vm.Jit.FreeLoadGlobal));
                     Set(node, Rep.Tagged);
                     break;
+                case IrOp.NewArray when node.Imm2 != 0:
+                    // A literal of constants: the values are a table of the context's code, numbered from 1.
+                    Position(node);
+                    _il.Emit(OpCodes.Ldarg_1);
+                    Function(node);
+                    Code(node);
+                    _il.Emit(OpCodes.Ldc_I4, node.Imm2 - 1);
+                    Call(nameof(Vm.Jit.FreeNewConstantArray));
+                    Set(node, Rep.Tagged);
+                    break;
                 case IrOp.NewObject or IrOp.NewArray:
                     Position(node);
                     _il.Emit(OpCodes.Ldarg_1);

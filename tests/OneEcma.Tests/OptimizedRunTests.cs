@@ -27,6 +27,11 @@ public class OptimizedRunTests
         // A guard passed for a read says nothing about a write, nor about anything after a call.
         "function f(o, g) { var v = o.x; g(o); o.x = v + 1; var w = o.x; o.x = w + 1; return o.x } function no() { } var t = []; var changes = [o => Object.freeze(o), o => Object.defineProperty(o, 'x', { writable: false }), o => { delete o.x }, o => Object.defineProperty(o, 'x', { set(v) { t.push('set ' + v) } }), o => { o.z = 1 }]; for (var c of changes) { var o = { x: 1 }; for (var i = 0; i < 20; i++) f(o, no); t.push(f(o, c), o.x, Object.keys(o).join('')) } t.join()",
 
+        // A literal of constants reads one store until it is written to: each way of writing one, by the maker and by a callee, must
+        // leave the next array the literal as written.
+        "function lit() { return [1, -2, 'c', !0, null, void 0] } function set(a, k, v) { a[k] = v; return a } function f(i) { var a = lit(), b = [4, 5, 6], c = [7, 8], d = [9, 10, 11]; set(a, i % 8, i); b.push(i); b[0] += i; c.length = i % 3; delete d[1]; var e = [3, 1, 2]; e.sort(); e.reverse(); var g = [1, 2, 3]; g.splice(1, 1, i); var h = [1, 2]; h.pop(); h.unshift(i); return [a.join(), b.join(), c.join(), d.join(), 1 in d, e.join(), g.join(), h.join(), lit().join(), [4, 5, 6].join(), [7, 8].join(), [9, 10, 11].join()].join(';') } var t = []; for (var i = 0; i < 60; i++) t.push(f(i)); t.join('\\n')",
+        "function f(i) { var t = []; for (var k = 0; k < 4; k++) { var a = [0, 0, 0, 0]; a[k] = a[k] + i; a[k] = a[k] + 1; t.push(a.join()) } return t.join('|') } var r = []; for (var i = 0; i < 50; i++) r.push(f(i)); r.join(';')",
+
         // Handlers: thrown by the function, by a callee, by an inlined callee and by the engine; nested, with a finally, with scopes entered
         // inside the block, and a return out of it.
         "function thr(x) { if (x % 7 == 0) throw new Error('no ' + x); return x } function f(i) { var a = i * 2, b = 'b'; try { a += thr(i); b += a } catch (e) { return [e.message, e.stack, a, b, i].join() } return a + b } var t = []; for (var i = 1; i < 60; i++) t.push(f(i)); t.join()",
