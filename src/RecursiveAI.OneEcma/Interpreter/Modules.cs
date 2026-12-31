@@ -55,6 +55,11 @@ internal sealed class ModuleRecord
     internal Env? Env;
     internal ModuleStatus Status;
 
+    private ScriptFunction.Parts? _functionParts;
+
+    /// <summary>The parts shared by the functions of this module that have nothing but their module.</summary>
+    internal ScriptFunction.Parts FunctionParts => _functionParts ??= new ScriptFunction.Parts { Module = this, Shared = true };
+
     /// <summary>The host has forgotten the module: it keeps working for what holds it, and an import of its id loads it again.</summary>
     internal bool Forgotten;
     internal JsValue Error;
