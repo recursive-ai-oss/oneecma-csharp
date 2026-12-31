@@ -244,6 +244,8 @@ internal enum Effects : byte
 
     /// <summary>Can run script or host code: every fact about memory and shapes is gone after it.</summary>
     CallsOut = 8,
+
+    Everything = ReadsMemory | WritesMemory | CanThrow | CallsOut,
 }
 
 internal sealed class Node(int id, IrOp op, Rep rep, params Node[] inputs)
@@ -254,7 +256,9 @@ internal sealed class Node(int id, IrOp op, Rep rep, params Node[] inputs)
     internal Rep Rep = rep;
     internal TypeSet Type = TypeSet.Any;
     internal readonly List<Node> Inputs = [.. inputs];
-    internal Effects Effects;
+
+    /// <summary>Set by <see cref="Passes.SetEffects"/>; until then a node may do anything.</summary>
+    internal Effects Effects = Effects.Everything;
 
     /// <summary>The function, inlined or root, this node comes from, and the bytecode instruction in it.</summary>
     internal InlineContext Context = null!;

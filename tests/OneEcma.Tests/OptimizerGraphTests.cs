@@ -39,6 +39,18 @@ public class OptimizerGraphTests
         return graph;
     }
 
+    [Fact]
+    public void AnOperationNothingClassifiesMayDoAnything()
+    {
+        Graph graph = Build("(function () { function f() { return 1; } return [f, f]; })()");
+        Node unknown = graph.NewNode((IrOp)byte.MaxValue, Rep.Tagged);
+        unknown.Effects = Effects.None;
+        graph.Blocks[0].Nodes.Insert(0, unknown);
+        Passes.SetEffects(graph);
+        Assert.Equal(Effects.Everything, unknown.Effects);
+        Assert.True(unknown.Observable);
+    }
+
     /// <summary>What a code generator relies on: every value used is in the graph, every block ends once, phis match the edges.</summary>
     private static void Check(Graph graph)
     {

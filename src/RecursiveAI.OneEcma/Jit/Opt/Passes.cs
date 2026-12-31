@@ -393,13 +393,20 @@ internal static class Passes
                     : n.BytecodeOp is Op.In or Op.DeleteProp or Op.DeleteElem ? Effects.CallsOut | Effects.CanThrow | Effects.WritesMemory
                     : n.Inputs.All(i => (i.Type & ~Primitive) == 0) || n.BytecodeOp is Op.StrictEq or Op.StrictNe or Op.JmpIfStrictEq ? Effects.CanThrow
                     : Effects.CallsOut | Effects.CanThrow,
-                _ => Effects.None,
+                IrOp.Constant or IrOp.Param or IrOp.Callee or IrOp.Receiver or IrOp.Phi or IrOp.FunctionEnv or IrOp.ParentEnv or IrOp.ToBoolean
+                    or IrOp.GuardType or IrOp.GuardInitialized or IrOp.GuardShape or IrOp.GuardHolder or IrOp.GuardCallee or IrOp.GuardBuiltin or IrOp.GuardStress
+                    or IrOp.Unbox or IrOp.Box or IrOp.FAdd or IrOp.FSub or IrOp.FMul or IrOp.FDiv or IrOp.FMod or IrOp.FNeg or IrOp.FCompare or IrOp.SameValue
+                    or IrOp.BitNot or IrOp.BoxBit or IrOp.LeaveInline or IrOp.Jump or IrOp.Branch or IrOp.Return or IrOp.CatchPoint or IrOp.Deopt
+                    or IrOp.Unreachable => Effects.None,
+                // An operation that is not listed may do anything: its method then needs a catch point for it under a handler, and no
+                // fact is kept across it. Listing it above or with fewer effects is a claim about its lowering.
+                _ => Effects.Everything,
             };
         }
 
         static Effects Of(NativeFunction fn) => fn.Known is KnownBuiltin.IsArray or KnownBuiltin.ObjectIs or KnownBuiltin.MapGet or KnownBuiltin.MapHas
             ? Effects.CanThrow | Effects.ReadsMemory
-            : Effects.CallsOut | Effects.CanThrow | Effects.ReadsMemory | Effects.WritesMemory;
+            : Effects.Everything;
     }
 
     // ---- redundant guards ----
