@@ -1,6 +1,16 @@
 using RecursiveAI.OneEcma.Runtime;
 namespace RecursiveAI.OneEcma;
 
+/// <summary>What <see cref="ScriptEngine.ReleaseRealm(JsRealm, ReleasedRealmJobs)"/> does with the promise jobs that call functions of the realm.</summary>
+public enum ReleasedRealmJobs
+{
+    /// <summary>None runs: queued ones are dropped, and so is every one that becomes due later. The default.</summary>
+    Drop,
+
+    /// <summary>They run as before the release, or, for a host that owns the job queue, are handed to it to run or not.</summary>
+    RunPromiseJobs,
+}
+
 public sealed partial class ScriptEngine
 {
     // Released realms the running call still names; their slot in the list of realms is empty.
@@ -17,10 +27,11 @@ public sealed partial class ScriptEngine
     /// <para>
     /// Objects of the released realm that are still referenced keep working: properties can be read and written, its functions can be
     /// called (also from <see cref="JsRealm.Call"/>, and its own <c>eval</c> and <c>Function</c> work), and what they throw is reported as
-    /// before. As in a browser's detached frame, no job of the realm runs any more (HTML runs no script for a document that is not fully
+    /// before. As HTML says of a document that is not fully active, no job of the realm runs any more (HTML runs no script for a document that is not fully
     /// active): queued jobs are dropped; a promise reaction, <c>await</c> continuation, <c>FinalizationRegistry</c> callback or module
     /// load of that realm that becomes due later is dropped too, so a promise waiting on it stays pending. A <see cref="HostJob"/> the
-    /// host already holds for it reports <see cref="HostJob.IsDiscarded"/> and does nothing when run.
+    /// host already holds for it reports <see cref="HostJob.IsDiscarded"/> and does nothing when run. A host that wants the promise jobs
+    /// to go on calls <see cref="ReleaseRealm(JsRealm, ReleasedRealmJobs)"/>.
     /// </para>
     /// <para>
     /// The <see cref="JsRealm"/> keeps working for what platform objects of the realm need (creating values and errors, calls); its
@@ -50,7 +61,25 @@ public sealed partial class ScriptEngine
     /// <exception cref="ArgumentNullException"><paramref name="realm"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="realm"/> is the main realm or belongs to another engine.</exception>
     /// <exception cref="InvalidOperationException">The realm's global factory is still running, or the engine is in use on another thread.</exception>
-    public void ReleaseRealm(JsRealm realm)
+    public void ReleaseRealm(JsRealm realm) => ReleaseRealm(realm, ReleasedRealmJobs.Drop);
+
+    /// <summary>
+    /// <see cref="ReleaseRealm(JsRealm)"/>, with the host's choice of what becomes of the realm's promise jobs. With
+    /// <see cref="ReleasedRealmJobs.RunPromiseJobs"/> the realm is released in every other respect, but promise reactions, <c>await</c>
+    /// continuations and thenable jobs that call its functions are still queued and run, so that a page's <c>await</c> of a removed
+    /// frame's promise continues, as browsers do. That runs script of the released realm, which may go on queuing jobs: limits and
+    /// <see cref="Interrupt"/> apply as to any job. A host that owns the job queue receives these jobs and may refuse each one by
+    /// not running it (<see cref="HostJob.FunctionRealm"/>). <c>FinalizationRegistry</c> callbacks, module loads and
+    /// <c>Atomics.waitAsync</c> waiters of the realm are dropped either way. The choice is made once: releasing a released realm
+    /// does nothing.
+    /// </summary>
+    /// <param name="realm">The realm; not the main realm.</param>
+    /// <param name="jobs">What becomes of the realm's promise jobs.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="realm"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="realm"/> is the main realm or belongs to another engine.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobs"/> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">The realm's global factory is still running, or the engine is in use on another thread.</exception>
+    public void ReleaseRealm(JsRealm realm, ReleasedRealmJobs jobs)
     {
         ArgumentNullException.ThrowIfNull(realm);
         if (!ReferenceEquals(realm.Engine, this))
@@ -63,6 +92,11 @@ public sealed partial class ScriptEngine
             throw Faults.Usage(new ArgumentException("The main realm lives as long as its engine and cannot be released.", nameof(realm)));
         }
 
+        if (jobs is not (ReleasedRealmJobs.Drop or ReleasedRealmJobs.RunPromiseJobs))
+        {
+            throw Faults.Usage(new ArgumentOutOfRangeException(nameof(jobs), jobs, "Not a value of ReleasedRealmJobs."));
+        }
+
         CheckThread();
         if (realm.IsReleased)
         {
@@ -70,7 +104,7 @@ public sealed partial class ScriptEngine
         }
 
         realm.RequireReady("ReleaseRealm");
-        HostOp(OpKind.ReleaseRealm, new OpArgs { Realm = realm.Index });
+        HostOp(jobs == ReleasedRealmJobs.Drop ? OpKind.ReleaseRealm : OpKind.ReleaseRealmRunningJobs, new OpArgs { Realm = realm.Index });
     }
 
     /// <summary>
@@ -125,9 +159,10 @@ public sealed partial class ScriptEngine
         return (0, null);
     }
 
-    private void Release(JsRealm realm)
+    private void Release(JsRealm realm, bool keepPromiseJobs)
     {
         realm.Inner.IsReleased = true;
+        realm.Inner.KeepsPromiseJobs = keepPromiseJobs;
 
         // A replay keeps every realm: the engine lasts only as long as the replay, and the log may name the realm again.
         if (!_recorder.Replaying)

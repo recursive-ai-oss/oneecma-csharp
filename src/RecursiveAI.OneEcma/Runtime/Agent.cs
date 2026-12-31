@@ -1362,8 +1362,9 @@ internal sealed partial class Agent
     /// <summary>Queues a job that makes its own job context current, having captured it when its work was set up.</summary>
     internal void EnqueueCaptured(object job, Realm? jobRealm = null, bool cleanup = false)
     {
-        // HTML runs no job whose realm belongs to a document that is not fully active; 9.5 leaves when (and so whether) a job runs to the host.
-        if (jobRealm is { IsReleased: true })
+        // HTML runs no job whose realm belongs to a document that is not fully active; 9.5 leaves when (and so whether) a job runs to the host,
+        // which says so when it releases the realm.
+        if (jobRealm?.DropsJob(cleanup) == true)
         {
             return;
         }

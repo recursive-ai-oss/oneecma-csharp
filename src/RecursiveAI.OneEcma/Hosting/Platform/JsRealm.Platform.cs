@@ -249,7 +249,7 @@ public sealed partial class JsRealm
     /// served, where the table would have forgotten it.
     /// </para>
     /// <para>
-    /// After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, the realm drops the
+    /// After <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, the realm drops the
     /// resolver and no longer asks it; a lookup after <c>ReleaseWrappers</c> makes the run not replayable, since a replay would still
     /// ask. The resolver's answers are not part of the record log: a host function that a replay runs again must find the replay
     /// realm's own wrappers, from a resolver set on that realm. While a resolver is set, a type installed with <see cref="Install"/> may
@@ -468,7 +468,7 @@ public sealed partial class JsRealm
     /// The wrapper of <paramref name="target"/> in this realm, created with <paramref name="create"/> the first time. Each realm keeps its own wrapper,
     /// so one .NET object seen from two realms (same-origin frames) has two script objects with the right prototypes; keep the .NET object's
     /// per-realm creation in the host, here.
-    /// After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, no wrapper is kept:
+    /// After <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/> of this realm, or <see cref="ScriptEngine.ReleaseWrappers"/>, no wrapper is kept:
     /// every call runs <paramref name="create"/> and <see cref="TryGetWrapper"/> returns false. A resolver (<see cref="SetWrapperResolver"/>) is asked first.
     /// </summary>
     /// <param name="target">The .NET object.</param>

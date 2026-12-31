@@ -64,7 +64,7 @@ public sealed partial class ScriptEngine
     /// pause, a hundredth of a second at first and doubling up to a second, until a call returns.
     /// </para>
     /// <para>
-    /// A terminated engine raises it no more. <see cref="ReleaseRealm"/> changes nothing: work for a released realm is still
+    /// A terminated engine raises it no more. <see cref="ReleaseRealm(JsRealm)"/> changes nothing: work for a released realm is still
     /// announced and the pump disposes of it. The event
     /// is not part of the record log, and it is not raised while a log is replayed.
     /// </para>

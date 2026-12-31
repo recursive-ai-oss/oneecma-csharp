@@ -352,7 +352,15 @@ internal sealed class FinalizationRegistryObject : JsObject
         }
 
         _cleanupQueued = true;
-        agent.EnqueueCaptured(() => RunCleanup(agent), ScriptEngine.RealmOfCallee(JsValue.FromObject(Callback)), cleanup: true);
+        Realm? realm = ScriptEngine.RealmOfCallee(JsValue.FromObject(Callback));
+        agent.EnqueueCaptured(() =>
+        {
+            // Queued before the realm was released, and kept in the queue with its promise jobs.
+            if (realm?.IsReleased != true)
+            {
+                RunCleanup(agent);
+            }
+        }, realm, cleanup: true);
     }
 
     private void RunCleanup(Agent agent)

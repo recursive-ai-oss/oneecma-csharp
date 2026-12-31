@@ -106,8 +106,9 @@ Every call .NET makes that can run script is a `Callback` event: kind byte, real
 | GuardObject (23) | `JsRealm.GuardObject` | object |
 | ForgetModules (24) | `ScriptEngine.ForgetModules`, `JsRealm.ForgetModules` | the module ids (a list of strings); only ids the realm had, and no event when it had none |
 | SetImmutablePrototype (25) | `JsRealm.SetImmutablePrototype` | object |
+| ReleaseRealmRunningJobs (26) | `ScriptEngine.ReleaseRealm` with `ReleasedRealmJobs.RunPromiseJobs` | as ReleaseRealm |
 
-Kind 21 is additive. Realm numbers are never reused. A replay drops a released realm's jobs and waiters as the recording did; running a
+Kinds 21 and 26 are additive. Realm numbers are never reused. A replay drops or keeps a released realm's jobs and waiters as the recording did; running a
 discarded `HostJob` writes nothing, and a module load for a released realm has no `LoadDone`.
 
 Keys are strings. A target must be an object with a number; a plain object the host made and never handed over is private (above) and its operations are not events. `ToStr` and `ToNum` of an object the log cannot name are left out the same way.
