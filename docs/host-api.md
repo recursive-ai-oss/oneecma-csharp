@@ -98,7 +98,9 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
   `framePromise.then(pageHandler)` calls a page function and runs either way. Browsers continue in all three cases.
   - Promise reactions, `await` continuations and thenable jobs that call the released realm's functions are queued and run, those
     queued before the release included. **This runs script of the released realm**, which may queue more; fuel, memory and time
-    limits and `Interrupt` apply as to any job, and with the engine's own queue there is no other way to stop it.
+    limits and `Interrupt` apply as to any job, and with the engine's own queue there is no other way to stop it. These jobs draw
+    on the same fuel and memory budget as the rest of the engine, and `Interrupt` stops the page's queued jobs with them; a host
+    that needs to stop a released frame alone should own the job queue and refuse its jobs as below.
   - A host that owns the job queue receives them and decides for each: `job.FunctionRealm` is the realm of the function the job
     calls, and `job.FunctionRealm?.IsReleased == true` picks out these jobs. `job.Run()` runs it; not calling `Run` refuses it, and
     what waits for it stays pending. (`job.Realm`, the realm that was running when the job was queued, is often the page's.)
