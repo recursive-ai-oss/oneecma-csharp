@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- **Copied characters count against `MaxAllocatedBytes`.** A script could keep many copies of long strings (parts of a string used as
+  `Map` keys, `concat`, case mapping, regular expression matches and other string built-ins) without the limit ever firing. Copies of 24
+  characters or more are now charged, so allocation bills rise by what is copied. A host function reading a string held in parts is no
+  longer charged for its copy, which is what a replay sees.
 - `JsValue.GetHashCode` of a string that is not yet in one piece (built by concatenation) now agrees with `Equals`.
 - A host's global object lists the built-in globals first, in creation order, as the default global does.
 

@@ -137,6 +137,49 @@ public sealed partial class ScriptEngine
         }
     }
 
+    /// <summary>
+    /// Charges the copy a host function's first read of a string held in parts makes, as a charge of the host's own: the log holds
+    /// it, so a replay, which does not run the function, makes it too. False where no charge can be logged; the copy is then not
+    /// kept, and one the budget has no room for is refused.
+    /// </summary>
+    internal bool ChargeHostRead(long bytes)
+    {
+        Recorder rec = _recorder;
+        if (_configuring || rec.Suspended > 0 || _agent.CapturingJobContext || _agent.AskingGuard)
+        {
+            if (!_agent.CanAlloc(bytes))
+            {
+                _agent.Alloc(bytes);
+            }
+
+            return false;
+        }
+
+        if (rec.Replaying)
+        {
+            // A function that runs again. The recording charged here unless an earlier read, which this replay did not make, had.
+            LogReader r = rec.Reader!;
+            if (r.Peek == LogTag.HostCharge)
+            {
+                int start = r.Pos;
+                r.Tag();
+                if (ReadCharge(r) == (HostChargeKind.Memory, bytes))
+                {
+                    ApplyInAgent(HostChargeKind.Memory, bytes);
+                }
+                else
+                {
+                    r.SeekTo(start);
+                }
+            }
+
+            return true;
+        }
+
+        ChargeFromHost(HostChargeKind.Memory, bytes);
+        return true;
+    }
+
     private void ApplyInAgent(HostChargeKind kind, long amount)
     {
         if (_active > 0)

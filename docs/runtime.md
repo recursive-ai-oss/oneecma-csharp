@@ -118,7 +118,13 @@ Small things that keep an engine cheap to create: collections that most engines 
 
 `length`, `s[i]`, `at`, `charAt`, `charCodeAt`, `codePointAt`, `indexOf`, `includes`, `startsWith`, `endsWith` and the slicing methods read such a part where it lies. Anything else that needs its characters (a regular expression, a comparison, a property key, a host) copies them out once; the value then holds the copy and releases the source.
 
-A shared part is charged 64 bytes, the size of its node. Its characters are not charged, neither when shared nor when copied out, as for the parts that are copied at once. What is shared, and so what is charged, depends only on lengths, never on whether something (a host reading an argument, say, which a replay does not run) has copied a part out.
+A shared part is charged 64 bytes, the size of its node. Its characters are charged (2 bytes each) when script first needs them copied out, as any concatenation's are. A scanner that only reads and slices pays for no characters; one that passes each shorter rest to a regular expression pays for each copy. What is shared depends only on lengths.
+
+**Copied characters count.** A string of 24 characters or more that is copied or built from others is charged 2 bytes a character against the allocation limit: the parts `slice` and its relatives copy, `concat`, `toString` of functions, symbols, errors and BigInts, case mapping, `normalize`, `toWellFormed`, `split`, matches and captures, URI coding, `escape`, the HTML methods, `String.raw`, `fromCharCode`, joins, names made for accessors, and `Intl` list formats and segments. Shorter copies are not counted: what holds them is, and they are at most a small multiple of it.
+
+**Host reads.** The first time a host function reads a string held in parts (`AsString`), the copy is charged (2 bytes a character) as a charge of the host's own, which the record log holds so that a replay, not running the function, makes it too. The copy is kept for the next read. Script's own charge for flattening the same string is not moved by it, so a string both read by a host and needed by script is charged twice. A call into the engine with no script running copies the characters and keeps nothing. When a host passes a string held in parts back into script (a callback argument, a returned value), script gets one plain string, in the recording as in the replay, and it is charged at the boundary.
+
+**Stack texts.** The first read of an error's `stack` renders it again; a text that differs from the one rendered when the error was made (a name or message set since) is charged as a copy.
 
 ## Native functions
 

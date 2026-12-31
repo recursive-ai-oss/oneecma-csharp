@@ -2285,6 +2285,11 @@ internal static partial class Vm
             name = "set " + name;
         }
 
+        if (prefixKind != 0 || key.Ref is JsSymbol)
+        {
+            Agent.AllocCopy(name.Length); // a name made for this function, not the key itself
+        }
+
         if (f.GetOwnProperty("name", out PropertyDescriptor d) && d.Value.IsString && d.Value.AsString.Length > 0 && prefixKind == 0 && f is ScriptFunction { Code.IsClassMember: true })
         {
             return;

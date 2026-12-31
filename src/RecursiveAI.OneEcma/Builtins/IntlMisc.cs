@@ -25,7 +25,7 @@ internal static partial class IntlJs
         {
             var lf = (ListFormatService)This(t, "ListFormat", "format").Data!;
             List<string> list = StringListFromIterable(A(a, 0));
-            return Ops.Str(Svc(() => lf.Format(list)));
+            return Ops.Copied(Svc(() => lf.Format(list)));
         });
         r.Method(proto, "formatToParts", 1, (t, a, nt) =>
         {
@@ -197,6 +197,7 @@ internal static partial class IntlJs
     private static JsValue SegmentData(Realm r, string input, SegmentGranularity g, int start, int end, bool wordLike)
     {
         var o = r.NewObject();
+        Agent.AllocCopy(end - start == input.Length ? 0 : end - start);
         Put(o, "segment", input.Substring(start, end - start));
         Put(o, "index", Ops.Num(start));
         Put(o, "input", input);

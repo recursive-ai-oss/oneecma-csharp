@@ -1010,6 +1010,27 @@ internal sealed partial class Agent
 
     private const long BytesPerPoll = 1 << 20;
 
+    /// <summary>Whether <paramref name="bytes"/> more would be within the allocation limit.</summary>
+    internal bool CanAlloc(long bytes) => _describingLimit > 0 || _allocated + bytes <= (_allocationLimit ?? Limits.MaxAllocatedBytes);
+
+    /// <summary>
+    /// Whether what reads a value now is a host function, which a replay does not run (one that it runs again counts too, so that both
+    /// runs answer alike).
+    /// </summary>
+    internal bool ReadsForHost => Recorder is { } rec && (rec.Replaying ? rec.LiveDepth > 0 : rec.InHostFn);
+
+    /// <summary>
+    /// Charges the running engine for a string of <paramref name="length"/> characters copied out of others, which script can keep.
+    /// Short ones are not counted: what holds them is, and they are no larger than a small multiple of that.
+    /// </summary>
+    internal static void AllocCopy(int length)
+    {
+        if (length >= SliceRope.Shortest)
+        {
+            t_current?.Alloc(2L * length);
+        }
+    }
+
     /// <summary><see cref="Alloc"/> when that neither polls nor reaches the limit; else false, and nothing is accounted for.</summary>
     internal bool TryAlloc(long bytes)
     {

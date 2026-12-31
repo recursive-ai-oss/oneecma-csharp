@@ -16,10 +16,26 @@ internal static partial class Builtins
     private static void SetupUriFunctions(Realm r)
     {
         JsObject g = r.Global;
-        r.Method(g, "decodeURI", 1, (t, a, nt) => Ops.Str(Decode(Ops.ToStr(A(a, 0)), UriReserved + "#")));
-        r.Method(g, "decodeURIComponent", 1, (t, a, nt) => Ops.Str(Decode(Ops.ToStr(A(a, 0)), string.Empty)));
-        r.Method(g, "encodeURI", 1, (t, a, nt) => Ops.Str(Encode(Ops.ToStr(A(a, 0)), UriReserved + UriMark + "#")));
-        r.Method(g, "encodeURIComponent", 1, (t, a, nt) => Ops.Str(Encode(Ops.ToStr(A(a, 0)), UriMark)));
+        r.Method(g, "decodeURI", 1, (t, a, nt) =>
+        {
+            string s = Ops.ToStr(A(a, 0));
+            return Ops.Copied(Decode(s, UriReserved + "#"), s);
+        });
+        r.Method(g, "decodeURIComponent", 1, (t, a, nt) =>
+        {
+            string s = Ops.ToStr(A(a, 0));
+            return Ops.Copied(Decode(s, string.Empty), s);
+        });
+        r.Method(g, "encodeURI", 1, (t, a, nt) =>
+        {
+            string s = Ops.ToStr(A(a, 0));
+            return Ops.Copied(Encode(s, UriReserved + UriMark + "#"), s);
+        });
+        r.Method(g, "encodeURIComponent", 1, (t, a, nt) =>
+        {
+            string s = Ops.ToStr(A(a, 0));
+            return Ops.Copied(Encode(s, UriMark), s);
+        });
         r.Method(g, "escape", 1, (t, a, nt) =>
         {
             string s = Ops.ToStr(A(a, 0));
@@ -46,7 +62,7 @@ internal static partial class Builtins
                 }
             }
 
-            return Ops.Str(sb.ToString());
+            return Ops.Copied(sb.ToString());
         });
         r.Method(g, "unescape", 1, (t, a, nt) =>
         {
@@ -76,7 +92,7 @@ internal static partial class Builtins
                 sb.Append(c);
             }
 
-            return Ops.Str(sb.ToString());
+            return Ops.Copied(sb.ToString());
         });
     }
 

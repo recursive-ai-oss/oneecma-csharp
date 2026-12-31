@@ -64,7 +64,13 @@ internal static partial class Builtins
             return JsValue.FromRope(new SliceRope(text.Source, text.Start + from, length, text.BaseLength));
         }
 
-        return Ops.Str(length == 1 ? Ops.CharStr(part[0]) : text.Source.Substring(text.Start + from, length));
+        if (length == 1)
+        {
+            return Ops.Str(Ops.CharStr(part[0]));
+        }
+
+        Agent.AllocCopy(length);
+        return Ops.Str(text.Source.Substring(text.Start + from, length));
     }
 
     [ThreadStatic]
@@ -197,11 +203,13 @@ internal static partial class Builtins
         return Part(text, from, length);
     }
 
-    /// <summary><see cref="Trimmed"/> of a whole string as a copy, already charged.</summary>
-    private static string TrimmedString(string s, int where)
+    /// <summary><c>trim</c> of a whole string when it makes no copy that is billed, so there is nothing to account for.</summary>
+    private static bool TryTrimUnbilled(string s, out string trimmed)
     {
-        (int from, int length) = TrimmedRange(s, where);
-        return length == s.Length ? s : s.Substring(from, length);
+        (int from, int length) = TrimmedRange(s, 0);
+        bool unbilled = length == s.Length || length < SliceRope.Shortest;
+        trimmed = !unbilled ? string.Empty : length == s.Length ? s : s.Substring(from, length);
+        return unbilled;
     }
 
     private static (int From, int Length) TrimmedRange(ReadOnlySpan<char> s, int where)
@@ -279,7 +287,7 @@ internal static partial class Builtins
 
         sb.Append('>');
         CheckStringLength((long)sb.Length + s.Length + tag.Length + 3);
-        return Ops.Str(sb.Append(s).Append("</").Append(tag).Append('>').ToString());
+        return Ops.Copied(sb.Append(s).Append("</").Append(tag).Append('>').ToString());
     }
 
     private static void SetupString(Realm r)
@@ -289,6 +297,11 @@ internal static partial class Builtins
         NativeFunction ctor = r.Ctor("String", 1, (t, a, nt) =>
         {
             string s = a.Length == 0 ? string.Empty : nt is null && a[0].Ref is JsSymbol sy ? sy.ToString() : Ops.ToStr(a[0]);
+            if (nt is null && a.Length > 0 && a[0].Ref is JsSymbol)
+            {
+                Agent.AllocCopy(s.Length);
+            }
+
             if (nt is null)
             {
                 return Ops.Str(s);
@@ -312,7 +325,7 @@ internal static partial class Builtins
                 sb.Append((char)(ushort)Ops.ToUint32(v));
             }
 
-            return Ops.Str(sb.ToString());
+            return Ops.Copied(sb.ToString());
         });
         r.Method(ctor, "fromCodePoint", 1, (t, a, nt) =>
         {
@@ -338,7 +351,7 @@ internal static partial class Builtins
                 }
             }
 
-            return Ops.Str(sb.ToString());
+            return Ops.Copied(sb.ToString());
         });
         r.Method(ctor, "raw", 1, (t, a, nt) =>
         {
@@ -357,7 +370,7 @@ internal static partial class Builtins
                 CheckStringLength(sb.Length);
                 if (i + 1 == literalCount)
                 {
-                    return Ops.Str(sb.ToString());
+                    return Ops.Copied(sb.ToString());
                 }
 
                 if (i + 1 < a.Length)
@@ -411,7 +424,7 @@ internal static partial class Builtins
             {
                 string o = Ops.ToStr(a[0]);
                 CheckStringLength((long)s.Length + o.Length);
-                return Ops.Str(s + o);
+                return o.Length == 0 ? Ops.Str(s) : s.Length == 0 ? Ops.Str(o) : Ops.Copied(s + o);
             }
 
             var sb = new StringBuilder(s);
@@ -422,7 +435,7 @@ internal static partial class Builtins
                 Agent.Current.Tick();
             }
 
-            return Ops.Str(sb.ToString());
+            return Ops.Copied(sb.ToString());
         });
         r.Method(proto, "endsWith", 1, (t, a, nt) =>
         {
@@ -503,10 +516,10 @@ internal static partial class Builtins
                 // The worst-case expansion could pass the string limit; normalize first, then check the real length.
                 string big = Normalizer.Normalize(s, form);
                 CheckStringLength(big.Length);
-                return Ops.Str(big);
+                return Ops.Copied(big, s);
             }
 
-            return Ops.Str(Normalizer.Normalize(s, form));
+            return Ops.Copied(Normalizer.Normalize(s, form), s);
         });
         r.Method(proto, "padEnd", 1, (t, a, nt) => StringPad(t, a, false, "padEnd"));
         r.Method(proto, "padStart", 1, (t, a, nt) => StringPad(t, a, true, "padStart"));
@@ -590,7 +603,7 @@ internal static partial class Builtins
         {
             string s = ThisStr(t, "toLocaleLowerCase");
             Cost(s.Length);
-            return Ops.Str(CaseMapping.ToLower(s));
+            return Ops.Copied(CaseMapping.ToLower(s), s);
         });
         r.Method(proto, "toLocaleUpperCase", 0, (t, a, nt) =>
         {
@@ -598,13 +611,13 @@ internal static partial class Builtins
             Cost(s.Length);
             string u = CaseMapping.ToUpper(s);
             CheckStringLength(u.Length);
-            return Ops.Str(u);
+            return Ops.Copied(u, s);
         });
         r.Method(proto, "toLowerCase", 0, (t, a, nt) =>
         {
             string s = ThisStr(t, "toLowerCase");
             Cost(s.Length);
-            return Ops.Str(CaseMapping.ToLower(s));
+            return Ops.Copied(CaseMapping.ToLower(s), s);
         });
         r.Method(proto, "toUpperCase", 0, (t, a, nt) =>
         {
@@ -612,7 +625,7 @@ internal static partial class Builtins
             Cost(s.Length);
             string u = CaseMapping.ToUpper(s);
             CheckStringLength(u.Length);
-            return Ops.Str(u);
+            return Ops.Copied(u, s);
         });
         r.Method(proto, "toWellFormed", 0, (t, a, nt) =>
         {
@@ -637,7 +650,7 @@ internal static partial class Builtins
                 }
             }
 
-            return Ops.Str(new string(chars));
+            return Ops.Copied(new string(chars));
         });
         r.Method(proto, "trim", 0, (t, a, nt) => Trimmed(ThisText(t, "trim"), 0), KnownBuiltin.Trim);
         NativeFunction trimStart = r.MethodNow(proto, "trimStart", 0, (t, a, nt) => Trimmed(ThisText(t, "trimStart"), 1));
