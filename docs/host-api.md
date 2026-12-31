@@ -1364,6 +1364,11 @@ member, the argument path and what was passed (`pass a function, or an object su
 - `callback.Invoke(thisArg, args)` is "invoke a callback function" / "call a user object's operation" with rethrow behavior: a callable value is called with
   `thisArg`; an object has its operation read at *call* time (so a method added after registration works), is the receiver, and a missing or non-callable
   operation is a TypeError `callback.handleEvent is not a function` with a report naming the member it was passed to.
+- The TypeError for calling, or reading the operation of, a revoked proxy is of the realm the call is made in. Web IDL makes that the object's own realm,
+  which for a revoked proxy `RealmOf` cannot say (it throws, as ECMA-262 GetFunctionRealm does). `realm.RealmOfProxy(object)` is the realm the proxy was made
+  in, before and after it is revoked. It is `null` for anything else, and once that realm is released (the proxy does not keep it): then treat the
+  callback as one of a discarded document, or call it in the realm it was given in. When there is a realm, use it, as `made.Call(callback.Value, thisArg, args)` for a callable proxy, or
+  `made.Get(callback.ScriptObject, operation)` for one that is not.
 - `callback.TryInvoke(thisArg, args, out result, out error)` is the "report" behavior (DOM's inner invoke): a script exception comes back in `error` for
   the host to report and go on. Limits and cancellation still escape.
 - `callback.IsSameCallback(other)` compares the script objects (`removeEventListener`). Calls are made with `JsRealm.Call`, so they are recorded.
