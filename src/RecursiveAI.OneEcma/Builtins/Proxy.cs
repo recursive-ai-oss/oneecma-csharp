@@ -10,9 +10,10 @@ internal sealed class ProxyObject : JsObject
     private readonly bool _callable;
     private readonly bool _constructor;
 
-    internal ProxyObject(JsObject target, JsObject handler)
+    internal ProxyObject(JsObject target, JsObject handler, Realm madeIn)
         : base((JsObject?)null)
     {
+        MadeIn = madeIn;
         _target = target;
         _handler = handler;
         _callable = target.IsCallable;
@@ -20,6 +21,9 @@ internal sealed class ProxyObject : JsObject
         OverridesGet = true;
         OverridesSet = true;
     }
+
+    /// <summary>The realm of the Proxy constructor or Proxy.revocable that made this proxy. Revoking does not clear it.</summary>
+    internal Realm MadeIn { get; }
 
     internal override bool IsCallable => _callable;
 
@@ -691,7 +695,7 @@ internal static partial class Builtins
                 throw Errors.Type("Constructor Proxy requires 'new'");
             }
 
-            return JsValue.FromObject(ProxyCreate(A(a, 0), A(a, 1)));
+            return JsValue.FromObject(ProxyCreate(r, A(a, 0), A(a, 1)));
         }, true);
         r.Global.DefineDirect("Proxy", JsValue.FromObject(ctor), PropFlags.Hidden);
         r.Intrinsics["%Proxy%"] = ctor;
@@ -699,7 +703,7 @@ internal static partial class Builtins
         // 28.2.2.1 Proxy.revocable ( target, handler )
         r.Method(ctor, "revocable", 2, (t, a, nt) =>
         {
-            ProxyObject proxy = ProxyCreate(A(a, 0), A(a, 1));
+            ProxyObject proxy = ProxyCreate(r, A(a, 0), A(a, 1));
             ProxyObject? revocable = proxy;
             NativeFunction revoke = r.Fn(string.Empty, 0, (t2, a2, nt2) =>
             {
@@ -715,7 +719,7 @@ internal static partial class Builtins
     }
 
     /// <summary>ProxyCreate (10.5.14).</summary>
-    private static ProxyObject ProxyCreate(JsValue target, JsValue handler)
+    private static ProxyObject ProxyCreate(Realm madeIn, JsValue target, JsValue handler)
     {
         if (target.Ref is not JsObject t || handler.Ref is not JsObject h)
         {
@@ -723,6 +727,6 @@ internal static partial class Builtins
         }
 
         Agent.CurrentOrNull?.Alloc(160);
-        return new ProxyObject(t, h);
+        return new ProxyObject(t, h, madeIn);
     }
 }

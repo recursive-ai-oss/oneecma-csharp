@@ -488,11 +488,31 @@ public sealed partial class JsRealm
 
     /// <summary>The realm a function was created in (ECMA-262 7.3.24 GetFunctionRealm: bound functions and proxies are followed).</summary>
     /// <param name="function">A function or a constructor, such as a <c>new.target</c>.</param>
+    /// <exception cref="JsException">A TypeError: the function is, or is bound to or a proxy of, a revoked proxy.</exception>
     public JsRealm RealmOf(JsObject function)
     {
         ArgumentNullException.ThrowIfNull(function);
         // The state goes in by value, so that asking allocates nothing.
         return Engine.Guard((Engine, function), static s => s.Engine.HostRealmFor(Ops.GetFunctionRealm(s.function)), default, _realm);
+    }
+
+    /// <summary>
+    /// The realm a proxy was made in: that of the <c>Proxy</c> constructor or <c>Proxy.revocable</c> that was called, whatever the realms of
+    /// its target and handler. It is still known after the proxy is revoked, when <see cref="RealmOf"/> throws. Web IDL leaves a proxy's
+    /// associated realm open; a host that calls a revoked proxy as a callback can use this one, so that the TypeError is of that realm.
+    /// Runs no script. A script picks this realm by picking which <c>Proxy</c> it calls, so it is no ground for an access check.
+    /// A proxy, revoked or not, keeps this realm alive.
+    /// </summary>
+    /// <param name="value">Any object.</param>
+    /// <returns>The realm, which may be released (<see cref="IsReleased"/>); <see langword="null"/> when the object is not a proxy.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The engine is in use on another thread.</exception>
+    public JsRealm? RealmOfProxy(JsObject value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return value is ProxyObject proxy
+            ? Engine.Guard((Engine, proxy), static s => s.Engine.HostRealmFor(s.proxy.MadeIn), default, _realm)
+            : null;
     }
 
     /// <summary>Sets the prototype of <paramref name="target"/> (the [[SetPrototypeOf]] internal method); returns false when the object refuses. HTML 3.2.3 uses it to upgrade an element to its custom element class.</summary>
