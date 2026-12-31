@@ -440,58 +440,53 @@ internal static class ArrayProto
         // Only filter's own new array is gathered: nothing can look at it before it is returned.
         bool gather = unshared && res is JsArray;
         Alg.Gathered kept = gather ? new((JsArray)res!) : default;
-        try
+        for (long k = 0; k < len; k++)
         {
-            for (long k = 0; k < len; k++)
+            if (!Alg.TryElement(o, k, out JsValue v))
             {
-                if (!Alg.TryElement(o, k, out JsValue v))
-                {
-                    continue;
-                }
-
-                JsValue rv = Ops.Call(f, thisArg, [v, Ops.Num(k), self]);
-                switch (kind)
-                {
-                    case EachKind.Map:
-                        Alg.Create(res!, k, rv);
-                        break;
-                    case EachKind.Filter:
-                        if (Ops.ToBoolean(rv))
-                        {
-                            if (gather)
-                            {
-                                kept.Add(to++, v);
-                            }
-                            else
-                            {
-                                Alg.Create(res!, to++, v);
-                            }
-                        }
-
-                        break;
-                    case EachKind.Some:
-                        if (Ops.ToBoolean(rv))
-                        {
-                            return JsValue.True;
-                        }
-
-                        break;
-                    case EachKind.Every:
-                        if (!Ops.ToBoolean(rv))
-                        {
-                            return JsValue.False;
-                        }
-
-                        break;
-                }
+                continue;
             }
 
-            kept.HandOver();
+            JsValue rv = Ops.Call(f, thisArg, [v, Ops.Num(k), self]);
+            switch (kind)
+            {
+                case EachKind.Map:
+                    Alg.Create(res!, k, rv);
+                    break;
+                case EachKind.Filter:
+                    if (Ops.ToBoolean(rv))
+                    {
+                        if (gather)
+                        {
+                            kept.Add(to++, v);
+                        }
+                        else
+                        {
+                            Alg.Create(res!, to++, v);
+                        }
+                    }
+
+                    break;
+                case EachKind.Some:
+                    if (Ops.ToBoolean(rv))
+                    {
+                        return JsValue.True;
+                    }
+
+                    break;
+                case EachKind.Every:
+                    if (!Ops.ToBoolean(rv))
+                    {
+                        return JsValue.False;
+                    }
+
+                    break;
+            }
         }
-        finally
-        {
-            kept.Release();
-        }
+
+        // A buffer borrowed by a call that threw is not returned: the pool allows that, and it keeps this loop free of a try block.
+        kept.HandOver();
+        kept.Release();
 
         return kind switch
         {
