@@ -22,7 +22,7 @@ internal sealed partial class Realm
     private uint _areas;
 
     /// <summary>
-    /// The <c>WeakMap</c>s made by this realm's constructor, for <see cref="ScriptEngine.ReleaseRealm"/>; null for the main realm,
+    /// The <c>WeakMap</c>s made by this realm's constructor, for <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/>; null for the main realm,
     /// which is never released, so that its maps cost nothing more, and once this realm is released, so that maps made from then
     /// on work like those of a live realm.
     /// </summary>
@@ -156,8 +156,14 @@ internal sealed partial class Realm
     /// <summary>The host-side view of this realm (created on first use for realms made by script).</summary>
     internal JsRealm? HostRealm;
 
-    /// <summary>Set by <see cref="ScriptEngine.ReleaseRealm"/>: no further job of this realm runs.</summary>
+    /// <summary>Set by <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/>.</summary>
     internal bool IsReleased;
+
+    /// <summary>Set with <see cref="IsReleased"/> when the host asked for this realm's promise jobs to go on (<see cref="ReleasedRealmJobs.RunPromiseJobs"/>).</summary>
+    internal bool KeepsPromiseJobs;
+
+    /// <summary>Whether a job that calls a function of this realm is dropped; a clean-up job of a released realm always is.</summary>
+    internal bool DropsJob(bool cleanup) => IsReleased && (cleanup || !KeepsPromiseJobs);
 
     private JsObject? _globalThis;
 

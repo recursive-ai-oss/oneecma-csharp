@@ -201,7 +201,7 @@ public sealed partial class JsRealm
     /// <summary>The number, for the engine's own look-ups, which must not count as naming the realm.</summary>
     internal int Number => _index;
 
-    /// <summary>True once <see cref="ScriptEngine.ReleaseRealm"/> has released this realm.</summary>
+    /// <summary>True once <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/> has released this realm.</summary>
     public bool IsReleased => _realm.IsReleased;
 
     private void RequireNotReleased()
@@ -582,7 +582,7 @@ public sealed partial class JsRealm
         return Ops.GetPrototypeFromConstructor(newTarget, _ => fallback);
     }
 
-    /// <summary>Creates a script object standing for <paramref name="target"/>, with the given prototype. The object is remembered as the one <see cref="Wrap"/> returns for this target, except after <see cref="ScriptEngine.ReleaseRealm"/> of this realm or <see cref="ScriptEngine.ReleaseWrappers"/>.</summary>
+    /// <summary>Creates a script object standing for <paramref name="target"/>, with the given prototype. The object is remembered as the one <see cref="Wrap"/> returns for this target, except after <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/> of this realm or <see cref="ScriptEngine.ReleaseWrappers"/>.</summary>
     /// <param name="target">The .NET object.</param>
     /// <param name="prototype">The prototype that exposes its members.</param>
     public JsHostObject NewHostObject(object target, JsObject prototype)
@@ -916,7 +916,7 @@ public sealed partial class JsRealm
 
     /// <summary>
     /// Returns the script object for a .NET object whose class was installed with <see cref="Install"/>: the same object every time
-    /// for the same target, with the members the class exports. After <see cref="ScriptEngine.ReleaseRealm"/> of this realm, or
+    /// for the same target, with the members the class exports. After <see cref="ScriptEngine.ReleaseRealm(JsRealm)"/> of this realm, or
     /// <see cref="ScriptEngine.ReleaseWrappers"/>, every call makes a new object. A wrapper the host keeps is returned through
     /// <see cref="SetWrapperResolver"/>.
     /// </summary>

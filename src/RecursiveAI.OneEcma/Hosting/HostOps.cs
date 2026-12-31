@@ -36,7 +36,7 @@ internal enum OpKind : byte
     /// <summary>DetachArrayBuffer (25.1.3.5): the buffer and the detach key.</summary>
     Detach,
 
-    /// <summary><see cref="ScriptEngine.ReleaseRealm"/>; the event's realm number is the realm released.</summary>
+    /// <summary><see cref="ScriptEngine.ReleaseRealm(JsRealm)"/>; the event's realm number is the realm released.</summary>
     ReleaseRealm,
 
     /// <summary><see cref="ScriptEngine.ReloadHostDefaults"/>: no operands.</summary>
@@ -50,6 +50,9 @@ internal enum OpKind : byte
 
     /// <summary><see cref="JsRealm.SetImmutablePrototype"/>: the object.</summary>
     SetImmutablePrototype = 25,
+
+    /// <summary>ReleaseRealm with <see cref="ReleasedRealmJobs.RunPromiseJobs"/>.</summary>
+    ReleaseRealmRunningJobs = 26,
 }
 
 /// <summary>The operands of one <see cref="OpKind"/>; which fields count depends on the kind (see <see cref="OpCodec"/>).</summary>
@@ -99,7 +102,7 @@ internal static class OpCodec
         OpKind.OwnKeys => "AF",
         OpKind.GetPrototypeOf or OpKind.PromiseResult or OpKind.PromiseOnSettled or OpKind.ToStr or OpKind.ToNum or OpKind.GuardObject or OpKind.SetImmutablePrototype => "A",
         OpKind.Eval => "12",
-        OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm or OpKind.HostDefaultsChanged => string.Empty,
+        OpKind.CreateRealm or OpKind.CreateHostRealm or OpKind.ReleaseRealm or OpKind.ReleaseRealmRunningJobs or OpKind.HostDefaultsChanged => string.Empty,
         OpKind.PromiseResolve or OpKind.PromiseReject or OpKind.Detach => "AB",
         OpKind.WriteBytes => "AY",
         _ => throw new FormatException("Unknown operation " + (byte)k + " in the record log."),
@@ -345,7 +348,8 @@ public sealed partial class ScriptEngine
                 return CreateHostRealm(a);
 
             case OpKind.ReleaseRealm:
-                Release(RealmAt(a.Realm));
+            case OpKind.ReleaseRealmRunningJobs:
+                Release(RealmAt(a.Realm), kind == OpKind.ReleaseRealmRunningJobs);
                 return default;
             case OpKind.ForgetModules:
                 Forget(RealmAt(a.Realm).Inner, a.List!);

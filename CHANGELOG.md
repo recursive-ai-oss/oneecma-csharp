@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host can let a released realm's promise jobs run.** `ScriptEngine.ReleaseRealm(realm, ReleasedRealmJobs.RunPromiseJobs)`
+  keeps the reactions, `await` continuations and thenable jobs that call the realm's functions, so that a page's `await` of a
+  removed frame's promise continues. `HostJob.FunctionRealm` names the realm of the function a job calls, so a host that owns the
+  job queue can refuse single jobs. Without the argument they are dropped, as before.
 - **A host can ask how many ArrayBuffer bytes a realm holds.** After `JsRealm.TrackArrayBuffers`, `JsRealm.LiveArrayBufferBytes`
   counts the data blocks of the buffers made in that realm that the garbage collector has not taken.
 - **A host that keeps wrappers itself can have the engine find them.** `JsRealm.SetWrapperResolver` is asked by `Wrap`,

@@ -130,10 +130,11 @@ internal sealed partial class Agent
         ReactionReasonAt = default;
     }
 
-    /// <summary>Drops the queued jobs and waiters of a released realm.</summary>
+    /// <summary>Drops the waiters of a released realm and, unless the host keeps them, its queued jobs.</summary>
     internal void Discard(Realm realm)
     {
-        for (int n = Jobs.Count; n > 0; n--)
+        // A clean-up job left here by a realm that keeps its promise jobs does nothing when it runs (see the registry's job).
+        for (int n = realm.KeepsPromiseJobs ? 0 : Jobs.Count; n > 0; n--)
         {
             var entry = Jobs.Dequeue();
             if (!ReferenceEquals(entry.Realm, realm))

@@ -86,12 +86,25 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
 - **Objects stay usable.** What another realm or the host still references works as before: properties, calls (`JsRealm.Call` too), the
   realm's own `eval` and `Function`, and errors thrown from them, with the same messages and stacks. Script on the stack runs to its end,
   also when it released its own realm.
-- **Its jobs never run**, as for a document that is not fully active (HTML skips them; ECMA-262 9.5 leaves the host to schedule jobs).
+- **Its jobs never run** unless the host asks (below), as for a document that is not fully active (HTML skips them; ECMA-262 9.5 leaves the host to schedule jobs).
   A job's realm is that of the function it calls, so a page's handler on a frame's promise still runs, and a frame's handler on a page's
   promise does not. Dropped: queued and later promise reactions and `await` continuations, thenable jobs, `FinalizationRegistry`
   callbacks, module loads not yet delivered. A promise that waits on one of them stays pending, so a page function that awaits inside the
   released realm's async function never resumes. A `HostJob` the host already holds says `IsDiscarded` and does nothing when run; drop it.
   Reactions the host registered with `JsPromise.OnSettled` are the host's and still run.
+- **A host may keep the promise jobs going:** `engine.ReleaseRealm(frame, ReleasedRealmJobs.RunPromiseJobs)`. The default,
+  `ReleasedRealmJobs.Drop`, leaves a page waiting for ever on `await framePromise` or `new Promise(r => r(framePromise))`: following
+  another realm's promise is a job that calls that realm's `then` (ECMA-262 27.2.2.2, NewPromiseResolveThenableJob), while
+  `framePromise.then(pageHandler)` calls a page function and runs either way. Browsers continue in all three cases.
+  - Promise reactions, `await` continuations and thenable jobs that call the released realm's functions are queued and run, those
+    queued before the release included. **This runs script of the released realm**, which may queue more; fuel, memory and time
+    limits and `Interrupt` apply as to any job, and with the engine's own queue there is no other way to stop it.
+  - A host that owns the job queue receives them and decides for each: `job.FunctionRealm` is the realm of the function the job
+    calls, and `job.FunctionRealm?.IsReleased == true` picks out these jobs. `job.Run()` runs it; not calling `Run` refuses it, and
+    what waits for it stays pending. (`job.Realm`, the realm that was running when the job was queued, is often the page's.)
+  - `FinalizationRegistry` callbacks, module loads and `Atomics.waitAsync` waiters of the realm are dropped either way. Everything
+    else `ReleaseRealm` takes (wrappers, the wrapper resolver, weak maps, caches, object guards) is taken either way.
+  - The choice is made at the release; releasing the realm again does not change it.
 - **Wrappers are forgotten.** An object that was wrapped in the realm and lives on does not keep the realm. Wrappers already held keep
   their members and added properties, but `Wrap` through the released realm returns a new object on every call. Keep the wrapper yourself
   if you need the same one. `GetWrapper` runs its factory on every call and `TryGetWrapper` returns false.

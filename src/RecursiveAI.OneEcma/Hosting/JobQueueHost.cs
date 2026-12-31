@@ -36,10 +36,20 @@ public sealed class HostJob
     }
 
     /// <summary>
-    /// True once the realm whose code the job would run has been released (<see cref="ScriptEngine.ReleaseRealm"/>): <see cref="Run"/>
-    /// then does nothing, so the host may drop the job without running it.
+    /// True once the realm of <see cref="FunctionRealm"/> has been released (<see cref="ScriptEngine.ReleaseRealm(JsRealm)"/>):
+    /// <see cref="Run"/> then does nothing, so the host may drop the job without running it. Stays false for a promise job of a realm
+    /// released with <see cref="ReleasedRealmJobs.RunPromiseJobs"/>: the host decides whether to run that one.
     /// </summary>
-    public bool IsDiscarded => JobRealm is { IsReleased: true };
+    public bool IsDiscarded => JobRealm?.DropsJob(Kind == HostJobKind.FinalizationCleanup) == true;
+
+    /// <summary>
+    /// The realm of the function the job calls (ECMA-262 GetFunctionRealm, HTML's job realm), which need not be <see cref="Realm"/>:
+    /// the job that follows a frame's promise from the page calls the frame's <c>then</c>. Null when the job calls no function (a
+    /// reaction without a handler, a revoked proxy) and for a module load. A realm that is <see cref="JsRealm.IsReleased"/> here, on a
+    /// job that is not <see cref="IsDiscarded"/>, was released with <see cref="ReleasedRealmJobs.RunPromiseJobs"/>: not calling
+    /// <see cref="Run"/> refuses the job, and what waits for it stays pending.
+    /// </summary>
+    public JsRealm? FunctionRealm => JobRealm is { } realm ? ScriptEngine.JsRealmOf(realm) : null;
 
     /// <summary>The realm of the function the job calls, when it calls one (HTML's job realm).</summary>
     internal Realm? JobRealm { get; init; }
