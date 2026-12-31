@@ -37,6 +37,9 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
         new("opt-warm", 3, 4, OptimizeAfter: 8),
         new("opt-leave", 3, 4, OptimizeAfter: 8, FailEvery: 1),
         new("opt-leave-some", 3, 4, OptimizeAfter: 8, FailEvery: 13),
+        // Everything optimized at once, and leaving at every guard or every seventh.
+        new("opt-stress", 1, 1, OptimizeAfter: 2, FailEvery: 1),
+        new("opt-stress-some", 1, 1, OptimizeAfter: 2, FailEvery: 7),
         // As a host that turns the tier on gets it, only sooner.
         new("opt-shipped", 1, 1, OptimizeAfter: 2, Shipped: true),
     ];
