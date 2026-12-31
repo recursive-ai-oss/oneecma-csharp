@@ -588,13 +588,13 @@ internal static partial class Vm
 
         internal static JsValue GetElem(JsValue o, JsValue k, Agent ag)
         {
-            if (o.Ref is JsArray { Dense: { } dense } arr && k.IsNumber)
+            if (o.Ref is JsArray { IsDense: true } arr && k.IsNumber)
             {
                 double d = k.Num;
                 uint i = (uint)d;
                 if (i == d && i < (uint)arr.Count)
                 {
-                    JsValue v = dense[i];
+                    JsValue v = arr.Items[(int)i];
                     if (!v.IsHole)
                     {
                         return v;
@@ -615,6 +615,12 @@ internal static partial class Vm
         {
             ag.Alloc(64);
             return JsValue.FromObject(NewLiteral(f.Realm, slots));
+        }
+
+        internal static JsValue NewConstantArray(Agent ag, Frame f, int table)
+        {
+            ag.Alloc(48);
+            return JsValue.FromObject(ConstantArray(f.Realm, f.Code, table));
         }
 
         internal static JsValue NewArray(Agent ag, Frame f, int capacity)

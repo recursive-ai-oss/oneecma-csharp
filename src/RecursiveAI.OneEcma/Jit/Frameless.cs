@@ -841,6 +841,12 @@ internal static partial class Vm
             return JsValue.FromObject(NewLiteral(fn.Realm, slots));
         }
 
+        internal static JsValue FreeNewConstantArray(Agent ag, ScriptFunction fn, FunctionCode code, int table)
+        {
+            ag.Alloc(48);
+            return JsValue.FromObject(ConstantArray(fn.Realm, code, table));
+        }
+
         internal static JsValue FreeNewArray(Agent ag, ScriptFunction fn, int capacity)
         {
             ag.Alloc(48);

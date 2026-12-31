@@ -170,7 +170,7 @@ internal static class ArrayAlgo
         if (o is JsArray ja && !ja.Guarded && i < ja.Count && ja.TryGetDense((uint)i, out _))
         {
             Agent.Current.Tick();
-            ja.Dense![i] = v;
+            ja.Writable[i] = v;
             return;
         }
 
@@ -214,12 +214,13 @@ internal static class ArrayAlgo
     /// </summary>
     internal static bool TryAppendDense(JsArray to, JsArray from, int count)
     {
-        if (to.Dense is not { } target || from.Dense is not { } source || !to.Extensible || !to.LengthWritable || to.Guarded
-            || target.Length - to.Count < count)
+        if (!to.IsDense || !from.IsDense || !to.Extensible || !to.LengthWritable || to.Guarded
+            || to.Items.Length - to.Count < count)
         {
             return false;
         }
 
+        ReadOnlySpan<JsValue> source = from.Items;
         for (int i = 0; i < count; i++)
         {
             if (source[i].IsHole)
@@ -229,7 +230,8 @@ internal static class ArrayAlgo
         }
 
         Agent.Current.Ticks(3L * count);
-        Array.Copy(source, 0, target, to.Count, count);
+        JsValue[] target = to.Writable;
+        from.Items[..count].CopyTo(target.AsSpan(to.Count));
         to.Count += count;
         if (to.Count > to.Length)
         {
@@ -241,25 +243,25 @@ internal static class ArrayAlgo
 
     private static bool TryCreateDense(JsArray ja, long i, JsValue v)
     {
-        if (ja.Dense is null || !ja.Extensible || !ja.LengthWritable || ja.Guarded)
+        if (!ja.IsDense || !ja.Extensible || !ja.LengthWritable || ja.Guarded)
         {
             return false;
         }
 
         if (i < ja.Count)
         {
-            ja.Dense[i] = v;
+            ja.Writable[i] = v;
             return true;
         }
 
         if (i == ja.Count && i < int.MaxValue / 2)
         {
-            if (ja.Count == ja.Dense.Length)
+            if (ja.Count == ja.Items.Length)
             {
                 ja.GrowDense(Math.Max(4L, ja.Count * 2L));
             }
 
-            ja.Dense[ja.Count++] = v;
+            ja.Writable[ja.Count++] = v;
             if (ja.Count > ja.Length)
             {
                 ja.Length = (uint)ja.Count;
@@ -282,9 +284,9 @@ internal static class ArrayAlgo
     /// </summary>
     internal static void Reserve(JsArray a, long total, bool exact = false)
     {
-        if (a.Dense is { } dense && total > dense.Length && total < int.MaxValue / 2 && a.Extensible && a.LengthWritable)
+        if (a.IsDense && total > a.Items.Length && total < int.MaxValue / 2 && a.Extensible && a.LengthWritable)
         {
-            a.GrowDense(exact ? total : Math.Max(total, dense.Length * 2L));
+            a.GrowDense(exact ? total : Math.Max(total, a.Items.Length * 2L));
         }
     }
 
@@ -636,7 +638,7 @@ internal static class ArrayAlgo
             links++;
             if (p is JsArray pa)
             {
-                if (pa.Dense is null || pa.Count > 0)
+                if (!pa.IsDense || pa.Count > 0)
                 {
                     return false;
                 }

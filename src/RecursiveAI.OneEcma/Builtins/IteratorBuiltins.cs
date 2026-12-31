@@ -58,11 +58,11 @@ internal static partial class Builtins
     /// </summary>
     internal static bool TryStepDense(JsValue next, JsObject iterator, out JsValue value)
     {
-        if (iterator is ArrayIteratorObject { Target: JsArray { Dense: { } dense } array, Kind: not IterEntries } it
+        if (iterator is ArrayIteratorObject { Target: JsArray { IsDense: true } array, Kind: not IterEntries } it
             && next.Ref is NativeFunction nf && ReferenceEquals(nf.Fn, ArrayIteratorNextFn) && it.Index < array.Count)
         {
             int i = (int)it.Index;
-            value = it.Kind == IterKeys ? Ops.Num(i) : dense[i];
+            value = it.Kind == IterKeys ? Ops.Num(i) : array.Items[i];
             if (!value.IsHole)
             {
                 it.Index = i + 1;

@@ -429,7 +429,7 @@ internal static class ArrayProto
             EachKind.Filter => Alg.SpeciesCreate(o, 0),
             _ => null,
         };
-        if (kind == EachKind.Map && res is JsArray mapped && o is JsArray source && source.Dense is not null && source.Count == len)
+        if (kind == EachKind.Map && res is JsArray mapped && o is JsArray source && source.IsDense && source.Count == len)
         {
             Alg.Reserve(mapped, len);
         }
@@ -545,7 +545,7 @@ internal static class ArrayProto
     /// </summary>
     private static bool Movable(JsObject o, out JsArray ja)
     {
-        if (o is JsArray arr && !arr.Guarded && arr.Dense is not null && arr.Count == arr.Length && arr.Extensible && arr.LengthWritable && Alg.ChainIndexFree(arr))
+        if (o is JsArray arr && !arr.Guarded && arr.IsDense && arr.Count == arr.Length && arr.Extensible && arr.LengthWritable && Alg.ChainIndexFree(arr))
         {
             Agent.Current.Charge((arr.Count / 64) + 1);
             ja = arr;
@@ -559,7 +559,7 @@ internal static class ArrayProto
     internal static JsValue Push(JsValue t, ReadOnlySpan<JsValue> a, JsObject? nt)
     {
         JsObject o = Alg.This(t, null);
-        if (o is JsArray ja && !ja.Guarded && ja.Dense is not null && ja.Count == ja.Length && ja.Extensible && ja.LengthWritable && Alg.ChainIndexFree(ja))
+        if (o is JsArray ja && !ja.Guarded && ja.IsDense && ja.Count == ja.Length && ja.Extensible && ja.LengthWritable && Alg.ChainIndexFree(ja))
         {
             if (a.Length > 1)
             {
@@ -618,9 +618,10 @@ internal static class ArrayProto
 
         if (Movable(o, out JsArray ja))
         {
-            JsValue first = ja.Dense![0].IsHole ? Alg.Get(o, 0) : ja.Dense![0];
-            Array.Copy(ja.Dense, 1, ja.Dense, 0, ja.Count - 1);
-            ja.Dense[ja.Count - 1] = default;
+            JsValue first = ja.Items[0].IsHole ? Alg.Get(o, 0) : ja.Items[0];
+            JsValue[] store = ja.Writable;
+            Array.Copy(store, 1, store, 0, ja.Count - 1);
+            store[ja.Count - 1] = default;
             ja.Count--;
             ja.Length--;
             return first;
@@ -659,14 +660,15 @@ internal static class ArrayProto
             if (Movable(o, out JsArray ja) && ja.Count + (long)argCount < int.MaxValue / 2)
             {
                 int count = ja.Count;
-                if (count + argCount > ja.Dense!.Length)
+                if (count + argCount > ja.Items.Length)
                 {
                     int capacity = Math.Max(count + argCount, count * 2);
                     ja.GrowDense(capacity);
                 }
 
-                Array.Copy(ja.Dense, 0, ja.Dense, argCount, count);
-                a.CopyTo(ja.Dense);
+                JsValue[] store = ja.Writable;
+                Array.Copy(store, 0, store, argCount, count);
+                a.CopyTo(store);
                 ja.Count = count + argCount;
                 ja.Length = (uint)ja.Count;
                 return Ops.Num(ja.Length);
@@ -702,7 +704,7 @@ internal static class ArrayProto
         long len = Ops.LengthOfArrayLike(o);
         if (Movable(o, out JsArray ja))
         {
-            Array.Reverse(ja.Dense!, 0, ja.Count);
+            Array.Reverse(ja.Writable, 0, ja.Count);
             return JsValue.FromObject(o);
         }
 
@@ -789,12 +791,11 @@ internal static class ArrayProto
         long count = Math.Max(fin - k, 0);
         JsObject res = Alg.SpeciesCreate(o, count);
         long n = 0;
-        if (count > 0 && o is JsArray src && res is JsArray dst && src.Dense is not null && dst.Dense is not null && dst.Count == 0
+        if (count > 0 && o is JsArray src && res is JsArray dst && src.IsDense && dst.IsDense && dst.Count == 0
             && dst.Extensible && dst.LengthWritable && !dst.Guarded && fin <= src.Count && count < int.MaxValue / 2 && NoHoles(src, (int)k, (int)fin))
         {
             Agent.Current.Alloc(count * 16);
-            dst.Dense = new JsValue[count];
-            Array.Copy(src.Dense, k, dst.Dense, 0, count);
+            dst.Adopt(src.Items.Slice((int)k, (int)count).ToArray());
             dst.Count = (int)count;
             if (dst.Length < count)
             {
@@ -823,7 +824,7 @@ internal static class ArrayProto
         Agent.Current.Charge(to - from);
         for (int i = from; i < to; i++)
         {
-            if (ja.Dense![i].IsHole)
+            if (ja.Items[i].IsHole)
             {
                 return false;
             }
@@ -873,9 +874,10 @@ internal static class ArrayProto
             if (Movable(o, out JsArray ja) && ja.Count == len)
             {
                 int tail = ja.Count - (int)(start + deleteCount);
-                Array.Copy(ja.Dense!, start + deleteCount, ja.Dense!, start + itemCount, tail);
+                JsValue[] store = ja.Writable;
+                Array.Copy(store, start + deleteCount, store, start + itemCount, tail);
                 int newCount = ja.Count - (int)(deleteCount - itemCount);
-                Array.Clear(ja.Dense!, newCount, ja.Count - newCount);
+                Array.Clear(store, newCount, ja.Count - newCount);
                 ja.Count = newCount;
                 ja.Length = (uint)newCount;
             }
@@ -906,13 +908,14 @@ internal static class ArrayProto
             if (Movable(o, out JsArray ja) && ja.Count == len && len + itemCount - deleteCount < int.MaxValue / 2)
             {
                 int grow = (int)(itemCount - deleteCount);
-                if (ja.Count + grow > ja.Dense!.Length)
+                if (ja.Count + grow > ja.Items.Length)
                 {
                     int capacity = Math.Max(ja.Count + grow, ja.Count * 2);
                     ja.GrowDense(capacity);
                 }
 
-                Array.Copy(ja.Dense, start + deleteCount, ja.Dense, start + itemCount, ja.Count - (start + deleteCount));
+                JsValue[] store = ja.Writable;
+                Array.Copy(store, start + deleteCount, store, start + itemCount, ja.Count - (start + deleteCount));
                 ja.Count += grow;
                 ja.Length = (uint)ja.Count;
             }
@@ -1140,7 +1143,7 @@ internal static class ArrayProto
                     throw Errors.Type("Invalid array length");
                 }
 
-                if (res is JsArray into && into.Count == n && eo is JsArray part && part.Dense is not null && part.Count == len)
+                if (res is JsArray into && into.Count == n && eo is JsArray part && part.IsDense && part.Count == len)
                 {
                     ReserveForConcat(into, n + len, a, i);
                     if (Alg.TryAppendDense(into, part, (int)len))
@@ -1182,7 +1185,7 @@ internal static class ArrayProto
     /// </summary>
     private static void ReserveForConcat(JsArray into, long needed, ReadOnlySpan<JsValue> a, int i)
     {
-        if (into.Dense is not { } dense || needed <= dense.Length)
+        if (!into.IsDense || needed <= into.Items.Length)
         {
             return;
         }

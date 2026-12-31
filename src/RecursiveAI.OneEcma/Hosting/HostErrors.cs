@@ -170,6 +170,12 @@ internal static class HostErrors
     }
 }
 
+/// <summary>The host code of one unlogged call (see <see cref="HostCalls.Direct"/>).</summary>
+internal interface IHostCall
+{
+    JsValue Run(Agent agent);
+}
+
 /// <summary>Wraps host callbacks so a .NET exception becomes a script error.</summary>
 internal static class HostCalls
 {
@@ -305,70 +311,117 @@ internal static class HostCalls
     }
 
     /// <summary>
-    /// A question to a legacy platform handler that reads only, asked when no log takes it (see <see cref="IsUnlogged"/>): the host
-    /// function call of <see cref="Invoke"/> without the argument list, the delegate and the layers between them. Script can read an
-    /// indexed property in a tight loop, so those cost more than most handlers do. It must keep doing what <see cref="Invoke"/> does
-    /// for such a call: the stack reserve before host code, the stop token, the allocation charge, the translation of .NET exceptions
-    /// and the new throw outside the catch block.
+    /// A read that goes into no log (see <see cref="IsUnlogged"/>), in one frame: an attribute or a question to a legacy platform
+    /// handler. Script makes these in tight loops, so the layers of <see cref="Invoke"/> would cost more than most host code does. It
+    /// must keep doing what <see cref="Invoke"/> does for such a call: the stop token, the allocation charge, the translation of .NET
+    /// exceptions and the new throw outside the catch block. The way there is nothing to do is kept short; what a failed or stopped
+    /// call needs is in methods of its own.
     /// </summary>
-    /// <returns>What the handler answered; <paramref name="value"/> is undefined when that is false.</returns>
-    internal static bool Ask<T>(Agent ag, Site site, JsLegacyPlatformHandler handler, JsHostObject self, T question, out JsValue value)
-        where T : struct, IHandlerQuestion
+    internal static JsValue Direct<T>(Agent ag, Site site, T call)
+        where T : struct, IHostCall, allows ref struct
     {
+        // A task the call starts is told apart by whether the call read the stop token.
+        StopScope? read = ag.TokenRead;
+        if (read is not null)
+        {
+            ag.TokenRead = null;
+        }
+
+        Profiling.HostEnter(ag, site.Member);
+        (long Serial, double Deadline) mark = ag.StopMark;
+        bool returned = false;
         ExceptionDispatchInfo held;
         try
         {
-            StopScope? read = ag.TokenRead;
-            ag.TokenRead = null;
-            Profiling.HostEnter(ag, site.Member);
+            JsValue answer = call.Run(ag);
+            returned = true;
+            if (ag.Stop is { AnyFired: true })
+            {
+                ThrowIfStopped(ag);
+            }
+
+            if (answer.Ref is not null)
+            {
+                ValueCodec.Charge(ag, answer);
+            }
+
+            Left(ag, read);
+            return answer;
+        }
+        catch (Exception e) when (!returned && e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
+        {
+            held = Stopped(ag, over.Cause, over.LimitMs, read);
+        }
+        catch (Exception e)
+        {
+            held = Failed(ag, site, e, read);
+        }
+
+        held.Throw();
+        return default;
+    }
+
+    private static void Left(Agent ag, StopScope? read)
+    {
+        Profiling.HostLeave(ag);
+        if (!ReferenceEquals(ag.TokenRead, read))
+        {
+            ag.TokenRead = read;
+        }
+    }
+
+    // A token the function watched has fired: whatever it returned, script does not see it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowIfStopped(Agent ag)
+    {
+        if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
+        {
+            throw ag.Halt(stop.Cause, stop.LimitMs);
+        }
+    }
+
+    private static ExceptionDispatchInfo Stopped(Agent ag, int cause, double limitMs, StopScope? read)
+    {
+        try
+        {
             try
             {
-                bool found;
-                JsValue answer;
-                (long Serial, double Deadline) mark = ag.StopMark;
-                try
-                {
-                    if (!ag.HasHostRoom())
-                    {
-                        throw ag.StackRanOutBeforeHostCode();
-                    }
-
-                    found = question.Ask(handler, self, out answer);
-                }
-                catch (Exception e) when (e is not (JsInternalException or ReplayDivergedException) && !ag.Diagnosing && ag.Observing == 0 && ag.FiredStop(mark) is { } over)
-                {
-                    throw ag.Halt(over.Cause, over.LimitMs);
-                }
-
-                if (!ag.Diagnosing && ag.Observing == 0 && ag.FiredStop() is { } stop)
-                {
-                    throw ag.Halt(stop.Cause, stop.LimitMs);
-                }
-
-                // The hole is how a host function says "no such property", so a handler cannot answer with it.
-                found &= !answer.IsHole;
-                value = found ? answer : default;
-                ValueCodec.Charge(ag, value);
-                return found;
-            }
-            catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
-            {
-                throw HostErrors.FromException(e, site.Member);
+                throw ag.Halt(cause, limitMs);
             }
             finally
             {
-                Profiling.HostLeave(ag);
-                ag.TokenRead = read;
+                Left(ag, read);
             }
         }
         catch (Exception e)
         {
-            held = Unwind.Hold(e);
+            return Unwind.Hold(e);
         }
+    }
 
-        held.Throw();
-        value = default;
-        return false;
+    // A .NET exception of the host's becomes the script error.
+    private static ExceptionDispatchInfo Failed(Agent ag, Site site, Exception failure, StopScope? read)
+    {
+        try
+        {
+            try
+            {
+                if (failure is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
+                {
+                    throw HostErrors.FromException(failure, site.Member);
+                }
+
+                return Unwind.Hold(failure);
+            }
+            finally
+            {
+                Left(ag, read);
+            }
+        }
+        catch (Exception e)
+        {
+            return Unwind.Hold(e);
+        }
     }
 
     private static JsValue Record(Agent ag, Recorder rec, HostFunction fn, Site site, JsValue t, ReadOnlySpan<JsValue> a)

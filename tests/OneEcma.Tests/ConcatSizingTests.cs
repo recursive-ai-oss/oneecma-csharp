@@ -13,7 +13,7 @@ public sealed class ConcatSizingTests
     {
         var array = (JsArray)Run(source).AsObject!;
         Assert.Equal((uint)length, array.Length);
-        Assert.InRange(array.Dense!.Length, length, length + 1);
+        Assert.InRange(array.Items.Length, length, length + 1);
     }
 
     [Theory]

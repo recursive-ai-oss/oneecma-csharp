@@ -155,6 +155,14 @@ public class JsObject
         set => _traits = (byte)(value ? _traits | FrozenLength : _traits & ~FrozenLength);
     }
 
+    /// <summary>An array whose dense store belongs to a literal of constants and must be copied before a write (JsArray). Kept here for the same reason.</summary>
+    protected bool ElementsShared
+    {
+        get => (_traits & SharedElements) != 0;
+        set => _traits = (byte)(value ? _traits | SharedElements : _traits & ~SharedElements);
+    }
+
+    private const byte SharedElements = 64;
     private const byte ExoticReads = 1;
     private const byte FrozenLength = 2;
     private const byte SharedSlots = 4;
@@ -1205,7 +1213,7 @@ public class JsObject
     /// </summary>
     private bool HasOnlyShapeKeysOrNoElements() => this switch
     {
-        JsArray a => a.Dense is not null && a.Count == 0,
+        JsArray a => a.IsDense && a.Count == 0,
         JsStringObject so => so.Value.Length == 0,
         _ => IsPlainStorage && (GetType() == typeof(JsObject) || this is ObjectPrototypeObject),
     };

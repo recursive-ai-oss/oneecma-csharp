@@ -937,6 +937,15 @@ internal sealed partial class Translator
                 Call(nameof(Vm.Jit.FreeClosure));
                 StoreValue(d);
                 return true;
+            case Op.NewArray when ins.B != 0:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldarg_2);
+                _il.Emit(OpCodes.Ldloc, _fc);
+                Int(ins.B - 1);
+                Call(nameof(Vm.Jit.FreeNewConstantArray));
+                StoreValue(d);
+                return true;
             case Op.NewObject or Op.NewArray:
                 Position(pc);
                 _il.Emit(OpCodes.Ldarg_1);
@@ -2802,6 +2811,14 @@ internal sealed partial class Translator
                 LoadValue(d - 1, s[d - 1]);
                 Recording(nameof(Vm.Jit.SetElem));
                 Move(d - 1, s[d - 1], d - 3);
+                break;
+            case Op.NewArray when ins.B != 0:
+                Position(pc);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Ldarg_2);
+                Int(ins.B - 1);
+                Call(nameof(Vm.Jit.NewConstantArray));
+                StoreValue(d);
                 break;
             case Op.NewObject or Op.NewArray:
                 Position(pc);

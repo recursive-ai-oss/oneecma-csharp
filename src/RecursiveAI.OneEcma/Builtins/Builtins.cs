@@ -600,7 +600,7 @@ internal static partial class Builtins
                 3 => JsValue.FromObject(Ops.CreateArray([JsValue.FromString(keys[i]), o.Slots[i]])),
                 _ => JsValue.FromString(keys[i]),
             };
-            JsValue.Copy(ref res.Dense![i], item);
+            JsValue.Copy(ref res.Writable[i], item);
         }
 
         res.Count = keys.Length;

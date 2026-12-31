@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace RecursiveAI.OneEcma;
 
 /// <summary>
@@ -6,7 +8,10 @@ namespace RecursiveAI.OneEcma;
 /// </summary>
 internal sealed class JsArray : JsObject
 {
-    internal JsValue[]? Dense;
+    // The dense store, null once the elements are ordinary properties. Private so that nothing outside this class can write
+    // to a store without going through Writable: an array made from a literal of constants shares its store with every other
+    // array from that literal, in every realm that runs the code, until its first write.
+    private JsValue[]? _dense;
     internal int Count;
     internal uint Length;
     internal bool LengthWritable
@@ -19,7 +24,7 @@ internal sealed class JsArray : JsObject
     internal JsArray(Shape shape)
         : base(shape)
     {
-        Dense = [];
+        _dense = [];
     }
 
     internal JsArray(JsObject? proto, int capacity = 0)
@@ -27,13 +32,66 @@ internal sealed class JsArray : JsObject
     {
         if (capacity == 0)
         {
-            Dense = [];
+            _dense = [];
         }
         else
         {
             Agent.CurrentOrNull?.Alloc(capacity * (long)ElementBytes);
-            Dense = new JsValue[capacity];
+            _dense = new JsValue[capacity];
         }
+    }
+
+    private JsArray(JsObject? proto, JsValue[] constants)
+        : base(proto)
+    {
+        _dense = constants;
+        ElementsShared = true;
+        Count = constants.Length;
+        Length = (uint)constants.Length;
+    }
+
+    /// <summary>
+    /// The array of a literal whose elements are all constants. It reads <paramref name="constants"/>, which must never be written,
+    /// and copies them before its first write. The store is billed as if it were the array's own, so that an allocation limit is
+    /// reached at the same place whether or not the literal was compiled this way.
+    /// </summary>
+    internal static JsArray FromConstants(JsObject? proto, JsValue[] constants)
+    {
+        Agent.CurrentOrNull?.Alloc(constants.Length * (long)ElementBytes);
+        return new JsArray(proto, constants);
+    }
+
+    /// <summary>Whether the elements are in the dense store.</summary>
+    internal bool IsDense => _dense is not null;
+
+    /// <summary>The dense store, for reading; empty when there is none. A write through <see cref="Writable"/> may replace it.</summary>
+    internal ReadOnlySpan<JsValue> Items
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _dense;
+    }
+
+    /// <summary>The dense store, for writing: this array's own. Only for an array that <see cref="IsDense"/>.</summary>
+    internal JsValue[] Writable
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => ElementsShared ? Unshare() : _dense!;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private JsValue[] Unshare()
+    {
+        // Billed when the array was made.
+        _dense = _dense!.AsSpan().ToArray();
+        ElementsShared = false;
+        return _dense;
+    }
+
+    /// <summary>Takes <paramref name="store"/>, which the caller gives up, as the dense store.</summary>
+    internal void Adopt(JsValue[] store)
+    {
+        _dense = store;
+        ElementsShared = false;
     }
 
     /// <summary>Bytes one dense element occupies (a <see cref="JsValue"/>); the unit the allocation budget is charged in.</summary>
@@ -65,7 +123,9 @@ internal sealed class JsArray : JsObject
 
         try
         {
-            Array.Resize(ref Dense, (int)capacity);
+            JsValue[]? before = _dense;
+            Array.Resize(ref _dense, (int)capacity);
+            ElementsShared &= ReferenceEquals(before, _dense);
         }
         catch (OutOfMemoryException)
         {
@@ -82,12 +142,14 @@ internal sealed class JsArray : JsObject
     internal static JsArray FromList(JsObject? proto, IReadOnlyList<JsValue> items)
     {
         // Not billed here: callers either charged for the list they built or are host code copying values it already holds.
-        var a = new JsArray(proto) { Dense = items.Count == 0 ? [] : new JsValue[items.Count] };
+        var a = new JsArray(proto);
+        JsValue[] store = items.Count == 0 ? [] : new JsValue[items.Count];
         for (int i = 0; i < items.Count; i++)
         {
-            a.Dense![i] = items[i];
+            store[i] = items[i];
         }
 
+        a.Adopt(store);
         a.Count = items.Count;
         a.Length = (uint)items.Count;
         return a;
@@ -96,14 +158,14 @@ internal sealed class JsArray : JsObject
     /// <summary>Appends at the end (dense fast path used by literals and spread).</summary>
     internal void Push(JsValue v)
     {
-        if (Dense is not null && Count == Length && Extensible && LengthWritable && !Guarded)
+        if (_dense is not null && Count == Length && Extensible && LengthWritable && !Guarded)
         {
-            if (Count == Dense.Length)
+            if (Count == _dense.Length)
             {
                 GrowDense(Math.Max(4L, Count * 2L));
             }
 
-            Dense[Count++] = v;
+            Writable[Count++] = v;
             Length++;
             return;
         }
@@ -117,20 +179,20 @@ internal sealed class JsArray : JsObject
     /// </summary>
     internal void FillNext(JsValue v)
     {
-        if (Count == Dense!.Length)
+        if (Count == _dense!.Length)
         {
             GrowDense(Math.Max(4L, Count * 2L));
         }
 
-        Dense![Count++] = v;
+        Writable[Count++] = v;
     }
 
     /// <summary>Reads element i if it is present in the dense store.</summary>
     internal bool TryGetDense(uint i, out JsValue v)
     {
-        if (Dense is not null && i < (uint)Count)
+        if (_dense is not null && i < (uint)Count)
         {
-            v = Dense[i];
+            v = _dense[i];
             return !v.IsHole;
         }
 
@@ -140,16 +202,17 @@ internal sealed class JsArray : JsObject
 
     private void ToSlow()
     {
-        if (Dense is null)
+        if (_dense is null)
         {
             return;
         }
 
-        JsValue[] d = Dense;
+        JsValue[] d = _dense;
         int n = Count;
         // Billed in one step before anything changes, so a limit cannot leave the array half converted.
         ChargeNewProperties(n);
-        Dense = null;
+        _dense = null;
+        ElementsShared = false;
         Count = 0;
         for (int i = 0; i < n; i++)
         {
@@ -170,11 +233,11 @@ internal sealed class JsArray : JsObject
                 return true;
             }
 
-            if (Dense is not null && PropertyKey.TryParseIndex(s, out uint i))
+            if (_dense is not null && PropertyKey.TryParseIndex(s, out uint i))
             {
-                if (i < (uint)Count && !Dense[i].IsHole)
+                if (i < (uint)Count && !_dense[i].IsHole)
                 {
-                    desc = PropertyDescriptor.Data(Dense[i], PropFlags.Default);
+                    desc = PropertyDescriptor.Data(_dense[i], PropFlags.Default);
                     return true;
                 }
 
@@ -196,11 +259,11 @@ internal sealed class JsArray : JsObject
                 return true;
             }
 
-            if (Dense is not null && PropertyKey.TryParseIndex(s, out uint i))
+            if (_dense is not null && PropertyKey.TryParseIndex(s, out uint i))
             {
-                if (i < (uint)Count && !Dense[i].IsHole)
+                if (i < (uint)Count && !_dense[i].IsHole)
                 {
-                    value = Dense[i];
+                    value = _dense[i];
                     return true;
                 }
 
@@ -229,35 +292,36 @@ internal sealed class JsArray : JsObject
                     return false;
                 }
 
-                if (Dense is not null)
+                if (_dense is not null)
                 {
                     bool plain = !desc.IsAccessor && (!desc.HasWritable || desc.Writable) && (!desc.HasEnumerable || desc.Enumerable) && (!desc.HasConfigurable || desc.Configurable);
                     // Beyond the small indexes, and what is reserved already, the dense store grows over a gap only while it stays at least about
                     // one slot in nine used, so a script writing x[2^k] cannot make it reserve gigabytes.
-                    bool exists = idx < (uint)Count && !Dense[idx].IsHole;
+                    bool exists = idx < (uint)Count && !_dense[idx].IsHole;
                     bool full = desc.HasValue && desc.HasWritable && desc.HasEnumerable && desc.HasConfigurable;
-                    if (plain && (exists || full) && (exists || Extensible) && (idx < AlwaysDense || idx < (uint)Dense.Length || idx - (uint)Count <= 16u + ((uint)Count / 8u)))
+                    if (plain && (exists || full) && (exists || Extensible) && (idx < AlwaysDense || idx < (uint)_dense.Length || idx - (uint)Count <= 16u + ((uint)Count / 8u)))
                     {
                         if (exists)
                         {
                             if (desc.HasValue)
                             {
-                                Dense[idx] = desc.Value;
+                                Writable[idx] = desc.Value;
                             }
                         }
                         else
                         {
-                            if (idx >= (uint)Dense.Length)
+                            if (idx >= (uint)_dense.Length)
                             {
-                                GrowDense(Math.Max(idx + 1L, Math.Max(4L, Dense.Length * 2L)));
+                                GrowDense(Math.Max(idx + 1L, Math.Max(4L, _dense.Length * 2L)));
                             }
 
+                            JsValue[] dense = Writable;
                             for (int j = Count; j < (int)idx; j++)
                             {
-                                Dense[j] = JsValue.Hole;
+                                dense[j] = JsValue.Hole;
                             }
 
-                            Dense[idx] = desc.Value;
+                            dense[idx] = desc.Value;
                             Count = Math.Max(Count, (int)idx + 1);
                         }
 
@@ -363,11 +427,11 @@ internal sealed class JsArray : JsObject
         }
 
         bool ok = true;
-        if (Dense is not null)
+        if (_dense is not null)
         {
             if (newLen < (uint)Count)
             {
-                Array.Clear(Dense, (int)newLen, Count - (int)newLen);
+                Array.Clear(Writable, (int)newLen, Count - (int)newLen);
                 Count = (int)newLen;
             }
 
@@ -421,12 +485,12 @@ internal sealed class JsArray : JsObject
                 return false;
             }
 
-            if (Dense is not null && PropertyKey.TryParseIndex(s, out uint i))
+            if (_dense is not null && PropertyKey.TryParseIndex(s, out uint i))
             {
                 AskBeforeChange(JsMutationKind.DeleteProperty, key);
                 if (i < (uint)Count)
                 {
-                    Dense[i] = JsValue.Hole;
+                    Writable[i] = JsValue.Hole;
                 }
 
                 return true;
@@ -440,11 +504,11 @@ internal sealed class JsArray : JsObject
     {
         var all = new List<PropertyKey>(Shape.LiveCount);
         Shape.CollectKeys(all);
-        if (Dense is not null)
+        if (_dense is not null)
         {
             for (int i = 0; i < Count; i++)
             {
-                if (!Dense[i].IsHole)
+                if (!_dense[i].IsHole)
                 {
                     keys.Add(new PropertyKey(((uint)i).ToString(System.Globalization.NumberFormatInfo.InvariantInfo)));
                 }
