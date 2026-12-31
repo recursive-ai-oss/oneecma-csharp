@@ -29,10 +29,37 @@ public sealed class ReleaseReparsedBodiesTests
 
     private static string Run(ScriptEngine engine, PreparedSource prepared) => engine.ToDisplayString(engine.Evaluate(prepared, Ct));
 
+    // Calls every function once in an engine of its own: the parse after that is the one that is kept.
+    private static PreparedSource Called(PreparedSource prepared)
+    {
+        var engine = new ScriptEngine();
+        Run(engine, prepared);
+        Run(engine, "[f(1), g(2), h(5)].join()");
+        return prepared;
+    }
+
+    [Fact]
+    public void ABodyIsKeptFromTheSecondTimeItIsParsedAgain()
+    {
+        PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
+        var first = new ScriptEngine();
+        Run(first, prepared);
+        Assert.Equal("2,4,4", Run(first, "[f(1), g(2), h(5)].join()"));
+        Assert.Null(Body(prepared, 0).Reparsed);
+        Assert.Null(Body(prepared, 2).Reparsed);
+
+        var second = new ScriptEngine();
+        Run(second, prepared);
+        Assert.Equal("2,4", Run(second, "[f(1), g(2)].join()"));
+        Assert.NotNull(Body(prepared, 0).Reparsed);
+        Assert.NotNull(Body(prepared, 1).Reparsed);
+        Assert.Null(Body(prepared, 2).Reparsed);
+    }
+
     [Fact]
     public void AReleasedBodyIsParsedAgainAtTheNextFirstCallAndKept()
     {
-        PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
+        PreparedSource prepared = Called(PreparedSource.Script(Three, "t.js", Ct));
         var first = new ScriptEngine();
         Run(first, prepared);
         Assert.Equal("2,4", Run(first, "[f(1), g(2)].join()"));
@@ -148,7 +175,7 @@ public sealed class ReleaseReparsedBodiesTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (ScriptEngine, WeakReference) RunAndDrop()
     {
-        PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
+        PreparedSource prepared = Called(PreparedSource.Script(Three, "t.js", Ct));
         var engine = new ScriptEngine();
         Run(engine, prepared);
         Run(engine, "f(1)");
@@ -176,6 +203,7 @@ public sealed class ReleaseReparsedBodiesTests
         var engine = new ScriptEngine();
         foreach (PreparedSource prepared in kept)
         {
+            Called(prepared);
             Run(engine, prepared);
             Run(engine, "f(1)");
         }
@@ -192,7 +220,7 @@ public sealed class ReleaseReparsedBodiesTests
         List<PreparedSource> kept = [];
         for (int i = 0; i < 500; i++)
         {
-            kept.Add(PreparedSource.Script(Three, "t.js", Ct));
+            kept.Add(Called(PreparedSource.Script(Three, "t.js", Ct)));
             Run(engine, kept[^1]);
             Run(engine, "f(1)");
         }

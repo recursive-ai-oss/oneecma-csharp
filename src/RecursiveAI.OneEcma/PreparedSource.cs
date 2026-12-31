@@ -16,7 +16,8 @@ namespace RecursiveAI.OneEcma;
 /// </para>
 /// <para>
 /// An instance holds the source text and its syntax tree without the bodies of its functions. A body is parsed again when some engine first
-/// calls the function, and kept for the engines that follow, so an instance grows with the set of functions ever called (never beyond a
+/// calls the function. The first such parse is not kept, since most functions of a page are called by one engine only; the second is kept
+/// for the engines that follow, so an instance grows with the set of functions ever called (never beyond a
 /// full tree) until <see cref="ReleaseReparsedBodies"/> lets go of those bodies. Nothing else refers to it: it is released when the host
 /// and the engines that ran it drop it.
 /// </para>
