@@ -1,3 +1,4 @@
+using System.Text;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 
@@ -17,6 +18,12 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
 
     public bool HonorsCanBlockFlags => true;
 
+    /// <summary>The tier the engines run in; by default the engine's own choice.</summary>
+    public Tier? Tier { get; init; }
+
+    /// <summary>Takes everything each run showed, keyed by test and mode, for comparing tiers. Tests with other agents are left out.</summary>
+    public Action<string, string>? Observed { get; init; }
+
     public IReadOnlySet<string> UnsupportedFeatures { get; } = new HashSet<string>(StringComparer.Ordinal);
 
     public Task<BackendResult> RunAsync(PreparedTest test, TimeSpan timeout, CancellationToken cancellationToken)
@@ -24,10 +31,10 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
         ArgumentNullException.ThrowIfNull(test);
         if (test.ParseOnly)
         {
-            return Task.Run(() => Run(test, timeout, mode, viaFactory, null, cancellationToken), cancellationToken);
+            return Task.Run(() => Run(test, timeout, mode, viaFactory, null, null, null, cancellationToken), cancellationToken);
         }
 
-        return RunOnWatchedThread(test, timeout, mode, viaFactory, prepared, cancellationToken);
+        return RunOnWatchedThread(test, timeout, cancellationToken);
     }
 
     /// <summary>Number of runs abandoned because they ignored the wall-clock limit (a native loop that never charges fuel).</summary>
@@ -41,7 +48,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
     /// limit plus a grace period and reports a timeout. The abandoned thread is a background thread and dies with the process.
     /// Any exception that escapes the engine becomes a failed result instead of ending the run.
     /// </summary>
-    private static Task<BackendResult> RunOnWatchedThread(PreparedTest test, TimeSpan timeout, ExecutionMode mode, bool viaFactory, bool prepared, CancellationToken cancellationToken)
+    private Task<BackendResult> RunOnWatchedThread(PreparedTest test, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var tcs = new TaskCompletionSource<BackendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -51,10 +58,17 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
                 PreparedRoute? route = prepared ? new PreparedRoute() : null;
                 if (route is not null)
                 {
-                    Run(test, timeout, mode, viaFactory, route, cancellationToken);
+                    Run(test, timeout, mode, viaFactory, route, null, null, cancellationToken);
                 }
 
-                tcs.TrySetResult(Run(test, timeout, mode, viaFactory, route, cancellationToken));
+                StringBuilder? seen = Observed is null || test.Source.Contains("$262.agent", StringComparison.Ordinal) ? null : new StringBuilder();
+                BackendResult result = Run(test, timeout, mode, viaFactory, route, Tier, seen, cancellationToken);
+                if (seen is not null)
+                {
+                    Observed!(test.FullPath + "|" + test.Mode, result + "\n" + seen);
+                }
+
+                tcs.TrySetResult(result);
             }
             catch (Exception e)
             {
@@ -81,7 +95,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
         return new BackendResult(true, "runtime", "Limit", "native code ignored the wall-clock limit") with { TimedOut = true };
     }
 
-    private static BackendResult Run(PreparedTest test, TimeSpan timeout, ExecutionMode mode, bool viaFactory, PreparedRoute? route, CancellationToken cancellationToken)
+    private static BackendResult Run(PreparedTest test, TimeSpan timeout, ExecutionMode mode, bool viaFactory, PreparedRoute? route, Tier? tier, StringBuilder? seen, CancellationToken cancellationToken)
     {
         if (test.ParseOnly)
         {
@@ -105,10 +119,24 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
             return new BackendResult(true, "parse", d.Kind, d.Headline + " at " + d.Position.Line + ":" + d.Position.Column);
         }
 
-        var host = new TestHost(test, viaFactory, route);
-        var limits = new EngineLimits { WallClockMs = timeout.TotalMilliseconds, MaxAllocatedBytes = 768L << 20, Fuel = 20_000_000_000L };
+        var host = new TestHost(test, viaFactory, route, steady: seen is not null);
+        var limits = new EngineLimits { MaxAllocatedBytes = 768L << 20, Fuel = 20_000_000_000L };
+        if (seen is null)
+        {
+            // A wall clock limit reads the host's clock, which an observed run makes up: the watchdog thread stands in.
+            limits.WallClockMs = timeout.TotalMilliseconds;
+        }
+
         var cluster = new AgentCluster(timeout);
-        var engine = new ScriptEngine(new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false, Configure = cluster.InstallMain, Mode = mode });
+        var engineOptions = new ScriptEngineOptions { Host = host, Limits = limits, InstallTest262Host = true, ProperTailCalls = true, ThrowOnUnhandledRejection = false, Configure = cluster.InstallMain, Mode = mode };
+        tier?.Apply(engineOptions);
+        var log = new RecordLog();
+        if (seen is not null)
+        {
+            engineOptions.Log = log;
+        }
+
+        var engine = new ScriptEngine(engineOptions);
         string phase = "runtime";
         try
         {
@@ -150,12 +178,14 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
         catch (JsException e)
         {
             Diagnostic? r = e.Report;
+            seen?.Append(r).Append('\n');
             string kind = r?.Kind ?? "Error";
             string p = phase == "harness" || r is null || r.Code == "runtime" ? "runtime" : r.Code == "link" ? "resolution" : "parse";
             return new BackendResult(true, p, kind, (r?.Headline ?? e.Message) + (r is { Stack.Count: > 0 } ? " at " + r.Source.Name + ":" + r.Position.Line : ""));
         }
         catch (JsLimitException e)
         {
+            seen?.Append(e.Report).Append('\n');
             return new BackendResult(true, "runtime", "Limit", e.Message) with { TimedOut = e.Kind is LimitKind.WallClock or LimitKind.Cancelled };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -168,6 +198,7 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
         }
         finally
         {
+            seen?.Append(host.Printed).Append(TierRun.Bill(engine, log));
             cluster.Stop();
         }
     }
@@ -185,8 +216,19 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
         }
     }
 
-    private sealed class TestHost(PreparedTest test, bool viaFactory, PreparedRoute? route) : DefaultHost(1), IJsHost
+    private sealed class TestHost(PreparedTest test, bool viaFactory, PreparedRoute? route, bool steady) : DefaultHost(1), IJsHost
     {
+        private double _now = 1_700_000_000_000;
+
+        /// <summary>What script printed.</summary>
+        public StringBuilder Printed { get; } = new();
+
+        public override double CurrentTimeMs() => steady ? _now += 13 : base.CurrentTimeMs();
+
+        public override double MonotonicMs() => steady ? _now += 1 : base.MonotonicMs();
+
+        public override bool WantsWeakCollection() => !steady && base.WantsWeakCollection();
+
         private HostModule Module(string id, string text) => route?.Module(id, text) ?? FactoryRoute.Module(id, text, viaFactory);
 
         // The CanBlockIsFalse and CanBlockIsTrue flags say which [[CanBlock]] the main agent has; the host answers as the test asks.
@@ -196,6 +238,11 @@ public sealed class EngineBackend(ExecutionMode mode = ExecutionMode.Fast, bool 
 
         public override void Print(string text)
         {
+            if (steady)
+            {
+                Printed.Append(text).Append('\n');
+            }
+
             if (text.StartsWith("Test262:AsyncTestComplete", StringComparison.Ordinal))
             {
                 AsyncVerdict = "";

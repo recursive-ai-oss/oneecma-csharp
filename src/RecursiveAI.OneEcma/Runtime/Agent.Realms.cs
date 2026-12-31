@@ -76,6 +76,7 @@ internal sealed partial class Agent
         foreach ((FunctionCode code, _) in _codes!)
         {
             Forget(code);
+            RearmOptimizer(code);
         }
     }
 
@@ -88,6 +89,8 @@ internal sealed partial class Agent
         }
 
         code.SeenBuiltins = null;
+        code.ForgetFeedback();
+        RecursiveAI.OneEcma.Jit.Opt.Optimizer.Discard(code);
 
         // The cells stay, empty: compiled code reads them, and goes the general way where one matches nothing.
         foreach (ref Guess guess in code.Guesses.AsSpan())

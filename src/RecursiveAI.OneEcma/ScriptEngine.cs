@@ -49,6 +49,9 @@ public sealed class ScriptEngineOptions
     /// <summary>Overrides how often compiled code must go on being called before it gets its further forms (0 keeps the default).</summary>
     internal int HotThreshold { get; set; }
 
+    /// <summary>Tests: about how many instructions of compiled code run between two forced ways out to the interpreter (0 keeps the default).</summary>
+    internal int DeoptEvery { get; set; }
+
     /// <summary>The host the engine reaches the outside world through. Default: <see cref="DefaultHost"/> (system clock, no modules).</summary>
     public IJsHost? Host { get; set; }
 
@@ -152,6 +155,9 @@ public sealed partial class ScriptEngine
     /// </summary>
     internal const int HotFactor = 3;
 
+    /// <summary><see cref="ScriptEngineOptions.DeoptEvery"/> for engines that do not set it; 0: no way out is forced. Set by test tools.</summary>
+    internal static int DefaultDeoptEvery;
+
     /// <summary>Off in the test tools: compiled code then runs from the moment the threshold is reached.</summary>
     internal static bool DefaultCompileInBackground = true;
 
@@ -238,9 +244,11 @@ public sealed partial class ScriptEngine
             {
                 _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold : DefaultCompileThreshold;
                 _agent.CompileInBackground = DefaultCompileInBackground && options?.CompileThreshold is not > 0;
+                _agent.Opt = RecursiveAI.OneEcma.Jit.Opt.OptSettings.ForNewEngine();
                 _agent.HotThreshold = options?.HotThreshold is > 0 and int hot ? hot
                     : DefaultHotThreshold > 0 ? DefaultHotThreshold
                     : (int)Math.Min(int.MaxValue, (long)HotFactor * _agent.CompileThreshold);
+                _agent.DeoptEvery = options?.DeoptEvery is > 0 and int every ? every : DefaultDeoptEvery;
             }
         }
 

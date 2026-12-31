@@ -423,8 +423,56 @@ internal sealed record PendingBody(
     Syntax.FunctionNode Node, CScope? Scope, FunctionKind EnclosingKind, bool Fast, bool TailCalls, bool EvalUnit, bool UnknownParent);
 
 /// <summary>Compiled code of one function, script, module or eval body.</summary>
-internal sealed class FunctionCode
+internal sealed partial class FunctionCode
 {
+    /// <summary>Frameless calls left until the optimizing tier looks at this code; 0 (the start) never gets there.</summary>
+    internal int OptCountdown;
+
+    /// <summary>What <see cref="OptCountdown"/> was set to, and the calls of earlier countdowns added up.</summary>
+    internal int OptChunk;
+    internal int OptCounted;
+
+    /// <summary>What the engine knows about all code with this bytecode, for its optimizing tier; null before it is asked for.</summary>
+    internal Jit.Opt.OptShare? Share;
+
+    /// <summary>Instructions at which a guess of optimized code has failed, in this code or any other with the same bytecode.</summary>
+    internal HashSet<int>? FailedGuesses
+    {
+        get => Share is null ? _failedGuesses : Share.FailedGuesses;
+        set
+        {
+            if (Share is null)
+            {
+                _failedGuesses = value;
+            }
+            else
+            {
+                Share.FailedGuesses = value;
+            }
+        }
+    }
+
+    private HashSet<int>? _failedGuesses;
+
+    /// <summary>How many optimized methods of this bytecode were discarded.</summary>
+    internal int OptDiscards
+    {
+        get => Share is null ? _optDiscards : Share.Discards;
+        set
+        {
+            if (Share is null)
+            {
+                _optDiscards = value;
+            }
+            else
+            {
+                Share.Discards = value;
+            }
+        }
+    }
+
+    private int _optDiscards;
+
     /// <summary>What is needed to compile the body, until the first call makes the bytecode; the fields from <see cref="Ops"/> down to the caches are empty till then.</summary>
     internal PendingBody? Pending;
 
@@ -481,6 +529,9 @@ internal sealed class FunctionCode
     /// it is made when the compiled code has gone on being called with a frame (<see cref="FramedCalls"/>).
     /// </summary>
     internal Delegate? Free;
+
+    /// <summary>Counts the discards of optimized code, so that a method still being compiled is not installed after one.</summary>
+    internal int OptEpoch;
 
     /// <summary>
     /// Calls with a frame since this code was compiled, counted from 1 until its frameless form is asked for (Vm.WantFree); 0 when
@@ -649,6 +700,12 @@ internal sealed class PropCache
     /// <summary>The entry of <see cref="Others"/> the next displaced hit overwrites.</summary>
     internal int Oldest;
 
+    /// <summary>
+    /// For the optimizing tier: the hits this cache has held, once it has held more than one shape. Null before that, when the
+    /// cache itself says what was seen, and while the tier is off.
+    /// </summary>
+    internal SeenProperties? Seen;
+
     /// <summary>A global read that found an ordinary data property: the global object, its shape and shape version, and how many global lexical bindings existed (a later one would shadow the property).</summary>
     internal JsObject? GlobalObject;
     internal int GlobalVersion;
@@ -671,6 +728,7 @@ internal sealed class PropCache
         Cell = null;
         Chain = null;
         Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
+        Seen = null;
         if (Others is { } others)
         {
             Array.Clear(others);
@@ -683,8 +741,20 @@ internal sealed class PropCache
     /// </summary>
     internal void Fill(Shape shape, int slot, JsObject? holder, Shape? holderShape)
     {
+        if (Seen is { Megamorphic: false } list)
+        {
+            list.Saw(shape, slot, holder, holderShape);
+        }
+
         if (Shape is { } old && !ReferenceEquals(old, shape))
         {
+            if (Seen is null && Agent.CurrentOrNull?.Opt is not null)
+            {
+                Seen = new SeenProperties();
+                Seen.Saw(old, Slot, Holder, HolderShape);
+                Seen.Saw(shape, slot, holder, holderShape);
+            }
+
             var displaced = new PropHit { ShapeId = old.Id, Slot = Slot, HolderShapeId = Holder is null ? 0 : HolderShape!.Id };
             PropHit[] others = Others ??= new PropHit[OtherHits];
             others[Oldest] = displaced;

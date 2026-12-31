@@ -269,10 +269,29 @@ internal static class CodeCache
         }
     }
 
-    private sealed class Key : IEquatable<Key>
+    internal sealed class Key : IEquatable<Key>
     {
         private readonly long[] _words;
         private readonly int _hash;
+
+        /// <summary>
+        /// 64 bits of the key, for tables that are not worth keeping the words for. Two bytecodes with one digest would share a count,
+        /// which only moves the time one of them is compiled at.
+        /// </summary>
+        internal ulong Digest
+        {
+            get
+            {
+                ulong digest = 14695981039346656037;
+                foreach (long w in _words)
+                {
+                    digest = (digest ^ (ulong)w) * 1099511628211;
+                    digest ^= digest >> 29;
+                }
+
+                return digest;
+            }
+        }
 
         private Key(long[] words)
         {
@@ -289,7 +308,7 @@ internal static class CodeCache
         internal static Key Of(FunctionCode code, GuessPlan guesses)
         {
             // The key is kept, so it is made at its exact length.
-            int length = 5 + (code.Ops.Length * 2) + (guesses.Count * 2);
+            int length = 6 + (code.Ops.Length * 2) + (guesses.Count * 2);
             for (int pc = 0; pc < code.Ops.Length; pc++)
             {
                 length += code.Ops[pc].Op is Op.PushConst or Op.FAddConst ? 2 : 0;
@@ -302,7 +321,8 @@ internal static class CodeCache
             words[2] = (long)code.Kind;
             words[3] = (code.IsAsync ? 1 : 0) | (code.IsGenerator ? 2 : 0) | (code.Strict ? 4 : 0);
             words[4] = code.Length;
-            int i = 5;
+            words[5] = (code.DeoptChecks ? 1 : 0) | (code.NotesCalls ? 2 : 0) | (code.Recorded ? 4 : 0);
+            int i = 6;
             for (int pc = 0; pc < code.Ops.Length; pc++)
             {
                 Instr ins = code.Ops[pc];

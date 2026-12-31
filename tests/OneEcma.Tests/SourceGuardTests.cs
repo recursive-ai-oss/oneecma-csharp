@@ -62,10 +62,11 @@ public class SourceGuardTests
         Assert.Empty(hits);
     }
 
-    // The compiled tier sets the two fields of a value through the address of an array element, which the runtime bounds-checks.
-    // These three methods of the translator are the only code that takes such an address.
+    // Generated code reads and sets the two fields of a value through the address of an array element, which the runtime
+    // bounds-checks. These three methods of the translator, and one of the optimizing tier, are the only code that takes such
+    // an address.
     [Fact]
-    public void OnlyTheTranslatorTakesTheAddressOfAnArrayElement()
+    public void OnlyTheseEmittersTakeTheAddressOfAnArrayElement()
     {
         string dir = Path.Combine(RepoPaths.Root, "src", "RecursiveAI.OneEcma");
         var method = new Regex(@"^    (?:private|internal) [\w<>\[\]?, ]+ (\w+)\(");
@@ -93,6 +94,7 @@ public class SourceGuardTests
                 "Jit/Translator.cs: StoreInElement: _il.Emit(OpCodes.Ldelema, typeof(JsValue));",
                 "Jit/Translator.cs: LoadElement: _il.Emit(OpCodes.Ldelema, typeof(JsValue));",
                 "Jit/Translator.cs: Instruction: _il.Emit(OpCodes.Ldelema, typeof(JsValue));",
+                "Jit/Opt/Lowering.cs: Element: il.Emit(OpCodes.Ldelema, typeof(JsValue));",
             ],
             hits);
     }

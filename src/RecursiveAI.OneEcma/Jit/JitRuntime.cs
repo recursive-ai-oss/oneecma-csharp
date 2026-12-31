@@ -565,6 +565,27 @@ internal static partial class Vm
             }
         }
 
+        /// <summary><see cref="GetElem"/> with the element of a dense array read in the calling method, for optimized code.</summary>
+        [MethodImpl(Inline)]
+        internal static JsValue ElementInPlace(FunctionCode fc, int pc, JsValue o, JsValue k, Agent ag)
+        {
+            if (o.Ref is JsArray { IsDense: true } arr && k.IsNumber)
+            {
+                double d = k.Num;
+                uint i = (uint)d;
+                if (i == d && i < (uint)arr.Count)
+                {
+                    JsValue v = arr.Items[(int)i];
+                    if (!v.IsHole)
+                    {
+                        return v;
+                    }
+                }
+            }
+
+            return GetElemNoting(fc, pc, o, k, ag);
+        }
+
         internal static JsValue GetElem(JsValue o, JsValue k, Agent ag)
         {
             if (o.Ref is JsArray { IsDense: true } arr && k.IsNumber)
@@ -677,6 +698,24 @@ internal static partial class Vm
         internal static void TryLeave(Frame f) => f.Handlers!.RemoveAt(f.Handlers.Count - 1);
 
         // ---- calls ----
+
+        /// <summary>A compiled call site's note of its callee, for the optimizing tier (<see cref="FunctionCode.NotesCalls"/>).</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void NoteCall(FunctionCode fc, int pc, object? callee, object? receiver)
+        {
+            if (callee is ScriptFunction sf)
+            {
+                fc.SawCall(pc, sf.Code);
+            }
+            else if (callee is NativeFunction native)
+            {
+                fc.SawCall(pc, native, receiver);
+            }
+            else if (callee is BoundFunction bound)
+            {
+                fc.SawBoundCall(pc, bound);
+            }
+        }
 
         /// <summary>The callee, receiver and arguments are in the caller's frame from <paramref name="bs"/>, and its position is the call.</summary>
         // Compiled into FramedCallN and FramedNewN (Frameless.g.cs), so that a call from script to script takes no more .NET frames than
@@ -889,12 +928,21 @@ internal static partial class Vm
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? TryCompile(Agent ag, FunctionCode code)
     {
+        // Before any compiled form is looked for: an engine with the optimizing tier on needs forms that note their callees.
+        code.SetNotes(ag.Opt);
+        code.DeoptChecks = ag.DeoptEvery > 0;
         if (code.Heat < ag.CompileThreshold)
         {
             // Not hot yet, only old enough to look for what is compiled already.
             if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             {
                 RecursiveAI.OneEcma.Jit.CodeCache.Adopt(code);
+
+                // Code taken over this early is still to be optimized.
+                if (code.Compiled is not null && ag.Opt is { } early)
+                {
+                    ag.ArmOptimizer(early, code);
+                }
             }
 
             return code.Compiled;
@@ -902,6 +950,11 @@ internal static partial class Vm
 
         // Asked for once: a background compilation fills code.Compiled in when it is done.
         code.Heat = int.MaxValue;
+        if (ag.Opt is { } opt)
+        {
+            ag.ArmOptimizer(opt, code);
+        }
+
         if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
         {
             RecursiveAI.OneEcma.Jit.CodeCache.Request(code, ag.CompileInBackground);

@@ -90,6 +90,32 @@ internal static class Program
             return failure is null ? 0 : 1;
         }
 
+        // opt <seconds> <outdir> [seed]: generated programs that break what warm code assumed, in every tier against the interpreter.
+        // opt-file <path...>: check inputs. opt-print <seed>: the program a seed gives.
+        if (args.Length >= 3 && args[0] == "opt")
+        {
+            return OptFuzz.Run(int.Parse(args[1], CultureInfo.InvariantCulture), args[2], args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : Environment.TickCount);
+        }
+
+        if (args.Length >= 2 && args[0] == "opt-file")
+        {
+            int failed = 0;
+            foreach (string path in args[1..])
+            {
+                string? failure = OptFuzz.Check(File.ReadAllText(path), 2_000_000, 64L << 20);
+                failed += failure is null ? 0 : 1;
+                Console.WriteLine(path + ": " + (failure ?? "same"));
+            }
+
+            return failed == 0 ? 0 : 1;
+        }
+
+        if (args.Length == 2 && args[0] == "opt-print")
+        {
+            Console.Write(new OptFuzz.Generator(new Random(int.Parse(args[1], CultureInfo.InvariantCulture))).Program());
+            return 0;
+        }
+
         // tier <seconds> <outdir> [seed] [seeddir...]: seeded mutation fuzzing of the compiled tier against the interpreter.
         // tier-file <path> <fuel> <bytes> <threshold>: check one input.
         if (args.Length >= 3 && args[0] == "tier")

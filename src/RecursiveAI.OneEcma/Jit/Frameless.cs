@@ -51,7 +51,8 @@ namespace RecursiveAI.OneEcma;
 // When the host stack runs short, frameless code leaves to the interpreter as compiled code with a frame does, and the script goes
 // on to MaxCallDepth on any thread:
 //   1. The callee that finds no room (FreeRoom in its prologue; FreeToFramed for a callee with a frame) gets its frame, made ready to
-//      start, which becomes the running one, and Exit is returned. Agent.Short says that this Exit is for want of stack.
+//      start, which becomes the running one, and Exit is returned. Agent.Short says that the frameless callers are to get frames too
+//      (also when a frameless method leaves at an instruction, Deopt.cs).
 //   2. A frameless caller that gets Exit back makes its own frame: FreeExit from its record, its environment and `this` context, then
 //      its operands below the call and its locals, as the exit of the framed form leaves them. It links the frame above to it
 //      (Agent.Orphan is the frame still without a caller) and returns Exit.
@@ -564,6 +565,11 @@ internal static partial class Vm
             if (--code.Bank < 0)
             {
                 ag.FreeBill(code);
+            }
+
+            if (code.OptCountdown != 0 && --code.OptCountdown == 0)
+            {
+                RecursiveAI.OneEcma.Jit.Opt.Optimizer.Consider(ag, fn);
             }
         }
 
