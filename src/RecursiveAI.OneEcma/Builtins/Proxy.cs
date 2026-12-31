@@ -2,6 +2,14 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace RecursiveAI.OneEcma;
 
+internal sealed partial class Realm
+{
+    private WeakReference<Realm>? _weak;
+
+    /// <summary>One weak reference to this realm, shared by everything that must name it without keeping it.</summary>
+    internal WeakReference<Realm> Weak => _weak ??= new(this);
+}
+
 /// <summary>A Proxy exotic object (ECMA-262 10.5). Every internal method looks up its trap on the handler, enforces the invariants of 6.1.7.3, and otherwise forwards to the target.</summary>
 internal sealed class ProxyObject : JsObject
 {
@@ -10,10 +18,13 @@ internal sealed class ProxyObject : JsObject
     private readonly bool _callable;
     private readonly bool _constructor;
 
+    // Weak: a revoked proxy holds nothing else, and must not keep a released realm and all its objects.
+    private readonly WeakReference<Realm> _madeIn;
+
     internal ProxyObject(JsObject target, JsObject handler, Realm madeIn)
         : base((JsObject?)null)
     {
-        MadeIn = madeIn;
+        _madeIn = madeIn.Weak;
         _target = target;
         _handler = handler;
         _callable = target.IsCallable;
@@ -22,8 +33,11 @@ internal sealed class ProxyObject : JsObject
         OverridesSet = true;
     }
 
-    /// <summary>The realm of the Proxy constructor or Proxy.revocable that made this proxy. Revoking does not clear it.</summary>
-    internal Realm MadeIn { get; }
+    /// <summary>
+    /// The realm of the Proxy constructor or Proxy.revocable that made this proxy, revoked or not; null once that realm is released.
+    /// Release, not collection, decides, so that the answer does not depend on when .NET collects.
+    /// </summary>
+    internal Realm? MadeIn => _madeIn.TryGetTarget(out Realm? realm) && !realm.IsReleased ? realm : null;
 
     internal override bool IsCallable => _callable;
 

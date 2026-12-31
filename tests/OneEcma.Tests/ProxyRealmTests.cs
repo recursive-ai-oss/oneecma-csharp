@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace RecursiveAI.OneEcma.Tests;
 
 /// <summary>The realm a proxy was made in, which a host needs when it calls a revoked proxy as a callback.</summary>
@@ -70,6 +72,35 @@ public sealed class ProxyRealmTests
 
         Assert.Throws<JsException>(() => engine.MainRealm.RealmOf(outer));
         Assert.Same(frame, engine.MainRealm.RealmOfProxy(outer));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Realm, WeakReference Global) RevokeAndRelease(ScriptEngine engine)
+    {
+        JsRealm frame = engine.CreateRealm();
+        engine.SetProperty(engine.Global, "f", JsValue.FromObject(frame.Global));
+        engine.Evaluate("var r = f.Proxy.revocable(function(){}, {}); r.revoke(); kept.push(r.proxy); r = f = undefined;", "t.js", Ct);
+        Assert.NotNull(engine.MainRealm.RealmOfProxy(Object(engine, "kept[kept.length - 1]")));
+        engine.ReleaseRealm(frame);
+        return (new WeakReference(frame), new WeakReference(frame.Global));
+    }
+
+    [Theory]
+    [InlineData(ExecutionMode.Fast)]
+    [InlineData(ExecutionMode.Friendly)]
+    public void ARevokedProxyDoesNotKeepAReleasedRealm(ExecutionMode mode)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Mode = mode });
+        engine.Evaluate("var kept = [];", "t.js", Ct);
+        var made = Enumerable.Range(0, 8).Select(_ => RevokeAndRelease(engine)).ToList();
+        engine.Evaluate("0", "t.js", Ct);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.Equal(0, made.Count(m => m.Realm.IsAlive || m.Global.IsAlive));
+        Assert.Null(engine.MainRealm.RealmOfProxy(Object(engine, "kept[0]")));
     }
 
     [Theory]

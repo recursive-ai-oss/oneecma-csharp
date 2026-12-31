@@ -501,17 +501,18 @@ public sealed partial class JsRealm
     /// its target and handler. It is still known after the proxy is revoked, when <see cref="RealmOf"/> throws. Web IDL leaves a proxy's
     /// associated realm open; a host that calls a revoked proxy as a callback can use this one, so that the TypeError is of that realm.
     /// Runs no script. A script picks this realm by picking which <c>Proxy</c> it calls, so it is no ground for an access check.
-    /// A proxy, revoked or not, keeps this realm alive.
+    /// The proxy does not keep that realm alive, and once the realm is released the answer is <see langword="null"/>: a host then treats the
+    /// callback as one of a discarded document, or calls it in the realm it was given in.
     /// </summary>
     /// <param name="value">Any object.</param>
-    /// <returns>The realm, which may be released (<see cref="IsReleased"/>); <see langword="null"/> when the object is not a proxy.</returns>
+    /// <returns>The realm; <see langword="null"/> when the object is not a proxy, or the realm has been released.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The engine is in use on another thread.</exception>
     public JsRealm? RealmOfProxy(JsObject value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        return value is ProxyObject proxy
-            ? Engine.Guard((Engine, proxy), static s => s.Engine.HostRealmFor(s.proxy.MadeIn), default, _realm)
+        return value is ProxyObject { MadeIn: { } made }
+            ? Engine.Guard((Engine, made), static s => s.Engine.HostRealmFor(s.made), default, _realm)
             : null;
     }
 
