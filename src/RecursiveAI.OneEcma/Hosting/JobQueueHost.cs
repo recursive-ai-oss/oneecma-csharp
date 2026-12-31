@@ -51,6 +51,28 @@ public sealed class HostJob
     /// </summary>
     public JsRealm? FunctionRealm => JobRealm is { } realm ? ScriptEngine.JsRealmOf(realm) : null;
 
+    /// <summary>
+    /// The function of script the job calls: the <c>then</c> of a job that follows a thenable or another promise (ECMA-262 27.2.2.2
+    /// NewPromiseResolveThenableJob), and the handler of a promise reaction for the way the promise settled. It is the function
+    /// <see cref="IJsJobQueueHost.MakeJobCallback"/> was given for this job, and may be a built-in such as a resolving function, a bound
+    /// function or a proxy, revoked or not. Null for an <c>await</c> resumption, a reaction without a handler, a reaction of the
+    /// engine or the host (<see cref="JsPromise.OnSettled"/>), a <c>FinalizationRegistry</c> clean-up, a module load and
+    /// <c>Atomics.waitAsync</c>. Reading it runs no script and records nothing.
+    /// </summary>
+    /// <remarks>
+    /// Run the job with <see cref="Run"/> rather than calling this function: that keeps the job's <c>this</c> value and arguments,
+    /// <see cref="IJsJobQueueHost.CallJobCallback"/> and the job context. The function alone does not say which kind of job it is: a page
+    /// can register any function, a <c>then</c> included, as a handler.
+    /// </remarks>
+    public JsObject? Callback => _work switch
+    {
+        ThenableJob thenable => thenable.Then,
+
+        // Only what MakeJobCallback saw: a handler the engine made for itself has nothing captured.
+        Reaction reaction => (reaction.Fulfilled ? reaction.Captured?.Fulfilled : reaction.Captured?.Rejected)?.Callback,
+        _ => null,
+    };
+
     /// <summary>The realm of the function the job calls, when it calls one (HTML's job realm).</summary>
     internal Realm? JobRealm { get; init; }
 

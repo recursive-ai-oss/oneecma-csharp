@@ -876,7 +876,13 @@ public sealed partial class JsRealm
 
     // ---- calling ----------------------------------------------------------------------------------------
 
-    /// <summary>Calls a function value. Must be called on the engine's thread.</summary>
+    /// <summary>Calls a function value (ECMA-262 Call). Must be called on the engine's thread.</summary>
+    /// <remarks>
+    /// Between entry calls the call is made with this realm as the current realm. Made while script is running (inside a host function), it
+    /// does not change the current realm, which stays that of the function that is running. A function runs in its own realm either way,
+    /// but an error the engine raises before it reaches one (not a function, a revoked proxy) is of the current realm. To have such an
+    /// error of a particular realm from inside a host function, call that realm's <c>Reflect.apply</c>.
+    /// </remarks>
     /// <param name="function">The function; anything else throws a TypeError.</param>
     /// <param name="thisValue">The <c>this</c> value.</param>
     /// <param name="args">The arguments.</param>

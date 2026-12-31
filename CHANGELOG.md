@@ -6,8 +6,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A host that owns the job queue can see which function a job calls.** `HostJob.Callback` is the `then` of a job that follows a
+  thenable or a promise, or the handler of a promise reaction, and null for an `await` resumption. The documentation now also says which
+  realm a host call made while script runs uses: the current realm stays that of the running function.
 - **A host can learn the realm a proxy was made in, also after it is revoked.** `JsRealm.RealmOfProxy` lets a host that calls a revoked
-  proxy as a callback throw the TypeError of the proxy's own realm.
+  proxy as a callback throw the TypeError of the proxy's own realm (from inside a host function through that realm's `Reflect.apply`).
 - **A host can let a released realm's promise jobs run.** `ScriptEngine.ReleaseRealm(realm, ReleasedRealmJobs.RunPromiseJobs)`
   keeps the reactions, `await` continuations and thenable jobs that call the realm's functions, so that a page's `await` of a
   removed frame's promise continues. `HostJob.FunctionRealm` names the realm of the function a job calls, so a host that owns the
