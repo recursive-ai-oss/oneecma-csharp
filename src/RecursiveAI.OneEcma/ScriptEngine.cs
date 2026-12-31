@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using RecursiveAI.OneEcma.Runtime;
 using RecursiveAI.OneEcma.Diagnostics;
@@ -145,7 +146,7 @@ public sealed partial class ScriptEngine
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
 
-    /// <summary>The count after which compiled code gets its further forms, for engines that do not set one; 0: <see cref="HotFactor"/> times their compile threshold.</summary>
+    /// <summary>The count after which compiled code gets its further forms, for engines that do not set one; 0: <see cref="HotFactor"/>, or what <see cref="HotFactorSetting"/> says, times their compile threshold.</summary>
     internal static int DefaultHotThreshold;
 
     /// <summary>
@@ -154,6 +155,28 @@ public sealed partial class ScriptEngine
     /// 3 on a first run compiles about what it did with the plain forms alone, and with 5 a warm page waits noticeably longer for them.
     /// </summary>
     internal const int HotFactor = 3;
+
+    /// <summary>
+    /// The <see cref="AppContext"/> value with which an application replaces <see cref="HotFactor"/>, for measuring the trade on its own
+    /// pages: a whole number from 1 to <see cref="MaxHotFactor"/>, set in the runtime configuration or by <see cref="AppContext.SetData"/>.
+    /// Read when an engine is made.
+    /// </summary>
+    internal const string HotFactorSetting = "RecursiveAI.OneEcma.FurtherFormsFactor";
+
+    internal const int MaxHotFactor = 100;
+
+    /// <summary>The factor a value of <see cref="HotFactorSetting"/> asks for; <see cref="HotFactor"/> when absent or not valid.</summary>
+    internal static int HotFactorFrom(object? setting)
+    {
+        // The runtime configuration hands values over as strings, SetData as whatever it was given.
+        int factor = setting switch
+        {
+            int number => number,
+            string text when int.TryParse(text, NumberStyles.None, NumberFormatInfo.InvariantInfo, out int parsed) => parsed,
+            _ => 0,
+        };
+        return factor is >= 1 and <= MaxHotFactor ? factor : HotFactor;
+    }
 
     /// <summary><see cref="ScriptEngineOptions.DeoptEvery"/> for engines that do not set it; 0: no way out is forced. Set by test tools.</summary>
     internal static int DefaultDeoptEvery;
@@ -247,7 +270,7 @@ public sealed partial class ScriptEngine
                 _agent.Opt = RecursiveAI.OneEcma.Jit.Opt.OptSettings.ForNewEngine();
                 _agent.HotThreshold = options?.HotThreshold is > 0 and int hot ? hot
                     : DefaultHotThreshold > 0 ? DefaultHotThreshold
-                    : (int)Math.Min(int.MaxValue, (long)HotFactor * _agent.CompileThreshold);
+                    : (int)Math.Min(int.MaxValue, (long)HotFactorFrom(AppContext.GetData(HotFactorSetting)) * _agent.CompileThreshold);
                 _agent.DeoptEvery = options?.DeoptEvery is > 0 and int every ? every : DefaultDeoptEvery;
             }
         }

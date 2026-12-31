@@ -526,6 +526,12 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   with frames. A function that script throws pass through often (200 times) gets its frames back, because a throw through
   frameless code is a .NET exception. A record lets go of its function and receiver when the step counter is next refilled
   and when the outermost call returns.
+- **When the further forms are made.** The method without a frame, and the one that calls such methods directly, are asked for
+  after compiled code has gone on being called 3 times the compile threshold (30,000 times). An application can change the factor,
+  to weigh more compiling in a first run against earlier calls without frames, with the `AppContext` value
+  `RecursiveAI.OneEcma.FurtherFormsFactor`: a whole number from 1 to 100, read when an engine is made. Anything else means 3.
+  In `runtimeconfig.json`: `"configProperties": { "RecursiveAI.OneEcma.FurtherFormsFactor": 1 }`. It changes no result and no
+  limit, and does nothing where the compiled tier is off.
 - **Calls from native code.** A callback, getter or other function called by a built-in or by .NET that is already compiled is
   entered directly, without the interpreter loop, which clears a large stack frame on each entry. The loop takes over if the
   function leaves compiled code or throws.
