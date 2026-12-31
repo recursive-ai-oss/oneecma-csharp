@@ -7,14 +7,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - `JsValue.GetHashCode` of a string that is not yet in one piece (built by concatenation) now agrees with `Equals`.
+- A host's global object lists the built-in globals first, in creation order, as the default global does.
 
 ### Performance
 
 - `slice`, `substring`, `substr` and `trim` share the characters of a long part with the string it is cut from instead of copying them,
   when the part is at least half of it, so a scanner that drops what it has read no longer copies the rest at every step.
 - Listing the enumerable properties of a global object (`Object.keys(globalThis)`, `JsRealm.OwnKeys` with `onlyEnumerable`) no longer
-  creates every built-in of its realm, about 180 KB a realm. On a host-defined global, `Object.getOwnPropertyNames` now lists a built-in
-  that was not yet needed after the properties defined before the first listing of all names.
+  creates every built-in of its realm, about 180 KB a realm.
 - Function objects and environments are 8 bytes smaller.
 - `Array.prototype.filter` no longer leaves the smaller stores of its growing result behind as garbage.
 - `String.prototype.match` on an unmodified RegExp no longer reads `flags` through its getters.

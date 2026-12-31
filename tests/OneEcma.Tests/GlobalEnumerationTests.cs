@@ -70,4 +70,70 @@ public sealed class GlobalEnumerationTests
         engine.MainRealm.Inner.Global.OwnKeys(all);
         Assert.DoesNotContain(all, k => engine.MainRealm.Inner.Global.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable);
     }
+
+    private const string Names = "Object.getOwnPropertyNames(globalThis).join()";
+
+    private static string Run(ScriptEngine engine, string script) => engine.ToDisplayString(engine.Evaluate(script, "t.js", Ct));
+
+    // ECMA-262 10.1.11.1: creation order, and the built-ins were created with the realm, before anything a script or a host adds.
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(false, "typeof Temporal;")]
+    [InlineData(true, "")]
+    [InlineData(true, "typeof Temporal;")]
+    public void BuiltInsAreListedBeforeWhatIsDefinedLater(bool hostGlobal, string touch)
+    {
+        string fresh = Run(Make(hostGlobal), Names);
+        ScriptEngine engine = Make(hostGlobal);
+        Run(engine, "var b = 1; globalThis.z = 2;" + touch);
+        Assert.Equal("b,z", Keys(engine));
+        Assert.Equal(fresh + ",b,z", Run(engine, Names));
+        Run(engine, "typeof Intl; typeof Map; globalThis.y = 3;");
+        Assert.Equal(fresh + ",b,z,y", Run(engine, Names));
+        Assert.Equal(fresh + ",b,z,y", Run(engine, "Reflect.ownKeys(globalThis).filter(k => typeof k === 'string').join()"));
+        Assert.Equal(fresh + ",b,z,y", Keys(engine, onlyEnumerable: false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnumerableBuiltInsComeFirstInEveryListing(bool hostGlobal)
+    {
+        ScriptEngine engine = Make(hostGlobal);
+        Run(engine, "var b = 1; Object.defineProperty(globalThis, 'Math', { enumerable: true }); Object.defineProperty(globalThis, 'Object', { enumerable: true });");
+        Assert.Equal("Object,Math,b", Keys(engine));
+        Assert.Equal("Object,Math,b", Run(engine, "Object.keys(globalThis).join()"));
+        Assert.Equal("Object,Math,b", Run(engine, "var seen = []; for (var k in globalThis) if (k !== 'seen' && k !== 'k') seen.push(k); seen.join()"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADeletedBuiltInDefinedAgainGoesToTheEnd(bool hostGlobal)
+    {
+        ScriptEngine engine = Make(hostGlobal);
+        Run(engine, "globalThis.z = 1; delete globalThis.Math; delete globalThis.Intl; globalThis.Math = 1; globalThis.Intl = 2;");
+        Assert.Equal("z,Math,Intl", Keys(engine));
+        Assert.Equal("z,Math,Intl", Run(engine, "Object.keys(globalThis).join()"));
+        Assert.EndsWith(",z,Math,Intl", Run(engine, Names), StringComparison.Ordinal);
+        Assert.Equal("z,Math,Intl", Keys(engine));
+        Assert.Equal("z,Math,Intl", Run(engine, "var seen = []; for (var k in globalThis) if (k !== 'seen' && k !== 'k') seen.push(k); seen.join()"));
+    }
+
+    // A window's print is its own member, so it keeps the place the host gave it.
+    [Fact]
+    public void AHostsMembersFollowTheBuiltInsInTheOrderTheyWereDefined()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions
+        {
+            CreateGlobal = r =>
+            {
+                JsObject g = r.NewObject();
+                r.DefineData(g, "own", JsValue.FromNumber(1));
+                r.DefineData(g, "print", JsValue.FromNumber(2));
+                return g;
+            },
+        });
+        Assert.Equal(Run(Make(true), Names) + ",own,print", Run(engine, Names));
+    }
 }

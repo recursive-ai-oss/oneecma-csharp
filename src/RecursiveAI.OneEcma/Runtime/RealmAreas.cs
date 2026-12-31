@@ -270,13 +270,14 @@ internal sealed class DeferredContents : PendingContents
 }
 
 /// <summary>
-/// The global object: its built-in properties are created area by area, when a lookup misses a name some area defines. The shape stays
-/// in dictionary mode (a global read is a hash probe either way), and <see cref="GlobalObject.OwnKeys"/> lists the built-ins in the
-/// order they were once created in.
+/// A global object, the default one or a host's: its built-in properties are created area by area, when a lookup misses a name some
+/// area defines. The shape stays in dictionary mode (a global read is a hash probe either way), and <see cref="AppendOwnKeys"/> lists
+/// the built-ins first, in the order they were once all created in, whenever each of them was in fact made.
 /// </summary>
 internal sealed class GlobalContents : PendingContents
 {
     private readonly Realm _realm;
+    private HashSet<string>? _removed;
 
     internal GlobalContents(Realm realm)
     {
@@ -297,6 +298,61 @@ internal sealed class GlobalContents : PendingContents
     internal override void Complete() => _realm.EnsureAllAreas();
 
     /// <summary>
+    /// Notes that the property <paramref name="key"/> is being removed. A built-in that is deleted and defined again belongs after the
+    /// others, as it did when they all existed from the start.
+    /// </summary>
+    internal void NoteRemoved(PropertyKey key)
+    {
+        if (key.Ref is string s && Rank(s) >= 0)
+        {
+            (_removed ??= new HashSet<string>(StringComparer.Ordinal)).Add(s);
+        }
+    }
+
+    /// <summary>OrdinaryOwnPropertyKeys (10.1.11.1) of a global object whose areas have all been made.</summary>
+    internal void AppendOwnKeys(Shape shape, List<PropertyKey> keys)
+    {
+        var all = new List<PropertyKey>(shape.LiveCount);
+        shape.CollectKeys(all);
+        AppendInCreationOrder(all, keys);
+    }
+
+    // Where a name stands among the built-ins, or -1 when it is an ordinary property: a name the engine gives only its test host is
+    // the host's own on any other (a window's print).
+    private int Rank(string name)
+        => AreaTables.GlobalArea(name, out Area area) && (area != Area.Host || _realm.Agent.InstallTest262Host) ? AreaTables.GlobalRank(name) : -1;
+
+    // The built-ins existed before anything a host or a script added, so they come first, in the order they were once all created in;
+    // then every other name in the order it was added. AppendOrdered moves integer keys to the front and symbols to the end.
+    private void AppendInCreationOrder(List<PropertyKey> present, List<PropertyKey> keys)
+    {
+        var builtin = new List<(int Rank, PropertyKey Key)>();
+        var rest = new List<PropertyKey>(present.Count);
+        foreach (PropertyKey k in present)
+        {
+            int rank = k.Ref is string s && (_removed is null || !_removed.Contains(s)) ? Rank(s) : -1;
+            if (rank >= 0)
+            {
+                builtin.Add((rank, k));
+            }
+            else
+            {
+                rest.Add(k);
+            }
+        }
+
+        builtin.Sort(static (a, b) => a.Rank.CompareTo(b.Rank));
+        var ordered = new List<PropertyKey>(present.Count);
+        foreach ((int, PropertyKey Key) b in builtin)
+        {
+            ordered.Add(b.Key);
+        }
+
+        ordered.AddRange(rest);
+        JsObject.AppendOrdered(ordered, keys);
+    }
+
+    /// <summary>
     /// The own keys of <paramref name="o"/> among which every enumerable one is, in <see cref="JsObject.OwnKeys"/> order: what a listing
     /// of enumerable properties alone needs. A global object answers it without making its built-ins, which are not enumerable, so
     /// that a host or a script that lists a window's properties does not pay for every built-in of every frame.
@@ -308,37 +364,35 @@ internal sealed class GlobalContents : PendingContents
         {
             var present = new List<PropertyKey>(o.Shape.LiveCount);
             o.Shape.CollectKeys(present);
-            var others = new List<PropertyKey>(present.Count);
+            var listed = new List<PropertyKey>(present.Count);
             foreach (PropertyKey k in present)
             {
                 if (k.Ref is not string name || !AreaTables.GlobalArea(name, out Area area))
                 {
-                    others.Add(k);
+                    listed.Add(k);
                 }
                 else if (o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
                 {
-                    if (!contents.IsOrdinaryHere(o, area))
+                    // An area not made yet may still define this name, and with other attributes.
+                    if (!contents.IsSettled(area))
                     {
                         o.OwnKeys(keys);
                         return;
                     }
 
-                    others.Add(k);
+                    listed.Add(k);
                 }
             }
 
-            JsObject.AppendOrdered(others, keys);
+            contents.AppendInCreationOrder(listed, keys);
             return;
         }
 
         o.OwnKeys(keys);
     }
 
-    // Whether an enumerable property with a built-in's name stands where any other would once every area is made. On a host's global
-    // it does when its area will not define it again: the area is made already, or gives this agent nothing. The default global lists
-    // built-in names by their rank, so there it does not.
-    private bool IsOrdinaryHere(JsObject o, Area area)
-        => o is not GlobalObject && (_realm.AreaStarted(area) || (area == Area.Host && !_realm.Agent.InstallTest262Host));
+    // Whether no area still to be made defines a name of this one: it is made already, or gives this agent nothing.
+    private bool IsSettled(Area area) => _realm.AreaStarted(area) || (area == Area.Host && !_realm.Agent.InstallTest262Host);
 
     /// <summary>
     /// Makes a host-defined global object create the built-ins by area like the default one: its shape goes to dictionary mode with this
@@ -363,56 +417,9 @@ internal sealed class GlobalContents : PendingContents
 /// <summary>The global object (ECMA-262 9.3.3 / 19.1).</summary>
 internal sealed class GlobalObject : JsObject
 {
-    private HashSet<string>? _removed;
-
     internal GlobalObject(Realm realm, JsObject objectPrototype)
         : base(Shape.NewPending(objectPrototype, new GlobalContents(realm)))
     {
-    }
-
-    internal override bool Delete(PropertyKey key)
-    {
-        bool ok = base.Delete(key);
-        if (ok && key.Ref is string s && AreaTables.GlobalRank(s) >= 0)
-        {
-            // A built-in that is deleted and defined again belongs after the others, as it did when they all existed from the start.
-            (_removed ??= new HashSet<string>(StringComparer.Ordinal)).Add(s);
-        }
-
-        return ok;
-    }
-
-    internal override void OwnKeys(List<PropertyKey> keys)
-    {
-        Shape.Pending?.Complete();
-        var all = new List<PropertyKey>(Shape.LiveCount);
-        Shape.CollectKeys(all);
-
-        // The built-in names in creation order first, then every other name in the order it was added.
-        var builtin = new List<(int Rank, PropertyKey Key)>();
-        var rest = new List<PropertyKey>(all.Count);
-        foreach (PropertyKey k in all)
-        {
-            int rank = k.Ref is string s && (_removed is null || !_removed.Contains(s)) ? AreaTables.GlobalRank(s) : -1;
-            if (rank >= 0)
-            {
-                builtin.Add((rank, k));
-            }
-            else
-            {
-                rest.Add(k);
-            }
-        }
-
-        builtin.Sort(static (a, b) => a.Rank.CompareTo(b.Rank));
-        var ordered = new List<PropertyKey>(all.Count);
-        foreach ((int, PropertyKey Key) b in builtin)
-        {
-            ordered.Add(b.Key);
-        }
-
-        ordered.AddRange(rest);
-        AppendOrdered(ordered, keys);
     }
 }
 
