@@ -185,7 +185,7 @@ internal static partial class Vm
                     DeclareEvalVars(f, (GlobalDeclsView)fc.Tables[ins.A], ins.B == 1);
                     break;
                 case Op.PushWith:
-                    f.Env = new Env(f.Env, Ops.ToObject(st[--sp]));
+                    f.Env = new WithEnv(f.Env, Ops.ToObject(st[--sp]));
                     break;
                 case Op.CreateArguments:
                     st[sp++] = JsValue.FromObject(CreateArguments(f, ins.A < 0 ? null : (int[])fc.Tables[ins.A]));

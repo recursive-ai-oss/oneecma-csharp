@@ -714,10 +714,10 @@ internal static partial class Vm
                 continue;
             }
 
-            varEnv.Extra ??= new Dictionary<string, Cell>(StringComparer.Ordinal);
-            if (!varEnv.Extra.ContainsKey(n))
+            Dictionary<string, Cell> added = varEnv.EnsureExtra();
+            if (!added.ContainsKey(n))
             {
-                varEnv.Extra[n] = new Cell { Deletable = true };
+                added[n] = new Cell { Deletable = true };
             }
         }
     }

@@ -139,6 +139,29 @@ internal sealed class ScopeInfo
 
     private sbyte _blank;
 
+    // Set only on the copy made for one environment that a sloppy direct eval has added names to (see Env.EnsureExtra): the names,
+    // and the scope it was copied from, which the environment returns to when it is freed. Kept here so that the few such
+    // environments, not every environment, pay for a reference.
+    internal Dictionary<string, Cell>? Extra;
+    internal ScopeInfo? Base;
+
+    /// <summary>A copy of this scope for one environment's added names; it has no free list of its own to speak of.</summary>
+    internal ScopeInfo WithAddedNames() => new()
+    {
+        Names = Names,
+        Kinds = Kinds,
+        Template = Template,
+        IsFunctionVarScope = IsFunctionVarScope,
+        IsParamScope = IsParamScope,
+        IsCatchPatternScope = IsCatchPatternScope,
+        IsStrict = IsStrict,
+        ChargeAtCreate = ChargeAtCreate,
+        _index = _index,
+        _blank = _blank,
+        Extra = new Dictionary<string, Cell>(StringComparer.Ordinal),
+        Base = this,
+    };
+
     /// <summary>True when every binding starts undefined, so a new or cleared slot array needs nothing copied into it.</summary>
     internal bool Blank
     {
@@ -203,21 +226,28 @@ internal sealed class Cell
 }
 
 /// <summary>A runtime environment record: declarative slots, or an object environment for <c>with</c>.</summary>
-internal sealed class Env
+internal class Env
 {
     internal Env? Parent;
     internal readonly JsValue[] Slots;
-    internal readonly ScopeInfo? Info;
 
-    // A <c>with</c> environment's object, or the names a sloppy direct eval added: no environment has both, so they share a field.
-    private object? _named;
+    /// <summary>The scope this is an instance of; null for a <c>with</c> environment (<see cref="WithEnv"/>).</summary>
+    internal ScopeInfo? Info;
 
-    internal JsObject? WithObject => _named as JsObject;
+    internal JsObject? WithObject => this is WithEnv w ? w.Object : null;
 
-    internal Dictionary<string, Cell>? Extra
+    /// <summary>The names a sloppy direct eval added, or null.</summary>
+    internal Dictionary<string, Cell>? Extra => Info?.Extra;
+
+    /// <summary>The table for names a sloppy direct eval adds to this environment (19.2.1.3 EvalDeclarationInstantiation).</summary>
+    internal Dictionary<string, Cell> EnsureExtra()
     {
-        get => _named as Dictionary<string, Cell>;
-        set => _named = value;
+        if (Info!.Extra is null)
+        {
+            Info = Info.WithAddedNames();
+        }
+
+        return Info.Extra!;
     }
 
     /// <summary>
@@ -318,9 +348,14 @@ internal sealed class Env
 
     private void Free(ScopeInfo info)
     {
+        // An environment with added names goes back as a plain one of the scope it was made for.
+        if (info.Base is { } made)
+        {
+            Info = info = made;
+        }
+
         if (info.FreeCount < ScopeInfo.MaxFree)
         {
-            Extra = null;
             // The next call that holds on to it pays for it again, as for a new one.
             Charged = info.ChargeAtCreate;
             Array.Clear(Slots);
@@ -358,11 +393,10 @@ internal sealed class Env
         }
     }
 
-    internal Env(Env? parent, JsObject withObject)
+    /// <summary>For <see cref="WithEnv"/>, which has no bindings of its own.</summary>
+    private protected Env(Env? parent)
     {
-        Agent.CurrentOrNull?.Alloc(EnvBytes);
         Parent = parent;
-        _named = withObject;
         Slots = [];
     }
 
@@ -380,20 +414,41 @@ internal sealed class Env
     }
 
     /// <summary>A view of this environment's bindings with another parent, for a report: nothing is billed.</summary>
-    internal Env Over(Env? parent) => new(parent, this);
+    internal Env Over(Env? parent) => this is WithEnv w ? new WithEnv(parent, w) : new Env(parent, this);
 
     private Env(Env? parent, Env view)
     {
         Parent = parent;
         Info = view.Info;
         Slots = view.Slots;
-        _named = view._named;
         Captured = true;
         Charged = true;
     }
 
     /// <summary>CreatePerIterationEnvironment (14.7.4.4): a copy with the same parent.</summary>
     internal Env Copy() => new(this, Info!, (JsValue[])Slots.Clone());
+}
+
+/// <summary>The object environment of a <c>with</c> statement (9.1.1.2).</summary>
+internal sealed class WithEnv : Env
+{
+    internal readonly JsObject Object;
+
+    internal WithEnv(Env? parent, JsObject withObject)
+        : base(parent)
+    {
+        Agent.CurrentOrNull?.Alloc(EnvBytes);
+        Object = withObject;
+    }
+
+    // A view for a report: nothing is billed.
+    internal WithEnv(Env? parent, WithEnv view)
+        : base(parent)
+    {
+        Object = view.Object;
+        Captured = true;
+        Charged = true;
+    }
 }
 
 /// <summary>A binding imported from another module: reads go through to the exporting module's environment.</summary>

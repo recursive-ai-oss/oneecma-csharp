@@ -423,10 +423,11 @@ internal static class ArrayProto
         }
 
         JsValue thisArg = Ops.Arg(a, 1);
+        bool unshared = false;
         JsObject? res = kind switch
         {
             EachKind.Map => Alg.SpeciesCreate(o, len),
-            EachKind.Filter => Alg.SpeciesCreate(o, 0),
+            EachKind.Filter => Alg.SpeciesCreate(o, 0, out unshared),
             _ => null,
         };
         if (kind == EachKind.Map && res is JsArray mapped && o is JsArray source && source.IsDense && source.Count == len)
@@ -436,41 +437,60 @@ internal static class ArrayProto
 
         long to = 0;
         JsValue self = JsValue.FromObject(o);
-        for (long k = 0; k < len; k++)
+        // Only filter's own new array is gathered: nothing can look at it before it is returned.
+        bool gather = unshared && res is JsArray;
+        Alg.Gathered kept = gather ? new((JsArray)res!) : default;
+        try
         {
-            if (!Alg.TryElement(o, k, out JsValue v))
+            for (long k = 0; k < len; k++)
             {
-                continue;
+                if (!Alg.TryElement(o, k, out JsValue v))
+                {
+                    continue;
+                }
+
+                JsValue rv = Ops.Call(f, thisArg, [v, Ops.Num(k), self]);
+                switch (kind)
+                {
+                    case EachKind.Map:
+                        Alg.Create(res!, k, rv);
+                        break;
+                    case EachKind.Filter:
+                        if (Ops.ToBoolean(rv))
+                        {
+                            if (gather)
+                            {
+                                kept.Add(to++, v);
+                            }
+                            else
+                            {
+                                Alg.Create(res!, to++, v);
+                            }
+                        }
+
+                        break;
+                    case EachKind.Some:
+                        if (Ops.ToBoolean(rv))
+                        {
+                            return JsValue.True;
+                        }
+
+                        break;
+                    case EachKind.Every:
+                        if (!Ops.ToBoolean(rv))
+                        {
+                            return JsValue.False;
+                        }
+
+                        break;
+                }
             }
 
-            JsValue rv = Ops.Call(f, thisArg, [v, Ops.Num(k), self]);
-            switch (kind)
-            {
-                case EachKind.Map:
-                    Alg.Create(res!, k, rv);
-                    break;
-                case EachKind.Filter:
-                    if (Ops.ToBoolean(rv))
-                    {
-                        Alg.Create(res!, to++, v);
-                    }
-
-                    break;
-                case EachKind.Some:
-                    if (Ops.ToBoolean(rv))
-                    {
-                        return JsValue.True;
-                    }
-
-                    break;
-                case EachKind.Every:
-                    if (!Ops.ToBoolean(rv))
-                    {
-                        return JsValue.False;
-                    }
-
-                    break;
-            }
+            kept.HandOver();
+        }
+        finally
+        {
+            kept.Release();
         }
 
         return kind switch

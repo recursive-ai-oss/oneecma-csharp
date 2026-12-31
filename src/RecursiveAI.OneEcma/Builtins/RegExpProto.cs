@@ -458,16 +458,30 @@ internal static partial class RegExpBuiltins
     private static JsValue SymbolMatch(JsObject rx, string s)
     {
         Agent ag = Agent.Current;
-        string flags = FlagsOf(rx);
-        if (!flags.Contains('g'))
+        bool global;
+        bool fullUnicode;
+        // On a pristine RegExp, reading flags (22.2.6.4) runs only the built-in getters over the pattern's own flags, so nothing
+        // can tell whether it happened.
+        if (rx is JsRegExp jr && IsPristine(jr, ag.Realm.RegExpData))
         {
-            return RegExpExec(rx, s);
+            if (jr.Global && !jr.Sticky)
+            {
+                return MatchAllPristine(jr, ag, s);
+            }
+
+            global = jr.Global;
+            fullUnicode = jr.FullUnicode;
+        }
+        else
+        {
+            string flags = FlagsOf(rx);
+            global = flags.Contains('g');
+            fullUnicode = flags.Contains('u') || flags.Contains('v');
         }
 
-        bool fullUnicode = flags.Contains('u') || flags.Contains('v');
-        if (rx is JsRegExp jr && jr.Global && !jr.Sticky && IsPristine(jr, ag.Realm.RegExpData))
+        if (!global)
         {
-            return MatchAllPristine(jr, ag, s);
+            return RegExpExec(rx, s);
         }
 
         SetLastIndex(rx, 0);

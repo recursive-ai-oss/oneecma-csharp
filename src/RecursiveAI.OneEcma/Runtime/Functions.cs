@@ -239,34 +239,64 @@ internal sealed class ScriptFunction : JsFunction
 
     internal bool IsDerived => Code.Kind == FunctionKind.DerivedConstructor;
 
-    // Only methods and class constructors have these, so other functions, closures above all, carry one reference for them.
-    private ClassParts? _class;
+    // Only methods, class constructors and functions of a module have any of these, so other functions, closures above all, carry one
+    // reference for them.
+    private Parts? _parts;
 
-    private sealed class ClassParts
+    /// <summary>
+    /// What few functions have. The one a module holds (<see cref="ModuleRecord.FunctionParts"/>) is shared by all its functions that
+    /// have nothing else, and is copied before a function writes to it.
+    /// </summary>
+    internal sealed class Parts
     {
+        internal ModuleRecord? Module;
+        internal bool Shared;
         internal JsObject? HomeObject;
         internal List<ClassFieldDef>? Fields;
         internal List<PrivateMethodDef>? PrivateMethods;
     }
 
+    private Parts OwnParts() => _parts is { Shared: false } own ? own : _parts = new Parts { Module = _parts?.Module };
+
     internal JsObject? HomeObject
     {
-        get => _class?.HomeObject;
-        set => (_class ??= new ClassParts()).HomeObject = value;
+        get => _parts?.HomeObject;
+        set => OwnParts().HomeObject = value;
     }
 
     internal List<ClassFieldDef>? Fields
     {
-        get => _class?.Fields;
-        set => (_class ??= new ClassParts()).Fields = value;
+        get => _parts?.Fields;
+        set => OwnParts().Fields = value;
     }
 
     internal List<PrivateMethodDef>? PrivateMethods
     {
-        get => _class?.PrivateMethods;
-        set => (_class ??= new ClassParts()).PrivateMethods = value;
+        get => _parts?.PrivateMethods;
+        set => OwnParts().PrivateMethods = value;
     }
-    internal ModuleRecord? Module;
+
+    /// <summary>The module the function was made in, or null. It is given once, before anything else can be.</summary>
+    internal ModuleRecord? Module
+    {
+        get => _parts?.Module;
+        set
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            if (_parts is null)
+            {
+                _parts = value.FunctionParts;
+            }
+            else
+            {
+                OwnParts().Module = value;
+            }
+        }
+    }
 
     /// <summary>Estimated bytes of a script function object: fields, three property slots and the shape reference.</summary>
     internal const int ClosureBytes = 224;

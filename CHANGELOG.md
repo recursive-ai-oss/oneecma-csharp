@@ -4,6 +4,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Performance
+
+- Function objects and environments are 8 bytes smaller.
+- `Array.prototype.filter` no longer leaves the smaller stores of its growing result behind as garbage.
+- `String.prototype.match` on an unmodified RegExp no longer reads `flags` through its getters.
+
 ### Added
 
 - **A host that owns the job queue can see which function a job calls.** `HostJob.Callback` is the `then` of a job that follows a

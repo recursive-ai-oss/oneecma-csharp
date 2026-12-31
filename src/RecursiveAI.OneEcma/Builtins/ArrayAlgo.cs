@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
@@ -303,8 +304,14 @@ internal static class ArrayAlgo
     }
 
     /// <summary>ArraySpeciesCreate (10.4.2.3).</summary>
-    internal static JsObject SpeciesCreate(JsObject original, long length)
+    internal static JsObject SpeciesCreate(JsObject original, long length) => SpeciesCreate(original, length, out _);
+
+    /// <summary>
+    /// The same, also telling whether the result is a new array that nothing else refers to; one from a species constructor may be.
+    /// </summary>
+    internal static JsObject SpeciesCreate(JsObject original, long length, out bool unshared)
     {
+        unshared = true;
         if (!Ops.IsArray(JsValue.FromObject(original)))
         {
             return ArrayCreate(length);
@@ -347,7 +354,105 @@ internal static class ArrayAlgo
             throw Errors.Type("object.constructor[Symbol.species] is not a constructor");
         }
 
+        unshared = false;
         return Ops.Construct((JsObject)c.Ref!, [Ops.Num(length)]);
+    }
+
+    /// <summary>
+    /// The elements filter keeps, while no script can see its result. Growing that array element by element would leave every
+    /// smaller store behind as garbage, so past the first one they are gathered in a borrowed buffer and the array gets one store,
+    /// of the capacity it would have grown to. Allocation and steps are billed exactly as if it had grown, so limits are reached
+    /// at the same element.
+    /// </summary>
+    internal struct Gathered(JsArray result)
+    {
+        private const int First = 4;
+
+        // A longer result is handed to its array, which goes on growing as usual: the pool is not left holding large buffers.
+        private const int MostBorrowed = 4096;
+
+        private JsValue[]? _items;
+        private int _count;
+        private int _capacity;
+        private bool _borrowed;
+        private bool _handedOver;
+
+        internal void Add(long to, JsValue v)
+        {
+            if (_handedOver)
+            {
+                Create(result, to, v);
+                return;
+            }
+
+            if (_count == _capacity)
+            {
+                if (_capacity == MostBorrowed)
+                {
+                    HandOver();
+                    Create(result, to, v);
+                    return;
+                }
+
+                Grow();
+            }
+
+            _items![_count++] = v;
+            Agent.Current.Tick();
+        }
+
+        private void Grow()
+        {
+            int next = Math.Max(First, _capacity * 2);
+            Agent.Current.Alloc(next * (long)JsArray.ElementBytes);
+            if (_items is null)
+            {
+                _items = new JsValue[next];
+            }
+            else if (next > _items.Length)
+            {
+                JsValue[] larger = ArrayPool<JsValue>.Shared.Rent(next);
+                Array.Copy(_items, larger, _count);
+                Release();
+                _items = larger;
+                _borrowed = true;
+            }
+
+            _capacity = next;
+        }
+
+        /// <summary>Gives the array what has been gathered.</summary>
+        internal void HandOver()
+        {
+            if (_handedOver || _items is null)
+            {
+                return;
+            }
+
+            JsValue[] store = _items;
+            if (_borrowed)
+            {
+                store = new JsValue[_capacity];
+                Array.Copy(_items, store, _count);
+            }
+
+            result.Adopt(store);
+            result.Count = _count;
+            result.Length = (uint)_count;
+            _handedOver = true;
+        }
+
+        /// <summary>Returns a borrowed buffer, emptied so that it keeps no object alive.</summary>
+        internal void Release()
+        {
+            if (_borrowed)
+            {
+                Array.Clear(_items!, 0, _count);
+                ArrayPool<JsValue>.Shared.Return(_items!);
+                _borrowed = false;
+                _items = null;
+            }
+        }
     }
 
     /// <summary>Whether <paramref name="c"/> is the current realm's %Array% with the @@species getter it was made with.</summary>
