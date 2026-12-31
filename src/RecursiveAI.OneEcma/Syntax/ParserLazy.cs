@@ -15,6 +15,12 @@ internal sealed record LazyBody(
 {
     /// <summary>With <see cref="Keep"/>, the function parsed again, once some engine has called it.</summary>
     internal FunctionNode? Reparsed;
+
+    /// <summary>
+    /// Set once the body of a shared tree has been parsed again: only the next such parse is kept, so a body that one engine alone
+    /// calls, which most are, costs no lasting memory. Engines may race to set it; the loser just parses once more.
+    /// </summary>
+    internal bool Seen;
 }
 
 /// <summary>

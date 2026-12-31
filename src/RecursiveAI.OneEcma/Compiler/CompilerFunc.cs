@@ -142,10 +142,14 @@ internal sealed partial class Compiler
             if (node is null)
             {
                 node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded");
-                if (lazy.Keep)
+                if (lazy.Keep && lazy.Seen)
                 {
                     node = Interlocked.CompareExchange(ref lazy.Reparsed, node, null) ?? node;
                     lazy.Known.NoteReparsed();
+                }
+                else if (lazy.Keep)
+                {
+                    lazy.Seen = true;
                 }
             }
 

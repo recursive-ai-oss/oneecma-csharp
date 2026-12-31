@@ -1131,11 +1131,18 @@ internal sealed partial class Frame : ThisContext
             f.Context = f;
         }
 
-        Frame[] free = c.FreeFrames ??= new Frame[MaxFreePerCode];
+        // Most code never has a second activation at once, and a page holds tens of thousands of codes: the array starts at one.
+        Frame[] free = c.FreeFrames ??= new Frame[1];
         int n = c.FreeCount;
         if (n == free.Length)
         {
-            return;
+            if (n >= MaxFreePerCode)
+            {
+                return;
+            }
+
+            Array.Resize(ref c.FreeFrames, Math.Min(n * 4, MaxFreePerCode));
+            free = c.FreeFrames;
         }
 
         if (!ReferenceEquals(free[n], f))
