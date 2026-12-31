@@ -66,6 +66,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **`hasOwnProperty` and computed writes that add a property do less work** on ordinary objects: no property descriptor is built to
+  answer the first, and the second often skips looking the key up on the prototype.
 - Faster reads of names an object does not have, at sites that have met many kinds of object: they no longer stay on the general
   path for good after a prototype changes shape, as a built-in prototype does early in a page's load.
 - **Less memory allocated by functions called where they stand.** A function expression that is called at once and names
