@@ -48,6 +48,16 @@ internal static class Ops
 
     internal static JsValue Str(string s) => JsValue.FromString(s);
 
+    /// <summary>A string just copied or built from others: <see cref="Agent.AllocCopy"/>, then <see cref="Str"/>.</summary>
+    internal static JsValue Copied(string s)
+    {
+        Agent.AllocCopy(s.Length);
+        return Str(s);
+    }
+
+    /// <summary><see cref="Copied(string)"/>, unless the result is <paramref name="source"/> itself.</summary>
+    internal static JsValue Copied(string s, string source) => ReferenceEquals(s, source) ? Str(s) : Copied(s);
+
     internal static JsValue Num(double d) => JsValue.FromNumber(d);
 
     internal static JsValue Bool(bool b) => JsValue.FromBoolean(b);

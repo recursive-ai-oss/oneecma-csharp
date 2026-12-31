@@ -138,6 +138,20 @@ internal sealed class OrderedTable
     /// <summary>Adds an entry that is billed and known not to be there; the key is canonical.</summary>
     internal void Append(JsValue key, JsValue value)
     {
+        // Whatever can throw comes first: hashing a string held in parts makes it flat, which the allocation limit may refuse.
+        if (_index is not null || _count >= MaxUnindexed || IsLongText(key))
+        {
+            Flatten(key);
+        }
+
+        if (_index is null && _count >= MaxUnindexed)
+        {
+            for (Node? e = First; e is not null; e = e.Next)
+            {
+                Flatten(e.Key);
+            }
+        }
+
         var n = new Node { Key = key, Value = value, Prev = _tail };
         if (_tail is null)
         {
@@ -149,17 +163,18 @@ internal sealed class OrderedTable
         }
 
         _tail = n;
+        _count++;
         if (_index is not null)
         {
             _index[key] = n;
         }
-        else if (_count >= MaxUnindexed || IsLongText(key))
+        else if (_count > MaxUnindexed || IsLongText(key))
         {
             Index();
         }
-
-        _count++;
     }
+
+    private static void Flatten(JsValue key) => (key.Ref as Rope)?.Flatten();
 
     internal bool Remove(JsValue key)
     {

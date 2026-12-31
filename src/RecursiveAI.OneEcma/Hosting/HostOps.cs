@@ -570,6 +570,28 @@ public sealed partial class ScriptEngine
         }
     }
 
+    /// <summary>
+    /// A string the host hands back that is still in parts is written to the log, and read by a replay, as a plain string. Its copy is
+    /// charged here as a charge of the host's own, which the log holds, so that the replay makes it too.
+    /// </summary>
+    private void ChargeStringsForLog(in OpArgs a)
+    {
+        if (!_recorder.Log.IsReplayable)
+        {
+            return;
+        }
+
+        long bytes = Take(a.A) + Take(a.B) + Take(a.C);
+        foreach (JsValue v in a.List ?? [])
+        {
+            bytes += Take(v);
+        }
+
+        ChargeFromHost(HostChargeKind.Memory, bytes);
+
+        static long Take(JsValue v) => v.Ref is Rope rope ? rope.Unbilled : 0;
+    }
+
     private JsValue HostOpLogged(OpKind kind, in OpArgs a, CancellationToken token)
     {
         Recorder rec = _recorder;
@@ -606,6 +628,7 @@ public sealed partial class ScriptEngine
                 rec.ForceOpaque = true;
             }
 
+            ChargeStringsForLog(a);
             OpCodec.Write(rec, kind, a);
             rec.InHostFn = false;
             _agent.StartOperationNumbering();
@@ -648,6 +671,7 @@ public sealed partial class ScriptEngine
             }
         }
 
+        ChargeStringsForLog(a);
         int index = rec.EntryCount++;
         _agent.SyncCounts(rec.Log);
         _agent.StartEntryNumbering();

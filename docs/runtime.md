@@ -118,7 +118,11 @@ Small things that keep an engine cheap to create: collections that most engines 
 
 `length`, `s[i]`, `at`, `charAt`, `charCodeAt`, `codePointAt`, `indexOf`, `includes`, `startsWith`, `endsWith` and the slicing methods read such a part where it lies. Anything else that needs its characters (a regular expression, a comparison, a property key, a host) copies them out once; the value then holds the copy and releases the source.
 
-A shared part is charged 64 bytes, the size of its node. Its characters are not charged, neither when shared nor when copied out, as for the parts that are copied at once. What is shared, and so what is charged, depends only on lengths, never on whether something (a host reading an argument, say, which a replay does not run) has copied a part out.
+A shared part is charged 64 bytes, the size of its node. Its characters are charged (2 bytes each) when script first needs them copied out, as any concatenation's are. A scanner that only reads and slices pays for no characters; one that passes each shorter rest to a regular expression pays for each copy. What is shared depends only on lengths.
+
+**Copied characters count.** A string of 24 characters or more that is copied or built from others is charged 2 bytes a character against the allocation limit: the parts `slice` and its relatives copy, `concat`, `toString` of functions, symbols, errors and BigInts, case mapping, `normalize`, `toWellFormed`, `split`, matches and captures, URI coding, `escape`, the HTML methods, `String.raw`, `fromCharCode`, joins, names made for accessors, and `Intl` list formats and segments. Shorter copies are not counted: what holds them is, and they are at most a small multiple of it.
+
+**Host reads.** A host function that reads a string held in parts (`AsString`) gets a copy that is not charged and not kept, since a replay does not run the function and must reach the same limit; a copy the budget has no room for is refused. When the host passes such a string back into script (a callback argument, a returned value), the record log holds its characters and the value is charged once, in the recording as in the replay.
 
 ## Native functions
 

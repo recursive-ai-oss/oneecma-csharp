@@ -65,7 +65,7 @@ internal static partial class RegExpBuiltins
 
         Realm cr = ag.Realm;
         var a = new JsArray(cr.ArrayPrototype, n + 1);
-        a.Push(Ops.Str(s.Substring(caps[0], caps[1] - caps[0])));
+        a.Push(Ops.Copied(s.Substring(caps[0], caps[1] - caps[0]), s));
         var names = r.Program.GroupNames;
         bool hasGroups = names.Count > 0;
         for (int i = 1; i <= n; i++)
@@ -140,7 +140,7 @@ internal static partial class RegExpBuiltins
     }
 
     private static JsValue Capture(string s, ReadOnlySpan<int> caps, int group) =>
-        caps[2 * group] < 0 ? default : Ops.Str(Ops.Slice(s, caps[2 * group], caps[(2 * group) + 1] - caps[2 * group]));
+        caps[2 * group] < 0 ? default : Ops.Copied(Ops.Slice(s, caps[2 * group], caps[(2 * group) + 1] - caps[2 * group]), s);
 
     private static JsRegExp ThisRegExp(JsValue t, string method)
     {
@@ -271,7 +271,7 @@ internal static partial class RegExpBuiltins
             JsObject rx = ThisObject(t, "toString");
             string src = Ops.ToStr(rx.Get("source"));
             string fl = Ops.ToStr(rx.Get("flags"));
-            return Ops.Str("/" + src + "/" + fl);
+            return Ops.Copied("/" + src + "/" + fl);
         });
         // Annex B.2.4.1 RegExp.prototype.compile ( pattern, flags )
         r.Method(proto, "compile", 2, (t, a, nt) =>
@@ -348,7 +348,7 @@ internal static partial class RegExpBuiltins
                 throw Errors.Type("RegExp.prototype.source getter called on non-RegExp object");
             }
 
-            return Ops.Str(EscapePatternSource(rx.Source));
+            return Ops.Copied(EscapePatternSource(rx.Source), rx.Source);
         });
         FlagGetter(r, proto, "sticky", 'y');
         FlagGetter(r, proto, "unicode", 'u');
@@ -836,7 +836,7 @@ internal static partial class RegExpBuiltins
             q = p;
         }
 
-        arr.Push(Ops.Str(s.Substring(p)));
+        arr.Push(Ops.Copied(s.Substring(p), s));
         return JsValue.FromObject(arr);
     }
 

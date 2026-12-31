@@ -188,7 +188,7 @@ internal static partial class RegExpBuiltins
             q = p;
         }
 
-        arr.Push(Ops.Str(s.Substring(p)));
+        arr.Push(Ops.Copied(s.Substring(p), s));
         return JsValue.FromObject(arr);
     }
 
@@ -273,6 +273,11 @@ internal static partial class RegExpBuiltins
         int n = (caps.Length / 2) - 1;
         int position = caps[0];
         string matched = s.Substring(position, caps[1] - position);
+        if (!replacer.IsUndefined)
+        {
+            Agent.AllocCopy(matched.Length); // the function can keep it
+        }
+
         JsValue groups = default;
         if (names.Count > 0)
         {
