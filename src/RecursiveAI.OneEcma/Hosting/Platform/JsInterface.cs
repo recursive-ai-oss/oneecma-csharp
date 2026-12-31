@@ -290,6 +290,48 @@ public sealed partial class JsInterface
         }
     }
 
+    /// <summary>
+    /// An attribute's getter. Script reads attributes in loops, so a read that goes into no log runs the getter from one frame, without
+    /// the argument list and the delegates a recorded call takes (see <see cref="HostCalls.Direct"/>).
+    /// </summary>
+    private sealed class AttributeSite : HostCalls.Site
+    {
+        private readonly JsInterface _interface;
+        private readonly string _name;
+        private readonly JsPlatformGetter _getter;
+        private readonly bool _lenient;
+        private HostFunction? _logged;
+
+        internal AttributeSite(JsInterface owner, string name, JsPlatformGetter getter, bool lenient)
+            : base(owner.Name + "." + name)
+        {
+            _interface = owner;
+            _name = name;
+            _getter = getter;
+            _lenient = lenient;
+            Live = true;
+        }
+
+        internal JsValue Body(JsValue t, ReadOnlySpan<JsValue> a, JsObject? newTarget)
+        {
+            Agent agent = Agent.Current;
+            return HostCalls.IsUnlogged(agent, out _)
+                ? HostCalls.Direct(agent, this, new Unlogged(this, t))
+                : HostCalls.Invoke(_logged ??= Logged, this, t, a);
+        }
+
+        private JsValue Logged(JsValue t, ReadOnlySpan<JsValue> a) => Get(t);
+
+        // 3.7.6: the receiver must implement the interface, unless the attribute is [LegacyLenientThis].
+        private JsValue Get(JsValue t)
+            => _lenient ? (_interface.ReceiveOrNull(t) is { } self ? _getter(self) : default) : _getter(_interface.Receive(t, _name));
+
+        private readonly struct Unlogged(AttributeSite site, JsValue thisValue) : IHostCall
+        {
+            public JsValue Run(Agent agent) => site.Get(thisValue);
+        }
+    }
+
     private JsValue ConstructorSteps(JsValue thisValue, ReadOnlySpan<JsValue> args, JsObject? newTarget)
     {
         if (_def.Constructor is null)
@@ -708,9 +750,7 @@ public sealed partial class JsInterface
     {
         string member = Name + "." + name;
         bool lenient = (flags & JsExtendedAttributes.LenientThis) != 0;
-        var g = new NativeFunction(Realm.Inner, "get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, HostCalls.Wrap(
-            (t, _) => lenient ? (ReceiveOrNull(t) is { } s ? getter(s) : default) : getter(Receive(t, name)),
-            member, live: true)));
+        var g = new NativeFunction(Realm.Inner, "get " + name, 0, JsPlatform.Returning(Realm.Inner, flags, new AttributeSite(this, name, getter, lenient).Body));
         NativeFunction? s = null;
         if ((flags & JsExtendedAttributes.Replaceable) != 0)
         {
