@@ -70,6 +70,14 @@ Realms are numbered in creation order (the engine's first realm is 0), and every
 realms, including a host calling a function of one realm with a function of another. Create the realms a page starts with in
 `ScriptEngineOptions.Configure`; a realm created while script runs (an iframe element) is recorded as a call and replays.
 
+**The current realm of a host call.** `Call`, `Construct`, `Get` and the other operations are ECMA-262 operations, not an entry into the
+realm. Between entry calls they run with the `JsRealm` as the current realm. Inside a host function, or anywhere else while script is
+running, the current realm stays that of the running function (for a host function, the realm it was made in). A script function or
+built-in runs in its own realm either way, so this only shows in what the engine does before reaching one: the TypeError for a value that
+is not a function, or for calling or reading a revoked proxy, is of the current realm, whichever `JsRealm` was used (`Evaluate` does run
+in its realm). To choose the realm from inside a host function, call the `Reflect.apply`, `Reflect.construct` or `Reflect.get` of that
+realm: keep them when the realm is made, before script can replace them.
+
 ### Releasing a realm
 
 A frame that is removed or navigates should not stay in memory until the engine goes. `engine.ReleaseRealm(realm)` drops everything the engine
@@ -104,6 +112,11 @@ frame = null;   // drop the host's own references too: the JsRealm, its Global, 
   - A host that owns the job queue receives them and decides for each: `job.FunctionRealm` is the realm of the function the job
     calls, and `job.FunctionRealm?.IsReleased == true` picks out these jobs. `job.Run()` runs it; not calling `Run` refuses it, and
     what waits for it stays pending. (`job.Realm`, the realm that was running when the job was queued, is often the page's.)
+  - `job.Callback` is the function of script the job calls: the `then` of a thenable job, the handler of a promise reaction. It is null
+    for an `await` resumption, so a host can run the job in which a page follows the removed frame's promise (`Callback` is the frame's
+    original `then`) and refuse the frame's own `async` functions. A page can also register that `then` as a handler; run as a reaction
+    it gets no `this` value and throws a TypeError at once. Compare by identity with a `then` kept when the realm was made, and run the
+    job with `job.Run()`; do not call the function yourself or pass it to script.
   - `FinalizationRegistry` callbacks, module loads and `Atomics.waitAsync` waiters of the realm are dropped either way. Everything
     else `ReleaseRealm` takes (wrappers, the wrapper resolver, weak maps, caches, object guards) is taken either way.
   - The choice is made at the release; releasing the realm again does not change it.
@@ -1364,11 +1377,12 @@ member, the argument path and what was passed (`pass a function, or an object su
 - `callback.Invoke(thisArg, args)` is "invoke a callback function" / "call a user object's operation" with rethrow behavior: a callable value is called with
   `thisArg`; an object has its operation read at *call* time (so a method added after registration works), is the receiver, and a missing or non-callable
   operation is a TypeError `callback.handleEvent is not a function` with a report naming the member it was passed to.
-- The TypeError for calling, or reading the operation of, a revoked proxy is of the realm the call is made in. Web IDL makes that the object's own realm,
+- The TypeError for calling, or reading the operation of, a revoked proxy is of the current realm (see [Realms](#realms)): between entry
+  calls that of the `JsRealm` used, inside a host function that of the running function. Web IDL makes it the object's own realm,
   which for a revoked proxy `RealmOf` cannot say (it throws, as ECMA-262 GetFunctionRealm does). `realm.RealmOfProxy(object)` is the realm the proxy was made
   in, before and after it is revoked. It is `null` for anything else, and once that realm is released (the proxy does not keep it): then treat the
-  callback as one of a discarded document, or call it in the realm it was given in. When there is a realm, use it, as `made.Call(callback.Value, thisArg, args)` for a callable proxy, or
-  `made.Get(callback.ScriptObject, operation)` for one that is not.
+  callback as one of a discarded document, or call it in the realm it was given in. When there is a realm, use it: between entry calls as `made.Call(callback.Value, thisArg, args)` for a callable proxy, or
+  `made.Get(callback.ScriptObject, operation)` for one that is not; inside a host function through `made`'s own `Reflect.apply` or `Reflect.get`.
 - `callback.TryInvoke(thisArg, args, out result, out error)` is the "report" behavior (DOM's inner invoke): a script exception comes back in `error` for
   the host to report and go on. Limits and cancellation still escape.
 - `callback.IsSameCallback(other)` compares the script objects (`removeEventListener`). Calls are made with `JsRealm.Call`, so they are recorded.

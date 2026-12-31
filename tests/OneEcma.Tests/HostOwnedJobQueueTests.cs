@@ -277,6 +277,7 @@ public sealed class HostOwnedJobQueueTests
         Assert.Equal(JsPromiseState.Fulfilled, state);
         Assert.Equal(2, host.LoadJobs.Count);
         Assert.All(host.LoadJobs, j => Assert.Equal(HostJobKind.ModuleLoad, j.Kind));
+        Assert.All(host.LoadJobs, j => Assert.Null(j.Callback));
         while (host.Fifo.TryDequeue(out Action? rest))
         {
             rest();

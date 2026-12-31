@@ -470,27 +470,10 @@ internal static class Promises
         }
 
         HostJobCallback? thenJob = Agent.Current.JobHost?.Make((JsObject)then.Ref!, realm);
-        Agent.Current.EnqueueJob(() =>
-        {
-            // NewPromiseResolveThenableJob (27.2.2.2): the call goes through HostCallJobCallback (9.5)
-            (JsObject res, JsObject rej) = ResolvingFunctions(realm, p);
-            try
-            {
-                JsValue[] resolvers = [JsValue.FromObject(res), JsValue.FromObject(rej)];
-                if (thenJob is not null)
-                {
-                    Agent.Current.JobHost!.Call(thenJob, resolution, resolvers);
-                }
-                else
-                {
-                    ((JsObject)then.Ref!).Call(resolution, resolvers);
-                }
-            }
-            catch (JsException e)
-            {
-                CallReject(JsValue.FromObject(rej), e.Value, e.Site);
-            }
-        }, ScriptEngine.RealmOfCallee(then));
+        Agent current = Agent.Current;
+        current.EnqueueCaptured(
+            new ThenableJob(p, resolution, (JsObject)then.Ref!, thenJob) { NativeRealm = realm, Context = current.CaptureJobContext() },
+            ScriptEngine.RealmOfCallee(then));
     }
 
     internal static void Fulfill(PromiseObject p, JsValue v)
@@ -797,6 +780,36 @@ internal static class Promises
         PromiseObject p = NewPromise(r);
         ResolveWith(p, v);
         return p;
+    }
+}
+
+/// <summary>NewPromiseResolveThenableJob (27.2.2.2): calls the thenable's <c>then</c> with a pair of resolving functions of the promise.</summary>
+internal sealed class ThenableJob(PromiseObject promise, JsValue resolution, JsObject then, HostJobCallback? captured) : PromiseJob
+{
+    internal JsObject Then => then;
+
+    protected override void React(Agent agent)
+    {
+        // The resolving functions are of the realm that was running when the job was queued.
+        (JsObject res, JsObject rej) = Promises.ResolvingFunctions(NativeRealm!, promise);
+        try
+        {
+            JsValue[] resolvers = [JsValue.FromObject(res), JsValue.FromObject(rej)];
+
+            // 27.2.2.2 step: the call goes through HostCallJobCallback (9.5) when the host captured then
+            if (captured is not null)
+            {
+                agent.JobHost!.Call(captured, resolution, resolvers);
+            }
+            else
+            {
+                then.Call(resolution, resolvers);
+            }
+        }
+        catch (JsException e)
+        {
+            Promises.CallReject(JsValue.FromObject(rej), e.Value, e.Site);
+        }
     }
 }
 

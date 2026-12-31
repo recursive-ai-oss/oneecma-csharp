@@ -103,6 +103,33 @@ public sealed class ProxyRealmTests
         Assert.Null(engine.MainRealm.RealmOfProxy(Object(engine, "kept[0]")));
     }
 
+    [Fact]
+    public void InsideAHostFunctionTheCurrentRealmIsThatOfTheRunningFunction()
+    {
+        (ScriptEngine engine, JsRealm frame) = Page();
+        JsValue apply = frame.Evaluate("Reflect.apply", "f.js", Ct);
+        JsValue get = frame.Evaluate("Reflect.get", "f.js", Ct);
+        JsValue arguments = frame.Evaluate("[]", "f.js", Ct);
+        JsObject proxy = Object(engine, "var r = f.Proxy.revocable(function(){}, {}); r.revoke(); r.proxy");
+        var errors = new List<JsException>();
+        engine.DefineGlobalFunction("host", 0, (_, _) =>
+        {
+            JsValue callee = JsValue.FromObject(proxy);
+            errors.Add(Assert.Throws<JsException>(() => frame.Call(callee, JsValue.Undefined)));
+            errors.Add(Assert.Throws<JsException>(() => frame.Get(proxy, "handleEvent")));
+            errors.Add(Assert.Throws<JsException>(() => frame.Call(apply, JsValue.Undefined, callee, JsValue.Undefined, arguments)));
+            errors.Add(Assert.Throws<JsException>(() => frame.Call(get, JsValue.Undefined, callee, JsValue.FromString("handleEvent"))));
+            return JsValue.Undefined;
+        });
+        engine.Evaluate("host()", "t.js", Ct);
+
+        Assert.Equal(4, errors.Count);
+        AssertTypeErrorOf(engine, engine.MainRealm, errors[0]);
+        AssertTypeErrorOf(engine, engine.MainRealm, errors[1]);
+        AssertTypeErrorOf(engine, frame, errors[2]);
+        AssertTypeErrorOf(engine, frame, errors[3]);
+    }
+
     [Theory]
     [InlineData("({})")]
     [InlineData("(function(){})")]

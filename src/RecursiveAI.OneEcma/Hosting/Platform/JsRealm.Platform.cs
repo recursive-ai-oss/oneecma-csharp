@@ -499,7 +499,8 @@ public sealed partial class JsRealm
     /// <summary>
     /// The realm a proxy was made in: that of the <c>Proxy</c> constructor or <c>Proxy.revocable</c> that was called, whatever the realms of
     /// its target and handler. It is still known after the proxy is revoked, when <see cref="RealmOf"/> throws. Web IDL leaves a proxy's
-    /// associated realm open; a host that calls a revoked proxy as a callback can use this one, so that the TypeError is of that realm.
+    /// associated realm open; a host that calls a revoked proxy as a callback can use this one, so that the TypeError is of that realm
+    /// (from inside a host function through that realm's <c>Reflect.apply</c> or <c>Reflect.get</c>, see <see cref="Call"/>).
     /// Runs no script. A script picks this realm by picking which <c>Proxy</c> it calls, so it is no ground for an access check.
     /// The proxy does not keep that realm alive, and once the realm is released the answer is <see langword="null"/>: a host then treats the
     /// callback as one of a discarded document, or calls it in the realm it was given in.
