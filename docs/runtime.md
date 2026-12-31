@@ -122,7 +122,9 @@ A shared part is charged 64 bytes, the size of its node. Its characters are char
 
 **Copied characters count.** A string of 24 characters or more that is copied or built from others is charged 2 bytes a character against the allocation limit: the parts `slice` and its relatives copy, `concat`, `toString` of functions, symbols, errors and BigInts, case mapping, `normalize`, `toWellFormed`, `split`, matches and captures, URI coding, `escape`, the HTML methods, `String.raw`, `fromCharCode`, joins, names made for accessors, and `Intl` list formats and segments. Shorter copies are not counted: what holds them is, and they are at most a small multiple of it.
 
-**Host reads.** A host function that reads a string held in parts (`AsString`) gets a copy that is not charged and not kept, since a replay does not run the function and must reach the same limit; a copy the budget has no room for is refused. When the host passes such a string back into script (a callback argument, a returned value), the record log holds its characters and the value is charged once, in the recording as in the replay.
+**Host reads.** The first time a host function reads a string held in parts (`AsString`), the copy is charged (2 bytes a character) as a charge of the host's own, which the record log holds so that a replay, not running the function, makes it too. The copy is kept for the next read. Script's own charge for flattening the same string is not moved by it, so a string both read by a host and needed by script is charged twice. A call into the engine with no script running copies the characters and keeps nothing. When a host passes a string held in parts back into script (a callback argument, a returned value), script gets one plain string, in the recording as in the replay, and it is charged at the boundary.
+
+**Stack texts.** The first read of an error's `stack` renders it again; a text that differs from the one rendered when the error was made (a name or message set since) is charged as a copy.
 
 ## Native functions
 

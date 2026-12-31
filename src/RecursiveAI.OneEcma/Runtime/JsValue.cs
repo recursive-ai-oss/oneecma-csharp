@@ -297,6 +297,10 @@ internal class Rope
     private object? _right;
     private string? _flat;
 
+    // A copy a host has read. It is paid for, but script does not see it: what script is charged must not depend on a host's reads,
+    // which a replay does not make.
+    private string? _hostCopy;
+
     // Single characters read so far without flattening, and whether the script has already been charged for the flat string.
     private byte _reads;
     private bool _charged;
@@ -461,8 +465,9 @@ internal class Rope
     /// <summary>
     /// The characters in one string, charged to the script the first time it needs them; the rope then keeps the string.
     /// <para>
-    /// A read the script is not billed for (a report being built, a host reading a value, a call with no engine running) copies the
-    /// characters and leaves the rope as it is: a replay makes no such read, and a kept copy would be memory no limit has seen.
+    /// A host function's read is charged once, as a charge of the host's own, and the copy kept for its next read; the script's own
+    /// charge is not moved by it. A read nothing can be charged for (a report being built, a call with no engine running) copies the
+    /// characters and keeps nothing: a kept copy would be memory no limit has seen.
     /// </para>
     /// </summary>
     internal string Flatten()
@@ -475,18 +480,12 @@ internal class Rope
         Agent? agent = Agent.CurrentOrNull;
         if (agent is null or { Diagnosing: true })
         {
-            return Join();
+            return Peek();
         }
 
         if (agent.ReadsForHost)
         {
-            // A host's copy is not billed, but one the budget has no room for is refused before it is made.
-            if (!_charged && !agent.CanAlloc(2L * Length))
-            {
-                agent.Alloc(2L * Length);
-            }
-
-            return Join();
+            return ReadForHost(agent);
         }
 
         if (!_charged)
@@ -495,20 +494,31 @@ internal class Rope
             _charged = true;
         }
 
-        return Keep(Join());
+        string result = _hostCopy ?? Join();
+        _hostCopy = null;
+        return Keep(result);
     }
 
-    /// <summary>What making the characters flat would still be charged.</summary>
+    /// <summary>The characters, with nothing charged and nothing changed.</summary>
+    internal string Peek() => _flat ?? _hostCopy ?? Join();
+
+    /// <summary>What making the characters flat would still charge the script.</summary>
     internal long Unbilled => _charged ? 0 : 2L * Length;
 
-    /// <summary>
-    /// Makes the string flat for the record log, with nothing left to charge: a replay reads a plain string from the log, which is
-    /// never charged for being flattened. The caller accounts for the copy (<see cref="Unbilled"/>).
-    /// </summary>
-    internal string Settle()
+    private string ReadForHost(Agent agent)
     {
-        _charged = true;
-        return _flat ?? Keep(Join());
+        if (_hostCopy is not null)
+        {
+            return _hostCopy;
+        }
+
+        // A string the script has paid for needs no second charge to be kept.
+        if (!_charged && !agent.Recorder!.Engine!.ChargeHostRead(2L * Length))
+        {
+            return Join();
+        }
+
+        return _hostCopy = Join();
     }
 
     private string Keep(string result)

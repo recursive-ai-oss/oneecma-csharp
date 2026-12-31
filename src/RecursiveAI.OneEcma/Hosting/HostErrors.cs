@@ -506,6 +506,13 @@ internal static class HostCalls
             }
 
             MarkSwallowedCut(ag, rec, site);
+
+            // A replay reads a plain string from the log, so script gets one here too.
+            if (result.Ref is Rope parts && rec.Log.IsReplayable)
+            {
+                result = JsValue.FromString(parts.Peek());
+            }
+
             rec.WriteHostCallValue(site, result);
             written = true;
             if (!rec.TaskStarted)
@@ -855,6 +862,12 @@ internal static class HostCalls
             }
 
             throw failure;
+        }
+
+        // As the recording did: a string it could write to the log, it handed to script as one plain string.
+        if (v.Ref is Rope parts)
+        {
+            v = JsValue.FromString(parts.Peek());
         }
 
         if (!started)

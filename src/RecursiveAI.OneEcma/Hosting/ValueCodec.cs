@@ -248,8 +248,8 @@ internal static class ValueCodec
         else if (v.IsString)
         {
             log.Byte((byte)VT.String);
-            // A replay reads a plain string, so the value here must be as good as one: nothing left to charge.
-            log.Str((v.Ref as Rope)?.Settle() ?? v.AsString);
+            // Read without a charge: one made now would be written into the middle of this entry.
+            log.Str((v.Ref as Rope)?.Peek() ?? v.AsString);
         }
         else if (v.IsBigInt)
         {

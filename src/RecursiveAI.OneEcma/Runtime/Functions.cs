@@ -684,12 +684,20 @@ internal sealed class JsError : JsObject
 
     private void FormatStackNow()
     {
-        StackPending = false;
         int s = Shape.Lookup("stack", out PropFlags f);
         if (s >= 0 && (f & PropFlags.Accessor) == 0 && Frames is not null)
         {
-            Slots[s] = JsValue.FromString(Errors.FormatStack(Errors.Header(this), AllFrames()));
+            // A text that differs from the one rendered at creation is a new string script can keep: a long name or message set
+            // since is copied into it.
+            string text = Errors.FormatStack(Errors.Header(this), AllFrames());
+            if (!Slots[s].IsString || Slots[s].AsString != text)
+            {
+                Agent.AllocCopy(text.Length);
+                Slots[s] = JsValue.FromString(text);
+            }
         }
+
+        StackPending = false;
     }
 
     internal override bool WalksOn(PropertyKey key)

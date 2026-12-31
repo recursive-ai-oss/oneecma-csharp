@@ -103,4 +103,86 @@ public sealed class CopiedStringBillingTests
         Assert.Equal(recorded.Message, r.Limit?.Message);
         Assert.Equal(recorded.Report?.ToString(), r.Limit?.Report?.ToString());
     }
+
+    // The text of `stack` is rendered again when first read, with whatever name and message the error has by then.
+    [Theory]
+    [InlineData("var e = new Error('a'); e.name = s; keep.push(e.stack)")]
+    [InlineData("var e = new Error('a'); e.message = s; keep.push(e.stack)")]
+    [InlineData("var e = new RangeError(); e.name = s; keep.push(e.stack)")]
+    [InlineData("class E extends Error {} E.prototype.name = s; keep.push(new E('a').stack)")]
+    [InlineData("var e = new Error('a'); e.name = s; keep.push(Object.getOwnPropertyDescriptor(e, 'stack').value)")]
+    public void AStackRenderedAfterANameIsSetCountsAgainstTheLimit(string step)
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = Limits() });
+        var limit = Assert.Throws<JsLimitException>(() => engine.Evaluate(
+            "var s = 'x'.repeat(100000), keep = []; s.charCodeAt(0); for (var i = 0; i < 200; i++) { " + step + "; } 'done'", cancellationToken: Ct));
+        Assert.Equal(LimitKind.Memory, limit.Kind);
+    }
+
+    [Theory]
+    [InlineData("keepHost(r)")]
+    [InlineData("var p = s + i; keepHost(p)")]
+    [InlineData("var p = s.slice(i); keepHost(p)")]
+    public void WhatAHostKeepsOfAStringInPartsIsBounded(string step)
+    {
+        var kept = new HashSet<string>(ReferenceEqualityComparer.Instance);
+        var engine = new ScriptEngine(new ScriptEngineOptions
+        {
+            Limits = Limits(),
+            Configure = e => e.DefineGlobalFunction("keepHost", 1, (_, a) =>
+            {
+                kept.Add(a[0].AsString);
+                return JsValue.Undefined;
+            }),
+        });
+        string script = "var s = 'x'.repeat(100000), r = s + 'q'; s.charCodeAt(0); for (var i = 0; i < 2000; i++) { " + step + "; } 'done'";
+        if (step == "keepHost(r)")
+        {
+            // One rope read again and again: one copy, paid once.
+            Assert.Equal("done", engine.Evaluate(script, cancellationToken: Ct).AsString);
+            Assert.Single(kept);
+        }
+        else
+        {
+            Assert.Equal(LimitKind.Memory, Assert.Throws<JsLimitException>(() => engine.Evaluate(script, cancellationToken: Ct)).Kind);
+            Assert.InRange(kept.Sum(k => 2L * k.Length), 0, 17L << 20);
+        }
+    }
+
+    // A host that reads and passes strings on, over and over, at every kind of boundary: the replay ends where the recording did.
+    [Theory]
+    [InlineData("var p = s + i; call((q) => q.length, p); m.set(p, 1);")]
+    [InlineData("var p = s + i; call((q) => { m.set(q, 1); }, p); m.set(p + 'y', 1);")]
+    [InlineData("var p = s + i; read(p); read(p); call((q) => q.length, p); m.set(p, 1);")]
+    [InlineData("var p = s + i; var q = echo(p); m.set(p, 1); m.set(q + 'z', 1);")]
+    [InlineData("var p = s.slice(i); m.set(p, read(p)); read(s.slice(i + 1));")]
+    [InlineData("var p = s + i; read(p); again(p); again(s + i + 'b'); m.set(p, 1);")]
+    [InlineData("var p = s + i; again(p); read(p); again(p); m.set(p, 1);")]
+    public void ReplayEndsWhereTheRecordingDidWhenAHostHandlesStringsInParts(string step)
+    {
+        static void Configure(ScriptEngine e)
+        {
+            e.DefineGlobalFunction("read", 1, (_, a) => JsValue.FromNumber(a[0].AsString.Length));
+            e.DefineGlobalFunction("echo", 1, (_, a) => a[0]);
+            e.DefineGlobalFunction("call", 2, (_, a) => e.MainRealm.Call(a[0], JsValue.Undefined, a[1]));
+
+            // What it returns is not data, so a replay runs it again.
+            e.DefineGlobalFunction("again", 1, (_, a) =>
+            {
+                int length = a[0].AsString.Length;
+                return JsValue.FromObject(e.MainRealm.NewFunction("f", 0, (_, _) => JsValue.FromNumber(length)));
+            });
+        }
+
+        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = Limits(), Configure = Configure });
+        JsLimitException recorded = Assert.Throws<JsLimitException>(() => engine.Evaluate(
+            "var s = 'x'.repeat(100000), m = new Map(); s.charCodeAt(0); for (var i = 0; ; i++) { " + step + " }", "t.js", Ct));
+        Assert.Equal(LimitKind.Memory, recorded.Kind);
+        Assert.True(engine.RecordLog.IsReplayable, engine.RecordLog.NotReplayableReason);
+
+        ReplayResult r = ScriptEngine.Replay(RecordLog.FromArray(engine.RecordLog.ToArray()), new ReplayOptions { Limits = Limits(), Configure = Configure }, Ct);
+        Assert.Null(r.Divergence);
+        Assert.Equal(recorded.Message, r.Limit?.Message);
+        Assert.Equal(recorded.Report?.ToString(), r.Limit?.Report?.ToString());
+    }
 }

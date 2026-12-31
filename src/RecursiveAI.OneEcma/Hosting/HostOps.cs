@@ -571,25 +571,38 @@ public sealed partial class ScriptEngine
     }
 
     /// <summary>
-    /// A string the host hands back that is still in parts is written to the log, and read by a replay, as a plain string. Its copy is
-    /// charged here as a charge of the host's own, which the log holds, so that the replay makes it too.
+    /// A replay reads an operation's string from the log as one plain string. So that the recording hands script the same, a string
+    /// still in parts is copied here, and the copy charged as a charge of the host's own, which the log holds.
     /// </summary>
-    private void ChargeStringsForLog(in OpArgs a)
+    private OpArgs WithPlainStrings(OpArgs a)
     {
-        if (!_recorder.Log.IsReplayable)
-        {
-            return;
-        }
-
-        long bytes = Take(a.A) + Take(a.B) + Take(a.C);
+        long bytes = Parts(a.A) + Parts(a.B) + Parts(a.C);
         foreach (JsValue v in a.List ?? [])
         {
-            bytes += Take(v);
+            bytes += Parts(v);
         }
 
-        ChargeFromHost(HostChargeKind.Memory, bytes);
+        if (bytes == 0)
+        {
+            return a;
+        }
 
-        static long Take(JsValue v) => v.Ref is Rope rope ? rope.Unbilled : 0;
+        // Charged before the copies are made.
+        ChargeFromHost(HostChargeKind.Memory, bytes);
+        a.A = Plain(a.A);
+        a.B = Plain(a.B);
+        a.C = Plain(a.C);
+        if (a.List is { } list)
+        {
+            // The array is the caller's.
+            a.List = Array.ConvertAll(list, Plain);
+        }
+
+        return a;
+
+        static long Parts(JsValue v) => v.Ref is Rope rope ? 2L * rope.Length : 0;
+
+        static JsValue Plain(JsValue v) => v.Ref is Rope rope ? JsValue.FromString(rope.Peek()) : v;
     }
 
     private JsValue HostOpLogged(OpKind kind, in OpArgs a, CancellationToken token)
@@ -628,8 +641,8 @@ public sealed partial class ScriptEngine
                 rec.ForceOpaque = true;
             }
 
-            ChargeStringsForLog(a);
-            OpCodec.Write(rec, kind, a);
+            OpArgs plain = _recorder.Log.IsReplayable ? WithPlainStrings(a) : a;
+            OpCodec.Write(rec, kind, plain);
             rec.InHostFn = false;
             _agent.StartOperationNumbering();
             JsException? failed = null;
@@ -637,7 +650,7 @@ public sealed partial class ScriptEngine
             bool ended = false;
             try
             {
-                JsValue v = Raw(kind, a, token);
+                JsValue v = Raw(kind, plain, token);
                 ended = true;
                 rec.WriteCallbackEnd(false);
                 Cross(kind, v);
@@ -671,11 +684,11 @@ public sealed partial class ScriptEngine
             }
         }
 
-        ChargeStringsForLog(a);
+        OpArgs args = _recorder.Log.IsReplayable ? WithPlainStrings(a) : a;
         int index = rec.EntryCount++;
         _agent.SyncCounts(rec.Log);
         _agent.StartEntryNumbering();
-        InAgent(new OpState(this, rec, kind, a, default), static s =>
+        InAgent(new OpState(this, rec, kind, args, default), static s =>
         {
             s.Recorder!.WriteAsyncTail(s.Engine._agent);
             OpCodec.Write(s.Recorder, s.Kind, s.Args);
@@ -688,7 +701,7 @@ public sealed partial class ScriptEngine
         OperationCanceledException? cancelled = null;
         try
         {
-            JsValue value = Raw(kind, a, token);
+            JsValue value = Raw(kind, args, token);
             EndEntry(null);
             Cross(kind, value);
             TrackEntryPromise(index, value);
@@ -785,6 +798,7 @@ public sealed partial class ScriptEngine
     private JsValue LiveOp(OpKind kind, in OpArgs a, CancellationToken token)
     {
         Recorder rec = _recorder;
+        OpArgs plain = WithPlainStrings(a);
         rec.Expect(LogTag.Callback);
         OpKind recorded = OpCodec.SkipPayload(rec.Reader!);
         if (recorded != kind)
@@ -800,7 +814,7 @@ public sealed partial class ScriptEngine
         rec.LiveDepth--;
         try
         {
-            v = Raw(kind, a, token);
+            v = Raw(kind, plain, token);
         }
         catch (JsException e)
         {
