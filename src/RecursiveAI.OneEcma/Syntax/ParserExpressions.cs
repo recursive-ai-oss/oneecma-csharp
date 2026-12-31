@@ -661,6 +661,7 @@ internal sealed partial class Parser
                             MarkDirectEval();
                         }
 
+                        NoteCalledInPlace(expr);
                         expr = _nodes.CallExpression(start, _prevEnd, expr, args, false, evalCandidate);
                         continue;
                     }

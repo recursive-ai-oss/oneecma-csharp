@@ -2460,7 +2460,7 @@ internal static partial class Vm
 
     private static ScriptFunction MakeClosure(Frame f, FunctionCode code)
     {
-        ScriptFunction fn = NewClosure(f.Realm, f.Env, code);
+        ScriptFunction fn = NewClosure(f.Realm, code.Detached ? f.Func!.Env : f.Env, code);
         if (code.UsesOuterThis)
         {
             fn.OuterThis = f.DetachContext();
@@ -2473,6 +2473,14 @@ internal static partial class Vm
     // Everything but `this` and the module, which a frameless function has elsewhere.
     private static ScriptFunction NewClosure(Realm r, Env? env, FunctionCode code)
     {
+        if (code.Unobservable && code.LastClosure is { } last && last.TryGetTarget(out ScriptFunction? same)
+            && ReferenceEquals(same.Env, env) && ReferenceEquals(same.Realm, r))
+        {
+            // Billed as a new one, so the bill does not depend on when the collector ran.
+            Agent.CurrentOrNull?.Alloc(ScriptFunction.ClosureBytes);
+            return same;
+        }
+
         JsObject proto = code.IsGenerator ? (code.IsAsync ? r.AsyncGeneratorFunctionPrototype : r.GeneratorFunctionPrototype) : code.IsAsync ? r.AsyncFunctionPrototype : r.FunctionPrototype;
         bool hasProto = code.IsGenerator || (code.Kind == FunctionKind.Normal && !code.IsAsync);
         // Only a plain function gets the deferred prototype; generators fill the slot at once below.
@@ -2482,6 +2490,18 @@ internal static partial class Vm
         if (code.IsGenerator)
         {
             fn.Slots[2] = JsValue.FromObject(new JsObject(code.IsAsync ? r.AsyncGeneratorPrototype : r.GeneratorPrototype));
+        }
+
+        if (code.Unobservable)
+        {
+            if (code.LastClosure is { } held)
+            {
+                held.SetTarget(fn);
+            }
+            else
+            {
+                code.LastClosure = new WeakReference<ScriptFunction>(fn);
+            }
         }
 
         return fn;

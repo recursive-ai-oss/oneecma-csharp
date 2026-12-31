@@ -237,6 +237,9 @@ internal sealed partial class Compiler
             pool.Push(this);
         }
 
+        /// <summary>The scopes around the function being compiled, without any of its own.</summary>
+        internal CScope? OuterScope;
+
         internal EmitBuffer<Instr> Ops;
 
         /// <summary>Source span and report position of each instruction, in step with <see cref="Ops"/>.</summary>

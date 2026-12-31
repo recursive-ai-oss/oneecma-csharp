@@ -616,6 +616,7 @@ internal sealed partial class Parser
         _useStrictStart = savedUseStrictStart;
         PopScope();
         _fn = outer;
+        SettleCalledInPlace(fn, scope);
         body = Defer(start, body, fn, scope, simple, out LazyBody? lazy);
         result = _nodes.FunctionNode(start, _prevEnd, id, paramsList, body, isAsync, isGen, false, flavor, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
         result.Lazy = lazy;

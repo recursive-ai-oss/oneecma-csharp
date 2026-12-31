@@ -243,7 +243,14 @@ about 500 bytes per call (a `Frame`, its stack array, the scope `Env` and its sl
   puts back the environments the call created, from the innermost outwards, stopping at the first one that was captured.
   `PopScope` gives the scope of a block back as soon as the block is left, unless it was captured (`Env.Leave`): a handler
   holds only the chain at its `try`, a suspended call only its current chain, and a mapped `arguments` object the function's
-  own scope. A traced run gives back nothing.
+  own scope. Compiled code does the same. A traced run gives back nothing.
+- **Calls in place.** A function expression called where it stands (`function (a) { ... }(x)`) inside a function, which names no binding of
+  that function and has no function, class, private name or direct `eval` inside, captures the environment the outer
+  function itself closed over, so the outer call's environments are not held and are reused. A function around it with a
+  direct `eval` or a `with` turns this off. A strict one also has one function object for all calls in the same
+  environment and realm, held weakly: nothing can reach it (no `arguments.callee`, never anyone's `caller`, no name of
+  its own to say). Each call is billed as a new object would be. A report still lists and suggests the outer function's
+  bindings, taken from the calling frame.
 - **What is never reused.**
   - module frames, and generator and async frames that have not completed (see below);
   - the entry frames of scripts and eval (a function called from native code is reused once it returns);

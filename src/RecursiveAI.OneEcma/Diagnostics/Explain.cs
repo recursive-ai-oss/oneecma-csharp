@@ -23,9 +23,9 @@ internal static partial class Explain
 
     // ---- locals ----------------------------------------------------------------------------------
 
-    internal static IReadOnlyList<LocalInfo>? LocalsOf(Frame f) => Agent.CurrentOrNull is { } ag ? ag.Diagnose(() => LocalsOfCore(f)) : LocalsOfCore(f);
+    internal static IReadOnlyList<LocalInfo>? LocalsOf(Frame f, Env? visible) => Agent.CurrentOrNull is { } ag ? ag.Diagnose(() => LocalsOfCore(f, visible)) : LocalsOfCore(f, visible);
 
-    private static List<LocalInfo> LocalsOfCore(Frame f)
+    private static List<LocalInfo> LocalsOfCore(Frame f, Env? visible)
     {
         var list = new List<LocalInfo>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -47,7 +47,7 @@ internal static partial class Explain
             return list;
         }
 
-        for (Env? e = f.Env; e is not null && list.Count < MaxLocals; e = e.Parent)
+        for (Env? e = visible; e is not null && list.Count < MaxLocals; e = e.Parent)
         {
             if (e.Info is { } info)
             {
