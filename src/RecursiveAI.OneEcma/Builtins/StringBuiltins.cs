@@ -11,10 +11,61 @@ internal static partial class Builtins
     /// <summary>String.prototype.charCodeAt (22.1.3.3). A single shared delegate, so the interpreter can recognise the built-in by reference and skip the generic native-call path.</summary>
     internal static readonly NativeFn CharCodeAt = static (t, a, nt) =>
     {
-        string s = ThisStr(t, "charCodeAt");
+        ReadOnlySpan<char> s = ThisText(t, "charCodeAt").Span;
         double p = Ops.ToIntegerOrInfinity(A(a, 0));
         return Ops.Num(p >= 0 && p < s.Length ? s[(int)p] : double.NaN);
     };
+
+    /// <summary>
+    /// The characters of a String.prototype method's receiver: <see cref="Length"/> of <see cref="Source"/> from <see cref="Start"/>.
+    /// <see cref="BaseLength"/> bounds what a part of it may keep alive (<see cref="SliceRope.BaseLength"/>), and <see cref="Value"/>
+    /// is the receiver as a value, which a part that is all of it returns.
+    /// </summary>
+    private readonly record struct Receiver(string Source, int Start, int Length, int BaseLength, object Value)
+    {
+        internal ReadOnlySpan<char> Span => Source.AsSpan(Start, Length);
+    }
+
+    /// <summary><see cref="ThisStr"/>, except that a shared part of a string is read where it lies instead of being copied out.</summary>
+    private static Receiver ThisText(JsValue t, string method)
+    {
+        if (t.Ref is SliceRope { BaseLength: > 0 } part)
+        {
+            (string source, int start) = part.Where;
+            return new Receiver(source, start, part.Length, part.BaseLength, part);
+        }
+
+        string s = ThisStr(t, method);
+        return new Receiver(s, 0, s.Length, s.Length, s);
+    }
+
+    /// <summary>
+    /// The <paramref name="length"/> characters of <paramref name="text"/> from <paramref name="from"/>. A long part that is at least half
+    /// of what it is cut from shares its characters, so that a scanner that drops what it has read does not copy the rest every time.
+    /// </summary>
+    private static JsValue Part(Receiver text, int from, int length)
+    {
+        if (length <= 0)
+        {
+            return Ops.Str(string.Empty);
+        }
+
+        // Answered the same whether or not a shared receiver has been copied out, as is every choice below.
+        if (length == text.Length)
+        {
+            return new JsValue(text.Value);
+        }
+
+        // The span checks that the part lies inside the receiver.
+        ReadOnlySpan<char> part = text.Span.Slice(from, length);
+        if (length >= SliceRope.ShortestShared && length >= text.BaseLength - length)
+        {
+            Agent.Current.Alloc(SliceRope.SharedBytes);
+            return JsValue.FromRope(new SliceRope(text.Source, text.Start + from, length, text.BaseLength));
+        }
+
+        return Ops.Str(length == 1 ? Ops.CharStr(part[0]) : text.Source.Substring(text.Start + from, length));
+    }
 
     [ThreadStatic]
     private static TextCollator? t_rootCollator;
@@ -139,14 +190,21 @@ internal static partial class Builtins
     private static bool IsTrimWhite(char c) => CharClass.IsWhiteSpace(c) || c is '\n' or '\r' or '\u2028' or '\u2029';
 
     /// <summary>TrimString (22.1.3.32.1): where=0 both, 1 start, 2 end.</summary>
-    private static string TrimString(string s, int where)
+    private static JsValue Trimmed(Receiver text, int where)
     {
-        Cost(s.Length);
-        return TrimmedString(s, where);
+        Cost(text.Length);
+        (int from, int length) = TrimmedRange(text.Span, where);
+        return Part(text, from, length);
     }
 
-    /// <summary>The work of <see cref="TrimString"/>, already charged.</summary>
+    /// <summary><see cref="Trimmed"/> of a whole string as a copy, already charged.</summary>
     private static string TrimmedString(string s, int where)
+    {
+        (int from, int length) = TrimmedRange(s, where);
+        return length == s.Length ? s : s.Substring(from, length);
+    }
+
+    private static (int From, int Length) TrimmedRange(ReadOnlySpan<char> s, int where)
     {
         int a = 0;
         int b = s.Length;
@@ -166,7 +224,7 @@ internal static partial class Builtins
             }
         }
 
-        return a == 0 && b == s.Length ? s : s.Substring(a, b - a);
+        return (a, b - a);
     }
 
     /// <summary>StringPad (22.1.3.17.2).</summary>
@@ -316,21 +374,21 @@ internal static partial class Builtins
         r.Method(proto, "valueOf", 0, (t, a, nt) => Ops.Str(ThisS(t, "valueOf")));
         r.Method(proto, "at", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "at");
+            ReadOnlySpan<char> s = ThisText(t, "at").Span;
             double rel = Ops.ToIntegerOrInfinity(A(a, 0));
             double k = rel >= 0 ? rel : s.Length + rel;
             return k < 0 || k >= s.Length ? default : Ops.Str(Ops.CharStr(s[(int)k]));
         });
         r.Method(proto, "charAt", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "charAt");
+            Receiver text = ThisText(t, "charAt");
             double p = Ops.ToIntegerOrInfinity(A(a, 0));
-            return Ops.Str(p >= 0 && p < s.Length ? Ops.CharStr(s[(int)p]) : string.Empty);
+            return Ops.Str(p >= 0 && p < text.Length ? Ops.CharStr(text.Span[(int)p]) : string.Empty);
         });
         r.Method(proto, "charCodeAt", 1, CharCodeAt, KnownBuiltin.CharCodeAt);
         r.Method(proto, "codePointAt", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "codePointAt");
+            ReadOnlySpan<char> s = ThisText(t, "codePointAt").Span;
             double p = Ops.ToIntegerOrInfinity(A(a, 0));
             if (p < 0 || p >= s.Length)
             {
@@ -368,38 +426,38 @@ internal static partial class Builtins
         });
         r.Method(proto, "endsWith", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "endsWith");
+            Receiver text = ThisText(t, "endsWith");
             if (IsRegExp(A(a, 0)))
             {
                 throw Errors.Type("First argument to String.prototype.endsWith must not be a regular expression");
             }
 
             string search = Ops.ToStr(A(a, 0));
-            double end = A(a, 1).IsUndefined ? s.Length : Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
+            double end = A(a, 1).IsUndefined ? text.Length : Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, text.Length);
             double start = end - search.Length;
             Cost(search.Length);
-            return Ops.Bool(start >= 0 && string.CompareOrdinal(s, (int)start, search, 0, search.Length) == 0);
+            return Ops.Bool(start >= 0 && text.Span.Slice((int)start, search.Length).SequenceEqual(search));
         });
         r.Method(proto, "includes", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "includes");
+            Receiver text = ThisText(t, "includes");
             if (IsRegExp(A(a, 0)))
             {
                 throw Errors.Type("First argument to String.prototype.includes must not be a regular expression");
             }
 
             string search = Ops.ToStr(A(a, 0));
-            int pos = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
-            Cost(s.Length);
-            return Ops.Bool(s.AsSpan(pos).IndexOf(search.AsSpan(), StringComparison.Ordinal) >= 0);
+            int pos = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, text.Length);
+            Cost(text.Length);
+            return Ops.Bool(text.Span[pos..].IndexOf(search.AsSpan(), StringComparison.Ordinal) >= 0);
         }, KnownBuiltin.StringIncludes);
         r.Method(proto, "indexOf", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "indexOf");
+            Receiver text = ThisText(t, "indexOf");
             string search = Ops.ToStr(A(a, 0));
-            int pos = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
-            Cost(s.Length);
-            int i = s.AsSpan(pos).IndexOf(search.AsSpan(), StringComparison.Ordinal);
+            int pos = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, text.Length);
+            Cost(text.Length);
+            int i = text.Span[pos..].IndexOf(search.AsSpan(), StringComparison.Ordinal);
             return Ops.Num(i < 0 ? -1 : i + pos);
         }, KnownBuiltin.StringIndexOf);
         r.Method(proto, "isWellFormed", 0, (t, a, nt) =>
@@ -493,40 +551,40 @@ internal static partial class Builtins
         });
         r.Method(proto, "slice", 2, (t, a, nt) =>
         {
-            string s = ThisStr(t, "slice");
-            long from = StrRel(A(a, 0), s.Length, 0);
-            long to = StrRel(A(a, 1), s.Length, s.Length);
-            return Ops.Str(from < to ? Ops.Slice(s, (int)from, (int)(to - from)) : string.Empty);
+            Receiver text = ThisText(t, "slice");
+            long from = StrRel(A(a, 0), text.Length, 0);
+            long to = StrRel(A(a, 1), text.Length, text.Length);
+            return Part(text, (int)from, (int)(to - from));
         });
         r.Method(proto, "startsWith", 1, (t, a, nt) =>
         {
-            string s = ThisStr(t, "startsWith");
+            Receiver text = ThisText(t, "startsWith");
             if (IsRegExp(A(a, 0)))
             {
                 throw Errors.Type("First argument to String.prototype.startsWith must not be a regular expression");
             }
 
             string search = Ops.ToStr(A(a, 0));
-            int start = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
+            int start = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, text.Length);
             Cost(search.Length);
-            return Ops.Bool(start + search.Length <= s.Length && string.CompareOrdinal(s, start, search, 0, search.Length) == 0);
+            return Ops.Bool(start + search.Length <= text.Length && text.Span.Slice(start, search.Length).SequenceEqual(search));
         }, KnownBuiltin.StringStartsWith);
         r.Method(proto, "substring", 2, (t, a, nt) =>
         {
-            string s = ThisStr(t, "substring");
-            int from = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 0)), 0, s.Length);
-            int to = A(a, 1).IsUndefined ? s.Length : (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, s.Length);
-            return Ops.Str(Ops.Slice(s, Math.Min(from, to), Math.Abs(to - from)));
+            Receiver text = ThisText(t, "substring");
+            int from = (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 0)), 0, text.Length);
+            int to = A(a, 1).IsUndefined ? text.Length : (int)Math.Clamp(Ops.ToIntegerOrInfinity(A(a, 1)), 0, text.Length);
+            return Part(text, Math.Min(from, to), Math.Abs(to - from));
         });
         r.Method(proto, "substr", 2, (t, a, nt) =>
         {
-            string s = ThisStr(t, "substr");
+            Receiver text = ThisText(t, "substr");
             double start = Ops.ToIntegerOrInfinity(A(a, 0));
-            start = double.IsNegativeInfinity(start) ? 0 : start < 0 ? Math.Max(s.Length + start, 0) : Math.Min(start, s.Length);
-            double len = A(a, 1).IsUndefined ? s.Length : Ops.ToIntegerOrInfinity(A(a, 1));
-            len = Math.Clamp(len, 0, s.Length);
-            double end = Math.Min(start + len, s.Length);
-            return Ops.Str(start >= end ? string.Empty : Ops.Slice(s, (int)start, (int)(end - start)));
+            start = double.IsNegativeInfinity(start) ? 0 : start < 0 ? Math.Max(text.Length + start, 0) : Math.Min(start, text.Length);
+            double len = A(a, 1).IsUndefined ? text.Length : Ops.ToIntegerOrInfinity(A(a, 1));
+            len = Math.Clamp(len, 0, text.Length);
+            double end = Math.Min(start + len, text.Length);
+            return start >= end ? Ops.Str(string.Empty) : Part(text, (int)start, (int)(end - start));
         });
         r.Method(proto, "toLocaleLowerCase", 0, (t, a, nt) =>
         {
@@ -581,9 +639,9 @@ internal static partial class Builtins
 
             return Ops.Str(new string(chars));
         });
-        r.Method(proto, "trim", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trim"), 0)), KnownBuiltin.Trim);
-        NativeFunction trimStart = r.MethodNow(proto, "trimStart", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimStart"), 1)));
-        NativeFunction trimEnd = r.MethodNow(proto, "trimEnd", 0, (t, a, nt) => Ops.Str(TrimString(ThisStr(t, "trimEnd"), 2)));
+        r.Method(proto, "trim", 0, (t, a, nt) => Trimmed(ThisText(t, "trim"), 0), KnownBuiltin.Trim);
+        NativeFunction trimStart = r.MethodNow(proto, "trimStart", 0, (t, a, nt) => Trimmed(ThisText(t, "trimStart"), 1));
+        NativeFunction trimEnd = r.MethodNow(proto, "trimEnd", 0, (t, a, nt) => Trimmed(ThisText(t, "trimEnd"), 2));
         // B.2.2.15 and B.2.2.16: the aliases are the same function objects.
         proto.DefineDirect("trimLeft", JsValue.FromObject(trimStart), PropFlags.Hidden);
         proto.DefineDirect("trimRight", JsValue.FromObject(trimEnd), PropFlags.Hidden);

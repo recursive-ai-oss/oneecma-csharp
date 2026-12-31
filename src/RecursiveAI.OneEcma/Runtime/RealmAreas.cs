@@ -296,7 +296,49 @@ internal sealed class GlobalContents : PendingContents
 
     internal override void Complete() => _realm.EnsureAllAreas();
 
-    internal override bool Building => _realm.Filling;
+    /// <summary>
+    /// The own keys of <paramref name="o"/> among which every enumerable one is, in <see cref="JsObject.OwnKeys"/> order: what a listing
+    /// of enumerable properties alone needs. A global object answers it without making its built-ins, which are not enumerable, so
+    /// that a host or a script that lists a window's properties does not pay for every built-in of every frame.
+    /// </summary>
+    internal static void CollectEnumerationKeys(JsObject o, List<PropertyKey> keys)
+    {
+        // Only an object that lists its keys as an ordinary one does: the exotic global of a host may have keys of its own.
+        if (o.Shape.Pending is GlobalContents contents && (o is GlobalObject || o.GetType() == typeof(JsHostObject) || o.GetType() == typeof(JsObject)))
+        {
+            var present = new List<PropertyKey>(o.Shape.LiveCount);
+            o.Shape.CollectKeys(present);
+            var others = new List<PropertyKey>(present.Count);
+            foreach (PropertyKey k in present)
+            {
+                if (k.Ref is not string name || !AreaTables.GlobalArea(name, out Area area))
+                {
+                    others.Add(k);
+                }
+                else if (o.PeekOwnProperty(k, out PropertyDescriptor d) && d.Enumerable)
+                {
+                    if (!contents.IsOrdinaryHere(o, area))
+                    {
+                        o.OwnKeys(keys);
+                        return;
+                    }
+
+                    others.Add(k);
+                }
+            }
+
+            JsObject.AppendOrdered(others, keys);
+            return;
+        }
+
+        o.OwnKeys(keys);
+    }
+
+    // Whether an enumerable property with a built-in's name stands where any other would once every area is made. On a host's global
+    // it does when its area will not define it again: the area is made already, or gives this agent nothing. The default global lists
+    // built-in names by their rank, so there it does not.
+    private bool IsOrdinaryHere(JsObject o, Area area)
+        => o is not GlobalObject && (_realm.AreaStarted(area) || (area == Area.Host && !_realm.Agent.InstallTest262Host));
 
     /// <summary>
     /// Makes a host-defined global object create the built-ins by area like the default one: its shape goes to dictionary mode with this

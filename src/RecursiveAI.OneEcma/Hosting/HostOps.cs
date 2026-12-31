@@ -310,7 +310,15 @@ public sealed partial class ScriptEngine
                 {
                     JsObject t = Target(a);
                     var keys = new List<PropertyKey>();
-                    t.OwnKeys(keys);
+                    if ((a.Flag & 1) != 0)
+                    {
+                        GlobalContents.CollectEnumerationKeys(t, keys);
+                    }
+                    else
+                    {
+                        t.OwnKeys(keys);
+                    }
+
                     var result = new List<JsValue>(keys.Count);
                     foreach (PropertyKey k in keys)
                     {

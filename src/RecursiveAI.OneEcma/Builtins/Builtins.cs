@@ -557,7 +557,15 @@ internal static partial class Builtins
         }
 
         var keys = new List<PropertyKey>();
-        o.OwnKeys(keys);
+        if (enumerableOnly)
+        {
+            GlobalContents.CollectEnumerationKeys(o, keys);
+        }
+        else
+        {
+            o.OwnKeys(keys);
+        }
+
         var res = new JsArray(r.ArrayPrototype);
         foreach (PropertyKey k in keys)
         {
