@@ -542,6 +542,43 @@ internal sealed class Shape
         return next;
     }
 
+    /// <summary>
+    /// The shape an earlier <see cref="Add"/> of <paramref name="key"/> as an assignment creates it led to, or null. A shape lists a key
+    /// once, so there being one says that this shape does not have the key. Always null for a dictionary shape.
+    /// </summary>
+    internal Shape? Assigned(PropertyKey key)
+    {
+        if (_transitions is null)
+        {
+            return _firstNext is { Flags: PropFlags.Default } first && first.Key.Equals(key) ? first : null;
+        }
+
+        _transitions.TryGetValue(key.Ref, out Shape? next);
+        while (next is not null && next.Flags != PropFlags.Default)
+        {
+            next = next._sameKey;
+        }
+
+        return next;
+    }
+
+    // The identity and version of a shape, ending its prototype chain, that was found not to list Key. Zero is no shape's identity.
+    private long _clearId;
+    private int _clearVersion;
+
+    /// <summary>Records that a prototype with shape <paramref name="above"/>, which has no prototype itself, lacks this shape's <see cref="Key"/>.</summary>
+    internal void NoteClearAbove(Shape above)
+    {
+        _clearId = above.Id;
+        _clearVersion = above.Version;
+    }
+
+    /// <summary>
+    /// Whether <see cref="NoteClearAbove"/> saw <paramref name="above"/> as it is now. Every change of what a shape lists or of its
+    /// prototype gives an object another shape, or a dictionary shape another version.
+    /// </summary>
+    internal bool IsClearAbove(Shape above) => above.Id == _clearId && above.Version == _clearVersion;
+
     /// <summary>The shape after adding <paramref name="key"/> (in place for a dictionary shape).</summary>
     internal Shape Add(PropertyKey key, PropFlags flags)
     {

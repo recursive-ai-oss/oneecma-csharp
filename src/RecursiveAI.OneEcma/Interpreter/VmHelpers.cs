@@ -1374,10 +1374,22 @@ internal static partial class Vm
             return false;
         }
 
+        // A computed write has no site to remember a walk at. The shapes remember the commonest one instead: an ordinary object that
+        // takes a key others of its shape have taken, under one prototype that lacks the key and ends the chain.
+        Shape before = obj.Shape;
+        bool plain = c is null && obj.GetType() == typeof(JsObject);
+        if (plain && before.Assigned(key) is { } next && before.Proto is { } above && next.IsClearAbove(above.Shape)
+            && IsOrdinaryPrototype(above) && obj.Extensible && !obj.Lazy)
+        {
+            obj.ChargeNewProperty();
+            obj.AppendProperty(next, v);
+            return true;
+        }
+
         // An array holds its index keys and length outside its shape, so it cannot be asked about them through the shape.
         bool arraysAllowed = key.Ref is string name && name != "length" && !(name.Length > 0 && name[0] is >= '0' and <= '9');
-        Shape before = obj.Shape;
         int walked = 0;
+        bool absent = true;
         for (JsObject? p = before.Proto; p is not null; p = p.Shape.Proto)
         {
             if (p.OverridesSet || (!p.IsPlainStorage && !(arraysAllowed && p is JsArray)))
@@ -1397,6 +1409,7 @@ internal static partial class Vm
             // notices. An Error object formats a pending "stack" when it is asked for the property, which only the general path does.
             if ((fl & (PropFlags.Accessor | PropFlags.Writable)) == PropFlags.Writable && p is not JsError)
             {
+                absent = false;
                 break;
             }
 
@@ -1432,8 +1445,17 @@ internal static partial class Vm
             RememberWalk(c!, new ChainHit { ReceiverId = before.Id, NextId = obj.Shape.Id }, before, walked);
         }
 
+        if (plain && absent && !wasLazy && walked == 1 && !before.IsDictionary && !obj.Shape.IsDictionary && before.Proto is { } only
+            && only.Shape.Proto is null && IsOrdinaryPrototype(only))
+        {
+            obj.Shape.NoteClearAbove(only.Shape);
+        }
+
         return true;
     }
+
+    /// <summary>A prototype whose own properties are what its shape lists and whose [[Set]] is the ordinary one.</summary>
+    private static bool IsOrdinaryPrototype(JsObject p) => !p.OverridesSet && (p.GetType() == typeof(JsObject) || p is ObjectPrototypeObject);
 
     /// <summary>Whether an assignment site records this walk. Like a read it starts with the second one, so code that runs once records nothing.</summary>
     private static bool CanRemember(PropCache? c, int walked) => c is not null && c.ChainFills < MaxChainFills && walked <= 8 && c.ChainFills++ > 0;

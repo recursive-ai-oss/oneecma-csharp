@@ -1394,7 +1394,28 @@ public class JsObject
         }
     }
 
-    internal bool HasOwnProperty(PropertyKey key) => PeekOwnProperty(key, out _);
+    /// <summary>HasOwnProperty (ECMA-262 7.3.13): [[GetOwnProperty]] of which only whether there is one is wanted.</summary>
+    internal bool HasOwnProperty(PropertyKey key)
+    {
+        // An ordinary object's [[GetOwnProperty]] (10.1.5) finds what its shape lists, so the shape answers without a descriptor being
+        // built. Only the exact class: every other kind may override it. An accessor slot may hold something that is not made yet,
+        // which asking the object for the property deals with.
+        if (GetType() == typeof(JsObject))
+        {
+            int slot = Shape.Lookup(key, out PropFlags flags);
+            if (slot < 0)
+            {
+                return false;
+            }
+
+            if ((flags & PropFlags.Accessor) == 0)
+            {
+                return true;
+            }
+        }
+
+        return PeekOwnProperty(key, out _);
+    }
 
     /// <summary>The Set abstract operation (7.3.4).</summary>
     internal void SetOrThrow(PropertyKey key, JsValue v, bool strict = true)
