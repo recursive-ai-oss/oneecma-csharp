@@ -57,6 +57,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Faster reads of names an object does not have, at sites that have met many kinds of object: they no longer stay on the general
+  path for good after a prototype changes shape, as a built-in prototype does early in a page's load.
 - **Less memory allocated by functions called where they stand.** A function expression that is called at once and names
   nothing of the function around it keeps none of its variables alive, and in strict code is one object for all its calls;
   compiled code also reuses the variables of a block it has left, as the interpreter does. Less is counted against

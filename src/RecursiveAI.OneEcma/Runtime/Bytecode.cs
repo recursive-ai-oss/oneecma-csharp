@@ -742,6 +742,9 @@ internal sealed class PropCache
     /// <summary>How often a prototype walk was tried for <see cref="Chain"/>; a site that misses or keeps seeing new shapes stops trying.</summary>
     internal int ChainFills;
 
+    /// <summary>Walks recorded after <see cref="ChainFills"/> was used up, because none the site held applied.</summary>
+    internal int Rerecords;
+
     /// <summary>How many receiver shapes beside the newest a site remembers.</summary>
     private const int OtherHits = 4;
 
@@ -752,7 +755,7 @@ internal sealed class PropCache
         Holder = GlobalObject = null;
         Cell = null;
         Chain = null;
-        Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = 0;
+        Slot = Oldest = GlobalVersion = GlobalLexicalCount = ChainFills = Rerecords = 0;
         Seen = null;
         if (Others is { } others)
         {

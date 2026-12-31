@@ -271,11 +271,15 @@ internal static class Ops
 
     internal static JsObject ToObject(JsValue v)
     {
+        // Most values asked are objects already, and finding the current realm costs a thread-static read.
+        if (v.Ref is JsObject already)
+        {
+            return already;
+        }
+
         Realm r = CurrentRealm;
         switch (v.Ref)
         {
-            case JsObject o:
-                return o;
             case null when v.IsUndefined:
                 throw Errors.Type("Cannot convert undefined or null to object");
             case string s:
