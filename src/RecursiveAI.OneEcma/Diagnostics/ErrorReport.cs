@@ -113,7 +113,7 @@ internal static class ErrorReport
             if (!f.IsNative)
             {
                 // A traced replay captures each frame's locals, which the recorded run did not.
-                script.Add(f.Locals is null && f.ScopeEnv is null ? f : f with { Locals = null, ScopeEnv = null, ScopeRealm = null });
+                script.Add(f.Locals is null && f.ScopeEnv is null ? f : f with { Locals = null, ScopeEnv = null, ScopeRealm = null, Unbound = null });
             }
         }
 

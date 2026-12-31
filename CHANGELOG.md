@@ -58,6 +58,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - **Reading platform objects costs less when no log records the run:** attributes, and indexed and named properties.
+- Less allocation: a named function expression that never says its own name gets no environment to bind it, and `Object.keys` and
+  `Object.getOwnPropertyNames` of plain objects of one shape read one list until it is written. Fewer bytes are charged against
+  `MaxAllocatedBytes` for the former.
 - Array literals of constants (`[2, 4, 45]`) allocate no element store until written, in the default mode.
 - **A prepared source keeps a function body from the second time it is parsed again,** not the first, so what one engine alone calls
   costs no lasting memory. Such a body is parsed once more than before. Nothing script can observe changes.

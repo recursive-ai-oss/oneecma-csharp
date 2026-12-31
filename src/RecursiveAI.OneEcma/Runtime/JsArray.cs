@@ -61,6 +61,12 @@ internal sealed class JsArray : JsObject
         return new JsArray(proto, constants);
     }
 
+    /// <summary>
+    /// An array that reads <paramref name="store"/>, which must never be written, and copies it before its first write, as
+    /// <see cref="FromConstants"/> does. For a caller that has already billed the store.
+    /// </summary>
+    internal static JsArray OverShared(JsObject? proto, JsValue[] store) => new(proto, store);
+
     /// <summary>Whether the elements are in the dense store.</summary>
     internal bool IsDense => _dense is not null;
 

@@ -131,7 +131,7 @@ internal sealed partial class Parser
             else if (IsIdentifierName(nameTok))
             {
                 Advance();
-                imported = _nodes.Identifier(nameTok.Start, nameTok.End, NameOf(nameTok));
+                imported = Id(nameTok.Start, nameTok.End, NameOf(nameTok));
             }
             else
             {
@@ -151,12 +151,12 @@ internal sealed partial class Parser
                 {
                     Diagnostic? d = Unexpected();
                     NoteInserted(d, _tok.Start, "as");
-                    local = _nodes.Identifier(nameTok.Start, nameTok.End, "");
+                    local = Id(nameTok.Start, nameTok.End, "");
                 }
                 else
                 {
                     CheckBindingIdentifier(nameTok);
-                    local = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+                    local = Id(nameTok.Start, nameTok.End, nameTok.Text!);
                     DeclareLexical(local.Name, BindingKind.Import, local.Span);
                 }
             }
@@ -182,12 +182,12 @@ internal sealed partial class Parser
         if (t.Type != TokenType.Identifier)
         {
             Unexpected();
-            return _nodes.Identifier(t.Start, t.Start, "");
+            return Id(t.Start, t.Start, "");
         }
 
         CheckBindingIdentifier(t);
         Advance();
-        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
+        var id = Id(t.Start, t.End, t.Text!);
         DeclareLexical(id.Name, BindingKind.Import, id.Span);
         return id;
     }
@@ -234,7 +234,7 @@ internal sealed partial class Parser
             else if (IsIdentifierName(k))
             {
                 Advance();
-                key = _nodes.Identifier(k.Start, k.End, NameOf(k));
+                key = Id(k.Start, k.End, NameOf(k));
                 keyText = NameOf(k);
             }
             else
@@ -396,11 +396,11 @@ internal sealed partial class Parser
         if (IsIdentifierName(t))
         {
             Advance();
-            return _nodes.Identifier(t.Start, t.End, NameOf(t));
+            return Id(t.Start, t.End, NameOf(t));
         }
 
         Unexpected();
-        return _nodes.Identifier(t.Start, t.Start, "");
+        return Id(t.Start, t.Start, "");
     }
 
     private ExportNamedDeclaration ParseExportList(int start)

@@ -591,6 +591,12 @@ internal static partial class Builtins
     /// <summary><c>Object.keys</c>, <c>values</c> and <c>entries</c> of a plain object: nothing can run or change while the list is made.</summary>
     private static JsValue PlainKeysArray(Realm r, JsObject o, string[] keys, int kind)
     {
+        // A list of names is the same for every object of the shape until its holder writes to it, which copies it.
+        if (kind <= 1 && o.Shape.SharedKeyValues(keys) is { } names)
+        {
+            return JsValue.FromObject(JsArray.FromConstants(r.ArrayPrototype, names));
+        }
+
         var res = new JsArray(r.ArrayPrototype, keys.Length);
         for (int i = 0; i < keys.Length; i++)
         {

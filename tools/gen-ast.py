@@ -122,6 +122,7 @@ for name, base, doc, fields in N:
             w('        HostData = null;')
         if name == 'FunctionNode':
             w('        Lazy = null;')
+            w('        SelfNameUnused = false;')
         w('    }\n')
     w(f'    /// <inheritdoc/>\n    public override NodeKind Kind => NodeKind.{name};')
     for t, f, d in fields:
@@ -130,6 +131,7 @@ for name, base, doc, fields in N:
         w('\n    /// <summary>' + HOSTDATA[name] + '</summary>\n    public object? HostData { get; internal set; }')
     if name == 'FunctionNode':
         w('\n    /// <summary>Set when the parser left the body out, to be parsed again at the first call.</summary>\n    internal LazyBody? Lazy { get; set; }')
+        w('\n    /// <summary>Set by the parser for a named function expression that never says its own name; false when nothing has looked.</summary>\n    internal bool SelfNameUnused { get; set; }')
     w('}\n')
 open(root, 'w').write('\n'.join(out))
 

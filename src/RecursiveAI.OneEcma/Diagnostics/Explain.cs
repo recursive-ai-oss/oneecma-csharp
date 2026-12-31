@@ -499,6 +499,12 @@ internal static partial class Explain
             }
         }
 
+        // A name that got no scope is still the closest thing to a misspelled recursive call.
+        if (frame.Unbound is { Code.UnboundSelfName: { } own } self && seen.Add(own))
+        {
+            list.Add((own, JsValue.FromObject(self)));
+        }
+
         foreach (KeyValuePair<string, Cell> kv in realm.GlobalLexicals)
         {
             if (IsUserName(kv.Key) && seen.Add(kv.Key) && !kv.Value.Value.IsTdz)

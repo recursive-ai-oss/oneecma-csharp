@@ -703,11 +703,11 @@ internal sealed partial class Parser
         if (IsIdentifierName(t))
         {
             Advance();
-            return _nodes.Identifier(t.Start, t.End, NameOf(t));
+            return Id(t.Start, t.End, NameOf(t));
         }
 
         Unexpected();
-        return _nodes.Identifier(t.Start, t.Start, "");
+        return Id(t.Start, t.Start, "");
     }
 
     private string NameOf(in Token t) => t.Text ?? _s.Substring(t.Start, t.End - t.Start);
@@ -1194,7 +1194,7 @@ internal sealed partial class Parser
             NoteArgumentsReference(t);
         }
 
-        return _nodes.Identifier(start, t.End, t.Text!);
+        return Id(start, t.End, t.Text!);
     }
 
     private void NoteArgumentsReference(in Token t)

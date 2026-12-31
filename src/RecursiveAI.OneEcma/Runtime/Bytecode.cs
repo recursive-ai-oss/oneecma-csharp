@@ -651,6 +651,9 @@ internal sealed partial class FunctionCode
     /// <summary>An arrow function that reads its creator's <c>this</c>, <c>super</c> or <c>new.target</c>, itself or through a nested arrow or direct eval.</summary>
     internal bool UsesOuterThis;
 
+    /// <summary>The name of a named function expression whose name got no scope, because the function never says it.</summary>
+    internal string? UnboundSelfName;
+
     /// <summary>Finished frames of this code, ready for the next call; see <see cref="Frame.Recycle"/>.</summary>
     internal Frame[]? FreeFrames;
     internal int FreeCount;
@@ -1251,7 +1254,7 @@ internal sealed partial class Frame : ThisContext
         int at = State == FrameState.Awaiting || State == FrameState.SuspendedYield ? Pc - 1 : Pc;
         JsValue receiver = Code.Kind == FunctionKind.Arrow ? CallReceiver : Code.Kind == FunctionKind.DerivedConstructor ? Context.This : This;
         StackFrameInfo info = InfoOf(Code, Func, Realm, receiver, at, async, IsConstruct);
-        return Agent.CurrentOrNull?.Trace is null ? info : info with { Locals = Diagnostics.Explain.LocalsOf(this), ScopeEnv = Env, ScopeRealm = Realm };
+        return Agent.CurrentOrNull?.Trace is null ? info : info with { Locals = Diagnostics.Explain.LocalsOf(this), ScopeEnv = Env, ScopeRealm = Realm, Unbound = Func?.Code.UnboundSelfName is null ? null : Func };
     }
 
     /// <summary>The same for any activation, with a frame or without.</summary>

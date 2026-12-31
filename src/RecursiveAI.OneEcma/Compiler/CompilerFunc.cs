@@ -16,6 +16,15 @@ internal sealed partial class Compiler
         _unboundFunctionName = false;
         if (fn.Id is not null && !fn.IsArrow && fn.Flavor == FunctionFlavor.Normal)
         {
+            // Nothing can see a binding that is never named, so the scope that would hold it is left out: one environment less for
+            // each evaluation. A report still offers the name from inside the function.
+            if (fn.SelfNameUnused && !unbound)
+            {
+                CompileClosure(fn);
+                _f.Funcs[^1].UnboundSelfName = fn.Id.Name;
+                return;
+            }
+
             // A named function expression sees its own name in an extra scope (15.2.5 InstantiateOrdinaryFunctionExpression).
             // CreateDynamicFunction (20.2.1.1.1) names its function without binding the name, so its scope holds an unnameable slot.
             string binding = unbound ? "" : fn.Id.Name;

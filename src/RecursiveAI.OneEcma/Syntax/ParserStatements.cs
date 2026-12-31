@@ -752,7 +752,7 @@ internal sealed partial class Parser
                     }
                     else
                     {
-                        e = _nodes.Identifier(asyncTok.Start, asyncTok.End, "async");
+                        e = Id(asyncTok.Start, asyncTok.End, "async");
                     }
                 }
                 else
@@ -909,7 +909,7 @@ internal sealed partial class Parser
         Token t = _tok;
         CheckIdentifierReference(t);
         Advance();
-        return _nodes.Identifier(t.Start, t.End, t.Text!);
+        return Id(t.Start, t.End, t.Text!);
     }
 
     private ReturnStatement ParseReturn()
@@ -1087,7 +1087,7 @@ internal sealed partial class Parser
         CheckIdentifierReference(t);
         Advance();
         Advance(); // ':'
-        var labelNode = _nodes.Identifier(t.Start, t.End, t.Text!);
+        var labelNode = Id(t.Start, t.End, t.Text!);
         foreach (LabelInfo l in _fn.Labels ?? [])
         {
             if (l.Name == t.Text)

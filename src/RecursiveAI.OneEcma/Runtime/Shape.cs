@@ -242,6 +242,31 @@ internal sealed class Shape
         }
     }
 
+    // More keys than this and the list is made for each caller: every shape on the way to a large object may be asked for its own.
+    private const int MaxSharedKeys = 32;
+
+    private JsValue[]? _keyValues;
+
+    /// <summary>
+    /// <see cref="PlainKeys"/> as values, one store for every array of them, so it must never be written; null when there are none or
+    /// too many to keep.
+    /// </summary>
+    internal JsValue[]? SharedKeyValues(string[] keys)
+    {
+        if (_keyValues is null && keys.Length is > 0 and <= MaxSharedKeys)
+        {
+            var values = new JsValue[keys.Length];
+            for (int i = 0; i < keys.Length; i++)
+            {
+                values[i] = JsValue.FromString(keys[i]);
+            }
+
+            _keyValues = values;
+        }
+
+        return _keyValues;
+    }
+
     private static bool StartsWithDigit(PropertyKey key) => key.Ref is string s && s.Length > 0 && s[0] is >= '0' and <= '9';
 
     /// <summary>

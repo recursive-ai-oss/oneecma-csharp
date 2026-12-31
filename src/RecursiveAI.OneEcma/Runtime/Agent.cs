@@ -188,6 +188,9 @@ public sealed record StackFrameInfo(string Function, SourceText Source, Span Spa
     /// <summary>The scope the frame was executing in, kept for the explainer of a traced replay.</summary>
     internal Env? ScopeEnv { get; init; }
 
+    /// <summary>The frame's function when it has a name that no scope binds, for the explainer to offer.</summary>
+    internal ScriptFunction? Unbound { get; init; }
+
     /// <summary>The realm of the frame.</summary>
     internal Realm? ScopeRealm { get; init; }
 
