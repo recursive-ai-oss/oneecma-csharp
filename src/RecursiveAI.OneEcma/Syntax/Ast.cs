@@ -596,6 +596,7 @@ public sealed class FunctionNode : Expression
         HostData = null;
         Lazy = null;
         SelfNameUnused = false;
+        Detached = false;
     }
 
     /// <inheritdoc/>
@@ -648,6 +649,9 @@ public sealed class FunctionNode : Expression
 
     /// <summary>Set by the parser for a named function expression that never says its own name; false when nothing has looked.</summary>
     internal bool SelfNameUnused { get; set; }
+
+    /// <summary>Set by the parser for a function expression called where it stands that names nothing of the function around it.</summary>
+    internal bool Detached { get; set; }
 }
 
 /// <summary>A class declaration or expression body.</summary>

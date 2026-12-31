@@ -48,7 +48,25 @@ internal sealed partial class Compiler
     {
         string name = _nameHint ?? fn.Id?.Name ?? "";
         _nameHint = null;
-        FunctionCode code = CompileFunctionBody(fn, name);
+        FunctionCode code;
+        if (fn.Detached)
+        {
+            // Compiled as if written outside the function around it, whose environment MakeClosure then passes by.
+            CScope? inside = _scope;
+            _scope = _f.OuterScope;
+            code = CompileFunctionBody(fn, name);
+            _scope = inside;
+            code.Detached = true;
+
+            // Its object can be told from no other: called at once, strict (no arguments.callee, never anyone's `caller`), and
+            // without a name of its own to say.
+            code.Unobservable = fn.IsStrict;
+        }
+        else
+        {
+            code = CompileFunctionBody(fn, name);
+        }
+
         _f.Funcs.Add(code);
         Emit(Op.MakeClosure, _f.Funcs.Count - 1);
     }
@@ -181,6 +199,7 @@ internal sealed partial class Compiler
         _scope = pending.Scope;
         var f = new FnState(_fnPool)
         {
+            OuterScope = pending.Scope,
             EnclosingKind = pending.EnclosingKind,
             Strict = code.Strict,
             IsAsync = code.IsAsync,

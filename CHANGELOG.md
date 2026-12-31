@@ -57,6 +57,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- **Less memory allocated by functions called where they stand.** A function expression that is called at once and names
+  nothing of the function around it keeps none of its variables alive, and in strict code is one object for all its calls;
+  compiled code also reuses the variables of a block it has left, as the interpreter does. Less is counted against
+  `EngineLimits.MaxAllocatedBytes`.
 - **Reading platform objects costs less when no log records the run:** attributes, and indexed and named properties.
 - Less allocation: a named function expression that never says its own name gets no environment to bind it, and `Object.keys` and
   `Object.getOwnPropertyNames` of plain objects of one shape read one list until it is written. Fewer bytes are charged against

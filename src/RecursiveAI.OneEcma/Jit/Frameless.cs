@@ -831,7 +831,7 @@ internal static partial class Vm
 
         internal static Env FreePushScope(Env env, FunctionCode fc, int scope) => Env.Obtain(env, fc.Scopes[scope]);
 
-        internal static Env FreePopScope(Env env) => env.Parent!;
+        internal static Env FreePopScope(Env env) => Env.Leave(env)!;
 
         internal static Env FreeCopyScope(Env env) => env.Copy();
 
@@ -857,7 +857,7 @@ internal static partial class Vm
         internal static JsValue FreeClosure(ScriptFunction fn, Env env, FunctionCode fc, int i, JsValue self, ref ThisContext? context)
         {
             FunctionCode code = fc.Functions[i];
-            ScriptFunction made = NewClosure(fn.Realm, env, code);
+            ScriptFunction made = NewClosure(fn.Realm, code.Detached ? fn.Env : env, code);
             if (code.UsesOuterThis)
             {
                 made.OuterThis = fc.Kind == FunctionKind.Arrow && fn.OuterThis is { } outer ? outer

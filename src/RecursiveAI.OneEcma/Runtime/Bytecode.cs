@@ -379,6 +379,19 @@ internal sealed class Env
         Slots = slots;
     }
 
+    /// <summary>A view of this environment's bindings with another parent, for a report: nothing is billed.</summary>
+    internal Env Over(Env? parent) => new(parent, this);
+
+    private Env(Env? parent, Env view)
+    {
+        Parent = parent;
+        Info = view.Info;
+        Slots = view.Slots;
+        _named = view._named;
+        Captured = true;
+        Charged = true;
+    }
+
     /// <summary>CreatePerIterationEnvironment (14.7.4.4): a copy with the same parent.</summary>
     internal Env Copy() => new(this, Info!, (JsValue[])Slots.Clone());
 }
@@ -653,6 +666,15 @@ internal sealed partial class FunctionCode
 
     /// <summary>The name of a named function expression whose name got no scope, because the function never says it.</summary>
     internal string? UnboundSelfName;
+
+    /// <summary>A closure of this code holds the environment its maker closed over, not the one it is made in.</summary>
+    internal bool Detached;
+
+    /// <summary>No script can reach a function object of this code, so one serves every call in the same environment and realm.</summary>
+    internal bool Unobservable;
+
+    /// <summary>The last closure of <see cref="Unobservable"/> code. Weak, so it keeps nothing alive.</summary>
+    internal WeakReference<ScriptFunction>? LastClosure;
 
     /// <summary>Finished frames of this code, ready for the next call; see <see cref="Frame.Recycle"/>.</summary>
     internal Frame[]? FreeFrames;
@@ -1254,7 +1276,37 @@ internal sealed partial class Frame : ThisContext
         int at = State == FrameState.Awaiting || State == FrameState.SuspendedYield ? Pc - 1 : Pc;
         JsValue receiver = Code.Kind == FunctionKind.Arrow ? CallReceiver : Code.Kind == FunctionKind.DerivedConstructor ? Context.This : This;
         StackFrameInfo info = InfoOf(Code, Func, Realm, receiver, at, async, IsConstruct);
-        return Agent.CurrentOrNull?.Trace is null ? info : info with { Locals = Diagnostics.Explain.LocalsOf(this), ScopeEnv = Env, ScopeRealm = Realm, Unbound = Func?.Code.UnboundSelfName is null ? null : Func };
+        if (Agent.CurrentOrNull?.Trace is null)
+        {
+            return info;
+        }
+
+        Env? visible = VisibleEnv();
+        return info with { Locals = Diagnostics.Explain.LocalsOf(this, visible), ScopeEnv = visible, ScopeRealm = Realm, Unbound = Func?.Code.UnboundSelfName is null ? null : Func };
+    }
+
+    // What a report shows as in scope. A detached closure does not hold the environments of the function that called it, so they are
+    // put back from the caller's frame, over copies of the callee's own that share their slots. Only a report pays for this.
+    private Env? VisibleEnv()
+    {
+        if (!Code.Detached || Func is null || Caller is not { Func: { } maker } caller || Array.IndexOf(caller.Code.Functions, Code) < 0 || !ReferenceEquals(maker.Env, Func.Env))
+        {
+            return Env;
+        }
+
+        var own = new Stack<Env>();
+        for (Env? e = Env; e is not null && !ReferenceEquals(e, Func.Env); e = e.Parent)
+        {
+            own.Push(e);
+        }
+
+        Env? visible = caller.Env;
+        while (own.TryPop(out Env? e))
+        {
+            visible = e.Over(visible);
+        }
+
+        return visible;
     }
 
     /// <summary>The same for any activation, with a frame or without.</summary>

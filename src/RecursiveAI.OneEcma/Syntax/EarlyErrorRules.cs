@@ -60,6 +60,9 @@ internal sealed class FnState
     /// <summary>How much of the function lies in bodies left out of it.</summary>
     internal int LeftOut;
 
+    /// <summary>Function expressions called where they stand in this function, each with the names it may look up outside itself.</summary>
+    internal List<(FunctionNode Callee, HashSet<string> Free)>? CalledInPlace;
+
     // Makes a discarded state over, as a new one would be.
     internal void Reset()
     {
@@ -68,6 +71,7 @@ internal sealed class FnState
         AllowSuperProperty = AllowSuperCall = AllowNewTarget = InClassFieldInit = InStaticBlock = false;
         UsesThis = UsesArguments = HasDirectEval = InParameters = false;
         Labels = null;
+        CalledInPlace = null;
         LoopDepth = BreakDepth = LeftOut = 0;
         YieldPos = AwaitPos = AwaitIdentPos = PoolMark = -1;
     }
