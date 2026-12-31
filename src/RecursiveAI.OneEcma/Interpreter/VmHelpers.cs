@@ -1468,13 +1468,13 @@ internal static partial class Vm
     {
         if (k.IsNumber)
         {
-            if (o.Ref is JsArray { Dense: { } dense } arr)
+            if (o.Ref is JsArray { IsDense: true } arr)
             {
                 double d = k.Num;
                 uint i = (uint)d;
                 if (i == d && i < (uint)arr.Count)
                 {
-                    JsValue v = dense[i];
+                    JsValue v = arr.Items[(int)i];
                     if (!v.IsHole)
                     {
                         return v;
@@ -1504,7 +1504,7 @@ internal static partial class Vm
             uint i = (uint)d;
             // A hole, or an index past the elements: a dense array keeps no index among its other properties, so with nothing
             // on the prototype chain to answer the read is undefined.
-            if (i == d && i != uint.MaxValue && arr.Dense is not null && ArrayAlgo.ChainIndexFree(arr))
+            if (i == d && i != uint.MaxValue && arr.IsDense && ArrayAlgo.ChainIndexFree(arr))
             {
                 return default;
             }
@@ -1693,22 +1693,22 @@ internal static partial class Vm
 
     internal static void SetElem(JsValue o, JsValue k, JsValue v, bool strict)
     {
-        if (o.Ref is JsArray arr && k.IsNumber && arr.Dense is not null && !arr.Guarded)
+        if (o.Ref is JsArray arr && k.IsNumber && arr.IsDense && !arr.Guarded)
         {
             double d = k.Num;
             uint i = (uint)d;
             if (i == d)
             {
-                if (i < (uint)arr.Count && !arr.Dense[i].IsHole)
+                if (i < (uint)arr.Count && !arr.Items[(int)i].IsHole)
                 {
-                    JsValue.Copy(ref arr.Dense[i], v);
+                    JsValue.Copy(ref arr.Writable[i], v);
                     return;
                 }
 
                 // A hole is a missing property like a new element: the prototype chain is asked first (10.1.9.2).
                 if (i < (uint)arr.Count && arr.Extensible && ArrayAlgo.ChainIndexFree(arr))
                 {
-                    JsValue.Copy(ref arr.Dense[i], v);
+                    JsValue.Copy(ref arr.Writable[i], v);
                     return;
                 }
 
@@ -1941,7 +1941,7 @@ internal static partial class Vm
         {
             // The array's own iterator, unchanged: the steps of 23.1.5.2.1 without the iterator and its result objects. Nothing runs between
             // steps except a getter on a hole, so the length is read again each time just as the iterator reads it.
-            if (source.Dense is not null && source.Count == source.Length)
+            if (source.IsDense && source.Count == source.Length)
             {
                 ArrayAlgo.Reserve(target, (long)target.Count + source.Count);
             }
@@ -1964,16 +1964,19 @@ internal static partial class Vm
         }
     }
 
+    private static JsArray ConstantArray(Realm realm, FunctionCode code, int table) =>
+        JsArray.FromConstants(realm.ArrayPrototype, (JsValue[])code.Tables[table]);
+
     private static void ArrayPushHole(JsArray arr)
     {
-        if (arr.Dense is not null && arr.Count == arr.Length)
+        if (arr.IsDense && arr.Count == arr.Length)
         {
-            if (arr.Count == arr.Dense.Length)
+            if (arr.Count == arr.Items.Length)
             {
                 arr.GrowDense(Math.Max(4L, arr.Count * 2L));
             }
 
-            arr.Dense[arr.Count++] = JsValue.Hole;
+            arr.Writable[arr.Count++] = JsValue.Hole;
             arr.Length++;
         }
         else
@@ -1986,7 +1989,7 @@ internal static partial class Vm
     {
         var rest = new JsObject(r.ObjectPrototype);
         List<PropertyKey> excluded = KeyLists.Rent();
-        foreach (JsValue kv in keys.Dense!.AsSpan(0, keys.Count))
+        foreach (JsValue kv in keys.Items[..keys.Count])
         {
             excluded.Add(Ops.ToPropertyKey(kv));
         }
@@ -2386,7 +2389,7 @@ internal static partial class Vm
         var r = new JsValue[a.Count];
         for (int i = 0; i < r.Length; i++)
         {
-            JsValue v = a.Dense![i];
+            JsValue v = a.Items[i];
             r[i] = v.IsHole ? default : v;
         }
 

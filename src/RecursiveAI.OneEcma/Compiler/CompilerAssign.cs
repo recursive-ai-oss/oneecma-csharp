@@ -762,11 +762,13 @@ internal sealed partial class Compiler
     private void PatternSource(Node pattern, Node source, bool unused)
     {
         int at = _f.Ops.Count;
+        bool pooled = _fast && unused && pattern is ArrayPattern && source is ArrayLiteral { Elements.Count: > 0 and <= LiteralSources.MaxLength } literal
+            && IsDense(literal);
+        _pooledLiteral = pooled;
         Expr(source);
-        if (_fast && unused && pattern is ArrayPattern && source is ArrayLiteral { Elements.Count: > 0 and <= LiteralSources.MaxLength } literal
-            && _f.Ops[at].Op == Op.NewArray && IsDense(literal))
+        if (pooled && _f.Ops[at].Op == Op.NewArray)
         {
-            _f.Ops[at] = new Instr { Op = Op.NewArrayLit, A = literal.Elements.Count };
+            _f.Ops[at] = new Instr { Op = Op.NewArrayLit, A = ((ArrayLiteral)source).Elements.Count };
             _literalSource = true;
         }
     }

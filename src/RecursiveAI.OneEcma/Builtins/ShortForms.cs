@@ -171,7 +171,7 @@ internal static partial class Builtins
                     items[i] = JsValue.FromString(keys[i]);
                 }
 
-                res.Dense = items;
+                res.Adopt(items);
                 res.Count = items.Length;
                 res.Length = (uint)items.Length;
             }
@@ -457,12 +457,12 @@ internal static partial class Builtins
         private static bool Search(Agent ag, JsValue self, JsValue target, bool includes, out int at)
         {
             at = -1;
-            if (self.Ref is not JsArray { Dense: { } items } a || a.Count != a.Length || a.Count > Agent.LongTextChars)
+            if (self.Ref is not JsArray { IsDense: true } a || a.Count != a.Length || a.Count > Agent.LongTextChars)
             {
                 return false;
             }
 
-            ReadOnlySpan<JsValue> list = items.AsSpan(0, a.Count);
+            ReadOnlySpan<JsValue> list = a.Items[..a.Count];
             int read = 0;
             foreach (ref readonly JsValue e in list)
             {
@@ -500,13 +500,13 @@ internal static partial class Builtins
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static JsValue ArrayPush(NativeFunction fn, Agent ag, JsValue self, JsValue a0)
         {
-            if (self.Ref is not JsArray { Guarded: false, Dense: { } items, Extensible: true, LengthWritable: true } a || a.Count != a.Length || !IndexFreeChain(a))
+            if (self.Ref is not JsArray { Guarded: false, IsDense: true, Extensible: true, LengthWritable: true } a || a.Count != a.Length || !IndexFreeChain(a))
             {
                 return No1(fn, ag, self, a0);
             }
 
             int count = a.Count;
-            if (count == items.Length)
+            if (count == a.Items.Length)
             {
                 long capacity = Math.Max(4L, count * 2L);
                 if (capacity > 1 << 16 || !ag.TryAlloc(capacity * JsArray.ElementBytes))
@@ -514,11 +514,12 @@ internal static partial class Builtins
                     return No1(fn, ag, self, a0);
                 }
 
-                Array.Resize(ref items, (int)capacity);
-                a.Dense = items;
+                var grown = new JsValue[capacity];
+                a.Items.CopyTo(grown);
+                a.Adopt(grown);
             }
 
-            items[count] = a0;
+            a.Writable[count] = a0;
             a.Count = count + 1;
             a.Length = (uint)(count + 1);
             return JsValue.FromNumber(count + 1);
@@ -535,7 +536,7 @@ internal static partial class Builtins
                     return true;
                 }
 
-                if (p is JsArray { Dense: null } or JsArray { Count: > 0 } || (p is not JsArray && p.GetType() != typeof(JsObject) && p is not ObjectPrototypeObject) || p.Shape.DigitKeys > 0)
+                if (p is JsArray { IsDense: false } or JsArray { Count: > 0 } || (p is not JsArray && p.GetType() != typeof(JsObject) && p is not ObjectPrototypeObject) || p.Shape.DigitKeys > 0)
                 {
                     return false;
                 }
