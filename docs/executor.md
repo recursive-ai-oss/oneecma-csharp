@@ -497,6 +497,13 @@ In fast mode, a function that has been called, or has looped, often enough (10,0
 (`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
 where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
 
+- **The compile threshold.** An application can change the 10,000, to weigh compiling code that may not run much longer against
+  interpreting it, with the `AppContext` value `RecursiveAI.OneEcma.CompileThreshold`: a whole number from 100 to 1,000,000, read
+  when an engine is made. Anything else means 10,000. In `runtimeconfig.json`:
+  `"configProperties": { "RecursiveAI.OneEcma.CompileThreshold": 3000 }`. The count after which further forms are made (below)
+  is a multiple of this threshold, so it moves with it. It changes no result and no limit, and does nothing where the compiled
+  tier is off.
+
 - **Compiled code is taken up early.** A function that has run 16 times looks whether the same bytecode has been compiled already,
   by another engine or an earlier evaluation in the same one, and then uses that at once: a script loaded again does not run its first
   10,000 calls of every hot function interpreted. Where the compiled form guesses at built-ins, the function that takes it up has

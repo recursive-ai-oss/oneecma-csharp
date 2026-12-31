@@ -12,6 +12,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **An application can choose the compile threshold,** with the `AppContext` value `RecursiveAI.OneEcma.CompileThreshold`
+  (100 to 1,000,000 calls or loop turns; default 10,000, as before).
 - **An application can choose how early compiled code gets its calls without a frame,** with the `AppContext` value
   `RecursiveAI.OneEcma.FurtherFormsFactor` (1 to 100 times the compile threshold; default 3, as before).
 - **A host that owns the job queue can see which function a job calls.** `HostJob.Callback` is the `then` of a job that follows a

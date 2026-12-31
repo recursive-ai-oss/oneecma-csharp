@@ -146,6 +146,34 @@ public sealed partial class ScriptEngine
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
     internal static int DefaultCompileThreshold = 10_000;
 
+    /// <summary>
+    /// The <see cref="AppContext"/> value with which an application replaces <see cref="DefaultCompileThreshold"/>, for measuring the trade
+    /// on its own pages: a whole number from <see cref="MinCompileThresholdSetting"/> to <see cref="MaxCompileThresholdSetting"/>, set in
+    /// the runtime configuration or by <see cref="AppContext.SetData"/>. Read when an engine is made.
+    /// </summary>
+    internal const string CompileThresholdSetting = "RecursiveAI.OneEcma.CompileThreshold";
+
+    internal const int MinCompileThresholdSetting = 100;
+
+    internal const int MaxCompileThresholdSetting = 1_000_000;
+
+    /// <summary>The threshold a value of <see cref="CompileThresholdSetting"/> asks for; <see cref="DefaultCompileThreshold"/> when absent or not valid.</summary>
+    internal static int CompileThresholdFrom(object? setting) =>
+        WholeNumber(setting, MinCompileThresholdSetting, MaxCompileThresholdSetting) ?? DefaultCompileThreshold;
+
+    /// <summary>The number an <see cref="AppContext"/> value holds, if it is a whole number in the range.</summary>
+    private static int? WholeNumber(object? setting, int min, int max)
+    {
+        // The runtime configuration hands values over as strings, SetData as whatever it was given.
+        int? number = setting switch
+        {
+            int value => value,
+            string text when int.TryParse(text, NumberStyles.None, NumberFormatInfo.InvariantInfo, out int parsed) => parsed,
+            _ => null,
+        };
+        return number >= min && number <= max ? number : null;
+    }
+
     /// <summary>The count after which compiled code gets its further forms, for engines that do not set one; 0: <see cref="HotFactor"/>, or what <see cref="HotFactorSetting"/> says, times their compile threshold.</summary>
     internal static int DefaultHotThreshold;
 
@@ -166,17 +194,7 @@ public sealed partial class ScriptEngine
     internal const int MaxHotFactor = 100;
 
     /// <summary>The factor a value of <see cref="HotFactorSetting"/> asks for; <see cref="HotFactor"/> when absent or not valid.</summary>
-    internal static int HotFactorFrom(object? setting)
-    {
-        // The runtime configuration hands values over as strings, SetData as whatever it was given.
-        int factor = setting switch
-        {
-            int number => number,
-            string text when int.TryParse(text, NumberStyles.None, NumberFormatInfo.InvariantInfo, out int parsed) => parsed,
-            _ => 0,
-        };
-        return factor is >= 1 and <= MaxHotFactor ? factor : HotFactor;
-    }
+    internal static int HotFactorFrom(object? setting) => WholeNumber(setting, 1, MaxHotFactor) ?? HotFactor;
 
     /// <summary><see cref="ScriptEngineOptions.DeoptEvery"/> for engines that do not set it; 0: no way out is forced. Set by test tools.</summary>
     internal static int DefaultDeoptEvery;
@@ -265,7 +283,8 @@ public sealed partial class ScriptEngine
             _agent.FastMode = (options?.Mode ?? ExecutionMode.Fast) == ExecutionMode.Fast;
             if (_agent.FastMode && (options?.CompileHotCode ?? true) && System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             {
-                _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold : DefaultCompileThreshold;
+                _agent.CompileThreshold = options?.CompileThreshold is > 0 and int threshold ? threshold
+                    : CompileThresholdFrom(AppContext.GetData(CompileThresholdSetting));
                 _agent.CompileInBackground = DefaultCompileInBackground && options?.CompileThreshold is not > 0;
                 _agent.Opt = RecursiveAI.OneEcma.Jit.Opt.OptSettings.ForNewEngine();
                 _agent.HotThreshold = options?.HotThreshold is > 0 and int hot ? hot
