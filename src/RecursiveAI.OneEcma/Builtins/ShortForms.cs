@@ -162,6 +162,11 @@ internal static partial class Builtins
                 return No1(fn, ag, self, a0);
             }
 
+            if (o.Shape.SharedKeyValues(keys) is { } names)
+            {
+                return JsValue.FromObject(JsArray.OverShared(fn.Realm.ArrayPrototype, names));
+            }
+
             var res = new JsArray(fn.Realm.ArrayPrototype);
             if (keys.Length > 0)
             {

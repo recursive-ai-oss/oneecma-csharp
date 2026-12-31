@@ -32,6 +32,9 @@ internal sealed class LazyBodies : Dictionary<int, LazyBody>
 {
     internal string?[]? Names { get; set; }
 
+    /// <summary>Where the function expressions start that never say their own name; written by the first parse only, like the table.</summary>
+    internal HashSet<int>? UnusedSelfNames { get; set; }
+
     // The tables of prepared sources, so that their bodies parsed again can be let go. A table is listed when it is made and
     // held weakly, so that it goes with its source and the functions made from it. The list is changed only under the gate and
     // read without it: an entry that is taken out keeps its link to the rest, so a reader on it goes on. Nothing here has an
@@ -195,7 +198,7 @@ internal sealed partial class Parser
     {
         if (_lazyBodies is null)
         {
-            _lazyBodies = new LazyBodies { Names = _lex.Names };
+            _lazyBodies = new LazyBodies { Names = _lex.Names, UnusedSelfNames = _unusedSelfNames };
             if (_opt.KeepReparsedBodies)
             {
                 LazyBodies.List(_lazyBodies);
@@ -218,7 +221,7 @@ internal sealed partial class Parser
         var body = new BlockStatement(node.Body.Start, node.Body.End, [], null);
         return new FunctionNode(
             node.Start, node.End, node.Id, node.Params, body, node.IsAsync, node.IsGenerator, node.IsArrow, node.Flavor, node.IsStrict,
-            node.HasSimpleParameterList, scope, node.UsesArguments, node.UsesThis, node.HasDirectEval) { Lazy = node.Lazy };
+            node.HasSimpleParameterList, scope, node.UsesArguments, node.UsesThis, node.HasDirectEval) { Lazy = node.Lazy, SelfNameUnused = node.SelfNameUnused };
     }
 
     /// <summary>

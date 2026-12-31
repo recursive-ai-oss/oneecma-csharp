@@ -595,6 +595,7 @@ public sealed class FunctionNode : Expression
         HasDirectEval = @hasDirectEval;
         HostData = null;
         Lazy = null;
+        SelfNameUnused = false;
     }
 
     /// <inheritdoc/>
@@ -644,6 +645,9 @@ public sealed class FunctionNode : Expression
 
     /// <summary>Set when the parser left the body out, to be parsed again at the first call.</summary>
     internal LazyBody? Lazy { get; set; }
+
+    /// <summary>Set by the parser for a named function expression that never says its own name; false when nothing has looked.</summary>
+    internal bool SelfNameUnused { get; set; }
 }
 
 /// <summary>A class declaration or expression body.</summary>

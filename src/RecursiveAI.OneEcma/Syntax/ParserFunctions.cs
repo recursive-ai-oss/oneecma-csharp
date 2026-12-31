@@ -227,7 +227,7 @@ internal sealed partial class Parser
 
         EndCoverAsExpression(snap);
         CheckExpressionErrors(inner);
-        var callee = _nodes.Identifier(asyncTok.Start, asyncTok.End, "async");
+        var callee = Id(asyncTok.Start, asyncTok.End, "async");
         if (callee.Name == "async")
         {
             // `async(...)` is an ordinary call of a function named async.
@@ -242,7 +242,7 @@ internal sealed partial class Parser
         Token t = _tok;
         CoverSnapshot snap = BeginCover();
         Advance();
-        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
+        var id = Id(t.Start, t.End, t.Text!);
         // `x => ...`: the identifier is checked as a binding name below.
         CheckBindingIdentifier(t);
         return ParseArrowFromCover(start, [id], isAsync: false, snap, trailingComma: false, spreadNotLast: -1);
@@ -254,7 +254,7 @@ internal sealed partial class Parser
         Token t = _tok;
         CoverSnapshot snap = BeginCover();
         Advance();
-        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
+        var id = Id(t.Start, t.End, t.Text!);
         if (!Is(TokenType.Arrow))
         {
             Unexpected();
@@ -455,7 +455,7 @@ internal sealed partial class Parser
         {
             CheckBindingIdentifier(nameTok);
             Advance();
-            id = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+            id = Id(nameTok.Start, nameTok.End, nameTok.Text!);
         }
         else if (!allowAnonymous)
         {
@@ -483,10 +483,18 @@ internal sealed partial class Parser
             CheckFunctionExpressionName(nameTok, isGen, isAsync);
 
             Advance();
-            id = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+            id = Id(nameTok.Start, nameTok.End, nameTok.Text!);
         }
 
-        return ParseFunctionRest(start, id, isAsync, isGen, FunctionFlavor.Normal, isExpression: true);
+        if (id is null)
+        {
+            return ParseFunctionRest(start, id, isAsync, isGen, FunctionFlavor.Normal, isExpression: true);
+        }
+
+        int mark = TrackSelfName(id.Name);
+        FunctionNode made = ParseFunctionRest(start, id, isAsync, isGen, FunctionFlavor.Normal, isExpression: true);
+        made.SelfNameUnused = SelfNameUnused(start, made, mark);
+        return made;
     }
 
     // 15.2.1: the name of a function expression is bound inside the function, so the function's own
@@ -791,7 +799,7 @@ internal sealed partial class Parser
         if (t.Type != TokenType.Identifier)
         {
             Unexpected();
-            return _nodes.Identifier(t.Start, t.Start, "");
+            return Id(t.Start, t.Start, "");
         }
 
         CheckBindingIdentifier(t);
@@ -801,7 +809,7 @@ internal sealed partial class Parser
         }
 
         Advance();
-        var id = _nodes.Identifier(t.Start, t.End, t.Text!);
+        var id = Id(t.Start, t.End, t.Text!);
         DeclareBinding(id, kind);
         return id;
     }
@@ -923,7 +931,7 @@ internal sealed partial class Parser
                         Report("unexpected-token", UnexpectedMessage(keyTok), keyTok.Start, keyTok.End);
                     }
 
-                    value = _nodes.Identifier(key.Start, key.End, "");
+                    value = Id(key.Start, key.End, "");
                 }
                 else
                 {
@@ -933,7 +941,7 @@ internal sealed partial class Parser
                         Report("let-binding", Messages.LetLexicallyBound, keyTok.Start, keyTok.End);
                     }
 
-                    var id = _nodes.Identifier(keyTok.Start, keyTok.End, keyTok.Text!);
+                    var id = Id(keyTok.Start, keyTok.End, keyTok.Text!);
                     DeclareBinding(id, kind);
                     value = id;
                     if (Is(TokenType.Assign))
@@ -1152,11 +1160,11 @@ internal sealed partial class Parser
                 if (IsIdentifierName(t))
                 {
                     Advance();
-                    return _nodes.Identifier(t.Start, t.End, NameOf(t));
+                    return Id(t.Start, t.End, NameOf(t));
                 }
 
                 Unexpected();
-                return _nodes.Identifier(t.Start, t.Start, "");
+                return Id(t.Start, t.Start, "");
         }
     }
 
@@ -1297,11 +1305,11 @@ internal sealed partial class Parser
                 Report("unexpected-token", computed ? "Unexpected token '}'" : UnexpectedMessage(_tok), _tok.Start, _tok.End);
             }
 
-            return _nodes.Property(start, _prevEnd, PropertyKind.Init, key, computed, _nodes.Identifier(key.Start, key.End, ""), true);
+            return _nodes.Property(start, _prevEnd, PropertyKind.Init, key, computed, Id(key.Start, key.End, ""), true);
         }
 
         CheckIdentifierReference(keyTok);
-        var id = _nodes.Identifier(keyTok.Start, keyTok.End, keyTok.Text!);
+        var id = Id(keyTok.Start, keyTok.End, keyTok.Text!);
         if (keyTok.Text == "arguments")
         {
             NoteArgumentsReference(keyTok);
@@ -1355,7 +1363,7 @@ internal sealed partial class Parser
             }
 
             Advance();
-            id = _nodes.Identifier(nameTok.Start, nameTok.End, nameTok.Text!);
+            id = Id(nameTok.Start, nameTok.End, nameTok.Text!);
             if (declaration)
             {
                 DeclareLexical(id.Name, BindingKind.Class, id.Span);
