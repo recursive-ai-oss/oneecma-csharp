@@ -258,6 +258,13 @@ internal static class OptFuzz
             int warm = rng.Next(3, 30);
             Line("function drive(n) { for (var i = 0; i < n; i++) { try { log.push(show(top(objs[i % objs.length], i))); } catch (e) { log.push('!' + (e && e.message) + (e && e.stack)); } } }");
             Line("drive(" + warm + ");");
+
+            // Arrows with handlers that read `this` where a derived constructor may not have set it yet.
+            if (_fancy && rng.Next(3) == 0)
+            {
+                Line("class D extends C { constructor(i, early) { var f = (o) => { try { return typeof this + o.x + this.y; } catch (e) { return '!' + e.stack; } finally { tick++; } }; var g = (k) => { try { switch (k) { case this: return 's'; default: return 'o'; } } catch (e) { return '!' + e.message; } }; var first = ''; if (early) first = f(objs[i % objs.length]) + g(i); super(i); this.r = first + f(this) + g(this); } }");
+                Line("for (var i = 0; i < " + rng.Next(10, 60) + "; i++) { try { log.push(new D(i, i % " + rng.Next(2, 40) + " === 0).r); } catch (e) { log.push('!' + e.message + e.stack); } }");
+            }
             if (rng.Next(2) == 0)
             {
                 Line("try { brk(); } catch (e) { log.push('brk ' + e.message); }");
