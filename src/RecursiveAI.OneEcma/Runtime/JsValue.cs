@@ -275,6 +275,8 @@ public partial struct JsValue : IEquatable<JsValue>
     {
         null => IsNumber ? Num.GetHashCode() : IsUndefined ? 0 : (int)_bits,
         string s => s.GetHashCode(StringComparison.Ordinal),
+        // Equal strings are equal values however they are held, so the characters are hashed.
+        Rope r => r.Flatten().GetHashCode(StringComparison.Ordinal),
         _ => Ref.GetHashCode(),
     };
 
@@ -341,6 +343,13 @@ internal class Rope
 
     internal int Length { get; }
 
+    /// <summary>The left side; for a <see cref="SliceRope"/> that has no flat string yet, its source.</summary>
+    private protected object Left => _left;
+
+    // A part that slicing a string made (SliceRope.BaseLength). Its characters are not billed, as the copy slicing otherwise makes is
+    // not, so what is billed does not depend on whether or when something has made that copy (a host that reads a value does).
+    private bool IsSharedPart => this is SliceRope { BaseLength: > 0 };
+
     /// <summary>The characters when they are in one string already, else null: <see cref="Flatten"/> would charge.</summary>
     internal string? Flat => _flat;
 
@@ -393,6 +402,12 @@ internal class Rope
             return _flat[index];
         }
 
+        // A shared part of a string is read where it lies: no copy, and nothing to charge for one.
+        if (IsSharedPart)
+        {
+            return ((string)_left).AsSpan(((SliceRope)this).Start, Length)[index];
+        }
+
         if (Length < ShortestWalked || _reads == MostReads || Agent.CurrentOrNull is not { Diagnosing: false } agent)
         {
             return Flatten()[index];
@@ -436,7 +451,7 @@ internal class Rope
     /// </summary>
     internal void Bill()
     {
-        if (_flat is null && !_charged && Agent.CurrentOrNull is { Diagnosing: false } agent)
+        if (_flat is null && !_charged && !IsSharedPart && Agent.CurrentOrNull is { Diagnosing: false } agent)
         {
             agent.Alloc((long)Length * 2);
             _charged = true;
@@ -454,7 +469,7 @@ internal class Rope
         // While diagnostics run, flattening is free and leaves no trace: the script is charged for its own flattening exactly once, when
         // it happens, so a traced replay spends the same as the recorded run.
         bool quiet = Agent.CurrentOrNull is { Diagnosing: true };
-        if (!quiet && !_charged)
+        if (!quiet && !_charged && !IsSharedPart)
         {
             Agent.CurrentOrNull?.Alloc((long)Length * 2);
         }
@@ -508,16 +523,36 @@ internal class Rope
 }
 
 /// <summary>
-/// Part of a longer string whose characters are copied only when something needs them. The copy is charged like any rope's flat string:
-/// one source can give any number of slices, so its own charge does not cover them. A slice keeps the whole source alive until the copy
-/// is made, so it is for a source that was charged in full already. It is never shorter than a concatenation's rope
-/// (<see cref="Shortest"/>), so <see cref="Ops.Concat(Agent, JsValue, JsValue)"/> meets no rope below that length.
+/// Part of a longer string whose characters are copied only when something needs them. It keeps the whole source alive until then.
+/// It is never shorter than a concatenation's rope (<see cref="Shortest"/>), so <see cref="Ops.Concat(Agent, JsValue, JsValue)"/>
+/// meets no rope below that length.
+/// <para>
+/// Two kinds, told apart by <see cref="BaseLength"/>. A primitive's source text (0) has a source that was charged in full, and its copy
+/// is charged like any rope's flat string: one source can give any number of these. A long part that <c>slice</c> and its relatives
+/// make (positive) is charged for its node only, and only shared when it is at least half of <see cref="BaseLength"/>, so what it keeps
+/// alive is at most twice its own size.
+/// </para>
 /// </summary>
-internal sealed class SliceRope(string source, int start, int length) : Rope(source, length)
+internal sealed class SliceRope(string source, int start, int length, int baseLength = 0) : Rope(source, length)
 {
     internal const int Shortest = 24;
 
+    /// <summary>The shortest part worth sharing: below this a copy costs little.</summary>
+    internal const int ShortestShared = 1024;
+
+    /// <summary>What a shared part is charged: the size of the node.</summary>
+    internal const int SharedBytes = 64;
+
     internal int Start { get; } = start;
+
+    /// <summary>
+    /// For a shared part, a length no smaller than its source's, else 0. It is handed on to parts of this part, so that what is shared, and
+    /// so what is billed, is the same whether or not this one has been copied out meanwhile.
+    /// </summary>
+    internal int BaseLength { get; } = baseLength;
+
+    /// <summary>The string that holds the characters now, and where in it they begin.</summary>
+    internal (string Source, int Start) Where => Flat is { } flat ? (flat, 0) : ((string)Left, Start);
 }
 
 /// <summary>A property key: a string or a symbol (ECMA-262 6.1.7).</summary>
