@@ -75,6 +75,25 @@ public class PrototypeChainCacheTests
     public void AbsentPropertiesThatAppearAreSeen(string body, string expected) =>
         Assert.Equal(expected, Eval(Prelude.Replace("var A = { k: 'A' };", "var A = {};", StringComparison.Ordinal) + body));
 
+    // A site that meets more shapes than it records keeps a few walks that found nothing, and records a few more once those stop applying.
+    [Theory]
+    [InlineData("A.k = 'seen';", "seen")]
+    [InlineData("B.k = 'seen';", "seen")]
+    [InlineData("Object.prototype.k = 'seen';", "seen")]
+    [InlineData("Object.defineProperty(C, 'k', { get() { return 'seen'; }, configurable: true });", "seen")]
+    [InlineData("Object.setPrototypeOf(B, { k: 'seen' });", "seen")]
+    [InlineData("Object.setPrototypeOf(B, new Proxy({}, { get() { return 'seen'; } }));", "seen")]
+    public void ASiteThatHasUsedUpItsWalksSeesChanges(string change, string expected)
+    {
+        // Forty receiver shapes over the same prototypes, read through one site; then each round changes a prototype's shape.
+        const string source =
+            "var A = {}; var B = Object.create(A); var C = Object.create(B); function read(o) { return o.k; }\n" +
+            "var all = []; for (var i = 0; i < 40; i++) { var o = Object.create(C); o['p' + i] = i; all.push(o); }\n" +
+            "var bad = 0; function sweep(want) { for (var j = 0; j < 3; j++) for (var i = 0; i < 40; i++) if (String(read(all[i])) !== want) bad++; }\n" +
+            "for (var round = 0; round < 40; round++) { sweep('undefined'); A['x' + round] = 1; Object.prototype['y' + round] = 1; } sweep('undefined');\n";
+        Assert.Equal("0", Eval(source + change + " sweep('" + expected + "'); String(bad)"));
+    }
+
     // Built-in prototypes keep deferred method slots until the key is first found.
     [Fact]
     public void ABuiltInPrototypeChangeIsSeenByTheCachedSite()

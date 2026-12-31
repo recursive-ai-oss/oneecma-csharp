@@ -893,8 +893,25 @@ internal static partial class Vm
     /// <summary>Prototype walks a site may record before it settles on the general path.</summary>
     private const int MaxChainFills = 16;
 
+    /// <summary>Further walks a site that has used up <see cref="MaxChainFills"/> may record when none it holds applies.</summary>
+    private const int MaxRerecords = 16;
+
     /// <summary>Receiver shapes one site keeps prototype walks for.</summary>
     private const int MaxChainHits = 4;
+
+    /// <summary>Whether a walk the site recorded shows that no prototype of a receiver of <paramref name="shape"/> has the key, which the receiver lacks itself.</summary>
+    private static bool IsAbsentPast(PropCache c, Shape shape, string name)
+    {
+        for (ChainHit? past = c.Chain; past is not null; past = past.Older)
+        {
+            if (!past.Found && past.ValidPast(shape, name, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Remembers an accessor the receiver has itself, from the second time a site needs it, as for a prototype walk.</summary>
     private static void RememberOwnAccessor(PropCache c, Shape receiver, int slot)
@@ -951,12 +968,18 @@ internal static partial class Vm
                 }
             }
 
-            return null;
-        }
+            // None holds here. A prototype changes shape while a page loads (a built-in one does once enough of its methods have
+            // been used), which leaves every earlier walk past it stale for good, so a site may record a few more.
+            if (c.Rerecords >= MaxRerecords)
+            {
+                return null;
+            }
 
-        // Most sites on a loading page run once: the walk is recorded from the second time a site needs it.
-        if (c.ChainFills++ == 0)
+            c.Rerecords++;
+        }
+        else if (c.ChainFills++ == 0)
         {
+            // Most sites on a loading page run once: the walk is recorded from the second time a site needs it.
             return null;
         }
 
@@ -1148,6 +1171,14 @@ internal static partial class Vm
             {
                 // A dictionary receiver grows without changing identity, so only an ordinary one can use the one-step form.
                 shape = obj.Shape;
+
+                // A site that has used up its walks mostly reads names that are nowhere (props.key, props.ref) from objects of many
+                // shapes: a recorded walk that found nothing past these prototypes answers before the first of them is asked.
+                if (c.ChainFills >= MaxChainFills && IsAbsentPast(c, shape, name))
+                {
+                    return default;
+                }
+
                 // A "length" found on a prototype would answer for an array of the same shape, so only a checked walk may remember it.
                 if (name != "length" && !shape.IsDictionary && shape.Proto is { OverridesGet: false } p && p.Shape.Lookup(key, out PropFlags pf) is var ps && ps >= 0 && (pf & PropFlags.Accessor) == 0)
                 {
