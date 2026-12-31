@@ -1289,7 +1289,7 @@ internal sealed partial class Frame : ThisContext
     // put back from the caller's frame, over copies of the callee's own that share their slots. Only a report pays for this.
     private Env? VisibleEnv()
     {
-        if (!Code.Detached || Func is null || Caller is not { Func: { } maker } caller || !ReferenceEquals(maker.Env, Func.Env))
+        if (!Code.Detached || Func is null || Caller is not { Func: { } maker } caller || Array.IndexOf(caller.Code.Functions, Code) < 0 || !ReferenceEquals(maker.Env, Func.Env))
         {
             return Env;
         }
