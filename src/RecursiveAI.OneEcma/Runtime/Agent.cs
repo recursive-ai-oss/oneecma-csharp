@@ -446,6 +446,9 @@ internal sealed partial class Agent
 
     internal bool CurrentNativeNew;
 
+    /// <summary>The getter a read of the interpreter loop is about to run as a frame: set by the read and taken by its caller at once.</summary>
+    internal ScriptFunction? Entering;
+
     /// <summary>When set, new realms get the test-harness globals (<c>print</c>, <c>$262</c>).</summary>
     internal bool InstallTest262Host;
 

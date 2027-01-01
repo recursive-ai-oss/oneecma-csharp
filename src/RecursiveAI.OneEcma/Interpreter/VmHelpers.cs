@@ -1040,9 +1040,9 @@ internal static partial class Vm
     /// </summary>
     private static bool LookupsSettle(JsObject o) => o.Shape.Pending is MethodTable;
 
-    private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsObject? holder, JsValue receiver, bool inLoop, out ScriptFunction? enter)
+    private static JsValue ReadChainHit<TRead>(Agent ag, ChainHit hit, JsObject? holder, JsValue receiver)
+        where TRead : struct, IGetterCall
     {
-        enter = null;
         if (holder is null)
         {
             if (!hit.Own)
@@ -1077,13 +1077,36 @@ internal static partial class Vm
             }
         }
 
-        if (inLoop && getter is ScriptFunction script && RunsInLoop(ag, script))
-        {
-            enter = script;
-            return default;
-        }
+        return getter is not null ? TRead.Call(ag, getter, receiver) : holder.ReadWithoutGetter(hit.Slot, pair, receiver);
+    }
 
-        return getter is not null ? getter.Call(receiver, default) : holder.ReadWithoutGetter(hit.Slot, pair, receiver);
+    /// <summary>
+    /// What a property read does with the getter it finds through a cached walk of the prototypes. A type argument and not a
+    /// parameter, so that the reads of compiled code, which always call it, carry nothing for the loop's sake.
+    /// </summary>
+    private interface IGetterCall
+    {
+        static abstract JsValue Call(Agent ag, JsObject getter, JsValue receiver);
+    }
+
+    private struct CallsGetter : IGetterCall
+    {
+        public static JsValue Call(Agent ag, JsObject getter, JsValue receiver) => getter.Call(receiver, default);
+    }
+
+    /// <summary>A getter the loop can run is handed back in <see cref="Agent.Entering"/> and not called.</summary>
+    private struct EntersGetter : IGetterCall
+    {
+        public static JsValue Call(Agent ag, JsObject getter, JsValue receiver)
+        {
+            if (getter is ScriptFunction script && RunsInLoop(ag, script))
+            {
+                ag.Entering = script;
+                return default;
+            }
+
+            return getter.Call(receiver, default);
+        }
     }
 
     /// <summary>
@@ -1128,8 +1151,15 @@ internal static partial class Vm
             }
         }
 
-        value = GetPropSlow(ag, obj, receiver, name, c, true, out ScriptFunction? getter);
-        return getter is null ? null : EnterAccessor(ag, caller, getter, receiver, default);
+        value = GetPropSlow<EntersGetter>(ag, obj, receiver, name, c);
+        if (ag.Entering is not { } getter)
+        {
+            return null;
+        }
+
+        // Set as the read's last act, so nothing has run since.
+        ag.Entering = null;
+        return EnterAccessor(ag, caller, getter, receiver, default);
     }
 
     /// <summary>
@@ -1207,9 +1237,9 @@ internal static partial class Vm
     /// A read the site's newest entry does not answer. The other shapes the site remembers are looked at here, apart from the rest,
     /// so that a site that sees a few shapes pays for a small method and not for the large one.
     /// </summary>
-    private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c, bool inLoop, out ScriptFunction? enter)
+    private static JsValue GetPropSlow<TRead>(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
+        where TRead : struct, IGetterCall
     {
-        enter = null;
         if (c.Others is { } others && !obj.OverridesGet)
         {
             Shape shape = obj.Shape;
@@ -1234,13 +1264,13 @@ internal static partial class Vm
             }
         }
 
-        return GetPropMiss(ag, obj, receiver, name, c, inLoop, out enter);
+        return GetPropMiss<TRead>(ag, obj, receiver, name, c);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c, bool inLoop, out ScriptFunction? enter)
+    private static JsValue GetPropMiss<TRead>(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
+        where TRead : struct, IGetterCall
     {
-        enter = null;
         Profiling.Miss(name, write: false);
 
         // A shape does not list everything an object has: an array's length, the indices of arrays, String objects and platform
@@ -1263,7 +1293,7 @@ internal static partial class Vm
             {
                 if (hit.Valid(shape, out JsObject? holder))
                 {
-                    return ReadChainHit(ag, hit, holder, receiver, inLoop, out enter);
+                    return ReadChainHit<TRead>(ag, hit, holder, receiver);
                 }
             }
 
@@ -1314,7 +1344,7 @@ internal static partial class Vm
 
                 if (TryCacheChainHit(obj, key, name, c, out JsObject? holder) is { } found)
                 {
-                    return ReadChainHit(ag, found, holder, receiver, inLoop, out enter);
+                    return ReadChainHit<TRead>(ag, found, holder, receiver);
                 }
             }
 

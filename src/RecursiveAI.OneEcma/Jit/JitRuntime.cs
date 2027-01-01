@@ -529,7 +529,7 @@ internal static partial class Vm
                     }
                 }
 
-                return GetPropSlow(ag, obj, o, fc.Names[name], c, false, out _);
+                return GetPropSlow<CallsGetter>(ag, obj, o, fc.Names[name], c);
             }
 
             return GetPropOfPrimitive(ag, fc, o, name, cache);

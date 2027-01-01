@@ -1723,7 +1723,7 @@ internal static partial class Vm
                                 }
                                 else
                                 {
-                                    fnv = GetPropSlow(ag, obj, o, fc.Names[ins.A], c, false, out _);
+                                    fnv = GetPropSlow<CallsGetter>(ag, obj, o, fc.Names[ins.A], c);
                                 }
                             }
                             else if (o.Ref is string or Rope)
