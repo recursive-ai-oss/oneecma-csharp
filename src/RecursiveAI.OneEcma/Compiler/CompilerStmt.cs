@@ -16,11 +16,25 @@ internal sealed partial class Compiler
     // ---- statements ---------------------------------------------------------------------------
 
     /// <summary>Scopes that own using declarations keep their environment: the disposal region unwinds through it.</summary>
-    private static bool HasUsing(IEnumerable<Node> list)
+    private static bool HasUsing(SwitchStatement sw)
     {
-        foreach (Node s in list)
+        for (int i = 0; i < sw.Cases.Count; i++)
         {
-            if (s is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing })
+            if (HasUsing(sw.Cases[i].Consequent))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Indexed, here and in HoistFunctions: every function body passes both, and an enumerator would be garbage.
+    private static bool HasUsing(IReadOnlyList<Node> list)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i] is VariableDeclaration { DeclarationKind: VarKind.Using or VarKind.AwaitUsing })
             {
                 return true;
             }
@@ -290,11 +304,11 @@ internal sealed partial class Compiler
     }
 
     /// <summary>Instantiates the function declarations directly in a block, function body, or case clause list (BlockDeclarationInstantiation, 14.2.3).</summary>
-    private void HoistFunctions(IEnumerable<Node> body)
+    private void HoistFunctions(IReadOnlyList<Node> body)
     {
-        foreach (Node st in body)
+        for (int i = 0; i < body.Count; i++)
         {
-            Node cur = st;
+            Node cur = body[i];
             while (cur is LabeledStatement l)
             {
                 cur = l.Body;
@@ -1244,7 +1258,7 @@ internal sealed partial class Compiler
         int t = NewTemp();
         Expr(sw.Discriminant);
         Emit(Op.StoreLocal, t);
-        CScope? cs = EnterScope(sw.Scope, canElide: !sw.Cases.Any(c => HasUsing(c.Consequent)));
+        CScope? cs = EnterScope(sw.Scope, canElide: !HasUsing(sw));
         Control? sc = null;
         if (cs is not null)
         {

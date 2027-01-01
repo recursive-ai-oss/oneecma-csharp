@@ -20,9 +20,14 @@ internal struct CalleePrinter
     private readonly StringBuilder _text;
     private readonly bool _iteration;
 
+    // A text is made for nearly every call site of a function that is compiled, so the thread keeps one builder for them.
+    [ThreadStatic]
+    private static StringBuilder? s_spare;
+
     private CalleePrinter(bool iteration)
     {
-        _text = new StringBuilder();
+        _text = s_spare ?? new StringBuilder();
+        s_spare = null;
         _iteration = iteration;
     }
 
@@ -32,7 +37,14 @@ internal struct CalleePrinter
     {
         var printer = new CalleePrinter(iteration);
         printer.Add(node, 0);
-        return printer._text.ToString();
+        string text = printer._text.ToString();
+        // A long name can take the text far past MaxLength; such a builder is not worth keeping.
+        if (printer._text.Capacity <= 2 * MaxLength)
+        {
+            s_spare = printer._text.Clear();
+        }
+
+        return text;
     }
 
     private void Add(Node? node, int depth)

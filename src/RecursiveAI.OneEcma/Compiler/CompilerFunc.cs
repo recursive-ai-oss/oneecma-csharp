@@ -967,7 +967,7 @@ internal sealed partial class Compiler
         }
 
         CScope? top = EnterScope(program.Scope, true, extra, true);
-        HoistFunctions(ModuleDeclarations(program.Body));
+        HoistFunctions([.. ModuleDeclarations(program.Body)]);
         Emit(Op.GenStart);
         bool usingAsync = false;
         bool anyUsing = false;
