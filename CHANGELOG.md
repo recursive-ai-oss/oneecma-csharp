@@ -17,6 +17,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A function called back from a built-in or from .NET, and the clearing of a finished call, no longer go through the runtime's array
   helpers for a few values; `forEach`, `map`, `filter` and the like read a dense element once.
+- A function expression called where it stands holds nothing of the function around it in prepared sources and large scripts too,
+  whatever the length of its body, so that function's environments are reused and less is allocated and billed.
 - `slice`, `substring`, `substr` and `trim` share the characters of a long part with the string it is cut from instead of copying them,
   when the part is at least half of it, so a scanner that drops what it has read no longer copies the rest at every step.
 - Listing the enumerable properties of a global object (`Object.keys(globalThis)`, `JsRealm.OwnKeys` with `onlyEnumerable`) no longer

@@ -143,7 +143,7 @@ internal sealed partial class Parser
     /// Returns what the function node should hold instead of <paramref name="body"/>: an empty block and what is needed to parse it
     /// again, or the body itself when it has to stay. Called with the function's scope already closed.
     /// </summary>
-    private BlockStatement Defer(int start, BlockStatement body, FnState fn, Scope scope, bool simple, out LazyBody? lazy)
+    private BlockStatement Defer(int start, BlockStatement body, FnState fn, Scope scope, bool simple, out LazyBody? lazy, bool calledInPlace = false)
     {
         if (_reparsing)
         {
@@ -185,6 +185,11 @@ internal sealed partial class Parser
 
         lazy = Note(body, fn, scope);
         _lazyBodies![body.Start] = lazy;
+        if (calledInPlace)
+        {
+            NoteLeftOut(start, body, scope);
+        }
+
         scope.Forget();
         if (fn.Parent is { } outer)
         {
