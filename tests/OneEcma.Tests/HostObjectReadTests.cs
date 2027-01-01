@@ -32,11 +32,15 @@ public sealed class HostObjectReadTests
 
     private static long Allocated(JsRealm realm, string read)
     {
-        // The loop itself is a function compiled once; only its second run is counted.
+        // Only the last run is counted: by then the loop has every compiled form it gets, so that making one is not counted.
         realm.Evaluate("var n = node(); n.own = 1; Object.defineProperty(n, 'got', { get() { return 1; } });" +
             " Object.defineProperty(globalThis, 'mine', { get() { return 1; }, configurable: true }); var data = 1; var sink;" +
             $" function f() {{ for (var i = 0; i < {Reads}; i++) sink = {read}; }} f();", "setup.js", Ct);
-        realm.Evaluate("f()", "warm.js", Ct);
+        for (int i = 0; i < 8; i++)
+        {
+            realm.Evaluate("f()", "warm.js", Ct);
+        }
+
         long before = GC.GetAllocatedBytesForCurrentThread();
         realm.Evaluate("f()", "run.js", Ct);
         return GC.GetAllocatedBytesForCurrentThread() - before;
