@@ -371,7 +371,7 @@ internal static partial class SyntaxHints
     private static string NextLine(SourceText src, int offset)
     {
         int line = src.GetPosition(offset).Line + 1;
-        return line <= src.LineCount ? src.GetLineText(line).ToString().Trim() : "";
+        return line <= src.LastLine ? src.GetLineText(line).ToString().Trim() : "";
     }
 
     private static void Relocate(Diagnostic d, Span span, string label)

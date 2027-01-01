@@ -400,7 +400,7 @@ public sealed partial class ScriptEngine
     /// Runs a prepared classic script, then drains the job queue. It is <see cref="Evaluate(string, string, CancellationToken)"/> for the
     /// script's text and name, without the parse; the record log holds the text, so a replay needs no prepared source.
     /// </summary>
-    /// <param name="script">The script, from <see cref="PreparedSource.Script"/>. Other engines may be running it at the same time.</param>
+    /// <param name="script">The script, from <see cref="PreparedSource.Script(string, string, CancellationToken)"/>. Other engines may be running it at the same time.</param>
     /// <param name="cancellationToken">Cancels the run; the call then throws <see cref="OperationCanceledException"/>.</param>
     /// <returns>The completion value of the script.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="script"/> is <see langword="null"/>.</exception>
@@ -413,10 +413,10 @@ public sealed partial class ScriptEngine
         ThrowIfNotScript(script);
         if (_active > 0 && !_configuring)
         {
-            return HostOp(OpKind.Eval, new OpArgs { S1 = script.Source.Text, S2 = script.Source.Name, Prepared = script }, cancellationToken);
+            return HostOp(OpKind.Eval, new OpArgs { S1 = script.Source.Text, S2 = script.Source.Key, Prepared = script }, cancellationToken);
         }
 
-        return Entry(LogTag.Eval, script.Source.Text, script.Source.Name, () => EvaluateIn(_realm, script.Source.Text, script.Source.Name, cancellationToken, script));
+        return Entry(LogTag.Eval, script.Source.Text, script.Source.Key, () => EvaluateIn(_realm, script.Source.Text, script.Source.Name, cancellationToken, script));
     }
 
     private static void ThrowIfNotScript(PreparedSource script)
@@ -435,13 +435,21 @@ public sealed partial class ScriptEngine
         // compiled ahead of time, so every process would compile it again.
         return Guard(() =>
         {
-            ParseResult pr = prepared?.Parsed ?? JsParser.Parse(source, new ParseOptions { FileName = fileName, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) });
+            ParseResult? pr = prepared?.Parsed;
+            if (pr is null)
+            {
+                var options = new ParseOptions { FileName = fileName, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = _agent.TreeThreshold(source.Length) };
+                // A replay has no prepared source: the name in the log says where the text stood.
+                Text.SourceText? placed = prepared?.Source ?? (_recorder.Replaying ? Text.SourceText.FromKey(source, fileName) : null);
+                pr = placed is null ? JsParser.Parse(source, options) : JsParser.Parse(placed, options);
+            }
+
             if (pr.HasErrors)
             {
                 throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
-            _agent.Sources[fileName] = pr.Source;
+            _agent.Sources[pr.Source.Key] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr);
             var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
             JsValue v = Vm.RunEntry(_agent, frame);

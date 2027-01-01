@@ -14,7 +14,7 @@ internal sealed partial class Agent
     private long _retirements;
     private List<SourceText>? _replayHeld;
 
-    internal void RetireSource(string id, SourceText source, bool replaying)
+    internal void RetireSource(SourceText source, bool replaying)
     {
         // A host's captured async context can keep an old source alive in the recording. A replay has no such host object, so it
         // keeps them all, as it keeps released realms.
@@ -24,9 +24,9 @@ internal sealed partial class Agent
         }
 
         // Another realm may have loaded its own module under this id since; that one stays.
-        if (Sources.TryGetValue(id, out SourceText? current) && ReferenceEquals(current, source))
+        if (Sources.TryGetValue(source.Key, out SourceText? current) && ReferenceEquals(current, source))
         {
-            Sources.Remove(id);
+            Sources.Remove(source.Key);
         }
 
         // A NUL cannot occur in a file name, so a key is never taken for one.
@@ -55,9 +55,9 @@ internal sealed partial class Agent
     /// <summary>The string the record log names <paramref name="source"/> by.</summary>
     internal string SourceKey(SourceText source)
         => _retiredKeys is not null && _retiredKeys.TryGetValue(source, out string? key)
-            && !(Sources.TryGetValue(source.Name, out SourceText? current) && ReferenceEquals(current, source))
+            && !(Sources.TryGetValue(source.Key, out SourceText? current) && ReferenceEquals(current, source))
             ? key
-            : source.Name;
+            : source.Key;
 
     internal bool TryFindSource(string key, [NotNullWhen(true)] out SourceText? source)
     {

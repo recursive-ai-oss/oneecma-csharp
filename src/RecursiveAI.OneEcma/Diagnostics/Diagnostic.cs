@@ -154,7 +154,14 @@ public sealed class Diagnostic
     public SourceMapping? Mapping { get; internal set; }
 
     /// <summary>Script frames at the failure, innermost first; empty for syntax errors.</summary>
-    public IReadOnlyList<StackFrameInfo> Stack { get; internal set; } = [];
+    public IReadOnlyList<StackFrameInfo> Stack
+    {
+        get => _stack;
+        // A report outlives the run, and a replay may have made it: its frames name no realm (StackFrameInfo.Realm).
+        internal set => _stack = value.Any(static f => f.Origin is not null) ? [.. value.Select(static f => f with { Origin = null })] : value;
+    }
+
+    private IReadOnlyList<StackFrameInfo> _stack = [];
 
     /// <summary>Where the parser noticed the problem; a hint may later move <see cref="PrimarySpan"/> to the construct that is actually wrong, this stays.</summary>
     internal int ParseOffset { get; }

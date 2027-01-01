@@ -90,7 +90,7 @@ internal static partial class SyntaxHints
         int line = src.GetPosition(s).Line;
         // A line break inside the string leaves a lone closing quote on the next line; a string that merely lacks its
         // quote is followed by lines with quotes in pairs.
-        bool lineBreakInString = line < src.LineCount && src.GetLineText(line + 1).Count(quote) % 2 == 1;
+        bool lineBreakInString = line < src.LastLine && src.GetLineText(line + 1).Count(quote) % 2 == 1;
         if (lineBreakInString)
         {
             int terminatorLength = lineEnd < text.Length && text[lineEnd] == '\r' && lineEnd + 1 < text.Length && text[lineEnd + 1] == '\n' ? 2 : 1;

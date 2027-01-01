@@ -829,7 +829,7 @@ public sealed partial class ScriptEngine
         ThrowIfNotScript(script);
         return realm.Index == 0
             ? Evaluate(script, token)
-            : HostOp(OpKind.Eval, new OpArgs { Realm = realm.Index, S1 = script.Source.Text, S2 = script.Source.Name, Prepared = script }, token);
+            : HostOp(OpKind.Eval, new OpArgs { Realm = realm.Index, S1 = script.Source.Text, S2 = script.Source.Key, Prepared = script }, token);
     }
 
     internal void NoteNotReplayable(string reason)

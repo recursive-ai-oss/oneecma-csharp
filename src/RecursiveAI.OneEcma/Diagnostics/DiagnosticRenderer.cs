@@ -283,10 +283,11 @@ public static class DiagnosticRenderer
         {
             LinePosition p = src.GetPosition(l.Span.Start);
             int lineLen = src.GetLineText(p.Line).Length;
-            int startCol = p.Column - 1;
+            // Columns of the header count from the document's line start; the underlines count from the start of the text shown.
+            int startCol = p.Column - 1 - src.ColumnShift(p.Line);
             int endCol;
             LinePosition e = src.GetPosition(Math.Max(l.Span.End, l.Span.Start));
-            endCol = e.Line == p.Line ? e.Column - 1 : lineLen;
+            endCol = e.Line == p.Line ? e.Column - 1 - src.ColumnShift(e.Line) : lineLen;
             if (endCol <= startCol)
             {
                 endCol = startCol + 1;

@@ -26,11 +26,11 @@ namespace RecursiveAI.OneEcma;
 /// </remarks>
 public sealed class PreparedSource
 {
-    private PreparedSource(string source, string name, ParseGoal goal, CancellationToken cancellationToken)
+    private PreparedSource(SourceText source, ParseGoal goal, CancellationToken cancellationToken)
     {
         // Bodies are left out however small the source is: parsing one again is paid once here, not once per engine, and the bodies
         // that are never called hold nothing.
-        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = name, LazyBodies = true, LazySourceMinLength = 0 }, cancellationToken);
+        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = source.Name, LazyBodies = true, LazySourceMinLength = 0 }, cancellationToken);
         Source = result.Source;
         IsModule = goal == ParseGoal.Module;
         Diagnostics = result.Diagnostics;
@@ -55,7 +55,35 @@ public sealed class PreparedSource
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(fileName);
-        return new PreparedSource(source, fileName, ParseGoal.Script, cancellationToken);
+        return new PreparedSource(new SourceText(source, fileName), ParseGoal.Script, cancellationToken);
+    }
+
+    /// <summary>
+    /// Parses a classic script that is a part of a larger document, such as an inline script of a page: line and column numbers in
+    /// reports, <see cref="Diagnostics"/>, stack frames, <c>err.stack</c> and source map lookups are those of the document. They are
+    /// what the text would get with <paramref name="startLine"/> - 1 line breaks and <paramref name="startColumn"/> - 1 spaces in
+    /// front of it, without that padding being held.
+    /// </summary>
+    /// <remarks>
+    /// Offsets (<see cref="Text.Span"/>) and <see cref="SourceText.Text"/> stay those of <paramref name="source"/> alone, and the
+    /// source lines a report quotes start where the text does. A source map is looked up with document positions. Code made by
+    /// <c>eval</c> or <c>Function</c> keeps its own positions and names its creator by document position.
+    /// </remarks>
+    /// <param name="source">The script text.</param>
+    /// <param name="fileName">The name reports and <c>err.stack</c> use, for an inline script the document's URL.</param>
+    /// <param name="startLine">The 1-based line of the document on which the text starts.</param>
+    /// <param name="startColumn">The 1-based column of the text's first character; it shifts the first line only.</param>
+    /// <param name="cancellationToken">Cancels the parse.</param>
+    /// <returns>The prepared script. Syntax errors are not thrown here; see <see cref="Diagnostics"/>.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A start position is less than 1 or more than 1,000,000,000.</exception>
+    /// <exception cref="OperationCanceledException">Cancelled.</exception>
+    public static PreparedSource Script(string source, string fileName, int startLine, int startColumn, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(fileName);
+        CheckStart(startLine, startColumn);
+        return new PreparedSource(new SourceText(source, fileName, startLine, startColumn, null), ParseGoal.Script, cancellationToken);
     }
 
     /// <summary>Parses a module. A host hands it to an engine with <see cref="HostModule(PreparedSource)"/>.</summary>
@@ -69,7 +97,42 @@ public sealed class PreparedSource
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(id);
-        return new PreparedSource(source, id, ParseGoal.Module, cancellationToken);
+        return new PreparedSource(new SourceText(source, id), ParseGoal.Module, cancellationToken);
+    }
+
+    /// <summary>
+    /// Parses a module that is a part of a larger document, such as an inline module of a page (positions as for
+    /// <see cref="Script(string, string, int, int, CancellationToken)"/>), and gives it a name for stack traces apart from its id.
+    /// </summary>
+    /// <param name="source">The module text.</param>
+    /// <param name="id">The module's resolved identity (see <see cref="HostModule.Id"/>): what the engine caches it by and what resolving its imports is given.</param>
+    /// <param name="startLine">The 1-based line of the document on which the text starts.</param>
+    /// <param name="startColumn">The 1-based column of the text's first character; it shifts the first line only.</param>
+    /// <param name="stackName">
+    /// The name stack frames, <c>err.stack</c>, reports, <see cref="Source"/> and a source map resolver use, such as the
+    /// document's URL; <see langword="null"/> for the id. Several modules may share it.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the parse.</param>
+    /// <returns>The prepared module. Syntax errors are not thrown here; see <see cref="Diagnostics"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="id"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A start position is less than 1 or more than 1,000,000,000.</exception>
+    /// <exception cref="OperationCanceledException">Cancelled.</exception>
+    public static PreparedSource Module(string source, string id, int startLine, int startColumn, string? stackName = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(id);
+        CheckStart(startLine, startColumn);
+        return new PreparedSource(new SourceText(source, stackName ?? id, startLine, startColumn, id), ParseGoal.Module, cancellationToken);
+    }
+
+    // Low enough that no line or column number of a text can overflow.
+    private static void CheckStart(int startLine, int startColumn)
+    {
+        const int Max = 1_000_000_000;
+        ArgumentOutOfRangeException.ThrowIfLessThan(startLine, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(startLine, Max);
+        ArgumentOutOfRangeException.ThrowIfLessThan(startColumn, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(startColumn, Max);
     }
 
     /// <summary>
@@ -92,8 +155,11 @@ public sealed class PreparedSource
     /// </remarks>
     public static void ReleaseReparsedBodies() => SharedCode.ReleaseAll();
 
-    /// <summary>The text and the name it was prepared with.</summary>
+    /// <summary>The text, the name it shows in stack traces and where it starts.</summary>
     public SourceText Source { get; }
+
+    /// <summary>A module's id; a script's file name.</summary>
+    internal string Id => Source.Id ?? Source.Name;
 
     /// <summary>True for a module, false for a classic script.</summary>
     public bool IsModule { get; }

@@ -203,7 +203,7 @@ internal static partial class ModuleLoader
                     throw new JsException(failed.Error);
                 }
 
-                return ParseSource(realm, o.Id, o.Text, info, !dynamic, o.Prepared);
+                return ParseSource(realm, o.Id, o.Text, info, !dynamic, o.Prepared, o.Placed);
             case LoadKind.Tree:
                 if (realm.Modules.TryGetValue(o.Id, out ModuleRecord? built))
                 {
@@ -287,12 +287,25 @@ internal static partial class ModuleLoader
         return slash >= 0 ? path[(slash + 1)..] : path;
     }
 
-    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency, PreparedSource? prepared = null)
+    private static ModuleRecord ParseSource(Realm realm, string id, string source, ReferrerInfo info, bool dependency, PreparedSource? prepared = null, Text.SourceText? placed = null)
     {
-        // The prepared tree is used only for the very name and text it was made from.
-        ParseResult pr = prepared?.Parsed is { } parsed && parsed.Source.Name == id && ReferenceEquals(parsed.Source.Text, source)
-            ? parsed
-            : JsParser.Parse(source, new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) });
+        // The prepared source is used only for the very id and text it was made from.
+        if (prepared is not null && prepared.Id == id && ReferenceEquals(prepared.Source.Text, source))
+        {
+            placed = prepared.Source;
+        }
+        else
+        {
+            prepared = null;
+        }
+
+        ParseResult? pr = prepared?.Parsed;
+        if (pr is null)
+        {
+            var options = new ParseOptions { Goal = ParseGoal.Module, FileName = id, LazyBodies = true, NoteKeptBodies = true, LazySourceMinLength = realm.Agent.TreeThreshold(source.Length) };
+            pr = placed is null ? JsParser.Parse(source, options) : JsParser.Parse(placed, options);
+        }
+
         return Link(realm, id, pr, info, dependency);
     }
 
@@ -323,7 +336,7 @@ internal static partial class ModuleLoader
         }
 
         realm.Agent.Alloc(512 + (8L * pr.Source.Text.Length));
-        realm.Agent.Sources[id] = pr.Source;
+        realm.Agent.Sources[pr.Source.Key] = pr.Source;
         var m = new ModuleRecord { Id = id, Realm = realm, Source = pr.Source };
         m.Code = Compiler.CompileModule(pr, id);
         Collect(m, pr.Program);

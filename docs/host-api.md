@@ -672,6 +672,25 @@ A host with its own module loading completes a load with `new HostModule(prepare
   which takes time and some stack, and keep the bytecode at once. Functions that engines already hold keep the bytecode they use. Bodies of
   functions that are inside a released one and not yet called stay as long as the engine that made them.
 
+### A source that is a part of a document
+
+An inline script of a page starts somewhere inside the page. Say where, and its positions are the page's:
+
+```csharp
+PreparedSource inline = PreparedSource.Script(text, "https://example.com/page.html", startLine: 12, startColumn: 9);
+PreparedSource module = PreparedSource.Module(text, "https://example.com/page.html#1", startLine: 40, startColumn: 23,
+    stackName: "https://example.com/page.html");
+```
+
+Line and column are 1-based and name the first character of the text; the column shifts the first line only. Positions in `err.stack`,
+`CaptureStack`, reports, `Diagnostic`, `SourceText.GetPosition` and source map lookups are those the text would have with
+`startLine - 1` line breaks and `startColumn - 1` spaces in front of it. Offsets and `SourceText.Text` stay those of the text
+alone, and a report quotes its lines without the indent. Line numbers that `SourceText` takes and returns count from `FirstLine`.
+
+A module's `stackName` is what stack traces, reports and the source map resolver use. Its id is still what the engine caches it
+by, what resolving its imports is given and what `import.meta` hooks receive. Several modules may share a stack name; a source map
+resolver, asked by name, then gives them one map.
+
 ## Modules
 
 Modules come from the host. The simplest host implements `IJsHost.ResolveModule(specifier, referrerId, attributes)`; `engine.EvaluateModule("main.js")` loads the entry and everything it imports through it and returns the namespace object. `InMemoryModuleHost` resolves `./` and `../` specifiers against the importer's slash-separated id:
@@ -1560,7 +1579,7 @@ A host that does work or holds memory for a script (an interpreter for another l
 
 - **Specific types.** `realm.NewError(kind, message)` makes the error object, `realm.NewException(kind, message)` the exception to throw from a host function.
 - **Platform errors (`DOMException`).** `realm.NewErrorObject(prototype, name, message)` makes an error object whose prototype is yours (it should inherit `Error.prototype`), with an own non-enumerable `message` and a `stack` captured now as a native error's is: the script frames that are running, without the host function. `name` is the first word of the stack (`AbortError: message`) and the kind of a report; put `name` and `code` on the prototype as accessors, or define them on the result. Throw it with `throw new JsException(JsValue.FromObject(error))`.
-- **`CaptureStack`.** `engine.CaptureStack(maxFrames = 10, applySourceMaps = true)` (also on `JsRealm`) returns a `CapturedTrace`: `Frames` (`StackFrameInfo`, innermost first, async frames flagged) and `Text` in V8's format. `Format(header)` gives the whole `stack` text. Called inside a host function it shows who called it; the host function's own frame is left out. To ask only whether script is on the stack, read `engine.IsScriptRunning`: it allocates nothing, is no entry into the engine (nothing is recorded and no pending stop is taken) and, like other calls, refuses while another thread is inside the engine.
+- **`CaptureStack`.** `engine.CaptureStack(maxFrames = 10, applySourceMaps = true)` (also on `JsRealm`) returns a `CapturedTrace`: `Frames` (`StackFrameInfo`, innermost first, async frames flagged) and `Text` in V8's format. `Format(header)` gives the whole `stack` text. Called inside a host function it shows who called it; the host function's own frame is left out. `StackFrameInfo.Realm` is the `JsRealm` of the function running in a frame; it is null for a .NET frame, for a released realm, and in the frames of a report. To ask only whether script is on the stack, read `engine.IsScriptRunning`: it allocates nothing, is no entry into the engine (nothing is recorded and no pending stop is taken) and, like other calls, refuses while another thread is inside the engine.
 - **Across host tasks.** A host function that returns a `Task` carries an `AsyncStackContext` through the host method's `await`s, so a callback into script made after an `await` shows `at async caller (file:line:col)` frames in `err.stack` and in the report. A host that uses its own queue calls `engine.CaptureAsyncContext()` when it queues work and wraps the callback: `using (AsyncStackContext.Enter(ctx)) engine.Call(fn, …);`. The reverse direction (.NET awaiting a script promise with `AwaitAsync`, then calling script again) uses the same context. See `stack-traces.md`.
 - **Source maps.** `engine.UseStackSourceMaps(name => map)` makes `err.stack` and `CaptureStack` print original positions; the default stack is V8's text for the generated code.
 - **Boundary errors** keep their form: `<Member>: argument '<path>' must be <expected>, got <actual>`, naming the member, the argument path (`options.items[2].price`) and the types, with the script location in the report.
