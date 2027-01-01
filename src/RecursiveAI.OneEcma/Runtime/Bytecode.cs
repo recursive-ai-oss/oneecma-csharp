@@ -1057,6 +1057,9 @@ internal sealed partial class Frame : ThisContext
     internal bool IsEntry;
     internal bool IsConstruct;
 
+    /// <summary>For a Proxy "get" trap the interpreter runs as a frame: the proxy's target, which its result is checked against.</summary>
+    internal JsObject? TrapTarget;
+
     /// <summary>An entry frame that frameless code made (Jit.FreeToFramed): its loop returns Exit when the host stack is short.</summary>
     internal bool Nested;
 

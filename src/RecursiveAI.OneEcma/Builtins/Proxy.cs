@@ -417,6 +417,52 @@ internal sealed class ProxyObject : JsObject
         }
 
         JsValue v = Ops.Call(trap, JsValue.FromObject(handler), [JsValue.FromObject(target), KeyValue(key), receiver]);
+        CheckGet(target, key, v);
+        return v;
+    }
+
+    /// <summary>
+    /// <see cref="Get"/> for the interpreter loop. Where the trap is a plain script function the loop can run, returns it with the level
+    /// of nesting still held: the loop runs it, applies <see cref="CheckGet"/> to its result and gives the level back. Otherwise
+    /// returns null with the result of the whole [[Get]] in <paramref name="value"/>.
+    /// </summary>
+    internal ScriptFunction? GetForLoop(Agent ag, PropertyKey key, JsValue receiver, out JsValue value, out JsObject target, out JsObject handler)
+    {
+        ag.Descend();
+        bool held = false;
+        try
+        {
+            JsValue trap = Trap("get", out target, out handler);
+            if (trap.IsUndefined)
+            {
+                value = target.Get(key, receiver);
+                return null;
+            }
+
+            // An async or generator function does not end with the value of the call, and a class constructor cannot be called.
+            if (trap.Ref is ScriptFunction { IsClassConstructor: false, Code: { IsAsync: false, IsGenerator: false } } script && Vm.RunsInLoop(ag, script))
+            {
+                held = true;
+                value = default;
+                return script;
+            }
+
+            value = Ops.Call(trap, JsValue.FromObject(handler), [JsValue.FromObject(target), KeyValue(key), receiver]);
+            CheckGet(target, key, value);
+            return null;
+        }
+        finally
+        {
+            if (!held)
+            {
+                ag.Ascend();
+            }
+        }
+    }
+
+    /// <summary>10.5.8 steps 8 to 10: what a "get" trap may not report about the target's own non-configurable properties.</summary>
+    internal static void CheckGet(JsObject target, PropertyKey key, JsValue v)
+    {
         if (target.PeekForInvariant(key, out PropertyDescriptor td) && !td.Configurable)
         {
             if (td.IsData && !td.Writable && !Ops.SameValue(v, td.Value))
@@ -429,8 +475,6 @@ internal sealed class ProxyObject : JsObject
                 throw Violation("get", "property '" + KeyName(key) + "' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '" + Shown(v) + "')");
             }
         }
-
-        return v;
     }
 
     private static string Shown(JsValue v) => v.IsString ? v.AsString : v.Ref is JsObject ? Ops.DisplayValue(v) : Ops.DebugString(v);

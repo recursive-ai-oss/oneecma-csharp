@@ -51,6 +51,7 @@ internal static partial class Vm
 
         Frame? savedFrame = ag.Frame;
         int savedDepth = ag.CallDepth;
+        int savedNesting = ag.Nesting;
         Realm savedRealm = ag.Realm;
         NativeFunction? savedNative = ag.CurrentNative;
         JsValue savedNativeThis = ag.CurrentNativeThis;
@@ -110,6 +111,7 @@ internal static partial class Vm
             Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
+            ag.RestoreNesting(savedNesting);
             ag.Realm = savedRealm;
         }
 
@@ -125,8 +127,9 @@ internal static partial class Vm
     /// </summary>
     private static JsValue RunCompiledEntry(Agent ag, Frame f, CompiledCode compiled)
     {
-        // the frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted
-        if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
+        // The frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted.
+        // CallFunction has just asked for stack (Agent.HasStack), so the runtime's own check is not asked a second time.
+        if (!ag.KeepsReserve(Agent.CompiledMargin(f.Code)))
         {
             Profiling.Exit(f, ProfileExit.NoHostStack);
             return Run(ag, f);
@@ -221,6 +224,7 @@ internal static partial class Vm
 
         Frame? savedFrame = ag.Frame;
         int savedDepth = ag.CallDepth;
+        int savedNesting = ag.Nesting;
         Realm savedRealm = ag.Realm;
         NativeFunction? savedNative = ag.CurrentNative;
         JsValue savedNativeThis = ag.CurrentNativeThis;
@@ -251,6 +255,7 @@ internal static partial class Vm
             Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
+            ag.RestoreNesting(savedNesting);
             ag.Realm = savedRealm;
 
             // A suspended frame must not keep its caller: that frame is reused.
@@ -501,6 +506,12 @@ internal static partial class Vm
 
                     ag.CallDepth--;
                     f.State = FrameState.Completed;
+                    if (f.TrapTarget is not null)
+                    {
+                        f.TrapTarget = null;
+                        ag.Ascend();
+                    }
+
                     if (f.Owner is PromiseObject asyncPromise && f.Code.IsAsync && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module)
                     {
                         Promises.Reject(asyncPromise, thrown, ag.Unwinding);
@@ -1664,7 +1675,27 @@ internal static partial class Vm
                                     }
                                 }
 
-                                st[sp - 1] = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
+                                Frame? accessor = ReadInLoop(ag, f, obj, o, fc.Names[ins.A], c, out JsValue read);
+                                if (accessor is null)
+                                {
+                                    st[sp - 1] = read;
+                                }
+                                else
+                                {
+                                    // A getter or a trap: it returns to this frame as a called function does, into the object's place.
+                                    f.Sp = sp - 1;
+                                    f = accessor;
+                                    st = f.Stack;
+                                    sp = f.Sp;
+                                    pc = 0;
+                                    code = f.Code.Ops;
+                                    fc = f.Code;
+                                    if (typeof(TTrace) == typeof(NoTrace) && Compiled(ag, fc) is not null)
+                                    {
+                                        hot = 0;
+                                        goto compiled;
+                                    }
+                                }
                             }
                             else if (o.Ref is string or Rope)
                             {
@@ -1692,7 +1723,7 @@ internal static partial class Vm
                                 }
                                 else
                                 {
-                                    fnv = GetPropSlow(ag, obj, o, fc.Names[ins.A], c);
+                                    fnv = GetPropSlow<CallsGetter>(ag, obj, o, fc.Names[ins.A], c);
                                 }
                             }
                             else if (o.Ref is string or Rope)
@@ -2248,6 +2279,12 @@ internal static partial class Vm
                             f = f.Caller!;
                             ag.Frame = f;
                             SetRealm(ag, f.Realm);
+                            if (done.TrapTarget is { } trapTarget)
+                            {
+                                done.TrapTarget = null;
+                                FinishTrapRead(ag, trapTarget, f, rv);
+                            }
+
                             st = f.Stack;
                             sp = f.Sp;
                             pc = f.Pc + 1;
@@ -2380,7 +2417,7 @@ internal static partial class Vm
                         {
                             int argc = ins.A;
                             int bs = sp - argc - 2;
-                            if (st[bs].Ref is ScriptFunction sf && !f.IsConstruct)
+                            if (st[bs].Ref is ScriptFunction sf && !f.IsConstruct && (f.TrapTarget is null || !(sf.Code.IsAsync || sf.Code.IsGenerator)))
                             {
                                 // ECMA-262 PrepareForTailCall (7.3.?): the callee takes this frame's place, so depth does not grow.
                                 if (--ag.Fuel < 0)
@@ -2394,6 +2431,8 @@ internal static partial class Vm
                                 nf.Caller = f.Caller;
                                 nf.Depth = f.Depth;
                                 nf.IsEntry = f.IsEntry;
+                                nf.TrapTarget = f.TrapTarget;
+                                f.TrapTarget = null;
                                 if (f.IsEntry && entry.Nested)
                                 {
                                     // Frameless code made the entry frame: it finishes with the frame that returns to it (Jit.FreeToFramed).
