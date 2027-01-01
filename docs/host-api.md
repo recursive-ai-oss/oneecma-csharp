@@ -651,20 +651,25 @@ A host with its own module loading completes a load with `new HostModule(prepare
   throws the same `SyntaxError` at the same moment as for the text (such a source is parsed again by each engine that runs it).
 - **Names.** The name is part of what is prepared (the file name of a script, the id of a module). Prepare a text again to use it under another
   name. To run a source that needed syntax repair, prepare `RepairResult.Source`.
-- **What engines still do for themselves.** Compiling to bytecode (each function at its first call, as for text), running, and all state:
-  globals, objects, shapes and property caches, regular expression and template objects, module records and compiled code counters.
-- **Memory.** A prepared source holds the text and a syntax tree without function bodies. A body is parsed again at a function's first
-  call; the first time that happens for a body nothing is kept, the second time (another engine, or another realm that ran the source)
-  the parsed body is added to the prepared source. So a source that is run once holds no bodies, and a body that many engines call is
-  parsed twice. For several megabytes of page scripts expect from 1 to 10 MB of tree per million characters, more the more of the
-  code is run, in addition to the text. Nothing else refers to it: it is freed when the host and the engines that ran it drop it. There is
-  no cache by text or name; a host that wants one keeps its own.
-- **Giving memory back.** `PreparedSource.ReleaseReparsedBodies()` lets go of the bodies added by first calls, in every prepared source of
-  the process, also those the host has dropped but functions in some engine still come from. Call it when the process should shrink: off
-  screen, or near a memory limit. It may be called from any thread while engines run, takes no lock, waits for nothing, calls no host code,
-  allocates nothing and does not throw. It collects nothing itself: the memory comes back with the next full garbage collection, blocking
-  or not. Results, errors, bills and record logs stay the same. A function that another engine calls for the first time later parses its
-  body again, which takes time and some stack, and it is kept at once; a body that is being parsed during the call may be kept. Bodies of
+- **What is shared.** The syntax tree, and from the second evaluation of the source on, its bytecode: instructions, source positions,
+  constants (numbers, strings, BigInts) and declaration lists, which nothing writes to. The first evaluation compiles for itself and leaves
+  nothing behind. The second compiles a copy that stays with the prepared source, and each function's bytecode joins it when some engine
+  first calls the function in such an evaluation. Engines whose mode or `ProperTailCalls` differ do not share with one another.
+- **What every evaluation has for itself.** Everything that running writes to or that belongs to a realm: globals, objects, shapes and
+  property caches, template objects and regular expression objects, constant arrays, module records, environments and frames, and compiled
+  code with its counters. Engines and realms that run one source can belong to parties that do not trust each other: what is shared holds
+  nothing of any of them, and does not keep a released realm alive.
+- **Memory.** A prepared source holds the text, a syntax tree without function bodies and the shared bytecode. So a source that is run once
+  holds the tree alone. A body is parsed again when a function is first compiled, and not kept where the bytecode is; for several megabytes
+  of page scripts expect the bytecode of what runs to take some megabytes per million characters run. Bytecode is not billed to
+  `MaxAllocatedBytes`, whether shared or not, so no engine's bill depends on what ran before it. Nothing else refers to it: it is freed when
+  the host and the engines that ran it drop it. There is no cache by text or name; a host that wants one keeps its own.
+- **Giving memory back.** `PreparedSource.ReleaseReparsedBodies()` lets go of the shared bytecode,
+  in every prepared source of the process, also those the host has dropped but functions in some engine still come from. Call it when the
+  process should shrink: off screen, or near a memory limit. It may be called from any thread while engines run, takes no lock, waits for
+  nothing, calls no host code, allocates nothing and does not throw. It collects nothing itself: the memory comes back with the next full
+  garbage collection, blocking or not. Results, errors, bills and record logs stay the same. Later evaluations parse and compile again,
+  which takes time and some stack, and keep the bytecode at once. Functions that engines already hold keep the bytecode they use. Bodies of
   functions that are inside a released one and not yet called stay as long as the engine that made them.
 
 ## Modules

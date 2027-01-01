@@ -28,6 +28,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   of through a nested .NET call. Such a chain no longer takes host stack, so `RangeError: Maximum call stack size exceeded` comes
   later: getters reach `MaxCallDepth` (10,000) and traps 600 levels also on a small thread, where 1 MB used to end trap recursion
   at about a hundred. Compiled code calls them as before. Hosts that set `MaxNativeDepth` get this too; the calls count toward it.
+- Engines and realms that run one `PreparedSource` share its bytecode from the second evaluation on, instead of each compiling its own.
+  Only what running never writes to is shared; `ReleaseReparsedBodies` lets go of it too.
 - A function called back from a built-in or from .NET, and the clearing of a finished call, no longer go through the runtime's array
   helpers for a few values; `forEach`, `map`, `filter` and the like read a dense element once.
 - Less garbage when a function is compiled again in a new realm: looking up code that is already translated allocates

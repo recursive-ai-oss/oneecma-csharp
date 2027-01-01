@@ -208,6 +208,9 @@ internal sealed partial class Compiler
         _tailCalls = tailCalls;
     }
 
+    /// <summary>The product is a template of <see cref="SharedCode"/>: it belongs to no engine.</summary>
+    private bool _template;
+
     /// <summary>The kind of the nearest function that is not an arrow, which decides what a direct eval may refer to.</summary>
     private static FunctionKind EffectiveKind(FnState? f) => f is null ? FunctionKind.Script : f.Kind == FunctionKind.Arrow ? f.EnclosingKind : f.Kind;
 
@@ -350,6 +353,17 @@ internal sealed partial class Compiler
     /// <summary>Compiles a script (ECMA-262 16.1.7 GlobalDeclarationInstantiation is performed by the DeclareGlobals instruction).</summary>
     internal static FunctionCode CompileScript(Syntax.Program program, SourceText source, bool dynamicFunction = false)
         => WithStack(() => new Compiler(source, false) { _unboundFunctionName = dynamicFunction }.RunScript(program));
+
+    /// <summary>The script of a parse, from the code its engines share when it is a prepared source's.</summary>
+    internal static FunctionCode CompileScript(Syntax.ParseResult parsed) => parsed.Shared is { } shared
+        ? shared.Instantiate(parsed, static (parsed, template) => WithStack(() => new Compiler(parsed.Source, false) { _template = template }.RunScript(parsed.Program)))
+        : CompileScript(parsed.Program, parsed.Source);
+
+    /// <summary>The module of a parse, from the code its engines share when it is a prepared source's.</summary>
+    internal static FunctionCode CompileModule(Syntax.ParseResult parsed, string moduleId) => parsed.Shared is { } shared
+        // A prepared module is linked only under the name it was prepared with, so the template's name is every engine's.
+        ? shared.Instantiate(parsed, static (parsed, template) => WithStack(() => new Compiler(parsed.Source, false) { _template = template }.RunModule(parsed.Program, parsed.Source.Name)))
+        : CompileModule(parsed.Program, parsed.Source, moduleId);
 
     /// <summary>
     /// Compiles the result of parsing with <see cref="Syntax.ParseGoal.AsyncFunctionBody"/> as a script whose value is the async function

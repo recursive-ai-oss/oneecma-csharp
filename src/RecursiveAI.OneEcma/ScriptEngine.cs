@@ -442,7 +442,7 @@ public sealed partial class ScriptEngine
             }
 
             _agent.Sources[fileName] = pr.Source;
-            FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
+            FunctionCode code = Compiler.CompileScript(pr);
             var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
             JsValue v = Vm.RunEntry(_agent, frame);
             DrainJobs();

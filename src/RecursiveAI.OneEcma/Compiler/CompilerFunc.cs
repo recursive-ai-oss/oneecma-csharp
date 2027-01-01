@@ -133,7 +133,7 @@ internal sealed partial class Compiler
         else
         {
             code.Pending = pending;
-            if (fn is { Lazy: not null, Body: BlockStatement { Body.Count: > 0 } } && Agent.CurrentOrNull is { } agent)
+            if (!_template && fn is { Lazy: not null, Body: BlockStatement { Body.Count: > 0 } } && Agent.CurrentOrNull is { } agent)
             {
                 (agent.UncalledWithBodies ??= []).Add(code);
             }
@@ -162,33 +162,39 @@ internal sealed partial class Compiler
 
     private static bool CompilePendingHere(FunctionCode code)
     {
-        PendingBody p = code.Pending!;
-        if (p.Node is { Lazy: { } lazy, Body: BlockStatement { Body.Count: 0 } })
+        if (code.Origin is not { } origin)
         {
-            FunctionNode? node = Volatile.Read(ref lazy.Reparsed);
-            if (node is null)
-            {
-                node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded");
-                if (lazy.Keep && lazy.Seen)
-                {
-                    node = Interlocked.CompareExchange(ref lazy.Reparsed, node, null) ?? node;
-                    lazy.Known.NoteReparsed();
-                }
-                else if (lazy.Keep)
-                {
-                    lazy.Seen = true;
-                }
-            }
+            CompilePendingBody(code, template: false);
+            return true;
+        }
 
+        FunctionCode? body = Volatile.Read(ref origin.Body);
+        if (body is null)
+        {
+            // Compiled aside and published whole: engines on other threads read the template.
+            var made = origin.ShallowCopy();
+            CompilePendingBody(made, template: true);
+            body = Interlocked.CompareExchange(ref origin.Body, made, null) ?? made;
+        }
+
+        code.TakeBody(body);
+        return true;
+    }
+
+    private static void CompilePendingBody(FunctionCode code, bool template)
+    {
+        PendingBody p = code.Pending!;
+        if (p.Node is { Lazy: not null, Body: BlockStatement { Body.Count: 0 } })
+        {
+            FunctionNode node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded");
             p = p with { Node = node };
         }
 
-        var c = new Compiler(code.Source, p.EvalUnit, p.Fast, p.TailCalls) { _unknownParent = p.UnknownParent };
+        var c = new Compiler(code.Source, p.EvalUnit, p.Fast, p.TailCalls) { _unknownParent = p.UnknownParent, _template = template };
         c.CompileBody(code, p, cell: false);
 
         // Only now, so that a compile stopped by a very deep tree on a nearly full host stack is tried again at the next call.
         code.Pending = null;
-        return true;
     }
 
     private void CompileBody(FunctionCode code, PendingBody pending, bool cell)

@@ -92,7 +92,6 @@ public sealed class ParseOptions
     internal bool NoteKeptBodies { get; init; }
 
     /// <summary>Set for a tree that several engines run: a body parsed again is kept for the engines that follow.</summary>
-    internal bool KeepReparsedBodies { get; init; }
 
     internal ParseOptions Fully()
     {
@@ -123,6 +122,9 @@ public sealed class ParseResult
         Source = source;
         Diagnostics = diagnostics;
     }
+
+    /// <summary>The bytecode shared by the engines that run this parse; null unless the parse is a prepared source's.</summary>
+    internal SharedCode? Shared { get; set; }
 
     /// <summary>For <see cref="ParseGoal.AsyncFunctionBody"/>: the async function that wraps <see cref="Program"/>'s statements; null for other goals.</summary>
     internal FunctionNode? AsyncBody { get; }
