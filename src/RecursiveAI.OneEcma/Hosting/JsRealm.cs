@@ -265,7 +265,7 @@ public sealed partial class JsRealm
     }
 
     /// <summary>Runs a prepared classic script in this realm, then drains the job queue (see <see cref="ScriptEngine.Evaluate(PreparedSource, CancellationToken)"/>).</summary>
-    /// <param name="script">The script, from <see cref="PreparedSource.Script"/>.</param>
+    /// <param name="script">The script, from <see cref="PreparedSource.Script(string, string, CancellationToken)"/>.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>The completion value.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="script"/> is <see langword="null"/>.</exception>

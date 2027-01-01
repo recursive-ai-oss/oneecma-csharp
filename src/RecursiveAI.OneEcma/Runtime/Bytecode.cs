@@ -1410,6 +1410,7 @@ internal sealed partial class Frame : ThisContext
 
         return new StackFrameInfo(name, code.Source, span, async, construct)
         {
+            Origin = realm.Weak,
             Pos = code.Pos.Length > pc ? code.Pos[pc] : -1,
             TypeName = type,
             IsTopLevel = top,

@@ -195,8 +195,26 @@ public sealed record StackFrameInfo(string Function, SourceText Source, Span Spa
     /// <summary>The frame's function when it has a name that no scope binds, for the explainer to offer.</summary>
     internal ScriptFunction? Unbound { get; init; }
 
-    /// <summary>The realm of the frame.</summary>
+    /// <summary>The realm of the frame, kept for the explainer of a traced replay.</summary>
     internal Realm? ScopeRealm { get; init; }
+
+    /// <summary>The realm of the frame's function, held weakly.</summary>
+    internal WeakReference<Realm>? Origin { get; init; }
+
+    /// <summary>
+    /// The realm of the function running in this frame, as one of the engine's <see cref="JsRealm"/>s: for a built-in's frame the
+    /// realm that built-in belongs to, for code made by <c>eval</c> or <c>Function</c> the realm it was made in. It is read when asked,
+    /// and is meant for the frames of <see cref="ScriptEngine.CaptureStack"/>, <see cref="JsException.Frames"/> and
+    /// <see cref="JsLimitException.Frames"/>.
+    /// </summary>
+    /// <remarks>
+    /// Null for a .NET frame; for a frame of a realm that has been released, also when its promise jobs go on, so a frame does not
+    /// keep a realm alive or hand it out again; for async frames rebuilt from a record log; in a replay; and in the frames of a
+    /// <see cref="Diagnostics.Diagnostic"/>.
+    /// </remarks>
+    public JsRealm? Realm => Origin is { } held && held.TryGetTarget(out Realm? realm) && !realm.IsReleased && realm.Agent.Recorder is not { Replaying: true }
+        ? realm.HostRealm
+        : null;
 
     /// <summary>The position in the original source when the host asked for source maps in stack traces and the generated position has a mapping; null otherwise. <see cref="Source"/> and <see cref="Span"/> stay the generated code's.</summary>
     public MappedLocation? Original { get; init; }
@@ -1360,7 +1378,7 @@ internal sealed partial class Agent
             return null!;
         }
 
-        return new StackFrameInfo(name, Frame.NativeSource, new Span(0, 0), false, isNew) { IsNative = true, TypeName = isNew || thisValue.IsNullish ? null : Frame.TypeNameOf(thisValue) };
+        return new StackFrameInfo(name, Frame.NativeSource, new Span(0, 0), false, isNew) { Origin = fn.Realm.Weak, IsNative = true, TypeName = isNew || thisValue.IsNullish ? null : Frame.TypeNameOf(thisValue) };
     }
 
     /// <summary>Gives back bytes that were charged for something that has now gone (a job that ran, a reaction that fired); the total never goes below zero.</summary>
