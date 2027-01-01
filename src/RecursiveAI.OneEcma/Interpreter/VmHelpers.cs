@@ -1145,12 +1145,20 @@ internal static partial class Vm
             throw Agent.StackRanOut();
         }
 
-        // Asked before the frame is made, as for a call of a function from script, so that the trace ends at the read that was refused.
         if (ag.CallDepth >= ag.Limits.MaxCallDepth)
         {
-            throw Errors.Range("Maximum call stack size exceeded");
+            throw RefuseAccessor(ag, caller, fn, thisValue, args);
         }
 
+        Frame f = PrepareAccessor(ag, caller, fn, thisValue, args);
+        f.Depth = ++ag.CallDepth;
+
+        return f;
+    }
+
+    /// <summary>Makes the frame of a getter or a trap and makes it the running one.</summary>
+    private static Frame PrepareAccessor(Agent ag, Frame caller, ScriptFunction fn, in JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
         Frame f = PrepareFrame(ag, fn, thisValue, [], 0, args.Length, null);
         if (!args.IsEmpty)
         {
@@ -1162,9 +1170,23 @@ internal static partial class Vm
         f.Caller = caller;
         ag.Frame = f;
         SetRealm(ag, f.Realm);
-        f.Depth = ++ag.CallDepth;
-
         return f;
+    }
+
+    /// <summary>
+    /// The RangeError for a getter or a trap past <see cref="EngineLimits.MaxCallDepth"/>. As when it is called through
+    /// <see cref="CallFunction"/>, the error is made with the callee's frame on top, so its trace begins in the function that was not
+    /// entered, and it is thrown at the read in the caller, which is the running frame again.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static JsException RefuseAccessor(Agent ag, Frame caller, ScriptFunction fn, in JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
+        Frame f = PrepareAccessor(ag, caller, fn, thisValue, args);
+        f.Depth = ag.CallDepth + 1;
+        JsException refused = Errors.Range("Maximum call stack size exceeded");
+        ag.Frame = caller;
+        SetRealm(ag, caller.Realm);
+        return refused;
     }
 
     /// <summary>The checks of a "get" trap's result, for a trap that ran as a frame (see <see cref="ReadInLoop"/>).</summary>

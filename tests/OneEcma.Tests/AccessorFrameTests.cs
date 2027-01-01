@@ -75,6 +75,37 @@ public sealed class AccessorFrameTests
         Assert.Equal("Error: deep\n    at get x (<anonymous>:1:27)\n    at Object.get (<anonymous>:1:93)\n    at f (<anonymous>:2:25)\n    at <anonymous>:3:7", stack);
     }
 
+    // Node's trace of endless recursion through a getter begins in the getter that could not be entered, and so does ours.
+    [Theory]
+    [InlineData("var o = { get x() { n(); return o.x } };")]
+    [InlineData("var o = { get x() { return o.y }, get y() { n(); return o.x } };")]
+    [InlineData("var o = new Proxy({}, { get() { n(); return o.x } });")]
+    public void TheTraceAtTheCallDepthIsTheSameInEveryMode(string declare)
+    {
+        string source = declare + " function n() {}\ntry { o.x } catch (e) { e.stack }";
+        var traces = new List<string>();
+        foreach (int threshold in (int[])[0, 1])
+        {
+            foreach (int nativeDepth in (int[])[int.MaxValue, 1000])
+            {
+                var engine = new ScriptEngine(new ScriptEngineOptions
+                {
+                    CompileHotCode = threshold > 0,
+                    CompileThreshold = threshold,
+                    Limits = new EngineLimits { MaxCallDepth = 6, MaxNativeDepth = nativeDepth },
+                });
+                traces.Add(engine.Evaluate(source, cancellationToken: Ct).ToString()!);
+                Assert.Null(ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Trace = false }, Ct).Divergence);
+                Assert.Null(ScriptEngine.Replay(engine.RecordLog, new ReplayOptions(), Ct).Divergence);
+            }
+        }
+
+        Assert.All(traces, t => Assert.Equal(traces[^1], t));
+        string[] lines = traces[0].Split('\n');
+        Assert.Equal("RangeError: Maximum call stack size exceeded", lines[0]);
+        Assert.NotEqual(lines[2], lines[1]);
+    }
+
     private static string OnThread(Func<string> work)
     {
         string result = "";
