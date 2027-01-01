@@ -705,6 +705,15 @@ internal sealed partial class FunctionCode
 
     /// <summary>Null without regular-expression literals. One object for a template and all its copies.</summary>
     internal LiteralPatterns? Literals;
+
+    /// <summary>What <see cref="StackSize"/> holds beyond the deepest operand stack the compiler counted.</summary>
+    internal const int SpareStack = 8;
+
+    /// <summary>
+    /// The leading slots of a frame's stack that a call can write: the locals, then the operand stack at its deepest. A frame to
+    /// be used again is cleared only this far, so nothing may write above it.
+    /// </summary>
+    internal int UsedSlots => NumLocals + StackSize - SpareStack;
     internal SourceText Source = null!;
     internal int SrcStart;
     internal int SrcEnd;
@@ -1207,7 +1216,12 @@ internal sealed partial class Frame : ThisContext
             Env.Release(env);
         }
 
-        JsValue.Wipe(f.Stack);
+        JsValue.Wipe(f.Stack, c.UsedSlots);
+        if (CheckWipes)
+        {
+            f.RequireWiped();
+        }
+
         if (f.OwnArgs is { } own)
         {
             JsValue.Wipe(own);
@@ -1255,6 +1269,23 @@ internal sealed partial class Frame : ThisContext
         }
 
         c.FreeCount = n + 1;
+    }
+
+    /// <summary>
+    /// Set by test runs: every recycled frame is then looked over for a value left above <see cref="FunctionCode.UsedSlots"/>,
+    /// which would mean that something writes deeper than the compiler counted.
+    /// </summary>
+    internal static bool CheckWipes;
+
+    private void RequireWiped()
+    {
+        foreach (ref readonly JsValue v in Stack.AsSpan())
+        {
+            if (v.Bits != 0 || v.Ref is not null)
+            {
+                throw new InvalidOperationException("A recycled frame still holds a value: " + Code.Name + ", " + Code.UsedSlots + " slots used of " + Stack.Length);
+            }
+        }
     }
 
     /// <summary>Forgets who called this frame; the next entry sets it again.</summary>

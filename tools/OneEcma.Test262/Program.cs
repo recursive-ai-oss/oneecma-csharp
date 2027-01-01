@@ -106,6 +106,9 @@ internal static class Program
             return TierDiff.Programs(filters, tiers.Count > 0 ? tiers : [.. Tier.All], iterations);
         }
 
+        // A test run looks over every recycled frame for a value left behind (Runtime/Bytecode.cs).
+        Frame.CheckWipes = true;
+
         string? dataDir = FindDataDir();
         string pinned = dataDir is null ? "" : File.ReadAllText(Path.Combine(dataDir, "pin.txt")).Split('\n')[0].Trim();
         suite ??= Environment.GetEnvironmentVariable("ONEECMA_TEST262")
