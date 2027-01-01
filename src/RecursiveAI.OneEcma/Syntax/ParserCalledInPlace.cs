@@ -11,6 +11,9 @@ internal sealed partial class Parser
     // The starts of the function expressions that hold nothing of the function around them, for later parses of single bodies.
     private HashSet<int>? _detached;
 
+    // What FreeNames found in bodies that were left out of the tree, by where the function starts, until the call is read.
+    private Dictionary<int, HashSet<string>?>? _leftOutFree;
+
     private void NoteCalledInPlace(Node callee)
     {
         if (callee is not FunctionNode { IsArrow: false, IsAsync: false, IsGenerator: false, HasDirectEval: false, Flavor: FunctionFlavor.Normal } fn
@@ -25,26 +28,69 @@ internal sealed partial class Parser
             return;
         }
 
-        if (FreeNames(fn) is { } free)
+        // A body that was left out has been read for this already, while it was still there.
+        HashSet<string>? free = null;
+        if (_leftOutFree?.Remove(fn.Start, out free) != true && fn.HasSimpleParameterList && fn.Body is BlockStatement body
+            && (fn.Lazy is null || body.Body.Count > 0))
+        {
+            free = FreeNames(body, fn.Scope);
+        }
+
+        if (free is not null)
         {
             (_fn.CalledInPlace ??= []).Add((fn, free));
         }
     }
 
+    // Called before the body of a function expression is left out, which is the last time its names can be read. Only one that
+    // may be called where it stands is read. The current token is the one after the body.
+    private void NoteLeftOut(int start, BlockStatement body, Scope scope)
+    {
+        if (Is(TokenType.LParen) || (Is(TokenType.RParen) && CallFollows(_tok.Start)))
+        {
+            (_leftOutFree ??= [])[start] = FreeNames(body, scope);
+        }
+    }
+
+    // Whether the next thing after the closing parentheses and comments at `i` opens an argument list. Read from the text, so
+    // that the token reader is not asked to guess what an unread '/' starts.
+    private bool CallFollows(int i)
+    {
+        while (i < _s.Length)
+        {
+            char c = _s[i];
+            if (c == ')' || c == '\uFEFF' || char.IsWhiteSpace(c))
+            {
+                i++;
+            }
+            else if (c == '/' && i + 1 < _s.Length && _s[i + 1] == '*')
+            {
+                int end = _s.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? _s.Length : end + 2;
+            }
+            else if (c == '/' && i + 1 < _s.Length && _s[i + 1] == '/')
+            {
+                int end = _s.AsSpan(i).IndexOfAny("\n\r\u2028\u2029");
+                i = end < 0 ? _s.Length : i + end;
+            }
+            else
+            {
+                return c == '(';
+            }
+        }
+
+        return false;
+    }
+
     // Every name the function may look up outside itself, or null when it is not one to consider: a function or class inside it
     // could name anything, a private name needs its class, and in a parameter list a name can mean something else than in the body. So each node is read for at
     // most one function, and the walk is linear in the source.
-    private static HashSet<string>? FreeNames(FunctionNode fn)
+    private static HashSet<string>? FreeNames(BlockStatement body, Scope function)
     {
-        if (!fn.HasSimpleParameterList || fn.Body is not BlockStatement body || (fn.Lazy is not null && body.Body.Count == 0))
-        {
-            return null;
-        }
-
         var free = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Stack<(Node Node, Scope Scope)>();
         var children = new List<Node?>();
-        pending.Push((body, fn.Scope));
+        pending.Push((body, function));
         while (pending.TryPop(out (Node Node, Scope Scope) next))
         {
             (Node node, Scope scope) = next;
@@ -56,7 +102,7 @@ internal sealed partial class Parser
                     return null;
                 case Identifier id:
                     // The function has its own `arguments`.
-                    if (id.Name != "arguments" && !DeclaredWithin(scope, fn.Scope, id.Name))
+                    if (id.Name != "arguments" && !DeclaredWithin(scope, function, id.Name))
                     {
                         free.Add(id.Name);
                     }

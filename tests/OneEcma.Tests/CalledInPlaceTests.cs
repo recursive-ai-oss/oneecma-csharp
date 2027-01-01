@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Syntax;
 
@@ -83,6 +84,34 @@ public sealed class CalledInPlaceTests
         Assert.True(held - detached > 20000 * 90, $"{held} against {detached}");
     }
 
+    // A prepared source leaves out every body of any length, so the called function's names are read before that. The first form
+    // keeps nothing of the function around; in the second the padded function names it and must go on holding it.
+    [Theory]
+    [InlineData("function (x) {{ {0} return x + 1 }}(b)")]
+    [InlineData("(function (x) {{ {0} return x + 1 }})(b)")]
+    [InlineData("(function (x) {{ {0} return x + 1 }}\n)\n(b)")]
+    [InlineData("((function (x) {{ {0} return x + 1 }}) /* ) */ // )\n)(b)")]
+    [InlineData("(0, function (x) {{ {0} return x + 1 }}(b))")]
+    public void ACallInPlaceInAPreparedSourceCostsNoEnvironment(string call)
+    {
+        string source = "function outer(a) { var b = a, c = a; var r = " + string.Format(System.Globalization.CultureInfo.InvariantCulture, call, Padding)
+            + "; return r + c } var s = 0; for (var i = 0; i < 20000; i++) s += outer(i); String(s)";
+        string naming = source.Replace("return x + 1", "return x + c", StringComparison.Ordinal);
+
+        long detached = AllocatedPrepared(source, "400000000");
+        long held = AllocatedPrepared(naming, "599970000");
+
+        Assert.True(held - detached > 20000 * 90, $"{held} against {detached}");
+    }
+
+    private static long AllocatedPrepared(string source, string expected)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var engine = new ScriptEngine(new ScriptEngineOptions { ExplainErrors = false, Limits = new EngineLimits { MaxAllocatedBytes = long.MaxValue / 2 } });
+        Assert.Equal(expected, engine.Evaluate(PreparedSource.Script(source, cancellationToken: ct), ct).AsString);
+        return engine.RealmForTests.Agent.Allocated;
+    }
+
     [Fact]
     public void AReportStillOffersWhatTheCallerHas()
     {
@@ -101,7 +130,8 @@ public sealed class CalledInPlaceTests
         return engine.RealmForTests.Agent.Allocated;
     }
 
-    // Once as written and once inside a function whose body is left out and parsed again at its first call.
+    // Once as written, once inside a function whose body is left out and parsed again at its first call, and once with every
+    // function long enough to be left out itself.
     private static void BothWays(string body, string expected)
     {
         string plain = $"String(function outer() {{ {body} }}())";
@@ -109,6 +139,9 @@ public sealed class CalledInPlaceTests
 
         string wrapped = $"(function () {{ {Padding} return String([function outer() {{ {Padding} {body} }}][0]()); }})()";
         Assert.Equal(expected, Run(wrapped, PreparedSource.Script(wrapped, cancellationToken: TestContext.Current.CancellationToken)));
+
+        string padded = Regex.Replace(wrapped, @"function\b[^(){}]*\((?:[^()]|\([^()]*\))*\)\s*\{", "$0" + Padding);
+        Assert.Equal(expected, Run(padded, PreparedSource.Script(padded, cancellationToken: TestContext.Current.CancellationToken)));
     }
 
     private static string Run(string source, PreparedSource? prepared = null)
