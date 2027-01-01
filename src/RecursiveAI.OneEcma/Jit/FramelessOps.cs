@@ -267,7 +267,7 @@ namespace RecursiveAI.OneEcma
                 JsValue.FromObject(fn.Realm.GetTemplateObject((TemplateSite)fc.Tables[site]));
 
             internal static JsValue FreeNewRegExp(ScriptFunction fn, FunctionCode fc, int pattern, int flags) =>
-                RegExpHook.Create(fn.Realm, fc.Names[pattern], fc.Names[flags]);
+                RegExpHook.Create(fn.Realm, fc.Names[pattern], fc.Names[flags], fc.Literals);
 
             // With `check`, `target` is the base of a member expression, looked at before the key is converted.
             internal static JsValue FreeToPropKey(JsValue target, JsValue k, int check)

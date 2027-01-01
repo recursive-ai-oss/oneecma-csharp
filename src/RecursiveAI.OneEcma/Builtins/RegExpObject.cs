@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using RecursiveAI.OneEcma.RegExp;
 
@@ -113,11 +114,25 @@ internal sealed class AgentFuel : FuelMeter
     }
 }
 
+/// <summary>
+/// The compiled patterns of one function's regular-expression literals, shared by every copy of its bytecode, in every engine that
+/// runs it. What is kept never matches anything: each realm takes a <see cref="RegExpProgram.Twin"/>, which reads the same compiled
+/// code (never written after compiling) and owns its matcher. Nothing here refers to an engine.
+/// </summary>
+internal sealed class LiteralPatterns
+{
+    private readonly ConcurrentDictionary<(string, string), RegExpProgram> _compiled = new();
+
+    internal RegExpProgram? Find((string, string) literal) => _compiled.TryGetValue(literal, out RegExpProgram? kept) ? kept.Twin() : null;
+
+    internal void Keep((string, string) literal, RegExpProgram program) => _compiled.TryAdd(literal, program.Twin());
+}
+
 internal static partial class RegExpBuiltins
 {
     private const int CacheLimit = 512;
 
-    internal static RegExpProgram CompilePattern(Realm r, string pattern, string flags)
+    internal static RegExpProgram CompilePattern(Realm r, string pattern, string flags, LiteralPatterns? literals = null)
     {
         RegExpRealmData d = r.RegExpData;
         if (d.Cache.TryGetValue((pattern, flags), out RegExpProgram? p))
@@ -128,6 +143,25 @@ internal static partial class RegExpBuiltins
         // A script can build patterns of any length; the compiled program is a few words per source character.
         Agent.CurrentOrNull?.Alloc(512 + (pattern.Length * 48L));
         Agent.CurrentOrNull?.Charge(pattern.Length >> 3);
+        // Billed above whether or not another realm has compiled it already, so a limit is reached at the same place either way.
+        RegExpProgram? program = literals?.Find((pattern, flags));
+        if (program is null)
+        {
+            program = CompileNew(pattern, flags);
+            literals?.Keep((pattern, flags), program);
+        }
+
+        if (d.Cache.Count >= CacheLimit)
+        {
+            d.Cache.Clear();
+        }
+
+        d.Cache[(pattern, flags)] = program;
+        return program;
+    }
+
+    private static RegExpProgram CompileNew(string pattern, string flags)
+    {
         RegExpCompileResult res;
         try
         {
@@ -142,26 +176,16 @@ internal static partial class RegExpBuiltins
             throw Agent.StackRanOut();
         }
 
-        if (res.Program is null)
-        {
-            throw Errors.Syntax(res.Diagnostics.Count > 0 ? res.Diagnostics[0].Message : "Invalid regular expression: /" + pattern + "/" + flags + ": Invalid pattern");
-        }
-
-        if (d.Cache.Count >= CacheLimit)
-        {
-            d.Cache.Clear();
-        }
-
-        d.Cache[(pattern, flags)] = res.Program;
-        return res.Program;
+        return res.Program
+            ?? throw Errors.Syntax(res.Diagnostics.Count > 0 ? res.Diagnostics[0].Message : "Invalid regular expression: /" + pattern + "/" + flags + ": Invalid pattern");
     }
 
     /// <summary>The value of a regular-expression literal, evaluated each time the literal is (ECMA-262 13.2.7.3).</summary>
-    internal static JsValue CreateLiteral(Realm r, string pattern, string flags)
+    internal static JsValue CreateLiteral(Realm r, string pattern, string flags, LiteralPatterns? literals = null)
     {
         RegExpRealmData d = r.RegExpData;
         var o = new JsRegExp(d.Prototype, r, true);
-        o.Initialize(CompilePattern(r, pattern, flags), pattern, flags);
+        o.Initialize(CompilePattern(r, pattern, flags, literals), pattern, flags);
         return JsValue.FromObject(o);
     }
 

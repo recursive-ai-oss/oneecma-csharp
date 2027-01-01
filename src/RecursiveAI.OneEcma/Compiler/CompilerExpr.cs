@@ -130,6 +130,7 @@ internal sealed partial class Compiler
                 Emit(Op.PushConst, AddConst(JsValue.FromBigInt(bi.Value)));
                 break;
             case RegExpLiteral re:
+                _f.HasLiterals = true;
                 Emit(Op.NewRegExp, NameConst(re.Pattern), NameConst(re.Flags));
                 break;
             case Identifier id:

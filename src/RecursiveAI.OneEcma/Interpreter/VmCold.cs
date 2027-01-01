@@ -419,7 +419,7 @@ internal static partial class Vm
                     }
 
                 case Op.NewRegExp:
-                    st[sp++] = RegExpHook.Create(f.Realm, fc.Names[ins.A], fc.Names[ins.B]);
+                    st[sp++] = RegExpHook.Create(f.Realm, fc.Names[ins.A], fc.Names[ins.B], fc.Literals);
                     break;
                 case Op.TemplateObject:
                     st[sp++] = JsValue.FromObject(f.Realm.GetTemplateObject((TemplateSite)fc.Tables[ins.A]));

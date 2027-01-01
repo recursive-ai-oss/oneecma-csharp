@@ -223,9 +223,9 @@ internal static class RegExpHook
 {
     internal static Func<Realm, string, string, JsValue>? Factory;
 
-    internal static JsValue Create(Realm r, string pattern, string flags)
+    internal static JsValue Create(Realm r, string pattern, string flags, LiteralPatterns? literals)
     {
-        return Factory is null ? RegExpBuiltins.CreateLiteral(r, pattern, flags) : Factory(r, pattern, flags);
+        return Factory is null ? RegExpBuiltins.CreateLiteral(r, pattern, flags, literals) : Factory(r, pattern, flags);
     }
 }
 

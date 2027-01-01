@@ -99,6 +99,31 @@ public sealed class SharedCodeTests
         }
     }
 
+    // A realm that finds a literal's pattern already compiled is billed as the one that compiled it, and matches with its own state.
+    [Theory]
+    [InlineData(ExecutionMode.Fast, 0)]
+    [InlineData(ExecutionMode.Fast, 1)]
+    [InlineData(ExecutionMode.Friendly, 0)]
+    public void LiteralPatternsCompiledElsewhereAreBilledAndMatchTheSame(ExecutionMode mode, int compileAfter)
+    {
+        const string Source = """
+            function f() { const g = /a(?<n>b+)/g, r = []; let m; while ((m = g.exec('abb ab abbb'))) r.push(m.groups.n, g.lastIndex); return r.join(); }
+            let s; for (let i = 0; i < 30; i++) s = f(); s + '|' + /x\d{2}/.test('x42') + (() => /[q-s]+$/u.exec('aqrs')[0])()
+            """;
+        PreparedSource prepared = PreparedSource.Script(Source, "r.js", Ct);
+        var seen = new List<(string, long, long)>();
+        for (int i = 0; i < 5; i++)
+        {
+            ScriptEngine engine = Make(mode, compileAfter);
+            long allocated = engine.AgentInternal.Allocated, fuel = engine.AgentInternal.Fuel;
+            string result = engine.ToDisplayString(engine.Evaluate(prepared, Ct));
+            seen.Add((result, engine.AgentInternal.Allocated - allocated, fuel - engine.AgentInternal.Fuel));
+        }
+
+        Assert.Equal("bb,3,b,6,bbb,11|trueqrs", seen[0].Item1);
+        Assert.All(seen, s => Assert.Equal(seen[0], s));
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference[] RunAndRelease(ScriptEngine engine, PreparedSource prepared)
     {
@@ -142,7 +167,7 @@ public sealed class SharedCodeTests
         "Name", "InferredName", "StackName", "Length", "Strict", "IsAsync", "IsGenerator", "Kind", "Source", "SrcStart", "SrcEnd",
         "HasParamExpressions", "UsesOuterThis", "UnboundSelfName", "Detached", "Unobservable", "IsClassMember", "ModuleId", "Host",
         "Pending", "Body", "Ops", "SpanStart", "SpanEnd", "Pos", "ValueSpans", "Consts", "Names", "LazyText", "Functions", "Scopes",
-        "Tables", "Caches", "NumLocals", "BindingLocals", "StackSize", "LazyArgumentsMap", "FuncScope",
+        "Tables", "Caches", "Literals", "NumLocals", "BindingLocals", "StackSize", "LazyArgumentsMap", "FuncScope",
     ];
 
     private static void AssertNeverRun(PreparedSource prepared)

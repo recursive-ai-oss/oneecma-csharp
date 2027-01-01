@@ -172,6 +172,7 @@ internal sealed partial class FunctionCode
         Scopes = body.Scopes;
         Tables = body.Tables;
         Caches = body.Caches;
+        Literals = body.Literals;
         NumLocals = body.NumLocals;
         BindingLocals = body.BindingLocals;
         StackSize = body.StackSize;

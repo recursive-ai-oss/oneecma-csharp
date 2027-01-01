@@ -310,6 +310,7 @@ internal sealed partial class Compiler
         internal List<ScopeInfo> Scopes;
         internal List<object> Tables;
         internal int CacheCount;
+        internal bool HasLiterals;
         internal int NumLocals;
         internal int BindingLocals;
 
@@ -1417,6 +1418,7 @@ internal sealed partial class Compiler
         code.Scopes = [.. f.Scopes];
         code.Tables = [.. f.Tables];
         code.Caches = f.CacheCount == 0 ? [] : new PropCache?[f.CacheCount];
+        code.Literals = f.HasLiterals ? new LiteralPatterns() : null;
         code.NumLocals = f.NumLocals;
         code.BindingLocals = f.BindingLocals;
         code.StackSize = f.MaxDepth + 8;
