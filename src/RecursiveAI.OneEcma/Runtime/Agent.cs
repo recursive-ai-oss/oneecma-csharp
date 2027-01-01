@@ -21,7 +21,7 @@ public enum LimitKind
     /// <summary>The cancellation token was signalled.</summary>
     Cancelled,
 
-    /// <summary>Native code re-entered the interpreter too deeply (comparators, getters, proxy traps).</summary>
+    /// <summary>Built-ins or host functions called back into script too deeply (see <see cref="EngineLimits.MaxNativeDepth"/>).</summary>
     NativeDepth,
 
     /// <summary>The host ended the run from another thread with <see cref="ScriptEngine.Terminate"/> or <see cref="ScriptEngine.Interrupt"/>.</summary>
@@ -107,8 +107,12 @@ public sealed class EngineLimits
     public bool BoundWrapperChains { get; set; }
 
     /// <summary>
-    /// How deeply built-ins, accessors and engine operations may call back into script, one call inside another, before the run ends with
-    /// an uncatchable <see cref="LimitKind.NativeDepth"/> limit. Default <see cref="int.MaxValue"/>: no count of its own, so such recursion ends
+    /// How deeply built-ins, host functions, accessors, proxy traps and engine operations may call into script, one call inside another.
+    /// All of them are counted together. The call past the bound ends in one of two ways. Where a built-in (other than
+    /// <c>Reflect.get</c> and <c>Reflect.set</c>) or a host function makes it,
+    /// the run ends with a <see cref="LimitKind.NativeDepth"/> limit the script cannot catch. Where the script's own property read or
+    /// write, operator or proxy operation makes it, it throws a RangeError ("Maximum call stack size exceeded") the script can catch,
+    /// as recursion between functions does. Default <see cref="int.MaxValue"/>: no count of its own, so such recursion ends
     /// as recursion between script functions does, in a RangeError the script can catch, at <see cref="MaxCallDepth"/> or when the
     /// calling thread's stack is nearly used up.
     /// </summary>
@@ -519,6 +523,15 @@ internal sealed partial class Agent
         _nesting++;
         return true;
     }
+
+    /// <summary>
+    /// What a call into script past <see cref="EngineLimits.MaxNativeDepth"/> throws. Where the script itself made the call, by reading
+    /// or writing a property or by an operator, it is the RangeError of deep recursion; where a built-in or a host function calls back,
+    /// it is the limit the script cannot catch. <c>Reflect.get</c> and <c>Reflect.set</c> are the script's own read and write.
+    /// </summary>
+    internal Exception NativeDepthReached() => CurrentNative is null or { Known: KnownBuiltin.ReflectGet or KnownBuiltin.ReflectSet }
+        ? StackRanOut()
+        : Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + Limits.MaxNativeDepth + " levels deep");
 
     /// <summary>The RangeError of calls nested too deeply, thrown after <see cref="HasStack"/> said no.</summary>
     internal static JsException StackRanOut() => Errors.Range("Maximum call stack size exceeded");

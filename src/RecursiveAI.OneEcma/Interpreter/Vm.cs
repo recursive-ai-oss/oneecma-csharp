@@ -32,7 +32,7 @@ internal static partial class Vm
         ag.ThrowIfAsking();
         if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
         {
-            throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
+            throw ag.NativeDepthReached();
         }
 
         if (!ag.HasStack())
@@ -52,6 +52,7 @@ internal static partial class Vm
         Frame? savedFrame = ag.Frame;
         int savedDepth = ag.CallDepth;
         int savedNesting = ag.Nesting;
+        int savedNativeDepth = ag.NativeDepth;
         Realm savedRealm = ag.Realm;
         NativeFunction? savedNative = ag.CurrentNative;
         JsValue savedNativeThis = ag.CurrentNativeThis;
@@ -107,7 +108,7 @@ internal static partial class Vm
             ag.CurrentNative = savedNative;
             ag.CurrentNativeThis = savedNativeThis;
             ag.CurrentNativeNew = savedNativeNew;
-            ag.NativeDepth--;
+            ag.NativeDepth = savedNativeDepth;
             Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
@@ -213,7 +214,7 @@ internal static partial class Vm
 
         if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
         {
-            throw ag.Limit(LimitKind.NativeDepth, "Native code re-entered the interpreter more than " + ag.Limits.MaxNativeDepth + " levels deep");
+            throw ag.NativeDepthReached();
         }
 
         // Generators, async functions and modules re-enter here, and can nest as callbacks do.
@@ -225,6 +226,7 @@ internal static partial class Vm
         Frame? savedFrame = ag.Frame;
         int savedDepth = ag.CallDepth;
         int savedNesting = ag.Nesting;
+        int savedNativeDepth = ag.NativeDepth;
         Realm savedRealm = ag.Realm;
         NativeFunction? savedNative = ag.CurrentNative;
         JsValue savedNativeThis = ag.CurrentNativeThis;
@@ -251,7 +253,7 @@ internal static partial class Vm
             ag.CurrentNative = savedNative;
             ag.CurrentNativeThis = savedNativeThis;
             ag.CurrentNativeNew = savedNativeNew;
-            ag.NativeDepth--;
+            ag.NativeDepth = savedNativeDepth;
             Profiling.HostLeave(ag);
             ag.Frame = savedFrame;
             ag.CallDepth = savedDepth;
@@ -506,10 +508,9 @@ internal static partial class Vm
 
                     ag.CallDepth--;
                     f.State = FrameState.Completed;
-                    if (f.TrapTarget is not null)
+                    if (f.IsAccessor)
                     {
-                        f.TrapTarget = null;
-                        ag.Ascend();
+                        LeaveAccessor(ag, f);
                     }
 
                     if (f.Owner is PromiseObject asyncPromise && f.Code.IsAsync && !f.Code.IsGenerator && f.Code.Kind != FunctionKind.Module)
@@ -2279,10 +2280,9 @@ internal static partial class Vm
                             f = f.Caller!;
                             ag.Frame = f;
                             SetRealm(ag, f.Realm);
-                            if (done.TrapTarget is { } trapTarget)
+                            if (done.IsAccessor)
                             {
-                                done.TrapTarget = null;
-                                FinishTrapRead(ag, trapTarget, f, rv);
+                                FinishAccessor(ag, done, f, rv);
                             }
 
                             st = f.Stack;
@@ -2417,7 +2417,7 @@ internal static partial class Vm
                         {
                             int argc = ins.A;
                             int bs = sp - argc - 2;
-                            if (st[bs].Ref is ScriptFunction sf && !f.IsConstruct && (f.TrapTarget is null || !(sf.Code.IsAsync || sf.Code.IsGenerator)))
+                            if (st[bs].Ref is ScriptFunction sf && !f.IsConstruct && (!f.IsAccessor || !(sf.Code.IsAsync || sf.Code.IsGenerator)))
                             {
                                 // ECMA-262 PrepareForTailCall (7.3.?): the callee takes this frame's place, so depth does not grow.
                                 if (--ag.Fuel < 0)
@@ -2431,7 +2431,9 @@ internal static partial class Vm
                                 nf.Caller = f.Caller;
                                 nf.Depth = f.Depth;
                                 nf.IsEntry = f.IsEntry;
+                                nf.IsAccessor = f.IsAccessor;
                                 nf.TrapTarget = f.TrapTarget;
+                                f.IsAccessor = false;
                                 f.TrapTarget = null;
                                 if (f.IsEntry && entry.Nested)
                                 {

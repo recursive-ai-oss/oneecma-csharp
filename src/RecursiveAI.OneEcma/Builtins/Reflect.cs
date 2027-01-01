@@ -111,7 +111,7 @@ internal static partial class Builtins
             JsObject o = ReflectTarget(A(a, 0), "set");
             PropertyKey key = Ops.ToPropertyKey(A(a, 1));
             return Ops.Bool(o.Set(key, A(a, 2), a.Length > 3 ? a[3] : A(a, 0)));
-        });
+        }, KnownBuiltin.ReflectSet);
 
         r.Method(reflect, "setPrototypeOf", 2, (t, a, nt) =>
         {

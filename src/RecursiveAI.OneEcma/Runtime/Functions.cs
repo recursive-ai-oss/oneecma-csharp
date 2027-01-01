@@ -37,6 +37,9 @@ internal enum KnownBuiltin : byte
     /// <summary><c>Function.prototype.call</c>.</summary>
     FunctionCall,
 
+    /// <summary><c>Reflect.set</c>, which has no short form: it is named to be told apart (<see cref="Agent.NativeDepthReached"/>).</summary>
+    ReflectSet,
+
     // From here on each has a method of its name in Builtins.ShortForms.
     IsArray,
     ObjectIs,
