@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 
@@ -15,10 +16,10 @@ internal static class CodeCache
     // Bounds what a long-lived process keeps; compiled methods no entry refers to are collected.
     private const int Capacity = 4096;
 
-    private static readonly ConcurrentDictionary<Key, Forms> Methods = new();
+    private static readonly ConcurrentDictionary<Key, Forms> Methods = new(new Key.Comparer());
 
     // By the bytecode alone, whatever its forms guess: the first forms compiled for it, with the plan they were made for.
-    private static readonly ConcurrentDictionary<Key, (Forms Forms, GuessPlan Plan)> ByBytecode = new();
+    private static readonly ConcurrentDictionary<Key, (Forms Forms, GuessPlan Plan)> ByBytecode = new(new Key.Comparer());
 
     // TAKING OVER WHAT IS ALREADY THERE.
     //
@@ -37,7 +38,7 @@ internal static class CodeCache
     [RequiresDynamicCode("Runs emitted IL; callers check RuntimeFeature.IsDynamicCodeSupported.")]
     internal static void Adopt(FunctionCode code)
     {
-        if (ByBytecode.TryGetValue(Key.Of(code, GuessPlan.None), out var known))
+        if (Key.TryFind(ByBytecode, code, GuessPlan.None, out var known))
         {
             code.GuessPlan = known.Plan;
             code.Guesses = known.Plan.Count == 0 ? [] : new Guess[known.Plan.Count];
@@ -99,7 +100,11 @@ internal static class CodeCache
         }
 
         // The entry may have gone with a full cache; the code keeps what it has.
-        Forms forms = Methods.GetOrAdd(Key.Of(code, code.GuessPlan!), _ => new Forms(compiled, mayBeFree: true));
+        if (!Key.TryFind(Methods, code, code.GuessPlan!, out Forms? forms))
+        {
+            forms = Methods.GetOrAdd(Key.Of(code, code.GuessPlan!), new Forms(compiled, mayBeFree: true));
+        }
+
         if (direct ? forms.Direct : forms.Free is not null)
         {
             // Another engine that runs the same code got there first.
@@ -204,8 +209,7 @@ internal static class CodeCache
         // The cells are there before any form is, since only this thread runs the code.
         code.GuessPlan ??= GuessPlan.Of(code, out code.Guesses);
         code.SeenBuiltins = null;
-        var key = Key.Of(code, code.GuessPlan);
-        if (Methods.TryGetValue(key, out Forms? known))
+        if (Key.TryFind(Methods, code, code.GuessPlan, out Forms? known))
         {
             Give(code, known);
             return;
@@ -218,6 +222,7 @@ internal static class CodeCache
         }
 
         analysis.Guesses = code.GuessPlan;
+        var key = Key.Of(code, code.GuessPlan);
         if (!background)
         {
             Compile(code, analysis, key, background: false);
@@ -296,18 +301,65 @@ internal static class CodeCache
         private Key(long[] words)
         {
             _words = words;
+            _hash = HashOf(words);
+        }
+
+        private static int HashOf(ReadOnlySpan<long> words)
+        {
             var hash = default(HashCode);
             foreach (long w in words)
             {
                 hash.Add(w);
             }
 
-            _hash = hash.ToHashCode();
+            return hash.ToHashCode();
         }
 
+        /// <summary>Compares keys with each other and with words that have not been made into one.</summary>
+        internal sealed class Comparer : IEqualityComparer<Key>, IAlternateEqualityComparer<ReadOnlySpan<long>, Key>
+        {
+            public bool Equals(Key? x, Key? y) => x is null ? y is null : x.Equals(y);
+
+            public int GetHashCode(Key obj) => obj._hash;
+
+            public bool Equals(ReadOnlySpan<long> alternate, Key other) => alternate.SequenceEqual(other._words);
+
+            public int GetHashCode(ReadOnlySpan<long> alternate) => HashOf(alternate);
+
+            public Key Create(ReadOnlySpan<long> alternate) => new(alternate.ToArray());
+        }
+
+        /// <summary>The key itself, for an entry that is kept.</summary>
         internal static Key Of(FunctionCode code, GuessPlan guesses)
         {
-            // The key is kept, so it is made at its exact length.
+            var words = new long[LengthOf(code, guesses)];
+            Write(code, guesses, words);
+            return new Key(words);
+        }
+
+        /// <summary>
+        /// The entry of a table made with a <see cref="Comparer"/>. Every realm that runs the code looks it up, most of the time
+        /// successfully, so the words are written into a borrowed buffer and no key is made.
+        /// </summary>
+        internal static bool TryFind<T>(ConcurrentDictionary<Key, T> table, FunctionCode code, GuessPlan guesses, [MaybeNullWhen(false)] out T value)
+        {
+            int length = LengthOf(code, guesses);
+            long[] buffer = ArrayPool<long>.Shared.Rent(length);
+            try
+            {
+                Span<long> words = buffer.AsSpan(0, length);
+                words.Clear();
+                Write(code, guesses, words);
+                return table.GetAlternateLookup<ReadOnlySpan<long>>().TryGetValue(words, out value);
+            }
+            finally
+            {
+                ArrayPool<long>.Shared.Return(buffer);
+            }
+        }
+
+        private static int LengthOf(FunctionCode code, GuessPlan guesses)
+        {
             int length = 6 + (code.Ops.Length * 2) + (guesses.Count * 2);
             for (int pc = 0; pc < code.Ops.Length; pc++)
             {
@@ -315,7 +367,12 @@ internal static class CodeCache
                 length += Analysis.CaseText(code, pc) is { } text ? (text.Length + 3) / 4 : 0;
             }
 
-            var words = new long[length];
+            return length;
+        }
+
+        // The words must be zero to begin with: the characters of a case label are put in with "or".
+        private static void Write(FunctionCode code, GuessPlan guesses, Span<long> words)
+        {
             words[0] = code.NumLocals;
             words[1] = (uint)code.StackSize | ((long)code.Ops.Length << 32);
             words[2] = (long)code.Kind;
@@ -352,8 +409,7 @@ internal static class CodeCache
             }
 
             // After the bytecode, whose length is in the key: a guess never reads as an instruction.
-            guesses.AddTo(words.AsSpan(i));
-            return new Key(words);
+            guesses.AddTo(words[i..]);
         }
 
         public bool Equals(Key? other) => other is not null && _words.AsSpan().SequenceEqual(other._words);

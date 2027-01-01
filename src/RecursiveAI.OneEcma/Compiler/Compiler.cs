@@ -77,7 +77,52 @@ internal struct Ref
 internal sealed class JumpLabel
 {
     internal int Pc = -1;
-    internal List<int>? Fixups;
+
+    // The jumps that wait for Pc. Most labels have one, which needs no list.
+    private int _first = -1;
+    private List<int>? _more;
+
+    internal bool HasFixups => _first >= 0;
+
+    internal void AddFixup(int at)
+    {
+        if (_first < 0)
+        {
+            _first = at;
+        }
+        else
+        {
+            (_more ??= []).Add(at);
+        }
+    }
+
+    /// <summary>Points every waiting jump at <see cref="Pc"/>.</summary>
+    internal void Patch(EmitBuffer<Instr> ops)
+    {
+        if (_first < 0)
+        {
+            return;
+        }
+
+        Point(ops, _first);
+        if (_more is not null)
+        {
+            foreach (int at in _more)
+            {
+                Point(ops, at);
+            }
+        }
+
+        _first = -1;
+        _more = null;
+    }
+
+    private void Point(EmitBuffer<Instr> ops, int at)
+    {
+        Instr i = ops[at];
+        i.A = Pc;
+        ops[at] = i;
+    }
 }
 
 /// <summary>An entry of the compile-time control stack: what a jump out of the current position must undo first.</summary>
@@ -429,17 +474,7 @@ internal sealed partial class Compiler
     private void Mark(JumpLabel l)
     {
         l.Pc = _f.Ops.Count;
-        if (l.Fixups is not null)
-        {
-            foreach (int at in l.Fixups)
-            {
-                Instr i = _f.Ops[at];
-                i.A = l.Pc;
-                _f.Ops[at] = i;
-            }
-
-            l.Fixups = null;
-        }
+        l.Patch(_f.Ops);
     }
 
     private void Jump(Op op, JumpLabel l, int b = 0)
@@ -451,7 +486,7 @@ internal sealed partial class Compiler
         }
 
         int at = Emit(op, 0, b);
-        (l.Fixups ??= []).Add(at);
+        l.AddFixup(at);
     }
 
     private int AddConst(JsValue v)
