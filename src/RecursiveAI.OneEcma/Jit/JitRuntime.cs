@@ -529,7 +529,7 @@ internal static partial class Vm
                     }
                 }
 
-                return GetPropSlow(ag, obj, o, fc.Names[name], c);
+                return GetPropSlow<CallsGetter>(ag, obj, o, fc.Names[name], c);
             }
 
             return GetPropOfPrimitive(ag, fc, o, name, cache);
@@ -1000,9 +1000,16 @@ internal static partial class Vm
         Frame caller = f.Caller!;
         ag.Frame = caller;
         SetRealm(ag, caller.Realm);
+        JsObject? trapTarget = f.TrapTarget;
+        f.TrapTarget = null;
+        Frame.Recycle(f);
+        if (trapTarget is not null)
+        {
+            FinishTrapRead(ag, trapTarget, caller, rv);
+        }
+
         caller.Stack[caller.Sp++] = rv;
         caller.Pc++;
-        Frame.Recycle(f);
         returned = true;
         return caller;
     }

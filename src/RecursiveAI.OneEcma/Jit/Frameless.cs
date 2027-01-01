@@ -340,6 +340,7 @@ internal static partial class Vm
     {
         Frame? savedFrame = ag.Frame;
         int savedDepth = ag.CallDepth;
+        int savedNesting = ag.Nesting;
         Realm savedRealm = ag.Realm;
         NativeFunction? savedNative = ag.CurrentNative;
         JsValue savedNativeThis = ag.CurrentNativeThis;
@@ -411,6 +412,7 @@ internal static partial class Vm
             }
 
             ag.CallDepth = savedDepth;
+            ag.RestoreNesting(savedNesting);
             SetRealm(ag, savedRealm);
         }
 

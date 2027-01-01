@@ -66,7 +66,8 @@ internal sealed partial class Agent
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool HasHostRoom(int margin = FrameMargin) => RuntimeHelpers.TryEnsureSufficientExecutionStack() && KeepsReserve(margin);
 
-    private bool KeepsReserve(int margin)
+    /// <summary>The second half of <see cref="HasHostRoom"/>, for a caller that has just been answered yes at the same depth of the stack.</summary>
+    internal bool KeepsReserve(int margin)
     {
         nuint here = StackAddress.Current();
         nint size = (nint)(t_top - t_low);
