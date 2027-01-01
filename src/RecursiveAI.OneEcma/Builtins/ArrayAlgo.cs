@@ -115,6 +115,14 @@ internal static class ArrayAlgo
                 return true;
             }
         }
+        else if (o is JsArray ja && i < ja.Count && ja.TryGetDense((uint)i, out value))
+        {
+            // Has and Get of a dense element: one look at the storage, and the step each of them charges.
+            Agent agent = Agent.Current;
+            agent.Tick();
+            agent.Tick();
+            return true;
+        }
         else if (Has(o, i))
         {
             value = Get(o, i);

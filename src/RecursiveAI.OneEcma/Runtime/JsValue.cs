@@ -145,6 +145,44 @@ public partial struct JsValue : IEquatable<JsValue>
         }
     }
 
+    /// <summary>The longest array <see cref="Wipe"/> and <see cref="CopyInto"/> go through element by element.</summary>
+    private const int ShortArray = 8;
+
+    /// <summary>
+    /// <see cref="Array.Clear(Array)"/> for the few slots of a call, where the runtime's helper costs more than the stores do.
+    /// Storing undefined needs no write barrier.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Wipe(JsValue[] values)
+    {
+        if (values.Length > ShortArray)
+        {
+            Array.Clear(values);
+            return;
+        }
+
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = default;
+        }
+    }
+
+    /// <summary>Copies the arguments of a call to the start of <paramref name="to"/>, which is at least as long; see <see cref="Wipe"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CopyInto(ReadOnlySpan<JsValue> from, JsValue[] to)
+    {
+        if (from.Length > ShortArray)
+        {
+            from.CopyTo(to);
+            return;
+        }
+
+        for (int i = 0; i < from.Length; i++)
+        {
+            CopyFields(ref to[i], in from[i]);
+        }
+    }
+
     /// <summary>The undefined value.</summary>
     public static JsValue Undefined => default;
 

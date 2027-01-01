@@ -358,7 +358,7 @@ internal class Env
         {
             // The next call that holds on to it pays for it again, as for a new one.
             Charged = info.ChargeAtCreate;
-            Array.Clear(Slots);
+            JsValue.Wipe(Slots);
             Parent = null;
             info.FreeEnvs ??= new Env[ScopeInfo.MaxFree];
             int n = info.FreeCount;
@@ -1186,10 +1186,10 @@ internal sealed partial class Frame : ThisContext
         }
 
         Env.Release(f.Env);
-        Array.Clear(f.Stack);
+        JsValue.Wipe(f.Stack);
         if (f.OwnArgs is { } own)
         {
-            Array.Clear(own);
+            JsValue.Wipe(own);
         }
 
         f.Handlers?.Clear();
