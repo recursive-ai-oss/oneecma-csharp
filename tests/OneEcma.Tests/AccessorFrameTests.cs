@@ -47,6 +47,76 @@ public sealed class AccessorFrameTests
         }
     }
 
+    // Under a host's bound on the native depth, what the script's own reads and writes run ends in the RangeError at that bound or before.
+    [Theory]
+    [InlineData("var o = { get x() { n++; return o.x } }; function go() { return o.x }")]
+    [InlineData("var o = { set x(v) { n++; o.x = v } }; function go() { o.x = 1 }")]
+    [InlineData("var o = new Proxy({}, { get() { n++; return o.x } }); function go() { return o.x }")]
+    [InlineData("var o = { get x() { n++; return p.y } }; var p = new Proxy({}, { get() { o.z = 1 } }); Object.defineProperty(o, 'z', { set: function () { o.x } }); function go() { return o.x }")]
+    [InlineData("var o = { valueOf() { n++; return o + 1 } }; function go() { return o + 1 }")]
+    [InlineData("var o = new Proxy({}, { get(t, k, r) { n++; return Reflect.get(o, k, r) } }); function go() { return o.x }")]
+    [InlineData("var t = { get x() { n++; return Reflect.get(p, 'x') } }; var p = new Proxy(t, { get(t, k, r) { return Reflect.get(t, k, r) } }); function go() { return p.x }")]
+    [InlineData("var o = new Proxy({}, { set(t, k, v) { n++; return Reflect.set(o, k, v) } }); function go() { o.x = 1 }")]
+    public void DeepChainsUnderANativeDepthAreCatchable(string declare)
+    {
+        // Twice over, and then a short chain: every level was given back.
+        string source = "var n = 0; " + declare + " var m = []; for (var i = 0; i < 2; i++) { n = 0; try { go() } catch (e) { m.push(e.name, e.message, n <= 600) } } "
+            + "var h = null; for (var i = 0; i < 40; i++) h = { next: h, get d() { return this.next ? 1 + this.next.d : 1 } }; m.push(h.d); '' + m";
+        const string expected = "RangeError,Maximum call stack size exceeded,true,RangeError,Maximum call stack size exceeded,true,40";
+        foreach (int kb in (int[])[256, 1024])
+        {
+            foreach (int threshold in (int[])[0, 1, 17])
+            {
+                foreach (int bound in (int[])[500, int.MaxValue])
+                {
+                    var limits = new EngineLimits { MaxNativeDepth = bound };
+                    ScriptEngine? engine = null;
+                    string outcome = OnThread(
+                        () =>
+                        {
+                            engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = threshold > 0, CompileThreshold = threshold, Limits = limits });
+                            return engine.Evaluate(source, cancellationToken: Ct).ToString()!;
+                        },
+                        kb);
+                    // Without the bound a getter chain runs on to the call depth, which the count in the script does not look for.
+                    Assert.Equal(bound == int.MaxValue ? expected.Replace("true", "x") : expected, bound == int.MaxValue ? outcome.Replace("true", "x").Replace("false", "x") : outcome);
+                    Assert.Equal("same", OnThread(() => ScriptEngine.Replay(engine!.RecordLog, new ReplayOptions { Limits = limits }, Ct).Divergence ?? "same", kb));
+                }
+            }
+        }
+    }
+
+    // The bound counts getters and traps the same in every mode, with the built-ins among them, and the trace at it is the same.
+    [Theory]
+    [InlineData("var o = { get x() { n++; return o.x } };")]
+    [InlineData("var o = new Proxy({}, { get() { n++; return o.x } });")]
+    [InlineData("var p = { get y() { n++; return o.x } }; var o = { get x() { n++; return p.y } };")]
+    public void TheNativeDepthEndsAChainAtTheSameReadInEveryMode(string declare)
+    {
+        string source = "var n = 0; " + declare + "\ntry { o.x } catch (e) { n + e.stack }";
+        var results = new List<string>();
+        foreach (int threshold in (int[])[0, 1, 5])
+        {
+            var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = threshold > 0, CompileThreshold = threshold, Limits = new EngineLimits { MaxNativeDepth = 30 } });
+            results.Add(engine.Evaluate(source, cancellationToken: Ct).ToString()!);
+            Assert.Null(ScriptEngine.Replay(engine.RecordLog, new ReplayOptions { Limits = new EngineLimits { MaxNativeDepth = 30 } }, Ct).Divergence);
+        }
+
+        Assert.All(results, r => Assert.Equal(results[0], r));
+        // The script that reads holds one level itself.
+        Assert.StartsWith("29RangeError: Maximum call stack size exceeded\n", results[0], StringComparison.Ordinal);
+    }
+
+    // Getters and built-ins share the count: which of the two makes the call past the bound decides how it ends.
+    [Fact]
+    public void ABuiltInPastTheNativeDepthStillEndsTheRun()
+    {
+        var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { MaxNativeDepth = 20 } });
+        var e = Assert.Throws<JsLimitException>(() => engine.Evaluate("function f() { return [1].map(g) } function g() { return o.x } var o = { get x() { return o.y }, get y() { return f() } }; var n = 0; var p = { get a() { n++; return n < 19 ? p.a : [1].map(f) } }; try { p.a } catch (x) {}", cancellationToken: Ct));
+        Assert.Equal(LimitKind.NativeDepth, e.Kind);
+        Assert.Equal("1", engine.Evaluate("var q = { get a() { return 1 } }; '' + q.a", cancellationToken: Ct).ToString());
+    }
+
     [Fact]
     public void ALimitInsideATrapLeavesNoNestingBehind()
     {
@@ -106,7 +176,7 @@ public sealed class AccessorFrameTests
         Assert.NotEqual(lines[2], lines[1]);
     }
 
-    private static string OnThread(Func<string> work)
+    private static string OnThread(Func<string> work, int kb = 1024)
     {
         string result = "";
         var thread = new Thread(
@@ -121,7 +191,7 @@ public sealed class AccessorFrameTests
                     result = e.GetType().Name + ": " + e.Message.Split('\n')[0];
                 }
             },
-            1024 * 1024);
+            kb * 1024);
         thread.Start();
         thread.Join();
         return result;

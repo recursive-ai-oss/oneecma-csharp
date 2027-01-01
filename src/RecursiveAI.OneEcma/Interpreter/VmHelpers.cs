@@ -1112,10 +1112,11 @@ internal static partial class Vm
     /// <summary>
     /// Whether the interpreter may answer a read by running <paramref name="fn"/> as a frame of the running loop instead of calling
     /// it through <see cref="CallFunction"/>. A frameless form is cheaper still and is left to that call, except in a traced run, which
-    /// does not use one. A host that bounds <see cref="EngineLimits.MaxNativeDepth"/> has every such call counted there.
+    /// does not use one. An async or generator function does not end with the value of the call, and a class constructor cannot be
+    /// called: those take the call too.
     /// </summary>
     internal static bool RunsInLoop(Agent ag, ScriptFunction fn) =>
-        ag.Limits.MaxNativeDepth == int.MaxValue && (fn.Code.Free is null || ag.Trace is not null);
+        !fn.IsClassConstructor && fn.Code is { IsAsync: false, IsGenerator: false } && (fn.Code.Free is null || ag.Trace is not null);
 
     /// <summary>
     /// A property read of the interpreter loop that its caches did not answer. Returns the frame of a getter or a Proxy "get" trap
@@ -1170,6 +1171,11 @@ internal static partial class Vm
     private static Frame EnterAccessor(Agent ag, Frame caller, ScriptFunction fn, in JsValue thisValue, ReadOnlySpan<JsValue> args)
     {
         ag.ThrowIfAsking();
+        if (ag.NativeDepth >= ag.Limits.MaxNativeDepth)
+        {
+            throw ag.NativeDepthReached();
+        }
+
         if (!ag.HasStack())
         {
             throw Agent.StackRanOut();
@@ -1182,6 +1188,8 @@ internal static partial class Vm
 
         Frame f = PrepareAccessor(ag, caller, fn, thisValue, args);
         f.Depth = ++ag.CallDepth;
+        f.IsAccessor = true;
+        ag.NativeDepth++;
 
         return f;
     }
@@ -1219,9 +1227,30 @@ internal static partial class Vm
         return refused;
     }
 
-    /// <summary>The checks of a "get" trap's result, for a trap that ran as a frame (see <see cref="ReadInLoop"/>).</summary>
-    private static void FinishTrapRead(Agent ag, JsObject target, Frame caller, JsValue result)
+    /// <summary>Gives back what a getter's or a trap's frame holds, as it leaves the stack without a result.</summary>
+    private static void LeaveAccessor(Agent ag, Frame done)
     {
+        done.IsAccessor = false;
+        ag.NativeDepth--;
+        if (done.TrapTarget is not null)
+        {
+            done.TrapTarget = null;
+            ag.Ascend();
+        }
+    }
+
+    /// <summary>The same for a frame that returned <paramref name="result"/> to <paramref name="caller"/>, with the checks of a trap's result.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FinishAccessor(Agent ag, Frame done, Frame caller, JsValue result)
+    {
+        done.IsAccessor = false;
+        ag.NativeDepth--;
+        if (done.TrapTarget is not { } target)
+        {
+            return;
+        }
+
+        done.TrapTarget = null;
         try
         {
             FunctionCode code = caller.Code;

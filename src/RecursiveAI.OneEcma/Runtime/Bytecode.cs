@@ -1060,6 +1060,12 @@ internal sealed partial class Frame : ThisContext
     internal bool IsEntry;
     internal bool IsConstruct;
 
+    /// <summary>
+    /// A getter or a Proxy "get" trap the interpreter runs as a frame of its loop. It holds a level of the native depth, as the
+    /// call from .NET it stands for does, which whatever takes the frame off the stack gives back.
+    /// </summary>
+    internal bool IsAccessor;
+
     /// <summary>For a Proxy "get" trap the interpreter runs as a frame: the proxy's target, which its result is checked against.</summary>
     internal JsObject? TrapTarget;
 

@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- `EngineLimits.MaxNativeDepth`: where the script's own property read or write, operator or proxy operation (`Reflect.get` and
+  `Reflect.set` included) makes the call past the bound, it now throws `RangeError: Maximum call stack size exceeded`, which the script can catch, and no longer ends the run with
+  `JsLimitException`. A built-in or a host function calling back past the bound still ends the run as before. What is counted has
+  not changed.
+
 ### Fixed
 
 - **Copied characters count against `MaxAllocatedBytes`.** A script could keep many copies of long strings (parts of a string used as
@@ -20,7 +27,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A script getter or a Proxy `get` trap met by the interpreter runs as a frame of the running loop, like a called function, instead
   of through a nested .NET call. Such a chain no longer takes host stack, so `RangeError: Maximum call stack size exceeded` comes
   later: getters reach `MaxCallDepth` (10,000) and traps 600 levels also on a small thread, where 1 MB used to end trap recursion
-  at about a hundred. Compiled code, and hosts that set `MaxNativeDepth`, call them as before.
+  at about a hundred. Compiled code calls them as before. Hosts that set `MaxNativeDepth` get this too; the calls count toward it.
 - Engines and realms that run one `PreparedSource` share its bytecode from the second evaluation on, instead of each compiling its own.
   Only what running never writes to is shared; `ReleaseReparsedBodies` lets go of it too.
 - A function called back from a built-in or from .NET, and the clearing of a finished call, no longer go through the runtime's array

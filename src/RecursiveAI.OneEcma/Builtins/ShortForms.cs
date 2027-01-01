@@ -41,7 +41,7 @@ internal static partial class Builtins
         /// <summary>Whether compiled code may call the built-in's own form directly for this many arguments.</summary>
         internal static bool Takes(KnownBuiltin known, int argc) => known switch
         {
-            KnownBuiltin.None or KnownBuiltin.FunctionCall => false,
+            KnownBuiltin.None or KnownBuiltin.FunctionCall or KnownBuiltin.ReflectSet => false,
             KnownBuiltin.Trim => argc == 0,
             KnownBuiltin.ObjectIs or KnownBuiltin.MapSet or KnownBuiltin.WeakMapSet => argc == 2,
             KnownBuiltin.ReflectGet => argc is 2 or 3,
