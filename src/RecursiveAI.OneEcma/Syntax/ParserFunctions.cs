@@ -617,11 +617,11 @@ internal sealed partial class Parser
         PopScope();
         _fn = outer;
         SettleCalledInPlace(fn, scope);
-        body = Defer(start, body, fn, scope, simple, out LazyBody? lazy);
+        bool calledInPlace = isExpression && flavor == FunctionFlavor.Normal && !isAsync && !isGen;
+        body = Defer(start, body, fn, scope, simple, out LazyBody? lazy, calledInPlace);
         result = _nodes.FunctionNode(start, _prevEnd, id, paramsList, body, isAsync, isGen, false, flavor, strictNow, simple, scope, fn.UsesArguments, fn.UsesThis, fn.HasDirectEval);
         result.Lazy = lazy;
         Leave();
-        _ = isExpression;
         return result;
     }
 

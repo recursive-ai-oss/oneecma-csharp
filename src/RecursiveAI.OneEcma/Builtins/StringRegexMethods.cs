@@ -27,7 +27,7 @@ internal static partial class Builtins
             {
                 foreach (string part in s.Split(sep))
                 {
-                    res.Push(Ops.Str(part));
+                    res.Push(Ops.Copied(part, s));
                 }
             }
 

@@ -250,7 +250,7 @@ internal static partial class RegExpBuiltins
                 throw Errors.Type("RegExp legacy static properties are not available for this match");
             }
 
-            return Ops.Str(get());
+            return Ops.Copied(get(), d.Input);
         }
 
         void Define(string name, string alias, bool inputSlot, Func<string> get, bool setter = false)
@@ -352,7 +352,7 @@ internal static partial class RegExpBuiltins
         d.Constructor = ctor;
         r.Intrinsics["%RegExp%"] = ctor;
         r.Getter(ctor, new PropertyKey(WellKnown.Species), "[Symbol.species]", (t, a, nt) => t);
-        r.Method(ctor, "escape", 1, (t, a, nt) => Ops.Str(Escape(Ops.Arg(a, 0))));
+        r.Method(ctor, "escape", 1, (t, a, nt) => Ops.Copied(Escape(Ops.Arg(a, 0))));
         SetupLegacy(r, ctor);
         SetupPrototype(r, proto);
         SetupIterator(r);

@@ -1271,6 +1271,7 @@ public class JsObject
             Shape = Shape.ToDictionary(lazyIndex: true);
         }
 
+        (Shape.Pending as GlobalContents)?.NoteRemoved(Shape.KeyAt(slot));
         Shape.Remove(slot);
         OwnSlots();
         Slots[slot] = default;
@@ -1294,7 +1295,16 @@ public class JsObject
     /// <summary>OrdinaryOwnPropertyKeys (10.1.11.1): integer indices ascending, then strings, then symbols, each in creation order.</summary>
     internal virtual void OwnKeys(List<PropertyKey> keys)
     {
-        Shape.Pending?.Complete();
+        if (Shape.Pending is { } pending)
+        {
+            pending.Complete();
+            if (pending is GlobalContents global)
+            {
+                global.AppendOwnKeys(Shape, keys);
+                return;
+            }
+        }
+
         if (Shape.DigitKeys == 0)
         {
             // No integer-like key exists, so creation order is the order; only symbols have to move behind the strings.

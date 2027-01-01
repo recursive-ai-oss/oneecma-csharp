@@ -4,8 +4,25 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- **Copied characters count against `MaxAllocatedBytes`.** A script could keep many copies of long strings (parts of a string used as
+  `Map` keys, `concat`, case mapping, regular expression matches and other string built-ins) without the limit ever firing. Copies of 24
+  characters or more are now charged, so allocation bills rise by what is copied. A host function reading a string held in parts is no
+  longer charged for its copy, which is what a replay sees.
+- `JsValue.GetHashCode` of a string that is not yet in one piece (built by concatenation) now agrees with `Equals`.
+- A host's global object lists the built-in globals first, in creation order, as the default global does.
+
 ### Performance
 
+- A function called back from a built-in or from .NET, and the clearing of a finished call, no longer go through the runtime's array
+  helpers for a few values; `forEach`, `map`, `filter` and the like read a dense element once.
+- A function expression called where it stands holds nothing of the function around it in prepared sources and large scripts too,
+  whatever the length of its body, so that function's environments are reused and less is allocated and billed.
+- `slice`, `substring`, `substr` and `trim` share the characters of a long part with the string it is cut from instead of copying them,
+  when the part is at least half of it, so a scanner that drops what it has read no longer copies the rest at every step.
+- Listing the enumerable properties of a global object (`Object.keys(globalThis)`, `JsRealm.OwnKeys` with `onlyEnumerable`) no longer
+  creates every built-in of its realm, about 180 KB a realm.
 - Function objects and environments are 8 bytes smaller.
 - `Array.prototype.filter` no longer leaves the smaller stores of its growing result behind as garbage.
 - `String.prototype.match` on an unmodified RegExp no longer reads `flags` through its getters.

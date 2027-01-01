@@ -582,7 +582,7 @@ internal static partial class TypedArrays
                 }
             }
 
-            return Ops.Str(sb.ToString());
+            return Ops.Copied(sb.ToString());
         });
 
         // 23.2.3.34 toString is the same function object as Array.prototype.toString.
@@ -641,6 +641,9 @@ internal static partial class TypedArrays
             }
         }
 
+        // What the builder grew by since the last count, then the string made from it.
+        Agent.Current.Alloc((sb.Length - charged) * 2);
+        Agent.AllocCopy(sb.Length);
         return sb.ToString();
     }
 

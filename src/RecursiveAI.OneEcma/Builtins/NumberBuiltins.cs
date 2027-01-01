@@ -42,7 +42,7 @@ internal static partial class Builtins
                 throw Errors.Range("toString() radix argument must be between 2 and 36");
             }
 
-            return Ops.Str(radix == 10 ? Ops.NumberToStr(n) : NumberConv.ToRadixString(n, (int)radix));
+            return radix == 10 ? Ops.Str(Ops.NumberToStr(n)) : Ops.Copied(NumberConv.ToRadixString(n, (int)radix));
         });
         r.Method(nproto, "toLocaleString", 0, (t, a, nt) => Ops.Str(Ops.NumberToStr(ThisNumber(t, "toLocaleString"))));
         r.Method(nproto, "toFixed", 1, (t, a, nt) =>
@@ -477,7 +477,9 @@ internal static partial class Builtins
         if (radix == 10 && BigMath.Words(b) <= 2048)
         {
             Cost((long)b.GetBitLength());
-            return b.ToString(Inv);
+            string text = b.ToString(Inv);
+            Agent.AllocCopy(text.Length);
+            return text;
         }
 
         if (b.IsZero)

@@ -525,8 +525,33 @@ internal static partial class Builtins
             tag = tt.AsString;
         }
 
-        return "[object " + tag + "]";
+        // Billed whether or not the text is one of the kept ones, so what a script may run does not depend on it.
+        Agent.AllocCopy(tag.Length + 9);
+        return TagText(tag);
     }
+
+    // Libraries ask for these on hot paths to tell kinds of values apart, so the texts of the built-in tags are not built again.
+    private static string TagText(string tag) => tag switch
+    {
+        "Object" => "[object Object]",
+        "Array" => "[object Array]",
+        "Function" => "[object Function]",
+        "String" => "[object String]",
+        "Number" => "[object Number]",
+        "Boolean" => "[object Boolean]",
+        "Date" => "[object Date]",
+        "RegExp" => "[object RegExp]",
+        "Error" => "[object Error]",
+        "Arguments" => "[object Arguments]",
+        "Map" => "[object Map]",
+        "Set" => "[object Set]",
+        "WeakMap" => "[object WeakMap]",
+        "WeakSet" => "[object WeakSet]",
+        "Promise" => "[object Promise]",
+        "Symbol" => "[object Symbol]",
+        "BigInt" => "[object BigInt]",
+        _ => "[object " + tag + "]",
+    };
 
     private static void DefineProperties(JsObject o, JsValue props)
     {
@@ -557,7 +582,15 @@ internal static partial class Builtins
         }
 
         var keys = new List<PropertyKey>();
-        o.OwnKeys(keys);
+        if (enumerableOnly)
+        {
+            GlobalContents.CollectEnumerationKeys(o, keys);
+        }
+        else
+        {
+            o.OwnKeys(keys);
+        }
+
         var res = new JsArray(r.ArrayPrototype);
         foreach (PropertyKey k in keys)
         {
@@ -801,7 +834,7 @@ internal static partial class Builtins
         {
             if (t.Ref is JsObject o && o.IsCallable)
             {
-                return Ops.Str(Ops.FunctionText(o));
+                return Ops.Copied(Ops.FunctionText(o));
             }
 
             throw Errors.Type("Function.prototype.toString requires that 'this' be a Function");
@@ -912,7 +945,7 @@ internal static partial class Builtins
             string name = nv.IsUndefined ? "Error" : Ops.ToStr(nv);
             JsValue mv = o.Get("message");
             string msg = mv.IsUndefined ? string.Empty : Ops.ToStr(mv);
-            return Ops.Str(name.Length == 0 ? msg : msg.Length == 0 ? name : name + ": " + msg);
+            return name.Length == 0 ? Ops.Str(msg) : msg.Length == 0 ? Ops.Str(name) : Ops.Copied(name + ": " + msg);
         });
         Realm.Value(errorCtor, "stackTraceLimit", JsValue.FromNumber(10), PropFlags.Default);
         foreach (string n in new[] { "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError" })
@@ -1018,7 +1051,7 @@ internal static partial class Builtins
             return s.RegistryKey is null ? default : Ops.Str(s.RegistryKey);
         });
         JsSymbol ThisSym(JsValue t) => t.Ref as JsSymbol ?? (t.Ref as JsPrimitiveObject)?.Value.Ref as JsSymbol ?? throw Errors.Type("Symbol.prototype method called on incompatible receiver " + Ops.DisplayValue(t));
-        r.Method(proto, "toString", 0, (t, a, nt) => Ops.Str(ThisSym(t).ToString()));
+        r.Method(proto, "toString", 0, (t, a, nt) => Ops.Copied(ThisSym(t).ToString()));
         r.Method(proto, "valueOf", 0, (t, a, nt) => JsValue.FromSymbol(ThisSym(t)));
         r.Getter(proto, "description", "description", (t, a, nt) => ThisSym(t).Description is { } d ? Ops.Str(d) : default);
         r.Method(proto, WellKnown.ToPrimitive, "[Symbol.toPrimitive]", 1, (t, a, nt) => JsValue.FromSymbol(ThisSym(t)), PropFlags.Configurable);

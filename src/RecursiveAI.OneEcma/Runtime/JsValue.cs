@@ -145,6 +145,44 @@ public partial struct JsValue : IEquatable<JsValue>
         }
     }
 
+    /// <summary>The longest array <see cref="Wipe"/> and <see cref="CopyInto"/> go through element by element.</summary>
+    private const int ShortArray = 8;
+
+    /// <summary>
+    /// <see cref="Array.Clear(Array)"/> for the few slots of a call, where the runtime's helper costs more than the stores do.
+    /// Storing undefined needs no write barrier.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Wipe(JsValue[] values)
+    {
+        if (values.Length > ShortArray)
+        {
+            Array.Clear(values);
+            return;
+        }
+
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = default;
+        }
+    }
+
+    /// <summary>Copies the arguments of a call to the start of <paramref name="to"/>, which is at least as long; see <see cref="Wipe"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CopyInto(ReadOnlySpan<JsValue> from, JsValue[] to)
+    {
+        if (from.Length > ShortArray)
+        {
+            from.CopyTo(to);
+            return;
+        }
+
+        for (int i = 0; i < from.Length; i++)
+        {
+            CopyFields(ref to[i], in from[i]);
+        }
+    }
+
     /// <summary>The undefined value.</summary>
     public static JsValue Undefined => default;
 
@@ -275,6 +313,8 @@ public partial struct JsValue : IEquatable<JsValue>
     {
         null => IsNumber ? Num.GetHashCode() : IsUndefined ? 0 : (int)_bits,
         string s => s.GetHashCode(StringComparison.Ordinal),
+        // Equal strings are equal values however they are held, so the characters are hashed.
+        Rope r => r.Flatten().GetHashCode(StringComparison.Ordinal),
         _ => Ref.GetHashCode(),
     };
 
@@ -294,6 +334,10 @@ internal class Rope
     private object _left;
     private object? _right;
     private string? _flat;
+
+    // A copy a host has read. It is paid for, but script does not see it: what script is charged must not depend on a host's reads,
+    // which a replay does not make.
+    private string? _hostCopy;
 
     // Single characters read so far without flattening, and whether the script has already been charged for the flat string.
     private byte _reads;
@@ -340,6 +384,13 @@ internal class Rope
     }
 
     internal int Length { get; }
+
+    /// <summary>The left side; for a <see cref="SliceRope"/> that has no flat string yet, its source.</summary>
+    private protected object Left => _left;
+
+    // A part that slicing a string made (SliceRope.BaseLength). Its characters are billed when the script first needs them in one string,
+    // not for reading them where they lie: a scanner that reads and slices a long string does not pay for what it never copies.
+    private bool IsSharedPart => this is SliceRope { BaseLength: > 0 };
 
     /// <summary>The characters when they are in one string already, else null: <see cref="Flatten"/> would charge.</summary>
     internal string? Flat => _flat;
@@ -393,7 +444,13 @@ internal class Rope
             return _flat[index];
         }
 
-        if (Length < ShortestWalked || _reads == MostReads || Agent.CurrentOrNull is not { Diagnosing: false } agent)
+        // A shared part of a string is read where it lies: no copy, and nothing to charge for one.
+        if (IsSharedPart)
+        {
+            return ((string)_left).AsSpan(((SliceRope)this).Start, Length)[index];
+        }
+
+        if (Length < ShortestWalked || _reads == MostReads || Agent.CurrentOrNull is not { Diagnosing: false, ReadsForHost: false } agent)
         {
             return Flatten()[index];
         }
@@ -436,14 +493,21 @@ internal class Rope
     /// </summary>
     internal void Bill()
     {
-        if (_flat is null && !_charged && Agent.CurrentOrNull is { Diagnosing: false } agent)
+        if (_flat is null && !_charged && !IsSharedPart && Agent.CurrentOrNull is { Diagnosing: false, ReadsForHost: false } agent)
         {
             agent.Alloc((long)Length * 2);
             _charged = true;
         }
     }
 
-    /// <summary>Flattens with an explicit stack: ropes built in a loop are as deep as the loop ran.</summary>
+    /// <summary>
+    /// The characters in one string, charged to the script the first time it needs them; the rope then keeps the string.
+    /// <para>
+    /// A host function's read is charged once, as a charge of the host's own, and the copy kept for its next read; the script's own
+    /// charge is not moved by it. A read nothing can be charged for (a report being built, a call with no engine running) copies the
+    /// characters and keeps nothing: a kept copy would be memory no limit has seen.
+    /// </para>
+    /// </summary>
     internal string Flatten()
     {
         if (_flat is not null)
@@ -451,14 +515,60 @@ internal class Rope
             return _flat;
         }
 
-        // While diagnostics run, flattening is free and leaves no trace: the script is charged for its own flattening exactly once, when
-        // it happens, so a traced replay spends the same as the recorded run.
-        bool quiet = Agent.CurrentOrNull is { Diagnosing: true };
-        if (!quiet && !_charged)
+        Agent? agent = Agent.CurrentOrNull;
+        if (agent is null or { Diagnosing: true })
         {
-            Agent.CurrentOrNull?.Alloc((long)Length * 2);
+            return Peek();
         }
 
+        if (agent.ReadsForHost)
+        {
+            return ReadForHost(agent);
+        }
+
+        if (!_charged)
+        {
+            agent.Alloc(2L * Length);
+            _charged = true;
+        }
+
+        string result = _hostCopy ?? Join();
+        _hostCopy = null;
+        return Keep(result);
+    }
+
+    /// <summary>The characters, with nothing charged and nothing changed.</summary>
+    internal string Peek() => _flat ?? _hostCopy ?? Join();
+
+    /// <summary>What making the characters flat would still charge the script.</summary>
+    internal long Unbilled => _charged ? 0 : 2L * Length;
+
+    private string ReadForHost(Agent agent)
+    {
+        if (_hostCopy is not null)
+        {
+            return _hostCopy;
+        }
+
+        // A string the script has paid for needs no second charge to be kept.
+        if (!_charged && !agent.Recorder!.Engine!.ChargeHostRead(2L * Length))
+        {
+            return Join();
+        }
+
+        return _hostCopy = Join();
+    }
+
+    private string Keep(string result)
+    {
+        _flat = result;
+        _left = result;
+        _right = null;
+        return result;
+    }
+
+    private string Join()
+    {
         string result = string.Create(Length, this, static (span, root) =>
         {
             // Fills from the end. Ropes built by a loop lean to the left, so following the left spine needs no stack at all;
@@ -495,29 +605,41 @@ internal class Rope
                 }
             }
         });
-        if (quiet)
-        {
-            return result;
-        }
-
-        _flat = result;
-        _left = result;
-        _right = null;
         return result;
     }
 }
 
 /// <summary>
-/// Part of a longer string whose characters are copied only when something needs them. The copy is charged like any rope's flat string:
-/// one source can give any number of slices, so its own charge does not cover them. A slice keeps the whole source alive until the copy
-/// is made, so it is for a source that was charged in full already. It is never shorter than a concatenation's rope
-/// (<see cref="Shortest"/>), so <see cref="Ops.Concat(Agent, JsValue, JsValue)"/> meets no rope below that length.
+/// Part of a longer string whose characters are copied only when something needs them. It keeps the whole source alive until then.
+/// It is never shorter than a concatenation's rope (<see cref="Shortest"/>), so <see cref="Ops.Concat(Agent, JsValue, JsValue)"/>
+/// meets no rope below that length.
+/// <para>
+/// Two kinds, told apart by <see cref="BaseLength"/>. A primitive's source text (0) has a source that was charged in full, and its copy
+/// is charged like any rope's flat string: one source can give any number of these. A long part that <c>slice</c> and its relatives
+/// make (positive) is charged for its node, and for its characters only if they are ever copied out; it is only shared when it is at least half of <see cref="BaseLength"/>, so what it keeps
+/// alive is at most twice its own size.
+/// </para>
 /// </summary>
-internal sealed class SliceRope(string source, int start, int length) : Rope(source, length)
+internal sealed class SliceRope(string source, int start, int length, int baseLength = 0) : Rope(source, length)
 {
     internal const int Shortest = 24;
 
+    /// <summary>The shortest part worth sharing: below this a copy costs little.</summary>
+    internal const int ShortestShared = 1024;
+
+    /// <summary>What a shared part is charged: the size of the node.</summary>
+    internal const int SharedBytes = 64;
+
     internal int Start { get; } = start;
+
+    /// <summary>
+    /// For a shared part, a length no smaller than its source's, else 0. It is handed on to parts of this part, so that what is shared, and
+    /// so what is billed, is the same whether or not this one has been copied out meanwhile.
+    /// </summary>
+    internal int BaseLength { get; } = baseLength;
+
+    /// <summary>The string that holds the characters now, and where in it they begin.</summary>
+    internal (string Source, int Start) Where => Flat is { } flat ? (flat, 0) : ((string)Left, Start);
 }
 
 /// <summary>A property key: a string or a symbol (ECMA-262 6.1.7).</summary>

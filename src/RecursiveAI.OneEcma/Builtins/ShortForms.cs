@@ -431,7 +431,7 @@ internal static partial class Builtins
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static JsValue Trim(NativeFunction fn, Agent ag, JsValue self) =>
-            Text(self) is { } s && TryCost(ag, s.Length) ? JsValue.FromString(TrimmedString(s, 0)) : No0(fn, ag, self);
+            Text(self) is { Length: < SliceRope.ShortestShared } s && TryTrimUnbilled(s, out string trimmed) && TryCost(ag, s.Length) ? JsValue.FromString(trimmed) : No0(fn, ag, self);
 
         /// <summary><c>String(v)</c>. An object would run its conversion, a symbol and a bigint are rare.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]

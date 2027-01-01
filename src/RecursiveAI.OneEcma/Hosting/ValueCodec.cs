@@ -12,6 +12,8 @@ internal static class ValueCodec
     private const int MaxDepth = 64;
     private const int MaxNodes = 20_000;
 
+    private static int Length(JsValue text) => text.Ref is Rope rope ? rope.Length : text.AsString.Length;
+
     private enum VT : byte
     {
         Undefined, Null, False, True, Number, String, BigInt, Array, Object, Ref,
@@ -38,7 +40,7 @@ internal static class ValueCodec
 
         if (v.IsString)
         {
-            ag.Alloc((4L * v.AsString.Length) + 32);
+            ag.Alloc((4L * Length(v)) + 32);
             return;
         }
 
@@ -64,7 +66,7 @@ internal static class ValueCodec
             JsValue cur = pending.Pop();
             if (cur.IsString)
             {
-                bytes += (4L * cur.AsString.Length) + 32;
+                bytes += (4L * Length(cur)) + 32;
             }
             else if (cur.IsBigInt)
             {
@@ -246,7 +248,8 @@ internal static class ValueCodec
         else if (v.IsString)
         {
             log.Byte((byte)VT.String);
-            log.Str(v.AsString);
+            // Read without a charge: one made now would be written into the middle of this entry.
+            log.Str((v.Ref as Rope)?.Peek() ?? v.AsString);
         }
         else if (v.IsBigInt)
         {

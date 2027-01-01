@@ -246,7 +246,7 @@ internal static partial class RegExpBuiltins
                 j = ii > s.Length ? -1 : s.IndexOf(sep, ii, StringComparison.Ordinal);
             }
 
-            arr.Push(Ops.Str(s.Substring(ii)));
+            arr.Push(Ops.Copied(s.Substring(ii), s));
             return JsValue.FromObject(arr);
         });
     }
