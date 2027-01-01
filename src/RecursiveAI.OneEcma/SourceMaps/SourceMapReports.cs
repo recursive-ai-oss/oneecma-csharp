@@ -155,7 +155,7 @@ public static class SourceMapReports
         /// </summary>
         private StackFrameInfo MapFrame(SourceText gen, StackFrameInfo f)
         {
-            if (f.IsHost || !(ReferenceEquals(f.Source, gen) || f.Source.Name == gen.Name) || MapSpan(gen, f.Span) is not { } m || TextOf(m.SourceIndex) is not { } t)
+            if (f.IsHost || !(ReferenceEquals(f.Source, gen) || f.Source.Key == gen.Key) || MapSpan(gen, f.Span) is not { } m || TextOf(m.SourceIndex) is not { } t)
             {
                 return f;
             }

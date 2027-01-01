@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `StackFrameInfo.Realm`: the `JsRealm` of the function running in a stack frame, so a host can tell which of its realms called it.
+- `PreparedSource.Script` and `PreparedSource.Module` overloads that take the line and column at which the text starts in a larger
+  document, such as an inline script of a page; reports, stack traces and diagnostics then show document positions, and no padding
+  is needed. The module overload also takes a name for stack traces apart from the module's id.
+- `SourceText.FirstLine` and `SourceText.FirstColumn`.
+
 ### Changed
 
 - `EngineLimits.MaxNativeDepth`: where the script's own property read or write, operator or proxy operation (`Reflect.get` and

@@ -275,7 +275,7 @@ internal static class RepairRulebook
         SourceText src = c.Source;
         int openLine = src.GetPosition(c.Tokens[openIndex].Start).Line;
         int indent = RepairSites.IndentOfLine(src, c.Tokens[openIndex].Start).Length;
-        for (int line = openLine + 1; line <= src.LineCount; line++)
+        for (int line = openLine + 1; line <= src.LastLine; line++)
         {
             ReadOnlySpan<char> text = src.GetLineText(line);
             int n = 0;

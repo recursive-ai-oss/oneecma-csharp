@@ -29,6 +29,9 @@ internal sealed class LoadOutcome
 
     /// <summary>For <see cref="LoadKind.Source"/>: saves parsing <see cref="Text"/>. Never written to the log; a replay parses the text.</summary>
     internal PreparedSource? Prepared;
+
+    /// <summary>Read from a log: where the text of a placed or separately named module stood.</summary>
+    internal Text.SourceText? Placed;
     internal string ErrorKind = "Error";
     internal Syntax.BuiltUnit? Unit;
     internal string[] Names = [];
@@ -101,7 +104,8 @@ internal sealed class LoadOutcome
         {
             case LoadKind.Source:
             case LoadKind.Json:
-                log.Str(Id);
+                // A placed module is logged under the name that says how to make it again.
+                log.Str(Prepared is { } p && p.Id == Id && ReferenceEquals(p.Source.Text, Text) ? p.Source.Key : Id);
                 log.Str(Text);
                 break;
             case LoadKind.Tree:
@@ -140,6 +144,12 @@ internal sealed class LoadOutcome
             case LoadKind.Json:
                 o.Id = r.Str();
                 o.Text = r.Str();
+                if (o.Kind == LoadKind.Source && RecursiveAI.OneEcma.Text.SourceText.FromKey(o.Text, o.Id) is { } placed)
+                {
+                    o.Placed = placed;
+                    o.Id = placed.Id ?? placed.Name;
+                }
+
                 break;
             case LoadKind.Tree:
                 o.Id = r.Str();

@@ -45,7 +45,7 @@ public class InMemoryModuleHost : DefaultHost
         return this;
     }
 
-    /// <summary>Adds (or replaces) a module prepared with <see cref="PreparedSource.Module"/>, which hosts serving several engines can share.</summary>
+    /// <summary>Adds (or replaces) a module prepared with <see cref="PreparedSource.Module(string, string, CancellationToken)"/>, which hosts serving several engines can share.</summary>
     /// <param name="module">The prepared module; its name is the module id.</param>
     /// <returns>This host, for chaining.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="module"/> is <see langword="null"/>.</exception>

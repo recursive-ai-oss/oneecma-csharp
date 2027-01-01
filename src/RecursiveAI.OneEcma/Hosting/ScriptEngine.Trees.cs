@@ -44,7 +44,7 @@ public sealed partial class ScriptEngine
                 throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
-            _agent.Sources[pr.Source.Name] = pr.Source;
+            _agent.Sources[pr.Source.Key] = pr.Source;
             FunctionCode code = Compiler.CompileScript(pr.Program, pr.Source);
             var frame = new Frame(code, realm) { Env = null, This = JsValue.FromObject(realm.GlobalThis) };
             JsValue v = Vm.RunEntry(_agent, frame);
@@ -84,7 +84,7 @@ public sealed partial class ScriptEngine
                 throw SyntaxFailure(pr.Diagnostics[0]);
             }
 
-            _agent.Sources[pr.Source.Name] = pr.Source;
+            _agent.Sources[pr.Source.Key] = pr.Source;
             FunctionCode code = Compiler.CompileAsyncBody(pr);
             var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.GlobalThis) };
             JsValue fn = Vm.RunEntry(_agent, frame);
@@ -188,7 +188,7 @@ public sealed partial class ScriptEngine
             throw SyntaxFailure(pr.Diagnostics[0]);
         }
 
-        _agent.Sources[pr.Source.Name] = pr.Source;
+        _agent.Sources[pr.Source.Key] = pr.Source;
         FunctionCode code = Compiler.CompileCell(pr);
         var frame = new Frame(code, _realm) { Env = null, This = JsValue.FromObject(_realm.GlobalThis) };
         JsValue fn = Vm.RunEntry(_agent, frame);

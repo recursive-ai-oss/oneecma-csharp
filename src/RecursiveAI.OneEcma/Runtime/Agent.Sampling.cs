@@ -92,7 +92,7 @@ internal sealed partial class Agent
     {
         StackFrameInfo info = Frame.InfoOf(code, func, realm, JsValue.Undefined, 0, false, false);
         int at = info.IsTopLevel ? 0 : ParametersStart(code);
-        var position = info.IsTopLevel ? new Text.LinePosition(1, 1) : code.Source.GetPosition(at);
+        var position = info.IsTopLevel ? new Text.LinePosition(code.Source.FirstLine, code.Source.FirstColumn) : code.Source.GetPosition(at);
         return new SampledFrame(ScriptEngine.JsRealmOf(realm), info.Function, code.Source.Name, position.Line, position.Column);
     }
 

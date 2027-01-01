@@ -55,6 +55,13 @@ Version 2 replaced version 1 (a reader refuses a version 1 log): objects that cr
 
 Outcome byte of `HostCall` and `Settle`: 0 value, 1 .NET exception (type name, full type name, message, frame count, then function, file, line per frame), 2 thrown script value, 3 not data (the host function runs again in the replay; for a `Settle`, the task of a host function that runs again settles here), 4 task started (call id; `HostCall` only), 5 the error thrown by an operation of this call escaped the host function unchanged (no payload; `HostCall` only), 6 task started, and the host function runs again (call id; `HostCall` only), 7 absent (no payload; a legacy platform object's property handler found nothing, which is an answer and not an error; `HostCall` only), 8 a buffer, typed array or DataView that already has a number (its number; `HostCall` only), 10 a resource limit ended the host task (the limit kind as a byte, then the message; `Settle` only): the replay throws it there.
 
+### Placed sources
+
+A `PreparedSource` with a start position other than line 1, column 1, or a module with a stack name other than its id, is logged
+like any other text. Where the file name (`Eval`, operation 10) or the module id (load kind 1) stands, the log holds the name shown
+in stacks, U+0000, `@`, the start line, `:`, the start column and, for a module whose id differs from that name, U+0000 and the id.
+A replay makes the source from these. Frames of an async context name their source by the same string.
+
 ### Member names
 
 The member name of a `HostCall` is written once per log and then by number. The first use of a member in a log is the varint 0, the member's number (from 0, in order of first use) and the name as a string; every later use is the member's number plus one as a varint, which is one byte for the first 127 members. A reader builds the table as it reads. A definition read a second time (a scan that looks ahead and seeks back) sets the same entry again, so reading is idempotent; a reference to a number never defined is a `FormatException`. A log that is cut off before a member's first use is not readable from the middle: replay and skipping always read from the start.

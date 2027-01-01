@@ -24,14 +24,14 @@ public sealed record HostModule(string Id, string Source)
     }
 
     /// <summary>
-    /// Creates a module from a source prepared with <see cref="PreparedSource.Module"/>, so that engines do not parse it again. Its identity
+    /// Creates a module from a source prepared with <see cref="PreparedSource.Module(string, string, CancellationToken)"/>, so that engines do not parse it again. Its identity
     /// and text are those it was prepared with; a copy of this record with another <see cref="Id"/> or <see cref="Source"/> is parsed from the text.
     /// </summary>
     /// <param name="module">The prepared module. One with syntax errors fails to load with the report its text would give.</param>
     /// <exception cref="ArgumentNullException"><paramref name="module"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="module"/> is a classic script.</exception>
     public HostModule(PreparedSource module)
-        : this((module ?? throw new ArgumentNullException(nameof(module))).Source.Name, module.Source.Text)
+        : this((module ?? throw new ArgumentNullException(nameof(module))).Id, module.Source.Text)
     {
         if (!module.IsModule)
         {

@@ -49,7 +49,7 @@ public sealed partial class ScriptEngine
                 forgotten.Add(module);
                 if (module.Source is { } source)
                 {
-                    _agent.RetireSource(module.Id, source, _recorder.Replaying);
+                    _agent.RetireSource(source, _recorder.Replaying);
                 }
             }
         }
