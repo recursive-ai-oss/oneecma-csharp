@@ -493,13 +493,20 @@ per million source characters.
 
 ## Compiled tier
 
-In fast mode, a function that has been called, or has looped, often enough (10,000 times) is translated from its bytecode to IL
+In fast mode, a function that has been called, or has looped, often enough (3,000 times) is translated from its bytecode to IL
 (`DynamicMethod`). The interpreter stays the reference: it runs cold code, every traced replay, and everything under NativeAOT,
 where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` turns the tier off.
 
+- **The compile threshold.** An application can change the 3,000, to weigh compiling code that may not run much longer against
+  interpreting it, with the `AppContext` value `RecursiveAI.OneEcma.CompileThreshold`: a whole number from 100 to 1,000,000, read
+  when an engine is made. Anything else means 3,000. In `runtimeconfig.json`:
+  `"configProperties": { "RecursiveAI.OneEcma.CompileThreshold": 10000 }`. The count after which further forms are made (below)
+  is a multiple of this threshold, so it moves with it. It changes no result and no limit, and does nothing where the compiled
+  tier is off.
+
 - **Compiled code is taken up early.** A function that has run 16 times looks whether the same bytecode has been compiled already,
   by another engine or an earlier evaluation in the same one, and then uses that at once: a script loaded again does not run its first
-  10,000 calls of every hot function interpreted. Where the compiled form guesses at built-ins, the function that takes it up has
+  3,000 calls of every hot function interpreted. Where the compiled form guesses at built-ins, the function that takes it up has
   nothing to guess with and calls the general way; no second version is compiled for it.
 - **Same bytecode, same positions.** Compiled code works on the same frames. At any instruction it can write its locals and operand
   stack into the frame, store the position and return to the interpreter, which carries on there. Instructions it does not implement
@@ -526,6 +533,12 @@ where there is no dynamic code. `ScriptEngineOptions.CompileHotCode = false` tur
   with frames. A function that script throws pass through often (200 times) gets its frames back, because a throw through
   frameless code is a .NET exception. A record lets go of its function and receiver when the step counter is next refilled
   and when the outermost call returns.
+- **When the further forms are made.** The method without a frame, and the one that calls such methods directly, are asked for
+  after compiled code has gone on being called 3 times the compile threshold (9,000 times). An application can change the factor,
+  to weigh more compiling in a first run against earlier calls without frames, with the `AppContext` value
+  `RecursiveAI.OneEcma.FurtherFormsFactor`: a whole number from 1 to 100, read when an engine is made. Anything else means 3.
+  In `runtimeconfig.json`: `"configProperties": { "RecursiveAI.OneEcma.FurtherFormsFactor": 1 }`. It changes no result and no
+  limit, and does nothing where the compiled tier is off.
 - **Calls from native code.** A callback, getter or other function called by a built-in or by .NET that is already compiled is
   entered directly, without the interpreter loop, which clears a large stack frame on each entry. The loop takes over if the
   function leaves compiled code or throws.

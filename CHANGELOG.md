@@ -15,6 +15,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Performance
 
+- Functions and loops are compiled after 3,000 calls or loop turns, not 10,000, and get their calls without a frame after 9,000,
+  not 30,000. Pages that make their functions anew run faster; .NET compiles more and uses somewhat more memory.
 - A script getter or a Proxy `get` trap met by the interpreter runs as a frame of the running loop, like a called function, instead
   of through a nested .NET call. Such a chain no longer takes host stack, so `RangeError: Maximum call stack size exceeded` comes
   later: getters reach `MaxCallDepth` (10,000) and traps 600 levels also on a small thread, where 1 MB used to end trap recursion
@@ -33,6 +35,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **An application can choose the compile threshold,** with the `AppContext` value `RecursiveAI.OneEcma.CompileThreshold`
+  (100 to 1,000,000 calls or loop turns; default 3,000).
+- **An application can choose how early compiled code gets its calls without a frame,** with the `AppContext` value
+  `RecursiveAI.OneEcma.FurtherFormsFactor` (1 to 100 times the compile threshold; default 3, as before).
 - **A host that owns the job queue can see which function a job calls.** `HostJob.Callback` is the `then` of a job that follows a
   thenable or a promise, or the handler of a promise reaction, and null for an `await` resumption. The documentation now also says which
   realm a host call made while script runs uses: the current realm stays that of the running function.
