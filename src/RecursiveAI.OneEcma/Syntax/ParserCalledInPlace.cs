@@ -30,13 +30,14 @@ internal sealed partial class Parser
 
         // A body that was left out has been read for this already, while it was still there.
         HashSet<string>? free = null;
-        if (_leftOutFree?.Remove(fn.Start, out free) != true && fn.HasSimpleParameterList && fn.Body is BlockStatement body
+        if (_leftOutFree?.Remove(fn.Start, out free) != true && fn.Body is BlockStatement body
             && (fn.Lazy is null || body.Body.Count > 0))
         {
             free = FreeNames(body, fn.Scope);
         }
 
-        if (free is not null)
+        // Also for a set read early: in a parameter list a name can mean something else than in the body.
+        if (free is not null && fn.HasSimpleParameterList)
         {
             (_fn.CalledInPlace ??= []).Add((fn, free));
         }
