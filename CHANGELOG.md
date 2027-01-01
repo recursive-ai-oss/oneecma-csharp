@@ -15,6 +15,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Performance
 
+- A script getter or a Proxy `get` trap met by the interpreter runs as a frame of the running loop, like a called function, instead
+  of through a nested .NET call. Such a chain no longer takes host stack, so `RangeError: Maximum call stack size exceeded` comes
+  later: getters reach `MaxCallDepth` (10,000) and traps 600 levels also on a small thread, where 1 MB used to end trap recursion
+  at about a hundred. Compiled code, and hosts that set `MaxNativeDepth`, call them as before.
 - A function called back from a built-in or from .NET, and the clearing of a finished call, no longer go through the runtime's array
   helpers for a few values; `forEach`, `map`, `filter` and the like read a dense element once.
 - `slice`, `substring`, `substr` and `trim` share the characters of a long part with the string it is cut from instead of copying them,

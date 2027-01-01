@@ -1040,8 +1040,9 @@ internal static partial class Vm
     /// </summary>
     private static bool LookupsSettle(JsObject o) => o.Shape.Pending is MethodTable;
 
-    private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsObject? holder, JsValue receiver)
+    private static JsValue ReadChainHit(Agent ag, ChainHit hit, JsObject? holder, JsValue receiver, bool inLoop, out ScriptFunction? enter)
     {
+        enter = null;
         if (holder is null)
         {
             if (!hit.Own)
@@ -1076,15 +1077,117 @@ internal static partial class Vm
             }
         }
 
+        if (inLoop && getter is ScriptFunction script && RunsInLoop(ag, script))
+        {
+            enter = script;
+            return default;
+        }
+
         return getter is not null ? getter.Call(receiver, default) : holder.ReadWithoutGetter(hit.Slot, pair, receiver);
+    }
+
+    /// <summary>
+    /// Whether the interpreter may answer a read by running <paramref name="fn"/> as a frame of the running loop instead of calling
+    /// it through <see cref="CallFunction"/>. A frameless form is cheaper still and is left to that call, except in a traced run, which
+    /// does not use one. A host that bounds <see cref="EngineLimits.MaxNativeDepth"/> has every such call counted there.
+    /// </summary>
+    internal static bool RunsInLoop(Agent ag, ScriptFunction fn) =>
+        ag.Limits.MaxNativeDepth == int.MaxValue && (fn.Code.Free is null || ag.Trace is not null);
+
+    /// <summary>
+    /// A property read of the interpreter loop that its caches did not answer. Returns the frame of a getter or a Proxy "get" trap
+    /// that the loop is to run next, whose return value is the result of the read; otherwise null, with the result in
+    /// <paramref name="value"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Frame? ReadInLoop(Agent ag, Frame caller, JsObject obj, JsValue receiver, string name, PropCache c, out JsValue value)
+    {
+        if (obj is ProxyObject proxy)
+        {
+            var key = new PropertyKey(name);
+            if (proxy.GetForLoop(ag, key, receiver, out value, out JsObject target, out JsObject handler) is not { } trap)
+            {
+                return null;
+            }
+
+            // The proxy's level of nesting is held until the frame returns or is unwound, and given back here if it is never entered.
+            bool entered = false;
+            try
+            {
+                Frame frame = EnterAccessor(ag, caller, trap, JsValue.FromObject(handler), [JsValue.FromObject(target), key.ToValue(), receiver]);
+                frame.TrapTarget = target;
+                entered = true;
+                return frame;
+            }
+            finally
+            {
+                if (!entered)
+                {
+                    ag.Ascend();
+                }
+            }
+        }
+
+        value = GetPropSlow(ag, obj, receiver, name, c, true, out ScriptFunction? getter);
+        return getter is null ? null : EnterAccessor(ag, caller, getter, receiver, default);
+    }
+
+    /// <summary>
+    /// What <see cref="CallFunction"/> and the callee's <see cref="Run"/> do before the first instruction, with their checks (stop
+    /// requests, the numbered question about the host stack, the call depth, the bill for the frame), for a callee that becomes the
+    /// running frame of the loop that is running <paramref name="caller"/>.
+    /// </summary>
+    private static Frame EnterAccessor(Agent ag, Frame caller, ScriptFunction fn, in JsValue thisValue, ReadOnlySpan<JsValue> args)
+    {
+        ag.ThrowIfAsking();
+        if (!ag.HasStack())
+        {
+            throw Agent.StackRanOut();
+        }
+
+        // Asked before the frame is made, as for a call of a function from script, so that the trace ends at the read that was refused.
+        if (ag.CallDepth >= ag.Limits.MaxCallDepth)
+        {
+            throw Errors.Range("Maximum call stack size exceeded");
+        }
+
+        Frame f = PrepareFrame(ag, fn, thisValue, [], 0, args.Length, null);
+        if (!args.IsEmpty)
+        {
+            JsValue[] own = f.OwnArgs is { } kept && kept.Length >= args.Length ? kept : f.OwnArgs = new JsValue[args.Length];
+            JsValue.CopyInto(args, own);
+            f.ArgArr = own;
+        }
+
+        f.Caller = caller;
+        ag.Frame = f;
+        SetRealm(ag, f.Realm);
+        f.Depth = ++ag.CallDepth;
+
+        return f;
+    }
+
+    /// <summary>The checks of a "get" trap's result, for a trap that ran as a frame (see <see cref="ReadInLoop"/>).</summary>
+    private static void FinishTrapRead(Agent ag, JsObject target, Frame caller, JsValue result)
+    {
+        try
+        {
+            FunctionCode code = caller.Code;
+            ProxyObject.CheckGet(target, new PropertyKey(code.Names[code.Ops[caller.Pc].A]), result);
+        }
+        finally
+        {
+            ag.Ascend();
+        }
     }
 
     /// <summary>
     /// A read the site's newest entry does not answer. The other shapes the site remembers are looked at here, apart from the rest,
     /// so that a site that sees a few shapes pays for a small method and not for the large one.
     /// </summary>
-    private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
+    private static JsValue GetPropSlow(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c, bool inLoop, out ScriptFunction? enter)
     {
+        enter = null;
         if (c.Others is { } others && !obj.OverridesGet)
         {
             Shape shape = obj.Shape;
@@ -1109,12 +1212,13 @@ internal static partial class Vm
             }
         }
 
-        return GetPropMiss(ag, obj, receiver, name, c);
+        return GetPropMiss(ag, obj, receiver, name, c, inLoop, out enter);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c)
+    private static JsValue GetPropMiss(Agent ag, JsObject obj, JsValue receiver, string name, PropCache c, bool inLoop, out ScriptFunction? enter)
     {
+        enter = null;
         Profiling.Miss(name, write: false);
 
         // A shape does not list everything an object has: an array's length, the indices of arrays, String objects and platform
@@ -1137,7 +1241,7 @@ internal static partial class Vm
             {
                 if (hit.Valid(shape, out JsObject? holder))
                 {
-                    return ReadChainHit(ag, hit, holder, receiver);
+                    return ReadChainHit(ag, hit, holder, receiver, inLoop, out enter);
                 }
             }
 
@@ -1188,7 +1292,7 @@ internal static partial class Vm
 
                 if (TryCacheChainHit(obj, key, name, c, out JsObject? holder) is { } found)
                 {
-                    return ReadChainHit(ag, found, holder, receiver);
+                    return ReadChainHit(ag, found, holder, receiver, inLoop, out enter);
                 }
             }
 

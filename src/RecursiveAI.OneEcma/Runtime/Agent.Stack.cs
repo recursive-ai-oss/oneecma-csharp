@@ -124,8 +124,9 @@ internal sealed partial class Agent
     }
 
     // How deep the calls stand, and how many built-ins have been called: what a refusal is noted with besides its number, so that a
-    // replay that counted differently says so instead of refusing somewhere else and going on to another result.
-    private (long Calls, long Depth) Where() => (NativeCalls - NativeCallsBase, (long)CallDepth + NativeDepth + _nesting);
+    // replay that counted differently says so instead of refusing somewhere else and going on to another result. NativeDepth is not
+    // part of it: how often the engine calls itself to run a getter depends on whether the getter has been compiled.
+    private (long Calls, long Depth) Where() => (NativeCalls - NativeCallsBase, (long)CallDepth + _nesting);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool ReplayStack(LogReader reader)

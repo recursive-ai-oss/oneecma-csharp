@@ -492,6 +492,14 @@ internal sealed partial class Agent
 
     internal void Ascend() => _nesting--;
 
+    /// <summary>
+    /// The levels held now, for an entry into script to put back with <see cref="RestoreNesting"/>: a limit passes the interpreter
+    /// loop without unwinding its frames, and so past what would give back the level a Proxy trap run as a frame holds.
+    /// </summary>
+    internal int Nesting => _nesting;
+
+    internal void RestoreNesting(int held) => _nesting = held;
+
     /// <summary><see cref="Descend"/> for a walk that has an answer of its own for too deep, and so must not build an error to say so.</summary>
     internal bool TryDescend()
     {
