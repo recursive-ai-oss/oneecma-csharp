@@ -23,7 +23,7 @@ internal static class CodeCache
     // TAKING OVER WHAT IS ALREADY THERE.
     //
     // The threshold is there to pay for compiling only what is worth it. Code that another engine, or another evaluation in the same one,
-    // has compiled costs nothing to use, and a script that is loaded again would otherwise run its first ten thousand calls of every hot
+    // has compiled costs nothing to use, and a script that is loaded again would otherwise run its first few thousand calls of every hot
     // function interpreted each time. So code looks here once, early.
 
     /// <summary>The count at which code that is not yet compiled looks for a compiled form of its bytecode.</summary>

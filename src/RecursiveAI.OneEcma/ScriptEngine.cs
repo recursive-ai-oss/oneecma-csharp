@@ -144,7 +144,12 @@ public sealed partial class ScriptEngine
     public const string Version = "1.8.0";
 
     /// <summary>The compile threshold of engines that do not set one; the test tools lower it to run everything compiled.</summary>
-    internal static int DefaultCompileThreshold = 10_000;
+    /// <remarks>
+    /// 3,000 was measured in a browser host against 10,000: an interactive benchmark whose pages each make their functions anew scored
+    /// about 3% higher, for about 10% more .NET JIT time and 4% more peak memory. Many of its functions ran several thousand times in
+    /// a page and never reached the higher count.
+    /// </remarks>
+    internal static int DefaultCompileThreshold = 3_000;
 
     /// <summary>
     /// The <see cref="AppContext"/> value with which an application replaces <see cref="DefaultCompileThreshold"/>, for measuring the trade

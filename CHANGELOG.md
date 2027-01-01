@@ -15,6 +15,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Performance
 
+- Functions and loops are compiled after 3,000 calls or loop turns, not 10,000, and get their calls without a frame after 9,000,
+  not 30,000. Pages that make their functions anew run faster; .NET compiles more and uses somewhat more memory.
 - A function called back from a built-in or from .NET, and the clearing of a finished call, no longer go through the runtime's array
   helpers for a few values; `forEach`, `map`, `filter` and the like read a dense element once.
 - A function expression called where it stands holds nothing of the function around it in prepared sources and large scripts too,
@@ -30,7 +32,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - **An application can choose the compile threshold,** with the `AppContext` value `RecursiveAI.OneEcma.CompileThreshold`
-  (100 to 1,000,000 calls or loop turns; default 10,000, as before).
+  (100 to 1,000,000 calls or loop turns; default 3,000).
 - **An application can choose how early compiled code gets its calls without a frame,** with the `AppContext` value
   `RecursiveAI.OneEcma.FurtherFormsFactor` (1 to 100 times the compile threshold; default 3, as before).
 - **A host that owns the job queue can see which function a job calls.** `HostJob.Callback` is the `then` of a job that follows a

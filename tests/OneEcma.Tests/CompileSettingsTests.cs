@@ -27,25 +27,25 @@ public class CompileSettingsTests
     public void TheValueIsAWholeNumberInRange(object? value, int factor) => Assert.Equal(factor, ScriptEngine.HotFactorFrom(value));
 
     [Theory]
-    [InlineData(null, 10_000)]
+    [InlineData(null, null)]
     [InlineData(100, 100)]
     [InlineData("100", 100)]
     [InlineData("3000", 3000)]
     [InlineData("1000000", 1_000_000)]
-    [InlineData(99, 10_000)]
-    [InlineData("1000001", 10_000)]
-    [InlineData("0", 10_000)]
-    [InlineData("-100", 10_000)]
-    [InlineData("3000.0", 10_000)]
-    [InlineData("3,000", 10_000)]
-    [InlineData(" 3000", 10_000)]
-    [InlineData("99999999999", 10_000)]
-    [InlineData("", 10_000)]
-    [InlineData(3000.0, 10_000)]
-    public void TheThresholdIsAWholeNumberInRange(object? value, int threshold)
+    [InlineData(99, null)]
+    [InlineData("1000001", null)]
+    [InlineData("0", null)]
+    [InlineData("-100", null)]
+    [InlineData("3000.0", null)]
+    [InlineData("3,000", null)]
+    [InlineData(" 3000", null)]
+    [InlineData("99999999999", null)]
+    [InlineData("", null)]
+    [InlineData(3000.0, null)]
+    public void TheThresholdIsAWholeNumberInRange(object? value, int? threshold)
     {
-        // The test tools replace the default to run everything compiled.
-        Assert.Equal(threshold == 10_000 ? ScriptEngine.DefaultCompileThreshold : threshold, ScriptEngine.CompileThresholdFrom(value));
+        // Null: the default, which the test tools replace to run everything compiled.
+        Assert.Equal(threshold ?? ScriptEngine.DefaultCompileThreshold, ScriptEngine.CompileThresholdFrom(value));
     }
 
     [Theory]
