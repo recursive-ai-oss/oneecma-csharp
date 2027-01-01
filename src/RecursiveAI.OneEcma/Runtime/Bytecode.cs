@@ -146,6 +146,9 @@ internal sealed class ScopeInfo
     internal ScopeInfo? Base;
 
     /// <summary>A copy of this scope for one environment's added names; it has no free list of its own to speak of.</summary>
+    /// <summary>A copy for one evaluation of shared code: only for a scope no environment has been made of, whose pool is empty.</summary>
+    internal ScopeInfo Copy() => (ScopeInfo)MemberwiseClone();
+
     internal ScopeInfo WithAddedNames() => new()
     {
         Names = Names,

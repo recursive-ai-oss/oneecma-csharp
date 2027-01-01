@@ -325,7 +325,7 @@ internal static partial class ModuleLoader
         realm.Agent.Alloc(512 + (8L * pr.Source.Text.Length));
         realm.Agent.Sources[id] = pr.Source;
         var m = new ModuleRecord { Id = id, Realm = realm, Source = pr.Source };
-        m.Code = Compiler.CompileModule(pr.Program, pr.Source, id);
+        m.Code = Compiler.CompileModule(pr, id);
         Collect(m, pr.Program);
         realm.Modules[id] = m;
         return m;

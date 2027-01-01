@@ -471,6 +471,10 @@ Most functions of a large script are never called, so the engine does nothing fo
   A parse that keeps every body (`JsParser.Parse`) makes each node once.
 - **The first call parses the body again and compiles it.** Nothing else of the script is read. Bodies of the functions inside
   are dropped again.
+- **Evaluations of a prepared source share bytecode.** From the second on, a function is compiled into a template that is never run;
+  every evaluation runs a copy of it, which shares the arrays nothing writes to (instructions, positions, constants, declaration lists)
+  and has its own property caches, scopes, frame and environment pools, template sites, constant arrays, counters and compiled forms.
+  The copy behaves as a fresh compile would, and nothing of it is billed, as bytecode never is.
 - **Bytecode is made at the first call** for every function, from built syntax trees too, and each property cache when its
   instruction first runs. The settings that shape it (execution
   mode, proper tail calls) are the ones in force when the script was compiled.

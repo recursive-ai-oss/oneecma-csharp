@@ -15,11 +15,12 @@ namespace RecursiveAI.OneEcma;
 /// exactly what it would throw for the text, when it would.
 /// </para>
 /// <para>
-/// An instance holds the source text and its syntax tree without the bodies of its functions. A body is parsed again when some engine first
-/// calls the function. The first such parse is not kept, since most functions of a page are called by one engine only; the second is kept
-/// for the engines that follow, so an instance grows with the set of functions ever called (never beyond a
-/// full tree) until <see cref="ReleaseReparsedBodies"/> lets go of those bodies. Nothing else refers to it: it is released when the host
-/// and the engines that ran it drop it.
+/// An instance holds the source text and its syntax tree without the bodies of its functions, and from the second evaluation of it on also
+/// bytecode, which the evaluations that follow share instead of compiling their own. The first evaluation leaves nothing behind. Only what
+/// running never writes to is shared: objects, caches, template objects, constant arrays and compiled code belong to each evaluation, so
+/// engines and realms that run one instance see nothing of one another and are not kept alive by it. An instance grows with the set of
+/// functions ever called, until <see cref="ReleaseReparsedBodies"/> lets go of what was added. Nothing else refers to it: it is released
+/// when the host and the engines that ran it drop it. Bytecode is not billed to any engine.
 /// </para>
 /// <para>Instances are thread-safe.</para>
 /// </remarks>
@@ -37,6 +38,10 @@ public sealed class PreparedSource
 
         // With errors, every engine parses the text itself, so that each gets a report of its own to add to.
         Parsed = HasErrors ? null : result;
+        if (Parsed is not null)
+        {
+            Parsed.Shared = new SharedCode();
+        }
     }
 
     /// <summary>Parses a classic script, as <see cref="ScriptEngine.Evaluate(string, string, CancellationToken)"/> would.</summary>
@@ -68,25 +73,24 @@ public sealed class PreparedSource
     }
 
     /// <summary>
-    /// Lets go of the function bodies that were parsed again at a first call, in every prepared source of the process that is still
-    /// alive: also those the host no longer holds but whose functions some engine does. A host that is short of memory, or has left the
-    /// screen, calls it; the memory comes back with the next full garbage collection, which this does not start.
+    /// Lets go of the shared bytecode and of the function bodies kept from parsing them again, in every prepared source of the process that
+    /// is still alive: also those the host no longer holds but whose functions some engine does. A host that is short of memory, or has left
+    /// the screen, calls it; the memory comes back with the next full garbage collection, which this does not start.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Nothing script or a host can observe changes: values, errors, stack traces, fuel and memory bills, limits and record logs are
-    /// those of a run without the call. A function called for the first time afterwards parses its body again and keeps it, so what the
-    /// call costs is that parsing, once for each function that another engine calls later: its time, which counts towards a time limit,
-    /// and some stack, so on a nearly full stack that cannot be extended the call can fail with a RangeError a little earlier. Functions
-    /// already compiled are not touched.
+    /// those of a run without the call. Later evaluations parse and compile again, so what the call costs is that work: its time, which
+    /// counts towards a time limit, and some stack, so on a nearly full stack that cannot be extended a call can fail with a RangeError a
+    /// little earlier. Functions that engines already hold keep the bytecode they use.
     /// </para>
     /// <para>
     /// Safe from any thread at any time, while engines run and sources are prepared. It takes no lock and waits for nothing, calls no
-    /// host code, allocates nothing and does not throw, so it may be called under a host's lock or when memory is exhausted. A body
-    /// that is being parsed at that moment may be kept. A call soon after another does next to nothing.
+    /// host code, allocates nothing and does not throw, so it may be called under a host's lock or when memory is exhausted. What is
+    /// being made at that moment may be kept.
     /// </para>
     /// </remarks>
-    public static void ReleaseReparsedBodies() => LazyBodies.ReleaseReparsed();
+    public static void ReleaseReparsedBodies() => Releasables.ReleaseAll();
 
     /// <summary>The text and the name it was prepared with.</summary>
     public SourceText Source { get; }

@@ -124,6 +124,9 @@ public sealed class ParseResult
         Diagnostics = diagnostics;
     }
 
+    /// <summary>The bytecode shared by the engines that run this parse; null unless the parse is a prepared source's.</summary>
+    internal SharedCode? Shared { get; set; }
+
     /// <summary>For <see cref="ParseGoal.AsyncFunctionBody"/>: the async function that wraps <see cref="Program"/>'s statements; null for other goals.</summary>
     internal FunctionNode? AsyncBody { get; }
 
