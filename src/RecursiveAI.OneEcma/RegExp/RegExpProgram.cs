@@ -103,6 +103,9 @@ public sealed class RegExpProgram
         GroupNames = names;
     }
 
+    /// <summary>A program over the same compiled code with a matcher of its own, so that one engine's matches and what they hold stay its own.</summary>
+    internal RegExpProgram Twin() => new(Pattern, Flags, _code, (RegExpGroupName[])GroupNames);
+
     /// <summary>The pattern text as given.</summary>
     public string Pattern { get; }
 

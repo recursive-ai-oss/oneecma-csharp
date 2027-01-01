@@ -511,7 +511,33 @@ internal static partial class Vm
 
         // ---- objects ----
 
+        // The hit of a plain object's newest cache entry, and nothing that is not a tail of it. A method with a call in the middle
+        // saves its arguments and six registers on every entry, hit or not; the cast after a test for JsObject itself has none.
+        // Every other receiver and every miss goes to GetPropAny, which asks the same questions again for any kind of object.
         internal static JsValue GetProp(Agent ag, FunctionCode fc, JsValue o, int name, int cache)
+        {
+            if (o.Ref is { } r && r.GetType() == typeof(JsObject))
+            {
+                var plain = (JsObject)r;
+                if (fc.Caches[cache] is { } hit && ReferenceEquals(plain.Shape, hit.Shape))
+                {
+                    if (hit.Holder is null)
+                    {
+                        return plain.Slots[hit.Slot];
+                    }
+
+                    if (ReferenceEquals(hit.Holder.Shape, hit.HolderShape))
+                    {
+                        return hit.Holder.Slots[hit.Slot];
+                    }
+                }
+            }
+
+            return GetPropAny(ag, fc, o, name, cache);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static JsValue GetPropAny(Agent ag, FunctionCode fc, JsValue o, int name, int cache)
         {
             if (o.Ref is JsObject obj)
             {

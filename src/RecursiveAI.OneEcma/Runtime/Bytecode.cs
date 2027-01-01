@@ -702,6 +702,9 @@ internal sealed partial class FunctionCode
     /// <summary>True for the function made from an async function body evaluated by the host: it is the top level of the code, so a report shows it as <c>&lt;top-level&gt;</c>.</summary>
     internal bool IsBody;
     internal int StackSize;
+
+    /// <summary>Null without regular-expression literals. One object for a template and all its copies.</summary>
+    internal LiteralPatterns? Literals;
     internal SourceText Source = null!;
     internal int SrcStart;
     internal int SrcEnd;
