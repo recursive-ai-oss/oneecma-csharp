@@ -1000,13 +1000,12 @@ internal static partial class Vm
         Frame caller = f.Caller!;
         ag.Frame = caller;
         SetRealm(ag, caller.Realm);
-        JsObject? trapTarget = f.TrapTarget;
-        f.TrapTarget = null;
-        Frame.Recycle(f);
-        if (trapTarget is not null)
+        if (f.IsAccessor)
         {
-            FinishTrapRead(ag, trapTarget, caller, rv);
+            FinishAccessor(ag, f, caller, rv);
         }
+
+        Frame.Recycle(f);
 
         caller.Stack[caller.Sp++] = rv;
         caller.Pc++;

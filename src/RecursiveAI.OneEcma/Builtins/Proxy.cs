@@ -439,8 +439,7 @@ internal sealed class ProxyObject : JsObject
                 return null;
             }
 
-            // An async or generator function does not end with the value of the call, and a class constructor cannot be called.
-            if (trap.Ref is ScriptFunction { IsClassConstructor: false, Code: { IsAsync: false, IsGenerator: false } } script && Vm.RunsInLoop(ag, script))
+            if (trap.Ref is ScriptFunction script && Vm.RunsInLoop(ag, script))
             {
                 held = true;
                 value = default;
