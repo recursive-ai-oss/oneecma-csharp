@@ -30,7 +30,7 @@ public sealed class PreparedSource
     {
         // Bodies are left out however small the source is: parsing one again is paid once here, not once per engine, and the bodies
         // that are never called hold nothing.
-        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = name, LazyBodies = true, KeepReparsedBodies = true, LazySourceMinLength = 0 }, cancellationToken);
+        ParseResult result = JsParser.Parse(source, new ParseOptions { Goal = goal, FileName = name, LazyBodies = true, LazySourceMinLength = 0 }, cancellationToken);
         Source = result.Source;
         IsModule = goal == ParseGoal.Module;
         Diagnostics = result.Diagnostics;
@@ -73,7 +73,7 @@ public sealed class PreparedSource
     }
 
     /// <summary>
-    /// Lets go of the shared bytecode and of the function bodies kept from parsing them again, in every prepared source of the process that
+    /// Lets go of the shared bytecode, which stands for the function bodies that had to be parsed again, in every prepared source of the process that
     /// is still alive: also those the host no longer holds but whose functions some engine does. A host that is short of memory, or has left
     /// the screen, calls it; the memory comes back with the next full garbage collection, which this does not start.
     /// </summary>
@@ -90,7 +90,7 @@ public sealed class PreparedSource
     /// being made at that moment may be kept.
     /// </para>
     /// </remarks>
-    public static void ReleaseReparsedBodies() => Releasables.ReleaseAll();
+    public static void ReleaseReparsedBodies() => SharedCode.ReleaseAll();
 
     /// <summary>The text and the name it was prepared with.</summary>
     public SourceText Source { get; }

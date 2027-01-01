@@ -11,24 +11,14 @@ namespace RecursiveAI.OneEcma.Syntax;
 internal sealed record LazyBody(
     int BodyStart, int BodyEnd, bool Module, bool IsAsync, bool IsGenerator, bool IsArrow,
     bool AllowSuperProperty, bool AllowSuperCall, bool AllowNewTarget, bool InClassFieldInit, bool InStaticBlock,
-    bool Strict, bool UsesThis, bool UsesArguments, LazyBodies Known, bool Keep)
-{
-    /// <summary>With <see cref="Keep"/>, the function parsed again, once some engine has called it.</summary>
-    internal FunctionNode? Reparsed;
-
-    /// <summary>
-    /// Set once the body of a shared tree has been parsed again: only the next such parse is kept, so a body that one engine alone
-    /// calls, which most are, costs no lasting memory. Engines may race to set it; the loser just parses once more.
-    /// </summary>
-    internal bool Seen;
-}
+    bool Strict, bool UsesThis, bool UsesArguments, LazyBodies Known);
 
 /// <summary>
 /// The bodies left out of one source, by where they start, and the name cache its parse filled: a reparse reads the same names,
 /// and a cache of its own for each would cost more than most bodies do. Engines on other threads may share it; an entry is a
 /// reference, read once and compared before use.
 /// </summary>
-internal sealed class LazyBodies : Dictionary<int, LazyBody>, IReleasable
+internal sealed class LazyBodies : Dictionary<int, LazyBody>
 {
     internal string?[]? Names { get; set; }
 
@@ -37,32 +27,6 @@ internal sealed class LazyBodies : Dictionary<int, LazyBody>, IReleasable
 
     /// <summary>Where the function expressions start that hold nothing of the function around them; written by the first parse only.</summary>
     internal HashSet<int>? Detached { get; set; }
-
-    private int _holds;
-
-    internal static LazyBodies List(LazyBodies table)
-    {
-        Releasables.List(table);
-        return table;
-    }
-
-    internal void NoteReparsed() => Volatile.Write(ref _holds, 1);
-
-    /// <summary>Lets go of every body parsed again in every listed table. Takes no lock and allocates nothing.</summary>
-    public void Release()
-    {
-        // A table that has stored nothing may still be filled by the parse that made it, so it is not read.
-        if (Volatile.Read(ref _holds) == 0 || Interlocked.Exchange(ref _holds, 0) == 0)
-        {
-            return;
-        }
-
-        // The struct enumerator: nothing is allocated. The table is not written after the parse that filled it.
-        foreach (KeyValuePair<int, LazyBody> body in this)
-        {
-            Volatile.Write(ref body.Value.Reparsed, null);
-        }
-    }
 }
 
 // Most functions of a large script are never called, so the engine does not keep their bodies. A body is parsed in full the
@@ -145,16 +109,12 @@ internal sealed partial class Parser
         if (_lazyBodies is null)
         {
             _lazyBodies = new LazyBodies { Names = _lex.Names, UnusedSelfNames = _unusedSelfNames, Detached = _detached };
-            if (_opt.KeepReparsedBodies)
-            {
-                LazyBodies.List(_lazyBodies);
-            }
         }
 
         return new LazyBody(
             body.Start, body.End, _module, fn.IsAsync, fn.IsGenerator, fn.IsArrow,
             fn.AllowSuperProperty, fn.AllowSuperCall, fn.AllowNewTarget, fn.InClassFieldInit, fn.InStaticBlock,
-            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies, _opt.KeepReparsedBodies);
+            scope.IsStrict, fn.UsesThis, fn.UsesArguments, _lazyBodies);
     }
 
     /// <summary>

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using RecursiveAI.OneEcma.Syntax;
 
 namespace RecursiveAI.OneEcma.Tests;
 
@@ -22,67 +21,64 @@ public sealed class ReleaseReparsedBodiesTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static LazyBody Body(PreparedSource prepared, int index)
-        => ((FunctionDeclaration)prepared.Parsed!.Program.Body[index]).Function.Lazy!;
+    private static int Templates(PreparedSource prepared) => prepared.Parsed!.Shared!.Templates.Count();
+
+    // The bytecode of the top-level functions that is kept for the engines that follow.
+    private static int Kept(PreparedSource prepared) => prepared.Parsed!.Shared!.Templates.Sum(t => t.Functions.Count(f => f.Body is not null));
 
     private static string Run(ScriptEngine engine, string source) => engine.ToDisplayString(engine.Evaluate(source, cancellationToken: Ct));
 
     private static string Run(ScriptEngine engine, PreparedSource prepared) => engine.ToDisplayString(engine.Evaluate(prepared, Ct));
 
-    // Calls every function once in an engine of its own: the parse after that is the one that is kept.
+    // Runs the source twice, calling every function, so that its bytecode is shared.
     private static PreparedSource Called(PreparedSource prepared)
     {
-        var engine = new ScriptEngine();
-        Run(engine, prepared);
-        Run(engine, "[f(1), g(2), h(5)].join()");
+        for (int i = 0; i < 2; i++)
+        {
+            var engine = new ScriptEngine();
+            Run(engine, prepared);
+            Run(engine, "[f(1), g(2), h(5)].join()");
+        }
+
         return prepared;
     }
 
     [Fact]
-    public void ABodyIsKeptFromTheSecondTimeItIsParsedAgain()
+    public void BytecodeIsKeptFromTheSecondEvaluation()
     {
         PreparedSource prepared = PreparedSource.Script(Three, "t.js", Ct);
         var first = new ScriptEngine();
         Run(first, prepared);
         Assert.Equal("2,4,4", Run(first, "[f(1), g(2), h(5)].join()"));
-        Assert.Null(Body(prepared, 0).Reparsed);
-        Assert.Null(Body(prepared, 2).Reparsed);
+        Assert.Equal(0, Templates(prepared));
 
         var second = new ScriptEngine();
         Run(second, prepared);
         Assert.Equal("2,4", Run(second, "[f(1), g(2)].join()"));
-        Assert.NotNull(Body(prepared, 0).Reparsed);
-        Assert.NotNull(Body(prepared, 1).Reparsed);
-        Assert.Null(Body(prepared, 2).Reparsed);
+        Assert.Equal(1, Templates(prepared));
+        Assert.Equal(2, Kept(prepared));
     }
 
     [Fact]
-    public void AReleasedBodyIsParsedAgainAtTheNextFirstCallAndKept()
+    public void ReleasedBytecodeIsMadeAgainByTheNextEvaluationAndKept()
     {
         PreparedSource prepared = Called(PreparedSource.Script(Three, "t.js", Ct));
         var first = new ScriptEngine();
         Run(first, prepared);
         Assert.Equal("2,4", Run(first, "[f(1), g(2)].join()"));
-        Assert.NotNull(Body(prepared, 0).Reparsed);
-        Assert.NotNull(Body(prepared, 1).Reparsed);
+        Assert.Equal(3, Kept(prepared));
 
         PreparedSource.ReleaseReparsedBodies();
-        Assert.Null(Body(prepared, 0).Reparsed);
-        Assert.Null(Body(prepared, 1).Reparsed);
+        Assert.Equal(0, Templates(prepared));
 
-        // Compiled before the release, and first called after it.
+        // Made from a template before the release, and first called after it.
         Assert.Equal("3,6,4", Run(first, "[f(2), g(3), h(5)].join()"));
-        Assert.Null(Body(prepared, 0).Reparsed);
-        Assert.NotNull(Body(prepared, 2).Reparsed);
 
         var second = new ScriptEngine();
         Run(second, prepared);
         Assert.Equal("2,4,4", Run(second, "[f(1), g(2), h(5)].join()"));
-        Assert.NotNull(Body(prepared, 0).Reparsed);
-
-        PreparedSource.ReleaseReparsedBodies();
-        Assert.Null(Body(prepared, 0).Reparsed);
-        Assert.Null(Body(prepared, 2).Reparsed);
+        Assert.Equal(1, Templates(prepared));
+        Assert.Equal(3, Kept(prepared));
     }
 
     // A clock that stands still, so that two runs of one script write the same record log.
@@ -153,33 +149,56 @@ public sealed class ReleaseReparsedBodiesTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ReachesASourceTheHostDroppedAndTheNextFullCollectionFreesTheTree(bool blocking)
+    public void TheNextFullCollectionFreesTheReleasedBytecode(bool blocking)
     {
-        (ScriptEngine engine, WeakReference tree) = RunAndDrop();
+        (ScriptEngine engine, PreparedSource prepared, WeakReference bytecode) = RunAndKeep();
         GC.Collect();
-        Assert.True(tree.IsAlive);
+        Assert.True(bytecode.IsAlive);
 
         PreparedSource.ReleaseReparsedBodies();
         GC.Collect(2, GCCollectionMode.Forced, blocking);
+        Gone(bytecode);
+        Assert.Equal("2,4,4", Run(engine, "[f(1), g(2), h(5)].join()"));
+        GC.KeepAlive(prepared);
+    }
+
+    [Fact]
+    public void ADroppedSourceKeepsNoBytecodeAlive()
+    {
+        (ScriptEngine engine, WeakReference bytecode) = RunAndDrop();
+        GC.Collect();
+        Gone(bytecode);
+        Assert.Equal("2,4,4", Run(engine, "[f(1), g(2), h(5)].join()"));
+    }
+
+    private static void Gone(WeakReference reference)
+    {
         var waited = Stopwatch.StartNew();
-        while (tree.IsAlive && waited.Elapsed < TimeSpan.FromSeconds(30))
+        while (reference.IsAlive && waited.Elapsed < TimeSpan.FromSeconds(30))
         {
             Thread.Sleep(10);
         }
 
-        Assert.False(tree.IsAlive);
-        Assert.Equal("2,4,4", Run(engine, "[f(1), g(2), h(5)].join()"));
+        Assert.False(reference.IsAlive);
     }
 
-    // Apart, so that no local of the test keeps the source or the tree.
+    // Apart, so that no local of a test keeps the source or a template. The weak reference is to the shared bytecode of f, which
+    // the engine has taken over.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (ScriptEngine, WeakReference) RunAndDrop()
+    private static (ScriptEngine, PreparedSource, WeakReference) RunAndKeep()
     {
         PreparedSource prepared = Called(PreparedSource.Script(Three, "t.js", Ct));
         var engine = new ScriptEngine();
         Run(engine, prepared);
         Run(engine, "f(1)");
-        return (engine, new WeakReference(Body(prepared, 0).Reparsed));
+        return (engine, prepared, new WeakReference(prepared.Parsed!.Shared!.Templates.Single().Functions[0].Body));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (ScriptEngine, WeakReference) RunAndDrop()
+    {
+        (ScriptEngine engine, _, WeakReference bytecode) = RunAndKeep();
+        return (engine, bytecode);
     }
 
     [Fact]
@@ -208,9 +227,9 @@ public sealed class ReleaseReparsedBodiesTests
             Run(engine, "f(1)");
         }
 
-        Assert.All(kept, p => Assert.NotNull(Body(p, 0).Reparsed));
+        Assert.All(kept, p => Assert.Equal(1, Templates(p)));
         PreparedSource.ReleaseReparsedBodies();
-        Assert.All(kept, p => Assert.Null(Body(p, 0).Reparsed));
+        Assert.All(kept, p => Assert.Equal(0, Templates(p)));
     }
 
     [Fact]
@@ -238,7 +257,8 @@ public sealed class ReleaseReparsedBodiesTests
     [Fact]
     public async Task DoesNotWaitForARunningScript()
     {
-        PreparedSource prepared = PreparedSource.Script(Three + "f(1); started(); for (;;) {}", "t.js", Ct);
+        PreparedSource prepared = Called(PreparedSource.Script(Three + "f(1); if (globalThis.started) { started(); for (;;) {} }", "t.js", Ct));
+        Assert.Equal(1, Templates(prepared));
         using var started = new ManualResetEventSlim();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var engine = new ScriptEngine(new ScriptEngineOptions { Limits = new EngineLimits { Fuel = long.MaxValue, WallClockMs = 300_000 } });
@@ -254,7 +274,7 @@ public sealed class ReleaseReparsedBodiesTests
         PreparedSource.ReleaseReparsedBodies();
         Assert.True(taken.Elapsed < TimeSpan.FromSeconds(10));
         Assert.False(busy.IsCompleted);
-        Assert.Null(Body(prepared, 0).Reparsed);
+        Assert.Equal(0, Templates(prepared));
 
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => busy);

@@ -12,8 +12,16 @@ namespace RecursiveAI.OneEcma;
 // handed out. Every evaluation gets a copy of its own (FunctionCode.Instantiate), which takes over only the arrays that nothing
 // writes: the instructions, source positions, constants (numbers, strings and BigInts) and declaration lists. A template refers
 // to nothing of any engine, so it cannot keep a released realm alive. Nothing of it is billed, as nothing of bytecode ever was.
-internal sealed class SharedCode : IReleasable
+internal sealed class SharedCode
 {
+    // Every instance of the process that is still alive, so that a host short of memory can let go of all templates. One is listed when
+    // it is made and held weakly, so that it goes with its source. The list is changed only under the gate and read without it: an
+    // entry that is taken out keeps its link to the rest, so a reader on it goes on. Nothing here has an initializer, so that
+    // releasing runs no type initializer, which could allocate.
+    private static Listed? s_listed;
+    private static int s_count;
+    private static int s_pruneAt;
+
     // By the two settings the compiler reads: fast mode and proper tail calls.
     private readonly FunctionCode?[] _templates = new FunctionCode?[4];
 
@@ -21,7 +29,69 @@ internal sealed class SharedCode : IReleasable
     // are run once are run once only, and a template would keep their bytecode after the engine is gone.
     private int _seen;
 
-    internal SharedCode() => Releasables.List(this);
+    private sealed class Listed(SharedCode code, Listed? next)
+    {
+        internal readonly WeakReference<SharedCode> Code = new(code);
+        internal Listed? Next = next;
+    }
+
+    private static class Gate
+    {
+        internal static readonly Lock Lock = new();
+    }
+
+    internal SharedCode()
+    {
+        lock (Gate.Lock)
+        {
+            if (s_count >= s_pruneAt)
+            {
+                Prune();
+            }
+
+            Volatile.Write(ref s_listed, new Listed(this, s_listed));
+            s_count++;
+        }
+    }
+
+    // Takes out the entries of sources that are gone. Done again only once the list has doubled, so listing stays cheap.
+    private static void Prune()
+    {
+        Listed? previous = null;
+        for (Listed? entry = s_listed; entry is not null; entry = entry.Next)
+        {
+            if (entry.Code.TryGetTarget(out _))
+            {
+                previous = entry;
+                continue;
+            }
+
+            if (previous is null)
+            {
+                Volatile.Write(ref s_listed, entry.Next);
+            }
+            else
+            {
+                Volatile.Write(ref previous.Next, entry.Next);
+            }
+
+            s_count--;
+        }
+
+        s_pruneAt = Math.Max(64, s_count * 2);
+    }
+
+    /// <summary>Lets go of every template in the process. Takes no lock, allocates nothing and does not throw.</summary>
+    internal static void ReleaseAll()
+    {
+        for (Listed? entry = Volatile.Read(ref s_listed); entry is not null; entry = Volatile.Read(ref entry.Next))
+        {
+            if (entry.Code.TryGetTarget(out SharedCode? code))
+            {
+                code.Release();
+            }
+        }
+    }
 
     /// <summary>The templates made so far, for tests.</summary>
     internal IEnumerable<FunctionCode> Templates => _templates.OfType<FunctionCode>();
@@ -50,8 +120,8 @@ internal sealed class SharedCode : IReleasable
         return template.Instantiate();
     }
 
-    /// <summary>Lets go of the templates; the functions made from them keep what they use.</summary>
-    public void Release()
+    // The functions made from a template keep what they use.
+    private void Release()
     {
         for (int i = 0; i < _templates.Length; i++)
         {
@@ -165,6 +235,10 @@ internal sealed partial class FunctionCode
             {
                 FunctionCode template = Functions[i];
                 FunctionCode copy = functions[i] = template.ShallowCopy();
+
+                // The template may have its bytecode by now. The copy reaches it through Origin, so that letting go of a template lets
+                // go of its bytecode too.
+                copy.Body = null;
                 if (template.Pending is not null)
                 {
                     copy.Origin = template;

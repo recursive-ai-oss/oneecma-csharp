@@ -664,7 +664,7 @@ A host with its own module loading completes a load with `new HostModule(prepare
   of page scripts expect the bytecode of what runs to take some megabytes per million characters run. Bytecode is not billed to
   `MaxAllocatedBytes`, whether shared or not, so no engine's bill depends on what ran before it. Nothing else refers to it: it is freed when
   the host and the engines that ran it drop it. There is no cache by text or name; a host that wants one keeps its own.
-- **Giving memory back.** `PreparedSource.ReleaseReparsedBodies()` lets go of the shared bytecode and of any bodies kept from parsing again,
+- **Giving memory back.** `PreparedSource.ReleaseReparsedBodies()` lets go of the shared bytecode,
   in every prepared source of the process, also those the host has dropped but functions in some engine still come from. Call it when the
   process should shrink: off screen, or near a memory limit. It may be called from any thread while engines run, takes no lock, waits for
   nothing, calls no host code, allocates nothing and does not throw. It collects nothing itself: the memory comes back with the next full

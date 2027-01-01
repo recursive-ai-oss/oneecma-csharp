@@ -92,7 +92,6 @@ public sealed class ParseOptions
     internal bool NoteKeptBodies { get; init; }
 
     /// <summary>Set for a tree that several engines run: a body parsed again is kept for the engines that follow.</summary>
-    internal bool KeepReparsedBodies { get; init; }
 
     internal ParseOptions Fully()
     {

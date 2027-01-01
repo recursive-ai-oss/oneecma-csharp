@@ -184,28 +184,9 @@ internal sealed partial class Compiler
     private static void CompilePendingBody(FunctionCode code, bool template)
     {
         PendingBody p = code.Pending!;
-        if (p.Node is { Lazy: { } lazy, Body: BlockStatement { Body.Count: 0 } })
+        if (p.Node is { Lazy: not null, Body: BlockStatement { Body.Count: 0 } })
         {
-            FunctionNode? node = Volatile.Read(ref lazy.Reparsed);
-            if (node is null)
-            {
-                node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded");
-
-                // A template spares the engines that follow the parse as well as the compile, so its tree is not kept.
-                if (lazy.Keep && !template)
-                {
-                    if (lazy.Seen)
-                    {
-                        node = Interlocked.CompareExchange(ref lazy.Reparsed, node, null) ?? node;
-                        lazy.Known.NoteReparsed();
-                    }
-                    else
-                    {
-                        lazy.Seen = true;
-                    }
-                }
-            }
-
+            FunctionNode node = Syntax.Parser.Reparse(code.Source, p.Node) ?? throw Errors.Range("Maximum call stack size exceeded");
             p = p with { Node = node };
         }
 
