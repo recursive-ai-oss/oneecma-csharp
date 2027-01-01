@@ -342,6 +342,7 @@ internal sealed class GlobalContents : PendingContents
         }
 
         builtin.Sort(static (a, b) => a.Rank.CompareTo(b.Rank));
+        keys.EnsureCapacity(keys.Count + present.Count);
         var ordered = new List<PropertyKey>(present.Count);
         foreach ((int, PropertyKey Key) b in builtin)
         {

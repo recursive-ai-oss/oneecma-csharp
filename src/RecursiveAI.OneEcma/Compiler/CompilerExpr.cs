@@ -732,7 +732,7 @@ internal sealed partial class Compiler
                     JumpLabel end = NewLabel();
                     _chainEnd = end;
                     Delete(ch.Expression);
-                    if (end.Fixups is null)
+                    if (!end.HasFixups)
                     {
                         Mark(end);
                     }
@@ -762,7 +762,7 @@ internal sealed partial class Compiler
     private void PatchChain()
     {
         int at = _f.Ops.Count - 1;
-        (_chainEnd!.Fixups ??= []).Add(at);
+        _chainEnd!.AddFixup(at);
         if (_chainEnd.Pc >= 0)
         {
             Instr i = _f.Ops[at];
