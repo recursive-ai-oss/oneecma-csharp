@@ -66,7 +66,7 @@ internal static partial class Vm
                 // Nothing runs between here and the copy, so the arguments can go into the array the frame keeps for them.
                 f = PrepareFrame(ag, fn, thisValue, [], 0, args.Length, null);
                 JsValue[] own = f.OwnArgs is { } kept && kept.Length >= args.Length ? kept : f.OwnArgs = new JsValue[args.Length];
-                args.CopyTo(own);
+                JsValue.CopyInto(args, own);
                 f.ArgArr = own;
             }
             else
