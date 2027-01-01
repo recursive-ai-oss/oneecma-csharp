@@ -123,3 +123,24 @@ public class CheapOperationTests
         }
     }
 }
+
+/// <summary><c>Object.prototype.toString</c> keeps the texts of common tags; kept or built, the text is the same.</summary>
+public class ObjectTagTextTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void TheTextIsTheTagInBrackets()
+    {
+        var engine = new ScriptEngine();
+        Assert.Equal(
+            "Undefined,Null,Object,Array,Function,String,Number,Boolean,Date,RegExp,Error,Arguments,Map,Set,WeakMap,WeakSet,Promise,Symbol,BigInt,Array,Mine,Object,",
+            engine.ToDisplayString(engine.Evaluate(
+                """
+                [undefined, null, {}, [], function () {}, '', 1, true, new Date(0), /a/, new Error(), (function () { return arguments })(),
+                    new Map(), new Set(), new WeakMap(), new WeakSet(), Promise.resolve(), Symbol(), 1n,
+                    { [Symbol.toStringTag]: ['Arr', 'ay'].join('') }, { [Symbol.toStringTag]: 'Mine' }, { [Symbol.toStringTag]: 1 }, { [Symbol.toStringTag]: '' }]
+                    .map(function (v) { var s = Object.prototype.toString.call(v); if (s.slice(0, 8) !== '[object ' || s.slice(-1) !== ']') throw s; return s.slice(8, -1); }).join()
+                """, cancellationToken: Ct)));
+    }
+}

@@ -525,9 +525,33 @@ internal static partial class Builtins
             tag = tt.AsString;
         }
 
+        // Billed whether or not the text is one of the kept ones, so what a script may run does not depend on it.
         Agent.AllocCopy(tag.Length + 9);
-        return "[object " + tag + "]";
+        return TagText(tag);
     }
+
+    // Libraries ask for these on hot paths to tell kinds of values apart, so the texts of the built-in tags are not built again.
+    private static string TagText(string tag) => tag switch
+    {
+        "Object" => "[object Object]",
+        "Array" => "[object Array]",
+        "Function" => "[object Function]",
+        "String" => "[object String]",
+        "Number" => "[object Number]",
+        "Boolean" => "[object Boolean]",
+        "Date" => "[object Date]",
+        "RegExp" => "[object RegExp]",
+        "Error" => "[object Error]",
+        "Arguments" => "[object Arguments]",
+        "Map" => "[object Map]",
+        "Set" => "[object Set]",
+        "WeakMap" => "[object WeakMap]",
+        "WeakSet" => "[object WeakSet]",
+        "Promise" => "[object Promise]",
+        "Symbol" => "[object Symbol]",
+        "BigInt" => "[object BigInt]",
+        _ => "[object " + tag + "]",
+    };
 
     private static void DefineProperties(JsObject o, JsValue props)
     {
