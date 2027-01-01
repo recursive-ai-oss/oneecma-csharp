@@ -14,6 +14,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- A compiled property read of a plain object that its cache answers costs less, and a regular-expression literal is compiled once
+  for all the engines and realms that run one prepared source. What is billed against the limits has not changed.
 - `EngineLimits.MaxNativeDepth`: where the script's own property read or write, operator or proxy operation (`Reflect.get` and
   `Reflect.set` included) makes the call past the bound, it now throws `RangeError: Maximum call stack size exceeded`, which the script can catch, and no longer ends the run with
   `JsLimitException`. A built-in or a host function calling back past the bound still ends the run as before. What is counted has
