@@ -20,6 +20,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   less. What is billed against the limits has not changed.
 - Reading an inherited or absent property costs less: most such names are told apart from an object's own keys without
   walking them.
+- A function call costs less where it runs in compiled code or is made by a built-in: whether the thread's stack has room for it
+  is mostly decided by one comparison. How deep a script gets is not changed. A `HostStackReserve` raised while a script runs
+  counts for such calls from the next entry call.
 - A compiled property read of a plain object that its cache answers costs less, and a regular-expression literal is compiled once
   for all the engines and realms that run one prepared source. What is billed against the limits has not changed.
 - `EngineLimits.MaxNativeDepth`: where the script's own property read or write, operator or proxy operation (`Reflect.get` and

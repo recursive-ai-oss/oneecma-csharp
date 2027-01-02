@@ -77,6 +77,73 @@ internal sealed partial class Agent
         return ((t_atBottom || size >= EnoughSize) && here >= t_low + (nuint)(reserve + margin)) || Prove(margin);
     }
 
+    // A script call asks for host stack, and the two methods above cost it several calls and reads of thread statics. StackStop (Jit/
+    // Frameless.cs) is the address above which the answer is known to be yes, with FreeMargin to spare, so the places a call passes
+    // compare with it first and ask in full only below it. The comparison can only say yes where the full question does. StackStop
+    // belongs to one thread: it is forgotten as the outermost entry begins and ends, and around work on another thread (DeepStack).
+
+    /// <summary>Whether the stack is so far above <see cref="StackStop"/> that <see cref="HasHostRoom"/> of <paramref name="margin"/>, at least <see cref="FrameMargin"/>, would say yes. False says nothing.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool AboveStackStop(int margin)
+    {
+        nuint here = StackAddress.Current();
+        nuint stop = StackStop;
+        return here >= stop && here - stop >= (nuint)(margin - FrameMargin);
+    }
+
+    /// <summary><see cref="HasHostRoom"/> for a script call.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasCallRoom(int margin) => AboveStackStop(margin) || AskCallRoom(margin);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool AskCallRoom(int margin)
+    {
+        if (!HasHostRoom(margin))
+        {
+            return false;
+        }
+
+        NoteStackStop();
+        return true;
+    }
+
+    /// <summary><see cref="KeepsReserve"/> for a script call whose caller has just been told by the runtime that there is stack.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool KeepsCallReserve(int margin) => AboveStackStop(margin) || AskCallReserve(margin);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool AskCallReserve(int margin)
+    {
+        if (!KeepsReserve(margin))
+        {
+            return false;
+        }
+
+        NoteStackStop();
+        return true;
+    }
+
+    // Sets StackStop from what has been proven already, so nothing is probed for it. Not where the thread gives no reserve of its own,
+    // nor where its size is not yet known well enough for the reserve to be final, nor outside an entry call, since what asks then may
+    // be on any thread.
+    private void NoteStackStop()
+    {
+        if (StackStop != nuint.MaxValue || Engine is not { Running: true })
+        {
+            return;
+        }
+
+        nint size = (nint)(t_top - t_low);
+        int reserve = Reserve(size);
+        if (reserve != 0 && (t_atBottom || size >= EnoughSize))
+        {
+            StackStop = t_low + (nuint)(reserve + FreeMargin);
+        }
+    }
+
+    /// <summary>The next script call asks about the stack in full.</summary>
+    internal void ForgetStackStop() => StackStop = nuint.MaxValue;
+
     /// <summary>Proves as much of the thread's stack as this check asks about, then answers it.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool Prove(int margin)

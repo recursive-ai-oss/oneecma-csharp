@@ -40,7 +40,7 @@ internal sealed partial class Agent
             return ReplayStack(reader);
         }
 
-        return HasHostRoom() || NoStack();
+        return HasCallRoom(FrameMargin) || NoStack();
     }
 
     /// <summary>

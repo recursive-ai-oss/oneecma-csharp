@@ -12,6 +12,7 @@ internal static class CompileThresholdSetup
     internal static void Apply()
     {
         Jit.CutCheck.Enabled = true;
+        Frame.CheckWipes = true;
 
         // With ONEECMA_PLAIN=1 no fused forms are written; with ONEECMA_COMPILE_AFTER=0 nothing is compiled.
         if (Environment.GetEnvironmentVariable("ONEECMA_PLAIN") == "1")

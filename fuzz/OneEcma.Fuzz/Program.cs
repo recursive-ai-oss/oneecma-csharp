@@ -31,6 +31,9 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        // Every recycled frame is looked over for a value left behind (Runtime/Bytecode.cs).
+        Frame.CheckWipes = true;
+
         // regexp <seconds> [seed] [corpus-file]: seeded pattern/input fuzzing of the RegExp parser and matcher.
         // regexp-file <path>: one byte-encoded case (pattern length, flags selector, pattern, input) for replaying a finding.
         // interp <seconds> <outdir> [seed] [seeddir...]: seeded mutation fuzzing of the interpreter under tight limits.
