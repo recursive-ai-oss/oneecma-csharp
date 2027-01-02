@@ -16,6 +16,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- `JSON.parse` of documents whose objects repeat their member names, and `JSON.stringify` of plain objects and arrays, cost
+  less. What is billed against the limits has not changed.
 - Reading an inherited or absent property costs less: most such names are told apart from an object's own keys without
   walking them.
 - A function call costs less where it runs in compiled code or is made by a built-in: whether the thread's stack has room for it

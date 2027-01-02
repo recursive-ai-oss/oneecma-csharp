@@ -214,6 +214,21 @@ internal static class Program
             return failure is null ? 0 : 1;
         }
 
+        // json-digest and json-case: see JsonShapeFuzz.
+        if (args.Length >= 4 && args[0] == "json-digest")
+        {
+            return JsonShapeFuzz.Run(int.Parse(args[1], CultureInfo.InvariantCulture), int.Parse(args[2], CultureInfo.InvariantCulture), args[3], args.Length > 4 ? int.Parse(args[4], CultureInfo.InvariantCulture) : 1);
+        }
+
+        if (args.Length == 2 && args[0] == "json-case")
+        {
+            int caseSeed = int.Parse(args[1], CultureInfo.InvariantCulture);
+            Console.WriteLine(JsonShapeFuzz.Program(caseSeed));
+            Console.WriteLine("=== outcome ===");
+            Console.WriteLine(JsonShapeFuzz.Outcome(caseSeed));
+            return 0;
+        }
+
         if (args.Length >= 2 && args[0] == "regexp")
         {
             return RegExpFuzz.RunRandom(int.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture), args.Length > 2 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 1, args.Length > 3 ? args[3] : null) == 0 ? 0 : 1;
