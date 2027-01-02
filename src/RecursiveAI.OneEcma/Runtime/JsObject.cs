@@ -72,6 +72,20 @@ public class JsObject
     internal JsValue[] Slots;
     internal bool Extensible = true;
 
+    /// <summary>
+    /// Whether this object is a Proxy exotic object (ECMA-262 10.5): one made by <c>new Proxy</c> or <c>Proxy.revocable</c>, in any realm,
+    /// revoked or not. Runs no script and calls no trap, and does not look at the target. It is <see langword="false"/> for a window proxy
+    /// (<see cref="JsRealm.NewWindowProxy"/>), guarded or not, which is a different kind of exotic object (HTML 7.2.2). A proxy whose target
+    /// is a function is also callable, so a host that classifies values asks this before <see cref="JsRealm.IsCallable"/>.
+    /// </summary>
+    public bool IsProxy => this is ProxyObject;
+
+    /// <summary>
+    /// Whether this object is a Proxy exotic object that has been revoked (ECMA-262 28.2.2.1.1), after which its internal methods throw a
+    /// TypeError. <see langword="false"/> for every other object, and for a proxy whose target is a revoked proxy. Runs no script.
+    /// </summary>
+    public bool IsRevokedProxy => this is ProxyObject { IsRevoked: true };
+
     // Few objects are prototypes, have private elements or are WeakMap keys, so all three live aside and cost the others one reference.
     private Rare? _rare;
 

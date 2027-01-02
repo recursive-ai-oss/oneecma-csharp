@@ -45,6 +45,8 @@ internal sealed class ProxyObject : JsObject
 
     internal override bool IsPlainStorage => false;
 
+    internal bool IsRevoked => _target is null;
+
     internal void Revoke()
     {
         _target = null;

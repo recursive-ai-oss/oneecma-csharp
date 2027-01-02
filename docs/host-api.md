@@ -60,6 +60,12 @@ JsValue max = realm.Call(realm.Get(math, "max"), JsValue.Undefined, JsValue.From
   so getters, setters and proxy traps run and may throw `JsException`.
 - `Describe(value)` gives the short text used in boundary errors (`number 5`, `an array of 3 items`, `an object with keys id, total`).
 
+`obj.IsProxy` says that an object is a Proxy exotic object (ECMA-262 10.5), revoked or not, and `obj.IsRevokedProxy` that it has
+been revoked. Neither calls a trap or runs script. The target and the handler are not given out, so a host cannot go around a proxy.
+Realms share one heap and no wrapper stands between them, so a proxy made in another realm answers the same. A window proxy
+(`NewWindowProxy`, guarded or not) is not a Proxy exotic object and answers `false`. A proxy of a function is callable too: ask
+`IsProxy` before `JsRealm.IsCallable` when the two are to be told apart.
+
 ## Realms
 
 `engine.CreateRealm()` returns a second realm with its own `Object`, `Array`, … and global. `realm.Evaluate(source, name)` runs a script

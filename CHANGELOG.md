@@ -11,6 +11,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   document, such as an inline script of a page; reports, stack traces and diagnostics then show document positions, and no padding
   is needed. The module overload also takes a name for stack traces apart from the module's id.
 - `SourceText.FirstLine` and `SourceText.FirstColumn`.
+- `JsObject.IsProxy` and `JsObject.IsRevokedProxy`: whether an object is a Proxy exotic object (ECMA-262 10.5), told without
+  calling a trap. A window proxy is not one.
 
 ### Changed
 
