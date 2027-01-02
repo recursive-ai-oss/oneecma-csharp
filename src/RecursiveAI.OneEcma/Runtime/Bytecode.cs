@@ -1278,6 +1278,8 @@ internal sealed partial class Frame : ThisContext
     }
 
     /// <summary>A frame for <paramref name="code"/>: a recycled one when available, else a new one.</summary>
+    // One call from where a script function is entered, instead of three.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Frame Obtain(FunctionCode code, Realm realm)
     {
         // A plain function's bill follows the bank, which frameless calls draw on too; whether there is a frame to use again is
@@ -1301,6 +1303,7 @@ internal sealed partial class Frame : ThisContext
     }
 
     /// <summary>A frame that has been billed or taken from the bank already.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Frame Take(FunctionCode code, Realm realm)
     {
         if (code.FreeCount > 0)
