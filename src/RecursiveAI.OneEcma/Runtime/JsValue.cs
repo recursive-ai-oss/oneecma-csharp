@@ -659,7 +659,9 @@ internal readonly struct PropertyKey : IEquatable<PropertyKey>
 
     public static implicit operator PropertyKey(string s) => new(s);
 
-    public bool Equals(PropertyKey other) => ReferenceEquals(Ref, other.Ref) || (Ref is string a && other.Ref is string b && a == b);
+    // Every walk of a shape compares keys, mostly ones that differ, and mostly in length: that is told here, without a call.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool Equals(PropertyKey other) => ReferenceEquals(Ref, other.Ref) || (Ref is string a && other.Ref is string b && a.Length == b.Length && a == b);
 
     public override bool Equals(object? obj) => obj is PropertyKey k && Equals(k);
 

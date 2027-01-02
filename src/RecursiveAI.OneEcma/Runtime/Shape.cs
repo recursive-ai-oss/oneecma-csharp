@@ -90,6 +90,16 @@ internal sealed class Shape
     private int _live;
     private byte _lookups;
 
+    /// <summary>
+    /// One bit per key of an ordinary shape, chosen by <see cref="KeyBit"/>: a name whose bit is clear is none of the keys, so a lookup
+    /// that finds nothing (an inherited or absent property) need not walk them. Not kept for a dictionary shape, which changes in place.
+    /// </summary>
+    private readonly ulong _keyBits;
+
+    /// <summary>The bit of a name, from what is cheap to read of it; equal names give equal bits.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong KeyBit(object key) => key is string { Length: > 0 } s ? 1UL << ((s.Length << 3) + (s[0] * 5) + s[s.Length - 1]) : 1UL;
+
     private static long s_lastId;
 
     /// <summary>
@@ -105,6 +115,7 @@ internal sealed class Shape
     {
         Parent = parent;
         Key = key;
+        _keyBits = parent is null || dict ? 0 : parent._keyBits | KeyBit(key.Ref);
         Flags = flags;
         Proto = parent is null ? proto : parent.Proto;
         Count = parent is null ? 0 : parent.Count + 1;
@@ -333,6 +344,12 @@ internal sealed class Shape
                 }
             }
 
+            flags = 0;
+            return -1;
+        }
+
+        if ((_keyBits & KeyBit(key.Ref)) == 0)
+        {
             flags = 0;
             return -1;
         }

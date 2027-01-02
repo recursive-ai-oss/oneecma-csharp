@@ -16,6 +16,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Reading an inherited or absent property costs less: most such names are told apart from an object's own keys without
+  walking them.
 - A compiled property read of a plain object that its cache answers costs less, and a regular-expression literal is compiled once
   for all the engines and realms that run one prepared source. What is billed against the limits has not changed.
 - `EngineLimits.MaxNativeDepth`: where the script's own property read or write, operator or proxy operation (`Reflect.get` and
