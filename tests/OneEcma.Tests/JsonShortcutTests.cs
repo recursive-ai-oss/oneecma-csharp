@@ -22,6 +22,7 @@ public sealed class JsonShortcutTests
     [InlineData("var o = { a: 1, b: 2 }; JSON.stringify(o, function (k, v) { if (k === 'a') Object.defineProperty(this, 'b', { get() { return 'got' }, enumerable: false }); return v })", "{\"a\":1,\"b\":\"got\"}")]
     [InlineData("var a = [{ toJSON() { a[1] = 'x'; delete a[2]; return 0 } }, 'y', 'z']; JSON.stringify(a)", "[0,\"x\",null]")]
     [InlineData("Array.prototype[1] = 'up'; var s = JSON.stringify([0, , 2]); delete Array.prototype[1]; s", "[0,\"up\",2]")]
+    [InlineData("var k = 'n'.repeat(65), x = {}; x[k] = 1; var s = '[{\"' + k + '\":2},{\"' + k + '\":3}]'; String(JSON.stringify(JSON.parse(s)) === s)", "true")]
     public void BehavesAsBefore(string source, string expected) =>
         Assert.Equal(expected, new ScriptEngine().Evaluate(source, cancellationToken: TestContext.Current.CancellationToken).AsString);
 }

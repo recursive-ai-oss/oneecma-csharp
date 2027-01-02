@@ -393,7 +393,8 @@ internal sealed class JsonParser
     /// </summary>
     private string? ReadExpectedKey(JsObject container)
     {
-        if (container.Shape.NextKey is not { } key)
+        // Only a short name: a long one from script could agree with much of the text that follows, again at every object.
+        if (container.Shape.NextKey is not { Length: <= SharedKeyLength } key)
         {
             return null;
         }
