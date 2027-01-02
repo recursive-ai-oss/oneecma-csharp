@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Buffers;
 using System.Text;
 
@@ -31,6 +32,7 @@ internal sealed class JsonParser
     private readonly bool _record;
     private int _pos;
     private Dictionary<string, string>? _keys;
+    private Agent _agent = null!;
 
     internal JsonParser(string text, bool record)
     {
@@ -53,6 +55,9 @@ internal sealed class JsonParser
         internal JsObject Container = null!;
         internal bool IsArray;
         internal string? Key;
+
+        /// <summary>The key was foretold by the object's shape, so it is known not to be on the object.</summary>
+        internal bool Fresh;
         internal ParseRecord? Record;
         internal int Start;
     }
@@ -122,7 +127,19 @@ internal sealed class JsonParser
         return Error("Unexpected token '" + _s[_pos] + "', " + snippet + " is not valid JSON");
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SkipWhite()
+    {
+        // Most tokens follow one another directly: nothing at or below the space then, and no loop to enter.
+        if (_pos < _s.Length && _s[_pos] > ' ')
+        {
+            return;
+        }
+
+        SkipSpaces();
+    }
+
+    private void SkipSpaces()
     {
         while (_pos < _s.Length && _s[_pos] is ' ' or '\t' or '\n' or '\r')
         {
@@ -133,8 +150,8 @@ internal sealed class JsonParser
     /// <summary>Parses the whole text; <paramref name="record"/> receives the root parse record when recording.</summary>
     internal JsValue Parse(out ParseRecord? record)
     {
-        Realm realm = Agent.Current.Realm;
-        Agent agent = Agent.Current;
+        Agent agent = _agent = Agent.Current;
+        Realm realm = agent.Realm;
         var stack = new List<Frame>();
         var spare = new Stack<Frame>();
         _pos = 0;
@@ -263,7 +280,15 @@ internal sealed class JsonParser
                 }
                 else
                 {
-                    top.Container.DefineLiteralProperty(top.Key!, value);
+                    if (top.Fresh)
+                    {
+                        top.Container.AddProperty(top.Key!, value, PropFlags.Default);
+                    }
+                    else
+                    {
+                        top.Container.DefineLiteralProperty(top.Key!, value);
+                    }
+
                     if (top.Record is not null)
                     {
                         top.Record.Entries![top.Key!] = rec!;
@@ -348,7 +373,9 @@ internal sealed class JsonParser
     /// <summary>Reads <c>"key" :</c> at the current position (which holds the opening quote) and leaves the position at the value.</summary>
     private void ReadMemberKey(Frame f)
     {
-        f.Key = ReadString(isKey: true);
+        string? expected = ReadExpectedKey(f.Container);
+        f.Fresh = expected is not null;
+        f.Key = expected ?? ReadString(isKey: true);
         SkipWhite();
         if (_pos >= _s.Length || _s[_pos] != ':')
         {
@@ -357,6 +384,44 @@ internal sealed class JsonParser
 
         _pos++;
         SkipWhite();
+    }
+
+    /// <summary>
+    /// The objects of one document mostly repeat their member names in order, so the key that the object's shape was given next
+    /// before is tried first: a match needs no look-up in the key table, and no search of the object for a duplicate (a shape
+    /// never gains a key it has). Null, with the position unmoved, when the text holds something else.
+    /// </summary>
+    private string? ReadExpectedKey(JsObject container)
+    {
+        if (container.Shape.NextKey is not { } key)
+        {
+            return null;
+        }
+
+        int start = _pos + 1;
+        int end = start + key.Length;
+        if ((uint)end >= (uint)_s.Length || _s[end] != '"')
+        {
+            return null;
+        }
+
+        // A name given by script can hold a quote, a backslash or a control character, which the text would have to escape.
+        ReadOnlySpan<char> text = _s.AsSpan(start, key.Length);
+        if (!text.SequenceEqual(key) || text.ContainsAny(StringStops))
+        {
+            return null;
+        }
+
+        _pos = end + 1;
+        ChargeString(key);
+        return key;
+    }
+
+    // The bill for a string read from the text, the same however it was found.
+    private void ChargeString(string s)
+    {
+        _agent.Charge(s.Length >> 6);
+        _agent.Alloc((s.Length * 2L) + 24);
     }
 
     private void ExpectLiteral(string word)
@@ -487,8 +552,7 @@ internal sealed class JsonParser
             {
                 string res = isKey ? SharedKey(start, _pos - start) : _s.Substring(start, _pos - start);
                 _pos++;
-                Agent.Current.Charge(res.Length >> 6);
-                Agent.Current.Alloc((res.Length * 2L) + 24);
+                ChargeString(res);
                 return res;
             }
 
@@ -511,8 +575,8 @@ internal sealed class JsonParser
             if (c == '"')
             {
                 _pos++;
-                Agent.Current.Charge(sb.Length >> 6);
-                Agent.Current.Alloc((sb.Length * 2L) + 24);
+                _agent.Charge(sb.Length >> 6);
+                _agent.Alloc((sb.Length * 2L) + 24);
                 return sb.ToString();
             }
 
@@ -819,7 +883,10 @@ internal static partial class Builtins
     {
         internal JsObject Obj = null!;
         internal bool IsArray;
-        internal List<string>? Keys;
+        internal IReadOnlyList<string>? Keys;
+
+        /// <summary>The object's shape when its keys are the shape's own, in slot order; null when they were listed the long way.</summary>
+        internal Shape? Plain;
         internal long Len;
         internal long I;
         internal bool Any;
@@ -903,10 +970,10 @@ internal static partial class Builtins
         long charged = 0; // characters of the builder already billed to the allocation budget
 
         // Steps 1-4 and the type dispatch of SerializeJSONProperty (25.5.4.2). Returns false for "undefined".
-        bool Resolve(JsObject holder, string key, out JsValue v)
+        bool Resolve(JsObject holder, string key, JsValue? own, out JsValue v)
         {
             agent.Tick();
-            v = holder.Get(key);
+            v = own ?? holder.Get(key);
             if (v.Ref is JsObject or System.Numerics.BigInteger)
             {
                 JsValue toJson = Ops.GetV(v, "toJSON");
@@ -952,9 +1019,18 @@ internal static partial class Builtins
 
         // Objects in one document mostly share a few layouts. A layout that is not a dictionary never changes, so the keys
         // found for it hold for every ordinary object that has it, whatever toJSON and getters do in between.
-        List<string> KeysOf(JsObject obj)
+        IReadOnlyList<string> KeysOf(JsObject obj, out Shape? plain)
         {
             Shape shape = obj.Shape;
+            plain = null;
+
+            // While the object keeps such a shape, reading slot i is all that [[Get]] of key i would do.
+            if (obj.PlainKeys is { } names)
+            {
+                plain = shape;
+                return names;
+            }
+
             if (obj.GetType() != typeof(JsObject) || obj.Lazy || shape.IsDictionary)
             {
                 return EnumerableOwnStringKeys(obj);
@@ -994,6 +1070,7 @@ internal static partial class Builtins
                     f.Indent = indent + gap;
                     f.IsArray = false;
                     f.Keys = null;
+                    f.Plain = null;
                     f.Len = 0;
                     f.I = 0;
                     f.Any = false;
@@ -1006,7 +1083,7 @@ internal static partial class Builtins
                     }
                     else
                     {
-                        f.Keys = propertyList ?? KeysOf(obj);
+                        f.Keys = propertyList ?? KeysOf(obj, out f.Plain);
                         sb.Append('{');
                     }
 
@@ -1027,7 +1104,7 @@ internal static partial class Builtins
             }
         }
 
-        if (!Resolve(wrapper, string.Empty, out JsValue rootValue))
+        if (!Resolve(wrapper, string.Empty, null, out JsValue rootValue))
         {
             return default;
         }
@@ -1062,8 +1139,11 @@ internal static partial class Builtins
                     }
 
                     f.CurKey = Ops.NumberToStr(f.I);
+
+                    // An element the array holds itself is what [[Get]] finds.
+                    JsValue? own = f.Obj is JsArray array && f.I < uint.MaxValue && array.TryGetDense((uint)f.I, out JsValue element) ? element : null;
                     f.I++;
-                    if (Resolve(f.Obj, f.CurKey, out JsValue ev))
+                    if (Resolve(f.Obj, f.CurKey, own, out JsValue ev))
                     {
                         Emit(ev, f.Indent);
                     }
@@ -1086,9 +1166,13 @@ internal static partial class Builtins
             {
                 if (f.I < f.Keys!.Count)
                 {
-                    string key = f.Keys[(int)f.I++];
+                    int index = (int)f.I++;
+                    string key = f.Keys[index];
                     f.CurKey = key;
-                    if (Resolve(f.Obj, key, out JsValue ev))
+
+                    // toJSON, a getter or the replacer may have changed the object since its keys were taken: then its shape is another.
+                    JsValue? own = f.Plain is { } shape && ReferenceEquals(f.Obj.Shape, shape) ? f.Obj.Slots[index] : null;
+                    if (Resolve(f.Obj, key, own, out JsValue ev))
                     {
                         if (f.Any)
                         {

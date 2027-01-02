@@ -224,6 +224,9 @@ internal sealed class Shape
     /// The keys of an ordinary shape whose properties are all enumerable data properties named by strings, none of them integer-like,
     /// so that key <c>i</c> is in slot <c>i</c> and enumeration order is slot order. Null for every other shape.
     /// </summary>
+    /// <summary>The string key of the first data property an object of this shape was given next, or null: a guess at the next one.</summary>
+    internal string? NextKey => _firstNext is { Flags: PropFlags.Default } next ? next.Key.Ref as string : null;
+
     internal string[]? PlainKeys
     {
         get
