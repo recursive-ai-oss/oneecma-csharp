@@ -157,7 +157,8 @@ public partial struct JsValue : IEquatable<JsValue>
     {
         if (values.Length > ShortArray)
         {
-            Array.Clear(values);
+            // The span's clear is the same one without Array.Clear's looking up what the array holds.
+            values.AsSpan().Clear();
             return;
         }
 

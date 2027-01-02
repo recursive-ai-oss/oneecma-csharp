@@ -1200,7 +1200,13 @@ internal sealed partial class Frame : ThisContext
             c.Bank++;
         }
 
-        Env.Release(f.Env);
+        // Release's own first test, made here: a function without scopes of its own runs in its closure's environment, mostly a
+        // captured one, and then there is nothing to call for.
+        if (f.Env is { Captured: false } env)
+        {
+            Env.Release(env);
+        }
+
         JsValue.Wipe(f.Stack);
         if (f.OwnArgs is { } own)
         {

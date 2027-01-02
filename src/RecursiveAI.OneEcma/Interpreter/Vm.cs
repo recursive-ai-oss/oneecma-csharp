@@ -130,7 +130,7 @@ internal static partial class Vm
     {
         // The frame's own size counts against the host's reserve, as where the loop enters compiled code; without room it is interpreted.
         // CallFunction has just asked for stack (Agent.HasStack), so the runtime's own check is not asked a second time.
-        if (!ag.KeepsReserve(Agent.CompiledMargin(f.Code)))
+        if (!ag.KeepsCallReserve(Agent.CompiledMargin(f.Code)))
         {
             Profiling.Exit(f, ProfileExit.NoHostStack);
             return Run(ag, f);
