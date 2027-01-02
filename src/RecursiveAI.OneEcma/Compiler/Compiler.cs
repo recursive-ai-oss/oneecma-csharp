@@ -208,6 +208,20 @@ internal sealed partial class Compiler
         _tailCalls = tailCalls;
     }
 
+    /// <summary>
+    /// The <see cref="AppContext"/> switch that turns every form off (<see cref="Forms"/>), for telling whether a difference in behaviour
+    /// comes from one.
+    /// </summary>
+    internal const string PlainInstructionsSwitch = "RecursiveAI.OneEcma.PlainInstructions";
+
+    /// <summary>
+    /// Whether fast mode writes forms: instructions that do the work of a short sequence in one step, whether in <see cref="Instr.Op"/>
+    /// (<c>Fuse</c>) or in <see cref="Instr.Fast"/> (<c>Mark</c>). Without them the interpreter, a traced replay and compiled
+    /// code all get plain instructions, and nothing else changes; every new form is written by one of the two, so this covers it.
+    /// Holds for the whole process: set it before any engine is made, as code that is already compiled keeps what it has.
+    /// </summary>
+    internal static bool Forms = !(AppContext.TryGetSwitch(PlainInstructionsSwitch, out bool plain) && plain);
+
     /// <summary>The product is a template of <see cref="SharedCode"/>: it belongs to no engine.</summary>
     private bool _template;
 
@@ -1395,7 +1409,7 @@ internal sealed partial class Compiler
         }
 
         code.Ops = f.Ops.ToArray();
-        if (_fast)
+        if (_fast && Forms)
         {
             Mark(Fuse(code.Ops, f.Names), f.Consts, f.NumLocals);
         }

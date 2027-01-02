@@ -12,7 +12,7 @@ public sealed class InterpreterStepsTests
 {
     // Each function is made of some of the forms, on operands that take them and on ones that don't: getters, proxies, missing and inherited
     // properties, variables read too early, texts, BigInts.
-    private const string Forms =
+    internal const string Forms =
         """
         var log = [];
         let early = function () { return tooSoon; }, count = 0;
@@ -58,7 +58,7 @@ public sealed class InterpreterStepsTests
         """;
 
     // Random programs of the same forms: __case(n) answers with the length and a hash of everything program n returned, logged and threw.
-    private const string Programs =
+    internal const string Programs =
         """
         var log = [];
         var LONG = 'y'.repeat(5000), LONG2 = 'z' + 'y'.repeat(4999);
@@ -298,6 +298,8 @@ public sealed class InterpreterStepsTests
     [Fact]
     public void EveryFormIsMade()
     {
+        Assert.SkipUnless(Compiler.Forms, "the run writes no forms");
+
         var engine = new ScriptEngine(new ScriptEngineOptions { CompileHotCode = false });
         engine.Evaluate(Forms + "; function more(x, y) { x = y; early(x, y); early(1); if ((x = y) !== null) x = y; count++; var q = things[0], p = q[x], t = q.a; return id.call(p, t, early, count); } var id = more;", cancellationToken: TestContext.Current.CancellationToken);
         var made = new HashSet<Op>();
