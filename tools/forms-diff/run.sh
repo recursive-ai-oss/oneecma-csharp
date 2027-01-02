@@ -4,6 +4,7 @@
 #   ONEECMA_ARTIFACTS  build output and logs (default: <repo>/artifacts)
 #   JOBS               parallel test262 tests (default: 8)
 #   FUZZ_SECONDS       length of the fuzz step (default: 420)
+#   STEP_PROGRAMS      random programs of the forms the suite step compares (default: 200)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
@@ -42,6 +43,7 @@ for s in "${steps[@]}"; do
     suite)
       # The whole unit suite, golden reports byte for byte among it, in the four arms.
       build tests/OneEcma.Tests
+      step random-programs env ONEECMA_STEP_PROGRAMS="${STEP_PROGRAMS:-200}" "$(bin OneEcma.Tests OneEcma.Tests)" -class '*FormsSwitchTests'
       for plain in 0 1; do
         step "suite-default-plain$plain" env ONEECMA_PLAIN=$plain "$(bin OneEcma.Tests OneEcma.Tests)"
         step "suite-interp-plain$plain" env ONEECMA_PLAIN=$plain ONEECMA_COMPILE_AFTER=0 "$(bin OneEcma.Tests OneEcma.Tests)" -class '*Golden*' -class '*DiagnosticJsonTests' -class '*DiagnosticsCoreTests'

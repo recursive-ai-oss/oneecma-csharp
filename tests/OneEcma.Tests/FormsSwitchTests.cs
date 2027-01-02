@@ -1,3 +1,4 @@
+using System.Globalization;
 using RecursiveAI.OneEcma.Jit;
 using RecursiveAI.OneEcma.Test262;
 
@@ -57,6 +58,35 @@ public sealed class FormsSwitchTests
         string with = Observe(true);
         Assert.DoesNotContain("INTERNAL ", with);
         Assert.Equal(with, Observe(false));
+    }
+
+    // The scripts written for the forms (InterpreterStepsTests): everything the run and its replays show, also where a limit stops it.
+    // ONEECMA_STEP_PROGRAMS: how many of the random programs to run.
+    [Fact]
+    public void TheStepScriptsAndTheirReplaysShowTheSameWithoutForms()
+    {
+        int programs = int.TryParse(Environment.GetEnvironmentVariable("ONEECMA_STEP_PROGRAMS"), out int n) ? n : 8;
+        IEnumerable<string> sources = Enumerable.Range(0, programs)
+            .Select(i => InterpreterStepsTests.Programs + "\n__case(" + i.ToString(CultureInfo.InvariantCulture) + ")")
+            .Prepend(InterpreterStepsTests.Forms);
+        foreach (string source in sources)
+        {
+            string Observe(bool forms, EngineLimits limits, int compileAfter) =>
+                With(forms, () => FramelessCallTests.Run(source, limits, compileAfter, counted: true));
+
+            var whole = new EngineLimits { Fuel = 100_000_000 };
+            string with = Observe(true, whole, 0);
+            Assert.StartsWith("value ", with, StringComparison.Ordinal);
+            Assert.Equal(with, Observe(false, whole, 0));
+            Assert.Equal(with, Observe(false, whole, 1));
+
+            long steps = long.Parse(with.Split('\n').Last(l => l.StartsWith("steps ", StringComparison.Ordinal))[6..], CultureInfo.InvariantCulture);
+            for (int part = 1; part <= 3; part++)
+            {
+                var limited = new EngineLimits { Fuel = Math.Max(1, steps * part / 4) };
+                Assert.Equal(Observe(true, limited, 0), Observe(false, limited, 0));
+            }
+        }
     }
 
     // A form that skipped or added a charge would move the instruction at which a budget runs out.
