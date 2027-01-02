@@ -11,7 +11,7 @@ namespace RecursiveAI.OneEcma.Fuzz;
 /// </summary>
 internal static class TierFuzz
 {
-    private static readonly string[] Programs =
+    internal static readonly string[] Programs =
     [
         "function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); } fib(12)",
         "function f() { var s = 0; for (var i = 0; i < 60; i++) { for (var j = 0; j < 9; j++) { s = (s + i * j) % 1009; } } return s; } f()",

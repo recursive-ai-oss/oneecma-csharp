@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using RecursiveAI.OneEcma.Diagnostics;
 using RecursiveAI.OneEcma.Jit.Opt;
 
 namespace RecursiveAI.OneEcma.Test262;
@@ -9,7 +10,7 @@ namespace RecursiveAI.OneEcma.Test262;
 /// show must be the same in every tier, so tests compare each with the interpreter.
 /// </summary>
 /// <param name="Name">What the command line calls it.</param>
-/// <param name="CompileAfter">Calls and loop turns before a function is compiled; 0 never compiles.</param>
+/// <param name="CompileAfter">Calls and loop turns before a function is compiled; 0 never compiles; -1 leaves the engine's own settings.</param>
 /// <param name="HotAfter">Further calls of compiled code before it gets its further forms.</param>
 /// <param name="GuessWrong">Compiled code finds every guess it makes to be wrong, so it takes the way out each time.</param>
 /// <param name="OptimizeAfter">Calls of compiled code before a function is optimized; 0 never optimizes.</param>
@@ -17,7 +18,12 @@ namespace RecursiveAI.OneEcma.Test262;
 /// <param name="Shipped">The tier's own settings, but for the threshold; otherwise every function is optimized, with calls built into their callers.</param>
 public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool GuessWrong = false, int OptimizeAfter = 0, int FailEvery = 0, bool Shipped = false)
 {
+    private const string PlainSuffix = "-plain";
+
     private static long s_optimized;
+
+    /// <summary>The compiler writes no forms (fused or operand-addressed instructions): only plain instructions run.</summary>
+    public bool Plain { get; init; }
 
     /// <summary>The reference every other tier is compared with.</summary>
     public static Tier Interpreter { get; } = new("interp", 0);
@@ -44,18 +50,28 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
         new("opt-shipped", 1, 1, OptimizeAfter: 2, Shipped: true),
     ];
 
+    /// <summary>What an application that sets nothing gets. Not in <see cref="All"/>: short scripts hardly reach its threshold.</summary>
+    public static Tier Default { get; } = new("default", -1);
+
     /// <summary>How many methods the optimizing tier has made.</summary>
     public static long Optimized => Interlocked.Read(ref s_optimized);
 
-    public static Tier Named(string name) =>
-        All.FirstOrDefault(t => t.Name == name) ?? throw new ArgumentException("unknown tier " + name + " (there are: " + string.Join(", ", All.Select(t => t.Name)) + ")");
+    public static Tier Named(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        bool plain = name.EndsWith(PlainSuffix, StringComparison.Ordinal);
+        string tiered = plain ? name[..^PlainSuffix.Length] : name;
+        Tier tier = All.Append(Default).FirstOrDefault(t => t.Name == tiered)
+            ?? throw new ArgumentException("unknown tier " + name + " (there are: " + string.Join(", ", All.Append(Default).Select(t => t.Name)) + ", each also with " + PlainSuffix + ")");
+        return plain ? tier with { Name = name, Plain = true } : tier;
+    }
 
     /// <summary>Sets up one engine for this tier.</summary>
     public void Apply(ScriptEngineOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        options.CompileHotCode = CompileAfter > 0;
-        options.CompileThreshold = CompileAfter;
+        options.CompileHotCode = CompileAfter != 0;
+        options.CompileThreshold = Math.Max(0, CompileAfter);
         options.HotThreshold = HotAfter;
 
         // The engine reads this from the thread that creates it.
@@ -75,6 +91,7 @@ public sealed record Tier(string Name, int CompileAfter, int HotAfter = 0, bool 
     public void Select()
     {
         Jit.GuessPlan.GuessWrong = GuessWrong;
+        Compiler.Forms = !Plain;
         Jit.CutCheck.Enabled = true;
     }
 
@@ -169,6 +186,11 @@ public static class TierRun
         catch (JsException e)
         {
             seen.Append("error ").Append(e.Report?.ToString() ?? e.Message).Append('\n');
+            if (e.Report is { } report)
+            {
+                // Every span, frame and position, also those the text form leaves out.
+                seen.Append(DiagnosticJson.Render([report])).Append('\n');
+            }
         }
         catch (JsLimitException e)
         {
@@ -181,6 +203,42 @@ public static class TierRun
         }
 
         return seen.Append(host.Printed).Append(Bill(engine, log)).ToString();
+    }
+
+    /// <summary>
+    /// A smaller script that <paramref name="differs"/> still holds of: whole runs of lines are left out, then ever shorter runs of
+    /// characters, until nothing more can go, <paramref name="attempts"/> are used up or a minute or so has passed.
+    /// </summary>
+    public static string Minimize(string source, Func<string, bool> differs, int attempts = 600)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(differs);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (bool lines in (ReadOnlySpan<bool>)[true, false])
+        {
+            List<string> parts = lines ? [.. source.Split('\n').Select(l => l + "\n")] : [.. source.Select(c => c.ToString())];
+            for (int size = Math.Max(1, parts.Count / 2); size > 0; size /= 2)
+            {
+                for (int at = 0; at < parts.Count && attempts > 0 && clock.Elapsed.TotalSeconds < 60;)
+                {
+                    var rest = new List<string>(parts);
+                    rest.RemoveRange(at, Math.Min(size, rest.Count - at));
+                    attempts--;
+                    string candidate = string.Concat(rest);
+                    if (differs(candidate))
+                    {
+                        parts = rest;
+                        source = candidate;
+                    }
+                    else
+                    {
+                        at += size;
+                    }
+                }
+            }
+        }
+
+        return source;
     }
 
     /// <summary>The first line on which two observations differ, for a report.</summary>

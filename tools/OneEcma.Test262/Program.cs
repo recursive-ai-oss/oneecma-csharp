@@ -15,8 +15,8 @@ internal static class Program
           --suite <dir>           test262 checkout (default: $ONEECMA_TEST262, else $HOME/oneecma/test262/<pinned sha>)
           --mode fast|friendly    execution mode of the engine backend (default fast)
           --compile-after <n>     engine backend: compile a function after n calls and loop turns (1 = everything at once)
-          --tiers <a,b,...>       run everything in each tier and compare all a run shows with the first: interp, jit1, jit, jit-wrong
-          --programs              with --tiers: the filters are script files (one with __run() is also run --iterations times)
+          --tiers <a,b,...>       run everything in each tier and compare all a run shows with the first: interp, jit1, jit, jit-wrong, default; with -plain: no fused forms
+          --programs              with --tiers: the filters are script files or directories (one with __run() is also run --iterations times)
           --iterations <n>        default 5
           --deopt-every <n>       with --compile-after: compiled code leaves for the interpreter about every n instructions
           --parse-only            only parse: negative parse-phase tests and positive parses

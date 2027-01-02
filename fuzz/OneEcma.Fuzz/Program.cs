@@ -123,6 +123,20 @@ internal static class Program
             return TierFuzz.RunRandom(int.Parse(args[1], CultureInfo.InvariantCulture), args[2], args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 1, args.Skip(4));
         }
 
+        // forms <seconds> <outdir> [seed] [seeddir...]: the same scripts with and without the compiler's fused and operand-addressed
+        // forms. forms-file <path> <fuel> <bytes>: check one input.
+        if (args.Length >= 3 && args[0] == "forms")
+        {
+            return FormsFuzz.RunRandom(int.Parse(args[1], CultureInfo.InvariantCulture), args[2], args.Length > 3 ? int.Parse(args[3], CultureInfo.InvariantCulture) : 1, args.Skip(4));
+        }
+
+        if (args.Length == 4 && args[0] == "forms-file")
+        {
+            string? failure = FormsFuzz.Check(File.ReadAllText(args[1]), long.Parse(args[2], CultureInfo.InvariantCulture), long.Parse(args[3], CultureInfo.InvariantCulture));
+            Console.WriteLine(failure ?? "ok");
+            return failure is null ? 0 : 1;
+        }
+
         if (args.Length == 5 && args[0] == "tier-file")
         {
             string? failure = TierFuzz.Check(File.ReadAllText(args[1]), long.Parse(args[2], CultureInfo.InvariantCulture), long.Parse(args[3], CultureInfo.InvariantCulture), int.Parse(args[4], CultureInfo.InvariantCulture));

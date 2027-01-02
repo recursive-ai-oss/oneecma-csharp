@@ -75,28 +75,35 @@ internal static class TierDiff
     }
 
     /// <summary>Programs that define <c>__run()</c>, or plain scripts.</summary>
-    internal static int Programs(IReadOnlyList<string> files, IReadOnlyList<Tier> tiers, int iterations)
+    internal static int Programs(IReadOnlyList<string> paths, IReadOnlyList<Tier> tiers, int iterations)
     {
         int differences = 0;
+        // A directory stands for every script under it.
+        List<string> files = [.. paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*.js", SearchOption.AllDirectories).Order(StringComparer.Ordinal) : Enumerable.Repeat(p, 1))];
         foreach (string file in files)
         {
             string source = File.ReadAllText(file);
             int runs = source.Contains("__run", StringComparison.Ordinal) ? iterations : 0;
             // A program that is run again and again needs room; a plain script may be one that a limit is there to end.
-            var limits = runs > 0 ? new EngineLimits { Fuel = long.MaxValue / 2, MaxAllocatedBytes = long.MaxValue / 2 } : new EngineLimits();
-            string Observe(Tier tier)
+            var limits = runs > 0 ? new EngineLimits { Fuel = long.MaxValue / 2, MaxAllocatedBytes = long.MaxValue / 2 } : new EngineLimits { Fuel = 20_000_000 };
+            string Observe(Tier tier, string script)
             {
                 tier.Select();
-                return TierRun.Script(source, tier, limits, runs);
+                return TierRun.Script(script, tier, limits, runs, started: e => e.Evaluate("const say = (v) => print(String(v)); globalThis.console ??= { log: say, error: say, warn: say, info: say };", "console.js"));
             }
 
-            string reference = Observe(tiers[0]);
+            string reference = Observe(tiers[0], source);
             foreach (Tier tier in tiers.Skip(1))
             {
-                string other = Observe(tier);
+                string other = Observe(tier, source);
                 bool same = other == reference;
                 differences += same ? 0 : 1;
-                Console.WriteLine($"{Path.GetFileName(file)} {tier.Name}: {(same ? "same" : TierRun.FirstDifference(reference, other))}");
+                Console.WriteLine($"{file} {tier.Name}: {(same ? "same" : TierRun.FirstDifference(reference, other))}");
+                if (!same)
+                {
+                    string smaller = TierRun.Minimize(source, s => Observe(tiers[0], s) != Observe(tier, s));
+                    Console.WriteLine($"--- smallest script found that still differs under {tier.Name}\n{smaller}\n--- {TierRun.FirstDifference(Observe(tiers[0], smaller), Observe(tier, smaller))}");
+                }
             }
 
             string summary = reference.ReplaceLineEndings(" ");
