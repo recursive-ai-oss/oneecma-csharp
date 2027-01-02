@@ -12,9 +12,16 @@ internal static class CompileThresholdSetup
     internal static void Apply()
     {
         Jit.CutCheck.Enabled = true;
-        if (int.TryParse(Environment.GetEnvironmentVariable("ONEECMA_COMPILE_AFTER"), out int threshold) && threshold > 0)
+
+        // With ONEECMA_PLAIN=1 no fused forms are written; with ONEECMA_COMPILE_AFTER=0 nothing is compiled.
+        if (Environment.GetEnvironmentVariable("ONEECMA_PLAIN") == "1")
         {
-            ScriptEngine.DefaultCompileThreshold = threshold;
+            Compiler.Forms = false;
+        }
+
+        if (int.TryParse(Environment.GetEnvironmentVariable("ONEECMA_COMPILE_AFTER"), out int threshold) && threshold >= 0)
+        {
+            ScriptEngine.DefaultCompileThreshold = threshold > 0 ? threshold : int.MaxValue;
             ScriptEngine.DefaultCompileInBackground = false;
         }
         else if (OptimizeThresholdSetupAttribute.Requested)

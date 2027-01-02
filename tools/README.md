@@ -14,6 +14,10 @@ dotnet run --project tools/OneEcma.Test262 -- --backend engine --parse-only lang
 - `--parse-only` runs only parse-phase negative tests plus the parse of every positive test, for backends that can parse without running.
 - Output: a per-directory text table, `--json` for the machine-readable summary, `--failures` for one line per failing test.
 
+## forms differential
+
+`tools/forms-diff/run.sh [test262|programs|suite|fuzz]...` runs test262, the error golden scripts, the scripts in `testdata/forms/`, the unit suite and a mutational fuzzer with and without the compiler's forms (the fused and operand-addressed instructions), interpreter only and with the shipped settings, and fails on any difference in results, errors, reports, positions, fuel or bytes billed. The switch is the `RecursiveAI.OneEcma.PlainInstructions` AppContext switch, read once per process; the test suite takes `ONEECMA_PLAIN=1`.
+
 ## bench inputs
 
 `tools/bench-inputs/fetch.sh` downloads the pinned lodash, react, react-dom and preact packages (SHA-256 verified) to `~/oneecma/bench-inputs/`. `bench/inputs/react-ssr-app.js` is the component tree rendered by the server-render benchmark.
