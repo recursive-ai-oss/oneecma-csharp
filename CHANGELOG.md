@@ -25,6 +25,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- The function constructors (`Function`, `GeneratorFunction`, `AsyncFunction`, `AsyncGeneratorFunction`) ask `IJsHost.GetCodeForEval`
+  for each object argument before converting it, as ECMAScript requires; the `toString` of a code-like object is no longer called.
+- The named properties object of a global interface shows a supported name even when the global object or an interface prototype below it
+  has a property of that name, as browsers do. Only objects above it on the prototype chain hide the name.
 - **Copied characters count against `MaxAllocatedBytes`.** A script could keep many copies of long strings (parts of a string used as
   `Map` keys, `concat`, case mapping, regular expression matches and other string built-ins) without the limit ever firing. Copies of 24
   characters or more are now charged, so allocation bills rise by what is copied. A host function reading a string held in parts is no

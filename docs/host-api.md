@@ -1498,6 +1498,12 @@ legacy handler that supports named properties gets the **named properties object
 object, whose [[DefineOwnProperty]], [[Delete]] and [[PreventExtensions]] fail and whose prototype is immutable. A free identifier then resolves to
 a named property after the global object's own properties, as in a browser.
 
+The named properties object shows a supported name unless an object above it on the prototype chain has an own property of that name
+(`EventTarget.prototype`, `Object.prototype`), or always with `OverrideBuiltIns`. Own properties of the global object and of the prototypes below
+it do not hide the name there: after `var main = 1`, `main` is 1 and `Window.prototype.main` is still the element with that id. This follows what
+browsers do and the web-platform tests expect; the text of Web IDL 3.7.4.1 runs the named property visibility algorithm from the global object,
+which would hide such a name.
+
 The record log and replay need the same factory: it is part of the world the host rebuilds, like `Configure`. Creating a realm with a factory is a
 recorded operation: made inside a host function, the replay runs that function again and calls the factory it passes; made between entry calls, the
 replay calls `ReplayOptions.CreateGlobal`. Constructors, `[LegacyFactoryFunction]` functions, operations, attributes and the questions the engine asks a
@@ -1592,7 +1598,15 @@ A host that does work or holds memory for a script (an interpreter for another l
 
 ## Compiling strings: `EnsureCanCompileStrings`
 
-`IJsHost.EnsureCanCompileStrings(CompileStringsRequest)` is HostEnsureCanCompileStrings (ECMA-262 19.2.1.2, 20.2.1.1.1) for a content security policy. It is asked before direct and indirect `eval` and before `Function`, `GeneratorFunction`, `AsyncFunction` and `AsyncGeneratorFunction` compile a string, with the kind, the parameter strings, the body, the whole code text and the arguments as the script passed them (for trusted-types checks). Return null to allow. Return a text to refuse: the call throws `EvalError: Code generation from strings disallowed for this context` (V8's text), and the report adds the label "`eval` is not allowed to compile a string here", the note `refused by the host's code-generation policy: <your text>` and a help line. Throw a `JsException` instead to refuse with another error. The refusal is recorded (`Csp`); allowances cost nothing in the log.
+`IJsHost.EnsureCanCompileStrings(CompileStringsRequest)` is HostEnsureCanCompileStrings (ECMA-262 19.2.1.2, 20.2.1.1.1) for a content security policy. It is asked before direct and indirect `eval` and before `Function`, `GeneratorFunction`, `AsyncFunction` and `AsyncGeneratorFunction` compile a string, with the kind, the parameter strings, the body, the whole code text and the arguments as the script passed them (for trusted-types checks).
+
+A host with code-like objects (`TrustedScript`) implements `IJsHost.GetCodeForEval` (HostGetCodeForEval, ECMA-262 19.2.1.3). It is asked for the
+object given to `eval`, and for each object among the arguments of the four function constructors. The order for a constructor is that of
+CreateDynamicFunction: for each parameter left to right, then the body, the host is asked and, if it returns null or the argument is not an object,
+ToString runs; `EnsureCanCompileStrings` follows, then parsing. The `toString` of a claimed object is never called. A run in which the host claimed
+an object cannot be replayed.
+
+ Return null to allow. Return a text to refuse: the call throws `EvalError: Code generation from strings disallowed for this context` (V8's text), and the report adds the label "`eval` is not allowed to compile a string here", the note `refused by the host's code-generation policy: <your text>` and a help line. Throw a `JsException` instead to refuse with another error. The refusal is recorded (`Csp`); allowances cost nothing in the log.
 
 ## What changed in other types
 

@@ -1396,7 +1396,7 @@ internal sealed class LoggedHost(IJsHost inner, Recorder rec) : IJsHost
         string? code = inner.GetCodeForEval(argument);
         if (code is not null)
         {
-            rec.Log.MarkNotReplayable("eval was given a code-like object of the host");
+            rec.Log.MarkNotReplayable("eval or a function constructor was given a code-like object of the host");
         }
 
         return code;

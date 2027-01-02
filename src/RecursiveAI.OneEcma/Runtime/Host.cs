@@ -174,11 +174,13 @@ public interface IJsHost
     string? EnsureCanCompileStrings(CompileStringsRequest request) => null;
 
     /// <summary>
-    /// HostGetCodeForEval (ECMA-262 19.2.1.1): asked when <c>eval</c> is given an object. A host with code-like objects (a web page's
-    /// <c>TrustedScript</c>) returns the code to compile, and <see cref="EnsureCanCompileStrings"/> is then asked about it with the object as
-    /// its argument; null leaves <c>eval</c> to return the object, as for any value that is not a string.
+    /// HostGetCodeForEval (ECMA-262 19.2.1.3): asked when <c>eval</c> is given an object, and for each object among the arguments of
+    /// <c>Function</c>, <c>GeneratorFunction</c>, <c>AsyncFunction</c> and <c>AsyncGeneratorFunction</c>, left to right. A host with
+    /// code-like objects (a web page's <c>TrustedScript</c>) returns the code; the engine then does not call the object's
+    /// <c>toString</c>, and <see cref="EnsureCanCompileStrings"/> is asked with the object itself among the arguments. Null leaves
+    /// <c>eval</c> to return the object, as for any value that is not a string, and a function constructor to convert it with ToString.
     /// </summary>
-    /// <param name="argument">The object given to <c>eval</c>.</param>
+    /// <param name="argument">The object given to <c>eval</c> or to a function constructor.</param>
     /// <returns>The code, or null.</returns>
     string? GetCodeForEval(JsValue argument) => null;
 
