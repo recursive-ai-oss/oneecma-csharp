@@ -582,7 +582,7 @@ internal static partial class Vm
             (ag.CallDepth & ag.FreeMask) != 0 || StackAddress.Current() >= ag.StackStop || ag.FreeHostRoom(fn.Code);
 
         /// <summary>The same for a function whose native frame may be large: it looks at the host stack on every call.</summary>
-        internal static bool FreeRoomLarge(Agent ag, ScriptFunction fn) => ag.HasHostRoom(Agent.CompiledMargin(fn.Code));
+        internal static bool FreeRoomLarge(Agent ag, ScriptFunction fn) => ag.HasCallRoom(Agent.CompiledMargin(fn.Code));
 
         [MethodImpl(Inline)]
         internal static Act FreeRecord(Agent ag, ScriptFunction fn, JsValue self)

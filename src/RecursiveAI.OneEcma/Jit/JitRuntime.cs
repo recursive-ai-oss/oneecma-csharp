@@ -855,7 +855,7 @@ internal static partial class Vm
                 return Exit();
             }
 
-            if (!ag.HasHostRoom(Agent.CompiledMargin(callee.Code)))
+            if (!ag.HasCallRoom(Agent.CompiledMargin(callee.Code)))
             {
                 Profiling.Exit(caller, ProfileExit.NoHostStack, callee.Code);
                 ag.Short = true;
@@ -1000,7 +1000,7 @@ internal static partial class Vm
     {
         result = default;
         returned = false;
-        if (!ag.HasHostRoom(Agent.CompiledMargin(f.Code)))
+        if (!ag.HasCallRoom(Agent.CompiledMargin(f.Code)))
         {
             Profiling.Exit(f, ProfileExit.NoHostStack);
             ag.Short = true;

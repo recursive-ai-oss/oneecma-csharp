@@ -1435,7 +1435,7 @@ internal sealed partial class Compiler
         code.Literals = f.HasLiterals ? new LiteralPatterns() : null;
         code.NumLocals = f.NumLocals;
         code.BindingLocals = f.BindingLocals;
-        code.StackSize = f.MaxDepth + 8;
+        code.StackSize = f.MaxDepth + FunctionCode.SpareStack;
         f.Recycle(_fnPool);
     }
 }

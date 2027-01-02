@@ -882,6 +882,9 @@ public sealed partial class ScriptEngine
                 _recorder.CutShort = false;
                 _recorder.CutHere = false;
 
+                // What the calls learnt about the stack holds for this thread only; the next entry may be on another.
+                _agent.ForgetStackStop();
+
                 // Once per function: the list holds only what was compiled around since the last time.
                 if (_agent.UncalledWithBodies is { } uncalled)
                 {

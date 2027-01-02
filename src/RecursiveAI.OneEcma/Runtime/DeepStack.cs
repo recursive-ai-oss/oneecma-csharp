@@ -49,8 +49,12 @@ internal static class DeepStack
             },
             stackBytes)
         { IsBackground = true };
+
+        // Where this thread's stack ends says nothing about the other one's, and the other way round.
+        agent?.ForgetStackStop();
         thread.Start();
         thread.Join();
+        agent?.ForgetStackStop();
         error?.Throw();
         return result;
     }

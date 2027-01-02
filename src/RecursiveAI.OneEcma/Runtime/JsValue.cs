@@ -145,7 +145,7 @@ public partial struct JsValue : IEquatable<JsValue>
         }
     }
 
-    /// <summary>The longest array <see cref="Wipe"/> and <see cref="CopyInto"/> go through element by element.</summary>
+    /// <summary>The longest array <see cref="Wipe(JsValue[])"/> and <see cref="CopyInto"/> go through element by element.</summary>
     private const int ShortArray = 8;
 
     /// <summary>
@@ -153,21 +153,26 @@ public partial struct JsValue : IEquatable<JsValue>
     /// Storing undefined needs no write barrier.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void Wipe(JsValue[] values)
+    internal static void Wipe(JsValue[] values) => Wipe(values, values.Length);
+
+    /// <summary>The same for the first <paramref name="count"/> values of an array.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Wipe(JsValue[] values, int count)
     {
-        if (values.Length > ShortArray)
+        if (count > ShortArray)
         {
-            Array.Clear(values);
+            // The span's clear is the same one without Array.Clear's looking up what the array holds.
+            values.AsSpan(0, count).Clear();
             return;
         }
 
-        for (int i = 0; i < values.Length; i++)
+        for (int i = 0; i < count; i++)
         {
             values[i] = default;
         }
     }
 
-    /// <summary>Copies the arguments of a call to the start of <paramref name="to"/>, which is at least as long; see <see cref="Wipe"/>.</summary>
+    /// <summary>Copies the arguments of a call to the start of <paramref name="to"/>, which is at least as long; see <see cref="Wipe(JsValue[])"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void CopyInto(ReadOnlySpan<JsValue> from, JsValue[] to)
     {
