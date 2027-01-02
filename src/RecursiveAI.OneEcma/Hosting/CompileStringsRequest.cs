@@ -56,7 +56,7 @@ public sealed class CompileStringsRequest
     /// <summary>The whole text that will be compiled: the <c>eval</c> code, or the function source the constructor builds.</summary>
     public string Code { get; }
 
-    /// <summary>The arguments as the script passed them (parameterArgs and bodyArg): objects such as trusted-type wrappers are visible here before they were converted to strings. For <c>eval</c> it holds the one string.</summary>
+    /// <summary>The arguments as the script passed them (parameterArgs and bodyArg): objects such as trusted-type wrappers are seen here as themselves. For <c>eval</c> it holds the one argument, a string or a code-like object.</summary>
     public IReadOnlyList<JsValue> Arguments { get; }
 
     /// <summary>The script function that made the call, as it appears in a stack (<c>eval</c>, <c>Function</c>, …); for reports.</summary>

@@ -344,7 +344,28 @@ public sealed class PlatformObjectTests
         // An own property of the global object wins over a named property (3.9.7 and 3.7.4.1).
         Js("var main = 'mine';");
         IsTrue("main === 'mine' && window.main === 'mine'");
+        // The named properties object still shows the name: only what is above it on the chain hides a name there.
+        IsTrue("props.main === el && Window.prototype.main === el && Object.getOwnPropertyDescriptor(props, 'main').value === el");
         Assert.Equal("ReferenceError", Js("try { nothingHere } catch (e) { e.name }"));
+    }
+
+    [Fact]
+    public void OnlyObjectsAboveTheNamedPropertiesObjectHideAName()
+    {
+        Js("""
+            var ids = ['onProto', 'onTarget', 'onObject', 'toString'];
+            var els = ids.map(id => { var e = document.createElement('div'); e.id = id; document.body.appendChild(e); return e; });
+            var props = Object.getPrototypeOf(Window.prototype);
+            Window.prototype.onProto = 'p';
+            EventTarget.prototype.onTarget = 't';
+            Object.prototype.onObject = 'o';
+            """);
+        IsTrue("window.onProto === 'p' && props.onProto === els[0] && Object.getOwnPropertyDescriptor(props, 'onProto').value === els[0]");
+        IsTrue("window.onTarget === 't' && !Object.hasOwn(props, 'onTarget') && props.onTarget === 't'");
+        IsTrue("window.onObject === 'o' && !Object.hasOwn(props, 'onObject')");
+        IsTrue("!Object.hasOwn(props, 'toString') && typeof window.toString === 'function'");
+        IsTrue("delete EventTarget.prototype.onTarget && Object.hasOwn(props, 'onTarget') && window.onTarget === els[1]");
+        Js("delete Object.prototype.onObject;");
     }
 
     private sealed class BoomHandler : JsLegacyPlatformHandler

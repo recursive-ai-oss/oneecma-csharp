@@ -850,6 +850,10 @@ internal static partial class Builtins
         _ = ctor;
     }
 
+    // CreateDynamicFunction (20.2.1.1.1): an object is first offered to HostGetCodeForEval, and only an object the host does not
+    // claim is converted with ToString. A claimed object's own toString is never run.
+    private static string DynamicSourceString(Realm r, JsValue argument) => CodeForEval(r, argument) ?? Ops.ToStr(argument);
+
     /// <summary>CreateDynamicFunction (20.2.1.1.1) for Function, GeneratorFunction, AsyncFunction and AsyncGeneratorFunction.</summary>
     internal static JsValue DynamicFunction(Realm r, ReadOnlySpan<JsValue> a, JsObject? newTarget, string kind)
     {
@@ -862,15 +866,16 @@ internal static partial class Builtins
                 ps.Append(',');
             }
 
-            string one = Ops.ToStr(a[i]);
+            string one = DynamicSourceString(r, a[i]);
             parameterStrings.Add(one);
             ps.Append(one);
         }
 
-        string body = a.Length > 0 ? Ops.ToStr(a[^1]) : string.Empty;
+        string body = a.Length > 0 ? DynamicSourceString(r, a[^1]) : string.Empty;
         string prefix = kind switch { "generator" => "function*", "async" => "async function", "asyncGenerator" => "async function*", _ => "function" };
         string src = prefix + " anonymous(" + ps + "\n) {\n" + body + "\n}";
         // 20.2.1.1.1 step: HostEnsureCanCompileStrings, after the arguments became strings and before anything is parsed.
+        // The host gets the arguments themselves as well.
         EnsureCanCompile(r, kind switch { "generator" => CompileStringsKind.GeneratorFunction, "async" => CompileStringsKind.AsyncFunction, "asyncGenerator" => CompileStringsKind.AsyncGeneratorFunction, _ => CompileStringsKind.Function }, parameterStrings, body, src, a.ToArray());
         // 20.2.1.1.1: the parameters and the body must each be valid on their own, and the assembled text must be exactly one
         // function made of the two (no "}) , (function(){" tricks). The body is the longest part by far and is read once: in a

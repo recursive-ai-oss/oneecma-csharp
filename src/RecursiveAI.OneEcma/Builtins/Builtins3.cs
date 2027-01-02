@@ -263,7 +263,8 @@ internal static partial class Builtins
     }
 
 
-    /// <summary>HostGetCodeForEval (19.2.1.1): the code of an object the host calls code-like; null for any other argument.</summary>
+    /// <summary>HostGetCodeForEval (19.2.1.1): the code of an object the host calls code-like, for <c>eval</c> and the function
+    /// constructors; null for any other argument.</summary>
     internal static string? CodeForEval(Realm r, JsValue argument) => argument.IsObject ? r.Agent.Host.GetCodeForEval(argument) : null;
 
     /// <summary>

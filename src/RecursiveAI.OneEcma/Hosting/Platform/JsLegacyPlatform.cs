@@ -768,7 +768,7 @@ internal sealed class JsNamedPropertiesObject : JsObject
             JsValue v = default;
             try
             {
-                supported = _handler.TryGetNamed(self, s, out v) && Visible(self, s);
+                supported = _handler.TryGetNamed(self, s, out v) && Visible(s);
             }
             catch (Exception e) when (e is not (JsException or JsLimitException or JsInternalException or OperationCanceledException))
             {
@@ -785,20 +785,11 @@ internal sealed class JsNamedPropertiesObject : JsObject
         return base.GetOwnProperty(key, out desc);
     }
 
-    private bool Visible(JsHostObject self, string name)
-    {
-        if (self.PeekOwnProperty(name, out _))
-        {
-            return false;
-        }
-
-        if (_handler.OverrideBuiltIns)
-        {
-            return true;
-        }
-
-        return !JsLegacyHostObject.HeldBelow(self.GetPrototypeOf(), name, Agent.CurrentOrNull);
-    }
+    // A name shows here unless an object further up the prototype chain holds it. What the global object and the interface
+    // prototypes below this object hold is not looked at: they answer a read first anyway, and browsers show the name here all
+    // the same. Web IDL 3.7.4.1 words the check from the global object, which would hide it; this is a deliberate difference.
+    private bool Visible(string name) =>
+        _handler.OverrideBuiltIns || !JsLegacyHostObject.HeldBelow(GetPrototypeOf(), name, Agent.CurrentOrNull);
 
     internal override bool WalksOn(PropertyKey key) => true;
 
